@@ -88,7 +88,9 @@ def _rows(models: list[Any]) -> list[dict[str, object]]:
 
 
 async def _list_with_client(token: str | None, host: str | None) -> list[dict[str, object]]:
-    from copilot import CopilotClient
+    import asyncio
+
+    from copilot import CopilotClient, RuntimeConnection
 
     from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
 
@@ -97,7 +99,14 @@ async def _list_with_client(token: str | None, host: str | None) -> list[dict[st
         env[COPILOT_HOST_ENV_VAR] = host
     else:
         env.pop(COPILOT_HOST_ENV_VAR, None)
-    client = CopilotClient(github_token=token, log_level="error", env=env)
+    # Constructing the client may download the runtime, so keep it off the loop.
+    client = await asyncio.to_thread(
+        CopilotClient,
+        mode="coding-agent",
+        runtime=RuntimeConnection.for_spawned_stdio(env=env),
+        github={"token": token},
+        observability={"log_level": "error"},
+    )
     try:
         await client.start()
         return _rows(await client.list_models())

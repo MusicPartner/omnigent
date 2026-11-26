@@ -116,7 +116,7 @@ def looks_like_github_copilot_token(value: str) -> bool:
     return value.startswith(_GITHUB_TOKEN_PREFIXES)
 
 
-# The OPTIONAL pip extra that ships the Copilot SDK (``github-copilot-sdk``,
+# The OPTIONAL pip extra that ships the Copilot SDK (``microsoft-copilot-sdk``,
 # imported as ``copilot``) — not in the default install, so the ``copilot:``
 # token can be set with no SDK present. Setup surfaces the command verbatim when
 # the extra is missing. Mirrors cursor's ``CURSOR_EXTRA`` / antigravity's
@@ -131,7 +131,7 @@ def copilot_sdk_installed() -> bool:
     The executor imports it lazily on the first turn
     (:mod:`omnigent.inner.copilot_executor`), so a token can be set with no SDK;
     setup uses this to detect that and offer to install it. The
-    ``github-copilot-sdk`` package is imported as ``copilot``. Mirrors
+    ``microsoft-copilot-sdk`` package is imported as ``copilot``. Mirrors
     :func:`omnigent.onboarding.cursor_auth.cursor_sdk_installed` /
     :func:`omnigent.onboarding.antigravity_auth.antigravity_sdk_installed`:
     :func:`importlib.util.find_spec` avoids importing the heavy SDK, and the
