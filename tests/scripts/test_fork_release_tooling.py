@@ -333,7 +333,10 @@ def test_reconciliation_gate_is_separate_from_frozen_contract_selection() -> Non
     )
     assert gate["if"] == "${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
     assert "test_windows_claude_role_launch_uses_supported_status_fallback" in gate["run"]
-    assert "test_windows_reader_uses_non_signalling_probe" in gate["run"]
+    assert (
+        "tests/terminals/test_program_status_windows.py::"
+        "test_windows_reader_uses_non_signalling_probe"
+    ) in gate["run"]
     assert "--reruns 0" in gate["run"]
     assert "isolation-relay-capability.xml" in gate["run"]
 

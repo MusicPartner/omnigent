@@ -172,9 +172,9 @@ jobs:
         if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}
         run: >-
           uv run --no-sync pytest
-          tests/terminals/test_program_status.py::test_relay_capability_requires_posix
-          tests/terminals/test_program_status.py::test_windows_reader_uses_non_signalling_probe
-          tests/terminals/test_program_status.py::test_reader_observes_owned_process_exit
+          tests/terminals/test_program_status_windows.py::test_relay_capability_requires_posix
+          tests/terminals/test_program_status_windows.py::test_windows_reader_uses_non_signalling_probe
+          tests/terminals/test_program_status_windows.py::test_reader_observes_owned_process_exit
           tests/harnesses/claude_native/test_claude_native_program_status.py
           tests/inner/test_terminal.py::test_unsupported_status_relay_preserves_command_and_snapshot
           tests/terminals/test_windows_psmux.py::test_windows_claude_role_launch_uses_supported_status_fallback
