@@ -94,6 +94,7 @@ from omnigent.harnesses.diagnostics import (
 from omnigent.harnesses.kiro_native import bridge as kiro_bridge
 from omnigent.models.claude_model_vocabulary import MODEL_VOCABULARY_ENV_VARS
 from omnigent.models.model_metadata import concrete_reported_model
+from omnigent.native import mux as native_mux
 from omnigent.native.failure_telemetry import FailureContext
 from omnigent.util.json_types import JsonObject as _JsonObject
 
@@ -109,12 +110,6 @@ from omnigent.inner.hook_scripts.subagent_router import (
     AGENT_TOOL_MATCHER as CLAUDE_SUBAGENT_TOOL_MATCHER,
 )
 from omnigent.native import native_bridge_common
-from omnigent.native.mux import (
-    terminal_mux_command,
-    terminal_mux_exit_status,
-    terminal_mux_load_buffer_args,
-    terminal_mux_program,
-)
 from omnigent.tools.base import Tool, ToolContext
 from omnigent.util.reasoning_effort import CLAUDE_EFFORTS
 
@@ -2459,7 +2454,7 @@ def build_hook_settings(
     # Persist it for the forwarder to relay with the Omnigent session id.
     observer_stderr = shlex.quote(str(bridge_dir / OBSERVER_HOOK_STDERR_FILE))
     command = f"{_python_hook_command(command_parts)} 2>> {observer_stderr}"
-    hook: _JsonObject = {"type": "command", "command": command}
+    hook = {"type": "command", "command": command}
     framework_context_parts = [
         python,
         "-I",
@@ -2469,11 +2464,11 @@ def build_hook_settings(
         "--bridge-dir",
         str(bridge_dir),
     ]
-    framework_context_hook: _JsonObject = {
+    framework_context_hook = {
         "type": "command",
         "command": f"{_python_hook_command(framework_context_parts)} 2>> {observer_stderr}",
     }
-    session_start_hook: _JsonObject = {
+    session_start_hook = {
         "type": "command",
         "command": command,
     }
@@ -2564,29 +2559,28 @@ def build_hook_settings(
     }
     from omnigent.native.tool_observer_hook import hook_settings
 
-    observer_hook = hook_settings(
-        bridge_dir,
-        python,
-        "omnigent.harnesses.claude_native.hook",
-        command_formatter=lambda parts: {"type": "command", "command": shlex.join(parts)},
-    )
+    observer_hook = hook_settings(bridge_dir, python, "omnigent.harnesses.claude_native.hook")
     observer_hook["command"] = _pin_runner_tmpdir(cast(str, observer_hook["command"]))
-    if IS_WINDOWS:
-        observer_hook = {
-            **windows_command_hook(
-                [
-                    python,
-                    "-I",
-                    "-m",
-                    "omnigent.harnesses.claude_native.hook",
-                    "observe-tool",
-                    "--bridge-dir",
-                    str(bridge_dir),
-                ]
-            ),
-            "timeout": 3,
-        }
     hooks["PostToolUse"].append({"hooks": [observer_hook]})
+    if IS_WINDOWS:
+        # Native Windows transports the argv literally instead of a shell string.
+        observer_hook.clear()
+        observer_hook.update(
+            {
+                **windows_command_hook(
+                    [
+                        python,
+                        "-I",
+                        "-m",
+                        "omnigent.harnesses.claude_native.hook",
+                        "observe-tool",
+                        "--bridge-dir",
+                        str(bridge_dir),
+                    ]
+                ),
+                "timeout": 3,
+            }
+        )
     if turn_routing:
         hooks["UserPromptSubmit"].append({"hooks": [_claude_route_turn_hook(bridge_dir, python)]})
     if ap_server_url:
@@ -4515,7 +4509,7 @@ def _paste_and_submit(
     try:
         _run_tmux(
             socket_path,
-            *terminal_mux_load_buffer_args(
+            *native_mux.terminal_mux_load_buffer_args(
                 "omnigent-paste", paste_path, tmux_target, windows=IS_WINDOWS
             ),
         )
@@ -5710,7 +5704,7 @@ def _run_tmux(socket_path: str, *args: str, allow_missing_target: bool = False) 
     if operation == "send-keys" and "-t" in args:
         target = args[args.index("-t") + 1]
         args = ("copy-mode", "-q", "-t", target, ";", *args)
-    cmd = [*terminal_mux_command(socket_path, windows=IS_WINDOWS), *args]
+    cmd = [*native_mux.terminal_mux_command(socket_path, windows=IS_WINDOWS), *args]
     try:
         proc = subprocess.run(
             cmd,
@@ -5749,7 +5743,7 @@ def _usable_composer_height(socket_path: str, tmux_target: str) -> Iterator[bool
     try:
         proc = subprocess.run(
             [
-                *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+                *native_mux.terminal_mux_command(socket_path, windows=IS_WINDOWS),
                 "display-message",
                 "-p",
                 "-t",
@@ -5831,7 +5825,7 @@ def _capture_pane(socket_path: str, tmux_target: str, *, join_wrapped: bool = Fa
 
     _check_injection_cancelled()
     args = [
-        *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+        *native_mux.terminal_mux_command(socket_path, windows=IS_WINDOWS),
         "capture-pane",
         "-t",
         tmux_target,
@@ -5895,7 +5889,7 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
     try:
         proc = subprocess.run(
             [
-                terminal_mux_program(windows=IS_WINDOWS),
+                native_mux.terminal_mux_program(windows=IS_WINDOWS),
                 "-S",
                 socket_path,
                 "list-panes",
@@ -5927,7 +5921,7 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
         return _ClaudePaneState(
             False,
             exited=True,
-            exit_status=terminal_mux_exit_status(
+            exit_status=native_mux.terminal_mux_exit_status(
                 fields[1] if len(fields) > 1 else None, windows=IS_WINDOWS
             ),
         )
