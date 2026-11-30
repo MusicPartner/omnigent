@@ -11,10 +11,13 @@ Mirrors :class:`omnigent.runner.codex.goal.CodexGoalRunner`: app-scope state
 injected at construction so the class stays out of the already-large app module
 while preserving the exact behavior of the original closures.
 
-The uniform handlers differ only by bridge module, control-function name, and
-error label; they use :data:`_UNIFORM_INTERRUPT` / :data:`_UNIFORM_STOP`.
-Claude and Codex have dedicated interrupt and stop handlers. OpenCode has a
-dedicated interrupt handler; Pi aliases stop to its interrupt handler.
+The eight uniform interrupt harnesses and seven uniform stop harnesses differ
+only by bridge module, control-function name, and error label; they collapse to
+two parametrized methods driven by :data:`_UNIFORM_INTERRUPT` /
+:data:`_UNIFORM_STOP`. claude interrupt (bridge-id resolution), codex interrupt
+(MCP-startup + app-server ``turn/interrupt``), and opencode interrupt (native
+``POST /session/{id}/abort``) keep dedicated methods; claude stop is likewise
+special-cased and codex/pi alias stop to their interrupt handler.
 
 Coverage note: opencode-native stop and both antigravity-native paths return
 ``None`` and fall through to the in-process cancel.
@@ -304,9 +307,9 @@ def native_cancel_capability(wrapper_label: str | None) -> str:
     Uses the stop registry where the runner can confirm child ownership.
     Codex UI sessions have a dedicated stop, but CLI-owned sessions may not:
 
-    * ``"stop"``: Claude dedicated stop, or a key in :data:`_UNIFORM_STOP`
-    * ``"best_effort"``: remaining native agents (externally owned Codex
-      lifetimes cannot be confirmed; Pi aliases stop to interrupt)
+    * ``"stop"`` — Claude's dedicated stop, or a key in :data:`_UNIFORM_STOP`
+    * ``"best_effort"`` — remaining native agents (Codex/Pi alias stop to
+      interrupt; Antigravity/OpenCode have no stop handler)
     * ``"inprocess"`` — no native agent for this label
 
     :param wrapper_label: The work entry's ``omnigent.wrapper`` value.
@@ -386,8 +389,8 @@ class NativeInterruptRunner:
     async def stop(self, harness_name: str | None, conv_id: str) -> Response | None:
         """Dispatch a stop_session to the harness's bridge.
 
-        Codex stops its owned app-server and terminals. Pi routes to its
-        interrupt handler.
+        codex/pi have no distinct stop — they route to their interrupt handler,
+        exactly as the original dispatch chain did.
 
         :returns: A response when this harness has a stop handler, else ``None``
             so the caller falls through to the in-process turn cancel.
@@ -396,11 +399,13 @@ class NativeInterruptRunner:
         if agent is None:
             return None
         key = agent.key
+        if key == "codex":
+            # Fork: Codex tears down its owned app-server and terminals instead
+            # of aliasing to interrupt below.
+            return await self._codex_stop(conv_id)
         if key == "claude":
             return await self._claude_stop(conv_id)
-        if key == "codex":
-            return await self._codex_stop(conv_id)
-        if key == "pi":
+        if key in ("codex", "pi"):
             return await self.interrupt(harness_name, conv_id)
         spec = _UNIFORM_STOP.get(key)
         if spec is None:

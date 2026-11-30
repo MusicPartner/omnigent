@@ -3897,6 +3897,9 @@ def _build_host_daemon_env(
             or key in forwarded_names
             or key.startswith(daemon_env_prefixes)
         }
+    # Detached Windows processes choose the ANSI code page for redirected
+    # stdio. Select UTF-8 before the child interpreter starts.
+    env["PYTHONUTF8"] = "1"
     # The daemon outlives the dispatch that spawned it and is reused by later
     # invocations, so a dispatch-scoped caller trace context must not stick to
     # it — a reused daemon would funnel every later run into the first
@@ -3914,9 +3917,6 @@ def _build_host_daemon_env(
     org_id = _selected_org_id(server_url)
     if server_url and org_id:
         env[PINNED_DATABRICKS_ORG_ENV_VAR] = databricks_org_pin(server_url, org_id)
-    # Detached Windows processes choose the ANSI code page for redirected
-    # stdio. Select UTF-8 before the child interpreter starts.
-    env["PYTHONUTF8"] = "1"
     return env
 
 

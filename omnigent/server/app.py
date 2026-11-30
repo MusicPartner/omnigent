@@ -1658,9 +1658,6 @@ def create_app(
     from omnigent.server.routes._host_launch import configure_host_sharding
 
     configure_host_sharding(host_sharded)
-    # A tunnel this replica retires on purpose is a handoff, not a lost runner.
-    tunnel_registry = TunnelRegistry(on_retire=shutdown_state.note_runner_tunnel_retired)
-    host_registry = HostRegistry()
     local_runner_ws_factory = None
     runner_transport_name = "ws-tunnel"
     runner_transport_locator = None
@@ -1672,6 +1669,9 @@ def create_app(
     logging.getLogger("omnigent.server.runner_transport").info(
         "selected runner transport: %s", runner_transport_name
     )
+    # A tunnel this replica retires on purpose is a handoff, not a lost runner.
+    tunnel_registry = TunnelRegistry(on_retire=shutdown_state.note_runner_tunnel_retired)
+    host_registry = HostRegistry()
     runner_router = RunnerRouter(
         registry=tunnel_registry,
         conversation_store=conversation_store,

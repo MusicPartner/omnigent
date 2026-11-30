@@ -137,6 +137,7 @@ from omnigent.host.git_worktree import (
 from omnigent.host.host_listing import host_native_path, is_untraversable_junction
 from omnigent.host.identity import HostIdentity, load_or_create_host_identity
 from omnigent.host.maintenance import HostMaintenanceJanitor
+from omnigent.host.runner_process_stop import windows_runner_stop
 from omnigent.host.runner_zygote import ZygoteManager, ZygoteRunnerProc, ZygoteUnavailable
 from omnigent.inner import _proc
 from omnigent.onboarding.harness_auth import (
@@ -2393,6 +2394,7 @@ class HostProcess:
                 self._trigger_maintenance(reason)
 
     @staticmethod
+    @windows_runner_stop
     def _stop_runner_proc(proc: subprocess.Popen[bytes] | ZygoteRunnerProc) -> None:
         """Terminate a runner: SIGTERM, brief wait, then SIGKILL. Blocking.
 
@@ -2402,14 +2404,6 @@ class HostProcess:
 
         :param proc: The runner process handle (Popen or zygote shim).
         """
-        if IS_WINDOWS:
-            from omnigent.inner.windows_process_shutdown import stop_processes
-
-            if not isinstance(proc, subprocess.Popen):
-                raise RuntimeError("Windows runner shutdown requires a direct process handle")
-            if not stop_processes([proc]):
-                raise RuntimeError(f"Runner process tree did not stop (pid={proc.pid})")
-            return
         if proc.poll() is not None:
             return
         proc.terminate()

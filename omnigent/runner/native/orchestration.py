@@ -80,7 +80,6 @@ from omnigent.native.native_coding_agents import (
 from omnigent.native.native_dispatch import resolve_hook
 from omnigent.pi_prompt import pi_prompt_args
 from omnigent.process_logging import process_log_reference
-from omnigent.runner.native.windows_env import psmux_claude_env_unset
 from omnigent.runner.resource_registry import (
     ANTIGRAVITY_NATIVE_TERMINAL_ROLE,
     CLAUDE_NATIVE_TERMINAL_ROLE,
@@ -7915,6 +7914,8 @@ def _claude_terminal_env_unset(
         *native_claude_auth_env_unset(claude_config),
     ]
     if IS_WINDOWS:
+        from omnigent.runner.native.windows_env import psmux_claude_env_unset
+
         env_unset.extend(psmux_claude_env_unset())
     return env_unset
 
