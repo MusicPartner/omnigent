@@ -376,6 +376,9 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
     const unsubscribeMutations = queryClient.getMutationCache().subscribe(refreshProjects);
 
     const unsubscribeFrames = sessionUpdatesSocket.subscribe((frame: SessionUpdatesFrame) => {
+      if (frame.type === "removed") {
+        for (const id of frame.ids) pendingElicitationCountsRef.current.delete(id);
+      }
       switch (frame.type) {
         case "heartbeat":
           return;
@@ -393,7 +396,6 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
           return;
         case "removed":
           for (const id of frame.ids) commentsFingerprintsRef.current.delete(id);
-          for (const id of frame.ids) pendingElicitationCountsRef.current.delete(id);
           queryClient.setQueryData<PinnedConversationsResult>(
             PINNED_CONVERSATIONS_KEY,
             (previous) =>

@@ -4863,10 +4863,10 @@ async function bindStream(
   // held by other tabs opens over budget (no slot) and raises the banner.
   await acquireStreamSlot(id);
   if (isConversationDisposed(id)) {
+    failStreamReadiness(controller, new Error("conversation was disposed before stream startup"));
     // Switched away / evicted while awaiting the slot — don't open a dead
     // entry's stream, and hand any slot we took back to the origin.
     releaseStreamSlot(id);
-    failStreamReadiness(controller, new Error("conversation was disposed before stream startup"));
     return;
   }
   set({ abortController: controller });
@@ -4896,8 +4896,8 @@ async function bindStream(
     // (that is the whole feature). Only a dispose (evicted) bails — and then the
     // slot taken above has to go back to the origin.
     if (isConversationDisposed(id)) {
-      releaseStreamSlot(id);
       failStreamReadiness(controller, new Error("conversation was disposed before stream startup"));
+      releaseStreamSlot(id);
       return;
     }
   }

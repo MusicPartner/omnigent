@@ -383,7 +383,9 @@ export function WorkspacePicker({
       return a.name.localeCompare(b.name);
     });
 
-  const breadcrumbItems = workspaceBreadcrumbItems(currentAbsolute, resolvedHome);
+  const breadcrumbItems = (() => {
+    return workspaceBreadcrumbItems(currentAbsolute, resolvedHome);
+  })();
   const breadcrumbSeparator = workspaceBreadcrumbSeparator(currentAbsolute);
 
   function navigateTo(next: string) {
