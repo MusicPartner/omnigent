@@ -50,7 +50,6 @@ jobs:
   # Security precondition gate (security-gate.yml): untrusted PRs wait for the
   # scan; trusted authors / non-PR events pass through.
   gate:
-    if: github.event_name == 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.base_ref != 'main')
     uses: ./.github/workflows/security-gate.yml
     permissions:
       contents: read
@@ -480,7 +479,7 @@ jobs:
 
   result:
     name: CI result
-    if: always() && (github.event_name == 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.base_ref != 'main'))
+    if: always()
     needs: [scope, pytest, stores-postgres, stores-cockroachdb, stores-mysql, omnidev, codex-parity]
     runs-on: ubuntu-latest
     timeout-minutes: 5

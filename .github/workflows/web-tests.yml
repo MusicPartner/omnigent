@@ -50,7 +50,6 @@ jobs:
   # test code, so untrusted PRs are held until the scan passes (security-gate.yml).
   # Trusted authors and non-PR events pass through.
   gate:
-    if: github.event_name == 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.base_ref != 'main')
     uses: ./.github/workflows/security-gate.yml
     permissions:
       contents: read
@@ -197,7 +196,7 @@ jobs:
 
   result:
     name: Web result
-    if: always() && (github.event_name == 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.base_ref != 'main'))
+    if: always()
     needs: [scope, web-test, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 5
