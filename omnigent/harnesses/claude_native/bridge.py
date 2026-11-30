@@ -2370,16 +2370,6 @@ def _python_hook_command(parts: list[str]) -> str:
     return _pin_runner_tmpdir(shlex.join(parts))
 
 
-def _python_hook_settings(parts: list[str], *, stderr_file: Path | None = None) -> _JsonObject:
-    """Keep shell-only POSIX transport separate from Windows literal argv."""
-    if IS_WINDOWS:
-        return cast(_JsonObject, windows_command_hook(parts, stderr_file=stderr_file))
-    command = _python_hook_command(parts)
-    if stderr_file is not None:
-        command += f" 2>> {shlex.quote(str(stderr_file))}"
-    return {"type": "command", "command": command}
-
-
 def build_hook_settings(
     bridge_dir: Path,
     *,
@@ -2466,8 +2456,9 @@ def build_hook_settings(
     ]
     # Claude owns command-hook stderr, so it does not reach the runner logs.
     # Persist it for the forwarder to relay with the Omnigent session id.
-    observer_stderr = bridge_dir / OBSERVER_HOOK_STDERR_FILE
-    hook = _python_hook_settings(command_parts, stderr_file=observer_stderr)
+    observer_stderr = shlex.quote(str(bridge_dir / OBSERVER_HOOK_STDERR_FILE))
+    command = f"{_python_hook_command(command_parts)} 2>> {observer_stderr}"
+    hook: _JsonObject = {"type": "command", "command": command}
     framework_context_parts = [
         python,
         "-I",
@@ -2477,36 +2468,48 @@ def build_hook_settings(
         "--bridge-dir",
         str(bridge_dir),
     ]
-    framework_context_hook = _python_hook_settings(
-        framework_context_parts, stderr_file=observer_stderr
-    )
-    session_start_hook = dict(hook)
+    framework_context_hook: _JsonObject = {
+        "type": "command",
+        "command": f"{_python_hook_command(framework_context_parts)} 2>> {observer_stderr}",
+    }
+    session_start_hook: _JsonObject = {
+        "type": "command",
+        "command": command,
+    }
+    if IS_WINDOWS:
+        windows_stderr = bridge_dir / OBSERVER_HOOK_STDERR_FILE
+        hook = cast(_JsonObject, windows_command_hook(command_parts, stderr_file=windows_stderr))
+        framework_context_hook = cast(
+            _JsonObject, windows_command_hook(framework_context_parts, stderr_file=windows_stderr)
+        )
+        session_start_hook = dict(hook)
     # ``MessageDisplay`` fires once per streamed assistant-text chunk and
     # Claude blocks on the hook. POSIX uses a shell appender to avoid an
     # interpreter spawn; native Windows uses the stdlib hook directly because
     # its command shell has no portable equivalent of the POSIX pipeline.
     deltas_quoted = shlex.quote(str(bridge_dir / MESSAGE_DELTAS_FILE))
-    message_display_hook = (
-        _python_hook_settings(
-            [
-                python,
-                "-I",
-                "-m",
-                "omnigent.harnesses.claude_native.message_display_hook",
-                "--bridge-dir",
-                str(bridge_dir),
-            ]
-        )
-        if IS_WINDOWS
-        else {
-            "type": "command",
-            "command": (
-                "p=$(cat | tr -d '\\r\\n'); "
-                f'[ -n "$p" ] && printf \'%s\\n\' "$p" >> '
-                f"{deltas_quoted}; :"
+    message_display_hook: _JsonObject = {
+        "type": "command",
+        "command": (
+            "p=$(cat | tr -d '\\r\\n'); "
+            f'[ -n "$p" ] && printf \'%s\\n\' "$p" >> '
+            f"{deltas_quoted}; :"
+        ),
+    }
+    if IS_WINDOWS:
+        message_display_hook = cast(
+            _JsonObject,
+            windows_command_hook(
+                [
+                    python,
+                    "-I",
+                    "-m",
+                    "omnigent.harnesses.claude_native.message_display_hook",
+                    "--bridge-dir",
+                    str(bridge_dir),
+                ]
             ),
-        }
-    )
+        )
     hooks: dict[str, list[_JsonObject]] = {
         "SessionStart": [{"hooks": [session_start_hook]}],
         "SessionEnd": [{"hooks": [hook]}],
@@ -2564,8 +2567,24 @@ def build_hook_settings(
         bridge_dir,
         python,
         "omnigent.harnesses.claude_native.hook",
-        command_formatter=_python_hook_settings,
+        command_formatter=lambda parts: {"type": "command", "command": shlex.join(parts)},
     )
+    observer_hook["command"] = _pin_runner_tmpdir(cast(str, observer_hook["command"]))
+    if IS_WINDOWS:
+        observer_hook = {
+            **windows_command_hook(
+                [
+                    python,
+                    "-I",
+                    "-m",
+                    "omnigent.harnesses.claude_native.hook",
+                    "observe-tool",
+                    "--bridge-dir",
+                    str(bridge_dir),
+                ]
+            ),
+            "timeout": 3,
+        }
     hooks["PostToolUse"].append({"hooks": [observer_hook]})
     if turn_routing:
         hooks["UserPromptSubmit"].append({"hooks": [_claude_route_turn_hook(bridge_dir, python)]})
@@ -2596,7 +2615,8 @@ def build_hook_settings(
             str(bridge_dir),
         ]
         permission_hook: _JsonObject = {
-            **_python_hook_settings(permission_command_parts),
+            "type": "command",
+            "command": _python_hook_command(permission_command_parts),
             # Wait up to a day for the verdict. Claude Code's default
             # command-hook timeout (~60s) would otherwise kill the hook
             # subprocess long before the user answers, putting the
@@ -2606,6 +2626,8 @@ def build_hook_settings(
             # with the subprocess/AP-side budgets so none caps first.
             "timeout": 86400,
         }
+        if IS_WINDOWS:
+            permission_hook = {**windows_command_hook(permission_command_parts), "timeout": 86400}
         hooks["PermissionRequest"] = [{"hooks": [permission_hook]}]
 
         # Policy-gate native Claude Code tools, not just relay/MCP tools.
@@ -2620,38 +2642,46 @@ def build_hook_settings(
         # path and the phase-aware fail-closed contract — exactly the
         # pre-curl behavior.
         relay_env_quoted = shlex.quote(str(bridge_dir / _TOOL_RELAY_ENV_FILE))
-        evaluate_policy_parts = [
-            python,
-            "-I",
-            "-m",
-            "omnigent.harnesses.claude_native.hook",
-            "evaluate-policy",
-            "--bridge-dir",
-            str(bridge_dir),
-        ]
-        evaluate_policy_python = _python_hook_command(evaluate_policy_parts)
+        evaluate_policy_python = _python_hook_command(
+            [
+                python,
+                "-I",
+                "-m",
+                "omnigent.harnesses.claude_native.hook",
+                "evaluate-policy",
+                "--bridge-dir",
+                str(bridge_dir),
+            ]
+        )
         evaluate_policy_command = (
-            evaluate_policy_python
-            if IS_WINDOWS
-            else (
-                "p=$(cat); "
-                f"if [ -r {relay_env_quoted} ]; then . {relay_env_quoted}; "
-                "out=$(printf '%s' \"$p\" | curl -sf --max-time 86400 "
-                '-H "Authorization: Bearer $OMNIGENT_RELAY_TOKEN" '
-                "-H 'Content-Type: application/json' --data-binary @- "
-                '"$OMNIGENT_RELAY_URL/hook/claude/evaluate-policy" 2>/dev/null) '
-                "&& { printf '%s' \"$out\"; exit 0; }; fi; "
-                f"printf '%s' \"$p\" | {evaluate_policy_python}"
+            "p=$(cat); "
+            f"if [ -r {relay_env_quoted} ]; then . {relay_env_quoted}; "
+            "out=$(printf '%s' \"$p\" | curl -sf --max-time 86400 "
+            '-H "Authorization: Bearer $OMNIGENT_RELAY_TOKEN" '
+            "-H 'Content-Type: application/json' --data-binary @- "
+            '"$OMNIGENT_RELAY_URL/hook/claude/evaluate-policy" 2>/dev/null) '
+            "&& { printf '%s' \"$out\"; exit 0; }; fi; "
+            f"printf '%s' \"$p\" | {evaluate_policy_python}"
+        )
+        evaluate_policy_hook: _JsonObject = {
+            "type": "command",
+            "command": evaluate_policy_command,
+        }
+        if IS_WINDOWS:
+            evaluate_policy_hook = cast(
+                _JsonObject,
+                windows_command_hook(
+                    [
+                        python,
+                        "-I",
+                        "-m",
+                        "omnigent.harnesses.claude_native.hook",
+                        "evaluate-policy",
+                        "--bridge-dir",
+                        str(bridge_dir),
+                    ]
+                ),
             )
-        )
-        evaluate_policy_hook: _JsonObject = (
-            _python_hook_settings(evaluate_policy_parts)
-            if IS_WINDOWS
-            else {
-                "type": "command",
-                "command": evaluate_policy_command,
-            }
-        )
 
         # AskUserQuestion needs no PreToolUse forwarder: Claude Code raises its
         # permission prompt for the question in every mode, bypass included, so
@@ -2691,13 +2721,19 @@ def build_hook_settings(
         from omnigent.inner.hook_scripts.subagent_router import HOOK_TIMEOUT_S
 
         router_hook: _JsonObject = {
-            **_python_hook_settings(router_command_parts),
+            "type": "command",
+            "command": _python_hook_command(router_command_parts),
             # Outermost hop of the routing timeout budget documented in
             # ``omnigent.runner.subagent_routing``: derived from the hook
             # script's own request budget so it always exceeds it and the
             # script's fail-open branch runs before Claude kills it.
             "timeout": int(HOOK_TIMEOUT_S),
         }
+        if IS_WINDOWS:
+            router_hook = {
+                **windows_command_hook(router_command_parts),
+                "timeout": int(HOOK_TIMEOUT_S),
+            }
         hooks.setdefault("PreToolUse", []).append(
             {"matcher": CLAUDE_SUBAGENT_TOOL_MATCHER, "hooks": [router_hook]}
         )
@@ -2766,20 +2802,22 @@ def _claude_route_turn_hook(bridge_dir: Path, python: str) -> _JsonObject:
     """
     from omnigent.runner.turn_routing import HARNESS_HOOK_TIMEOUT_S
 
+    parts = [
+        python,
+        "-I",
+        "-m",
+        "omnigent.harnesses.claude_native.hook",
+        "route-turn",
+        "--bridge-dir",
+        str(bridge_dir),
+        "--harness",
+        "claude-native",
+    ]
+    if IS_WINDOWS:
+        return {**windows_command_hook(parts), "timeout": HARNESS_HOOK_TIMEOUT_S}
     return {
-        **_python_hook_settings(
-            [
-                python,
-                "-I",
-                "-m",
-                "omnigent.harnesses.claude_native.hook",
-                "route-turn",
-                "--bridge-dir",
-                str(bridge_dir),
-                "--harness",
-                "claude-native",
-            ]
-        ),
+        "type": "command",
+        "command": _python_hook_command(parts),
         # Outermost hop of the timeout ladder in ``omnigent.runner.turn_routing``:
         # it must exceed the hook script's own request budget so the script's
         # fail-open branch runs before Claude kills it.
