@@ -3,7 +3,149 @@
 Updated 2026-11-01. This is the current master roadmap; older release and
 isolation records remain dated evidence, not current execution instructions.
 
-## Current continuation: published CLI provenance and local desktop follow-up
+## v0.23 isolation preview and conflict reduction (2026-11-30)
+
+Upstream stable v0.23.0 (`033963227a3b54803ae00c5ef0f0f6fe97f5549d`) was released; v0.21.0 is `2f636330cc6e28bfe1d22f741eda6db34a192d39` and v0.22.0 is `a9a0a163dc89e7945b2612b9d61488e7a157fa26`. Before integrating it, a read-only dry merge of this branch with v0.23 measured how the fork delta collides with upstream (1,227 upstream commits since v0.20; 3,481 upstream-changed paths; 453 fork-changed paths; 208 changed by both). The fork's 117 Windows-only leaf files produced **no conflicts**; every conflict was in a shared upstream file the fork still edits. The conflicted-file count is now the progress measure for isolation.
+
+| Step | Change | Conflicted files vs v0.23 |
+| --- | --- | --- |
+| Start | — | 70 |
+| 1 | Restored 58 upstream workflows exactly; removed the fork-only `main` guard and schedule removals (automation policy now lives in repository settings) — `02920b3cf` | 50 |
+| 2 | Moved fork-added tests into sibling modules (`test_program_status_windows.py`, `test_os_env_launch.py`, `test_claude_native_fallbacks.py`); CI selectors updated — `b40becf3b` | 49 |
+| 3 | `bridge.py`: upstream `shlex` quoting (`a8e63446f`), upstream hook construction with append-only Windows overrides (`e47acb505`), upstream mux argv shape (`ca3497414`); conflict blocks in `bridge.py` 14 → 8 | 49 |
+| 4 | Runner/host/server upstream shape (`87c7e4d6c`, new `omnigent/host/runner_process_stop.py`); harness leaf modules (`ac3ac709e`, new `omnigent/inner/codex_windows_env.py`, `omnigent/inner/pi_windows_auth.py`, `omnigent/native/windows_tool_observer.py`); web fork edits outside upstream hunks (`eb4523f45`). Runner/host/server 19→9 (kept: `runner/_entry.py` 7, `runner/routing.py` 1, `cli.py` 1 shared lifecycle); harness leaf files 20→1 (`chatStore.ts`); `WorkspacePicker.tsx` 0 | 34 |
+
+Every step is behavior-neutral: generated hook settings were compared byte-for-byte on both platforms, collected test IDs are unchanged, and owning test suites show the same pre-existing native-Windows failure sets before and after. Remaining `bridge.py` conflicts include shared-policy fixes (prompt-ready marker, relay token ownership, trust prompt) that should be kept or proposed upstream rather than hidden in a Windows leaf.
+
+Evidence and reusable scripts: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v023-isolation-preview-20261130` (`README.md`, `measure-conflicts.ps1` for the whole-tree dry merge, `show-conflict-hunks.ps1` for per-file 3-way hunks). The isolation work lives on the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent` (branch `windows-parity/v0.20-isolation-p3-p5`, pushed to origin at `eb4523f45`; no other worktrees or local branches). Remaining conflicts after step 4 (34 files) include version/lock/pyproject files (`.pre-commit-config.yaml`, `pyproject.toml`, `uv.lock`, `omnigent/version.py`, `integrations/slack`, `sdks/python-client`, `sdks/ui` pyproject), which resolve by taking upstream and reapplying the real Windows pins, plus about 20 test files. The tooling is `measure-conflicts.ps1 -Label <X>` and `show-conflict-hunks.ps1 -Path <file>`.
+
+Next step: create `windows-parity/v0.23-integration` and a history-preserving merge of v0.23.0. Known integration risks: v0.23 changes the pane-liveness probe from `list-panes` to a `display-message` conditional format (psmux support unknown), and the Windows evaluate-policy hook drops the v0.23 relay-curl/policy cache (intentional parity; record it). Coordinated remote CI budget: 0 of 5 used; GitHub Actions stays disabled repository-wide, and runs are triggered manually by the user only.
+
+## Gate 0 execution checkpoint (2026-11-02)
+
+See [the current Gate 0 review](GATE-0-REVIEW-2026-11-02.md) for fresh source
+verification, finite per-ID keep/defer decisions, actual test failures and
+the approved same-v0.20 rehearsal. The user explicitly approved conservative
+dispositions and **five additional coordinated remote rounds: 0/5 used**;
+the earlier three used rounds remain historical. No new publication occurred.
+Gate 0 remains open pending final reconciliation; F's complete census has
+not started. #35 acceptance remains complete, not queued or repeated.
+
+Focused current-plan tests: 128 passed / 2 macOS skips; separate auth/checkout
+selection: 87 passed / 29 skipped / 2 failed. Electron local auth suite: 48
+passed. Legitimate official pnpm discovery works, but the unchanged whole-web
+formatter exits 1 on 1,469 checkout files. No test weakening, mass checkout
+rewrite, security-policy change or excluded-file publication was performed.
+
+## Resumed acceptance and organization planning (2026-11-01)
+
+Resumed in the selected `omnigent-v020-isolation` worktree. Full HEAD and live
+origin match `752eb023e82b40bb23b37d081c7e39b547815412`; the index is empty.
+The three older excluded files and all local complete-plan documents were
+reread/preserved. No commit, push, dispatch or rerun was performed. Budget
+remains **3/5 reset rounds used, two left**; round 4 is not allocated.
+
+Existing Fork **41340485909**, Lint **41340488144** and Integration
+**41340490724** completed successfully at that full SHA. Actual desktop
+pre-upload checking, CLI record/reverification, clean-wheel smoke install and
+the disposable installer/uninstaller roundtrip succeeded. Downloaded evidence
+is external in `v020-isolation-implementation-20261101/remote-752eb/`.
+
+Independent read-only verification accepted the actual CLI manifest and desktop
+ZIP at the same SHA. Desktop: **149,172,502 bytes**, SHA-256
+`280f618bed909e020940bd5cc84068f1dbe365452ddd56783e318dcf32c2849c`;
+ASAR version `0.20.0`, exact source SHA, build `dev`, main `src/main.js`.
+The existing startup execution auditor accepted exactly **3 required cases**,
+all executed with no skips/failures/errors. Broad raw XML contains **4,556
+testcase records, 233 skips, no failures/errors**. This closes #35's round 3
+automated artifact acceptance, not GUI, vendor, signing or production acceptance.
+
+All other unchecked A–E items below remain unfinished. Gate 0 has not closed;
+F's accepted-source freeze and complete census have not started. Historical
+pause/status sections below retain their original evidence and completed
+substeps, not current live Actions status. New contracts and follow-up batches
+still need their applicable implementation/publication limits reconfirmed.
+
+## Historical execution state: paused for new-session handover
+
+The implementation session is **paused**, not hung or complete. No local worker
+or foreground validation task remains active. Already dispatched GitHub Actions
+may continue independently; do not cancel or redispatch them on session restart.
+Read [the new-session handover](WINDOWS-ISOLATION-HANDOVER-2026-11-01.md) before
+resuming. The first step is source/worktree verification and then exact-SHA
+round 3 result/artifact acceptance (#35), not repeating publication.
+
+Completed planning (#24–26 in the chat checklist) remains complete. Pending
+desktop acceptance is queued for resume; C #8, E #37 and packages F–I remain
+unfinished. The checklist uses `not-started` for paused work because it has no
+paused state; that does not erase already published work. Nothing is marked
+complete merely to end the session. Local plan edits and this handover are
+uncommitted; no extra publication round is allocated. Budget remains **3/5 used,
+two remaining**. The latest status paragraphs below are snapshots, not live
+claims about Actions after the handover was written.
+
+### Mandatory carryover of unfinished work
+
+The new session inherits **all unfinished A–E tasks and all planned F–I
+tasks**, including partially completed items with completed audit/extraction
+substeps. This is a continuation of the same plan, not a reset or replacement.
+The checked completion of an audit does not close its unresolved correction,
+security decision, publication or human acceptance. Preserve original IDs,
+existing evidence, local exclusions, dependencies and the remaining allowance.
+
+- [x] #35: actual round 3 desktop/CLI artifacts and source-matched test evidence
+   accepted at 752eb023e as recorded above; no repeated publication.
+- [ ] C #8: decide and verify executable-filename/argv/support/cleanup contract.
+- [ ] #13/#14: review excluded Electron auth edits and actual discovery behavior;
+   keep daemon/cache policy and required frontend gates unchanged.
+- [ ] #16/#25: finish structured-encoding and distinct concurrency/privacy
+   decisions; audit evidence is retained, no lock/ACL fix is implicitly complete.
+- [ ] #27/#36: resolve legitimate pnpm/normal-hook reproducibility and record
+   actual gates, not the earlier direct-tool substitute.
+- [ ] Selective D #18–28, #1/#17/#32/#34 REVIEW and human/vendor limits: review
+   the existing rows and outstanding acceptance, preserve sufficient seams/tests,
+   record explicit keep/defer decisions rather than silently clearing them.
+- [ ] E #37: select exact source/target and perform the bounded rehearsal and
+   scorecard; do not implicitly integrate a new upstream release.
+- [ ] Carry local plan/map/README/handover edits into a later reviewed package
+   only when publication is justified and authorized; no status-only extra push.
+- [ ] After Gate 0: execute F census, G all-point decisions, H approved batches,
+   and I measured acceptance/handoff. These are planned, not already executed.
+
+Projects #29–31 and other explicitly unapproved capabilities stay visible as
+separate scope; carryover does not authorize them. On resume reconstruct the
+chat checklist from this section and the handover, verify current evidence,
+and mark only the task actually being worked on in progress. Nothing is dropped
+because the session ended or the interface has no paused state.
+
+## Current continuation: round 3 published; complete follow-up plan
+
+On 2026-11-01, selected HEAD and live origin were reverified at
+**`752eb023e82b40bb23b37d081c7e39b547815412`**, branch
+`windows-parity/v0.20-isolation-p3-p5`. Normal commit and push hooks passed;
+the desktop checker/gates and #22 test-only contracts are published. The
+final pre-publication selection passed **184 tests in 8.28s**. Both flagged
+runner test files were reread and have no working-tree diff against this HEAD.
+Only the three older excluded launcher/Electron paths remained dirty; index
+empty. **Active reset budget: 3/5 used, two remaining.**
+
+Exact-SHA Lint **41340488144** and Integration **41340490724** passed. Fork
+**41340485909** passed both preparation jobs and Linux compatibility; native
+Windows was running at the latest read. New-SHA artifact acceptance
+remains pending. Do not relabel earlier artifact checks as 752eb023e results.
+No further push, dispatch, rerun or budget reset is part of this plan update.
+
+The user requested a complete inventory and another simplification/separation
+review **after the current plan finishes**. Packages F–I below extend the
+existing map, original IDs 1–37 and A–E work rather than restart them. This
+update authorizes planning, not implementation of newly discovered candidates.
+Current publication acceptance can continue while the follow-up is planned.
+This local plan/map update passed normal scoped hooks and **41 register and
+workflow-preservation tests in 3.14s**; local documentation links resolve.
+The strict v1 map still has 34 rows covering IDs 1–37. No census-tool/runtime
+implementation, speculative schema change or separate manual registry was added.
+
+## Historical round 2 acceptance and round 3 allocation
 
 Latest HEAD and live origin were reverified at
 **`0cc1d8063ce5d7b2ab5df67231b29ed481a09bc7`** in the selected worktree.
@@ -308,7 +450,7 @@ shared application policy; more leaf files alone do not demonstrate success.
 
 - Worktree: `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v020-isolation`.
 - Branch: `windows-parity/v0.20-isolation-p3-p5`.
-- Latest published basis: `0cc1d8063ce5d7b2ab5df67231b29ed481a09bc7`.
+- Latest published basis: `752eb023e82b40bb23b37d081c7e39b547815412`.
 - Original extraction basis: `e1714c416d2608f7bfd5bf4ea93ee81b108d7311`.
 - Validated v0.20 integration: `a67684ae0fc2299c8efc2e5f37824c71c8f044a6`.
 - Exact upstream v0.20: `bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee`.
@@ -316,8 +458,9 @@ shared application policy; more leaf files alone do not demonstrate success.
 Implementation was requested on 2026-11-01. Packages A/B and C #11/#12/#15
 are published; Windows/cache acceptance passed at 836f308e after the distinct
 round 3 failure. The C #11 ANSI follow-up and D #36 checkout contract are
-published and remotely validated. D #35 CLI is published with remote manifest
-acceptance pending; its desktop follow-up is local. Local #13 Electron files
+published and remotely validated. D #35 CLI manifest acceptance passed at
+0cc1d8063; its desktop follow-up and #22 tests are published at 752eb023e,
+whose artifact acceptance remains pending. Local #13 Electron files
 and the #8 safe-launcher test remain excluded; they are not implicitly
 authorized for this publication. Older dated paragraphs describe their
 original checkpoints, not the current source or renewed allowance.
@@ -363,7 +506,7 @@ payback; P2 maintains/selectively refines seams; P3 is separate support work.
 | 19 | Shell/vendor CLI/native environment/hooks | P2: actual-shell/version fixtures and kwargs; keep shared hooks/readiness policy. |
 | 20 | Owned shutdown/process replacement | P1/P2: ownership, creation-time and grace contracts; distinguish Stop, Interrupt and Quit. |
 | 21 | Capture/control/WebSocket/attach | P2: capability, resize, reconnect and read-only agreement; raw support belongs to #29. |
-| 22 | Runner transport locator/endpoints | Existing seam sufficient. Local test-only cache/client-close/cancel assertions added to nearest scenarios and candidate two-OS gate; actual HTTP/WS/auth acceptance and other routing audits remain separate. |
+| 22 | Runner transport locator/endpoints | Existing seam sufficient. Test-only cache/client-close/cancel assertions and candidate two-OS gate published at 752eb023e; actual HTTP/WS/auth acceptance and other routing audits remain separate. |
 | 23 | Host listing/worktrees/filesystem/probes | P2: drive/UNC/reparse/containment matrices; keep traversal and grants shared. |
 | 24 | Attachment handles/DACL/aliases/collisions | P1 safety/P2 maintenance: verify fixed-volume/UNC refusal coverage, retain private alias tests; vendor reads separate. |
 | 25 | Credential privacy/locking/provenance/TLS | P1 audit: disposable concurrency and Windows privacy facts before R; preserve formats and trust domains. |
@@ -398,9 +541,13 @@ original IDs, evidence, publication state and next work.
 | A | Preflight; #1/#13/#17 closeout and existing #8 safe regression | Validated locally; current source/owner records reconciled and local test reachability corrections recorded. The prior 96ee results and follow-up work remain distinct. |
 | B | #32 → #33/#34, then package validation | Published at 15f11e with normal hooks and integrated CI; maintenance and executed-startup gates passed again at 836f308e. Historical local suite counts remain separate; broader contracts remain review work. |
 | C | #15 ownership and #11/#12 transports; #8 separate | Published at 3c191, ANSI correction at 836f308e; transport and actual cache/reinstall/refusal/uninstall acceptance passed at 836f308e. #8 API and #16/#25 locking/privacy changes are not implemented. |
-| D | Evidence-based #14/#18–28 refinements and #35/#36 | #36 published at 836f308e; pnpm wrapper/broad hooks open. #35 CLI published/accepted at 0cc1d8063; desktop checker/tests/gate local. #22 cache/close/cancel protection is locally verified and test-only; other gaps remain selective. |
+| D | Evidence-based #14/#18–28 refinements and #35/#36 | #36 published at 836f308e; pnpm wrapper/broad hooks open. #35 CLI accepted at 0cc1d8063; desktop checker/gate and #22 tests published at 752eb023e, artifact acceptance pending. Other gaps remain selective. |
 | E | #37 rehearsal/scorecard and justified upstream-covered retirement | Not started; needs a selected exact target and validated basis. |
-| Publication | Local commits/push/Actions limits | Reset round 2 accepted at 0cc1d8063; all three workflows passed and CLI manifest verified. Round 3 desktop/D22 package allocated, not published; three rounds remain until push. |
+| F | Complete post-plan Windows integration census | Planned here; begin after A–E closeout gate, extend #32/#34 without a second manual register. |
+| G | Evidence-based simplify/separate review | Planned; review every F point and rank candidates, including keep/delete/upstream decisions. |
+| H | Approved small implementation batches | Planned; only selected G candidates, classify E/R/F separately and obtain applicable limits. |
+| I | Measured acceptance and recurring maintenance | Planned; repeat scorecard/rehearsal and hand over a source-matched inventory. |
+| Publication | Local commits/push/Actions limits | Reset round 3 published at 752eb023e; Lint/Integration and preparation passed, fork/artifacts pending. Three rounds used, two remain; no follow-up publication allocated. |
 
 Dependency order: A first, then B. #33 and #34 can proceed independently once
 #32 defines the map. C can progress independently after A; separate topics and
@@ -436,7 +583,7 @@ Exact argv may require a support/API decision. Preserve existing native/signing
 defaults until explicitly reviewed; pure rendering extraction alone would keep
 the reproduced percent/ampersand defects.
 
-### Artifact consistency (#35), local implementation
+### Artifact consistency (#35), implementation and acceptance boundaries
 
 `verify-windows-bundle-provenance.py` is a separate stdlib checker, not an
 assembler rewrite. It inspects one of each lockstep package's actual METADATA,
@@ -476,7 +623,253 @@ the checker ran remotely or that a provenance record was uploaded.
 Do not attribute the checker or manifest to the completed 836f308e Actions or
 historical bundles. It was subsequently published at 0cc1d8063; exact-SHA
 remote manifest acceptance passed against the actual downloaded record and
-contents. Desktop follow-up remains local; its gate needs later remote proof.
+contents. Desktop follow-up is published at 752eb023e; its new-SHA artifact
+gate and downloaded ZIP still need acceptance.
+
+## Complete follow-up: inventory, simplify, separate, measure
+
+### Objective and success criteria
+
+The goal is the smallest maintainable Windows delta in upstream-changing
+owners, not the largest number of Windows modules. Shared application policy
+stays upstream-owned; OS mechanics use narrow existing leaves and stable
+facades. Prefer removing an obsolete fork hunk or upstreaming a portable
+correction over relocating portable policy into a Windows-only layer.
+
+The follow-up succeeds when every discovered Windows-sensitive point has a
+reviewed owner, consumer contract, disposition, test/evidence link and support
+limit, and selected changes demonstrably reduce shared reconciliation work
+without losing behavior. Unsupported or deliberately retained points count
+as reviewed only with a reason and owner; they do not become supported.
+
+### Gate 0: finish or explicitly disposition the current A–E plan
+
+Do not call the current plan finished merely because selected Actions pass.
+Close finite work, or explicitly record a maintainer-approved defer/keep with
+its reason, owner and reopening condition. No blanket closure of REVIEW rows.
+
+| Remaining item | Required completion or explicit disposition |
+| --- | --- |
+| #35 / publication | Automated round 3 acceptance complete at 752eb023e: actual desktop gate/ZIP, CLI manifest/roundtrip and raw startup/broad evidence verified. Keep GUI/signing acceptance separate. |
+| #8 launcher | Verify all executable-filename consumers and support/cleanup contract; decide restricted forwarding, a reviewed launch-description migration, or a separately authorized native distribution. Pure E cannot fix `%*`. |
+| #13 / #14 Electron | Preserve local auth-only edits until reviewed and validated with the required whole-web pnpm gate. Reproduce discovery under an actual minimal-PATH launch before changing precedence. No implicit state/cache migration. |
+| #16 / #25 | Classify structured producer/reader pairs and lock purposes. Windows non-exclusion is proved, but refresh/lost-update and ACL claims require separate synthetic causal evidence and a decided contract. Audit complete is not fix complete. |
+| #36 / #27 | Reproduce normal checkout/setup/hooks using legitimate tool discovery and frozen dependencies. Direct Prettier is not the literal pnpm gate; no fake shim, preflight bypass or broad checkout rewrite. |
+| Other selective D points | Record nearest existing coverage and either a justified maintain decision or a concrete gap. Do not refactor every existing leaf. |
+| E / #37 | Freeze exact source/target and execute a bounded comparable rehearsal/scorecard. A same-v0.20 characterization is an option, not an implicit next-release merge; any different target must be selected by exact tag/SHA. |
+
+Items #29–31 remain separate capability, security and distribution projects.
+They are not prerequisites for finishing maintenance isolation. User/vendor
+acceptance not performed stays explicit rather than blocking all documentation
+or being inferred from unit tests. After the gate, freeze the accepted source
+SHA for F; if deferred items are later changed, refresh affected census rows.
+
+### F: complete integration census, extending #32 and #34
+
+**F1 — Freeze scope and provenance.** Record full accepted fork SHA, current
+exact upstream stable SHA, previous upstream SHA, actual merge base, tracked
+tree, local exclusions and test/artifact/toolchain identities. Read from Git
+blobs or a clean owned checkout; never mix excluded worktree edits into a
+published-source census. No real credentials, installations or foreign state.
+
+**F2 — Discover through independent views, then reconcile their union.**
+
+1. Existing 34 boundary rows, original 31 points, additions #32–37, historical
+   release/P0 ledgers, tests, maintained support docs and contributor recipes.
+2. All tracked files by domain, not only names containing `windows` or code
+   containing `IS_WINDOWS`. Include platform dispatch, Win32/ctypes flags,
+   POSIX-only facilities, default codecs, file locking, path/environment case,
+   shell/executable assumptions, optional imports and explicit refusals.
+3. Actual consumers: imports, calls, facades/reexports, injection targets,
+   subprocess/CLI construction, configured or string-based loading and bridge
+   protocols. Static parsing is a discovery aid, not dynamic reachability proof.
+4. Current exact-stable-to-fork residual and historical cumulative fork delta,
+   including renames, deleted/moved symbols, mixed portable fixes, test-only
+   portability, scripts/build/workflow changes and clean merge resolutions.
+5. Collection versus execution, skips, optional prerequisites, native boundary
+   scenarios and relevant manual/vendor flows. Green tests prove only their
+   selected behavior, not discovery completeness.
+
+Keep both diff views: at the planning snapshot 752eb023e, previous-stable
+d43340fe → fork has **1,596 changed paths**, including imported upstream;
+current stable bfd8ab56 → fork has **453 residual paths**, not automatically
+Windows-only. A read-only prefix/equal comparison with the map finds 155 and
+146 mapped paths respectively, leaving 1,441 and 307 for review. These counts
+are path triage, not missing features or defect totals. A lexical/name scan
+found **261 candidates among 6,938 tracked paths**; markers can miss indirect
+assumptions and produce false positives. Freeze/rerun these counts after Gate 0.
+
+**F3 — Cover every domain.**
+
+| Census domain | Original IDs / required boundary questions |
+| --- | --- |
+| Platform/process primitives and lifecycle | #18–20, #26: argv, shell consumer, env, groups/signals/creation identity, ownership, cancellation, failure cleanup and replacements. |
+| Every current harness and vendor entry path | #8–12, #19: SDK/subprocess/native scope, versioned hooks, worker/catalog probes, executables, auth/MCP/bridge transport. Do not restore old harness paths. |
+| Terminal/mux/capture/control/browser attachment | #2/#3/#17/#18/#21/#29: dialect, status unknowns, raw versus grid, resize/reconnect/read-only/auth and backend capabilities. |
+| Runner/host/server/runtime | #11/#12/#20/#22/#23: supplied execution platform, local versus remote environments, TCP/UDS/WS, cache and close ownership, daemon records/worktree registry and service refusals. |
+| CLI/onboarding/REPL/config/data/logs | #13/#14/#16/#23/#25/#27: overrides, migration and precedence, encoding and locking, environment provenance and launch-time behavior. |
+| Auth/credentials/refresh/trust/privacy | #13/#16/#25: formats, atomic writes, lock purposes, ACL trust domains, fallback/refusals, TLS; no real secrets or unauthorized network. |
+| Filesystem/worktrees/attachments | #7/#23/#24/#30: drive/UNC/ADS/case/reparse, containment, aliases, handle ownership, collision cleanup and vendor read support. |
+| Web/Electron/editors/independent SDKs | #7/#13/#14/#20/#28: paths, discovery/update policy, quit, origin/CORS, package boundaries; SDKs must not acquire core-only dependencies. |
+| Install/uninstall/build/distribution | #6/#15/#27/#28/#31/#35: both bundle and `install_oss` families, shell templates, compiled launcher source, assets, resource metadata, wheels/ZIPs and actual uv layouts. |
+| CI/developer/deployment/docs/tests | #1/#4/#5/#17/#27/#32–37: just/hooks, toolchains/markers, all applicable scripts/deploy recipes, fixtures, support claims and source-matched reachability. |
+
+**F4 — Record one point per meaningful contract, not one marker per line.**
+Use the existing map as canonical owner data and extend its rows only where
+needed. Plan an explicit versioned extension for symbol/consumer detail;
+the current v1 validator accepts fixed fields/IDs 1–37, so do not insert new
+fields/IDs and silently break it. Keep v1/historical fixture compatibility
+tests, and keep workflow policy outside the register. Packages F1–I are work
+steps, not new IDs pretending to be inventoried integration points.
+
+Each detailed point should record: stable point key; existing roadmap IDs;
+source SHA/path/symbol and old/moved path; host versus execution platform;
+entry points/callers and public/injection contract; shared-policy owner versus
+OS-mechanics owner; files/imports/env/dependencies; supported fallback/refusal;
+existing tests, actual execution/skips and manual limits; classification A/E/R/F;
+decision/evidence/risk; result SHA and unresolved/reopening condition.
+Keep provenance per field where evidence differs. Generate source-qualified
+reports/scorecards from canonical data, not a second manual inventory database.
+
+**F5 — Completeness gate.** Every tracked domain is reviewed or explicitly
+excluded with a rationale; every discovered candidate is mapped/classified or
+has a named unresolved owner; every residual fork-delta path is dispositioned,
+including portable/non-Windows and generated/documentation changes. Review both
+ends of renames and discovered consumer chains, including intentional orphans.
+Check advertised support against code and reachable tests. A reviewer repeats
+an independent discovery view and resolves omissions. Zero unexplained items
+is the gate; zero markers, zero skips or zero Windows branches is not.
+
+### G: review every point and rank simplification candidates
+
+For each F point choose and justify: **keep existing seam**, **neutral extract**,
+**consolidate repeated mechanics**, **upstream portable change**, **remove
+upstream-covered/obsolete delta**, **correct separately**, or **defer/project**.
+Maintain these point decisions separately from semantic release-ledger actions
+`REPLAY`, `RECONCILE`, `DROP-UPSTREAM-COVERS`, `DROP-OBSOLETE`, `REVIEW`.
+Every drop requires actual target code and contract/test evidence; a same path,
+matching marker or old green run is insufficient.
+
+Rank by shared-owner churn/overlap across exact releases, repeated mechanics,
+manual reconciliation cost and safety benefit, against API/policy coupling,
+verification effort and support risk. Record evidence and uncertainty; do not
+rank by leaf count or speculative time saved. Apply these decision rules:
+
+- Keep a good existing seam; prefer a thin stable facade over a new registry,
+  generic Windows application framework or common Python/JS runtime dependency.
+- Extract only OS mechanisms with explicit caller inputs. Shared readiness,
+  grants, auth/trust, lifecycle, traversal, protocol and update policy stay shared.
+- Resolve unsafe/ambiguous contracts before extraction. E preserves observable
+  behavior; encoding/fallback/API changes may be R even when only a few lines.
+- Do not consolidate daemon liveness, registry/cache exclusion and token refresh
+  locks merely because all mention `fcntl`; compare lifetime and trust domains.
+- Portable producer/reader or helper corrections may belong upstream, not in a
+  Windows leaf. Delete only after exact-target coverage and callers are proved.
+
+**Preliminary review seeds — not a complete census or approved changes:**
+
+| Seed / IDs | Verified current anchors and next decision |
+| --- | --- |
+| Launch/shutdown chains / #18–20/#26 | `_proc.spawn_kwargs`, `_windows_shutdown.send_ctrl_break`, shutdown scopes and CLI callers: trace ownership first; retain distinct signaling/creation-time contracts. |
+| Vendor shell/environment preparation / #9/#19 | `runner/native/windows_env.py::psmux_claude_env_unset`, Claude/Codex executable preferences and `windows_powershell.py::prepare_native_powershell_env`: enumerate actual callers and consumer shells before considering consolidation. |
+| Data/config/log ownership / #13/#16/#23 | `process_logging.data_dir`/`logs_root`, CLI migration, host/server path resolvers and REPL logs: compare precedence and lifetime; do not merge daemon/cache/config locations by assumption. |
+| Lock families / #20/#23/#25 | `host/daemon_lifecycle.py::record_flock_is_held`/`write_daemon_record`, runtime `_git_common_dir` and token locks: compare liveness, exclusion, rewrite-in-place and crash semantics using disposable tests. |
+| Structured text and state / #16/#25 | `server/admin_list.py::resolve_data_dir`/`MtimeCachedIdentitySet`, onboarding `_STATE_PATH` and auth writers/readers: confirm formats/legacy encodings before R; implicit encoding alone is not a proved bug. |
+| Developer/installer/tooling duplication / #6/#15/#27/#35/#36 | Inventory scripts, compiled launcher/build inputs and CI/test helpers; reuse only identical mechanisms, preserve installer ownership and workflow eligibility policies. |
+
+Output a ranked shortlist with exact owned paths/symbols, before/after boundary,
+preserved API/behavior, A/E/R/F classification, dependencies, tests, measurable
+benefit, risk, rollback and approval needed. Include explicit maintain/no-change
+decisions for well-separated areas. Do not promise that every seed warrants E.
+
+### G organization/naming review and H/I guide deliverables
+
+Explicitly review organization of Windows mechanics into cohesive directories
+and descriptive filenames, using F's complete census rather than a blanket
+move of every Windows-sensitive file. This extends #32/#34 and F–I; it does
+not replace unfinished A–E items or introduce new integration point IDs.
+
+- F records existing path/symbol, all consumers, canonical policy owner,
+   platform leaf, tests and support limits. Retain the current canonical map;
+   detailed inventory needs its planned compatible versioned extension, not
+   another hand-maintained registry.
+- G proposes a per-domain layout and naming convention, preferring existing
+   cohesive directories. For every proposed move/rename record old/new paths,
+   preserved imports/facades and injection targets, packaging/CLI/workflow
+   references, measurable maintenance benefit, verification, rollback and
+   approval. Explicit no-move decisions are valid. Do not create one cross-stack
+   Windows directory or relocate shared auth/lifecycle/protocol/update policy.
+- H performs only reviewed small neutral move/extraction batches, separately
+   attributed from portability corrections or new contracts. Preserve public
+   entrypoints and independently installable SDKs; check both Windows and POSIX
+   consumers and packaged contents. No big-bang directory reshuffle.
+- I delivers a maintained `docs/windows/WINDOWS-INTEGRATION-GUIDE.md`, linked
+   from the existing README, explaining directory/filename conventions, shared
+   versus Windows ownership, entrypoints/facades, supported fallbacks, tests,
+   exact-stable integration steps, inventory refresh and rollback. Link a
+   source-qualified inventory generated from canonical data, including original
+   IDs, owners, integration points/consumers, decisions and unresolved limits.
+
+Guide/inventory completeness and reference/import/package preservation are
+acceptance criteria. More directories, renamed files or Windows modules alone
+do not prove reduced release-maintenance cost. Layout and implementation remain
+gated by Gate 0, the census/review and applicable fresh scope/budget approval.
+
+### H: implement only approved, finite simplification packages
+
+Choose the highest evidenced low-risk candidates; do not implement the entire
+census in one refactor. Start with neutral mechanics or proved upstream-covered
+retirement, then separate R packages after their contracts/reproducers. New
+capabilities require separate scope. Use attributable topic commits; preserve
+public facades and real test injection owners. Obtain fresh applicable local,
+commit/push/Actions/validation limits before work outside the current allowance.
+
+Delegate independent inventories/mechanical tests to the requested cheap model;
+the coordinator owns ambiguous API/policy choices and final reconciliation.
+Supply exact source/paths/evidence limits, require actual identity and inspect
+diffs. Serialize index/native resource work. No global settings, history rewrite,
+main promotion, production/signing/native-default/WSL or foreign-state changes.
+
+For each batch: baseline tests/reproducer → minimal change → nearest unit tests
+→ genuine component/CLI/browser e2e where the feature/boundary needs it → normal
+hooks → exact-SHA Windows/POSIX checks → affected artifacts/manual acceptance.
+Reuse sufficient existing scenarios/fixtures. Keep failed attempts/skips honest;
+static imports and facade presence do not prove dynamic callers/signatures.
+Record point disposition/result SHA immediately after each major step in the
+map, roadmap, generated report and chat plan. Roll back with a normal revert
+if needed; never rewrite published history or delete unowned runtime state.
+
+### I: prove maintainability, then make the inventory repeatable
+
+Before/after scorecard at fixed source/target/input closures:
+
+| Metric | Desired evidence, not a fabricated target |
+| --- | --- |
+| Windows mechanics in shared hot owners | Fewer touched shared paths/symbols/hunks and simpler caller branches; moving the same policy elsewhere does not count. |
+| Upstream overlap and reconciliation | Changed/moved consumer contracts and resolutions per exact stable pair; track real review effort separately from synthetic conflict counts. |
+| Repetition and retirement | Repeated argv/encoding/process/CI mechanisms removed and proved upstream-covered fork hunks retired; retain distinct policies. |
+| Boundary stability | Preserved facades/injection owners, forbidden dependency/cycle checks and independently installable SDK tests. |
+| Inventory/validation coverage | Discovered/mapped/unresolved point and path totals; actual required execution/skips, support limits and open decisions. |
+| Release maintenance burden | Pins maintained through existing profiles, normal hooks, source-matched artifacts and fewer manual special cases; no universal timing-savings claim. |
+
+Repeat #37's bounded rehearsal against the same exact target/input closure
+where comparable; use an owned disposable checkout only with permission. A
+future stable integration needs its own selected tag/SHA and allowance. Reject
+or revise extractions that add coupling without evidence of reduced burden.
+
+Final handover: accepted full SHA/refs, current canonical map and generated
+census, decisions including keep/defer/drop evidence, executed tests/skips,
+artifact consistency and human/vendor limits, scorecard, rollback and next
+remaining priorities. Per future release, refresh the residual/cumulative diff,
+rediscover changed/new callers and audit clean merges; periodically repeat the
+full census so non-marker Windows assumptions cannot disappear from review.
+
+**Execution order:** current A–E closeout → F inventory → G reviewed shortlist
+→ H approved batches → I measurement/acceptance. F–I planning can occur while
+current Actions run, but only preparatory plan design is concurrent. F1's
+accepted-source freeze and F2–F5's complete census start after Gate 0 closes;
+the selective planning probes above are not that census. Execution does not
+bypass the closeout or permission gate.
 
 ## Verification and acceptance
 

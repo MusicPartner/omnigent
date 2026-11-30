@@ -7,6 +7,8 @@ record is [`../windows-first-class-support-adr.md`](../windows-first-class-suppo
 
 Use this folder as the product/engineering workspace for native Windows support:
 
+- [`WINDOWS-ISOLATION-ROADMAP.md`](WINDOWS-ISOLATION-ROADMAP.md) - current A–E implementation status and gated post-plan F–I census, simplification review, approved batches and measured handover.
+- [`WINDOWS-INTEGRATION-MAP.json`](WINDOWS-INTEGRATION-MAP.json) - canonical owner register covering original IDs 1–31 and maintenance IDs 32–37; broad boundary coverage is not an exhaustive symbol/consumer census.
 - [`UPSTREAM-DIRECTION-0.20.md`](UPSTREAM-DIRECTION-0.20.md) - exact-stable rationale, dated upstream PR states, scoped security backports and next-release Windows acceptance gates; not candidate validation.
 - [`ISOLATION-PLAN-0.19.md`](ISOLATION-PLAN-0.19.md) - v0.14 contract review mapped to the validated v0.19 baseline; contract tests/primitives first, shared terminal preparation second. Runtime work is not started.
 - [`RELEASE-INTEGRATION-0.19.md`](RELEASE-INTEGRATION-0.19.md) - integration decisions, immutable evidence links and support limits.
