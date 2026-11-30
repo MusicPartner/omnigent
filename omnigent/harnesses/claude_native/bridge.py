@@ -44,6 +44,7 @@ import queue
 import re
 import secrets
 import select
+import shlex
 import socket
 import socketserver
 import stat
@@ -113,7 +114,6 @@ from omnigent.native.mux import (
     terminal_mux_exit_status,
     terminal_mux_load_buffer_args,
 )
-from omnigent.native.shell import shell_join
 from omnigent.tools.base import Tool, ToolContext
 from omnigent.util.reasoning_effort import CLAUDE_EFFORTS
 
@@ -2358,26 +2358,16 @@ def build_mcp_config(bridge_dir: Path, *, python_executable: str | None = None) 
     }
 
 
-def _shell_join(parts: list[str]) -> str:
-    """Quote an argv vector for the shell Claude uses to run hooks."""
-    return shell_join(parts, consumer="posix")
-
-
-def _shell_quote(value: str) -> str:
-    """Quote one shell value for a generated hook command."""
-    return _shell_join([value])
-
-
 def _pin_runner_tmpdir(command: str) -> str:
     """Run a generated POSIX command with the runner's temp root."""
     if IS_WINDOWS:
         return command
-    return f"env TMPDIR={_shell_quote(str(_TRUSTED_PARENT))} {command}"
+    return f"env TMPDIR={shlex.quote(str(_TRUSTED_PARENT))} {command}"
 
 
 def _python_hook_command(parts: list[str]) -> str:
     """Build a Python hook command pinned to the runner's temp root."""
-    return _pin_runner_tmpdir(_shell_join(parts))
+    return _pin_runner_tmpdir(shlex.join(parts))
 
 
 def _python_hook_settings(parts: list[str], *, stderr_file: Path | None = None) -> _JsonObject:
@@ -2386,7 +2376,7 @@ def _python_hook_settings(parts: list[str], *, stderr_file: Path | None = None) 
         return cast(_JsonObject, windows_command_hook(parts, stderr_file=stderr_file))
     command = _python_hook_command(parts)
     if stderr_file is not None:
-        command += f" 2>> {_shell_quote(str(stderr_file))}"
+        command += f" 2>> {shlex.quote(str(stderr_file))}"
     return {"type": "command", "command": command}
 
 
@@ -2495,7 +2485,7 @@ def build_hook_settings(
     # Claude blocks on the hook. POSIX uses a shell appender to avoid an
     # interpreter spawn; native Windows uses the stdlib hook directly because
     # its command shell has no portable equivalent of the POSIX pipeline.
-    deltas_quoted = _shell_quote(str(bridge_dir / MESSAGE_DELTAS_FILE))
+    deltas_quoted = shlex.quote(str(bridge_dir / MESSAGE_DELTAS_FILE))
     message_display_hook = (
         _python_hook_settings(
             [
@@ -2629,7 +2619,7 @@ def build_hook_settings(
         # replayed into the Python hook, which owns the direct-server
         # path and the phase-aware fail-closed contract — exactly the
         # pre-curl behavior.
-        relay_env_quoted = _shell_quote(str(bridge_dir / _TOOL_RELAY_ENV_FILE))
+        relay_env_quoted = shlex.quote(str(bridge_dir / _TOOL_RELAY_ENV_FILE))
         evaluate_policy_parts = [
             python,
             "-I",
@@ -2748,7 +2738,7 @@ def build_hook_settings(
     if IS_WINDOWS:
         status_command = status_line_command(python, bridge_dir, chain_command)
     else:
-        raw_quoted = _shell_quote(str(bridge_dir / CONTEXT_RAW_FILE))
+        raw_quoted = shlex.quote(str(bridge_dir / CONTEXT_RAW_FILE))
         status_command = (
             f"p=$(cat); printf '%s' \"$p\" > {raw_quoted}.$$.tmp"
             f" && mv -f {raw_quoted}.$$.tmp {raw_quoted}"
