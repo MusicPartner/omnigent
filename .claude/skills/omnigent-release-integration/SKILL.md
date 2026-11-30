@@ -29,11 +29,24 @@ Save planning documents only when requested or required by the current workflow.
    for local implementation, commits, pushes, Actions and publishing in the
    [integration record](./assets/integration-record.md).
 
-The v0.19 and v0.20 integrations used dedicated branches, not promotion to
-main. Preserve the no-PR-to-main and no-WSL boundaries, and keep main's
-manual-only automation policy unless explicitly changed. Do not backport
+The v0.19, v0.20 and v0.23 integrations used dedicated
+`windows-parity/v0.<N>-integration` branches, not promotion to main. Preserve
+the no-PR-to-main and no-WSL boundaries, and keep main's manual-only automation
+policy unless explicitly changed. Do not backport
 generic proposals as established behavior or reuse one-off permissions.
+## Isolate before integrating
 
+Use one consolidated checkout. Create temporary per-integration worktrees or
+branches only when needed, and remove them afterwards. Back up evidence under
+`..\_evidence\<topic>-<date>\`. Reduce the dry-merge conflict surface on the
+isolation branch first, then branch `windows-parity/v0.<N>-integration` and
+merge the upstream tag with history preserved. Track both conflicted file and
+conflict block counts with the measurement helpers in
+[Windows lessons](./references/windows-lessons.md#isolation-measurement). v0.23
+dropped from 70 to 34 conflicted files over four isolation steps.
+
+Seam preference, Windows-only fork code, and test placement rules are in
+[Windows lessons](./references/windows-lessons.md#isolation-seams).
 ## Choose a strategy once
 
 Use the latest validated Windows integration as the next source, verified by
@@ -84,11 +97,14 @@ proposing further extraction.
 
 ## Delegate bounded work economically
 
-Use current model availability and user constraints, not historical price or
-availability claims. GPT-6 Luna was explicitly used for v0.19 bulk coding;
-other previously accepted choices included GPT-6.1 Sol and recent Haiku/Sonnet.
-These are preferences, not a requirement to override tool defaults without a
-current applicable model instruction.
+Use the user's current explicit model selection, not historical price or
+availability claims. The v0.23 selection was Claude Haiku 5.5 (Heroma)
+(llmManager) for bulk work and Claude Sonnet 5.5 (Heroma) (llmManager) for
+complex refactors and verification; use the exact display name from the tool's
+error list, since raw IDs were rejected. Explicit preferences do not override
+tool defaults without a current applicable model instruction. The coordinator
+plans, delegates and verifies actual diffs, because sub-agents can crash
+silently. Read-only Explore agents have no terminal, so give them exported files.
 
 | Work | Allocation |
 | --- | --- |

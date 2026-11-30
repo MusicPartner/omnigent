@@ -1,8 +1,36 @@
 # Windows integration lessons
 
-Reviewed 2026-10-31 against the v0.20 integration. These are demonstrated
+Reviewed 2026-11-30 against the v0.20 isolation pass and v0.23 preparation. These are demonstrated
 lessons, not permanent dependency versions or claims of support. Recheck the
 target's implementation.
+
+## Isolation measurement {#isolation-measurement}
+- Measure with the v0.23 preview helpers in `_evidence\v023-isolation-preview-20261130\`:
+`measure-conflicts.ps1 -Label X` dry-merges the working tree through a temporary
+index and writes `dry-merge-conflicts-<label>.txt` with file counts;
+`show-conflict-hunks.ps1 -Path <file>` reports per-file 3-way block counts.
+Track both file and block counts after each isolation step (v0.23: 70 to 34
+conflicted files over four steps).
+- A neutral-looking edit (even a comment) adjacent to an upstream hunk recreates
+a conflict. Verify each edit with `show-conflict-hunks.ps1`.
+
+## Isolation seams and tests {#isolation-seams}
+- Prefer, in order: a new leaf module (e.g. `omnigent/inner/codex_windows_env.py`,
+`omnigent/inner/pi_windows_auth.py`, `omnigent/native/windows_tool_observer.py`,
+`omnigent/host/runner_process_stop.py`); a decorator wrapping an upstream
+function (`windows_runner_stop`); an append-only `if IS_WINDOWS:` override placed
+after unchanged upstream lines; a module-end `if IS_WINDOWS:` rebinding.
+- Keep upstream lines byte-identical. Put fork imports on separate lines away
+from upstream-changed lines.
+- Keep shared policy upstream-shaped and flag it as an upstream candidate rather
+than forking it (e.g. claude_native bridge prompt-ready marker, relay token,
+trust prompt injection, `runner/_entry.py` lifecycle).
+- Fork-only tests go in sibling files (`*_windows.py`, `*_launch.py`,
+`*_fallbacks.py`) so upstream test files stay identical.
+- Workflows: keep upstream `.github/workflows` files byte-identical. Enforce fork
+policy (no schedules, no main guard) through repository settings: Actions is
+disabled repo-wide on the fork and the user triggers CI manually. Fork-only
+workflows live in `fork-housekeeping.yml`, `fork-release-ci.yml` and `upstream-sync.yml`.
 
 ## Historical intent and current ownership
 
@@ -55,6 +83,23 @@ target's implementation.
   records it while the editor clears it. Expect the exact prelude; do not strip
   arbitrary data to satisfy a payload check. A raw-reader fixture validates
   framed composer/focus/clear/paste bytes, not a real Claude session.
+
+## Windows tooling gotchas and v0.23 risks
+- The pre-commit mixed-line-ending hook can fail a first commit: re-stage and
+commit again. Do not use `--no-verify`.
+- Windows PowerShell 5 turns git stderr warnings into errors under
+`$ErrorActionPreference='Stop'`. Use `Continue`, or run scripts with
+`powershell -NoProfile -ExecutionPolicy Bypass -File`. Filter "LF will be
+replaced" warnings and bound all output.
+- Hook env needs `PYTHONUTF8=1`, `UV_NO_SYNC=1`, and PATH with Git bin,
+`.venv\Scripts` and Corepack shims. Write pytest results to JUnit files.
+- Tests leave stray `C…pytest-of-…` folders at repo root. Remove them before
+committing. Compare failures to an unmodified-HEAD baseline; many native-Windows
+suites have pre-existing failures.
+- v0.23 risks to check: the pane-liveness probe moved from `list-panes` to a
+`display-message` conditional format (psmux support unknown). The Windows
+evaluate-policy hook intentionally omits the v0.23 relay-curl and policy cache;
+record this as a parity decision.
 
 ## Shell consumers and hooks
 
