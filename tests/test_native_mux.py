@@ -17,8 +17,19 @@ from omnigent.native.mux import (
     terminal_mux_command,
     terminal_mux_exit_status,
     terminal_mux_load_buffer_args,
+    terminal_mux_program,
 )
 from omnigent.terminals import ws_common
+
+
+@pytest.mark.parametrize("windows,binary", [(False, "tmux"), (True, "psmux")])
+def test_mux_program_and_command_prefix_select_host_binary(windows: bool, binary: str) -> None:
+    assert terminal_mux_program(windows=windows) == binary
+    assert terminal_mux_command("private socket", windows=windows) == [
+        binary,
+        "-S",
+        "private socket",
+    ]
 
 
 @pytest.mark.parametrize("windows", [False, True], ids=["tmux", "psmux"])

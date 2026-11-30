@@ -3,6 +3,15 @@
 from __future__ import annotations
 
 
+def terminal_mux_program(*, windows: bool) -> str:
+    """Return the host's terminal multiplexer executable name.
+
+    :param windows: Whether the terminal runs on native Windows.
+    :returns: ``"psmux"`` on native Windows, otherwise ``"tmux"``.
+    """
+    return "psmux" if windows else "tmux"
+
+
 def terminal_mux_command(socket_path: str, *, windows: bool) -> list[str]:
     """Build the command prefix for the host's terminal multiplexer.
 
@@ -10,7 +19,7 @@ def terminal_mux_command(socket_path: str, *, windows: bool) -> list[str]:
     :param windows: Whether the terminal runs on native Windows.
     :returns: Multiplexer executable and socket arguments.
     """
-    return ["psmux" if windows else "tmux", "-S", socket_path]
+    return [terminal_mux_program(windows=windows), "-S", socket_path]
 
 
 def terminal_mux_load_buffer_args(

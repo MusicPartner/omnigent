@@ -113,6 +113,7 @@ from omnigent.native.mux import (
     terminal_mux_command,
     terminal_mux_exit_status,
     terminal_mux_load_buffer_args,
+    terminal_mux_program,
 )
 from omnigent.tools.base import Tool, ToolContext
 from omnigent.util.reasoning_effort import CLAUDE_EFFORTS
@@ -3938,12 +3939,13 @@ def stop_hook_seen_since(bridge_dir: Path, start_event_count: int) -> bool:
                     transcript_path = (
                         payload.get("transcript_path") if isinstance(payload, dict) else None
                     )
-                    if isinstance(
-                        transcript_path, str
-                    ) and "/subagents/" in transcript_path.replace("\\", "/"):
+                    if isinstance(transcript_path, str) and "/subagents/" in transcript_path:
                         continue
                     if isinstance(payload, dict) and payload.get("agent_id"):
                         continue
+                    if isinstance(transcript_path, str) and "\\" in transcript_path:
+                        if "/subagents/" in transcript_path.replace("\\", "/"):
+                            continue
                     return True
     except FileNotFoundError:
         return False
@@ -5893,7 +5895,9 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
     try:
         proc = subprocess.run(
             [
-                *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+                terminal_mux_program(windows=IS_WINDOWS),
+                "-S",
+                socket_path,
                 "list-panes",
                 "-t",
                 tmux_target,
