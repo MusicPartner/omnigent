@@ -75,7 +75,6 @@ from omnigent.onboarding.provider_config import (
     default_provider_for_harness,
     load_config,
 )
-from omnigent.terminals.psmux import native_terminal_supported
 
 # In-process SDK harnesses: no CLI binary to gate on. The launch gate never
 # blocks them (spec-level auth is invisible here), but the picker map reports
@@ -873,6 +872,22 @@ def _sdk_harness_availability(canonical: str) -> HarnessAvailability:
     return HARNESS_NEEDS_AUTH
 
 
+def native_terminal_supported() -> bool:
+    """Report whether native harness terminals can run here (tmux, or psmux on Windows)."""
+    from omnigent.terminals.psmux import native_terminal_supported as supported
+
+    return supported()
+
+
+def _harness_readiness_cache_key(canonical: str) -> tuple[str, ...]:
+    """Keep Windows-native readiness separate and sensitive to psmux presence."""
+    if IS_WINDOWS and canonical in NATIVE_HARNESSES:
+        return ("harness", canonical, "psmux", str(native_terminal_supported()))
+    if _is_codex_family_harness(canonical):
+        return ("codex",)
+    return ("harness", canonical)
+
+
 def _installer_only_availability(install_key: str) -> HarnessAvailability:
     """Return availability for a binary-gated harness without login commands.
 
@@ -1019,15 +1034,6 @@ def _is_codex_family_harness(canonical: str) -> bool:
     return (
         canonical in CODEX_CANONICAL_HARNESSES and _HARNESS_FAMILY.get(canonical) == OPENAI_FAMILY
     )
-
-
-def _harness_readiness_cache_key(canonical: str) -> tuple[str, ...]:
-    """Keep Windows-native readiness separate and sensitive to psmux presence."""
-    if IS_WINDOWS and canonical in NATIVE_HARNESSES:
-        return ("harness", canonical, "psmux", str(native_terminal_supported()))
-    if _is_codex_family_harness(canonical):
-        return ("codex",)
-    return ("harness", canonical)
 
 
 def configured_harness_map() -> dict[str, HarnessAvailability]:

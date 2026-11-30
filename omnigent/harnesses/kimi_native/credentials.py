@@ -22,12 +22,9 @@ array is always valid regardless of what section preceded it.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import sys
 from pathlib import Path
-
-from omnigent.native.shell import shell_join
 
 #: Env var Kimi Code reads to locate its data dir (config.toml + oauth + …).
 KIMI_CODE_HOME_ENV_VAR = "KIMI_CODE_HOME"
@@ -64,6 +61,11 @@ def render_kimi_hooks_toml(*, bridge_dir: Path, python_executable: str | None = 
         :data:`sys.executable` (the runner's interpreter, which has omnigent).
     :returns: TOML text starting with a leading newline, safe to append.
     """
+    # Function-local: keeps the module import block identical to upstream.
+    import json
+
+    from omnigent.native.shell import shell_join
+
     python = python_executable or sys.executable
     # ``-I`` (isolated mode) is REQUIRED, not cosmetic: kimi runs the hook with
     # ``cwd`` set to the session workspace, and ``python -m`` puts cwd on

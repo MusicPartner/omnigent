@@ -29,7 +29,6 @@ from websockets.exceptions import ConnectionClosed
 from omnigent._platform import IS_WINDOWS
 from omnigent.models import model_catalog
 from omnigent.models.model_fallbacks import CODEX_DEFAULT_MODEL
-from omnigent.native.shell import shell_join
 from omnigent.util.json_types import JsonObject as _JsonObject
 
 if TYPE_CHECKING:
@@ -103,11 +102,15 @@ from omnigent.inner.codex_executor import (
     write_codex_hooks_file,
 )
 from omnigent.inner.codex_windows import native_codex_windows_sandbox
+from omnigent.inner.codex_windows_env import (
+    prepare_native_powershell_env,
+    shell_join,
+    windows_hook_command,
+)
 from omnigent.inner.databricks_executor import (
     _databricks_gateway_host,
     _read_databrickscfg_host,
 )
-from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.models.codex_model_vocabulary import codex_reachable_model_slug, codex_spawn_model
 from omnigent.process_logging import (
     harness_stderr_capture_enabled,
@@ -2811,8 +2814,13 @@ def _codex_policy_hook_command(bridge_dir: Path, python_executable: str | None) 
         ``"/path/python -I -m omnigent.harnesses.codex_native.hook evaluate-policy
         --bridge-dir /home/u/.omnigent/codex-native/abc"``.
     """
+    windows_command = windows_hook_command(
+        python_executable or sys.executable, _POLICY_HOOK_MODULE, "evaluate-policy", bridge_dir
+    )
+    if windows_command is not None:
+        return windows_command
     python = python_executable or sys.executable
-    return shell_join(
+    return shlex.join(
         [
             python,
             "-I",

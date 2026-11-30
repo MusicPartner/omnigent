@@ -361,21 +361,6 @@ class OSEnvironment(ABC):
     ) -> OpResult:
         raise NotImplementedError
 
-    async def launch_command(
-        self,
-        argv: Sequence[str],
-        timeout: int | None = None,
-        max_output: int | None = None,
-    ) -> OpResult:
-        """Run an argv command inside this environment without a shell.
-
-        :param argv: Executable and arguments, without shell quoting.
-        :param timeout: Maximum execution time in seconds.
-        :param max_output: Maximum characters per output field.
-        :returns: The command result.
-        """
-        raise NotImplementedError
-
     async def delete(self, path: str, *, recursive: bool = False) -> OpResult:
         """Remove the entry *path* names, confined like ``write``.
 
@@ -394,6 +379,21 @@ class OSEnvironment(ABC):
     @property
     def copy_on_write_environment(self) -> CopyOnWriteEnvironment | None:
         return None
+
+    async def launch_command(
+        self,
+        argv: Sequence[str],
+        timeout: int | None = None,
+        max_output: int | None = None,
+    ) -> OpResult:
+        """Run an argv command inside this environment without a shell.
+
+        :param argv: Executable and arguments, without shell quoting.
+        :param timeout: Maximum execution time in seconds.
+        :param max_output: Maximum characters per output field.
+        :returns: The command result.
+        """
+        raise NotImplementedError
 
     def close(self) -> None:  # noqa: B027 — optional override hook; default is a no-op
         """Release any process or file resources held by the environment.

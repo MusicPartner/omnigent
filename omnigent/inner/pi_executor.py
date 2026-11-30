@@ -93,7 +93,6 @@ from omnigent.util.reasoning_effort import (
     validate_effort,
 )
 
-from ._proc import kill_tree, spawn_kwargs
 from ._subprocess_lifecycle import close_subprocess_transport
 from .async_utils import run_sync_on_thread
 from .databricks_executor import _read_databrickscfg
@@ -112,7 +111,6 @@ from .executor import (
     ToolSpec,
     TurnComplete,
 )
-from .pi_windows import windows_pi_spawn_argv
 
 logger = logging.getLogger(__name__)
 
@@ -134,22 +132,21 @@ CodexEvent: TypeAlias = dict[str, Any]  # type: ignore[explicit-any]
 
 async def _fetch_shell_command_token(command: str) -> str:
     """Resolve a token with a deadline, without exposing helper output on failure."""
-    process = await asyncio.create_subprocess_shell(
+    process = await asyncio.create_subprocess_exec(
+        "sh",
+        "-c",
         command,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
-        **spawn_kwargs(),
+        start_new_session=True,
     )
     try:
         try:
             stdout, _ = await asyncio.wait_for(process.communicate(), _GATEWAY_AUTH_TIMEOUT_S)
         except (TimeoutError, asyncio.CancelledError):
             # Children may still hold stdout open after the helper shell exits.
-            if IS_WINDOWS:
-                await run_sync_on_thread(kill_tree, process)
-            else:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
             await process.communicate()
             raise
         if process.returncode != 0:
@@ -1124,6 +1121,8 @@ def _databricks_model_wire_catalog(
 
 def _pi_spawn_argv(pi_path: str, env: Mapping[str, str]) -> list[str]:
     """Windows Pi shim facade, preserving this module's test injection points."""
+    from .pi_windows import windows_pi_spawn_argv
+
     return windows_pi_spawn_argv(
         pi_path,
         env,
@@ -3278,3 +3277,21 @@ class PiExecutor(Executor):
                 logger.exception("PiExecutor: form elicitation handler failed")
                 result = None
         await rpc.send_command(to_ui_response(event, result))
+
+
+async def _fetch_shell_command_token_windows(
+    command: str, *, timeout_s: float | None = None
+) -> str:
+    """Windows runner for the gateway auth helper (no ``sh``/``killpg``)."""
+    from .pi_windows_auth import fetch_shell_command_token_windows
+
+    return await fetch_shell_command_token_windows(
+        command,
+        timeout_s=_GATEWAY_AUTH_TIMEOUT_S if timeout_s is None else timeout_s,
+        error_type=_GatewayAuthError,
+    )
+
+
+# Append-only Windows override: the POSIX body above stays identical to upstream.
+if IS_WINDOWS:
+    _fetch_shell_command_token = _fetch_shell_command_token_windows
