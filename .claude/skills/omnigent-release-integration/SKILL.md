@@ -16,7 +16,8 @@ Save planning documents only when requested or required by the current workflow.
 1. Read the chosen checkout's `AGENTS.md`, scoped guidance and
    `.github/FORK_MAINTENANCE.md`. Record repository, branch, full HEAD, dirty
    paths, worktrees and remotes. Preserve foreign edits, installations and live
-  sessions. An editor checkout can lag the selected source at any release.
+   sessions. A checkout can lag the selected source at any release; verify its
+   branch and HEAD rather than trusting the folder name.
 2. Use [sources.md](./references/sources.md) for targeted handover recovery.
    Distinguish full transcripts, recovered prompts and summaries. Prefer latest
    user corrections, actual code and raw results. Report missing history.
@@ -35,8 +36,10 @@ generic proposals as established behavior or reuse one-off permissions.
 
 ## Choose a strategy once
 
-Use the latest validated Windows integration as the next source, not an older
-editor checkout. Record the strategy before constructing a unique worktree:
+Use the latest validated Windows integration as the next source, verified by
+branch and HEAD. Record the strategy before constructing a unique worktree, and
+remove that worktree once its integration is published or abandoned so stale
+checkouts do not accumulate:
 
 - **History-preserving merge:** branch from the Windows source and merge the
   exact stable SHA. Prefer when ancestry is useful and obsolete policy can be
@@ -72,7 +75,7 @@ dependency change requires regeneration. Inspect dependency groups instead
 of copying obsolete `uv sync --extra dev` commands.
 
 For new isolation, map historical contracts to current owners, tests and
-support limits; old editor checkouts can lag at any release. Do not restore
+support limits; verify each checkout's HEAD, since any copy can lag. Do not restore
 obsolete code or old patch targets. The [v0.20 isolation plan](../../../docs/windows/ISOLATION-PLAN-0.20.md) is the maintained
 source for staged work; planning does not authorize runtime refactors. P1/P2
 already use `terminal_pane_environment` and

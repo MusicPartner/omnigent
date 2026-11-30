@@ -7,7 +7,7 @@ policy-excluded content. Use immutable code and results over stale summaries.
 ## Current isolation basis and implementation
 
 Published isolation basis: `96ee061d690a26ef37f9d432a98231105fa68d9f`, branch
-`windows-parity/v0.20-isolation-p3-p5`, selected `omnigent-v020-isolation` worktree.
+`windows-parity/v0.20-isolation-p3-p5`, now checked out in the consolidated `omnigent` checkout (the `omnigent-v020-isolation` worktree was removed on 2026-11-30).
 The original extraction basis remains `e1714c416d2608f7bfd5bf4ea93ee81b108d7311`.
 Use the [master roadmap](../../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md)
 for the complete 1–37 inventory and implementation progress. Update its table
@@ -106,18 +106,18 @@ count is not a future cap; see the current v0.20 allowance above.
 
 ## Historical isolation and replay
 
-Resolve these paths from the repository's parent directory:
+Resolve `_evidence/` paths from the repository's parent directory. The `docs/windows/` records are tracked on the current branch; the former `omnigent-v017` worktree folder no longer exists.
 
 | Record | Historical purpose and limit |
 | --- | --- |
-| `omnigent/.github/FORK_MAINTENANCE.md` at `ca0088b9` | Original v0.14 Windows leaf/caller/test boundaries |
+| `.github/FORK_MAINTENANCE.md` at `ca0088b9` | Original v0.14 Windows leaf/caller/test boundaries |
 | `_evidence/HANDOVER-windows-parity.md` | October 8 isolation commit list, original constraints and then-open acceptance |
 | `_evidence/release-port/REPLAY_PROTOCOL.md` | Original semantic replay procedure and attribution |
 | `_evidence/release-port/ledger.csv`, `ledger-summary.md`, `replay/final-row-status.csv` | Original **v0.17** replay; not v0.19 or v0.20 evidence |
-| `omnigent-v017/docs/windows/BROADER-WINDOWS-SUITE-HANDOVER-2026-10-09.md` | Task-specific broad-suite continuation |
-| `omnigent-v017/docs/windows/BROADER-TEST-FINDINGS-2026-10-09.md`, `BROADER-WINDOWS-SKIPS-2026-10-09.md` | Historical failures, final counts, platform versus fixture distinctions |
-| `omnigent-v017/docs/windows/PARITY-NEXT-STEPS.md` | Later launch/hook/shutdown/attachment outcomes; reconcile against newer code |
-| `omnigent-v017/docs/windows/UPSTREAM-DIRECTION-2026-10-09.md` | Dated merged contracts versus proposals |
+| `docs/windows/BROADER-WINDOWS-SUITE-HANDOVER-2026-10-09.md` | Task-specific broad-suite continuation |
+| `docs/windows/BROADER-TEST-FINDINGS-2026-10-09.md`, `BROADER-WINDOWS-SKIPS-2026-10-09.md` | Historical failures, final counts, platform versus fixture distinctions |
+| `docs/windows/PARITY-NEXT-STEPS.md` | Later launch/hook/shutdown/attachment outcomes; reconcile against newer code |
+| `docs/windows/UPSTREAM-DIRECTION-2026-10-09.md` | Dated merged contracts versus proposals |
 
 The original ledger's 201 files and 189-completed/nine-dropped/three-deferred
 counts are dated v0.17 history, not the next release's expected disposition.
