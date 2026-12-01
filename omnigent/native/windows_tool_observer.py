@@ -17,6 +17,7 @@ def with_command_formatter(upstream: HookSettings) -> HookSettings:
     POSIX callers that pass no formatter get *upstream* unchanged; Windows
     callers get Windows shell quoting, and a harness that needs a different
     transport (e.g. a literal argv array) passes ``command_formatter``.
+    Extra upstream keywords are forwarded on POSIX only; the formatter path ignores them.
 
     :param upstream: The module's own ``hook_settings``.
     :returns: A ``hook_settings`` accepting an optional ``command_formatter``
@@ -30,10 +31,11 @@ def with_command_formatter(upstream: HookSettings) -> HookSettings:
         module: str,
         *,
         command_formatter: Callable[[list[str]], dict[str, object]] | None = None,
+        **upstream_kwargs: object,
     ) -> dict[str, object]:
         """Use each harness's existing owned hook module and trust registration."""
         if command_formatter is None and not native_shell.IS_WINDOWS:
-            return upstream(bridge_dir, python, module)
+            return upstream(bridge_dir, python, module, **upstream_kwargs)
         parts = [python, "-I", "-m", module, "observe-tool", "--bridge-dir", str(bridge_dir)]
         command = (
             command_formatter(parts)

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from omnigent.native import shell as native_shell
-from omnigent.native import tool_observer_hook
+from omnigent.native import tool_observer_hook, windows_tool_observer
 
 _MODULE = "omnigent.harnesses.codex_native.hook"
 
@@ -63,3 +63,39 @@ def test_command_formatter_overrides_transport(tmp_path: Path) -> None:
 
     assert settings == {"type": "argv", "argv": seen[0], "timeout": 3}
     assert seen[0][-2:] == ["--bridge-dir", str(tmp_path)]
+
+
+def test_posix_forwards_upstream_kwargs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def upstream(*args: object, **kwargs: object) -> dict[str, object]:
+        calls.append((args, kwargs))
+        return {"type": "command", "command": "upstream"}
+
+    hook_settings = windows_tool_observer.with_command_formatter(upstream)
+    settings = hook_settings(tmp_path, "python", _MODULE, wrap_python=lambda c: c)
+
+    assert settings == {"type": "command", "command": "upstream"}
+    assert calls[0][0] == (tmp_path, "python", _MODULE)
+    assert set(calls[0][1]) == {"wrap_python"}
+
+
+def test_formatter_path_ignores_upstream_kwargs(tmp_path: Path) -> None:
+    def upstream(*args: object, **kwargs: object) -> dict[str, object]:
+        raise AssertionError("upstream must not be called when a formatter is given")
+
+    def formatter(parts: list[str]) -> dict[str, object]:
+        return {"type": "argv", "argv": parts}
+
+    hook_settings = windows_tool_observer.with_command_formatter(upstream)
+    settings = hook_settings(
+        tmp_path,
+        "python",
+        _MODULE,
+        command_formatter=formatter,
+        wrap_python=lambda c: c,
+    )
+
+    assert settings["type"] == "argv"
+    assert settings["timeout"] == 3
