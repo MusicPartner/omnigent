@@ -958,6 +958,11 @@ _CONTEXT_OVERFLOW_PATTERNS = (
 )
 
 
+def _pane_tmux_target(instance: object | None) -> str:
+    """Return the tmux target a pane probe addresses, ``"main"`` unless the backend names one."""
+    return getattr(instance, "tmux_target", None) or "main"
+
+
 def _is_context_overflow_error(
     event: _JsonObject,
 ) -> tuple[int, int, str | None] | None:
@@ -9510,12 +9515,13 @@ def create_runner_app(
             # An attached viewer alone does not spare the pane (a tab left open
             # overnight kept idle native stacks resident). Count it only when a
             # human drove it recently: a CLI keypress, or any web-bridge event.
+            instance = _pane_reaper_registry.get(conv_id, pane.terminal_name, "main")
+            tmux_target = _pane_tmux_target(instance)
             input_at = await asyncio.to_thread(
-                _tmux_last_client_input_at, str(pane.socket_path), "main"
+                _tmux_last_client_input_at, str(pane.socket_path), tmux_target
             )
             if input_at is not None and time.time() - input_at < PANE_OUTPUT_BUSY_WINDOW_S:
                 return True
-            instance = _pane_reaper_registry.get(conv_id, pane.terminal_name, "main")
             if instance is not None and instance.client_interaction_within(
                 PANE_OUTPUT_BUSY_WINDOW_S
             ):
@@ -9531,7 +9537,7 @@ def create_runner_app(
             if screen_changed is None:
                 # No fresh watcher view: tmux stamps window_activity on every byte.
                 activity_at = await asyncio.to_thread(
-                    _tmux_window_activity_at, str(pane.socket_path), "main"
+                    _tmux_window_activity_at, str(pane.socket_path), tmux_target
                 )
                 screen_changed = (
                     activity_at is not None
