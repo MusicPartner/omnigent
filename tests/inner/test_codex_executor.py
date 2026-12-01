@@ -7288,7 +7288,7 @@ def test_completed_turn_clears_certificate_evidence(turn: dict):
 
 
 @pytest.fixture
-def disabled_mcp_session(tmp_path, monkeypatch, request):
+def disabled_mcp_session(tmp_path, monkeypatch, request, set_disabled_mcp_server):
     from omnigent import mcp_disabled_servers as disabled
     from tests._helpers.mcp_disabled_servers import launch_activation
 
@@ -7300,15 +7300,7 @@ def disabled_mcp_session(tmp_path, monkeypatch, request):
     source_home = tmp_path / "source-codex-home"
     source_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(source_home))
-    if os.name == "posix":
-        disabled.set_disabled(disabled.ServerKey("codex", "fixture"), True)
-    else:
-        # set_disabled is POSIX-only (fcntl); seed the same state file directly.
-        state_path = disabled.global_config_path().parent / disabled.FILENAME
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(
-            json.dumps({"version": 1, "disabled": [{"harness": "codex", "server": "fixture"}]})
-        )
+    set_disabled_mcp_server("codex", "fixture")
     (source_home / "config.toml").write_text('[mcp_servers.fixture]\ncommand="true"\n')
     plans = []
     real_plan = disabled.plan_codex_launch

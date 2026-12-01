@@ -2006,7 +2006,7 @@ async def test_pre_prompt_model_report_steers_first_turn_switch(tmp_path: Path) 
     reach it under that id on the first turn, not the literal ``model`` fallback.
     """
     agent_path = tmp_path / "fake_acp_agent.py"
-    agent_path.write_text(_FAKE_ACP_AGENT)
+    agent_path.write_text(_FAKE_ACP_AGENT, encoding="utf-8")
     command = shlex.join([sys.executable, str(agent_path)])
 
     ex = AcpExecutor(AcpAgentConfig(command=command, name="Fake", model="grok-4.7"))
@@ -2443,19 +2443,19 @@ async def test_operator_passthrough_reaches_spawned_agent(
     worker_env = _build_harness_spawn_env(None)
     monkeypatch.setattr("os.environ", worker_env)
     captured = tmp_path / "agent-env.json"
-    command = shlex.join(
-        [
-            sys.executable,
-            "-c",
-            "import json, os, pathlib, sys; "
-            "observed = {'XAI_API_KEY': os.environ.get('XAI_API_KEY'), "
-            "'unrelated_present': 'UNRELATED_API_KEY' in os.environ, "
-            "'runner_auth_present': any(name in os.environ "
-            f"for name in {sorted(RUNNER_AUTH_SECRET_ENV_VARS)!r})}}; "
-            "pathlib.Path(sys.argv[1]).write_text(json.dumps(observed))",
-            str(captured),
-        ]
+    # A script file, not ``-c``: POSIX-style quoting of inline code does not survive
+    # the Windows command splitter.
+    script = tmp_path / "dump_env.py"
+    auth_names = sorted(RUNNER_AUTH_SECRET_ENV_VARS)
+    script.write_text(
+        "import json, os, pathlib, sys\n"
+        "observed = {'XAI_API_KEY': os.environ.get('XAI_API_KEY'),\n"
+        "            'unrelated_present': 'UNRELATED_API_KEY' in os.environ,\n"
+        f"            'runner_auth_present': any(n in os.environ for n in {auth_names!r})}}\n"
+        "pathlib.Path(sys.argv[1]).write_text(json.dumps(observed))\n",
+        encoding="utf-8",
     )
+    command = shlex.join([sys.executable, str(script), str(captured)])
     executor = AcpExecutor(AcpAgentConfig(command=command))
     try:
         await executor._start_process()

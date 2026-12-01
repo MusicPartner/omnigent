@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent._platform import IS_WINDOWS
 from omnigent.host import mcp_inventory
 from omnigent.host.mcp_inventory import ConfiguredMcpServer
 from omnigent.inner import pi_mcp
@@ -397,7 +398,8 @@ def test_missing_pi_config_gets_host_servers_from_every_harness(
 
     target = managed / "mcp.json"
     assert not target.is_symlink()
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    if not IS_WINDOWS:  # Windows mode bits do not express the owner-only ACL
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert _managed_servers(managed) == {
         "github": {"command": "gh-mcp", "env": {"TOKEN": "${GITHUB_TOKEN}"}},
         "docs": {"command": "docs-mcp"},

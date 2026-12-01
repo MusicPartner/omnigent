@@ -36,7 +36,7 @@ def test_launch_helper_preserves_argv_cwd_and_child_environment(tmp_path: Path) 
     completed = subprocess.CompletedProcess(argv, 0, stdout="probe", stderr="")
     with (
         patch("omnigent.inner.os_env._child_shell_env", return_value=env),
-        patch("omnigent.inner.os_env.subprocess.run", return_value=completed) as run,
+        patch("omnigent.inner.os_env.run_isolated", return_value=completed) as run,
     ):
         result = _handle_helper_request(
             request={"op": "launch", "argv": argv},

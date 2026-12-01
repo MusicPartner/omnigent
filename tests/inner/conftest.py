@@ -64,6 +64,25 @@ def mock_codex_session_home(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.P
     monkeypatch.setattr(_CodexAppServerSession, "_stage_codex_home", _stage)
 
 
+@pytest.fixture
+def set_disabled_mcp_server():
+    """Mark an MCP server disabled; seeds the state file where ``set_disabled`` is POSIX-only."""
+    from omnigent import mcp_disabled_servers as disabled
+
+    def _set(harness: str, server: str) -> None:
+        if os.name == "posix":
+            disabled.set_disabled(disabled.ServerKey(harness, server), True)
+            return
+        state_path = disabled.global_config_path().parent / disabled.FILENAME
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(
+            json.dumps({"version": 1, "disabled": [{"harness": harness, "server": server}]}),
+            encoding="utf-8",
+        )
+
+    return _set
+
+
 @pytest.fixture(autouse=True)
 def _stub_executor_catalog_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep executor unit tests deterministic without catalog auth or network access."""

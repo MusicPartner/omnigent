@@ -35,6 +35,7 @@ import pytest
 from claude_agent_sdk._internal.query import Query
 from mcp.types import CallToolRequest, CallToolRequestParams
 
+from omnigent._platform import IS_WINDOWS
 from omnigent.inner.claude_sdk_executor import _build_mcp_tools
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.os_env import create_os_environment
@@ -167,7 +168,10 @@ async def test_successes_are_not_flagged(call: Any, result: dict[str, Any]) -> N
 @_CALLS
 @pytest.mark.parametrize(
     ("command", "exit_code", "flagged"),
-    [("printf ok", 0, False), ("printf 'no such thing' >&2; exit 3", 3, True)],
+    # Windows runs the command through cmd.exe, so use its syntax there.
+    [("echo ok", 0, False), ("echo no such thing 1>&2 & exit /b 3", 3, True)]
+    if IS_WINDOWS
+    else [("printf ok", 0, False), ("printf 'no such thing' >&2; exit 3", 3, True)],
     ids=["exit-0", "exit-3"],
 )
 async def test_real_shell_tool_nonzero_exit_is_flagged(

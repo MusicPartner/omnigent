@@ -2710,6 +2710,10 @@ async def test_gateway_close_reaps_a_refresh_no_request_awaits(tmp_path, monkeyp
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
     else:
+        # TerminateProcess is asynchronous; allow it to land (the helper sleeps 30s).
+        deadline = time.monotonic() + 5
+        while process_alive(pid) and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
         assert not process_alive(pid)
 
 

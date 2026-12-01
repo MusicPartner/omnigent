@@ -12406,7 +12406,7 @@ def test_tmux_commands_decode_utf8_output_on_windows(
 
     def fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
         calls.append(kwargs)
-        stdout = "1 0\n" if "list-panes" in cmd else "────────────────\n0\n"
+        stdout = "1 0\n" if "display-message" in cmd else "────────────────\n0\n"
         return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
 
     monkeypatch.setattr("subprocess.run", fake_run)

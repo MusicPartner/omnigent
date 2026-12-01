@@ -8006,16 +8006,18 @@ async def test_turn_options_expose_ask_user_question_only_with_its_hook(
 
 @pytest.mark.parametrize("saved", [False, True])
 @pytest.mark.parametrize("active", [None, [], ["claude"]])
-async def test_disabled_mcp_settings_launch_hook(tmp_path, monkeypatch, active, saved):
+async def test_disabled_mcp_settings_launch_hook(
+    tmp_path, monkeypatch, active, saved, set_disabled_mcp_server
+):
     from tests._helpers.mcp_disabled_servers import launch_activation
 
     active = launch_activation(active)
 
-    from omnigent.mcp_disabled_servers import ServerKey, apply_claude_settings, set_disabled
+    from omnigent.mcp_disabled_servers import apply_claude_settings
 
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
     if saved:
-        set_disabled(ServerKey("claude", "fixture"), True)
+        set_disabled_mcp_server("claude", "fixture")
     original = ' {"other": true} '
     with (
         patch(
@@ -8053,13 +8055,13 @@ def test_disabled_mcp_init_server_names(data, expected):
 
 
 @pytest.mark.parametrize("active", [None, ["claude"]])
-async def test_disabled_mcp_sdk_init_reports_loaded_server(tmp_path, monkeypatch, caplog, active):
+async def test_disabled_mcp_sdk_init_reports_loaded_server(
+    tmp_path, monkeypatch, caplog, active, set_disabled_mcp_server
+):
     from claude_agent_sdk.types import SystemMessage as SDKSystemMessage
 
-    from omnigent.mcp_disabled_servers import ServerKey, set_disabled
-
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
-    set_disabled(ServerKey("claude", "fixture"), True)
+    set_disabled_mcp_server("claude", "fixture")
 
     class FakeSDK(_sdk_types()):
         class ClaudeSDKClient(_SDKClient):
