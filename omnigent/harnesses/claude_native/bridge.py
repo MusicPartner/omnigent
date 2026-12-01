@@ -48,7 +48,6 @@ import shlex
 import socket
 import socketserver
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -80,10 +79,7 @@ from omnigent.harnesses.claude_native.submit_verification import (
     has_matching_hook_refusal,
 )
 from omnigent.harnesses.claude_native.windows_hooks import (
-    command_hook as windows_command_hook,
-)
-from omnigent.harnesses.claude_native.windows_hooks import (
-    status_line_command,
+    windows_hook_settings,
 )
 from omnigent.harnesses.diagnostics import (
     detect_sign_in_prompt,
@@ -2472,40 +2468,20 @@ def build_hook_settings(
         "type": "command",
         "command": command,
     }
-    if IS_WINDOWS:
-        windows_stderr = bridge_dir / OBSERVER_HOOK_STDERR_FILE
-        hook = cast(_JsonObject, windows_command_hook(command_parts, stderr_file=windows_stderr))
-        framework_context_hook = cast(
-            _JsonObject, windows_command_hook(framework_context_parts, stderr_file=windows_stderr)
-        )
-        session_start_hook = dict(hook)
     # ``MessageDisplay`` fires once per streamed assistant-text chunk and
-    # Claude blocks on the hook. POSIX uses a shell appender to avoid an
-    # interpreter spawn; native Windows uses the stdlib hook directly because
-    # its command shell has no portable equivalent of the POSIX pipeline.
+    # Claude blocks on the hook, so the hot path must not even pay an
+    # interpreter spawn: a /bin/sh appender writes Claude's raw payload
+    # (flattened to one line — JSON strings never carry literal newlines)
+    # to ``message_deltas.jsonl``. The reader parses records by key and
+    # skips non-delta lines, so raw envelopes need no Python-side shaping.
     deltas_quoted = shlex.quote(str(bridge_dir / MESSAGE_DELTAS_FILE))
-    message_display_hook: _JsonObject = {
+    message_display_hook = {
         "type": "command",
         "command": (
             "p=$(cat | tr -d '\\r\\n'); "
-            f'[ -n "$p" ] && printf \'%s\\n\' "$p" >> '
-            f"{deltas_quoted}; :"
+            f'[ -n "$p" ] && printf \'%s\\n\' "$p" >> {deltas_quoted}; :'
         ),
     }
-    if IS_WINDOWS:
-        message_display_hook = cast(
-            _JsonObject,
-            windows_command_hook(
-                [
-                    python,
-                    "-I",
-                    "-m",
-                    "omnigent.harnesses.claude_native.message_display_hook",
-                    "--bridge-dir",
-                    str(bridge_dir),
-                ]
-            ),
-        )
     hooks: dict[str, list[_JsonObject]] = {
         "SessionStart": [{"hooks": [session_start_hook]}],
         "SessionEnd": [{"hooks": [hook]}],
@@ -2562,25 +2538,6 @@ def build_hook_settings(
     observer_hook = hook_settings(bridge_dir, python, "omnigent.harnesses.claude_native.hook")
     observer_hook["command"] = _pin_runner_tmpdir(cast(str, observer_hook["command"]))
     hooks["PostToolUse"].append({"hooks": [observer_hook]})
-    if IS_WINDOWS:
-        # Native Windows transports the argv literally instead of a shell string.
-        observer_hook.clear()
-        observer_hook.update(
-            {
-                **windows_command_hook(
-                    [
-                        python,
-                        "-I",
-                        "-m",
-                        "omnigent.harnesses.claude_native.hook",
-                        "observe-tool",
-                        "--bridge-dir",
-                        str(bridge_dir),
-                    ]
-                ),
-                "timeout": 3,
-            }
-        )
     if turn_routing:
         hooks["UserPromptSubmit"].append({"hooks": [_claude_route_turn_hook(bridge_dir, python)]})
     if ap_server_url:
@@ -2621,8 +2578,6 @@ def build_hook_settings(
             # with the subprocess/AP-side budgets so none caps first.
             "timeout": 86400,
         }
-        if IS_WINDOWS:
-            permission_hook = {**windows_command_hook(permission_command_parts), "timeout": 86400}
         hooks["PermissionRequest"] = [{"hooks": [permission_hook]}]
 
         # Policy-gate native Claude Code tools, not just relay/MCP tools.
@@ -2662,21 +2617,6 @@ def build_hook_settings(
             "type": "command",
             "command": evaluate_policy_command,
         }
-        if IS_WINDOWS:
-            evaluate_policy_hook = cast(
-                _JsonObject,
-                windows_command_hook(
-                    [
-                        python,
-                        "-I",
-                        "-m",
-                        "omnigent.harnesses.claude_native.hook",
-                        "evaluate-policy",
-                        "--bridge-dir",
-                        str(bridge_dir),
-                    ]
-                ),
-            )
 
         # AskUserQuestion needs no PreToolUse forwarder: Claude Code raises its
         # permission prompt for the question in every mode, bypass included, so
@@ -2724,11 +2664,6 @@ def build_hook_settings(
             # script's fail-open branch runs before Claude kills it.
             "timeout": int(HOOK_TIMEOUT_S),
         }
-        if IS_WINDOWS:
-            router_hook = {
-                **windows_command_hook(router_command_parts),
-                "timeout": int(HOOK_TIMEOUT_S),
-            }
         hooks.setdefault("PreToolUse", []).append(
             {"matcher": CLAUDE_SUBAGENT_TOOL_MATCHER, "hooks": [router_hook]}
         )
@@ -2765,18 +2700,17 @@ def build_hook_settings(
     # blocking statusLine path — the forwarder normalizes it into
     # ``context.json``) and chains to whatever the user had globally so
     # claude-hud / their bar still renders.
+    raw_quoted = shlex.quote(str(bridge_dir / CONTEXT_RAW_FILE))
+    status_command = (
+        f"p=$(cat); printf '%s' \"$p\" > {raw_quoted}.$$.tmp"
+        f" && mv -f {raw_quoted}.$$.tmp {raw_quoted}"
+    )
     chain_command = read_user_status_line_command()
-    if IS_WINDOWS:
-        status_command = status_line_command(python, bridge_dir, chain_command)
-    else:
-        raw_quoted = shlex.quote(str(bridge_dir / CONTEXT_RAW_FILE))
-        status_command = (
-            f"p=$(cat); printf '%s' \"$p\" > {raw_quoted}.$$.tmp"
-            f" && mv -f {raw_quoted}.$$.tmp {raw_quoted}"
-        )
-        if chain_command is not None:
-            status_command += f"; printf '%s' \"$p\" | ( {chain_command} )"
+    if chain_command is not None:
+        status_command += f"; printf '%s' \"$p\" | ( {chain_command} )"
     settings["statusLine"] = {"type": "command", "command": status_command}
+    if IS_WINDOWS:
+        settings = windows_hook_settings(settings, python=python, bridge_dir=bridge_dir)
     return settings
 
 
@@ -2797,22 +2731,21 @@ def _claude_route_turn_hook(bridge_dir: Path, python: str) -> _JsonObject:
     """
     from omnigent.runner.turn_routing import HARNESS_HOOK_TIMEOUT_S
 
-    parts = [
-        python,
-        "-I",
-        "-m",
-        "omnigent.harnesses.claude_native.hook",
-        "route-turn",
-        "--bridge-dir",
-        str(bridge_dir),
-        "--harness",
-        "claude-native",
-    ]
-    if IS_WINDOWS:
-        return {**windows_command_hook(parts), "timeout": HARNESS_HOOK_TIMEOUT_S}
     return {
         "type": "command",
-        "command": _python_hook_command(parts),
+        "command": _python_hook_command(
+            [
+                python,
+                "-I",
+                "-m",
+                "omnigent.harnesses.claude_native.hook",
+                "route-turn",
+                "--bridge-dir",
+                str(bridge_dir),
+                "--harness",
+                "claude-native",
+            ]
+        ),
         # Outermost hop of the timeout ladder in ``omnigent.runner.turn_routing``:
         # it must exceed the hook script's own request budget so the script's
         # fail-open branch runs before Claude kills it.
@@ -5698,6 +5631,7 @@ def _run_tmux(socket_path: str, *args: str, allow_missing_target: bool = False) 
     :raises RuntimeError: If the subprocess exits non-zero or times
         out.
     """
+    import subprocess
 
     _check_injection_cancelled()
     operation = args[0] if args else ""
@@ -5739,6 +5673,8 @@ def _usable_composer_height(socket_path: str, tmux_target: str) -> Iterator[bool
     Yield whether the pane grew; callers wait for the redraw before typing.
     Restore automatic sizing so a browser resize during delivery takes effect.
     """
+    import subprocess
+
     _check_injection_cancelled()
     try:
         proc = subprocess.run(
@@ -5822,6 +5758,7 @@ def _capture_pane(socket_path: str, tmux_target: str, *, join_wrapped: bool = Fa
         back whole.
     :returns: The pane's visible text, or ``""`` if capture failed.
     """
+    import subprocess
 
     _check_injection_cancelled()
     args = [
@@ -5884,6 +5821,7 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
         for an affirmed ``#{pane_dead}``, with ``exit_status`` carrying the
         pane's wait-status when tmux reported one.
     """
+    import subprocess
 
     _check_injection_cancelled()
     try:

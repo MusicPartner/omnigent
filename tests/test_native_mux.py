@@ -59,15 +59,8 @@ def test_claude_bridge_routes_control_capture_and_liveness(
         ]
     )
     monkeypatch.setattr(bridge, "IS_WINDOWS", windows)
-    monkeypatch.setattr(
-        bridge,
-        "subprocess",
-        SimpleNamespace(
-            run=run,
-            TimeoutExpired=subprocess.TimeoutExpired,
-            SubprocessError=subprocess.SubprocessError,
-        ),
-    )
+    # The bridge imports subprocess inside each helper, as upstream does.
+    monkeypatch.setattr(subprocess, "run", run)
     bridge._run_tmux("private socket", "send-keys", "-t", "main", "Enter")
     assert bridge._capture_pane("private socket", "main") == "ready"
     assert bridge._claude_pane_state("private socket", "main").alive is True
@@ -197,9 +190,7 @@ def test_claude_dead_pane_status_requires_mux_support(
 ) -> None:
     monkeypatch.setattr(bridge, "IS_WINDOWS", windows)
     monkeypatch.setattr(
-        bridge,
-        "subprocess",
-        SimpleNamespace(run=Mock(return_value=subprocess.CompletedProcess([], 0, "1 0", ""))),
+        subprocess, "run", Mock(return_value=subprocess.CompletedProcess([], 0, "1 0", ""))
     )
     state = bridge._claude_pane_state("sock", "main")
     assert state.alive is False

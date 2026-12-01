@@ -8,13 +8,28 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import logging
 import os
 import runpy
+import shlex
 import sys
 import traceback
 from pathlib import Path
+from typing import Any
 
 from omnigent.native.shell import shell_join
+
+logger = logging.getLogger(__name__)
+
+_STDERR_REDIRECT = "2>>"
+_TMPDIR_PIN_PREFIX = "TMPDIR="
+_STATUS_LINE_PREFIX = "p=$(cat); printf '%s' \"$p\" > "
+_STATUS_LINE_CHAIN = "; printf '%s' \"$p\" | ( "
+_MESSAGE_DISPLAY_PREFIX = "p=$(cat | tr -d"
+_MESSAGE_DISPLAY_MODULE = "omnigent.harnesses.claude_native.message_display_hook"
+# POSIX-shell constructs that have no Windows transport.
+_POSIX_SHELL_MARKERS = ("curl ", "sh -c", "[ ", "/dev/null", "$(cat")
+_SHELL_OPERATORS = frozenset({";", "&&", "||", "|", ")", "}"})
 
 
 def status_line_command(python: str, bridge_dir: Path, chain_command: str | None) -> str:
@@ -82,6 +97,125 @@ def command_hook(parts: list[str], *, stderr_file: Path | None = None) -> dict[s
             *parts[3:],
         ],
     }
+
+
+def _module_invocation(tokens: list[str]) -> tuple[int, int] | None:
+    """Locate the last ``python -I -m omnigent.* ...`` invocation in *tokens*.
+
+    :param tokens: POSIX-split hook command.
+    :returns: ``(start, end)`` token indexes of the python executable and the end of the
+        module arguments (excluding a trailing ``2>> FILE``), or ``None`` when absent or
+        followed by unrecognized shell syntax.
+    """
+    for index in range(len(tokens) - 2, 1, -1):
+        if tokens[index - 1 : index + 1] != ["-I", "-m"] or not tokens[index + 1].startswith(
+            "omnigent."
+        ):
+            continue
+        end = len(tokens)
+        if _STDERR_REDIRECT in tokens[index + 1 :]:
+            end = tokens.index(_STDERR_REDIRECT, index + 1)
+            if end != len(tokens) - 2:
+                return None
+        arguments = tokens[index + 1 : end]
+        if any(token in _SHELL_OPERATORS or token.endswith(";") for token in arguments):
+            return None
+        return index - 2, end
+    return None
+
+
+def _supported_prefix(command: str, prefix: list[str]) -> bool:
+    """Whether *prefix* only pins ``TMPDIR`` or pipes stdin into a relay fallback."""
+    if len(prefix) >= 2 and prefix[-2] == "env" and prefix[-1].startswith(_TMPDIR_PIN_PREFIX):
+        prefix = prefix[:-2]
+    return not prefix or (prefix[-1] == "|" and "curl " in command)
+
+
+def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) -> dict[str, Any]:
+    """Return the Windows argv form of one POSIX command hook, or *entry* unchanged."""
+    command = entry.get("command")
+    if not isinstance(command, str) or "args" in entry:
+        return entry
+    extras = {key: value for key, value in entry.items() if key not in ("type", "command")}
+    if command.startswith(_MESSAGE_DISPLAY_PREFIX):
+        parts = [python, "-I", "-m", _MESSAGE_DISPLAY_MODULE, "--bridge-dir", str(bridge_dir)]
+        return {**command_hook(parts), **extras}
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = []
+    located = _module_invocation(tokens)
+    if located is None or not _supported_prefix(command, tokens[: located[0]]):
+        if any(marker in command for marker in _POSIX_SHELL_MARKERS):
+            logger.warning("No Windows rewrite for POSIX-only Claude hook command: %s", command)
+        return entry
+    start, end = located
+    parts = [python, *tokens[start + 1 : end]]
+    for index, token in enumerate(parts[:-1]):
+        if token == "--bridge-dir":
+            parts[index + 1] = str(bridge_dir)
+    stderr_file = Path(tokens[end + 1]) if end < len(tokens) else None
+    return {**command_hook(parts, stderr_file=stderr_file), **extras}
+
+
+def _rewrite_status_line(
+    status_line: dict[str, Any], python: str, bridge_dir: Path
+) -> dict[str, Any]:
+    """Return the Windows form of the POSIX ``statusLine`` shim, or it unchanged."""
+    command = status_line.get("command")
+    if not isinstance(command, str) or not command.startswith(_STATUS_LINE_PREFIX):
+        return status_line
+    chain_command: str | None = None
+    chain_at = command.find(_STATUS_LINE_CHAIN)
+    if chain_at >= 0 and command.endswith(" )"):
+        chain_command = command[chain_at + len(_STATUS_LINE_CHAIN) : -2]
+    return {**status_line, "command": status_line_command(python, bridge_dir, chain_command)}
+
+
+def windows_hook_settings(
+    settings: dict[str, Any], *, python: str, bridge_dir: Path
+) -> dict[str, Any]:
+    """Rewrite finished POSIX Claude hook settings into native-Windows transports.
+
+    Each command hook that runs ``python -I -m omnigent.<module> ...`` (optionally with a
+    ``TMPDIR`` pin, a ``2>> FILE`` stderr redirect, or a curl relay that falls back to
+    that command) becomes the literal-argv form from :func:`command_hook`; the
+    MessageDisplay appender and the ``statusLine`` shim are replaced by their Windows
+    builders. Hook timeouts and other keys are preserved. Commands that need a POSIX
+    shell and are not one of those shapes (for example ``sh`` guards or other curl
+    relays) are left unchanged and logged, so they do not work on Windows until a
+    rewrite is added. *settings* is not mutated.
+
+    :param settings: Output of ``build_hook_settings``.
+    :param python: Python executable the hooks must run, e.g. ``"C:/venv/Scripts/python.exe"``.
+    :param bridge_dir: Bridge directory the hooks were generated for.
+    :returns: A new settings dict with Windows hook entries.
+    """
+    rewritten: dict[int, dict[str, Any]] = {}
+
+    def rewrite(entry: Any) -> Any:
+        if not isinstance(entry, dict):
+            return entry
+        if id(entry) not in rewritten:
+            rewritten[id(entry)] = _rewrite_command_hook(entry, python, bridge_dir)
+        return rewritten[id(entry)]
+
+    result = dict(settings)
+    hooks = settings.get("hooks")
+    if isinstance(hooks, dict):
+        result["hooks"] = {
+            event: [
+                {**group, "hooks": [rewrite(entry) for entry in group["hooks"]]}
+                if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+                else group
+                for group in groups
+            ]
+            for event, groups in hooks.items()
+        }
+    status_line = settings.get("statusLine")
+    if isinstance(status_line, dict):
+        result["statusLine"] = _rewrite_status_line(status_line, python, bridge_dir)
+    return result
 
 
 def main(argv: list[str] | None = None) -> None:
