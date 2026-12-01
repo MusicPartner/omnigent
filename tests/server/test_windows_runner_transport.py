@@ -20,6 +20,17 @@ def test_build_tcp_runner_returns_tcp_client() -> None:
         client._transport.__dict__.clear()
 
 
+def test_build_tcp_runner_adds_scheduled_run_header_hook() -> None:
+    """TCP runner requests carry the scheduled-run header like the UDS client."""
+    from omnigent.scheduled_context import add_scheduled_run_header
+
+    client, _factory = rt.build_tcp_runner("http://127.0.0.1:9876")
+    try:
+        assert client.event_hooks["request"] == [add_scheduled_run_header]
+    finally:
+        client._transport.__dict__.clear()
+
+
 def test_build_tcp_runner_ws_factory_uses_websocket_url(monkeypatch: pytest.MonkeyPatch) -> None:
     """The TCP WS factory maps http(s) base URLs to ws(s) attach URLs."""
     captured: dict[str, Any] = {}

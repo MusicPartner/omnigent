@@ -1,0 +1,11 @@
+{
+  "targetSha": "033963227a3b54803ae00c5ef0f0f6fe97f5549d",
+  "expansions": {
+    "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry": [
+      "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry[gone-target-stale-liveness]",
+      "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry[gone-target-stale-error]",
+      "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry[replacement-stale-liveness]",
+      "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry[replacement-stale-error]"
+    ]
+  }
+}

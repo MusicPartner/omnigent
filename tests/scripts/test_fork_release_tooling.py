@@ -155,6 +155,105 @@ def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
     )
     assert 'marker_baseline="$V023_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
     assert 'marker_baseline="$PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
+    node_step = next(
+        step
+        for step in raw["jobs"]["terminal-preparation-contracts"]["steps"]
+        if step.get("name") == "Verify the same contract nodes"
+    )
+    # Other profiles keep the exact diff; only v0.23 may apply its pinned expansions.
+    assert (
+        "git diff --no-index --exit-code baseline-nodes.txt candidate-nodes.txt"
+        in (node_step["run"])
+    )
+    assert (
+        "compare-contract-nodes.py --baseline baseline-nodes.txt --candidate candidate-nodes.txt"
+        ' --target-sha "$V023_PLATFORM_MARKER_BASELINE_SHA"'
+    ) in node_step["run"]
+
+
+_compare_nodes = _load_script("compare_contract_nodes", "compare-contract-nodes.py")
+_STALE_ENTRY = "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry"
+
+
+def _write_nodes(path: Path, nodes: list[str]) -> Path:
+    path.write_text("".join(f"{node}\n" for node in nodes), encoding="utf-8")
+    return path
+
+
+def test_v023_contract_node_fixture_accepts_only_the_upstream_expansion(tmp_path: Path) -> None:
+    fixture = json.loads(
+        _compare_nodes.fixture_path_for(V023_MARKER_BASELINE).read_text(encoding="utf-8")
+    )
+    expansions = fixture["expansions"][_STALE_ENTRY]
+    upstream = subprocess.check_output(
+        ["git", "show", f"{V023_MARKER_BASELINE}:tests/terminals/test_registry.py"],
+        cwd=ROOT,
+        text=True,
+    )
+    assert 'ids=["stale-liveness", "stale-error"]' in upstream
+    assert 'ids=["gone-target", "replacement"]' in upstream
+    before = ["a.py::test_first", _STALE_ENTRY, "a.py::test_last"]
+    after = ["a.py::test_first", *expansions, "a.py::test_last"]
+    baseline = _write_nodes(tmp_path / "baseline.txt", before)
+    candidate = _write_nodes(tmp_path / "candidate.txt", after)
+    assert _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE) == 6
+    with pytest.raises(_compare_nodes.ContractNodeError, match="Contract nodes differ"):
+        _compare_nodes.compare(baseline, candidate)
+
+
+@pytest.mark.parametrize(
+    "candidate_nodes",
+    [
+        pytest.param(["a.py::test_first", "a.py::test_last"], id="dropped"),
+        pytest.param(["a.py::test_first", f"{_STALE_ENTRY}[x]", "a.py::test_last"], id="partial"),
+        pytest.param(["a.py::test_first", "a.py::test_renamed", "a.py::test_last"], id="renamed"),
+    ],
+)
+def test_contract_node_comparison_rejects_other_changes(
+    tmp_path: Path, candidate_nodes: list[str]
+) -> None:
+    baseline = _write_nodes(
+        tmp_path / "baseline.txt", ["a.py::test_first", _STALE_ENTRY, "a.py::test_last"]
+    )
+    candidate = _write_nodes(tmp_path / "candidate.txt", candidate_nodes)
+    with pytest.raises(_compare_nodes.ContractNodeError):
+        _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE)
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        pytest.param(
+            {"targetSha": "0" * 40, "expansions": {"a.py::t": ["a.py::t[1]", "a.py::t[2]"]}},
+            id="sha",
+        ),
+        pytest.param(
+            {
+                "targetSha": V023_MARKER_BASELINE,
+                "expansions": {"a.py::t": ["a.py::u[1]", "a.py::t[2]"]},
+            },
+            id="other-test",
+        ),
+        pytest.param(
+            {"targetSha": V023_MARKER_BASELINE, "expansions": {"a.py::t": ["a.py::t[1]"]}},
+            id="single",
+        ),
+        pytest.param(
+            {
+                "targetSha": V023_MARKER_BASELINE,
+                "expansions": {"a.py::missing": ["a.py::missing[1]", "a.py::missing[2]"]},
+            },
+            id="not-baseline",
+        ),
+    ],
+)
+def test_contract_node_fixture_rejects_unsafe_expansions(tmp_path: Path, fixture: dict) -> None:
+    baseline = _write_nodes(tmp_path / "baseline.txt", ["a.py::t"])
+    candidate = _write_nodes(tmp_path / "candidate.txt", ["a.py::t[1]", "a.py::t[2]"])
+    fixture_path = tmp_path / "fixture.json"
+    fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
+    with pytest.raises(_compare_nodes.ContractNodeError):
+        _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE, fixture_path)
 
 
 def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
@@ -191,6 +290,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Assemble Windows bundle",
         "Select the source-matched baseline implementation",
         "Test upstream-style artifact installer and uninstaller",
+        "Verify the same contract nodes",
     }
     expected_additions = {
         "terminal-preparation-contracts": [

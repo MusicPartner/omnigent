@@ -154,7 +154,11 @@ jobs:
           read -r -a targets <<< "$CONTRACT_TESTS"
           uv run --no-sync pytest "${targets[@]}" --collect-only -q --color=no > candidate-collection.log
           grep '^tests/.*::' candidate-collection.log > candidate-nodes.txt
-          git diff --no-index --exit-code baseline-nodes.txt candidate-nodes.txt
+          if [ "$GITHUB_REF" = "refs/heads/windows-parity/v0.23-integration" ]; then
+            uv run --no-sync python .github/scripts/ci/compare-contract-nodes.py --baseline baseline-nodes.txt --candidate candidate-nodes.txt --target-sha "$V023_PLATFORM_MARKER_BASELINE_SHA"
+          else
+            git diff --no-index --exit-code baseline-nodes.txt candidate-nodes.txt
+          fi
 
       - name: Verify shared launch preparation against the characterized contract
         shell: bash

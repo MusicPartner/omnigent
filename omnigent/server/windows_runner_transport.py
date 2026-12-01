@@ -14,6 +14,8 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 
+from omnigent.scheduled_context import add_scheduled_run_header
+
 RunnerWSFactory = Callable[[str], Any]
 
 RUNNER_TCP_BASE_URL_ENV = "OMNIGENT_RUNNER_TCP_BASE_URL"
@@ -98,7 +100,11 @@ def build_tcp_runner(base_url: str) -> tuple[httpx.AsyncClient, RunnerWSFactory]
         WS(S) while preserving host, path prefix, and per-call attach path.
     """
     normalized = base_url.rstrip("/")
-    client = httpx.AsyncClient(base_url=normalized, timeout=httpx.Timeout(5.0, read=None))
+    client = httpx.AsyncClient(
+        event_hooks={"request": [add_scheduled_run_header]},
+        base_url=normalized,
+        timeout=httpx.Timeout(5.0, read=None),
+    )
 
     def ws_factory(path: str) -> Any:
         from websockets.asyncio.client import connect as _ws_connect
