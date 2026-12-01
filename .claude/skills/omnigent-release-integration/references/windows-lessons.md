@@ -119,6 +119,27 @@ support. Recheck the target's implementation.
 - The Windows evaluate-policy hook intentionally omits the v0.23 relay-curl and
   policy cache; record this as a parity decision. New upstream `curl`/`sh` hooks
   need a Windows transport before Windows hook settings are complete.
+- v0.23 integration CI (six fork rounds) failed almost only on fork test drift:
+  fakes that miss a new upstream call (`asyncio.to_thread`, `record.pid`), fork
+  assertions on old payloads, and v0.23 tests assuming `/tmp`, mode bits, `sh`
+  helpers or exact argv. Before dispatching, run every fork-release test group
+  locally on Windows and read Linux-only errors from the same group; it is
+  cheaper than one CI round per drift class.
+- Silent semantic drift hides in Windows leaf wrappers: v0.23 added a
+  `_GatewayAuthTimeout` fallback that the Windows Pi auth leaf never raised. For
+  every append-only override, diff the upstream function's raised/returned types
+  between releases, not only its signature.
+- Upstream parametrizing a contract node changes its collected ids. Accept it
+  only through a target-SHA-pinned expansion fixture
+  (`compare-contract-nodes.py`), never by loosening the exact node diff.
+- An E2E UI failure is not a merge regression until upstream's own scheduled
+  run of the same test is checked (`gh run list -R omnigent-ai/omnigent
+  --workflow e2e-ui.yml --event schedule`). The fork runs UI shards serially,
+  so tests that leave mock LLM queues behind can break later tests.
+- psmux 3.4.0 answers the v0.23 single-call `list-panes -F ... ; capture-pane`
+  (live `0 0`, retained dead pane `1 0`, missing target exits 1); exit status
+  stays a placeholder. psmux terminals carry no owner claim, so the upstream
+  orphan sweep never reclaims them.
 
 ## Shell consumers and hooks
 

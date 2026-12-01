@@ -100,30 +100,38 @@ Procedure:
 
 ## Post-merge semantic checklist
 
-- [ ] Wire `add_scheduled_run_header` into `build_tcp_runner` in `omnigent/server/windows_runner_transport.py`, or reuse `runner/transports/tcp.py:183`.
-- [ ] Add Windows rewrites for v0.23 relay curl, `turn_end_hook` and context sh-guard hooks in `windows_hooks.py`. Until then they log "No Windows rewrite".
-- [ ] `_codex_stop` in `runner/native/interrupt.py`: pass `confirmed_cancellation=True` after strict teardown.
-- [ ] `inner/os_env.py`: tmpdir chain (`create_private_tmpdir` on Windows before launch), `launch` op after the new `git` branch, Windows early-exit stderr path (`os.set_blocking` needs Python 3.12+).
-- [ ] `harnesses/codex_native/app_server.py`: Windows hook early return precedes the guarded hook command; `windows.sandbox` append runs after the `config_overrides` reassignments in launch.
-- [ ] `inner/codex_executor.py`: `_stage_codex_home()` precedes the `brokered_gateway` block; `codex_skill_sources()` now returns `CodexSkillSources`.
-- [ ] `web/src/shell/WorkspacePicker.tsx` and `NewChatDialog.tsx`: `C:\` path handling; grep new web code for `startsWith("/")` and `split("/")`; re-run `hostPaths` tests.
-- [ ] `web/electron/src/main.js`: `quitCleanupTimeoutMs` (130000 on win32) is the variable the v0.23 quit path uses.
-- [ ] `cli_config.py`: tmux >= 3.3 check must not reject psmux (reports `tmux 3.4.0`); `util/tmux_compat.py` skipped on Windows.
-- [ ] `runner/environment_filesystem.py`: `_python_shell_command` callers, including the `content_search.py` import.
-- [ ] `spec/parser.py`: tcp_egress still rejected on Windows; `allow_network` defined before use.
-- [ ] `runner/native/orchestration.py`: `native_terminal_supported()` gate and `env_unset.extend(psmux_claude_env_unset())` still apply.
-- [ ] `harness_readiness.py`: cache-key hunk re-checked against v0.23 reshaped code.
-- [ ] `cursor_executor.py`: `AF_UNIX` and `os.getuid` smoke on Windows.
-- [ ] psmux dead-pane probe: `display-message -p "#{pane_dead} #{pane_dead_status}"` with `remain-on-exit` (not verified in review).
-- [ ] Run `.github/scripts/ci/audit-platform-markers.py`, `audit-windows-contracts.py` and `audit-windows-delta.py`.
-- [ ] Re-diff `docker-build.yml`, `lint.yml`, `windows.yml` and `.github/scripts/merge-ready/required.sh` against v0.23 (fork +84, +1, +7, +3).
-- [ ] Re-run `tests/terminals/test_windows_psmux.py` and claude readiness tests.
+- [x] Wire `add_scheduled_run_header` into `build_tcp_runner` in `omnigent/server/windows_runner_transport.py` (`b2b2d2411`).
+- [x] Add Windows rewrites for v0.23 relay curl, `turn_end_hook` and context sh-guard hooks in `windows_hooks.py` (verified complete at merge).
+- [x] `_codex_stop` in `runner/native/interrupt.py`: pass `confirmed_cancellation=True` after strict teardown.
+- [x] `inner/os_env.py`: tmpdir chain verified; fork `elif IS_WINDOWS` at line 639 is now redundant with upstream lazy creation (retirement candidate).
+- [x] `harnesses/codex_native/app_server.py`: hook early return and `windows.sandbox` ordering verified.
+- [x] `inner/codex_executor.py`: `_stage_codex_home()` ordering and `CodexSkillSources` callers verified.
+- [x] `web/src/shell/WorkspacePicker.tsx` and `NewChatDialog.tsx`: verified; upstream `ChatMarkdown.tsx`/`WorkspaceMarkdownImage.tsx` `startsWith("/")` only skip linking Windows paths (cosmetic).
+- [x] `web/electron/src/main.js`: `quitCleanupTimeoutMs` verified.
+- [x] `cli_config.py`: Windows never reaches `tmux_unavailable_reason`; one warn-only path.
+- [x] `runner/environment_filesystem.py`: callers use `_python_script_command`.
+- [x] `spec/parser.py`: tcp_egress rejected on Windows; `allow_network` defined before use.
+- [x] `runner/native/orchestration.py`: gate and `psmux_claude_env_unset()` still apply.
+- [x] `harness_readiness.py`: cache key verified.
+- [x] `cursor_executor.py`: `AF_UNIX`/`getuid` only behind `_policy_gate_supported()` (false on Windows).
+- [x] psmux dead-pane probe: v0.23 single-call `list-panes ; capture-pane` verified on psmux 3.4.0 (live `0 0`, retained dead `1 0`, missing target rc 1); exit status remains a placeholder.
+- [x] Run `.github/scripts/ci/audit-platform-markers.py` (passes); contracts and delta audits run in fork CI.
+- [x] Re-diff `docker-build.yml`, `lint.yml`, `windows.yml`, `required.sh`: fork additions still needed; `docker-build.yml` `image_tag` default `0.20.0.mp` is stale.
+- [ ] Re-run `tests/terminals/test_windows_psmux.py` and claude readiness tests (round 6 native Windows job).
+- [ ] Follow-up (not v0.23 blocking): `runner/app.py` pane reaper probes target `"main"`, which never matches psmux targets.
 
 ## Shared permission and attempt budget
 
 | Round | Permission/counting rule | Source SHA | Push/dispatch/run IDs | Outcome | Remaining |
 | --- | --- | --- | --- | --- | --- |
 | 0 | Remote rounds: 5 allowed | `16ec98109c286b6d9046ab671e253080711f0c20` | none | none used | 5 remaining |
+| 1 | Manual dispatch, all six workflows | `e20189db6` | fork 46653953774, lint 46653979346, integration 46653985488, e2e 46653991408, e2e-ui 46653998082, docker 46654005952 | Lint, Integration, E2E, Docker (`publish=false`) green; fork contract-node check failed; E2E UI 4 failures | superseded by the 2026-12-01 directive: dispatch only affected workflows |
+| 2 | Fork and lint | `b2b2d2411` | fork 46657595382, lint 46657601439 | lint green; fork: launch-status fake lacked `to_thread` | |
+| 3 | Fork | `41bd4cfa2` | 46661810372 | fork: paste payload expectation (`b"hello\r"`) | |
+| 4 | Fork | `269a69ccb` | 46662946742 | contracts green; portable Codex/Pi group: v0.23 drift on Windows and Linux | |
+| 5 | Fork | `9a77c9590` | 46670930828 | portable group green; spill and shutdown-CLI fakes | |
+| 6 | Fork and E2E UI | `bb905e76f` | fork 46675781174, e2e-ui 46675787975 | contracts and all release groups green on both OSes; Linux focused integration 1 failure; Windows broad sweep 13 failed + 36 errors (JUnit 5,677 cases); E2E UI only the upstream-red side-chat test | |
+| 7 | Fork | `fd14b08ba` | see handover | pending | |
 
 ## Validation evidence
 
@@ -134,6 +142,19 @@ Procedure:
 
 | Node/job | Observed failure | Pristine-target result | Classification/evidence | Fix | Attempts | Remaining decision |
 | --- | --- | --- | --- | --- | --- | --- |
+| Fork "Verify the same contract nodes" | `test_launch_replaces_stale_running_entry` collected as four ids | v0.23 parametrized it (#12578) | upstream change | `compare-contract-nodes.py` with pinned fixture `contract-nodes.0339.json` (v0.23 profile only; others keep exact diff) | 1 | none |
+| `test_launch_status_preparation_failure_does_not_spawn[tmux]` | fake `asyncio` lacks `to_thread` | v0.23 `launch()` calls `asyncio.to_thread` | fork test fake drift | add `to_thread` to the fake | 1 | none |
+| `test_inject_user_message_buffer_failure_cleans_file_without_submitting` | expected `b"hello\r"` | v0.23 drops the trailing CR | fork test drift | expect `b"hello"` | 1 | none |
+| Portable Codex/Pi group (Linux 4 errors, Windows 27 failed + 13 errors) | `_Signer` signature, `/tmp`, POSIX mode bits, `sh` helpers, `\\?\` readlink, `USERPROFILE`, extra `-c` args | v0.23 tests assume POSIX | fork fake drift and upstream POSIX semantics | Windows-aware expectations; guarantees still asserted | 1 | none |
+| Pi gateway slow-helper fallback on Windows | Windows leaf raised `_GatewayAuthError` on timeout | v0.23 added `_GatewayAuthTimeout` fallback | **product: silent semantic incompatibility** | `timeout_error_type` in `pi_windows_auth.py`, passed by the append-only wrapper (`c2e831592`) | 1 | none |
+| Spill / shutdown-CLI tests | fake targets bypassed by Windows leaf; record lacks `pid` | v0.23 reads `record.pid` | fork fake drift | patch Windows leaf fake; stub stop-request audit | 1 | none |
+| E2E UI `test_windows_folder_pick_enables_start_session` | assertion on `title` attribute (fork edit) | upstream asserts chip text | fork test regression | assert the chip's accessible name (full path) | 1 | confirm in round 6 |
+| E2E UI `test_native_codex_side_chat_*` | model search box missing | **fails in upstream's own nightly** (run 46613291803, six consecutive nights) | pre-existing upstream | none | 0 | not gating |
+| E2E UI `test_native_clear_keeps_project_and_title[claude-native]` | assistant bubble never appears | fork runs shards serially; earlier test leaves 429 queue | test isolation | `reset_mock_llm` before fallbacks | 1 | passed in round 6 |
+| Windows broad sweep: `test_tcp_egress` (36) | `/tmp` broker setup | new in v0.23; TCP egress unsupported on Windows | upstream POSIX mechanism | `posix_only` on the 19 broker tests; 52 parser cases still run on Windows | 1 | none |
+| Windows broad sweep: ACP, Claude SDK disabled-MCP, MCP error flag, `os_env_launch`, Pi MCP mode, Pi close reap | cp1252 fake script, `shlex` inline code, POSIX `set_disabled`, `sh` exit syntax, `run_isolated` seam, mode bits, async TerminateProcess | v0.23 tests assume POSIX | fork fake drift / POSIX semantics | Windows-aware fixtures (`set_disabled_mcp_server`), guarantees kept | 1 | none |
+| `test_regular_original_read_is_bounded[text]` | Windows returned an error instead of content | v0.23 required `os.O_NONBLOCK` | **product: native file-edit originals unavailable on Windows** | open with `getattr(os, "O_NONBLOCK", 0)`; regular-file, size and symlink checks unchanged (`cecee1a4c`); upstream candidate | 1 | none |
+| Linux `test_tmux_commands_decode_utf8_output_on_windows` | fake answered `list-panes` only | v0.23 probes with `display-message` | fork test drift | fake answers `display-message` | 1 | none |
 
 ## Artifact and runtime identity
 
