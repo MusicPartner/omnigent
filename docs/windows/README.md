@@ -7,6 +7,7 @@ record is [`../windows-first-class-support-adr.md`](../windows-first-class-suppo
 
 Current documents:
 
+- [`RELEASE-INTEGRATION-0.23.md`](RELEASE-INTEGRATION-0.23.md) - current integration record and per-file merge plan for upstream v0.23.0 (planning; not yet merged).
 - [`WINDOWS-ISOLATION-ROADMAP.md`](WINDOWS-ISOLATION-ROADMAP.md) - current A–E status, gated F–I census and measured handover.
 - [`WINDOWS-ISOLATION-HANDOVER-2026-11-01.md`](WINDOWS-ISOLATION-HANDOVER-2026-11-01.md) - latest isolation handover.
 - [`GATE-0-REVIEW-2026-11-02.md`](GATE-0-REVIEW-2026-11-02.md) - Gate 0 review.
