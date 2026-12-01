@@ -1883,7 +1883,6 @@ class TestCodexExecutor(unittest.TestCase):
 
         _run(_t())
 
-    @pytest.mark.posix_only
     def test_app_server_uses_isolated_codex_home_and_cleans_it_up(self):
         """Codex subprocess must receive a private CODEX_HOME, not ~/.codex/."""
 
@@ -6526,7 +6525,6 @@ class TestCodexAppServerSessionHomeStaging(unittest.TestCase):
 
         return _run(_t())
 
-    @pytest.mark.posix_only
     def test_start_stages_home_under_the_staging_root_not_cwd(self):
         """A writable cwd must NOT host the codex home: staging inside the
         workspace dirties the user's clone and hides the published skill
@@ -6541,7 +6539,6 @@ class TestCodexAppServerSessionHomeStaging(unittest.TestCase):
             self.assertEqual(dir_used, str(codex_home_staging_root()))
             self.assertFalse(dir_used.startswith(writable_dir))
 
-    @pytest.mark.posix_only
     def test_start_falls_back_to_tempdir_when_staging_root_uncreatable(self):
         """An uncreatable staging root must not break session start — the
         home falls back to the plain system temp directory.

@@ -1200,7 +1200,6 @@ esac
 """
 
 
-@pytest.mark.posix_only
 async def test_readiness_failure_records_app_server_state_before_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

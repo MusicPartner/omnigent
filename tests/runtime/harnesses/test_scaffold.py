@@ -1213,7 +1213,6 @@ async def test_session_events_404s_on_conversation_id_mismatch(
     assert body["error"]["code"] == ErrorCode.NOT_FOUND
 
 
-@pytest.mark.posix_only
 async def test_session_tool_result_event_resolves_parked_dispatch(
     use_tool_dispatch: None,
     manager: HarnessProcessManager,
@@ -1283,7 +1282,6 @@ async def test_session_tool_result_event_resolves_parked_dispatch(
         await side_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_session_tool_result_over_cap_streams_truncated_but_returns_full(
     use_tool_dispatch: None,
     manager: HarnessProcessManager,
@@ -1363,7 +1361,6 @@ async def test_session_tool_result_over_cap_streams_truncated_but_returns_full(
         await side_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_session_tool_result_event_404s_on_conversation_id_mismatch(
     use_tool_dispatch: None,
     manager: HarnessProcessManager,
@@ -1425,7 +1422,6 @@ async def test_session_tool_result_event_404s_on_conversation_id_mismatch(
         await side_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_session_interrupt_event_cancels_in_flight_turn(
     use_cancellable: None,
     manager: HarnessProcessManager,
@@ -1511,7 +1507,6 @@ async def test_session_interrupt_event_404s_when_no_turn_in_flight(
     assert resp.status_code == 404
 
 
-@pytest.mark.posix_only
 async def test_session_approval_event_resolves_elicitation(
     use_elicitation: None,
     manager: HarnessProcessManager,
@@ -1560,7 +1555,6 @@ async def test_session_approval_event_resolves_elicitation(
         await side_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_session_approval_event_404s_on_conversation_id_mismatch(
     use_elicitation: None,
     manager: HarnessProcessManager,
@@ -1617,7 +1611,6 @@ async def test_session_approval_event_404s_on_conversation_id_mismatch(
         await side_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_session_message_event_without_previous_response_id_injects_active_turn(
     use_injection: None,
     manager: HarnessProcessManager,
@@ -1676,7 +1669,6 @@ async def test_session_message_event_without_previous_response_id_injects_active
         await side_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_interrupt_then_message_without_prev_id_starts_fresh_turn(
     use_cancellable: None,
     manager: HarnessProcessManager,
@@ -1831,7 +1823,6 @@ async def test_steer_with_injection_id_injects_live_turn(
         await side_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_interrupt_then_message_with_prev_id_starts_fresh_turn(
     use_cancellable: None,
     manager: HarnessProcessManager,
@@ -1898,7 +1889,6 @@ async def test_interrupt_then_message_with_prev_id_starts_fresh_turn(
         await followup_client.aclose()
 
 
-@pytest.mark.posix_only
 async def test_session_message_event_in_band_injection(
     use_injection: None,
     manager: HarnessProcessManager,

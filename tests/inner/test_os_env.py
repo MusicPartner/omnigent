@@ -938,7 +938,6 @@ def test_helper_exit_detail_does_not_wait_for_stderr_eof(
         os_env.close()
 
 
-@pytest.mark.posix_only
 @pytest.mark.parametrize("backend", _HELPER_BACKENDS)
 def test_shell_command_is_not_rerun_when_its_helper_dies_before_replying(
     tmp_path: Path, backend: str
@@ -956,7 +955,6 @@ def test_shell_command_is_not_rerun_when_its_helper_dies_before_replying(
         os_env.close()
 
 
-@pytest.mark.posix_only
 @pytest.mark.parametrize("backend", _HELPER_BACKENDS)
 @pytest.mark.parametrize("config_file_transport", [False, True], ids=["native", "config-file"])
 def test_read_is_answered_by_a_new_helper_when_the_first_dies_before_replying(
@@ -1039,7 +1037,6 @@ def test_read_is_answered_by_a_new_helper_when_the_first_dies_before_replying(
     assert all(not path.exists() for path in created_scratch_dirs)
 
 
-@pytest.mark.posix_only
 @pytest.mark.parametrize("backend", _HELPER_BACKENDS)
 def test_request_that_never_reached_its_helper_runs_once_on_a_new_one(
     tmp_path: Path, backend: str
@@ -1058,7 +1055,6 @@ def test_request_that_never_reached_its_helper_runs_once_on_a_new_one(
         os_env.close()
 
 
-@pytest.mark.posix_only
 @pytest.mark.parametrize("backend", _HELPER_BACKENDS)
 @pytest.mark.parametrize("timeout_child", [False, True], ids=["completed", "timed-out-child"])
 def test_close_stops_the_helper_and_releases_its_spawner_thread(

@@ -118,6 +118,326 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         _HOOK_SH,
     ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/app_server/test_startup.py::test_readiness_failure_records_app_server_state_before_cleanup",
+        "posix_only",
+        "needs POSIX executable stubs",
+    ),
+    MarkerEntry(
+        "tests/inner/egress/test_ca.py::test_ensure_ca_key_permissions",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_route_parsers_and_runtime_reject_weak_backend",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_broker_rejects_mixed_public_and_private_dns_without_dial",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_dial_with_high_descriptor",
+        "posix_only",
+        "needs POSIX file descriptor numbering",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_relay_with_high_descriptor",
+        "posix_only",
+        "needs POSIX file descriptor numbering",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_connector_round_trip_and_revocation",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_upstream_half_close_preserves_pending_input",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_connector_timeouts_release_stream",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_backpressure_releases_stream",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_broker_pins_dns_answer_before_dialing",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_quota_denial_reports_frame_and_accounting",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_broker_rejects_empty_input_frames",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_broker_rejects_non_ascii_capability",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_broker_busy_has_a_useful_error",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_broker_rejects_malformed_initial_requests",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_handshake_trickle_has_an_absolute_deadline",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_revocation_during_slow_quota_denial",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_broker_initialization_failure_removes_socket",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_revocation_prevents_dial_after_stalled_dns",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/sandbox/test_tcp_egress.py::test_tcp_terminal_cancelled_cleanup_still_revokes_broker",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_router_hook.py::test_advertisement_from_a_dead_pid_is_rejected",
+        "posix_only",
+        "needs a POSIX pid liveness probe",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::TestCodexExecutor::test_app_server_uses_isolated_codex_home_and_cleans_it_up",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::TestCodexAppServerSessionHomeStaging::test_start_stages_home_under_the_staging_root_not_cwd",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::TestCodexAppServerSessionHomeStaging::test_start_falls_back_to_tempdir_when_staging_root_uncreatable",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_credential_refresh.py::test_private_socket_renewal_and_failed_refresh",
+        "posix_only",
+        "needs POSIX sockets and file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_credential_refresh.py::test_readonly_broker_is_rejected_before_contact",
+        "posix_only",
+        "needs POSIX sockets and file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_credential_refresh.py::test_hardlinked_broker_is_rejected_before_contact",
+        "posix_only",
+        "needs POSIX sockets and file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_credential_refresh.py::test_socket_without_interval_remains_startup_only",
+        "posix_only",
+        "needs POSIX sockets and file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_credential_refresh.py::test_socket_deadline_bounds_dribbling_response",
+        "posix_only",
+        "needs POSIX sockets and file modes",
+    ),
+    MarkerEntry(
+        "tests/inner/test_cwd_scan.py::test_wildcard_allows_created_dotpaths_but_still_masks_escape",
+        "posix_only",
+        "needs POSIX symlinks and permission bits",
+    ),
+    MarkerEntry(
+        "tests/inner/test_cwd_scan.py::test_unreadable_subdirectory_is_skipped_silently",
+        "posix_only",
+        "needs POSIX symlinks and permission bits",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env.py::test_shell_command_is_not_rerun_when_its_helper_dies_before_replying",
+        "posix_only",
+        "needs POSIX signals and /bin/sh helpers",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env.py::test_read_is_answered_by_a_new_helper_when_the_first_dies_before_replying",
+        "posix_only",
+        "needs POSIX signals and /bin/sh helpers",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env.py::test_request_that_never_reached_its_helper_runs_once_on_a_new_one",
+        "posix_only",
+        "needs POSIX signals and /bin/sh helpers",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env.py::test_close_stops_the_helper_and_releases_its_spawner_thread",
+        "posix_only",
+        "needs POSIX signals and /bin/sh helpers",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_native_helper_submits_exact_text_without_host_clipboard_access",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_helper_fails_closed_without_a_bridge",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_native_helper_rejects_empty_copies_explicitly",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_listener_rejects_invalid_requests_and_keeps_serving",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_slow_request_has_a_total_deadline",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_close_stops_worker_and_can_restart",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_abandoned_bridge_stops_worker",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_thread_start_failure_cleans_up_socket",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal_clipboard.py::test_tmux_failure_is_reported_without_native_fallback",
+        "posix_only",
+        "needs a POSIX tmux socket path",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_human_wait_survives_idle_watchdog.py::test_heartbeat_resets_watchdog_while_elicitation_pending",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_human_wait_survives_idle_watchdog.py::test_elicit_counter_brackets_the_pending_wait",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::test_release_terminates_subprocess",
+        "posix_only",
+        "needs POSIX signals",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::test_get_client_respawns_after_crash",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::test_idle_reaper_releases_stale_entries",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::test_idle_reaper_survives_release_error",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::test_idle_reaper_skips_in_flight_turn",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::test_idle_reaper_disabled_when_timeout_zero",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::test_orphan_sweep_escalates_to_sigkill",
+        "posix_only",
+        "needs POSIX signals",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_tool_result_event_resolves_parked_dispatch",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_tool_result_over_cap_streams_truncated_but_returns_full",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_tool_result_event_404s_on_conversation_id_mismatch",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_interrupt_event_cancels_in_flight_turn",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_approval_event_resolves_elicitation",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_approval_event_404s_on_conversation_id_mismatch",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_message_event_without_previous_response_id_injects_active_turn",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_interrupt_then_message_without_prev_id_starts_fresh_turn",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_interrupt_then_message_with_prev_id_starts_fresh_turn",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_scaffold.py::test_session_message_event_in_band_injection",
+        "posix_only",
+        "needs unix domain sockets",
+    ),
 )
 
 

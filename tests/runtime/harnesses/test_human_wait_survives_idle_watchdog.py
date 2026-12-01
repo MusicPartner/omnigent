@@ -266,7 +266,6 @@ async def test_heartbeat_does_not_reset_watchdog_normally(
     )
 
 
-@pytest.mark.posix_only
 @pytest.mark.asyncio
 async def test_heartbeat_resets_watchdog_while_elicitation_pending(
     use_parking_elicit_fast_heartbeat_short_idle: None,
@@ -361,7 +360,6 @@ async def test_heartbeat_resets_watchdog_while_elicitation_pending(
     )
 
 
-@pytest.mark.posix_only
 @pytest.mark.asyncio
 async def test_elicit_counter_brackets_the_pending_wait(
     use_parking_elicit_fast_heartbeat_normal_idle: None,

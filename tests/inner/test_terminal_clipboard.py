@@ -36,7 +36,6 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> Iterator[clipboard.TerminalClipbo
             instance.close()
 
 
-@pytest.mark.posix_only
 def test_native_helper_submits_exact_text_without_host_clipboard_access(
     bridge: clipboard.TerminalClipboardBridge, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -78,7 +77,6 @@ def test_native_helper_submits_exact_text_without_host_clipboard_access(
 
 
 @pytest.mark.parametrize("args", [[], ["-pboard", "find"], ["-Prefer", "rtf"], ["--read"]])
-@pytest.mark.posix_only
 def test_helper_fails_closed_without_a_bridge(
     bridge: clipboard.TerminalClipboardBridge, args: list[str]
 ) -> None:
@@ -107,7 +105,6 @@ def test_client_rejects_non_text_and_oversize_payloads(
     assert not clipboard._copy_to_terminal(str(bridge.socket_path), payload)
 
 
-@pytest.mark.posix_only
 def test_native_helper_rejects_empty_copies_explicitly(
     bridge: clipboard.TerminalClipboardBridge, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -141,7 +138,6 @@ def test_native_helper_rejects_empty_copies_explicitly(
     ],
     ids=["empty", "oversized", "invalid-utf8", "truncated-body", "truncated-header"],
 )
-@pytest.mark.posix_only
 def test_listener_rejects_invalid_requests_and_keeps_serving(
     bridge: clipboard.TerminalClipboardBridge,
     monkeypatch: pytest.MonkeyPatch,
@@ -162,7 +158,6 @@ def test_listener_rejects_invalid_requests_and_keeps_serving(
     run.assert_called_once()
 
 
-@pytest.mark.posix_only
 def test_slow_request_has_a_total_deadline(
     bridge: clipboard.TerminalClipboardBridge, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -185,7 +180,6 @@ def test_slow_request_has_a_total_deadline(
     assert clipboard._copy_to_terminal(str(bridge.socket_path), b"not stalled")
 
 
-@pytest.mark.posix_only
 def test_close_stops_worker_and_can_restart(bridge: clipboard.TerminalClipboardBridge) -> None:
     bridge.start()
     worker = bridge._thread
@@ -203,7 +197,6 @@ def test_close_stops_worker_and_can_restart(bridge: clipboard.TerminalClipboardB
     assert bridge.socket_path.exists()
 
 
-@pytest.mark.posix_only
 def test_abandoned_bridge_stops_worker(bridge: clipboard.TerminalClipboardBridge) -> None:
     abandoned = clipboard.TerminalClipboardBridge(bridge.bin_dir.parent, bridge.tmux_socket)
     abandoned.start()
@@ -218,7 +211,6 @@ def test_abandoned_bridge_stops_worker(bridge: clipboard.TerminalClipboardBridge
     assert not bridge.socket_path.exists()
 
 
-@pytest.mark.posix_only
 def test_thread_start_failure_cleans_up_socket(
     bridge: clipboard.TerminalClipboardBridge, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,7 +224,6 @@ def test_thread_start_failure_cleans_up_socket(
     bridge.close()
 
 
-@pytest.mark.posix_only
 def test_tmux_failure_is_reported_without_native_fallback(
     bridge: clipboard.TerminalClipboardBridge, monkeypatch: pytest.MonkeyPatch
 ) -> None:

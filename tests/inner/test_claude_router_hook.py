@@ -457,7 +457,6 @@ def test_non_loopback_advertisement_is_rejected(tmp_path: Path, url: str) -> Non
     assert subagent_router.read_router_endpoint(tmp_path) is None
 
 
-@pytest.mark.posix_only
 def test_advertisement_from_a_dead_pid_is_rejected(tmp_path: Path) -> None:
     """A stale advertisement's port can be re-bound by another process.
 

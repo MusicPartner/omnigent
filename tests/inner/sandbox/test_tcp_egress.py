@@ -174,7 +174,6 @@ def test_tcp_route_accepts_bounded_dns_names(host: str) -> None:
     ]
 
 
-@pytest.mark.posix_only
 def test_tcp_route_parsers_and_runtime_reject_weak_backend(
     tmp_path: Path, broker_dir: Path
 ) -> None:
@@ -264,7 +263,6 @@ def test_tcp_dns_authorizes_every_answer(
     assert queries == [(route.host, route.port)] * (2 if grant_private else 1)
 
 
-@pytest.mark.posix_only
 def test_tcp_broker_rejects_mixed_public_and_private_dns_without_dial(
     broker_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -394,7 +392,6 @@ def high_descriptor_socket() -> Iterator[Callable[[socket.socket], socket.socket
         resource.setrlimit(resource.RLIMIT_NOFILE, limits)
 
 
-@pytest.mark.posix_only
 def test_tcp_dial_with_high_descriptor(
     tcp_route: TcpEgressRoute,
     broker_dir: Path,
@@ -428,7 +425,6 @@ def test_tcp_dial_with_high_descriptor(
 
 
 @pytest.mark.parametrize("selector_failure", [False, True])
-@pytest.mark.posix_only
 def test_tcp_relay_with_high_descriptor(
     static_tcp_route: TcpEgressRoute,
     broker_dir: Path,
@@ -489,7 +485,6 @@ def test_tcp_relay_with_high_descriptor(
             worker.join(timeout=3)
 
 
-@pytest.mark.posix_only
 def test_tcp_connector_round_trip_and_revocation(
     tcp_route: TcpEgressRoute, broker_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -536,7 +531,6 @@ def test_tcp_connector_round_trip_and_revocation(
         broker.stop()
 
 
-@pytest.mark.posix_only
 def test_tcp_upstream_half_close_preserves_pending_input(
     echo_server: tuple[str, int], broker_dir: Path
 ) -> None:
@@ -578,7 +572,6 @@ def test_tcp_upstream_half_close_preserves_pending_input(
 
 @pytest.mark.parametrize("limit", ["_SESSION_SECONDS", "_IDLE_SECONDS"])
 @pytest.mark.parametrize("half_close", [False, True])
-@pytest.mark.posix_only
 def test_tcp_connector_timeouts_release_stream(
     echo_server: tuple[str, int],
     broker_dir: Path,
@@ -651,7 +644,6 @@ def test_tcp_connector_timeouts_release_stream(
 
 @pytest.mark.parametrize("direction", ["input", "output"])
 @pytest.mark.parametrize("revoke", [False, True])
-@pytest.mark.posix_only
 def test_tcp_backpressure_releases_stream(
     static_tcp_route: TcpEgressRoute,
     broker_dir: Path,
@@ -744,7 +736,6 @@ def test_tcp_backpressure_releases_stream(
 
 
 @pytest.mark.parametrize("fallback", [False, True])
-@pytest.mark.posix_only
 def test_tcp_broker_pins_dns_answer_before_dialing(
     tcp_route: TcpEgressRoute,
     broker_dir: Path,
@@ -915,7 +906,6 @@ def test_tcp_connector_supports_real_ssh_proxy_command(
     [(b"blocked", 1, 7), (b"ab", 3, 4)],
     ids=["input", "output"],
 )
-@pytest.mark.posix_only
 def test_tcp_quota_denial_reports_frame_and_accounting(
     tcp_route: TcpEgressRoute,
     broker_dir: Path,
@@ -959,7 +949,6 @@ def test_tcp_quota_denial_reports_frame_and_accounting(
         broker.stop()
 
 
-@pytest.mark.posix_only
 def test_tcp_broker_rejects_empty_input_frames(
     tcp_route: TcpEgressRoute, broker_dir: Path
 ) -> None:
@@ -1024,7 +1013,6 @@ def test_tcp_route_cannot_use_other_brokers_token(
         second.stop()
 
 
-@pytest.mark.posix_only
 def test_tcp_broker_rejects_non_ascii_capability(
     static_tcp_route: TcpEgressRoute, broker_dir: Path
 ) -> None:
@@ -1043,7 +1031,6 @@ def test_tcp_broker_rejects_non_ascii_capability(
         broker.stop()
 
 
-@pytest.mark.posix_only
 def test_tcp_broker_busy_has_a_useful_error(
     tcp_route: TcpEgressRoute, broker_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1097,7 +1084,6 @@ def test_tcp_broker_busy_has_a_useful_error(
         pytest.param(None, id="client-selected-port"),
     ],
 )
-@pytest.mark.posix_only
 def test_tcp_broker_rejects_malformed_initial_requests(
     request_bytes: bytes | None, broker_dir: Path
 ) -> None:
@@ -1118,7 +1104,6 @@ def test_tcp_broker_rejects_malformed_initial_requests(
 
 
 @pytest.mark.parametrize("partial_header", [False, True])
-@pytest.mark.posix_only
 def test_tcp_handshake_trickle_has_an_absolute_deadline(
     partial_header: bool,
     broker_dir: Path,
@@ -1155,7 +1140,6 @@ def test_tcp_handshake_trickle_has_an_absolute_deadline(
             broker.stop()
 
 
-@pytest.mark.posix_only
 def test_tcp_revocation_during_slow_quota_denial(
     tcp_route: TcpEgressRoute, broker_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1205,7 +1189,6 @@ def test_tcp_revocation_during_slow_quota_denial(
 
 
 @pytest.mark.parametrize("failure", ["chmod", "thread"])
-@pytest.mark.posix_only
 def test_tcp_broker_initialization_failure_removes_socket(
     static_tcp_route: TcpEgressRoute,
     broker_dir: Path,
@@ -1224,7 +1207,6 @@ def test_tcp_broker_initialization_failure_removes_socket(
     assert not (broker_dir / ".tcp-egress.sock").exists()
 
 
-@pytest.mark.posix_only
 def test_tcp_revocation_prevents_dial_after_stalled_dns(
     tcp_route: TcpEgressRoute,
     broker_dir: Path,
@@ -1542,7 +1524,6 @@ def test_tcp_terminal_cleanup_does_not_block_event_loop(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("blocked_owner", ["broker", "environment", "tmux"])
-@pytest.mark.posix_only
 async def test_tcp_terminal_cancelled_cleanup_still_revokes_broker(
     static_tcp_route: TcpEgressRoute,
     broker_dir: Path,
