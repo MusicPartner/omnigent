@@ -218,7 +218,7 @@ test("isolation branch runs source-matched contracts and exact branch-only audit
 
 test("maintenance candidate buffer owner and paste safety run on both contract platforms", () => {
   const job = jobSection("terminal-preparation-contracts", "focused-linux");
-  assert.match(job, /os: \[ubuntu-latest, windows-latest\]/);
+  assert.match(job, /os: \[ubuntu-24\.04, windows-2025\]/);
   const step = stepSection(job, "Verify candidate buffer routing and paste failure safety");
   assert.match(step, /if: \$\{\{ github\.ref == 'refs\/heads\/windows-parity\/v0\.20-isolation-p3-p5' \}\}/);
   assert.match(step, /tests\/test_native_mux\.py/);

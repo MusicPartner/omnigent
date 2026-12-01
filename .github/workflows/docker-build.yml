@@ -76,7 +76,7 @@ jobs:
   scope:
     name: Docker scope
     needs: gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       docker: ${{ steps.scope.outputs.docker }}
     steps:
@@ -93,7 +93,7 @@ jobs:
     # Draft PRs skip the build (ready_for_review re-fires the workflow), matching
     # the pytest job in ci.yml.
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.docker == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -226,7 +226,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       inputs.publish == true &&
       needs.build.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -273,7 +273,7 @@ jobs:
     name: Docker result
     if: always()
     needs: [scope, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require successful test selection

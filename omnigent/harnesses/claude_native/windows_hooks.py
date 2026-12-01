@@ -30,6 +30,17 @@ _MESSAGE_DISPLAY_MODULE = "omnigent.harnesses.claude_native.message_display_hook
 # POSIX-shell constructs that have no Windows transport.
 _POSIX_SHELL_MARKERS = ("curl ", "sh -c", "[ ", "/dev/null", "$(cat")
 _SHELL_OPERATORS = frozenset({";", "&&", "||", "|", ")", "}"})
+# Optimization-only POSIX guards: the context hook's missing-file short-circuit and the
+# policy allow-cache wrapper (omnigent.native.policy_allow_cache). The wrapped Python
+# hook handles both cases itself, so Windows runs it without the guard.
+_CONTEXT_GUARD_PREFIX = "if [ ! -e "
+_CONTEXT_GUARD_END = "; exit 0; fi; "
+_ALLOW_CACHE_MARKER = "policy_allow_until"
+_ALLOW_CACHE_BODY_START = "\nfi\n{ "
+_ALLOW_CACHE_BODY_END = "; }"
+# The tool-observer hook posts to the relay with curl, then execs its Python command.
+_OBSERVER_GUARD_PREFIX = "if [ -r "
+_OBSERVER_GUARD_END = "\nexit 0; fi; exec "
 
 
 def status_line_command(python: str, bridge_dir: Path, chain_command: str | None) -> str:
@@ -131,11 +142,29 @@ def _supported_prefix(command: str, prefix: list[str]) -> bool:
     return not prefix or (prefix[-1] == "|" and "curl " in command)
 
 
+def _strip_posix_guards(command: str) -> str:
+    """Remove the POSIX-only guard wrappers whose Python hook already covers them."""
+    if _ALLOW_CACHE_MARKER in command:
+        _, found, body = command.rpartition(_ALLOW_CACHE_BODY_START)
+        if found and body.endswith(_ALLOW_CACHE_BODY_END):
+            return body[: -len(_ALLOW_CACHE_BODY_END)]
+    if command.startswith(_OBSERVER_GUARD_PREFIX):
+        _, found, rest = command.partition(_OBSERVER_GUARD_END)
+        if found:
+            return rest
+    if command.startswith(_CONTEXT_GUARD_PREFIX):
+        _, found, rest = command.partition(_CONTEXT_GUARD_END)
+        if found:
+            return rest
+    return command
+
+
 def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) -> dict[str, Any]:
     """Return the Windows argv form of one POSIX command hook, or *entry* unchanged."""
     command = entry.get("command")
     if not isinstance(command, str) or "args" in entry:
         return entry
+    command = _strip_posix_guards(command)
     extras = {key: value for key, value in entry.items() if key not in ("type", "command")}
     if command.startswith(_MESSAGE_DISPLAY_PREFIX):
         parts = [python, "-I", "-m", _MESSAGE_DISPLAY_MODULE, "--bridge-dir", str(bridge_dir)]
@@ -181,8 +210,11 @@ def windows_hook_settings(
     ``TMPDIR`` pin, a ``2>> FILE`` stderr redirect, or a curl relay that falls back to
     that command) becomes the literal-argv form from :func:`command_hook`; the
     MessageDisplay appender and the ``statusLine`` shim are replaced by their Windows
-    builders. Hook timeouts and other keys are preserved. Commands that need a POSIX
-    shell and are not one of those shapes (for example ``sh`` guards or other curl
+    builders. The context-hook missing-file guard and the policy allow-cache wrapper are
+    dropped: their Python hooks (``startup-context``/``framework-context``/
+    ``evaluate-policy``) handle those cases themselves. Hook timeouts and other keys are
+    preserved. Commands that need a POSIX
+    shell and are not one of those shapes (for example other curl
     relays) are left unchanged and logged, so they do not work on Windows until a
     rewrite is added. *settings* is not mutated.
 

@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-2025]
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
     steps:
@@ -127,7 +127,7 @@ jobs:
           uv run --no-sync python .github/scripts/ci/audit-windows-contracts.py --repository "$GITHUB_WORKSPACE" --contracts .github/scripts/ci/windows-contracts.json --mode boundaries
 
       - name: Verify Windows bundle ownership contracts
-        if: ${{ matrix.os == 'windows-latest' && github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}
+        if: ${{ matrix.os == 'windows-2025' && github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}
         run: >-
           uv run --no-sync pytest tests/scripts/test_install_windows_bundle_ps1.py
           tests/scripts/test_windows_bundle_state_ps1.py
@@ -221,7 +221,7 @@ jobs:
     name: Focused Linux compatibility
     needs: terminal-preparation-contracts
     if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
@@ -377,7 +377,7 @@ jobs:
     name: Native Windows compatibility
     needs: terminal-preparation-contracts
     if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 35
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
@@ -597,7 +597,7 @@ jobs:
     name: Build and install Windows artifact (omni.exe)
     needs: [focused-linux, windows-native]
     if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 40
     steps:
       - name: Check out repo
@@ -793,7 +793,7 @@ jobs:
     name: Build Windows desktop artifact (Electron ZIP)
     needs: [focused-linux, windows-native]
     if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 45
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"

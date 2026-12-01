@@ -234,14 +234,12 @@ async def test_policy_hook_command_runs_python_isolated(
     ``omnigent`` directory shadows the installed package and the policy gate
     dies on an import error codex never reports.
     """
-    import shlex
-
     from omnigent.harnesses.codex_native.app_server import _codex_policy_hook_command
     from omnigent.native import shell as native_shell
 
     monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
-    argv = shlex.split(_codex_policy_hook_command(Path("/b"), "/venv/bin/python"))
-    assert argv[1:3] == ["-I", "-m"]
+    command = _codex_policy_hook_command(Path("/b"), "/venv/bin/python")
+    assert "/venv/bin/python -I -m omnigent.harnesses.codex_native.hook evaluate-policy" in command
 
 
 def test_policy_hook_command_uses_native_windows_shell_quoting(

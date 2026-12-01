@@ -28,7 +28,7 @@ from omnigent.harnesses.claude_native.main import (
 from tests._helpers.host import isolated_host
 from tests._helpers.native_session import create_native_session
 from tests._helpers.polling import poll_until
-from tests.e2e.conftest import get_mock_requests
+from tests.e2e.conftest import get_mock_message_requests
 from tests.e2e_ui.conftest import (
     fetch_with_retry,
     reset_mock_llm,
@@ -1078,26 +1078,27 @@ def _open_live_claude_model_menu(page: Page, entry: str = "gear") -> None:
 
 
 def _assert_mock_claude_turn(mock_url: str, marker: str, model: str) -> None:
+    """Check the request Claude sent for this turn: its wire model and, for ``[1m]``, the beta."""
     wire_model = model.removesuffix("[1m]")
-    requests = get_mock_requests(mock_url, key=wire_model)
-    correlated = [
+    requests = get_mock_message_requests(mock_url, key=wire_model)
+    turn_requests = [
         request
         for request in requests
-        for message in request.get("messages", [])
-        if message.get("role") == "user"
-        if marker in json.dumps(message.get("content"))
+        if any(
+            marker in json.dumps(message.get("content"))
+            for message in request["body"].get("messages", [])
+            if message.get("role") == "user"
+        )
     ]
-    assert correlated, (
+    assert turn_requests, (
         f"The mock received no {wire_model!r} request containing {marker!r}: {requests!r}"
     )
     if model.endswith("[1m]"):
         assert any(
-            any(
-                beta.strip().startswith("context-1m-")
-                for beta in request.get("_mock_headers", {}).get("anthropic-beta", "").split(",")
-            )
-            for request in correlated
-        ), f"The correlated HTTP request had no 1M context beta header: {correlated!r}"
+            beta.startswith("context-1m-")
+            for request in turn_requests
+            for beta in request["betas"]
+        ), f"No {wire_model!r} request for {marker!r} sent the 1M-context beta: {turn_requests!r}"
 
 
 def _assert_native_claude_turn(base_url: str, session_id: str, reply: str, model: str) -> None:

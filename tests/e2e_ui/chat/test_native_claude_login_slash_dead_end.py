@@ -164,8 +164,10 @@ def test_login_slash_is_not_silently_spent_on_the_model(
     # from the /login turn onward (set_fallback survives this reset).
     reset_mock_llm(mock_llm_server_url)
 
-    # Let Claude Code finish turn 1 entirely before checking the rejected send.
-    time.sleep(15.0)
+    # Let Claude Code finish turn 1 entirely (its stop hook runs for a few
+    # seconds after the working indicator clears). A /login pasted while the
+    # CLI is still busy is queued instead of typed, which masks the journey.
+    time.sleep(15.0)  # custom-lint: disable=sleep-then-assert -- stop-hook tail has no UI signal
 
     # Turn 2 — the server rejects this web-only auth command before acceptance.
     with page.expect_response(

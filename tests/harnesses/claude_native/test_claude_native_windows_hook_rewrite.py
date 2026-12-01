@@ -183,3 +183,80 @@ def test_post_pass_ignores_settings_without_hooks(tmp_path: Path) -> None:
     settings: dict[str, Any] = {"model": "x"}
 
     assert windows_hook_settings(settings, python=_PYTHON, bridge_dir=tmp_path) == settings
+
+
+def _argv_hook_entries(settings: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        entry
+        for groups in settings["hooks"].values()
+        for group in groups
+        for entry in group["hooks"]
+    ]
+
+
+def test_windows_build_has_no_posix_shell_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every Windows hook (relay, context, policy-guarded, turn-end) is a python -I -m argv."""
+    bridge_dir = tmp_path / "bridge dir"
+    settings = _build(bridge_dir, monkeypatch, windows=True, chain=None)
+
+    entries = _argv_hook_entries(settings)
+    assert entries
+    for entry in entries:
+        text = entry["command"] + " " + " ".join(entry.get("args", []))
+        for marker in ("curl ", "sh -c", "[ ! -e", "/dev/null", "'", "$(cat"):
+            assert marker not in text, text
+        assert "args" in entry, entry
+        assert entry["args"][:2] == ["-X", "utf8"], entry
+        assert "-I" in entry["args"], entry
+        assert "-m" in entry["args"], entry
+
+
+def test_windows_build_keeps_context_and_policy_subcommands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge_dir = tmp_path / "bridge dir"
+    settings = _build(bridge_dir, monkeypatch, windows=True, chain=None)
+
+    subcommands = {
+        arg
+        for entry in _argv_hook_entries(settings)
+        for arg in entry["args"]
+        if arg in {"startup-context", "framework-context", "evaluate-policy", "route-turn"}
+    }
+    assert subcommands == {"startup-context", "framework-context", "evaluate-policy", "route-turn"}
+
+
+def test_post_pass_strips_context_guard_and_keeps_timeout(tmp_path: Path) -> None:
+    bridge_dir = tmp_path / "bridge"
+    stderr = bridge_dir / "hook.stderr"
+    context_file = shlex.quote(str(bridge_dir / "ctx.txt"))
+    command = (
+        f"if [ ! -e {context_file} ]; then cat >/dev/null; exit 0; fi; "
+        "/usr/bin/python3 -I -m omnigent.some.hook framework-context "
+        f"--bridge-dir {shlex.quote(str(bridge_dir))} 2>> {shlex.quote(str(stderr))}"
+    )
+    settings = {
+        "hooks": {
+            "SessionStart": [{"hooks": [{"type": "command", "command": command, "timeout": 9}]}]
+        }
+    }
+
+    result = windows_hook_settings(settings, python=_PYTHON, bridge_dir=bridge_dir)
+
+    assert result["hooks"]["SessionStart"][0]["hooks"][0] == {
+        **command_hook(
+            [
+                _PYTHON,
+                "-I",
+                "-m",
+                "omnigent.some.hook",
+                "framework-context",
+                "--bridge-dir",
+                str(bridge_dir),
+            ],
+            stderr_file=stderr,
+        ),
+        "timeout": 9,
+    }

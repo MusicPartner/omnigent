@@ -142,7 +142,7 @@ for (const [filename, missing] of [
     assert.deepEqual(analyzeSource(filename, source), []);
     const mutated = source
       .replace(
-        /^\s*visibility: (?:visibility \?\? )?"(?:all|mine|shared|archived)",\r?\n/gm,
+        /^\s*visibility: (?:(?:visibility \?\? )?"(?:all|mine|shared|archived)"|archived \? "all" : "mine"),\r?\n/gm,
         "",
       )
       .replace(/    visibility,\r?\n    pinned: "true",/, '    pinned: "true",')

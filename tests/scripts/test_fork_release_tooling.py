@@ -349,7 +349,7 @@ def test_bundle_ownership_gate_and_artifact_roundtrip_keep_safety_checks() -> No
         if step.get("name") == "Verify Windows bundle ownership contracts"
     )
     assert gate["if"] == (
-        "${{ matrix.os == 'windows-latest' && "
+        "${{ matrix.os == 'windows-2025' && "
         "github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
     )
     assert "continue-on-error" not in gate

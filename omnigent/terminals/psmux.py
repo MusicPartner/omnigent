@@ -57,7 +57,9 @@ class PsmuxTerminalInstance(TerminalInstance):
         safe_key = "".join(ch if ch.isalnum() else "-" for ch in self.session_key)
         return f"omnigent-{safe_name}-{safe_key}-{abs(hash(self.private_dir)) & 0xFFFF:x}"
 
-    def _tmux_base_cmd(self) -> list[str]:
+    def _tmux_base_cmd(self, path_env: str | None = None) -> list[str]:
+        # psmux owns its config handling; PATH-specific tmux resolution does not apply.
+        del path_env
         return ["psmux", "-S", str(self.socket_path)]
 
     def _remember_exit_status(self, fields: str) -> None:
