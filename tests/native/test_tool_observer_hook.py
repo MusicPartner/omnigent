@@ -147,6 +147,7 @@ def _run(
 
 
 @requires_curl
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh relay command")
 def test_posts_the_event_to_the_relay_without_exposing_the_token(
     tmp_path: Path, relay: tuple[str, list[dict[str, object]]]
 ) -> None:
@@ -172,6 +173,7 @@ def test_posts_the_event_to_the_relay_without_exposing_the_token(
 
 
 @requires_curl
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh relay command")
 def test_posts_the_event_directly_when_all_proxy_is_set(
     tmp_path: Path,
     relay: tuple[str, list[dict[str, object]]],
@@ -190,6 +192,7 @@ def test_posts_the_event_directly_when_all_proxy_is_set(
 
 
 @requires_curl
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh relay command")
 def test_posts_a_large_event_without_waiting_for_100_continue(
     tmp_path: Path, relay: tuple[str, list[dict[str, object]]]
 ) -> None:
@@ -211,6 +214,7 @@ def test_posts_a_large_event_without_waiting_for_100_continue(
     assert received == [{**_DELIVERED[0], "body": payload.encode()}]
 
 
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh relay command")
 def test_runs_the_hook_module_until_the_relay_writes_its_env_file(tmp_path: Path) -> None:
     python = _fake_python(tmp_path)
     bridge_dir = tmp_path / "bridge"
@@ -254,6 +258,7 @@ def test_python_fallback_posts_the_event_directly_to_the_relay(
     assert proxied == []
 
 
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh relay command")
 def test_runs_the_hook_module_on_a_host_without_curl(
     tmp_path: Path, relay: tuple[str, list[dict[str, object]]]
 ) -> None:
@@ -274,6 +279,7 @@ def test_runs_the_hook_module_on_a_host_without_curl(
 
 
 @requires_curl
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh relay command")
 def test_reports_a_missing_relay_on_stderr_and_still_exits_0(tmp_path: Path) -> None:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

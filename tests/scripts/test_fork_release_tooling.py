@@ -138,7 +138,9 @@ def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
     }
 
     raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    assert V023_BRANCH in raw["on"]["push"]["branches"]
+    # The v0.23 branch is validated by manual dispatch only, never on push.
+    assert V023_BRANCH not in raw["on"]["push"]["branches"]
+    assert "workflow_dispatch" in raw["on"]
     isolation = "refs/heads/windows-parity/v0.20-isolation-p3-p5"
     for job_name, job in raw["jobs"].items():
         gates = [(job_name, job.get("if", ""))]

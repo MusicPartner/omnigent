@@ -14,18 +14,30 @@ from omnigent.native import tool_observer_hook, windows_tool_observer
 _MODULE = "omnigent.harnesses.codex_native.hook"
 
 
-def test_posix_settings_use_shlex(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_posix_settings_delegate_to_upstream_unchanged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
+    calls: list[tuple[object, ...]] = []
 
-    settings = tool_observer_hook.hook_settings(tmp_path, "/usr/bin/python", _MODULE)
+    def upstream(*args: object, **kwargs: object) -> dict[str, object]:
+        calls.append((args, kwargs))
+        return {"type": "command", "command": "upstream", "timeout": 9}
 
-    assert settings == {
-        "type": "command",
-        "command": shlex.join(
-            ["/usr/bin/python", "-I", "-m", _MODULE, "observe-tool", "--bridge-dir", str(tmp_path)]
-        ),
-        "timeout": 3,
-    }
+    wrapped = windows_tool_observer.with_command_formatter(upstream)
+
+    assert wrapped(tmp_path, "/usr/bin/python", _MODULE, wrap_python=str) == upstream(
+        tmp_path, "/usr/bin/python", _MODULE, wrap_python=str
+    )
+    assert calls[0] == ((tmp_path, "/usr/bin/python", _MODULE), {"wrap_python": str})
+
+    command = str(
+        tool_observer_hook.hook_settings(tmp_path, "/usr/bin/python", _MODULE)["command"]
+    )
+    python_argv = shlex.join(
+        ["/usr/bin/python", "-I", "-m", _MODULE, "observe-tool", "--bridge-dir", str(tmp_path)]
+    )
+    assert command.endswith(f"exec {python_argv}")
 
 
 def test_windows_settings_use_windows_quoting(

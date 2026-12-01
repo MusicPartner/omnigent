@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -949,6 +950,15 @@ async def test_windows_claude_paste_targets_resumed_session(
         monkeypatch.setenv("TMUX", session_contexts[other.tmux_target])
         monkeypatch.setattr(bridge, "_PASTE_COMMIT_TIMEOUT_S", 0.0)
         monkeypatch.setattr(bridge, "_PASTE_SETTLE_S", 0.0)
+        paste_and_await_draft = bridge._paste_and_await_draft
+
+        def paste_once(*args: Any, **kwargs: Any) -> tuple[bool, str, int, int, float]:
+            # The raw-stdin child never renders a draft; claim it so the resume-recovery
+            # path does not paste a second time.
+            _, *rest = paste_and_await_draft(*args, **kwargs)
+            return (True, *rest)
+
+        monkeypatch.setattr(bridge, "_paste_and_await_draft", paste_once)
         await asyncio.to_thread(
             bridge._paste_and_submit,
             resumed.private_dir,
@@ -963,7 +973,9 @@ async def test_windows_claude_paste_targets_resumed_session(
                 break
             await asyncio.sleep(0.1)
         received = json.loads(output_path.read_text(encoding="utf-8"))
-        payload = bridge._paste_payload_bytes(content + "\n").decode("utf-8")
+        payload = bridge._paste_payload_bytes(content).rstrip(b"\r").decode("utf-8")
+        if payload.endswith("\\"):
+            payload += "\r"
         clear_keys = "\x1b[107;5u" * 2 + "\x1b[117;5u" * 2
         # Raw stdin records keys that Claude would consume while clearing its composer.
         assert received == " " + clear_keys + "\x1b[200~" + payload + "\x1b[201~\r"

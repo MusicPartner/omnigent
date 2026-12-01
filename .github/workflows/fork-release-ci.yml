@@ -14,7 +14,6 @@ on:
       - windows-parity/v0.19-integration
       - windows-parity/v0.19-isolation-p1-p2
       - windows-parity/v0.20-integration
-      - windows-parity/v0.23-integration
     paths-ignore:
       - "**/*.md"
       - "docs/**"

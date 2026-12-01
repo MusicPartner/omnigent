@@ -144,6 +144,7 @@ def test_cache_failures_do_not_raise(tmp_path: Path) -> None:
     assert not missing.exists()
 
 
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh hook guard")
 def test_failed_invalidation_cannot_be_undone_by_a_stale_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -168,6 +169,7 @@ def test_failed_invalidation_cannot_be_undone_by_a_stale_answer(
     assert _answered_in_shell(tmp_path)
 
 
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh hook guard")
 def test_invalidation_that_times_out_holds_against_the_writer_holding_the_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -405,6 +407,7 @@ _CODEX_TOOL_CALL = {
         "closed_window_keeps_stdin_exact",
     ],
 )
+@pytest.mark.posix_only(reason="executes the POSIX /bin/sh hook guard")
 def test_guarded_hook_command_answers_only_open_windows_and_valid_events(
     tmp_path: Path, payload: str, window: str, answered_in_shell: bool
 ) -> None:
