@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner.os_env import CallerProcessOSEnvironment
-from omnigent.runner.environment_filesystem import _python_shell_command, split_glob_list
+from omnigent.runner.environment_filesystem import _python_script_command, split_glob_list
 from omnigent.runner.python_probe import windows_python_argv
 
 if TYPE_CHECKING:
@@ -178,7 +178,7 @@ async def search_content(
         result = await environment.launch_command(argv, timeout=20, max_output=4 * 1024 * 1024)
     else:
         result = await environment.shell(
-            _python_shell_command(script), timeout=20, max_output=4 * 1024 * 1024
+            _python_script_command(script), timeout=20, max_output=4 * 1024 * 1024
         )
     if result.get("error") or result.get("exit_code"):
         return {"error": "Content search could not run in this workspace. Try again."}

@@ -76,7 +76,7 @@ def _shell_quote(s: str) -> str:
     return "'" + s.replace("'", "'\\''") + "'"
 
 
-def _python_shell_command(script: str) -> str:
+def _python_script_command(script: str) -> str:
     """Build an isolated shell command for a stdlib-only *script*.
 
     POSIX sandboxes use ``python3`` so the interpreter remains the one
@@ -667,7 +667,7 @@ class CallerProcessFilesystem:
                 self._os_env.launch_command,
                 windows_python_argv(sys.executable, script),
             )
-        return await _run_os_env_async(self._os_env.shell, _python_shell_command(script))
+        return await _run_os_env_async(self._os_env.shell, _python_script_command(script))
 
     @property
     def reach(self) -> tuple[list[ReachableRoot], bool]:

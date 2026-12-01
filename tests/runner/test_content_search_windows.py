@@ -13,7 +13,7 @@ from omnigent._platform import IS_WINDOWS
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.os_env import CallerProcessOSEnvironment, OSEnvironment, create_os_environment
 from omnigent.runner.content_search import _SEARCH_SCRIPT, search_content
-from omnigent.runner.environment_filesystem import _python_shell_command
+from omnigent.runner.environment_filesystem import _python_script_command
 from omnigent.runner.python_probe import windows_python_argv
 
 
@@ -40,7 +40,7 @@ async def test_content_search_transport_follows_execution_environment(
         environment.shell.assert_not_awaited()
     else:
         environment.shell.assert_awaited_once_with(
-            _python_shell_command(script), timeout=20, max_output=4 * 1024 * 1024
+            _python_script_command(script), timeout=20, max_output=4 * 1024 * 1024
         )
         environment.launch_command.assert_not_awaited()
 

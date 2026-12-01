@@ -46,7 +46,7 @@ async def test_posix_probe_keeps_sandbox_python3_shell_command(
 
     await environment_filesystem.CallerProcessFilesystem(os_env)._run_python_probe(script)
 
-    os_env.shell.assert_awaited_once_with(environment_filesystem._python_shell_command(script))
+    os_env.shell.assert_awaited_once_with(environment_filesystem._python_script_command(script))
     os_env.launch_command.assert_not_awaited()
 
 
