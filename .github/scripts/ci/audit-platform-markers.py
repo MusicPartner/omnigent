@@ -11,7 +11,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-FIXTURE_PATH = Path(__file__).with_name("fixtures") / "platform-markers.bfd8.json"
+FIXTURE_DIRECTORY = Path(__file__).with_name("fixtures")
+
+
+def fixture_path_for(baseline_sha: str) -> Path:
+    """Return the pinned fixture named by the baseline SHA's four-character prefix."""
+    return FIXTURE_DIRECTORY / f"platform-markers.{baseline_sha[:4]}.json"
 
 
 class PlatformMarkerAuditError(RuntimeError):
@@ -101,9 +106,9 @@ def _read_fixture(fixture_path: Path) -> dict[str, Any]:
 def audit_repository(
     repository_root: Path,
     baseline_sha: str,
-    fixture_path: Path = FIXTURE_PATH,
+    fixture_path: Path | None = None,
 ) -> list[str]:
-    fixture = _read_fixture(fixture_path)
+    fixture = _read_fixture(fixture_path or fixture_path_for(baseline_sha))
     if baseline_sha != fixture.get("baselineSha"):
         raise PlatformMarkerAuditError(
             "The platform marker baseline SHA does not match the pinned fixture."

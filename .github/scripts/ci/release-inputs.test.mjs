@@ -55,8 +55,18 @@ async function temporaryDirectoryAsync(callback) {
 test("manifest matches the independently frozen e1714 release inputs", () => {
   assert.equal(fixture.sourceSha, "e1714c416d2608f7bfd5bf4ea93ee81b108d7311");
   assert.equal(manifest.schemaVersion, 1);
-  const { schemaVersion: _schemaVersion, ...inputs } = manifest;
+  const {
+    schemaVersion: _schemaVersion,
+    V023_ISOLATION_SOURCE_SHA,
+    V023_PLATFORM_MARKER_BASELINE_SHA,
+    ...inputs
+  } = manifest;
   assert.deepEqual(inputs, fixture.inputs);
+  assert.equal(V023_ISOLATION_SOURCE_SHA, "06b3c4e2d816e2609a746ad51f816c3ae486a7b5");
+  assert.equal(
+    V023_PLATFORM_MARKER_BASELINE_SHA,
+    "033963227a3b54803ae00c5ef0f0f6fe97f5549d",
+  );
   assert.deepEqual(validateReleaseInputs(manifest), manifest);
 });
 
@@ -82,6 +92,8 @@ test("schema-1 legacy staging remains an exact two-file stage with ordered input
           `RELEASE_SOURCE_SHA=${fixture.inputs.RELEASE_SOURCE_SHA}`,
           `ISOLATION_SOURCE_SHA=${fixture.inputs.ISOLATION_SOURCE_SHA}`,
           `PLATFORM_MARKER_BASELINE_SHA=${fixture.inputs.PLATFORM_MARKER_BASELINE_SHA}`,
+          `V023_ISOLATION_SOURCE_SHA=${manifest.V023_ISOLATION_SOURCE_SHA}`,
+          `V023_PLATFORM_MARKER_BASELINE_SHA=${manifest.V023_PLATFORM_MARKER_BASELINE_SHA}`,
           `CONTRACT_TESTS=${fixture.inputs.CONTRACT_TESTS.join(" ")}`,
           `WINDOWS_LAUNCHER_TOOLSET_VERSION=${fixture.inputs.WINDOWS_LAUNCHER_TOOLSET_VERSION}`,
           `WINDOWS_SDK_VERSION=${fixture.inputs.WINDOWS_SDK_VERSION}`,
@@ -120,6 +132,8 @@ test("legacy CLI keeps the original --stage and --github-env invocation", () => 
         `RELEASE_SOURCE_SHA=${fixture.inputs.RELEASE_SOURCE_SHA}`,
         `ISOLATION_SOURCE_SHA=${fixture.inputs.ISOLATION_SOURCE_SHA}`,
         `PLATFORM_MARKER_BASELINE_SHA=${fixture.inputs.PLATFORM_MARKER_BASELINE_SHA}`,
+        `V023_ISOLATION_SOURCE_SHA=${manifest.V023_ISOLATION_SOURCE_SHA}`,
+        `V023_PLATFORM_MARKER_BASELINE_SHA=${manifest.V023_PLATFORM_MARKER_BASELINE_SHA}`,
         `CONTRACT_TESTS=${fixture.inputs.CONTRACT_TESTS.join(" ")}`,
         `WINDOWS_LAUNCHER_TOOLSET_VERSION=${fixture.inputs.WINDOWS_LAUNCHER_TOOLSET_VERSION}`,
         `WINDOWS_SDK_VERSION=${fixture.inputs.WINDOWS_SDK_VERSION}`,
@@ -144,6 +158,26 @@ test("profile staging returns resolved baseline, check mode, and candidate metad
       previousStableSHA: "d43340fec4e7d2d767f319d715e84aa82f4d1bc8",
       targetStableSHA: "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee",
       baselineSHA: fixture.inputs.ISOLATION_SOURCE_SHA,
+      baselineCheck: "ancestor",
+      candidateSHA: "96ee061d690a26ef37f9d432a98231105fa68d9f",
+    });
+  });
+});
+
+test("v0.23 profile staging resolves its own isolation baseline", async () => {
+  await temporaryDirectoryAsync(async (directory) => {
+    const staged = await stageReleaseInputsWithProfile({
+      stageDirectory: path.join(directory, "stage"),
+      githubEnvironmentPath: path.join(directory, "GITHUB_ENV"),
+      ref: "refs/heads/windows-parity/v0.23-integration",
+      candidateSha: "96ee061d690a26ef37f9d432a98231105fa68d9f",
+    });
+    assert.deepEqual(staged.resolvedProfile, {
+      id: "v0.23-integration",
+      ref: "refs/heads/windows-parity/v0.23-integration",
+      previousStableSHA: "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee",
+      targetStableSHA: "033963227a3b54803ae00c5ef0f0f6fe97f5549d",
+      baselineSHA: manifest.V023_ISOLATION_SOURCE_SHA,
       baselineCheck: "ancestor",
       candidateSHA: "96ee061d690a26ef37f9d432a98231105fa68d9f",
     });

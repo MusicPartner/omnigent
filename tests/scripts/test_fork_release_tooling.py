@@ -26,6 +26,30 @@ WINDOWS_FIXTURE = CI / "fixtures" / "windows-bundle.e1714.json"
 RELEASE_INPUT_FIXTURE = CI / "fixtures" / "release-inputs.e1714.json"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "fork-release-ci.yml"
 E1714_SHA = "e1714c416d2608f7bfd5bf4ea93ee81b108d7311"
+V023_BRANCH = "windows-parity/v0.23-integration"
+V023_MARKER_BASELINE = "033963227a3b54803ae00c5ef0f0f6fe97f5549d"
+V023_ISOLATION_SOURCE = "06b3c4e2d816e2609a746ad51f816c3ae486a7b5"
+RUNNER_PINS = {"ubuntu-latest": "ubuntu-24.04", "windows-latest": "windows-2025"}
+_V023_REF_CLAUSE = f" || github.ref == 'refs/heads/{V023_BRANCH}'"
+
+
+def _normalize_workflow(value):
+    """Map the deliberate runner-image pins and drop the v0.23 gate additions."""
+    if isinstance(value, dict):
+        return {key: _normalize_workflow(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_normalize_workflow(item) for item in value if item != V023_BRANCH]
+    if isinstance(value, str):
+        value = RUNNER_PINS.get(value, value).replace(_V023_REF_CLAUSE, "")
+        value = re.sub(r"\((github\.ref == '[^']+')\)", r"\1", value)
+        for label, pin in RUNNER_PINS.items():
+            value = value.replace(f"'{label}'", f"'{pin}'")
+    return value
+
+
+def _load_workflow(text: str | None = None):
+    source = WORKFLOW_PATH.read_text(encoding="utf-8") if text is None else text
+    return _normalize_workflow(yaml.load(source, Loader=yaml.BaseLoader))
 
 
 def _load_script(name: str, filename: str):
@@ -57,7 +81,7 @@ def test_pinned_bfd8_fixture_matches_immutable_git_source_symbols_and_decorators
 
 
 def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
-    workflow = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    workflow = _load_workflow()
     steps = workflow["jobs"]["windows-native"]["steps"]
     names = [step["name"] for step in steps]
     gate_name = "Verify real Windows status fallback after psmux installation"
@@ -77,9 +101,58 @@ def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
 
 
 def test_candidate_retains_pinned_symbols_and_approved_platform_decorators() -> None:
-    results = _audit.audit_repository(ROOT, "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee")
+    results = _audit.audit_repository(ROOT, V023_MARKER_BASELINE)
     assert len(results) == 5
     assert all("target tests retained" in result for result in results)
+
+
+def test_audit_selects_the_fixture_matching_each_baseline_sha() -> None:
+    assert _audit.fixture_path_for("bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee") == AUDIT_FIXTURE
+    v023_fixture = _audit.fixture_path_for(V023_MARKER_BASELINE)
+    assert v023_fixture.name == "platform-markers.0339.json"
+    fixture = json.loads(v023_fixture.read_text(encoding="utf-8"))
+    assert fixture["baselineSha"] == V023_MARKER_BASELINE
+    for path, expected in fixture["snapshots"].items():
+        source = subprocess.check_output(
+            ["git", "show", f"{V023_MARKER_BASELINE}:{path}"], cwd=ROOT
+        )
+        actual = _audit._snapshot(ast.parse(source, filename=path))
+        assert actual == (expected["testCount"], expected["testDecoratorsSha256"]), path
+    with pytest.raises(_audit.PlatformMarkerAuditError, match="does not match the pinned fixture"):
+        _audit.audit_repository(ROOT, V023_MARKER_BASELINE, AUDIT_FIXTURE)
+
+
+def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
+    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
+    assert manifest["V023_ISOLATION_SOURCE_SHA"] == V023_ISOLATION_SOURCE
+    assert manifest["V023_PLATFORM_MARKER_BASELINE_SHA"] == V023_MARKER_BASELINE
+    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
+    profile = next(item for item in profiles["profiles"] if item["id"] == "v0.23-integration")
+    assert profile == {
+        "id": "v0.23-integration",
+        "ref": f"refs/heads/{V023_BRANCH}",
+        "previousStableSHA": "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee",
+        "targetStableSHA": V023_MARKER_BASELINE,
+        "baselineInput": "V023_ISOLATION_SOURCE_SHA",
+        "verificationMode": "ancestor",
+    }
+
+    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert V023_BRANCH in raw["on"]["push"]["branches"]
+    isolation = "refs/heads/windows-parity/v0.20-isolation-p3-p5"
+    for job_name, job in raw["jobs"].items():
+        gates = [(job_name, job.get("if", ""))]
+        gates += [(step.get("name"), step.get("if", "")) for step in job["steps"]]
+        for name, condition in gates:
+            if isolation in condition:
+                assert f"refs/heads/{V023_BRANCH}" in condition, (job_name, name)
+    audit_step = next(
+        step
+        for step in raw["jobs"]["terminal-preparation-contracts"]["steps"]
+        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
+    )
+    assert 'marker_baseline="$V023_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
+    assert 'marker_baseline="$PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
 
 
 def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
@@ -87,8 +160,8 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         ["git", "show", f"{E1714_SHA}:.github/workflows/fork-release-ci.yml"], cwd=ROOT, text=True
     )
     candidate = WORKFLOW_PATH.read_text(encoding="utf-8")
-    baseline_workflow = yaml.load(original, Loader=yaml.BaseLoader)
-    candidate_workflow = yaml.load(candidate, Loader=yaml.BaseLoader)
+    baseline_workflow = _load_workflow(original)
+    candidate_workflow = _load_workflow(candidate)
     assert baseline_workflow["on"] == candidate_workflow["on"]
     for key in ("permissions", "concurrency", "env"):
         assert baseline_workflow[key] == candidate_workflow[key]
@@ -283,7 +356,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
 
 
 def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() -> None:
-    workflow = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    workflow = _load_workflow()
     condition = "${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
     steps = workflow["jobs"]["terminal-preparation-contracts"]["steps"]
     gate = next(
@@ -324,7 +397,7 @@ def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() ->
 
 
 def test_reconciliation_gate_is_separate_from_frozen_contract_selection() -> None:
-    workflow = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    workflow = _load_workflow()
     steps = workflow["jobs"]["terminal-preparation-contracts"]["steps"]
     gate = next(
         step
@@ -342,7 +415,7 @@ def test_reconciliation_gate_is_separate_from_frozen_contract_selection() -> Non
 
 
 def test_bundle_ownership_gate_and_artifact_roundtrip_keep_safety_checks() -> None:
-    workflow = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    workflow = _load_workflow()
     gate = next(
         step
         for step in workflow["jobs"]["terminal-preparation-contracts"]["steps"]
@@ -393,7 +466,7 @@ def test_bundle_ownership_gate_and_artifact_roundtrip_keep_safety_checks() -> No
 
 
 def test_transport_gates_preserve_platform_selection_and_real_windows_execution() -> None:
-    workflow = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    workflow = _load_workflow()
     for job_name in ("focused-linux", "windows-native"):
         gate = next(
             step
@@ -663,7 +736,7 @@ def test_bundle_assembly_preserves_template_bytes_layout_and_wheel_checksums(
 
 
 def test_provenance_gates_record_then_verify_before_upload_without_changing_policy() -> None:
-    workflow = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    workflow = _load_workflow()
     steps = workflow["jobs"]["build-windows-artifact"]["steps"]
     names = [step["name"] for step in steps]
     record = "Record inspected Windows bundle provenance"
@@ -692,7 +765,7 @@ def test_provenance_gates_record_then_verify_before_upload_without_changing_poli
 
 
 def test_desktop_provenance_gate_inspects_archive_without_changing_build_policy() -> None:
-    workflow = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    workflow = _load_workflow()
     steps = workflow["jobs"]["build-windows-desktop-artifact"]["steps"]
     names = [step["name"] for step in steps]
     name = "Verify inspected Windows desktop provenance before upload"
