@@ -1,0 +1,149 @@
+"""Windows layer over the runner entry shutdown helpers.
+
+``omnigent.runner._entry`` keeps the upstream definitions and rebinds them through
+these wrappers at the end of the module, so POSIX behavior is the upstream function
+unchanged and Windows adds the child-process census and the shutdown listener.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import inspect
+import logging
+import signal
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from omnigent.inner.windows_process_shutdown import ShutdownListener
+
+_logger = logging.getLogger(__name__)
+
+_WINDOWS_PARENT_DEATH_GRACE_S = 30.0
+
+
+def _snapshot_children(failure: str) -> Any:
+    """Snapshot the runner's current child processes, or ``None`` when unavailable.
+
+    :param failure: Log message used when psutil cannot enumerate the children.
+    :returns: A process scope exposing ``kill()``, or ``None``.
+    """
+    import psutil
+
+    from omnigent.inner.windows_process_shutdown import snapshot_processes
+
+    try:
+        return snapshot_processes(psutil.Process().children())
+    except psutil.Error:
+        _logger.exception(failure)
+        return None
+
+
+def with_windows_parent_death_cleanup(
+    upstream: Callable[..., None], *, is_windows: Callable[[], bool]
+) -> Callable[..., None]:
+    """Wrap ``_run_parent_death_killer`` with the Windows grace and child census.
+
+    On Windows the default grace is 30 s, the runner's children are snapshotted before
+    the graceful request, and those plus any children started during the grace window
+    are killed before the hard exit. Elsewhere *upstream* runs unchanged.
+
+    :param upstream: The upstream ``_run_parent_death_killer``.
+    :param is_windows: Reports whether the Windows behavior applies at call time.
+    :returns: A function with *upstream*'s signature.
+    """
+    signature = inspect.signature(upstream)
+
+    @functools.wraps(upstream)
+    def killer(*args: Any, **kwargs: Any) -> None:
+        if not is_windows():
+            return upstream(*args, **kwargs)
+        bound = signature.bind(*args, **kwargs)
+        if bound.arguments.get("grace_s") is None:
+            bound.arguments["grace_s"] = _WINDOWS_PARENT_DEATH_GRACE_S
+        request_shutdown = bound.arguments["request_shutdown"]
+        exit_fn: Callable[[int], None] = (
+            bound.arguments["exit_fn"]
+            if "exit_fn" in bound.arguments
+            else signature.parameters["exit_fn"].default
+        )
+        owned_children: Any = None
+
+        def request_with_census() -> None:
+            nonlocal owned_children
+            owned_children = _snapshot_children(
+                "Could not snapshot runner children before parent-death shutdown"
+            )
+            request_shutdown()
+
+        def exit_after_child_cleanup(code: int) -> None:
+            late_children = _snapshot_children(
+                "Could not snapshot late runner children during parent-death shutdown"
+            )
+            if late_children is not None and not late_children.kill():
+                _logger.error("Late runner children survived parent-death shutdown fallback")
+            if owned_children is not None and not owned_children.kill():
+                _logger.error("Runner children survived parent-death shutdown fallback")
+            exit_fn(code)
+
+        bound.arguments["request_shutdown"] = request_with_census
+        bound.arguments["exit_fn"] = exit_after_child_cleanup
+        return upstream(*bound.args, **bound.kwargs)
+
+    return killer
+
+
+def with_windows_shutdown_listener(
+    upstream: Callable[..., None], *, is_windows: Callable[[], bool]
+) -> Callable[..., ShutdownListener | None]:
+    """Wrap ``_install_signal_handlers`` with the Windows host shutdown listener.
+
+    On Windows, console signals and the host's shutdown event request the same graceful
+    shutdown, and the listener is returned (it also closes when the calling task ends).
+    Elsewhere *upstream* runs unchanged and ``None`` is returned.
+
+    :param upstream: The upstream ``_install_signal_handlers``.
+    :param is_windows: Reports whether the Windows behavior applies at call time.
+    :returns: A function with *upstream*'s signature returning the Windows listener.
+    """
+    signature = inspect.signature(upstream)
+
+    @functools.wraps(upstream)
+    def install(*args: Any, **kwargs: Any) -> ShutdownListener | None:
+        if not is_windows():
+            upstream(*args, **kwargs)
+            return None
+        from omnigent.inner.windows_process_shutdown import install_shutdown_listener
+
+        arguments = signature.bind(*args, **kwargs).arguments
+        stop_event: asyncio.Event = arguments["stop_event"]
+        record_reason: Callable[[str], None] | None = arguments.get("record_reason")
+        mark_shutting_down: Callable[[], None] | None = arguments.get("mark_shutting_down")
+        loop = asyncio.get_running_loop()
+
+        def request_shutdown(reason: str) -> None:
+            if record_reason is not None:
+                record_reason(reason)
+            if mark_shutting_down is not None:
+                mark_shutting_down()
+            stop_event.set()
+
+        def notify_shutdown() -> None:
+            loop.call_soon_threadsafe(request_shutdown, "host requested shutdown")
+
+        listener = install_shutdown_listener(notify_shutdown)
+        owner_task = asyncio.current_task()
+        if owner_task is not None:
+            owner_task.add_done_callback(lambda _task: listener.close())
+        for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):
+            if sig is not None:
+                signal.signal(
+                    sig,
+                    lambda signum, _frame: loop.call_soon_threadsafe(
+                        request_shutdown, f"received {signal.Signals(signum).name}"
+                    ),
+                )
+        return listener
+
+    return install
