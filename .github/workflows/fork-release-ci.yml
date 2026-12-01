@@ -262,7 +262,7 @@ jobs:
         if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
         run: >-
           uv run --no-sync pytest
-          tests/tools/test_local.py tests/runner/test_content_search_windows.py
+          tests/tools/test_local.py tests/tools/test_local_windows.py tests/runner/test_content_search_windows.py
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
           --junitxml=local-tool-search-transports.xml
 
@@ -429,7 +429,7 @@ jobs:
           }
           uv run --no-sync python -c "import sys; assert sys.flags.utf8_mode == 0"
           if ($LASTEXITCODE -ne 0) { throw "ANSI-mode transport control did not apply" }
-          uv run --no-sync pytest tests/tools/test_local.py tests/runner/test_content_search_windows.py tests/runner/test_environment_filesystem.py::test_content_search_live_workspace tests/runner/test_environment_filesystem.py::test_content_search_does_not_follow_workspace_symlink tests/runner/test_environment_filesystem.py::test_content_search_limits_errors_and_hidden_files tests/runner/test_environment_filesystem.py::test_content_search_rejects_invalid_helper_output -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra --junitxml=local-tool-search-transports.xml
+          uv run --no-sync pytest tests/tools/test_local.py tests/tools/test_local_windows.py tests/runner/test_content_search_windows.py tests/runner/test_environment_filesystem.py::test_content_search_live_workspace tests/runner/test_environment_filesystem.py::test_content_search_does_not_follow_workspace_symlink tests/runner/test_environment_filesystem.py::test_content_search_limits_errors_and_hidden_files tests/runner/test_environment_filesystem.py::test_content_search_rejects_invalid_helper_output -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra --junitxml=local-tool-search-transports.xml
           if ($LASTEXITCODE -ne 0) { throw "Windows local-tool/search transport contracts failed" }
           [xml]$results = Get-Content -Raw local-tool-search-transports.xml
           foreach ($name in @("test_windows_content_search_uses_supplied_workspace", "test_invoke_unicode_with_debug_stdout[plain]", "test_invoke_unicode_with_debug_stdout[uv]")) {
