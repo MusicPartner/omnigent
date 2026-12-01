@@ -370,6 +370,14 @@ jobs:
           tests/server/test_runner_transport.py
           tests/spec/test_parser.py
           tests/spec/test_validator.py
+          tests/spec/test_parser_windows.py
+          tests/spec/test_validator_windows.py
+          tests/terminals/test_windows_psmux_orphans.py
+          tests/host/test_local_server_windows_binds.py
+          tests/host/test_connect_windows_env.py
+          tests/cli/test_host_daemon_env_windows.py
+          tests/runner/test_app_pane_reaper_target.py
+          tests/test_fork_platform_markers.py
           tests/terminals/test_windows_psmux.py
           tests/harnesses/claude_native/test_claude_native_windows_hooks.py
           tests/test_native_shell.py
@@ -581,6 +589,20 @@ jobs:
           uv run pytest
           tests/terminals/test_windows_command_line.py
           -n 0 -p no:cacheprovider -q
+
+      # Windows seams and the platform-marker registry kept outside upstream files.
+      - name: Upstream-compatibility seam regressions
+        run: >-
+          uv run pytest
+          tests/spec/test_parser_windows.py
+          tests/spec/test_validator_windows.py
+          tests/terminals/test_windows_psmux_orphans.py
+          tests/host/test_local_server_windows_binds.py
+          tests/host/test_connect_windows_env.py
+          tests/cli/test_host_daemon_env_windows.py
+          tests/runner/test_app_pane_reaper_target.py
+          tests/test_fork_platform_markers.py
+          -n 0 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
       # Exercise the full selection with native memory diagnostics.
       - name: Broader Windows unit sweep

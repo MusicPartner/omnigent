@@ -282,6 +282,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Record inspected Windows bundle provenance",
         "Verify inspected Windows bundle provenance before upload",
         "Verify inspected Windows desktop provenance before upload",
+        "Upstream-compatibility seam regressions",
     }
     changed_commands = {
         "Audit reconciled test symbols and platform marker owners",
@@ -291,6 +292,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Select the source-matched baseline implementation",
         "Test upstream-style artifact installer and uninstaller",
         "Verify the same contract nodes",
+        "Focused integration tests",
     }
     expected_additions = {
         "terminal-preparation-contracts": [
@@ -310,6 +312,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             "Verify real Windows status fallback after psmux installation",
             "Audit executed Windows startup contract identities",
             "Upload real Windows status fallback evidence",
+            "Upstream-compatibility seam regressions",
         ],
         "build-windows-artifact": [
             "Stage candidate release inputs",
