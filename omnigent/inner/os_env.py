@@ -636,9 +636,6 @@ class _HelperProcessClient:
                 # ``oa_cred_*`` tokens) into the scratch dir and point the
                 # tool at them. No real secret is written to the sandbox.
                 _write_credential_proxy_files(env, credential_runtime.sandbox_files, self._tmpdir)
-        elif IS_WINDOWS:
-            # Windows delivers helper config via a private file, not pass_fds.
-            self._tmpdir = create_private_tmpdir()
 
         # Start L7 egress proxy if rules are configured. The proxy
         # listens on a Unix socket in the scratch tmpdir; the helper
