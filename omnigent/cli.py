@@ -4056,8 +4056,9 @@ def _build_host_daemon_env(
             or key.startswith(daemon_env_prefixes)
         }
     # Detached Windows processes choose the ANSI code page for redirected
-    # stdio. Select UTF-8 before the child interpreter starts.
-    env["PYTHONUTF8"] = "1"
+    # stdio. Default to UTF-8 unless the user chose a PYTHONUTF8 value.
+    if IS_WINDOWS:
+        env.setdefault("PYTHONUTF8", "1")
     # The daemon outlives the dispatch that spawned it and is reused by later
     # invocations, so a dispatch-scoped caller trace context must not stick to
     # it — a reused daemon would funnel every later run into the first
