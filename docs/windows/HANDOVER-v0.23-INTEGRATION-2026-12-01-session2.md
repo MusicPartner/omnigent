@@ -209,8 +209,8 @@ end, (b) one call into a Windows leaf, or (c) a generic portability fix proposed
 | A1 | Fix contract-node check; CI rounds 1–6 | done |
 | A2 | Post-merge semantic checklist (`RELEASE-INTEGRATION-0.23.md`) | done (2 items remain: psmux/readiness test rerun = round 7 Windows job; reaper `"main"` follow-up → B2) |
 | A3 | Fix Pi timeout + os_env read defects | done |
-| A4 | Fork CI round 7 green — run **46722002762** on `e9d562e00` | **in progress** |
-| A5 | Re-dispatch Lint, Integration, E2E, Docker (`-f publish=false`) once on final SHA; download CLI + desktop artifacts from green fork run; verify versions/source SHA/provenance (existing verifiers `.github/scripts/ci/verify-windows-bundle-provenance.py`, `verify-windows-desktop-provenance.py`) | not started |
+| A4 | Fork CI round 7 green — run **46722002762** on `e9d562e00` | **done**: all 6 jobs green; broad sweep 5,641 tests, 0 failed, 0 errors |
+| A5 | Re-dispatch Lint, Integration, E2E, Docker (`-f publish=false`) once on final SHA; download CLI + desktop artifacts from green fork run; verify versions/source SHA/provenance (existing verifiers `.github/scripts/ci/verify-windows-bundle-provenance.py`, `verify-windows-desktop-provenance.py`) | **done** on `4de5a24df`: lint 46728294207, integration 46728299544, e2e 46728305169 (shard 4 flaky, green on rerun), docker 46728313599; artifacts verified (see the record) |
 | A6 | Human acceptance on Windows (user): install/launch artifacts; Claude native + Codex native session; two-pane short/multiline/20 KB paste; Stop then follow-up; file edit shows original content (`cecee1a4c`); hooks fire; desktop Quit leaves CLI alive | not started |
 | A7 | Final records: `RELEASE-INTEGRATION-0.23.md` validation/artifact/human tables, `docs/windows/README.md`, `WINDOWS-ISOLATION-ROADMAP.md`, `/memories/repo/windows-parity-handover.md`, skill lessons | partially (rounds & failure table done) |
 
@@ -218,7 +218,7 @@ end, (b) one call into a Windows leaf, or (c) a generic portability fix proposed
 | # | Task | Status |
 | --- | --- | --- |
 | P1 | Investigation + assessment | done (§6) |
-| P2 | **User approval of Batch B** (as listed or adjusted) | **waiting for user** |
+| P2 | **User approval of Batch B** (as listed or adjusted) | **approved 2026-12-01: B1–B6 and B8, same branch** |
 
 ### Phase B — corrective batch (after A4 green and P2 approval; one defect per commit, fail-before/pass-after test, Windows-gated, POSIX unchanged)
 | # | Change | Files | Test | Risk |
@@ -230,6 +230,8 @@ end, (b) one call into a Windows leaf, or (c) a generic portability fix proposed
 | B5 | `PYTHONUTF8` Windows-only `setdefault` | `cli.py:4060`, `tests/cli/test_host_daemon_env.py` | updated test | low |
 | B6 | Retire `os_env.py:639-641` elif | `inner/os_env.py` | sandbox:none Windows helper test first | low |
 | B8 | Move fork assertions out of upstream test files into sibling `*_windows.py` tests | tests | collected-ID parity | low risk, **highest ROI** |
+
+Session 3 status: B1 `0b9824742`, B2 `b6674b445`, B3 `736e10435`, B4 `f455ffc75`, B5 `23ef2c6e9`, B6 `ef40dc69c`, B8a `2425f03f9`, B8b `a2f54d363` (marker registry), CI `3b8ff265d`. Details: the Batch B section of `RELEASE-INTEGRATION-0.23.md`. B8 continues with the remaining fork-edited upstream test files (inventory `_evidence/batch-b-20261201/b8/`).
 
 ### Phase C (after B)
 - B7: route all literal `["tmux", ...]` in native harnesses through one `native/mux` helper (prefer proposing an upstream `mux_program()` seam).
@@ -252,19 +254,11 @@ Dry-merge conflict count (`measure-conflicts.ps1`), post-merge test-fix commits,
 `grep '["tmux"'` outside `native/mux.py` = 0, shared-file count, unregistered
 shared files, CI rounds per release.
 
-## 9. Next recommended action
+## 9. Next recommended action (updated session 3)
 
-1. `gh run view 46722002762 -R MusicPartner/omnigent --json status,conclusion,jobs`.
-   - **If failed:** get failing step via
-     `gh api repos/MusicPartner/omnigent/actions/runs/46722002762/jobs`, download
-     logs (`gh run view <run> --job <id> --log > file`) and JUnit artifacts
-     (`gh run download <run> -n broader-windows-<sha>`), triage (Sonnet sub-agent
-     for fixes, Haiku for bulk), fix tests/leaves, commit, push, re-dispatch fork only.
-   - **If green:** A5 — dispatch `lint.yml`, `integration.yml`, `e2e.yml`,
-     `docker-build.yml -f publish=false` on the final SHA (check each workflow's
-     dispatch inputs first: `gh workflow view <file> --yaml`), download and verify
-     artifacts, record IDs in `RELEASE-INTEGRATION-0.23.md`.
-2. Ask the user for P2 approval of Batch B; give A6 human test instructions.
+1. Check the Batch B CI round dispatched on the pushed tip (fork-release-ci and lint; see the record's budget table for the run IDs). Fix only failing tests or leaves.
+2. Continue B8 from the inventory (MOVE-PARTIAL files; `test_terminal.py` psmux block first), then B7 (one `native/mux` helper for literal `["tmux", ...]`), then a Xanth review pass: confirm each Xanth idea in `prd-review-20261201/reconciliation-matrix.md` is adopted, kept-ours or rejected with a reason.
+3. After the remaining code work: Integration and E2E once on the final SHA, then A6 human acceptance and A7 records.
 
 ## 10. Environment notes
 

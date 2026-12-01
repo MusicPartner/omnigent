@@ -132,12 +132,17 @@ Procedure:
 | 5 | Fork | `9a77c9590` | 46670930828 | portable group green; spill and shutdown-CLI fakes | |
 | 6 | Fork and E2E UI | `bb905e76f` | fork 46675781174, e2e-ui 46675787975 | contracts and all release groups green on both OSes; Linux focused integration 1 failure; Windows broad sweep 13 failed + 36 errors (JUnit 5,677 cases); E2E UI only the upstream-red side-chat test | |
 | 7 | Fork | `e9d562e00` | 46722002762 | **all six jobs green**: contracts (both OSes), focused Linux, Native Windows (broad sweep 5,641 tests, 0 failed, 0 errors, 317 skipped), CLI bundle and desktop artifact builds | |
-| 8 | Lint, Integration, E2E, Docker (`publish=false`) once on the final SHA | `4de5a24df` (= `e9d562e00` + handover doc only) | lint 46728294207, integration 46728299544, e2e 46728305169, docker 46728313599 | pending | |
+| 8 | Lint, Integration, E2E, Docker (`publish=false`) once on the final SHA | `4de5a24df` (= `e9d562e00` + handover doc only) | lint 46728294207, integration 46728299544, e2e 46728305169, docker 46728313599 | **all green.** Lint, Integration (same job set as round 1) and Docker passed first time. E2E shard 4/8 failed one test on attempt 1 and passed on a rerun of the failed jobs (attempt 2); see the failure table | v0.23 checkpoint validated; Batch B commits follow on the same branch |
 
 ## Validation evidence
 
 | Source SHA | Platform/selection | Exact command/run URL | Passed/skipped/deselected/errors | Raw summary/JUnit | Limits |
 | --- | --- | --- | --- | --- | --- |
+| `e9d562e00` | Fork release validation (contracts on both OSes, focused Linux, native Windows, CLI bundle and desktop builds) | run 46722002762 | all 6 jobs green; native Windows broad sweep 5,641 tests, 0 failed, 0 errors, 317 skipped | `_evidence/v023-integration-20261201/ci-round7/broader/broader-windows.xml` | dev, unsigned desktop |
+| `4de5a24df` (code identical to `e9d562e00`) | Lint | run 46728294207 | green | Actions log | |
+| `4de5a24df` | Integration (openai-agents) | run 46728299544 | green | Actions log | same job set as round 1 |
+| `4de5a24df` | E2E, 8 shards plus the opencode harness | run 46728305169 | attempt 1: shard 4/8 had 1 failure, 119 passed, 31 skipped; attempt 2 (failed jobs only): green | `_evidence/v023-integration-20261201/ci-round8/e2e-shard4.log` | the failed test is recorded as flaky; the rerun does not prove the cause |
+| `4de5a24df` | Docker build, `publish=false` | run 46728313599 | green | Actions log | image not published |
 
 ## Failure classification
 
@@ -155,6 +160,7 @@ Procedure:
 | Windows broad sweep: `test_tcp_egress` (36) | `/tmp` broker setup | new in v0.23; TCP egress unsupported on Windows | upstream POSIX mechanism | `posix_only` on the 19 broker tests; 52 parser cases still run on Windows | 1 | none |
 | Windows broad sweep: ACP, Claude SDK disabled-MCP, MCP error flag, `os_env_launch`, Pi MCP mode, Pi close reap | cp1252 fake script, `shlex` inline code, POSIX `set_disabled`, `sh` exit syntax, `run_isolated` seam, mode bits, async TerminateProcess | v0.23 tests assume POSIX | fork fake drift / POSIX semantics | Windows-aware fixtures (`set_disabled_mcp_server`), guarantees kept | 1 | none |
 | `test_regular_original_read_is_bounded[text]` | Windows returned an error instead of content | v0.23 required `os.O_NONBLOCK` | **product: native file-edit originals unavailable on Windows** | open with `getattr(os, "O_NONBLOCK", 0)`; regular-file, size and symlink checks unchanged (`cecee1a4c`); upstream candidate | 1 | none |
+| E2E (Linux) `test_private_manager_launch_send_read_and_sharing[default-codex-native]` | 90 s poll for a codex-native reply timed out under xdist load (run 46728305169, attempt 1) | passes in upstream's nightly (its shard 4 fails a different test, `test_pi_compact_restart_resume`); passed in fork round 1 and in the rerun | flaky (timing); no Linux production code changed since round 1 | none | 1 rerun | watch in later E2E runs |
 | Linux `test_tmux_commands_decode_utf8_output_on_windows` | fake answered `list-panes` only | v0.23 probes with `display-message` | fork test drift | fake answers `display-message` | 1 | none |
 
 ## Artifact and runtime identity
@@ -185,3 +191,23 @@ Procedure:
 - Remaining permissions/attempts and decisions:
 - Config/data backup and rollback without downgrading migrated databases:
 - Superseded assumptions and evidence: the isolation review's HEAD `931941343` and its 34-file conflict count.
+
+## PRD corrective batch B (approved 2026-12-01; same branch, after the v0.23 checkpoint)
+
+Checkpoint validated before Batch B: `4de5a24df` (code = `e9d562e00`). Artifacts and A6 human acceptance refer to that checkpoint.
+
+| Item | Commit | Change | Test evidence | Upstream-file footprint |
+| --- | --- | --- | --- | --- |
+| B1 | `0b9824742` | psmux owner claim (`psmux-owner.pid`), claim-gated psmux orphan sweep, psmux `close()` always attempts `kill-server` | `tests/terminals/test_windows_psmux_orphans.py`: 6 fail before / pass after; real psmux crash-reap test spares a foreign owner | `inner/terminal.py` +15, append-only module-end wrapper |
+| B2 | `b6674b445` | pane reaper probes `instance.tmux_target`, falls back to `"main"` | `tests/runner/test_app_pane_reaper_target.py` (helper only; closure call sites not driven) | `runner/app.py` 3 lines; upstream candidate |
+| B3 | `736e10435` | TEMP/TMP in `WINDOWS_ENV_PASSTHROUGH` (on Windows only) | `tests/host/test_connect_windows_env.py` fails before; upstream `test_connect.py` fails the same 28 tests on Windows with and without the change | `_platform.py` (fork-owned list) |
+| B4 | `f455ffc75` | `SO_EXCLUSIVEADDRUSE` on Windows through the `host/windows_sockets.py` leaf; Claude relay back to upstream reuse on POSIX | uvicorn-style held port aliased by the old probe (fail-before shown); rebinding after TIME_WAIT verified | one call per site in `cli.py`, `local_server.py`, `bridge.py` |
+| B5 | `23ef2c6e9` | `PYTHONUTF8` set with Windows-only `setdefault`; POSIX matches upstream | `tests/cli/test_host_daemon_env_windows.py` | `tests/cli/test_host_daemon_env.py` now byte-identical to upstream |
+| B6 | `ef40dc69c` | eager unsandboxed Windows tmpdir `elif` retired (upstream creates it lazily); brokers start only with an active sandbox, as on POSIX | `tests/inner/test_os_env_windows_tmpdir.py` passes before and after | `os_env.py` 9 → 8 fork hunks |
+| B8a | `2425f03f9` | job-object parser and validator tests moved to `*_windows.py` | collection and results identical | `tests/spec/test_parser.py` and `test_validator.py` byte-identical |
+| B8b | `a2f54d363` | fork platform-marker registry (`tests/_fork_platform_markers.py`) with a stale-entry test | Windows collected/selected/skipped sets identical (653 / 427 / 226) | 13 upstream test files byte-identical; `tests/conftest.py` +1 appended line |
+| CI | `3b8ff265d` | new sibling tests in focused Linux and a native Windows step | policy test acknowledges the changes | fork-only workflow |
+
+Left open in B8: `tests/inner/test_codex_native_executor.py` has an `IS_WINDOWS` monkeypatch inside an upstream test body (portability edit; upstream candidate). B8 inventory: `_evidence/batch-b-20261201/b8/` (152 fork-edited upstream test files; 17 restored so far, counting B5's file).
+
+Existing local Windows failures, not CI-selected and unchanged by Batch B: upstream `tests/host/test_connect.py` (28 failures, plus a `timeout(method="signal")` SIGALRM internal error), `tests/host/test_maintenance.py::test_permanent_lock_failure_does_not_retry_forever`, `tests/cli/test_host_daemon_env.py` proxy-casing cases, symlink cases without privilege (WinError 1314).
