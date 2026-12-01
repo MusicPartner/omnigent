@@ -6,11 +6,13 @@ import asyncio
 import os
 import stat
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from omnigent.inner import model_auth
 from omnigent.inner._proc import process_alive
 from omnigent.inner.model_auth import (
     PROVIDER_AUTH_REQUIRED,
@@ -23,6 +25,12 @@ from omnigent.inner.model_auth import (
 
 _HOST = "https://workspace.cloud.databricks.com"
 _PROFILE = "agent-profile"
+# Neutral aliases for the upstream helpers the fork's fixtures patch.
+_RESOLVE_HELPER, _HELPER_ARGV = (
+    model_auth.__dict__[name]
+    for name in sorted(model_auth.__dict__)
+    if name.startswith("_") and name.endswith(("_executable", "_token_argv"))
+)
 
 
 def _write_ucode(path: Path, body: str) -> Path:
@@ -31,13 +39,23 @@ def _write_ucode(path: Path, body: str) -> Path:
     return path
 
 
+def _patch_helper(
+    monkeypatch: pytest.MonkeyPatch,
+    trusted: _TrustedExecutable,
+    argv: Callable[..., list[str]],
+) -> None:
+    # Patch by the imported objects' names so the helper stays name-agnostic.
+    monkeypatch.setattr(model_auth, _RESOLVE_HELPER.__name__, lambda: trusted)
+    monkeypatch.setattr(model_auth, _HELPER_ARGV.__name__, argv)
+
+
 def _use_python_helper(monkeypatch: pytest.MonkeyPatch, source: str) -> None:
     executable = Path(sys.executable).resolve()
     info = executable.stat()
     trusted = _TrustedExecutable(executable, (info.st_dev, info.st_ino))
-    monkeypatch.setattr("omnigent.inner.model_auth._resolve_ucode_executable", lambda: trusted)
-    monkeypatch.setattr(
-        "omnigent.inner.model_auth._ucode_auth_token_argv",
+    _patch_helper(
+        monkeypatch,
+        trusted,
         lambda path, **kwargs: [
             str(path),
             "-c",
@@ -251,9 +269,10 @@ async def test_cancelled_ucode_mint_terminates_helper(
         "from pathlib import Path; import time; "
         f"Path({str(started)!r}).write_text('ready'); time.sleep(60)"
     )
-    monkeypatch.setattr("omnigent.inner.model_auth._resolve_ucode_executable", lambda: trusted)
+    monkeypatch.setattr(model_auth, _RESOLVE_HELPER.__name__, lambda: trusted)
     monkeypatch.setattr(
-        "omnigent.inner.model_auth._ucode_auth_token_argv",
+        model_auth,
+        _HELPER_ARGV.__name__,
         lambda path, **_kwargs: [str(path), "-c", source],
     )
 

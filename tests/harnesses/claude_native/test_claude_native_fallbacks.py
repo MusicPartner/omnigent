@@ -36,7 +36,7 @@ def test_local_run_defaults_claude_command_when_missing(
         resume_picker: bool,
         claude_args: tuple[str, ...],
         command: str,
-        claude_config: claude_native.ClaudeNativeUcodeConfig | None,
+        claude_config: object | None,
         auto_open_conversation: bool,
         startup_profiler: StartupProfiler,
     ) -> None:

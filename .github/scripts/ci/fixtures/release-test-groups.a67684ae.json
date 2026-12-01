@@ -88,7 +88,7 @@
       "tests/harnesses/claude_native/test_claude_native_powershell_env.py",
       "tests/inner/test_claude_sdk_powershell_env.py",
       "tests/inner/test_copilot_executor.py",
-      "tests/inner/test_model_auth.py::test_cancelled_ucode_mint_terminates_helper",
+      "tests/inner/test_model_auth.py",
       "-n",
       "0",
       "-p",
