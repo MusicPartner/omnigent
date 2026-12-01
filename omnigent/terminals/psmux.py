@@ -8,14 +8,17 @@ underlying tmux-compatible machinery psmux implements.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.inner import terminal as terminal_module
 from omnigent.inner.claude_windows import prefer_native_claude_exe
 from omnigent.inner.datamodel import OSEnvSpec, TerminalEnvSpec
 from omnigent.inner.os_env import OSEnvironment, create_os_environment
@@ -25,6 +28,7 @@ from omnigent.inner.terminal import (
     build_terminal_os_env_spec,
     terminal_pane_environment,
 )
+from omnigent.native import owner_claim
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,46 @@ for name in sys.argv[2:unset_count + 2]:
     os.environ.pop(name, None)
 raise SystemExit(subprocess.call(sys.argv[unset_count + 2:]))
 """
+
+
+PSMUX_OWNER_FILENAME = "psmux-owner.pid"
+
+
+def reap_orphaned_psmux_terminals() -> int:
+    """Kill psmux servers whose proven-dead owner left them behind.
+
+    :returns: The number of orphaned instance dirs reaped.
+    """
+    reaped = 0
+    prefix = terminal_module._TERMINAL_DIR_PREFIX
+    for entry in terminal_module._terminals_tmp_root().glob(f"{prefix}*"):
+        claim = owner_claim.read_owner_claim(entry, filename=PSMUX_OWNER_FILENAME)
+        if claim is None or not owner_claim.owner_is_gone(
+            claim, process_alive=terminal_module._process_alive
+        ):
+            continue
+        try:
+            result = subprocess.run(
+                ["psmux", "-S", str(entry / "psmux.sock"), "kill-server"],
+                check=False,
+                capture_output=True,
+                timeout=terminal_module._REAP_KILL_TIMEOUT_S,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            logger.warning("Could not reap psmux terminal %s; preserving it for retry", entry)
+            continue
+        detail = result.stderr.decode(errors="replace").strip()
+        if result.returncode != 0 and not terminal_module._tmux_reports_target_gone(detail):
+            logger.warning("psmux orphan cleanup failed (rc=%s) for %s", result.returncode, entry)
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+        logger.warning(
+            "orphan sweep reaped psmux terminal dir %s (owner pid %s no longer running)",
+            entry.name,
+            claim.pid,
+        )
+        reaped += 1
+    return reaped
 
 
 class PsmuxTerminalInstance(TerminalInstance):
@@ -70,6 +114,13 @@ class PsmuxTerminalInstance(TerminalInstance):
         """psmux exposes placeholder status/signal fields, so leave both unknown."""
         del fields
         return False
+
+    async def close(self) -> None:
+        """Kill the server even after ``running`` dropped; the socket is never a file."""
+        if not self.running:
+            with contextlib.suppress(RuntimeError):
+                await self._tmux("kill-server")
+        await super().close()
 
     async def launch(self, *, cwd: Path | None = None) -> None:
         if self.running:
@@ -228,6 +279,7 @@ class PsmuxTerminalMuxBackend:
             sandbox_override=sandbox_override,
         )
         private_dir = Path(tempfile.mkdtemp(prefix="omnigent-terminal-"))
+        owner_claim.write_owner_claim(private_dir, filename=PSMUX_OWNER_FILENAME)
         cwd = Path(effective_os_env.cwd or os.getcwd()).resolve()
         os_env = None
         if parent_environment is not None:

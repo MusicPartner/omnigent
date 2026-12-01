@@ -1,0 +1,225 @@
+"""psmux terminals are owner-claimed, swept when orphaned and always killed on close."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from omnigent.inner import terminal as terminal_mod
+from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec, TerminalEnvSpec
+from omnigent.inner.terminal import TerminalInstance
+from omnigent.native import owner_claim
+from omnigent.terminals import psmux as psmux_module
+from omnigent.terminals.backend import PsmuxTerminalMuxBackend
+
+_CLAIM_FILE = "psmux-owner.pid"
+
+
+def _dead_pid() -> int:
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def _instance_dir(root: Path, name: str, pid: int | None) -> Path:
+    path = root / f"omnigent-terminal-{name}"
+    path.mkdir()
+    if pid is not None:
+        (path / _CLAIM_FILE).write_text(
+            f"{pid}\npid_ns={owner_claim.current_pid_namespace() or ''}\n", encoding="utf-8"
+        )
+    return path
+
+
+def _spec(cwd: Path) -> TerminalEnvSpec:
+    return TerminalEnvSpec(
+        command="cmd.exe",
+        os_env=OSEnvSpec(
+            type="caller_process", cwd=str(cwd), sandbox=OSEnvSandboxSpec(type="none")
+        ),
+    )
+
+
+def _backend(monkeypatch: pytest.MonkeyPatch) -> PsmuxTerminalMuxBackend:
+    backend = PsmuxTerminalMuxBackend()
+    monkeypatch.setattr(backend, "validate_available", lambda: None)
+    return backend
+
+
+def _sweep_env(monkeypatch: pytest.MonkeyPatch, root: Path, run: Any) -> None:
+    monkeypatch.setattr(terminal_mod, "_terminals_tmp_root", lambda: root)
+    monkeypatch.setattr(terminal_mod, "IS_WINDOWS", True)
+    monkeypatch.setattr(terminal_mod, "_tmux_available", lambda: False)
+    monkeypatch.setattr(psmux_module.subprocess, "run", run)
+
+
+def test_psmux_create_records_owner_claim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A crashed owner must be provable later, so create() records it."""
+    instance, _ = _backend(monkeypatch).create("shell", "s1", _spec(tmp_path))
+    try:
+        claim = owner_claim.read_owner_claim(instance.private_dir, filename=_CLAIM_FILE)
+        assert claim is not None
+        assert claim.pid == os.getpid()
+    finally:
+        shutil.rmtree(instance.private_dir, ignore_errors=True)
+
+
+def test_psmux_sweep_kills_only_dead_owner_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        calls.append((argv, kwargs))
+        return SimpleNamespace(returncode=0, stderr=b"")
+
+    _sweep_env(monkeypatch, tmp_path, run)
+    dead = _instance_dir(tmp_path, "dead", _dead_pid())
+    live = _instance_dir(tmp_path, "live", os.getpid())
+    unmarked = _instance_dir(tmp_path, "old", None)
+
+    assert terminal_mod.reap_orphaned_terminals() == 1
+
+    assert [argv for argv, _ in calls] == [
+        ["psmux", "-S", str(dead / "psmux.sock"), "kill-server"]
+    ]
+    assert calls[0][1]["timeout"] == terminal_mod._REAP_KILL_TIMEOUT_S
+    assert not dead.exists()
+    assert live.exists()
+    assert unmarked.exists()
+
+
+def test_psmux_sweep_preserves_dir_when_kill_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        return SimpleNamespace(returncode=1, stderr=b"access denied")
+
+    _sweep_env(monkeypatch, tmp_path, run)
+    dead = _instance_dir(tmp_path, "dead", _dead_pid())
+
+    assert terminal_mod.reap_orphaned_terminals() == 0
+    assert dead.exists()
+
+
+def test_posix_sweep_does_not_touch_psmux_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        raise AssertionError(f"unexpected kill {argv}")
+
+    _sweep_env(monkeypatch, tmp_path, run)
+    monkeypatch.setattr(terminal_mod, "IS_WINDOWS", False)
+    dead = _instance_dir(tmp_path, "dead", _dead_pid())
+
+    assert terminal_mod.reap_orphaned_terminals() == 0
+    assert dead.exists()
+
+
+async def test_psmux_close_kills_server_when_not_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retained dead pane leaves a server although running is False."""
+    instance, _ = _backend(monkeypatch).create("shell", "s1", _spec(tmp_path))
+    seen: list[tuple[str, ...]] = []
+
+    async def fake_tmux(*args: str) -> None:
+        seen.append(args)
+
+    monkeypatch.setattr(instance, "_tmux", fake_tmux)
+    instance.running = False
+
+    await instance.close()
+
+    assert seen == [("kill-server",)]
+
+
+async def test_tmux_close_without_server_still_skips_kill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private_dir = tmp_path / "priv"
+    private_dir.mkdir()
+    instance = TerminalInstance(
+        name="shell",
+        session_key="s1",
+        socket_path=private_dir / "tmux.sock",
+        private_dir=private_dir,
+        os_env=None,
+        command="sh",
+    )
+    seen: list[tuple[str, ...]] = []
+
+    async def fake_tmux(*args: str) -> None:
+        seen.append(args)
+
+    monkeypatch.setattr(instance, "_tmux", fake_tmux)
+    instance.running = False
+
+    await instance.close()
+
+    assert seen == []
+
+
+def _psmux_alive(sock: Path) -> bool:
+    probe = subprocess.run(
+        ["psmux", "-S", str(sock), "has-session", "-t", sock.parent.name],
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    return probe.returncode == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
+@pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
+async def test_windows_psmux_sweep_reaps_crashed_owner_and_spares_foreign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real servers: the dead-owner one is reaped, the live-owner one survives."""
+    data_dir = tmp_path / "psmux-data"
+    data_dir.mkdir()
+    monkeypatch.setenv("PSMUX_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("PSMUX_NO_WARM", "1")
+    monkeypatch.setattr(terminal_mod, "_terminals_tmp_root", lambda: tmp_path)
+    owned = _instance_dir(tmp_path, "owned", _dead_pid())
+    foreign = _instance_dir(tmp_path, "foreign", os.getpid())
+    started: list[Path] = []
+
+    try:
+        for entry in (owned, foreign):
+            sock = entry / "psmux.sock"
+            started.append(sock)
+            subprocess.run(
+                ["psmux", "-S", str(sock), "new-session", "-d", "-s", entry.name, "cmd.exe"],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+        for _ in range(50):
+            if all(_psmux_alive(s) for s in started):
+                break
+            await asyncio.sleep(0.2)
+        assert all(_psmux_alive(s) for s in started)
+
+        assert terminal_mod.reap_orphaned_terminals() == 1
+
+        assert not owned.exists()
+        assert foreign.exists()
+        assert _psmux_alive(foreign / "psmux.sock")
+        assert not _psmux_alive(started[0])
+    finally:
+        for sock in started:
+            subprocess.run(
+                ["psmux", "-S", str(sock), "kill-server"],
+                check=False,
+                capture_output=True,
+                timeout=30,
+            )
