@@ -1,6 +1,6 @@
 # Windows release integration record: upstream v0.23.0
 
-Status: planning only. No merge has run and the integration branch does not exist yet.
+Status: merged (`0086c554b`) and validated in fork CI (round 7 green on `e9d562e00`); final-SHA Lint/Integration/E2E/Docker in round 8; human acceptance pending. The sections below "Post-merge semantic checklist" were written before the merge and are kept as the plan of record.
 
 ## Scope and refs
 
@@ -117,8 +117,8 @@ Procedure:
 - [x] psmux dead-pane probe: v0.23 single-call `list-panes ; capture-pane` verified on psmux 3.4.0 (live `0 0`, retained dead `1 0`, missing target rc 1); exit status remains a placeholder.
 - [x] Run `.github/scripts/ci/audit-platform-markers.py` (passes); contracts and delta audits run in fork CI.
 - [x] Re-diff `docker-build.yml`, `lint.yml`, `windows.yml`, `required.sh`: fork additions still needed; `docker-build.yml` `image_tag` default `0.20.0.mp` is stale.
-- [ ] Re-run `tests/terminals/test_windows_psmux.py` and claude readiness tests (round 6 native Windows job).
-- [ ] Follow-up (not v0.23 blocking): `runner/app.py` pane reaper probes target `"main"`, which never matches psmux targets.
+- [x] Re-run `tests/terminals/test_windows_psmux.py` and claude readiness tests (round 7 Native Windows job, run 46722002762: "psmux terminal backend tests" and readiness steps green).
+- [ ] Follow-up (not v0.23 blocking): `runner/app.py` pane reaper probes target `"main"`, which never matches psmux targets (PRD Batch B2).
 
 ## Shared permission and attempt budget
 
@@ -131,7 +131,8 @@ Procedure:
 | 4 | Fork | `269a69ccb` | 46662946742 | contracts green; portable Codex/Pi group: v0.23 drift on Windows and Linux | |
 | 5 | Fork | `9a77c9590` | 46670930828 | portable group green; spill and shutdown-CLI fakes | |
 | 6 | Fork and E2E UI | `bb905e76f` | fork 46675781174, e2e-ui 46675787975 | contracts and all release groups green on both OSes; Linux focused integration 1 failure; Windows broad sweep 13 failed + 36 errors (JUnit 5,677 cases); E2E UI only the upstream-red side-chat test | |
-| 7 | Fork | `fd14b08ba` | see handover | pending | |
+| 7 | Fork | `e9d562e00` | 46722002762 | **all six jobs green**: contracts (both OSes), focused Linux, Native Windows (broad sweep 5,641 tests, 0 failed, 0 errors, 317 skipped), CLI bundle and desktop artifact builds | |
+| 8 | Lint, Integration, E2E, Docker (`publish=false`) once on the final SHA | `4de5a24df` (= `e9d562e00` + handover doc only) | lint 46728294207, integration 46728299544, e2e 46728305169, docker 46728313599 | pending | |
 
 ## Validation evidence
 
@@ -158,12 +159,12 @@ Procedure:
 
 ## Artifact and runtime identity
 
-- Build run/source SHA and immutable download URLs:
-- Core/client/UI versions and packaged-module comparisons:
-- Desktop source/mode/signing/architecture:
-- Clean-wheel imports and disposable install/uninstall:
-- Exact executable/launch command, version and instance UI URL:
-- Later changes invalidating older evidence:
+- Build run/source SHA and immutable download URLs: fork run 46722002762 on `e9d562e00f04f338c7a22c30f342ae577e3eaac5`; artifacts `omnigent-windows-e9d562e00f04f338c7a22c30f342ae577e3eaac5` (id 15530273750) and `omnigent-windows-desktop-e9d562e00f04f338c7a22c30f342ae577e3eaac5` (id 15531611655). Local copies under `_evidence/v023-integration-20261201/ci-round7/`.
+- Core/client/UI versions and packaged-module comparisons: `omnigent`, `omnigent_client`, `omnigent_ui_sdk` 0.23.0 wheels; `SHA256SUMS.txt` matches all three; `verify-windows-bundle-provenance.py --expected-version 0.23.0 --source-sha e9d562e00… --repository-root .` returned `ok` against the checkout.
+- Desktop source/mode/signing/architecture: `Omnigent Dev-0.23.0-win.zip`, sha256 `53268ed431ff1aa98092d8a04520a3f40ccb0ab79a002821288bfad718f25d5a`; embedded `omnigentSourceCommit` `e9d562e00…`, `omnigentBuild` `dev`, version 0.23.0 (`verify-windows-desktop-provenance.py` ok). Unsigned dev build; metadata is embedded, not a trusted attestation.
+- Clean-wheel imports and disposable install/uninstall: run by the fork build job ("Test upstream-style artifact installer and uninstaller", provenance re-verified after install).
+- Exact executable/launch command, version and instance UI URL: pending human acceptance (A6).
+- Later changes invalidating older evidence: `4de5a24df` and later record commits change only `docs/windows/`; the artifacts' code input closure equals `e9d562e00`.
 
 ## Human acceptance
 
