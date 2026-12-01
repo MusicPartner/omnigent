@@ -41,7 +41,7 @@ Read the repository `AGENTS.md` and `CONTRIBUTING.md`, then:
   99-name inventory and reproduced causes; it is not the current failure count.
 - [Parity/release evidence](PARITY-NEXT-STEPS.md): supported behavior, retained
   security boundaries, matching artifact links, and manual harness checks.
-- [Attachment plan](ATTACHMENT-DELIVERY-PLAN.md): completed storage work,
+- [Attachment plan](../ATTACHMENT-DELIVERY-PLAN.md): completed storage work,
   malicious replacement tests, and remaining live Codex sandbox acceptance.
 - `.github/workflows/fork-release-ci.yml`, `scripts/windows_safe_pytest.ps1`,
   `tests/conftest.py`, and pytest configuration in `pyproject.toml`.

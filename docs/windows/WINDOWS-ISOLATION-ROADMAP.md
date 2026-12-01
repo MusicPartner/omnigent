@@ -983,5 +983,5 @@ permissions, main policy, canonical pins and historical fixtures are unchanged.
 Completion means each active boundary has an owner, protected contract and
 support limit; new stable integration needs targeted reconciliation rather
 than copied Windows policy; and #37 demonstrates reduced maintenance effort.
-The [November closeout](ISOLATION-CLOSEOUT-2026-11-01.md) retains exact remote
+The [November closeout](archive/ISOLATION-CLOSEOUT-2026-11-01.md) retains exact remote
 results, development-artifact limits and outstanding semantic/human review.

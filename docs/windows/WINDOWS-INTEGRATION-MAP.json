@@ -6,7 +6,7 @@
       "original_ids": [1],
       "boundary": "Source, owner map, and semantic closeout",
       "ownership": "Maintenance pointers and source-labelled integration records",
-      "shared_caller": [".github/FORK_MAINTENANCE.md", "docs/windows/README.md", "docs/windows/ISOLATION-P0-2026-10-31-ledger.csv"],
+      "shared_caller": [".github/FORK_MAINTENANCE.md", "docs/windows/README.md", "docs/windows/archive/ISOLATION-P0-2026-10-31-ledger.csv"],
       "windows_leaf": null,
       "test_support": [],
       "status": "local",

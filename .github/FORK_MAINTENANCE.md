@@ -4,7 +4,7 @@ This fork keeps the native Windows changes while continuing to ingest stable rel
 
 For release integration and historical-contract recovery, use the maintained
 [`omnigent-release-integration` skill](../.claude/skills/omnigent-release-integration/SKILL.md).
-The [post-v0.19 isolation plan](../docs/windows/ISOLATION-PLAN-0.19.md) prioritizes
+The [v0.19 isolation plan, archived](../docs/windows/archive/ISOLATION-PLAN-0.19.md) prioritizes
 contract tests/primitives and shared terminal preparation before further
 extraction. It is a plan, not permission to refactor or publish.
 
@@ -129,7 +129,7 @@ locally. Final hooks and source-matched CI/bundle roundtrip remain pending.
 The published basis and live origin remain full
 `96ee061d690a26ef37f9d432a98231105fa68d9f`; no local follow-up has a new result
 SHA. The exact local test evidence and acceptance limits are in the
-[November closeout](../docs/windows/ISOLATION-CLOSEOUT-2026-11-01.md).
+[November closeout](../docs/windows/archive/ISOLATION-CLOSEOUT-2026-11-01.md).
 
 Item 15 uses the shared `scripts/windows_bundle_state.ps1` helper from
 `install_windows_bundle.ps1` and `uninstall_windows_bundle.ps1`; the assembler
@@ -156,7 +156,7 @@ status belongs to the roadmap and owner register.
 
 Latest validated/published package is
 `96ee061d690a26ef37f9d432a98231105fa68d9f` on the same isolation branch.
-All six dispatched workflows succeeded. The [November closeout](../docs/windows/ISOLATION-CLOSEOUT-2026-11-01.md)
+All six dispatched workflows succeeded. The [November closeout](../docs/windows/archive/ISOLATION-CLOSEOUT-2026-11-01.md)
 records exact results, artifact identity, the missing real-startup selection
 and its local correction, separate item 8 findings, and remaining acceptance.
 Budget is **1/5 remote rounds used, four left**; no new push/dispatch at closeout.
@@ -169,13 +169,13 @@ Historical e1714 validated maintenance was
 `e1714c416d2608f7bfd5bf4ea93ee81b108d7311` on
 `windows-parity/v0.20-isolation-p3-p5`. All six source-labelled fork/lint/
 backend E2E/integration/UI/nonpublishing Docker results are indexed in the
-[current closeout](../docs/windows/ISOLATION-PLAN-0.20.md).
+[v0.20 isolation plan](../docs/windows/ISOLATION-PLAN-0.20.md).
 The selected worktree and live origin branch were reverified at e1714;
 the old editor checkout and release checkout are preserved.
 
 Continuation is approved with **five remote rounds**, shared across pushes,
 corrections, documentation publication and validation rerun batches; **0/5
-used** at the [P0 checkpoint](../docs/windows/ISOLATION-P0-2026-10-31.md).
+used** at the [P0 checkpoint](../docs/windows/archive/ISOLATION-P0-2026-10-31.md).
 P0 audits precede release tooling 4–6 and neutral extractions 7, 9 and 10.
 Launcher item 8 and observable portability fixes remain separate. Shared
 feature/status/lifecycle policy and main's manual-only automation stay
@@ -183,7 +183,7 @@ canonical. Historical paragraphs below do not restore exhausted permissions
 or supersede the current acceptance limits.
 
 Implementation topics and the allocated first publication/validation round
-are tracked in the [current package record](../docs/windows/ISOLATION-PACKAGE-2026-10-31.md).
+are tracked in the [current package record](../docs/windows/archive/ISOLATION-PACKAGE-2026-10-31.md).
 The OSC transport/liveness R fix was separately approved at P0; it is not
 hidden inside neutral extractions. Remote results remain pending.
 
@@ -282,7 +282,7 @@ On enabled integration validation events, compatibility checks run before artifa
 
 For v0.19, push the validated integration branch to run focused Linux checks and the required native Windows gate. A successful branch push also builds the Windows CLI bundle and Electron desktop ZIP; manual dispatch on the selected branch runs the same validation and artifact jobs. The upstream `Windows (native)` workflow remains an optional signal and does not replace the required fork Windows gate.
 
-`Docker build` is separate and does not run on branch pushes. Dispatch it from the v0.19 branch for a server-image build and CLI smoke; `publish` defaults to `false` and must remain disabled unless image publication is explicitly authorized. See the [v0.19 integration record](../docs/windows/RELEASE-INTEGRATION-0.19.md) for pinned refs, reconciliation scope, current validation, and remaining acceptance limits.
+`Docker build` is separate and does not run on branch pushes. Dispatch it from the v0.19 branch for a server-image build and CLI smoke; `publish` defaults to `false` and must remain disabled unless image publication is explicitly authorized. See the [v0.19 integration record](../docs/windows/archive/RELEASE-INTEGRATION-0.19.md) for pinned refs, reconciliation scope, current validation, and remaining acceptance limits.
 
 The three stages are:
 
@@ -385,7 +385,7 @@ Deferred pending a clear caller contract:
   cwd and environment removal. In psmux 3.3.8, `pane_start_command` formats
   the default shell and cannot prove child argv.
 
-The [remaining-work plan](../docs/windows/PARITY-NEXT-STEPS.md) records researched
+The [remaining-work plan, archived](../docs/windows/archive/PARITY-NEXT-STEPS.md) records researched
 launcher options, shell consumers, CLI compatibility choices, and the separate
 Windows auth-provenance gap exposed by the non-blocking unit sweep. That sweep
 timed out in a POSIX helper fixture; the required Windows checks still passed.

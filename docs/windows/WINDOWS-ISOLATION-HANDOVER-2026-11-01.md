@@ -12,7 +12,7 @@ is recorded below, not inferred future completion.
 - **Remote budget:** the user granted a fresh allowance of **5 coordinated remote rounds, 0 used**. The older "3/5 used, two left" counter in this document is historical.
 - **GitHub Actions:** disabled for the whole `MusicPartner/omnigent` repository by the owner's choice. Do **not** enable it; the user triggers needed runs manually. Pushes run no workflows.
 - **Sub-agents:** cheap bulk work uses `Claude Haiku 5.5 (Heroma)`; complex work uses `Claude Sonnet 5.5 (Heroma)`. The GPT-6 Luna selector mentioned below is historical.
-- **Workflow policy:** upstream workflows are restored byte-identical (no `main` guard or schedule edits) to reduce release conflicts; automation policy lives in repository settings.
+- **Workflow policy:** upstream workflows are restored to upstream (no `main` guard or schedule edits) to reduce release conflicts; automation policy lives in repository settings. Fork edits remain in `docker-build.yml` (GHCR publish dispatch), `lint.yml` (`workflow_dispatch`), `windows.yml` (fork test paths) and `.github/scripts/merge-ready/required.sh`; moving them to fork-only files is open isolation work.
 - **Next release:** upstream v0.23.0 (`033963227a3b54803ae00c5ef0f0f6fe97f5549d`) is out. Dry-merge conflicted-file count: 70 at start → 50 → 49 → 49 → 34 after step 4. Per-file: `bridge.py` 14→8 (remaining shared policy); runner/host/server 19→9; harness leaf files 20→1; `WorkspacePicker.tsx` 0. Next step: create `windows-parity/v0.23-integration` and a history-preserving merge of v0.23.0 (see the roadmap section "v0.23 isolation preview and conflict reduction").
 - **Gate 0** remains open as described below; #35 artifact acceptance is complete.
 

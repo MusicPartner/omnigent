@@ -49,13 +49,13 @@ The targeted review used the original maintenance map and the sibling archive
 
 | Original contract and history | Current owner | Package acceptance |
 | --- | --- | --- |
-| psmux leaf/backend, `d28450b89` | [backend](../../omnigent/terminals/backend.py), [psmux](../../omnigent/terminals/psmux.py), [registry](../../omnigent/terminals/registry.py) | P1 keeps interface/re-export identity and backend injection; P2 shares preparation, not mux command protocols |
-| Paths/breadcrumbs, `3c460fb34`; host/probe, `83bb2d870` | [host paths](../../web/src/shell/hostPaths.ts), [breadcrumbs](../../web/src/shell/workspaceBreadcrumbs.ts), [listing](../../omnigent/host/host_listing.py), [probe](../../omnigent/runner/python_probe.py) | Preserve space/Unicode/drive/argv cases; no new extraction unless the launch change touches them |
-| Platform command splitting, `e8b442a7a` | [shell helpers](../../omnigent/native/shell.py) | P1 preserves literal arguments and consumer-specific quoting; P2 does not globally replace shells |
-| Native Codex resolution, `5a09bf943` | [Codex Windows leaf](../../omnigent/inner/codex_windows.py) | Preserve native executable resolution; do not fold it into a generic platform-policy module |
-| Claude Windows hooks, `6057704ce` | [Windows hooks](../../omnigent/harnesses/claude_native/windows_hooks.py), [canonical bridge](../../omnigent/harnesses/claude_native/bridge.py) | Preserve current settings/keyword transport; no duplicate readiness or lifecycle policy |
-| Shutdown/native environment, `a68442657` | [process helpers](../../omnigent/inner/_proc.py), [Windows shutdown](../../omnigent/inner/_windows_shutdown.py), [native environment](../../omnigent/runner/native/windows_env.py) | Preserve environment exclusion and owned-process identity/cleanup; P2 must not alter interruption/Stop/Quit semantics |
-| Process containment is not isolation | [capabilities](../../omnigent/inner/sandbox_capabilities.py), [sandbox design](sandbox-isolation-design.md) | Both packages preserve unsupported credential, Git SSH, filesystem and network isolation refusals |
+| psmux leaf/backend, `d28450b89` | [backend](../../../omnigent/terminals/backend.py), [psmux](../../../omnigent/terminals/psmux.py), [registry](../../../omnigent/terminals/registry.py) | P1 keeps interface/re-export identity and backend injection; P2 shares preparation, not mux command protocols |
+| Paths/breadcrumbs, `3c460fb34`; host/probe, `83bb2d870` | [host paths](../../../web/src/shell/hostPaths.ts), [breadcrumbs](../../../web/src/shell/workspaceBreadcrumbs.ts), [listing](../../../omnigent/host/host_listing.py), [probe](../../../omnigent/runner/python_probe.py) | Preserve space/Unicode/drive/argv cases; no new extraction unless the launch change touches them |
+| Platform command splitting, `e8b442a7a` | [shell helpers](../../../omnigent/native/shell.py) | P1 preserves literal arguments and consumer-specific quoting; P2 does not globally replace shells |
+| Native Codex resolution, `5a09bf943` | [Codex Windows leaf](../../../omnigent/inner/codex_windows.py) | Preserve native executable resolution; do not fold it into a generic platform-policy module |
+| Claude Windows hooks, `6057704ce` | [Windows hooks](../../../omnigent/harnesses/claude_native/windows_hooks.py), [canonical bridge](../../../omnigent/harnesses/claude_native/bridge.py) | Preserve current settings/keyword transport; no duplicate readiness or lifecycle policy |
+| Shutdown/native environment, `a68442657` | [process helpers](../../../omnigent/inner/_proc.py), [Windows shutdown](../../../omnigent/inner/_windows_shutdown.py), [native environment](../../../omnigent/runner/native/windows_env.py) | Preserve environment exclusion and owned-process identity/cleanup; P2 must not alter interruption/Stop/Quit semantics |
+| Process containment is not isolation | [capabilities](../../../omnigent/inner/sandbox_capabilities.py), [sandbox design](../sandbox-isolation-design.md) | Both packages preserve unsupported credential, Git SSH, filesystem and network isolation refusals |
 
 The original `_evidence/release-port` ledger and replay SHAs describe v0.17,
 not v0.19. Parent-environment forwarding, lifecycle tracing, centralized
@@ -74,15 +74,15 @@ design options are not approval for a new sandbox or experimental launcher.
 ## Package 1: contract tests and reusable primitives
 
 **Dependency:** phase-0 owner/contract mapping. Production behavior remains
-unchanged. Read [test placement](../../tests/README.md) and
-[primitive catalog](../../tests/_helpers/README.md) before adding setup.
+unchanged. Read [test placement](../../../tests/README.md) and
+[primitive catalog](../../../tests/_helpers/README.md) before adding setup.
 
 ### 1A. Characterize the terminal/backend boundary
 
 Extend the nearest scenarios in
-[registry tests](../../tests/terminals/test_registry.py),
-[psmux tests](../../tests/terminals/test_windows_psmux.py) and
-[terminal tests](../../tests/inner/test_terminal.py):
+[registry tests](../../../tests/terminals/test_registry.py),
+[psmux tests](../../../tests/terminals/test_windows_psmux.py) and
+[terminal tests](../../../tests/inner/test_terminal.py):
 
 - Parameterize the existing backend protocol/factory injection, not a new
   plugin system or removed `registry.create_terminal_instance` monkeypatch.
@@ -98,12 +98,12 @@ test patch point is not a reason to recreate a production re-export.
 
 ### 1B. Reuse mechanics, leave assertions with the test
 
-- Reuse [polling primitives](../../tests/_helpers/polling.py) for observed
+- Reuse [polling primitives](../../../tests/_helpers/polling.py) for observed
   conditions rather than increasing sleeps. Generated PID/readiness/result
   fixtures publish complete files atomically; factor only if multiple actual
   consumers benefit.
 - Keep the existing runtime side-client helper in
-  [scaffold tests](../../tests/runtime/harnesses/test_scaffold.py) local unless
+  [scaffold tests](../../../tests/runtime/harnesses/test_scaffold.py) local unless
   another real consumer needs it. Preserve live TCP/UDS endpoint, auth headers,
   independent transport and client cleanup. Document existing internal-entry
   coupling instead of adding a product API just for a test.
@@ -136,7 +136,7 @@ Do not introduce a configurable launch-plan framework.
 
 ### 2A. Reuse environment preparation
 
-[TerminalInstance](../../omnigent/inner/terminal.py) already calls
+[TerminalInstance](../../../omnigent/inner/terminal.py) already calls
 `terminal_pane_environment`; the psmux override duplicates much of its work.
 Prefer reusing that helper over adding another module with the same policy.
 Characterize first:

@@ -32,7 +32,7 @@ replacement/state checks, unexpected-sentinel refusal, uv uninstall and
 nonrecursive cleanup passed. Dependencies were excluded and this was not an
 application smoke test. For a human check, follow the disposable
 `-NoPath -SkipPsmux` install/reinstall/sentinel-refusal/known-sentinel removal/
-uninstall procedure in [QUICKSTART](QUICKSTART.md), using only a future
+uninstall procedure in [QUICKSTART](../QUICKSTART.md), using only a future
 helper-equipped source-matched bundle in a disposable Windows account or VM.
 `-NoPath` prevents adding the install path, but uninstall still writes a
 filtered User PATH value; the procedure checks that the value is unchanged,

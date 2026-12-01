@@ -17,7 +17,7 @@ The validated/published next-work basis is
 `96ee061d690a26ef37f9d432a98231105fa68d9f`, on the same isolation branch.
 P0 audits, the separately approved relay/liveness R, and extractions 4–6,
 7, 9 and 10 are complete. All six source-matched workflows succeeded.
-See [November closeout](ISOLATION-CLOSEOUT-2026-11-01.md) for raw results,
+See [November closeout](archive/ISOLATION-CLOSEOUT-2026-11-01.md) for raw results,
 artifact identity, semantic/manual limits and next decisions.
 
 A missing post-install psmux startup selection is corrected locally; it is
@@ -73,13 +73,13 @@ project. Observable portability fixes require their own contract decision;
 no shared defaults, lifecycle, auth, sandbox or publishing policy may change
 as an extraction side effect. No new branch is required.
 
-See [current P0 checkpoint](ISOLATION-P0-2026-10-31.md). Its command-path OSC
+See [P0 checkpoint](archive/ISOLATION-P0-2026-10-31.md). Its command-path OSC
 failure is newly reproduced; its psmux chained-capture concern did not fail
 on the observed 3.4.0 private server. Neither finding authorizes a runtime
 fix. Source-labelled raw evidence lives outside the tracked tree under
 `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-next-20261031`.
 
-The [approved implementation package](ISOLATION-PACKAGE-2026-10-31.md) records
+The [approved implementation package](archive/ISOLATION-PACKAGE-2026-10-31.md) records
 the separate fresh R approval, neutral topic commits and local gates.
 Remote round 1 is allocated for initial publication/validation; results are
 pending. P0's original 0/5 audit snapshot is historical, not the live counter.

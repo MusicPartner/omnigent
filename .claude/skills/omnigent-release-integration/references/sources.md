@@ -29,7 +29,7 @@ remote-round budget was 0 of 5 used at the isolation closeout.
   review of the 34 conflicts, the 120-file clean overlap, broken overrides and
   the psmux probe.
 
-The [November closeout](../../../../docs/windows/ISOLATION-CLOSEOUT-2026-11-01.md)
+The [November closeout](../../../../docs/windows/archive/ISOLATION-CLOSEOUT-2026-11-01.md)
 records six successful workflows at the earlier basis
 `96ee061d690a26ef37f9d432a98231105fa68d9f` (fork41219861480, lint41219863234,
 backend41219865415, integration41219867688, UI41219869956, Docker41219871911
@@ -99,11 +99,11 @@ baseline:
 | Actual v0.19 merge base | `b05888bab8527a10e34e7c61d19f01a442ce325e` |
 | Final fork / lint at v0.19 SHA | [39674542910](https://github.com/MusicPartner/omnigent/actions/runs/39674542910) / [39674541787](https://github.com/MusicPartner/omnigent/actions/runs/39674541787) |
 
-- [v0.19 integration snapshot](../../../../docs/windows/RELEASE-INTEGRATION-0.19.md)
-  and [ledger](../../../../docs/windows/RELEASE-INTEGRATION-0.19-ledger.csv):
+- [v0.19 integration snapshot](../../../../docs/windows/archive/RELEASE-INTEGRATION-0.19.md)
+  and [ledger](../../../../docs/windows/archive/RELEASE-INTEGRATION-0.19-ledger.csv):
   317 rows, 46 bounded-review/live-acceptance notes. The snapshot preceded final
   CI completion because the user's additional push allowance was exhausted.
-- [Isolation plan](../../../../docs/windows/ISOLATION-PLAN-0.19.md):
+- [Isolation plan](../../../../docs/windows/archive/ISOLATION-PLAN-0.19.md):
   historical mapping, contract tests/primitives first, terminal preparation
   second. This is not runtime implementation authorization.
 - Local Copilot session `f0e7a504-24b0-4fe3-b2c0-d48eb50d59fa`,
@@ -126,10 +126,10 @@ Resolve `_evidence/` paths from the repository's parent directory. The `docs/win
 | `_evidence/HANDOVER-windows-parity.md` | October 8 isolation commit list, original constraints and then-open acceptance |
 | `_evidence/release-port/REPLAY_PROTOCOL.md` | Original semantic replay procedure and attribution |
 | `_evidence/release-port/ledger.csv`, `ledger-summary.md`, `replay/final-row-status.csv` | Original **v0.17** replay; not v0.19 or v0.20 evidence |
-| `docs/windows/BROADER-WINDOWS-SUITE-HANDOVER-2026-10-09.md` | Task-specific broad-suite continuation |
-| `docs/windows/BROADER-TEST-FINDINGS-2026-10-09.md`, `BROADER-WINDOWS-SKIPS-2026-10-09.md` | Historical failures, final counts, platform versus fixture distinctions |
-| `docs/windows/PARITY-NEXT-STEPS.md` | Later launch/hook/shutdown/attachment outcomes; reconcile against newer code |
-| `docs/windows/UPSTREAM-DIRECTION-2026-10-09.md` | Dated merged contracts versus proposals |
+| `docs/windows/archive/BROADER-WINDOWS-SUITE-HANDOVER-2026-10-09.md` | Task-specific broad-suite continuation |
+| `docs/windows/archive/BROADER-TEST-FINDINGS-2026-10-09.md`, `docs/windows/archive/BROADER-WINDOWS-SKIPS-2026-10-09.md` | Historical failures, final counts, platform versus fixture distinctions |
+| `docs/windows/archive/PARITY-NEXT-STEPS.md` | Later launch/hook/shutdown/attachment outcomes; reconcile against newer code |
+| `docs/windows/archive/UPSTREAM-DIRECTION-2026-10-09.md` | Dated merged contracts versus proposals |
 
 The original ledger's 201 files and 189-completed/nine-dropped/three-deferred
 counts are dated v0.17 history, not the next release's expected disposition.

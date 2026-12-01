@@ -51,7 +51,7 @@ the suspended child used by the resume-failure cleanup check.
 The related launcher/sandbox regression command finished with **27 passed, 3
 POSIX skips**. The full scoped pre-commit run and final docs-only rerun passed with
 `PYTHONUTF8=1` and Git Bash/Node v24.21.0 available to hooks. The native
-suite command is recorded in [PARITY-NEXT-STEPS.md](PARITY-NEXT-STEPS.md#next-launcher-decision).
+suite command is recorded in [PARITY-NEXT-STEPS.md](archive/PARITY-NEXT-STEPS.md#next-launcher-decision).
 No remote CI workflow was dispatched for this prototype.
 These results do not establish production readiness.
 

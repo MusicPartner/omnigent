@@ -178,7 +178,7 @@ Release adoption remains gated on the approved signing policy and signed
 artifact, remote CI evidence, clean-machine AV/SmartScreen behavior, and an
 explicit decision about enabling `native` by default. Keep unsigned
 development use behind `native-dev` until those gates pass. See the
-[candidate plan](PRIVATE-JOB-LAUNCHER-PLAN.md) for the scope and exact local
+[candidate plan](../PRIVATE-JOB-LAUNCHER-PLAN.md) for the scope and exact local
 verification commands.
 
 ## Completed audit items
@@ -560,7 +560,7 @@ published history was not rewritten. Any rollback should select the intended
 change after reviewing its diff and use a normal revert followed by validation.
 
 For subsequent upstream releases, follow
-[the fork maintenance workflow](../../.github/FORK_MAINTENANCE.md): ingest a
+[the fork maintenance workflow](../../../.github/FORK_MAINTENANCE.md): ingest a
 stable release into an isolated integration branch, preserve the Windows leaf
 modules/caller seams, review conflicts deliberately, and validate before an
 agreed merge. Keep the launcher, shell and auth decisions recorded here with
@@ -1196,7 +1196,7 @@ release approval.
 Feature source: `57575476067af12a311004860418e71c120e679c`; validated test
 correction: `208591ece9026fd47f62f8ee8b4c2b77e5861a77`. The latter changes tests
 and documentation only; production source is identical. No PR was created.
-The separate [attachment plan](ATTACHMENT-DELIVERY-PLAN.md) records the storage
+The separate [attachment plan](../ATTACHMENT-DELIVERY-PLAN.md) records the storage
 contract, upstream review, consumer coverage, and manual acceptance steps.
 
 `windows_attachments.py` owns the Windows filesystem implementation; two narrow
