@@ -5539,7 +5539,8 @@ def test_inject_user_message_buffer_failure_cleans_file_without_submitting(
             return SimpleNamespace(returncode=0, stdout=_composer_pane(), stderr="")
         commands.append(cmd)
         if cmd[3] == "load-buffer":
-            assert Path(cmd[-1]).read_bytes() == b"hello\r"
+            # v0.23 payload encoding: no trailing CR for content without a trailing backslash.
+            assert Path(cmd[-1]).read_bytes() == b"hello"
         failed = cmd[3] == failed_command
         return SimpleNamespace(returncode=int(failed), stdout="", stderr="buffer failed")
 
