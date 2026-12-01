@@ -4655,9 +4655,11 @@ def _bind_server_listener(host: str, port: int) -> Iterator[socket.socket]:
     :returns: The bound listener owned by this context manager.
     :raises click.ClickException: If the host/port cannot be bound.
     """
+    from omnigent.host.windows_sockets import set_listener_reuse_option
+
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family=family, type=socket.SOCK_STREAM) as listener:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        set_listener_reuse_option(listener)
         try:
             listener.bind((host, port))
         except OSError as exc:

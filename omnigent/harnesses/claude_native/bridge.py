@@ -96,6 +96,7 @@ from omnigent.harnesses.diagnostics import (
 )
 from omnigent.harnesses.kiro_native import bridge as kiro_bridge
 from omnigent.host.identity_env import in_managed_sandbox
+from omnigent.host.windows_sockets import set_listener_reuse_option
 from omnigent.models.claude_model_vocabulary import MODEL_VOCABULARY_ENV_VARS
 from omnigent.models.model_metadata import concrete_reported_model
 from omnigent.native import mux as native_mux
@@ -1432,9 +1433,13 @@ def _start_bridge_http_server(
     bind_host, advertised_host = _bridge_bind_hosts()
 
     class _BridgeHTTPServer(ThreadingHTTPServer):
-        """HTTP server that never aliases an already-running relay port."""
+        """Relay server: upstream reuse on POSIX, exclusive bind on Windows."""
 
         allow_reuse_address = False
+
+        def server_bind(self) -> None:
+            set_listener_reuse_option(self.socket)
+            super().server_bind()
 
     httpd: ThreadingHTTPServer | None = None
     for port in _bridge_port_pool():
