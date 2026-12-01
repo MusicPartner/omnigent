@@ -14,8 +14,6 @@ import pytest
 from omnigent.inner.egress.relay import start_relay
 from tests._helpers.live_server import find_free_port
 
-pytestmark = pytest.mark.posix_only
-
 
 @pytest.fixture
 def short_tmp_parent() -> Iterator[Path]:

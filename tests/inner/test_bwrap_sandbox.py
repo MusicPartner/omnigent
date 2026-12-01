@@ -58,8 +58,6 @@ from omnigent.inner.sandbox import (
     with_denied_unix_sockets,
 )
 
-pytestmark = pytest.mark.posix_only
-
 BWRAP_AVAILABLE = shutil.which("bwrap") is not None
 
 # Skip anything that reaches real bwrap resolution/execution when bwrap is not

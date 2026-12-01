@@ -1,0 +1,66 @@
+"""Guards the fork platform-marker registry against stale entries and hook regressions."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from tests import _fork_platform_markers as registry
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class _FakeItem:
+    def __init__(self, nodeid: str) -> None:
+        self.nodeid = nodeid
+        self.markers: list[pytest.Mark] = []
+
+    def add_marker(self, marker: pytest.MarkDecorator) -> None:
+        self.markers.append(marker.mark)
+
+    def names(self) -> list[str]:
+        return [m.name for m in self.markers]
+
+
+def _defined_names(path: Path) -> set[str]:
+    found: set[str] = set()
+
+    def walk(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                walk(child, f"{prefix}{child.name}::")
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.add(f"{prefix}{child.name}")
+
+    walk(ast.parse(path.read_text(encoding="utf-8")), "")
+    return found
+
+
+@pytest.mark.parametrize("entry", registry.MARKER_ENTRIES, ids=lambda e: e.target)
+def test_every_entry_resolves_to_a_real_test(entry: registry.MarkerEntry) -> None:
+    file_part, _, test_part = entry.target.partition("::")
+    path = REPO_ROOT / file_part
+    assert path.is_file(), f"registry file is gone: {file_part}"
+    if test_part:
+        assert test_part in _defined_names(path), f"registry test is gone: {entry.target}"
+
+
+def test_entries_are_unique_and_use_known_markers() -> None:
+    targets = [(e.target, e.marker) for e in registry.MARKER_ENTRIES]
+    assert len(targets) == len(set(targets))
+    assert {e.marker for e in registry.MARKER_ENTRIES} <= {"posix_only", "windows_only"}
+
+
+def test_hook_marks_matching_items_only() -> None:
+    whole = registry.MARKER_ENTRIES[0].target
+    single = next(e.target for e in registry.MARKER_ENTRIES if "::" in e.target)
+    items = [
+        _FakeItem(f"{whole}::test_any"),
+        _FakeItem(f"{single}[param-1]"),
+        _FakeItem(f"{single}_suffix"),
+        _FakeItem("tests/unrelated.py::test_any"),
+    ]
+    registry.pytest_collection_modifyitems(items)  # type: ignore[arg-type]
+    assert [i.names() for i in items] == [["posix_only"], ["posix_only"], [], []]
