@@ -1,0 +1,11 @@
+Helper scripts for isolation measurement and baseline-relative testing. They are read-only
+with respect to Git refs and the working tree, write only under `-OutDir`, and run from any
+directory inside the checkout. Use PowerShell 7 (`pwsh`) for `run-tests-per-file.ps1`; the
+others also run under `powershell -NoProfile -ExecutionPolicy Bypass -File`.
+
+| Script | Purpose |
+| --- | --- |
+| `measure-conflicts.ps1 -Target <ref> -OutDir <dir> [-Label X] [-Exclude <paths>]` | Dry-merge HEAD plus uncommitted edits with the target; list conflicted files |
+| `show-conflict-hunks.ps1 -Path <file> -Target <ref> -OutDir <dir>` | Per-file conflict block count and blocks (base defaults to the actual merge base) |
+| `isolation-footprint.ps1 -Target <ref> -OutDir <dir> [-ConflictList <file>]` | Fork footprint and the clean-merging overlap list that needs a semantic audit |
+| `run-tests-per-file.ps1 -Name <run> -Tests <paths> -OutDir <dir> [-Baseline <run>]` | One pytest process per file; JUnit summary and failures new relative to a baseline run |

@@ -1,30 +1,42 @@
 # Release and isolation evidence index
 
-Reviewed 2026-11-01. Local paths describe discovered evidence, not guaranteed
+Reviewed 2026-12-01. Local paths describe discovered evidence, not guaranteed
 availability on another machine. Do not commit raw private logs or reconstruct
 policy-excluded content. Use immutable code and results over stale summaries.
 
-## Current isolation basis and implementation
+## Current isolation basis and next integration
 
-Published isolation basis: `96ee061d690a26ef37f9d432a98231105fa68d9f`, branch
-`windows-parity/v0.20-isolation-p3-p5`, now checked out in the consolidated `omnigent` checkout (the `omnigent-v020-isolation` worktree was removed on 2026-11-30).
-The original extraction basis remains `e1714c416d2608f7bfd5bf4ea93ee81b108d7311`.
-Use the [master roadmap](../../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md)
-for the complete 1–37 inventory and implementation progress. Update its table
-and chat checklist after each major step; distinguish local, published and
-source-matched validation outcomes.
+| Role | Full ref |
+| --- | --- |
+| Isolation branch (pushed) | `windows-parity/v0.20-isolation-p3-p5`, `931941343`; verify the live tip with `git ls-remote` |
+| Upstream v0.20.0 / v0.23.0 | `bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee` / `033963227a3b54803ae00c5ef0f0f6fe97f5549d` |
+| Actual merge base with v0.23.0 | `82e771b99df260c5034183952c6af41a30435000` (parent of the v0.20 tag commit) |
+| Next integration branch | `windows-parity/v0.23-integration` (history-preserving merge) |
+
+All work happens in the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`;
+older worktrees were retired with backups under `_evidence\retired-worktrees\`.
+Actions is disabled repository-wide; the user triggers runs manually. The
+remote-round budget was 0 of 5 used at the isolation closeout.
+
+- [Isolation roadmap](../../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md):
+  steps, conflict counts and the v0.23 preview. Update after each major step.
+- [Isolation handover](../../../../docs/windows/WINDOWS-ISOLATION-HANDOVER-2026-11-01.md)
+  section 0 and [Gate 0 review](../../../../docs/windows/GATE-0-REVIEW-2026-11-02.md):
+  current state and kept/deferred items with reopening conditions.
+- `_evidence\v023-isolation-preview-20261130\`: per-step conflict lists, hunk
+  reports and baseline-versus-after JUnit runs.
+- `_evidence\v023-integration-20261201\review\isolation-review.md`: pre-merge
+  review of the 34 conflicts, the 120-file clean overlap, broken overrides and
+  the psmux probe.
 
 The [November closeout](../../../../docs/windows/ISOLATION-CLOSEOUT-2026-11-01.md)
-records six successful workflows at 96ee: fork41219861480, lint41219863234,
-backend41219865415, integration41219867688, UI41219869956 and Docker41219871911
-(`publish=false`). These are recorded evidence, not a fresh live inspection.
-The real startup trio was skipped there for absent psmux. Its post-install gate
-and the auth-only DATA_DIR fix remain local; daemon/cache semantics unchanged.
-
-Local implementation was requested on 2026-11-01. Package A preflight and focused
-checks are recorded in the roadmap; no new commit/push/Actions. Counter remains
-1/5 remote rounds used. The following exhausted budgets and source tables are
-historical release evidence, not current authorization or isolation status.
+records six successful workflows at the earlier basis
+`96ee061d690a26ef37f9d432a98231105fa68d9f` (fork41219861480, lint41219863234,
+backend41219865415, integration41219867688, UI41219869956, Docker41219871911
+with `publish=false`). They are not evidence for later commits. The original
+extraction basis remains `e1714c416d2608f7bfd5bf4ea93ee81b108d7311`. The
+exhausted budgets and source tables below are historical release evidence, not
+current authorization or isolation status.
 
 ## Historical validated v0.20 integration baseline
 

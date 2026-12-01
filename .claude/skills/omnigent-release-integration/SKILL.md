@@ -1,6 +1,6 @@
 ---
 name: omnigent-release-integration
-description: "Use when planning, implementing or resuming an upstream Omnigent stable-release integration into the Windows fork, updating its handover, or planning Windows isolation. Covers historical contracts, merge versus replay, semantic ledgers, economical delegation and source-matched validation; not new harnesses or ordinary package publishing."
+description: "Use when planning, implementing or resuming an upstream Omnigent stable-release integration into the Windows fork, updating its handover, or planning or measuring Windows isolation. Covers isolation-first conflict reduction, historical contracts, merge versus replay, semantic ledgers, economical delegation and baseline-relative validation; not new harnesses or ordinary package publishing."
 ---
 
 # Omnigent release integration
@@ -23,8 +23,13 @@ Save planning documents only when requested or required by the current workflow.
    user corrections, actual code and raw results. Report missing history.
 3. Resolve the exact upstream stable tag and full SHA. If asked for latest,
    resolve it now. Record fork source, previous upstream release and actual Git
-   merge base separately. `origin/main` is the fork; upstream main can be newer
-   than the stable release. Do not accidentally integrate development main.
+   merge base (`git merge-base HEAD <target>`) separately; they can differ.
+   Upstream tags sit on release-bump commits that later tags do not contain, so
+   the v0.23 merge base was the commit just before the v0.20 version bump; lock,
+   version and `pyproject` files conflict even without fork edits.
+   `origin/main` is the fork; upstream main can be newer than the stable
+   release. Do not accidentally integrate development main. Upstream is not a
+   configured remote; fetch tags into `refs/upstream-release/*`.
 4. Record scope, accepted differences, retry/cost rules and separate permission
    for local implementation, commits, pushes, Actions and publishing in the
    [integration record](./assets/integration-record.md).
@@ -34,25 +39,75 @@ The v0.19, v0.20 and v0.23 integrations used dedicated
 the no-PR-to-main and no-WSL boundaries, and keep main's manual-only automation
 policy unless explicitly changed. Do not backport
 generic proposals as established behavior or reuse one-off permissions.
+
+## Workspace, branches and cleanup
+
+Work in the single consolidated checkout
+(`D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`). Switch branches in place
+with `git switch`; do not create a second folder, clone or worktree by default.
+
+- **Before switching:** `git status --short` must be clean. Commit finished work,
+  or `git stash push -u -m "<topic>"` unrelated edits and record the stash name.
+  Never discard foreign or unexplained edits; back them up under `_evidence\`.
+- **Create the integration branch in place:**
+  `git switch -c windows-parity/v0.<N>-integration <isolation-tip>`, then
+  `git merge --no-ff <target-sha>`. Resolve, test and commit in the same folder.
+  An interrupted merge is resumed or aborted (`git merge --abort`) in place,
+  never abandoned for a new folder.
+- **Read-only comparisons need no checkout:** use `git show <ref>:<path>`,
+  `git diff <a> <b> -- <path>`, `git merge-tree --write-tree` and the bundled
+  dry-merge scripts instead of checking out another version.
+- **A worktree is justified only** when two refs must run at the same time (for
+  example baseline-versus-candidate tests that cannot run sequentially), or a
+  long run must continue while the main checkout changes branch. Place it at
+  `..\omnigent-wt-<topic>`, record its path and purpose in the integration
+  record, and do not install packages globally from it.
+- **Scratch files** (scripts, dumps, reports) go under `..\_evidence\<topic>-<date>\`,
+  never in the repository tree. A sub-agent's leftover file in the repo root is
+  moved there before committing.
+
+Clean up at each milestone (merge committed, branch pushed, or work abandoned):
+
+1. `git worktree list`: for each worktree you created, verify it has no
+   uncommitted or unpushed work, then `git worktree remove <path>` and
+   `git worktree prune`. Back up any unique files first.
+2. `git branch -vv`: delete local branches whose work is merged or pushed
+   (`git branch -d`; use `-D` only after confirming the commits exist on a
+   remote ref or in a recorded backup). Keep the current integration branch.
+   Do not delete remote branches without permission.
+3. `git stash list`: restore or drop stashes you created; report any others.
+4. Remove stray test output from the repo root (for example `C…pytest-of-…`
+   folders) and confirm `git status --short` shows only intended changes.
+5. Record the final branch, worktree and stash state in the handover.
+
 ## Isolate before integrating
 
-Use one consolidated checkout. Create temporary per-integration worktrees or
-branches only when needed, and remove them afterwards. Back up evidence under
-`..\_evidence\<topic>-<date>\`. Reduce the dry-merge conflict surface on the
-isolation branch first, then branch `windows-parity/v0.<N>-integration` and
-merge the upstream tag with history preserved. Track both conflicted file and
-conflict block counts with the measurement helpers in
-[Windows lessons](./references/windows-lessons.md#isolation-measurement). v0.23
-dropped from 70 to 34 conflicted files over four isolation steps.
+Reduce the dry-merge conflict surface on the isolation branch first, then
+create `windows-parity/v0.<N>-integration` in the same checkout and merge the
+upstream tag with history preserved.
+
+Measure with the bundled [scripts](./scripts/README.md): `measure-conflicts.ps1`
+(conflicted files), `show-conflict-hunks.ps1` (blocks per file) and
+`isolation-footprint.ps1` (fork footprint plus fork-modified files that upstream
+also changed but that merge cleanly). v0.23 dropped from 70 to 34 conflicted
+files; 120 further files merged cleanly yet overlapped upstream changes.
+
+Stop isolating when the remaining conflicts are version/lock files, shared
+policy kept upstream-shaped, or fork-edited upstream tests whose edits are not
+Windows-specific. Then check every fork override against the target before
+merging: wrappers must forward new keyword arguments (`**kwargs`), and
+`if IS_WINDOWS:` blocks must not reference names the target removed. Prefer one
+post-processing pass over a finished upstream structure (for example hook
+settings) to per-item overrides that break whenever upstream adds an item.
 
 Seam preference, Windows-only fork code, and test placement rules are in
 [Windows lessons](./references/windows-lessons.md#isolation-seams).
+
 ## Choose a strategy once
 
 Use the latest validated Windows integration as the next source, verified by
-branch and HEAD. Record the strategy before constructing a unique worktree, and
-remove that worktree once its integration is published or abandoned so stale
-checkouts do not accumulate:
+branch and HEAD. Record the strategy before creating the integration branch,
+following [Workspace, branches and cleanup](#workspace-branches-and-cleanup):
 
 - **History-preserving merge:** branch from the Windows source and merge the
   exact stable SHA. Prefer when ancestry is useful and obsolete policy can be
@@ -89,22 +144,23 @@ of copying obsolete `uv sync --extra dev` commands.
 
 For new isolation, map historical contracts to current owners, tests and
 support limits; verify each checkout's HEAD, since any copy can lag. Do not restore
-obsolete code or old patch targets. The [v0.20 isolation plan](../../../docs/windows/ISOLATION-PLAN-0.20.md) is the maintained
-source for staged work; planning does not authorize runtime refactors. P1/P2
-already use `terminal_pane_environment` and
-`TerminalInstance._wrap_program_status`; verify current consumers before
-proposing further extraction.
+obsolete code or old patch targets. The
+[isolation roadmap](../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md) and the
+[v0.20 isolation plan](../../../docs/windows/ISOLATION-PLAN-0.20.md) are the maintained
+sources for staged work; planning does not authorize runtime refactors.
 
 ## Delegate bounded work economically
 
 Use the user's current explicit model selection, not historical price or
-availability claims. The v0.23 selection was Claude Haiku 5.5 (Heroma)
-(llmManager) for bulk work and Claude Sonnet 5.5 (Heroma) (llmManager) for
-complex refactors and verification; use the exact display name from the tool's
-error list, since raw IDs were rejected. Explicit preferences do not override
-tool defaults without a current applicable model instruction. The coordinator
-plans, delegates and verifies actual diffs, because sub-agents can crash
-silently. Read-only Explore agents have no terminal, so give them exported files.
+availability claims. Users name models as `provider:model` (for example
+`github-copilot:claude-haiku-5.5`); the sub-agent tool accepts only exact
+catalog display names such as `Claude Haiku 5.5 (copilot)`, so map the request
+and confirm the name from the tool's error list. Never substitute a provider
+silently. Bulk inventories, mechanical edits, docs and test triage go to the
+cheap model; refactors across shared owners, reviews and reconciliation go to
+the stronger model. The coordinator plans, delegates and verifies actual diffs,
+because sub-agents can crash silently or return nothing while leaving partial
+edits. Read-only Explore agents have no terminal, so give them exported files.
 
 | Work | Allocation |
 | --- | --- |
@@ -133,11 +189,20 @@ in leaf modules with thin callers. Preserve upstream APIs, settings/lifecycle
 policy, credential refusals and POSIX behavior. Windows adapters transport
 canonical policy rather than duplicating it.
 
-Audit clean merges as well as conflicts: factory arguments, status wrapping,
-environment/correlation, launch-failure cleanup, hook/readiness keywords and
-actual test injection owners. Prefer the existing backend injection seam to
+Resolve conflicts by class: version/lock/`pyproject` take upstream, then
+reapply only real Windows pins and regenerate the lock; fork-edited upstream
+tests take upstream and re-add fork assertions in sibling files where possible;
+shared-policy code takes upstream and re-adds Windows as append-only calls.
+
+Audit clean merges as well as conflicts, starting from the
+`isolation-footprint.ps1` overlap list: factory arguments, status wrapping,
+environment/correlation, launch-failure cleanup, hook/readiness keywords, new
+upstream hooks or call sites with no Windows transport yet, and actual test
+injection owners. Prefer the existing backend injection seam to
 restoring stale test-only exports. Inspect skip decorators by owning symbol
-after clean applies and preserve both upstream and fork assertions.
+after clean applies and preserve both upstream and fork assertions. Run
+`.github/scripts/ci/audit-platform-markers.py`, `audit-windows-contracts.py`
+and `audit-windows-delta.py` after the merge.
 
 Use topic commits and maintain the ledger while working. Follow `AGENTS.md`
 hooks before committing; inspect actual hook definitions on Windows and record
@@ -148,6 +213,9 @@ attribution. Do not commit raw transcripts, credentials or demo captures.
 
 - Run focused native Windows checks first; collect broader tests separately.
   Use current helper/CI selections and verify Python imports the chosen source.
+  Many native-Windows suites have pre-existing failures; compare against a
+  baseline run of the unmodified source with `scripts/run-tests-per-file.ps1
+  -Baseline`, which also isolates worker crashes and hangs to one file.
   Real psmux is serial with private data/session names; isolate homes, ports
   and installer prefixes. Never terminate unowned processes.
 - Diagnose failed nodes before repeating a broad sweep. Separate introduced
@@ -169,7 +237,10 @@ attribution. Do not commit raw transcripts, credentials or demo captures.
 ## Publish only within current scope
 
 For authorized pushes/Actions, use explicit repository and branch; verify each
-run's `headSha`. Inspect triggers and disabled workflows before dispatch.
+run's `headSha`. Since 2026-11-30 Actions is disabled repository-wide on the
+fork and the user triggers needed runs manually: pushes run no CI, and agents
+must not enable Actions or dispatch runs unless asked. Inspect triggers and
+disabled workflows before any authorized dispatch.
 Do not reactivate main schedules or upstream publishing as an integration side
 effect. Validate fork release, integration, backend E2E, UI/Browser Contract
 and Docker as applicable. Default Docker verification to `publish=false`.

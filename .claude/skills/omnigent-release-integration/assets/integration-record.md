@@ -16,6 +16,15 @@
 - Missing/partial history and evidence:
 - Original v0.14 contracts, later extensions and current owner mapping:
 
+## Isolation readiness
+
+- Dry-merge conflicted files and blocks before/after isolation steps (label, count, report path):
+- Conflict classes: version/lock, fork-edited upstream tests, shared policy, other:
+- Clean-merging overlap list (`isolation-footprint.ps1`) and files audited:
+- Overrides, wrappers and rebinding checked against target symbols/signatures:
+- New upstream hooks/call sites lacking a Windows transport:
+- Remaining isolation deferred, with reason and reopening condition:
+
 ## Topic ledger
 
 Use a companion CSV for large inventories. Reconcile the total against all
@@ -78,6 +87,8 @@ model/session changes do not reset a budget.
 ## Handover
 
 - Final refs, topic dispositions and differences:
+- Workspace state: `git worktree list`, local branches (`git branch -vv`), stashes and `git status --short` after cleanup:
+- Worktrees/branches/stashes created in this integration and whether each was removed:
 - Next exact step and active run IDs:
 - Remaining permissions/attempts and decisions:
 - Config/data backup and rollback without downgrading migrated databases:
