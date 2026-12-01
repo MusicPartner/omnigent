@@ -24,6 +24,16 @@ def _wait_file(path: Path, proc: subprocess.Popen[bytes]) -> None:
         time.sleep(0.02)
 
 
+def _wait_text(path: Path, proc: subprocess.Popen[bytes]) -> str:
+    # write_text creates the file before its content lands.
+    _wait_file(path, proc)
+    deadline = time.monotonic() + 15
+    while not (text := path.read_text()):
+        assert time.monotonic() < deadline, "Owned test process did not finish writing"
+        time.sleep(0.02)
+    return text
+
+
 def test_host_shutdown_runs_cleanup_once_without_a_console(tmp_path: Path) -> None:
     ready, finished = tmp_path / "ready", tmp_path / "finished"
     script = """
@@ -45,8 +55,7 @@ asyncio.run(_run_host_with_windows_shutdown(Host()))
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     try:
-        _wait_file(ready, proc)
-        listener_pid = int(ready.read_text())
+        listener_pid = int(_wait_text(ready, proc))
         assert request_shutdown(listener_pid)
         request_shutdown(listener_pid)
         assert proc.wait(timeout=10) == 0

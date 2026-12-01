@@ -18,7 +18,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from tests._helpers.polling import poll_until
-from tests.e2e_ui.conftest import set_fallback_mock_llm
+from tests.e2e_ui.conftest import reset_mock_llm, set_fallback_mock_llm
 from tests.e2e_ui.messages.test_message_render_parity import (
     _ASSISTANT,
     _WORKING,
@@ -88,6 +88,8 @@ def test_native_clear_keeps_project_and_title(
     project_name = f"E2E Clear Project {uniq}"
     title = f"e2e-clear-{uniq}"
     reply = f"pong-{uniq}"
+    # The mock server is shared by the shard; drop queues an earlier test left behind.
+    reset_mock_llm(mock_llm_server_url)
     set_fallback_mock_llm(mock_llm_server_url, "default", reply)
     set_fallback_mock_llm(mock_llm_server_url, mock_model, reply)
 

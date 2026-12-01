@@ -100,6 +100,8 @@ def test_server_stop_finishes_cleanup_but_reports_windows_daemon_failure(
     monkeypatch.setattr(cli, "IS_WINDOWS", True)
     monkeypatch.setattr(cli, "local_server_url_if_healthy", lambda: "http://localhost:6767")
     monkeypatch.setattr(cli, "_find_daemon_record", lambda _target: object())
+    # The opaque record has no pid; the stop-request audit row inspects one.
+    monkeypatch.setattr(cli, "_record_daemon_stop_requested", Mock())
     monkeypatch.setattr(
         cli, "_terminate_daemon", Mock(side_effect=click.ClickException("still alive"))
     )

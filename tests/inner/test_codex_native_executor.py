@@ -18,6 +18,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosedError, InvalidMessage
 
 import omnigent.inner.codex_native_executor as codex_native_executor
+from omnigent._platform import IS_WINDOWS
 from omnigent.harnesses.codex_native.app_server import CodexAppServerResponseError
 from omnigent.harnesses.codex_native.bridge import (
     CODEX_APP_SERVER_STOPPED,
@@ -2511,6 +2512,9 @@ def test_failed_text_attachment_spill_preserves_original_for_native_refusal(
         raise OSError(write_errno, "attachment cache unavailable")
 
     monkeypatch.setattr("omnigent.inner.native_attachments._place_no_follow", fail_cache_write)
+    if IS_WINDOWS:
+        # Windows materializes through its own placement seam, not the POSIX one.
+        monkeypatch.setattr("omnigent.inner.windows_attachments._place", fail_cache_write)
     executor = CodexNativeExecutor(bridge_dir=tmp_path)
 
     async def run() -> None:
