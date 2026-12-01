@@ -1369,10 +1369,11 @@ def _handle_helper_request(
         max_bytes_raw = request.get("max_bytes")
         max_bytes = max_bytes_raw if isinstance(max_bytes_raw, int) else None
         if request.get("regular_only"):
-            if not max_bytes or max_bytes < 0 or not hasattr(os, "O_NONBLOCK"):
+            if not max_bytes or max_bytes < 0:
                 return {"error": "A bounded regular-file read is unavailable"}
             try:
-                descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                # O_NONBLOCK keeps a POSIX FIFO open from blocking; Windows has no such open.
+                descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
                 with os.fdopen(descriptor, "rb") as source:
                     if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                         return {"error": "Original content requires a regular file"}
