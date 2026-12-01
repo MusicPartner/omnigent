@@ -5291,7 +5291,8 @@ def test_materialize_codex_provider_config_backfills_only_missing_selected_provi
     else:
         assert "gateway" not in providers
     assert (source / "config.toml").read_text() == original
-    assert config_path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert config_path.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("private_style", ["inline", "standard"])
@@ -5500,7 +5501,8 @@ def test_materialize_codex_provider_config_skips_unusable_optional_source(
     assert existing["base_url"] == "https://private.example.test"
     assert existing["request_max_retries"] == existing["stream_max_retries"] == 9
     assert source_path.read_bytes() == original_source
-    assert config_path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert config_path.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize(
@@ -7286,15 +7288,27 @@ def test_completed_turn_clears_certificate_evidence(turn: dict):
 
 
 @pytest.fixture
-def disabled_mcp_session(tmp_path, monkeypatch):
+def disabled_mcp_session(tmp_path, monkeypatch, request):
     from omnigent import mcp_disabled_servers as disabled
     from tests._helpers.mcp_disabled_servers import launch_activation
+
+    if os.name != "posix":
+        # Windows mode bits can't satisfy the POSIX private-home contract.
+        request.getfixturevalue("mock_codex_session_home")
 
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "config"))
     source_home = tmp_path / "source-codex-home"
     source_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(source_home))
-    disabled.set_disabled(disabled.ServerKey("codex", "fixture"), True)
+    if os.name == "posix":
+        disabled.set_disabled(disabled.ServerKey("codex", "fixture"), True)
+    else:
+        # set_disabled is POSIX-only (fcntl); seed the same state file directly.
+        state_path = disabled.global_config_path().parent / disabled.FILENAME
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(
+            json.dumps({"version": 1, "disabled": [{"harness": "codex", "server": "fixture"}]})
+        )
     (source_home / "config.toml").write_text('[mcp_servers.fixture]\ncommand="true"\n')
     plans = []
     real_plan = disabled.plan_codex_launch

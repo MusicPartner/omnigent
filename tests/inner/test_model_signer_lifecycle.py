@@ -16,6 +16,9 @@ from omnigent.inner.codex_worker import CodexWorkerLaunch
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.model_signer import SignerReadiness, SignerStartError
 
+# Absolute on every OS: /private/signer on POSIX, <drive>:\private\signer on Windows.
+_DEFAULT_PUBLIC_DIR = Path(Path.cwd().anchor, "private", "signer")
+
 
 class _Pipe:
     async def read(self, size: int) -> bytes:
@@ -65,7 +68,7 @@ class _Signer:
         self,
         order: list[str],
         *,
-        public_dir: Path,
+        public_dir: Path = _DEFAULT_PUBLIC_DIR,
         start_error: Exception | None = None,
     ) -> None:
         self.order = order
@@ -96,7 +99,7 @@ class _Signer:
 
 
 class _BlockingSigner(_Signer):
-    def __init__(self, order: list[str], *, public_dir: Path) -> None:
+    def __init__(self, order: list[str], *, public_dir: Path = _DEFAULT_PUBLIC_DIR) -> None:
         super().__init__(order, public_dir=public_dir)
         self.starting = asyncio.Event()
 
@@ -108,7 +111,7 @@ class _BlockingSigner(_Signer):
 
 
 class _BlockingCloseSigner(_Signer):
-    def __init__(self, order: list[str], *, public_dir: Path) -> None:
+    def __init__(self, order: list[str], *, public_dir: Path = _DEFAULT_PUBLIC_DIR) -> None:
         super().__init__(order, public_dir=public_dir)
         self.closing = asyncio.Event()
         self.release_close = asyncio.Event()

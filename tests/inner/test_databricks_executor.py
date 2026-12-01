@@ -3253,6 +3253,7 @@ def test_reused_token_source_picks_up_a_rotated_pat_profile(
     write_profile, resolve = _rotating_pat_profile(tmp_path, monkeypatch)
     if config_file_env == "tilde":
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
         monkeypatch.setenv("DATABRICKS_CONFIG_FILE", "~/.databrickscfg")
     resolutions: list[object] = []
 

@@ -2937,9 +2937,16 @@ def test_require_supported_tmux_treats_undecodable_version_as_unknown(
     tmp_path: Path,
 ) -> None:
     """A ``tmux -V`` that prints invalid UTF-8 still fails as a clear host setup error."""
-    tmux = tmp_path / "tmux"
-    tmux.write_text("#!/bin/sh\nprintf '\\377\\n'\n")
-    tmux.chmod(0o755)
+    if sys.platform == "win32":
+        # A .cmd shim resolves through PATHEXT, standing in for the POSIX shell script.
+        tmux = tmp_path / "tmux.cmd"
+        tmux.write_text(
+            f'@"{sys.executable}" -c "import sys; sys.stdout.buffer.write(bytes([255, 10]))"\r\n'
+        )
+    else:
+        tmux = tmp_path / "tmux"
+        tmux.write_text("#!/bin/sh\nprintf '\\377\\n'\n")
+        tmux.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
 
     with pytest.raises(

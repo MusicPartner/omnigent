@@ -2177,7 +2177,9 @@ def test_gateway_seeds_managed_settings_from_global_agent(
     try:
         managed_dir = Path(config.env["PI_CODING_AGENT_DIR"])
         settings = json.loads((managed_dir / "settings.json").read_text(encoding="utf-8"))
-        assert settings["extensions"] == ["/ext/demo.ts"]
+        assert settings["extensions"] == [
+            "/ext/demo.ts" if os.name == "posix" else str(global_agent / "/ext/demo.ts")
+        ]
         assert settings["packages"] == ["npm:@x/y"]
         assert (managed_dir / "npm").is_symlink()
         assert (managed_dir / "mcp.json").resolve() == (global_agent / "mcp.json").resolve()
@@ -2493,6 +2495,13 @@ async def test_gateway_helper_failure_is_bounded_and_redacted(monkeypatch, scrip
     assert "secret" not in str(failure.value)
 
 
+def _helper_command(posix_command: str, script: str, *args: object) -> str:
+    """The POSIX helper, or on Windows (cmd) an equivalent one-line Python helper."""
+    if os.name == "posix":
+        return posix_command
+    return shell_join([sys.executable, "-c", script, *map(str, args)])
+
+
 async def test_gateway_refresh_before_turn_outlasts_the_bridge_deadline(monkeypatch):
     # A helper slower than Pi's bridge budget (a host busy starting other agents)
     # must not fail the turn: the refresh before Pi starts has no Pi deadline.
@@ -2505,7 +2514,10 @@ async def test_gateway_refresh_before_turn_outlasts_the_bridge_deadline(monkeypa
         pi_path="/usr/bin/pi",
         gateway=True,
         gateway_host="https://example.test",
-        gateway_auth_command="sleep 0.5; printf slow-token",
+        gateway_auth_command=_helper_command(
+            "sleep 0.5; printf slow-token",
+            "import sys,time; time.sleep(0.5); sys.stdout.write('slow-token')",
+        ),
         gateway_auth_refresh_interval_ms="0",
     )
     with pytest.raises(OSError, match="timed out"):
@@ -2541,8 +2553,14 @@ async def test_gateway_slow_refresh_reuses_only_an_unexpired_token(
         pi_path="/usr/bin/pi",
         gateway=True,
         gateway_host="https://example.test",
-        gateway_auth_command=(
-            f"echo run >> {files['runs']}; sleep $(cat {files['delay']}); cat {files['token']}"
+        gateway_auth_command=_helper_command(
+            f"echo run >> {files['runs']}; sleep $(cat {files['delay']}); cat {files['token']}",
+            "import sys,time; open(sys.argv[3],'a').write('run '); "
+            "time.sleep(float(open(sys.argv[2]).read())); "
+            "sys.stdout.write(open(sys.argv[1]).read())",
+            token_file,
+            delay_file,
+            runs_file,
         ),
         gateway_auth_refresh_interval_ms="0",
     )
@@ -2576,7 +2594,13 @@ async def test_gateway_slow_refresh_rechecks_expiry_after_the_host_sleeps(tmp_pa
         pi_path="/usr/bin/pi",
         gateway=True,
         gateway_host="https://example.test",
-        gateway_auth_command=f"sleep $(cat {shlex.quote(str(delay_file))}); printf %s {token}",
+        gateway_auth_command=_helper_command(
+            f"sleep $(cat {shlex.quote(str(delay_file))}); printf %s {token}",
+            "import sys,time; time.sleep(float(open(sys.argv[1]).read())); "
+            "sys.stdout.write(sys.argv[2])",
+            delay_file,
+            token,
+        ),
         gateway_auth_refresh_interval_ms="0",
     )
     try:
@@ -2611,7 +2635,9 @@ async def test_gateway_refresh_falls_back_only_for_a_slow_helper(
     from omnigent.inner import pi_executor
 
     # The helper's budget ends before the bridge stops waiting, so both paths see it lapse.
-    monkeypatch.setattr(pi_executor, "_GATEWAY_TURN_AUTH_TIMEOUT_S", 0.3)
+    # Windows needs headroom for the first (healthy) helper's cmd + Python startup.
+    turn_budget_s = 0.3 if os.name == "posix" else 2
+    monkeypatch.setattr(pi_executor, "_GATEWAY_TURN_AUTH_TIMEOUT_S", turn_budget_s)
     monkeypatch.setattr(pi_executor, "_GATEWAY_AUTH_TIMEOUT_S", 5)
     token = _jwt_expiring_in(600) if cached == "jwt" else "opaque-token"
     broken_flag = tmp_path / "broken"
@@ -2619,9 +2645,16 @@ async def test_gateway_refresh_falls_back_only_for_a_slow_helper(
         pi_path="/usr/bin/pi",
         gateway=True,
         gateway_host="https://example.test",
-        gateway_auth_command=(
+        gateway_auth_command=_helper_command(
             f"if [ -e {shlex.quote(str(broken_flag))} ]; then {broken_helper}; fi; "
-            f"printf %s {token}"
+            f"printf %s {token}",
+            "import os,sys,time; "
+            "os.path.exists(sys.argv[1]) and "
+            "(sys.exit(1) if sys.argv[2] == 'fail' else time.sleep(30)); "
+            "sys.stdout.write(sys.argv[3])",
+            broken_flag,
+            "fail" if broken_helper == "exit 1" else "hang",
+            token,
         ),
         gateway_auth_refresh_interval_ms="0",
     )
@@ -2650,9 +2683,17 @@ async def test_gateway_close_reaps_a_refresh_no_request_awaits(tmp_path, monkeyp
         pi_path="/usr/bin/pi",
         gateway=True,
         gateway_host="https://example.test",
-        gateway_auth_command=(
+        gateway_auth_command=_helper_command(
             f"if [ -e {marker} ]; then echo $$ > {pid_file}; sleep 30 & wait; fi; "
-            f"touch {marker}; printf %s {token}"
+            f"touch {marker}; printf %s {token}",
+            "import os,sys,time; second = os.path.exists(sys.argv[1]); "
+            "open(sys.argv[1],'a').close(); "
+            "second and (open(sys.argv[2]+'.tmp','w').write(str(os.getpid())), "
+            "os.replace(sys.argv[2]+'.tmp',sys.argv[2]), time.sleep(30)); "
+            "sys.stdout.write(sys.argv[3])",
+            tmp_path / "ran",
+            tmp_path / "helper pid",
+            token,
         ),
         gateway_auth_refresh_interval_ms="0",
     )
@@ -2665,8 +2706,11 @@ async def test_gateway_close_reaps_a_refresh_no_request_awaits(tmp_path, monkeyp
         pid = int((tmp_path / "helper pid").read_text())
     finally:
         await asyncio.wait_for(executor.close(), 3)
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    if os.name == "posix":
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    else:
+        assert not process_alive(pid)
 
 
 @pytest.mark.parametrize(("lifetime_s", "renew_after_s"), [(600, 300), (120, 30), (7200, 900)])

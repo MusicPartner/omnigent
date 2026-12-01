@@ -823,7 +823,8 @@ async def test_session_spawns_owned_launcher_and_releases_it(
         assert Path(spawn.await_args.args[1]).name == "_liveness_exec.py"
         assert spawn.await_args.kwargs["pass_fds"]
     else:
-        assert spawn.await_args.args == ("/private/sandbox-launcher", "app-server")
+        # Brokered sessions append sqlite_home/features.memories `-c` overrides.
+        assert spawn.await_args.args[:2] == ("/private/sandbox-launcher", "app-server")
         assert spawn.await_args.kwargs["pass_fds"] == ()
     assert "/private/sandbox-launcher" in spawn.await_args.args
     assert session._containment_confirmed

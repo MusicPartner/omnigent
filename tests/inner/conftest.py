@@ -39,7 +39,9 @@ def short_tmp_parent() -> Iterator[pathlib.Path]:
     under a short parent. Production sockets already live under a short
     ``$TMPDIR/omnigent-...`` path, so this is a test-path artifact only.
     """
-    parent = pathlib.Path(tempfile.mkdtemp(prefix="omni-inner-", dir="/tmp"))
+    parent = pathlib.Path(
+        tempfile.mkdtemp(prefix="omni-inner-", dir="/tmp" if os.name == "posix" else None)
+    )
     try:
         yield parent
     finally:
