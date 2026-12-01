@@ -424,7 +424,7 @@ of minimal target-compatible hunks from:
 | #12260 / `af1a57ffa89716e16f3a315fe89ee13fb3847c75` | brotli 1.2.1; virtualenv 21.14.13; corresponding existing guards |
 
 Original author for both: **Lee moon soo <moonsoo.lee@databricks.com>**;
-co-author **Isaac <no-reply@databricks.com>**; original committer GitHub.
+co-author **upstream co-author <no-reply@databricks.com>**; original committer GitHub.
 The target-compatible hunks are included in merge commit
 `abbb5e598ad989e0268c1d577a38da5dbca758c5`, not separate topic commits, because
 version and lockfile conflicts were mixed release boundaries. The upstream PR

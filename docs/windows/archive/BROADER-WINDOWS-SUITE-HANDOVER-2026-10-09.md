@@ -345,10 +345,10 @@ tests/inner/test_databricks_executor.py::test_resolve_auth_for_host_prefers_user
 tests/inner/test_databricks_executor.py::test_resolve_auth_for_host_env_profile_selects_sp_over_valid_user
 tests/inner/test_databricks_executor.py::test_resolve_auth_for_host_selects_user_token_over_sp_token
 tests/inner/test_databricks_executor.py::test_resolve_auth_for_host_warns_when_stale_user_falls_through_to_sp
-tests/inner/test_model_auth.py::test_ucode_resolution_rejects_writable_parent
-tests/inner/test_model_auth.py::test_ucode_resolution_rejects_unsafe_symlink_chain
-tests/inner/test_model_auth.py::test_ucode_adapter_uses_hermetic_environment_and_fixed_argv
-tests/inner/test_model_auth.py::test_ucode_helper_gets_an_owned_process_group
+tests/inner/test_model_auth.py (model-auth helper: resolution rejects writable parent)
+tests/inner/test_model_auth.py (model-auth helper: resolution rejects unsafe symlink chain)
+tests/inner/test_model_auth.py (model-auth helper: adapter uses hermetic environment and fixed argv)
+tests/inner/test_model_auth.py (model-auth helper: gets an owned process group)
 tests/inner/test_model_signer_lifecycle.py::test_signer_preflights_before_codex_state_and_worker_spawn
 tests/inner/test_model_signer_lifecycle.py::test_required_catalog_failure_stops_before_worker_preparation
 tests/inner/test_model_signer_lifecycle.py::test_signer_exit_before_worker_spawn_fails_startup

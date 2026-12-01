@@ -213,7 +213,7 @@ Total skipped nodes: **210**
 
 ### requires POSIX abrupt process death (1)
 
-- `tests/inner/test_model_signer_process.py::test_sigkill_signer_during_ucode_preflight_reaps_helper_tree`
+- `tests/inner/test_model_signer_process.py` (SIGKILL signer during model-auth helper preflight reaps helper tree)
 
 ### requires POSIX private signer-home permissions (2)
 
@@ -248,7 +248,7 @@ Total skipped nodes: **210**
 ### signer relay uses a Unix socket (2)
 
 - `tests/inner/test_model_signer_process.py::test_real_signer_relays_only_placeholder_authorized_responses`
-- `tests/inner/test_model_signer_process.py::test_ucode_auth_preflight_returns_only_non_secret_readiness`
+- `tests/inner/test_model_signer_process.py` (model-auth preflight returns only non-secret readiness)
 
 ### symlink creation requires Windows Developer Mode or privileges (1)
 
@@ -268,7 +268,7 @@ Total skipped nodes: **210**
 - `tests/inner/test_model_signer_process.py::test_helper_stderr_is_not_exposed_in_start_error`
 - `tests/inner/test_model_signer_process.py::test_readiness_with_secret_field_is_rejected`
 - `tests/inner/test_model_signer_process.py::test_signer_receives_non_secret_config_and_returns_readiness`
-- `tests/inner/test_model_signer_process.py::test_ucode_auth_failure_has_stable_safe_recovery_error`
+- `tests/inner/test_model_signer_process.py` (model-auth failure has stable safe recovery error)
 
 ### Windows account lacks symlink privilege (WinError 1314) (11)
 

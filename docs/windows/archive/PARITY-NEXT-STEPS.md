@@ -492,7 +492,7 @@ provider response or full conversation. With no opt-in variable, it skips.
 
 The fork validation workflow is green, including its required Windows tests and
 installer round trip. Its broader exploratory Windows unit sweep still failed:
-`test_cancelled_ucode_mint_terminates_helper` timed out waiting for a startup file.
+The cancelled model-auth mint helper test timed out waiting for a startup file.
 Its fixture writes a `#!/bin/sh` executable and prepends POSIX directories to
 PATH; that helper is not a native Windows executable. The wait also never checks
 whether the mint task already failed. This is a portability defect, not evidence
@@ -1111,7 +1111,7 @@ The failed release runs were diagnosed and corrected on new commits:
 
 The exploratory Windows sweep remains separate from required checks. In
 `37957267551`, its 3,950-item selection stopped on pytest-timeout in
-`tests/inner/test_model_auth.py::test_cancelled_ucode_mint_terminates_helper`.
+The cancelled model-auth mint helper test in `tests/inner/test_model_auth.py`.
 Its Actions conclusion was normalized to success by `continue-on-error`; the
 underlying sweep did not pass. This is the previously recorded Windows helper
 cancellation portability gap, not a clean whole-Windows-suite result.

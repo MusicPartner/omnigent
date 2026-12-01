@@ -176,7 +176,7 @@ Lightning CSS 1.33.0 override, P7D cooldown and the stable uv floor. Do not copy
 main's locks wholesale, install unused Databricks support, weaken TLS/registry
 policy or invent a dependency-floor approval.
 
-Both upstream commits attribute Lee moon soo, with Isaac as co-author. Their
+Both upstream commits attribute Lee moon soo, with a second upstream co-author. Their
 original PRs and immutable source SHAs are recorded above and in the integration
 record; the candidate hunks live inside the merge commit, not separate topic
 commits. This preserves their source attribution without implying separate
