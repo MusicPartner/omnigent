@@ -9,6 +9,7 @@ tunnel.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,16 +17,15 @@ import httpx
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harness_aliases import canonicalize_harness
-from omnigent.runner.transport_locator import (
-    RunnerTransportLocator,
-    WSTunnelRunnerTransportLocator,
-)
+from omnigent.runner.transports.ws_tunnel.transport import WSTunnelTransport
+from omnigent.runtime import telemetry
 from omnigent.runtime.harnesses import _HARNESS_MODULES
 from omnigent.spec import AgentSpec
 from omnigent.stores.conversation_store import SIDE_CHAT_LABEL_KEY, SIDE_CHAT_SOURCE_LABEL_KEY
 
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
+    from omnigent.runner.transport_locator import RunnerTransportLocator
     from omnigent.runner.transports.ws_tunnel.registry import RunnerSession, TunnelRegistry
     from omnigent.runtime.agent_cache import AgentCache
     from omnigent.server.host_registry import HostRegistry
@@ -182,17 +182,19 @@ class RunnerRouter:
         conversation_store: ConversationStore,
         host_registry: HostRegistry | None = None,
         host_store: HostStore | None = None,
-        transport_locator: RunnerTransportLocator | None = None,
         agent_store: AgentStore | None = None,
         agent_cache: AgentCache | None = None,
+        transport_locator: RunnerTransportLocator | None = None,
     ) -> None:
         self._registry = registry
         self._conversation_store = conversation_store
         self._host_registry = host_registry
         self._host_store = host_store
-        self._transport_locator = transport_locator or WSTunnelRunnerTransportLocator(registry)
         self._agent_store = agent_store
         self._agent_cache = agent_cache
+        self._clients: dict[str, httpx.AsyncClient] = {}
+        self._lock = threading.RLock()
+        self._transport_locator = transport_locator
 
     def client_for_conversation(self, *, conversation_id: str, harness: str) -> RoutedRunner:
         """
@@ -360,8 +362,16 @@ class RunnerRouter:
         return self._registry.runner_owner(runner_id)
 
     async def aclose(self) -> None:
-        """Close clients owned by the configured runner transport locator."""
-        await self._transport_locator.aclose()
+        """
+        Close cached runner clients.
+
+        :returns: None.
+        """
+        with self._lock:
+            clients = list(self._clients.values())
+            self._clients.clear()
+        for client in clients:
+            await client.aclose()
 
     def _routed_pinned_runner(
         self, conv: Conversation, runner_id: str, *, harness: str
@@ -443,8 +453,29 @@ class RunnerRouter:
         return self._runner_absent_code(host_id) == ErrorCode.WRONG_REPLICA
 
     def _client_for_runner(self, runner_id: str) -> httpx.AsyncClient:
-        """Return the transport-selected client for *runner_id*."""
-        return self._transport_locator.client_for_runner(runner_id)
+        """
+        Return a cached tunnel-backed client for *runner_id*.
+
+        :param runner_id: Runner UUID, e.g.
+            ``"runner_0123456789abcdef"``.
+        :returns: ``httpx.AsyncClient`` using
+            :class:`WSTunnelTransport`.
+        """
+        with self._lock:
+            client = self._clients.get(runner_id)
+            if client is None:
+                client = httpx.AsyncClient(
+                    transport=WSTunnelTransport(self._registry, runner_id),
+                    base_url="http://runner",
+                    timeout=httpx.Timeout(5.0, read=None),
+                )
+                # The global httpx instrumentation can't see this client's
+                # custom WSTunnelTransport, so instrument the instance
+                # directly — otherwise server→runner forwards carry no
+                # traceparent and the runner roots a disconnected trace.
+                telemetry.instrument_httpx_client(client)
+                self._clients[runner_id] = client
+            return client
 
 
 def _runner_supports_harness(session: RunnerSession, harness: str) -> bool:
@@ -459,3 +490,9 @@ def _runner_supports_harness(session: RunnerSession, harness: str) -> bool:
     """
     canonical = canonicalize_harness(harness) or harness
     return canonical in session.hello.harnesses or harness in session.hello.harnesses
+
+
+# Append-only fork layer: route through a configured local runner transport locator.
+from omnigent.runner.transport_locator import install_locator_routing  # noqa: E402
+
+install_locator_routing(RunnerRouter)

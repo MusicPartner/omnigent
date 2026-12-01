@@ -8,7 +8,7 @@ server route that forwards to a runner.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import httpx
 
@@ -84,3 +84,30 @@ class WSTunnelRunnerTransportLocator:
         self._clients.clear()
         for client in clients:
             await client.aclose()
+
+
+def install_locator_routing(router_cls: type) -> None:
+    """Route a ``RunnerRouter`` through its configured transport locator.
+
+    Without a configured locator the router keeps its own WebSocket-tunnel client cache.
+    With one, runner clients come from the locator, which also owns closing them.
+
+    :param router_cls: The ``RunnerRouter`` class, patched in place.
+    """
+    upstream_client_for_runner = router_cls._client_for_runner  # type: ignore[attr-defined]
+    upstream_aclose = router_cls.aclose  # type: ignore[attr-defined]
+
+    def _client_for_runner(self: Any, runner_id: str) -> httpx.AsyncClient:
+        locator: RunnerTransportLocator | None = self._transport_locator
+        if locator is None:
+            return upstream_client_for_runner(self, runner_id)
+        return locator.client_for_runner(runner_id)
+
+    async def aclose(self: Any) -> None:
+        """Close cached runner clients and any clients owned by the locator."""
+        await upstream_aclose(self)
+        if self._transport_locator is not None:
+            await self._transport_locator.aclose()
+
+    router_cls._client_for_runner = _client_for_runner  # type: ignore[attr-defined]
+    router_cls.aclose = aclose  # type: ignore[attr-defined]
