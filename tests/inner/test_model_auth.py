@@ -31,6 +31,11 @@ _RESOLVE_HELPER, _HELPER_ARGV = (
     for name in sorted(model_auth.__dict__)
     if name.startswith("_") and name.endswith(("_executable", "_token_argv"))
 )
+_MINT_TOKEN = next(
+    value
+    for name, value in model_auth.__dict__.items()
+    if name.startswith("mint_") and name.endswith("_token")
+)
 
 
 def _write_ucode(path: Path, body: str) -> Path:
@@ -285,7 +290,7 @@ async def test_cancelled_ucode_mint_terminates_helper(
         return helper
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn)
-    mint = asyncio.create_task(mint_ucode_token(host=_HOST, profile=_PROFILE))
+    mint = asyncio.create_task(_MINT_TOKEN(host=_HOST, profile=_PROFILE))
     try:
         deadline = asyncio.get_running_loop().time() + 10
         while not started.exists():
