@@ -2868,7 +2868,11 @@ async def test_launch_status_preparation_failure_does_not_spawn(
     monkeypatch.setattr(
         psmux_mod if instance_type is PsmuxTerminalInstance else terminal_mod,
         "asyncio",
-        SimpleNamespace(create_subprocess_exec=spawn, subprocess=asyncio.subprocess),
+        SimpleNamespace(
+            create_subprocess_exec=spawn,
+            subprocess=asyncio.subprocess,
+            to_thread=asyncio.to_thread,
+        ),
     )
 
     with pytest.raises(OSError):
