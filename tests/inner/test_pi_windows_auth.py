@@ -46,3 +46,27 @@ async def test_failures_are_typed_and_redacted(script: str, error: str) -> None:
         )
 
     assert "secret" not in str(failure.value)
+
+
+class _AuthTimeout(_AuthError):
+    pass
+
+
+async def test_timeout_raises_the_distinct_timeout_type() -> None:
+    """A slow helper is distinguishable from a failed one, as on POSIX."""
+    with pytest.raises(_AuthTimeout, match="timed out"):
+        await fetch_shell_command_token_windows(
+            _command("import time; time.sleep(30)"),
+            timeout_s=0.5,
+            error_type=_AuthError,
+            timeout_error_type=_AuthTimeout,
+        )
+
+    with pytest.raises(_AuthError, match="command failed") as failure:
+        await fetch_shell_command_token_windows(
+            _command("import sys; sys.exit(1)"),
+            timeout_s=30,
+            error_type=_AuthError,
+            timeout_error_type=_AuthTimeout,
+        )
+    assert not isinstance(failure.value, _AuthTimeout)

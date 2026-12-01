@@ -9,7 +9,11 @@ from .async_utils import run_sync_on_thread
 
 
 async def fetch_shell_command_token_windows(
-    command: str, *, timeout_s: float, error_type: type[OSError]
+    command: str,
+    *,
+    timeout_s: float,
+    error_type: type[OSError],
+    timeout_error_type: type[OSError] | None = None,
 ) -> str:
     """
     Resolve a token from a helper command on Windows, with a deadline.
@@ -22,6 +26,8 @@ async def fetch_shell_command_token_windows(
     :param timeout_s: Seconds to wait for the helper before killing its tree.
     :param error_type: Error raised for a failed, empty, or timed-out helper;
         its message is safe to show without redaction.
+    :param timeout_error_type: Error raised instead of ``error_type`` when the
+        helper times out, so callers can tell a slow helper from a failed one.
     :returns: The stripped token.
     :raises OSError: ``error_type`` when the helper fails, times out, or
         prints no token.
@@ -47,4 +53,4 @@ async def fetch_shell_command_token_windows(
             raise error_type("Pi gateway auth command returned an empty token")
         return token
     except TimeoutError:
-        raise error_type("Pi gateway auth command timed out") from None
+        raise (timeout_error_type or error_type)("Pi gateway auth command timed out") from None

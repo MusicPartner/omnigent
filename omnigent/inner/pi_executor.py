@@ -3593,6 +3593,7 @@ async def _fetch_shell_command_token_windows(
         command,
         timeout_s=_GATEWAY_AUTH_TIMEOUT_S if timeout_s is None else timeout_s,
         error_type=_GatewayAuthError,
+        timeout_error_type=_GatewayAuthTimeout,
     )
 
 
