@@ -33,9 +33,11 @@ def _instance_dir(root: Path, name: str, pid: int | None) -> Path:
     path = root / f"omnigent-terminal-{name}"
     path.mkdir()
     if pid is not None:
-        (path / _CLAIM_FILE).write_text(
-            f"{pid}\npid_ns={owner_claim.current_pid_namespace() or ''}\n", encoding="utf-8"
-        )
+        # Use the real claim format (boot id on Linux), then name the chosen owner pid.
+        owner_claim.write_owner_claim(path, filename=_CLAIM_FILE)
+        claim_file = path / _CLAIM_FILE
+        lines = claim_file.read_text(encoding="utf-8").splitlines()
+        claim_file.write_text("\n".join([str(pid), *lines[1:]]) + "\n", encoding="utf-8")
     return path
 
 
