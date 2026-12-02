@@ -393,21 +393,6 @@ class OSEnvironment(ABC):
     def copy_on_write_environment(self) -> CopyOnWriteEnvironment | None:
         return None
 
-    async def launch_command(
-        self,
-        argv: Sequence[str],
-        timeout: int | None = None,
-        max_output: int | None = None,
-    ) -> OpResult:
-        """Run an argv command inside this environment without a shell.
-
-        :param argv: Executable and arguments, without shell quoting.
-        :param timeout: Maximum execution time in seconds.
-        :param max_output: Maximum characters per output field.
-        :returns: The command result.
-        """
-        raise NotImplementedError
-
     def close(self) -> None:  # noqa: B027 — optional override hook; default is a no-op
         """Release any process or file resources held by the environment.
 
@@ -1038,29 +1023,6 @@ class CallerProcessOSEnvironment(OSEnvironment):
     @property
     def copy_on_write_environment(self) -> CopyOnWriteEnvironment | None:
         return self._copy_on_write_environment
-
-    async def launch_command(
-        self,
-        argv: Sequence[str],
-        timeout: int | None = None,
-        max_output: int | None = None,
-    ) -> OpResult:
-        """Run argv through the sandboxed helper, preserving its child environment.
-
-        :param argv: Executable and arguments, without shell quoting.
-        :param timeout: Maximum execution time in seconds.
-        :param max_output: Maximum characters per output field.
-        :returns: The command result.
-        """
-        request: dict[str, object] = {
-            "op": "launch",
-            "argv": list(argv),
-            "timeout": 120 if timeout is None else timeout,
-        }
-        if max_output is not None:
-            request["max_output"] = max_output
-        result = await run_sync_on_thread(self._helper.request, request)
-        return cast(OpResult, result)
 
     def prepare_sandbox(self, policy: SandboxPolicy) -> None:
         if self._copy_on_write_environment is not None:

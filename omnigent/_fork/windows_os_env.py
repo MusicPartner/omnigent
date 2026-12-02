@@ -1,3 +1,180 @@
 """OS environment, filesystem, local tool and content search wrappers."""
 
+# ruff: noqa: ARG001
+
 from __future__ import annotations
+
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+_OS_ENV = "omnigent.inner.os_env"
+_FILESYSTEM = "omnigent.runner.environment_filesystem"
+_SEARCH = "omnigent.runner.content_search"
+_LOCAL = "omnigent.tools.local"
+
+
+def _platform_flag(original: Any, module: Any) -> Any:
+    from omnigent._platform import IS_WINDOWS
+
+    return IS_WINDOWS
+
+
+def _abstract_launch(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_launch
+
+    return windows_os_launch.unsupported_launch_command
+
+
+def _caller_launch(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_launch
+
+    return windows_os_launch.caller_process_launch_command(module)
+
+
+def _python_probe(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.run_python_probe(module)
+
+
+def _is_absolute(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.wrap_is_absolute_request(original, module)
+
+
+def _search_script(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_content_search
+
+    return windows_content_search.search_script(original)
+
+
+def _script_command(original: Any, module: Any) -> Any:
+    from omnigent.runner import python_probe
+
+    return python_probe.wrap_script_command(original, module)
+
+
+def _run_os_env(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.wrap_run_os_env_async(original, module)
+
+
+def _search_content(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_content_search
+
+    return windows_content_search.wrap_search_content(original, module)
+
+
+def _stdout_response(original: Any, module: Any) -> Any:
+    from omnigent.tools import windows_local
+
+    return windows_local.wrap_read_stdout_response(original, module)
+
+
+register(
+    Patch(
+        _OS_ENV,
+        "OSEnvironment.launch_command",
+        _abstract_launch,
+        None,
+        "declare argv launches, which avoid Windows shell quoting",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _OS_ENV,
+        "CallerProcessOSEnvironment.launch_command",
+        _caller_launch,
+        None,
+        "run argv through the sandboxed helper",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "IS_WINDOWS",
+        _platform_flag,
+        None,
+        "expose the host platform flag the probe wrappers read",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "CallerProcessFilesystem._run_python_probe",
+        _python_probe,
+        None,
+        "run filesystem probes by argv on Windows",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "is_absolute_request",
+        _is_absolute,
+        "065fbd93397e8e7c",
+        "accept Windows drive-letter and UNC paths",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "_python_script_command",
+        _script_command,
+        "e102cc4ea0758339",
+        "remember the script so a local Windows probe can run by argv",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "_run_os_env_async",
+        _run_os_env,
+        "c0a5676fbcb69f87",
+        "run marked filesystem probes by argv on Windows",
+    )
+)
+register(
+    Patch(
+        _SEARCH,
+        "IS_WINDOWS",
+        _platform_flag,
+        None,
+        "expose the host platform flag the search wrappers read",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _SEARCH,
+        "_SEARCH_SCRIPT",
+        _search_script,
+        None,
+        "emit forward-slash paths and ASCII JSON on Windows",
+    )
+)
+register(
+    Patch(
+        _SEARCH,
+        "search_content",
+        _search_content,
+        "82823a4365557969",
+        "search a local Windows workspace by argv instead of a shell",
+    )
+)
+register(
+    Patch(
+        _LOCAL,
+        "_read_stdout_response",
+        _stdout_response,
+        "f23a2302f11148fa",
+        "enforce the logical response limit on the stdout protocol",
+    )
+)

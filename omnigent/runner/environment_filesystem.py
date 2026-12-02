@@ -15,12 +15,10 @@ import base64
 import os
 import re
 import stat
-import sys
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, ParamSpec, cast
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.entities.environment_filesystem import (
     DeleteFilesystemResult,
     DirectoryNotEmpty,
@@ -554,8 +552,7 @@ def is_absolute_request(path: str) -> bool:
         ``"/etc/hosts"``.
     :returns: ``True`` for absolute paths.
     """
-    # Windows drive-letter and UNC paths are absolute too.
-    return os.path.isabs(path)
+    return path.startswith("/")
 
 
 def resolve_browse_target(
@@ -595,14 +592,16 @@ def resolve_browse_target(
         raise InvalidPath("Path contains NUL bytes")
     # An unconfined environment's reach IS the filesystem root — stating it as
     # a root keeps every return below a containment check, rather than having
-    # one branch hand back an unchecked path. The anchor is the drive or share
-    # on Windows, so a drive-letter path is still contained.
-    root_anchor = Path(absolute_path).anchor or os.sep
+    # one branch hand back an unchecked path.
     allowed = (
         [
             *roots,
+            # The anchor is the drive or share on Windows, so a drive-letter path stays contained.
             ReachableRoot(
-                path=Path(root_anchor), access="write", origin="unconfined", kind="tree"
+                path=Path(Path(absolute_path).anchor or os.sep),
+                access="write",
+                origin="unconfined",
+                kind="tree",
             ),
         ]
         if unconfined
@@ -704,21 +703,6 @@ class CallerProcessFilesystem:
         else:
             self._roots = reachable_roots(self._root, policy)
             self._unconfined = is_unconfined(policy)
-
-    async def _run_python_probe(self, script: str) -> OpResult:
-        """Run Python inside the environment, avoiding Windows shell quoting.
-
-        :param script: Python source for the filesystem operation.
-        :returns: The helper's command result.
-        """
-        if IS_WINDOWS:
-            from omnigent.runner.python_probe import windows_python_argv
-
-            return await _run_os_env_async(
-                self._os_env.launch_command,
-                windows_python_argv(sys.executable, script),
-            )
-        return await _run_os_env_async(self._os_env.shell, _python_script_command(script))
 
     @property
     def reach(self) -> tuple[list[ReachableRoot], bool]:
@@ -947,7 +931,10 @@ class CallerProcessFilesystem:
                 "print(json.dumps({'es': es, 'has_more': has_more}))",
             ]
         )
-        result = await self._run_python_probe(_script)
+        result = await _run_os_env_async(
+            self._os_env.shell,
+            _python_script_command(_script),
+        )
         if "error" in result or result.get("exit_code") != 0:
             raise FilesystemPathNotFound(f"Directory {path!r} not found or not accessible")
 
@@ -1168,7 +1155,10 @@ while deferred and not stop:
 print(json.dumps({'r': results, 't': truncated}))
 """
         _script = _header + "\n" + _body
-        result = await self._run_python_probe(_script)
+        result = await _run_os_env_async(
+            self._os_env.shell,
+            _python_script_command(_script),
+        )
         if "error" in result:
             raise FilesystemPathNotFound(f"Root directory not accessible: {result['error']}")
 
@@ -1394,7 +1384,10 @@ print(json.dumps({'r': results, 't': truncated}))
                 "    'r': r, 'dev': s.st_dev, 'ino': s.st_ino}))",
             ]
         )
-        result = await self._run_python_probe(_script)
+        result = await _run_os_env_async(
+            self._os_env.shell,
+            _python_script_command(_script),
+        )
         if "error" in result or result.get("exit_code", 1) != 0:
             return None
         try:
@@ -1577,7 +1570,10 @@ print(json.dumps({'r': results, 't': truncated}))
                 "print(json.dumps({'s': s.st_size, 'd': S.S_ISDIR(s.st_mode)}))",
             ]
         )
-        result = await self._run_python_probe(_script)
+        result = await _run_os_env_async(
+            self._os_env.shell,
+            _python_script_command(_script),
+        )
         if "error" in result or result.get("exit_code", 1) != 0:
             raise FilesystemPathNotFound(f"Path {validated!r} not found")
         try:
@@ -1607,7 +1603,10 @@ print(json.dumps({'r': results, 't': truncated}))
                 "print(len(os.listdir(p)))",
             ]
         )
-        check = await self._run_python_probe(_script)
+        check = await _run_os_env_async(
+            self._os_env.shell,
+            _python_script_command(_script),
+        )
         if "error" in check or check.get("exit_code") != 0:
             return True
         try:

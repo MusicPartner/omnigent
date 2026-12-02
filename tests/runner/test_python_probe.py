@@ -15,7 +15,7 @@ async def test_windows_probe_uses_argv_with_spaced_interpreter_path(
 ) -> None:
     script = 'print({"path": "Å & | ^ % ! > \\"quoted\\""})'
     python = r"C:\Program Files\Python\python.exe"
-    monkeypatch.setattr(environment_filesystem.sys, "executable", python)
+    monkeypatch.setattr(sys, "executable", python)
     monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
     os_env = AsyncMock()
     os_env.cwd = tmp_path
@@ -25,7 +25,7 @@ async def test_windows_probe_uses_argv_with_spaced_interpreter_path(
     result = await environment_filesystem.CallerProcessFilesystem(os_env)._run_python_probe(script)
 
     assert result == {"stdout": "probe", "exit_code": 0}
-    os_env.launch_command.assert_awaited_once_with([python, "-c", script])
+    os_env.launch_command.assert_awaited_once_with([python, "-I", "-X", "utf8", "-c", script])
     os_env.shell.assert_not_awaited()
 
 

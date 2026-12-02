@@ -8,8 +8,8 @@ expands one :class:`LocalToolInfo` (file-level) into N
 ``LocalPythonTool`` instances.
 
 Tool code runs in a **subprocess** (not in-process) for crash
-isolation. Communication uses fd 3 on POSIX and the shared stdout
-protocol on Windows or wrappers — see ``_runner.py`` for the child side. The invocation
+isolation. Communication uses the fd 3 pipe protocol — see
+``_runner.py`` for the child side. The subprocess invocation
 identifies the target ``@tool`` function by name, since one
 file may host several.
 
@@ -62,7 +62,7 @@ _logger = logging.getLogger(__name__)
 # so subprocess invocations don't depend on cwd.
 _RUNNER_PATH = str(Path(__file__).parent / "_runner.py")
 
-# Maximum logical response bytes, independent of transport (1 MiB).
+# Maximum bytes to read from the fd 3 response pipe (1 MiB).
 _MAX_RESPONSE_BYTES = 1024 * 1024
 
 # Prefix used by the runner in Docker/stdout mode.
@@ -243,8 +243,9 @@ class LocalPythonTool(Tool):
             }
         ).encode()
 
-        # Windows cannot pass fd 3; srt/container wrappers also lose it.
-        # Keep the shared runner's stdout protocol for those transports.
+        # srt and Docker both wrap the command in their own process
+        # chain, so the fd 3 pipe doesn't survive to the inner
+        # Python process. Use the stdout protocol instead.
         srt_active = self._srt_available and self._sandbox_enabled
         use_stdout = IS_WINDOWS or self._sandbox_config.container_image is not None or srt_active
         cmd = self._build_command(state_root=state_root)
@@ -306,7 +307,7 @@ class LocalPythonTool(Tool):
         workspace: Path | None,
     ) -> str:
         """
-        Run the tool via stdout protocol (Windows, srt and Docker).
+        Run the tool via stdout protocol (for srt and Docker).
 
         When the command is wrapped by srt or Docker, the fd 3 pipe
         doesn't survive to the inner Python process. The runner
@@ -597,8 +598,6 @@ def _read_stdout_response(
     for line in text.splitlines():
         if line.startswith(_STDOUT_RESPONSE_PREFIX):
             payload = line[len(_STDOUT_RESPONSE_PREFIX) :]
-            if len(payload.encode("utf-8")) > _MAX_RESPONSE_BYTES:
-                return "Error: tool response exceeds the 1 MiB limit"
             try:
                 data = json.loads(payload)
             except json.JSONDecodeError as exc:
