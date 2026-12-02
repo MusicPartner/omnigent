@@ -59,6 +59,10 @@ import {
 import { resolveModalHost, sessionRoutingHostId } from "@/lib/sessionHost";
 import { sessionVisibility } from "@/lib/sessionVisibility";
 import { type SessionUpdatesFrame, sessionUpdatesSocket } from "@/lib/sessionUpdatesSocket";
+import {
+  observePendingElicitationCounts,
+  type PendingElicitationCounts,
+} from "./forkPendingElicitations";
 import { isTempConvId } from "@/lib/tempConversationId";
 
 // Coalesce bursts of watch-set recomputes into one push. 250 ms is short
@@ -342,9 +346,7 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
   // socket reconnects, so changes missed while disconnected are caught by
   // the post-reconnect snapshot.
   const commentsFingerprintsRef = useRef(new Map<string, string>());
-  // The inbox snapshot query is keyed by this count, but an explicit
-  // invalidation also covers frames that arrive while the row is cached.
-  const pendingElicitationCountsRef = useRef(new Map<string, number>());
+  const pendingElicitationCountsRef = useRef<PendingElicitationCounts>(new Map());
 
   // Last streamed archived flag per session, for the frozen Archived snapshot.
   const snapshotArchivedRef = useRef(new Map<string, boolean>());
@@ -512,17 +514,6 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    const syncPendingElicitationCounts = (items: SessionListWireItem[]) => {
-      for (const item of items) {
-        const count = item.pending_elicitations_count ?? 0;
-        const previous = pendingElicitationCountsRef.current.get(item.id);
-        pendingElicitationCountsRef.current.set(item.id, count);
-        if (previous !== undefined && previous !== count) {
-          void queryClient.invalidateQueries({ queryKey: ["inbox-elicitations", item.id] });
-        }
-      }
-    };
-
     let projectsDirty = false;
     const refreshProjects = () => {
       if (!projectsDirty || queryClient.isMutating({ mutationKey: ["project-order"] }) > 0) return;
@@ -534,9 +525,7 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
     const unsubscribeMutations = queryClient.getMutationCache().subscribe(refreshProjects);
 
     const unsubscribeFrames = sessionUpdatesSocket.subscribe((frame: SessionUpdatesFrame) => {
-      if (frame.type === "removed") {
-        for (const id of frame.ids) pendingElicitationCountsRef.current.delete(id);
-      }
+      observePendingElicitationCounts(pendingElicitationCountsRef.current, queryClient, frame);
       switch (frame.type) {
         case "heartbeat":
           return;
@@ -589,7 +578,6 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
         case "snapshot":
         case "changed": {
           syncCommentsFingerprints(frame.items);
-          syncPendingElicitationCounts(frame.items);
           if (frame.type === "snapshot") {
             // A snapshot restates the full watch-set, so fingerprints for
             // sessions outside it are de-watched leftovers — prune them to
@@ -598,9 +586,6 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
             const watchedIds = new Set(frame.items.map((item) => item.id));
             for (const id of commentsFingerprintsRef.current.keys()) {
               if (!watchedIds.has(id)) commentsFingerprintsRef.current.delete(id);
-            }
-            for (const id of pendingElicitationCountsRef.current.keys()) {
-              if (!watchedIds.has(id)) pendingElicitationCountsRef.current.delete(id);
             }
           }
           // For child sessions the server includes parent_session_id in the

@@ -218,6 +218,15 @@ import {
   type StoredReplyDraft,
 } from "@/lib/replyDraft";
 import { toast } from "sonner";
+import {
+  failStreamReadiness,
+  markStreamAttemptFailed,
+  markStreamAttemptStarted,
+  markStreamAwaitingReady,
+  streamReadiness,
+  tapStreamReady,
+  waitForBoundStreamReady,
+} from "./forkSessionReady";
 
 export interface SendOptions {
   /** Compact is a control event, not a user-message turn. */
@@ -1565,99 +1574,6 @@ const sessionUsageRevisions = new WeakMap<ConversationEntry, { cost: number; mod
 // Snapshot reconciliation must teach the already-running stream pump which
 // native preview messages have finalized, including warm session revisits.
 const nativePreviewTombstonesByController = new WeakMap<AbortController, Set<string>>();
-
-interface StreamReadiness {
-  promise: Promise<void>;
-  resolve: () => void;
-  reject: (reason: unknown) => void;
-  settled: boolean;
-  state: "connecting" | "awaiting_ready" | "failed";
-}
-
-// A controller is installed in the conversation entry before its SSE pump has
-// received the server's ready heartbeat. Sends must wait for that handshake or
-// a fast first turn can publish into the live-tail gap and lose every response.
-const streamReadinessByController = new WeakMap<AbortController, StreamReadiness>();
-const STREAM_READY_TIMEOUT_MS = 120_000;
-
-function streamReadiness(controller: AbortController): StreamReadiness {
-  const existing = streamReadinessByController.get(controller);
-  if (existing !== undefined) return existing;
-  let resolvePromise!: () => void;
-  let rejectPromise!: (reason: unknown) => void;
-  const promise = new Promise<void>((resolve, reject) => {
-    resolvePromise = resolve;
-    rejectPromise = reject;
-  });
-  // A stream can be torn down without any send waiting on it. Keep that
-  // lifecycle rejection from becoming an unhandled promise rejection while
-  // preserving the rejection for a concurrent sender.
-  void promise.catch(() => {});
-  const readiness = {
-    promise,
-    resolve: resolvePromise,
-    reject: rejectPromise,
-    settled: false,
-    state: "connecting" as const,
-  };
-  streamReadinessByController.set(controller, readiness);
-  return readiness;
-}
-
-function markStreamReady(controller: AbortController): void {
-  const readiness = streamReadiness(controller);
-  if (readiness.settled) return;
-  readiness.settled = true;
-  readiness.resolve();
-}
-
-function markStreamAttemptStarted(controller: AbortController): void {
-  const readiness = streamReadiness(controller);
-  if (!readiness.settled) readiness.state = "connecting";
-}
-
-function markStreamAttemptFailed(controller: AbortController): void {
-  const readiness = streamReadiness(controller);
-  if (!readiness.settled) readiness.state = "failed";
-}
-
-function markStreamAwaitingReady(controller: AbortController): void {
-  const readiness = streamReadiness(controller);
-  if (!readiness.settled) readiness.state = "awaiting_ready";
-}
-
-function failStreamReadiness(controller: AbortController, reason: unknown): void {
-  const readiness = streamReadiness(controller);
-  if (readiness.settled) return;
-  readiness.settled = true;
-  readiness.reject(reason);
-}
-
-async function waitForStreamReady(controller: AbortController): Promise<void> {
-  const readiness = streamReadinessByController.get(controller);
-  if (readiness === undefined) return;
-  // Preserve the existing graceful-degradation path: if the stream endpoint
-  // is currently returning HTTP/network failures, the message may still post
-  // while the pump retries. Once a valid SSE response exists, the send waits
-  // for its ready frame so the live tail cannot miss the turn.
-  if (readiness.state === "failed") return;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    await Promise.race([
-      readiness.promise,
-      new Promise<void>((_, reject) => {
-        timer = setTimeout(() => {
-          const error = new Error("session stream did not become ready");
-          failStreamReadiness(controller, error);
-          controller.abort();
-          reject(error);
-        }, STREAM_READY_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    if (timer !== null) clearTimeout(timer);
-  }
-}
 
 /**
  * Evict a conversation from the live registry.
@@ -4961,11 +4877,7 @@ async function ensureBoundSession(
     }
   }
 
-  const boundEntry = conversationRegistry.peek(sessionId);
-  const controller = boundEntry?.getState().abortController;
-  if (controller !== null && controller !== undefined) {
-    await waitForStreamReady(controller);
-  }
+  await waitForBoundStreamReady(conversationRegistry.peek(sessionId)?.getState().abortController);
 
   return sessionId;
 }
@@ -7132,13 +7044,12 @@ export async function startStreamPump(
         // via itemId dedup) — mirrors bindStream's stream-then-snapshot order.
         const pumpPromise = pumpStreamEvents(
           id,
-          guardedBody,
+          tapStreamReady(controller, guardedBody),
           controller,
           set,
           get,
           undefined,
           ignoredNativeMessageIds,
-          () => markStreamReady(controller),
         );
         if (reconnecting) {
           await missedEventRecovery.backfill(true);
@@ -7808,11 +7719,10 @@ export async function pumpStreamEvents(
   get: Getter,
   scheduler: FrameScheduler = createRafScheduler(),
   ignoredMessages: Set<string> = new Set<string>(),
-  onReady?: () => void,
 ): Promise<StreamEndReason> {
   const stream = new BlockStream();
   const sseResult: SseStreamResult = { sawDone: false };
-  const rawEvents = parseSseStream(body, sseResult, () => onReady?.());
+  const rawEvents = parseSseStream(body, sseResult);
   // Blocks awaiting their coalesced flush; `seenItemIds` dedupes against
   // both committed and still-buffered blocks. Lives for the whole stream
   // (one SSE connection); bounded by item count like `blocks` itself.
