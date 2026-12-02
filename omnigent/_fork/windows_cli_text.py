@@ -54,7 +54,7 @@ register(
         _UPDATE,
         "_run_upgrade_command",
         _run_upgrade,
-        "62c79e6648b3894e",
+        "04a93b71035a0134",
         "split upgrade commands for Windows",
     )
 )

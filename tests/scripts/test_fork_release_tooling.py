@@ -29,18 +29,25 @@ E1714_SHA = "e1714c416d2608f7bfd5bf4ea93ee81b108d7311"
 V023_BRANCH = "windows-parity/v0.23-integration"
 V023_MARKER_BASELINE = "033963227a3b54803ae00c5ef0f0f6fe97f5549d"
 V023_ISOLATION_SOURCE = "06b3c4e2d816e2609a746ad51f816c3ae486a7b5"
+V024_BRANCH = "windows-parity/v0.24-integration"
+V024_MARKER_BASELINE = "0814a5599d516862ab6e1bfd5e5c09a31f76c559"
+V024_ISOLATION_SOURCE = "5a14531b226016f0dcaaf5d07593b85a9d0481f0"
 RUNNER_PINS = {"ubuntu-latest": "ubuntu-24.04", "windows-latest": "windows-2025"}
 _V023_REF_CLAUSE = f" || github.ref == 'refs/heads/{V023_BRANCH}'"
+_V024_REF_CLAUSE = f" || github.ref == 'refs/heads/{V024_BRANCH}'"
 
 
 def _normalize_workflow(value):
-    """Map the deliberate runner-image pins and drop the v0.23 gate additions."""
+    """Map the deliberate runner-image pins and drop the v0.23 and v0.24 gate additions."""
     if isinstance(value, dict):
         return {key: _normalize_workflow(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [_normalize_workflow(item) for item in value if item != V023_BRANCH]
+        return [
+            _normalize_workflow(item) for item in value if item not in (V023_BRANCH, V024_BRANCH)
+        ]
     if isinstance(value, str):
         value = RUNNER_PINS.get(value, value).replace(_V023_REF_CLAUSE, "")
+        value = value.replace(_V024_REF_CLAUSE, "")
         value = re.sub(r"\((github\.ref == '[^']+')\)", r"\1", value)
         for label, pin in RUNNER_PINS.items():
             value = value.replace(f"'{label}'", f"'{pin}'")
@@ -101,25 +108,33 @@ def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
 
 
 def test_candidate_retains_pinned_symbols_and_approved_platform_decorators() -> None:
-    results = _audit.audit_repository(ROOT, V023_MARKER_BASELINE)
+    results = _audit.audit_repository(ROOT, V024_MARKER_BASELINE)
     assert len(results) == 5
     assert all("target tests retained" in result for result in results)
 
 
-def test_audit_selects_the_fixture_matching_each_baseline_sha() -> None:
+@pytest.mark.parametrize(
+    ("baseline", "fixture_name", "other_fixture"),
+    [
+        pytest.param(V023_MARKER_BASELINE, "platform-markers.0339.json", "0814", id="v0.23"),
+        pytest.param(V024_MARKER_BASELINE, "platform-markers.0814.json", "0339", id="v0.24"),
+    ],
+)
+def test_audit_selects_the_fixture_matching_each_baseline_sha(
+    baseline: str, fixture_name: str, other_fixture: str
+) -> None:
     assert _audit.fixture_path_for("bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee") == AUDIT_FIXTURE
-    v023_fixture = _audit.fixture_path_for(V023_MARKER_BASELINE)
-    assert v023_fixture.name == "platform-markers.0339.json"
-    fixture = json.loads(v023_fixture.read_text(encoding="utf-8"))
-    assert fixture["baselineSha"] == V023_MARKER_BASELINE
+    fixture_path = _audit.fixture_path_for(baseline)
+    assert fixture_path.name == fixture_name
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert fixture["baselineSha"] == baseline
     for path, expected in fixture["snapshots"].items():
-        source = subprocess.check_output(
-            ["git", "show", f"{V023_MARKER_BASELINE}:{path}"], cwd=ROOT
-        )
+        source = subprocess.check_output(["git", "show", f"{baseline}:{path}"], cwd=ROOT)
         actual = _audit._snapshot(ast.parse(source, filename=path))
         assert actual == (expected["testCount"], expected["testDecoratorsSha256"]), path
+    other = CI / "fixtures" / f"platform-markers.{other_fixture}.json"
     with pytest.raises(_audit.PlatformMarkerAuditError, match="does not match the pinned fixture"):
-        _audit.audit_repository(ROOT, V023_MARKER_BASELINE, AUDIT_FIXTURE)
+        _audit.audit_repository(ROOT, baseline, other)
 
 
 def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
@@ -171,7 +186,52 @@ def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
     ) in node_step["run"]
 
 
+def test_v024_profile_inputs_and_gates_mirror_the_v023_branch() -> None:
+    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
+    assert manifest["V024_ISOLATION_SOURCE_SHA"] == V024_ISOLATION_SOURCE
+    assert manifest["V024_PLATFORM_MARKER_BASELINE_SHA"] == V024_MARKER_BASELINE
+    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
+    profile = next(item for item in profiles["profiles"] if item["id"] == "v0.24-integration")
+    assert profile == {
+        "id": "v0.24-integration",
+        "ref": f"refs/heads/{V024_BRANCH}",
+        "previousStableSHA": V023_MARKER_BASELINE,
+        "targetStableSHA": V024_MARKER_BASELINE,
+        "baselineInput": "V024_ISOLATION_SOURCE_SHA",
+        "verificationMode": "ancestor",
+    }
+
+    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert "push" not in raw["on"]
+    assert "workflow_dispatch" in raw["on"]
+    for job_name, job in raw["jobs"].items():
+        gates = [(job_name, job.get("if", ""))]
+        gates += [(step.get("name"), step.get("if", "")) for step in job["steps"]]
+        for name, condition in gates:
+            if f"refs/heads/{V023_BRANCH}" in condition:
+                assert f"refs/heads/{V024_BRANCH}" in condition, (job_name, name)
+    steps = raw["jobs"]["terminal-preparation-contracts"]["steps"]
+    audit_step = next(
+        step
+        for step in steps
+        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
+    )
+    assert 'marker_baseline="$V024_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
+    node_step = next(
+        step for step in steps if step.get("name") == "Verify the same contract nodes"
+    )
+    # The v0.24 candidate expands no contract node, so it keeps the exact diff.
+    assert "V024" not in node_step["run"]
+    assert not _compare_nodes_fixture(V024_MARKER_BASELINE).exists()
+
+
 _compare_nodes = _load_script("compare_contract_nodes", "compare-contract-nodes.py")
+
+
+def _compare_nodes_fixture(target_sha: str) -> Path:
+    return _compare_nodes.fixture_path_for(target_sha)
+
+
 _STALE_ENTRY = "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry"
 
 

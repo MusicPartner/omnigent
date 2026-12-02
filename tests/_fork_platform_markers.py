@@ -289,11 +289,6 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "needs POSIX signals and /bin/sh helpers",
     ),
     MarkerEntry(
-        "tests/inner/test_os_env.py::test_request_that_never_reached_its_helper_runs_once_on_a_new_one",
-        "posix_only",
-        "needs POSIX signals and /bin/sh helpers",
-    ),
-    MarkerEntry(
         "tests/inner/test_os_env.py::test_close_stops_the_helper_and_releases_its_spawner_thread",
         "posix_only",
         "needs POSIX signals and /bin/sh helpers",
@@ -467,6 +462,91 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "tests/inner/test_terminal.py::test_create_terminal_instance_propagates_keep_alive_after_exit",
         "posix_only",
         "relies on POSIX tmux behavior",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_pinned_interpreter_keeps_original_invocation_path",
+        "posix_only",
+        "needs symlink privilege",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_auth_runtime_rejects_writable_hardlink_alias",
+        "posix_only",
+        "needs symlink privilege",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_auth_runtime_hides_symlink_chain_errors_during_variant_expansion",
+        "posix_only",
+        "needs symlink privilege",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_auth_runtime_rejects_copied_interpreter_base_runtime_alias_before_probe",
+        "posix_only",
+        "POSIX uid ownership checks; Windows lacks os.getuid",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_auth_base_runtime_accepts_venv_without_optional_version",
+        "posix_only",
+        "POSIX uid ownership checks; Windows lacks os.getuid",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_auth_runtime_rejects_indeterminate_venv_home_before_probe",
+        "posix_only",
+        "needs symlink privilege",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_interpreter_rejects_writable_provenance_before_launch",
+        "posix_only",
+        "needs POSIX file modes and ownership",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_interpreter_rejects_foreign_owned_leaf_and_symlink",
+        "posix_only",
+        "POSIX uid ownership checks; Windows lacks os.getuid",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_interpreter_identity_rechecked_before_mint",
+        "posix_only",
+        "needs symlink privilege",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_auth.py::test_auth_executable_symlink_loop_reports_a_path_free_error",
+        "posix_only",
+        "needs symlink privilege",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_terminal_model_relay_honors_private_opt_in_without_egress_rules",
+        "posix_only",
+        "needs the L7 egress proxy, which is unavailable on Windows",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_terminal_model_relay_restores_thinking_only_for_selected_gateway",
+        "posix_only",
+        "needs the L7 egress proxy, which is unavailable on Windows",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_terminal_model_relay_rejects_missing_or_wrong_placeholder",
+        "posix_only",
+        "needs the L7 egress proxy, which is unavailable on Windows",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_terminal_profile_credential_resolves_during_async_launch",
+        "posix_only",
+        "needs native tmux terminals, which are unsupported on Windows",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_failed_terminal_fork_removes_partially_created_private_directory",
+        "posix_only",
+        "needs native tmux terminals, which are unsupported on Windows",
+    ),
+    MarkerEntry(
+        "tests/terminals/test_launch_failure_cleanup.py::test_missing_tmux_during_spawn_releases_private_resources",
+        "posix_only",
+        "needs native tmux terminals, which are unsupported on Windows",
+    ),
+    MarkerEntry(
+        "tests/terminals/test_launch_failure_cleanup.py::test_cancelled_launch_reaps_real_tmux",
+        "posix_only",
+        "needs native tmux terminals, which are unsupported on Windows",
     ),
 )
 

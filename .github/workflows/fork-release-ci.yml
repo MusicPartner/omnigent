@@ -22,7 +22,7 @@ env:
 jobs:
   terminal-preparation-contracts:
     name: Terminal preparation contracts (${{ matrix.os }})
-    if: ${{ github.ref == 'refs/heads/windows-parity/v0.19-isolation-p1-p2' || github.ref == 'refs/heads/windows-parity/v0.20-integration' || github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+    if: ${{ github.ref == 'refs/heads/windows-parity/v0.19-isolation-p1-p2' || github.ref == 'refs/heads/windows-parity/v0.20-integration' || github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -107,7 +107,7 @@ jobs:
           --reruns 0 -n 0 -p no:cacheprovider -q
 
       - name: Verify maintenance tooling and boundary contracts
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -116,7 +116,7 @@ jobs:
           uv run --no-sync python .github/scripts/ci/audit-windows-contracts.py --repository "$GITHUB_WORKSPACE" --contracts .github/scripts/ci/windows-contracts.json --mode boundaries
 
       - name: Verify Windows bundle ownership contracts
-        if: ${{ matrix.os == 'windows-2025' && (github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration') }}
+        if: ${{ matrix.os == 'windows-2025' && (github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration') }}
         run: >-
           uv run --no-sync pytest tests/scripts/test_install_windows_bundle_ps1.py
           tests/scripts/test_windows_bundle_state_ps1.py
@@ -125,13 +125,16 @@ jobs:
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
 
       - name: Audit reconciled test symbols and platform marker owners
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-integration' || github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-integration' || github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         shell: bash
         run: |
           set -euo pipefail
           marker_baseline="$PLATFORM_MARKER_BASELINE_SHA"
           if [ "$GITHUB_REF" = "refs/heads/windows-parity/v0.23-integration" ]; then
             marker_baseline="$V023_PLATFORM_MARKER_BASELINE_SHA"
+          fi
+          if [ "$GITHUB_REF" = "refs/heads/windows-parity/v0.24-integration" ]; then
+            marker_baseline="$V024_PLATFORM_MARKER_BASELINE_SHA"
           fi
           uv run --no-sync python .github/scripts/ci/audit-platform-markers.py --baseline-sha "$marker_baseline"
 
@@ -157,7 +160,7 @@ jobs:
           uv run --no-sync pytest "${targets[@]}" -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra --junitxml=isolation-candidate.xml
 
       - name: Verify candidate launch failure and placeholder status regressions
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-integration' || github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-integration' || github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         run: >-
           uv run --no-sync pytest
           tests/terminals/test_launch_failure_cleanup.py
@@ -166,7 +169,7 @@ jobs:
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
 
       - name: Verify approved relay capability and reader safety
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         run: >-
           uv run --no-sync pytest
           tests/terminals/test_program_status_windows.py::test_relay_capability_requires_posix
@@ -195,7 +198,7 @@ jobs:
           retention-days: 30
 
       - name: Verify candidate buffer routing and paste failure safety
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         run: >-
           uv run --no-sync pytest
           tests/test_native_mux.py
@@ -206,7 +209,7 @@ jobs:
           --junitxml=isolation-buffer-routing.xml
 
       - name: Upload candidate buffer routing evidence
-        if: ${{ always() && (github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration') }}
+        if: ${{ always() && (github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: buffer-routing-${{ matrix.os }}-${{ github.sha }}
@@ -248,7 +251,7 @@ jobs:
           -p no:cacheprovider -q -ra
 
       - name: Verify local-tool and content-search transports
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         run: >-
           uv run --no-sync pytest
           tests/tools/test_local.py tests/tools/test_local_windows.py tests/runner/test_content_search_windows.py
@@ -426,7 +429,7 @@ jobs:
         run: uv sync --locked --group test --extra tracing
 
       - name: Verify local-tool and content-search transports
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         shell: pwsh
         env:
           PYTHONUTF8: '0'
@@ -547,7 +550,7 @@ jobs:
           }
 
       - name: Audit executed Windows startup contract identities
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Startup contract source mismatch' }
@@ -763,7 +766,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows bundle assembly failed" }
 
       - name: Record inspected Windows bundle provenance
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Bundle source checkout mismatch" }
@@ -835,7 +838,7 @@ jobs:
           Assert-UvEnvironmentRestored
 
       - name: Verify inspected Windows bundle provenance before upload
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Bundle source checkout mismatch" }
@@ -893,7 +896,7 @@ jobs:
           $desktopArchives | Get-FileHash -Algorithm SHA256
 
       - name: Verify inspected Windows desktop provenance before upload
-        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' }}
+        if: ${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' || github.ref == 'refs/heads/windows-parity/v0.23-integration' || github.ref == 'refs/heads/windows-parity/v0.24-integration' }}
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Desktop source checkout mismatch" }

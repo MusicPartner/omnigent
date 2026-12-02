@@ -1,0 +1,47 @@
+{
+  "baselineSha": "0814a5599d516862ab6e1bfd5e5c09a31f76c559",
+  "snapshots": {
+    "tests/harnesses/claude_native/test_claude_native_bridge.py": {
+      "testCount": 467,
+      "testDecoratorsSha256": "e7244f7545243bd2c6a66ce7b7bc88519b294c51b665a5737c9d26ae819283c4"
+    },
+    "tests/harnesses/claude_native/test_claude_native_slow_ready.py": {
+      "testCount": 2,
+      "testDecoratorsSha256": "be1b836861d6e9b3084b6908f4c4d82032a5b615e4c9679b659cf1f49c664e14"
+    },
+    "tests/e2e_ui/chat/test_claude_native_slow_ready_first_prompt.py": {
+      "testCount": 2,
+      "testDecoratorsSha256": "7cc17a23521ca1db390a49593c6fd45a1e89702f30c26c5b895bb78352b82ebe"
+    },
+    "tests/inner/test_pi_executor.py": {
+      "testCount": 229,
+      "testDecoratorsSha256": "e3d267a526f8d045d6739d4f8a2297f53fc0cb6e361a221794aee21e2d46af60"
+    },
+    "tests/e2e/test_repl_approval_e2e.py": {
+      "testCount": 15,
+      "testDecoratorsSha256": "0151384f21cb3f0cbe16273aa31cee03e6e97eb1b670df09d83b018ec116ef98"
+    }
+  },
+  "expectedPosix": {
+    "tests/harnesses/claude_native/test_claude_native_slow_ready.py": [
+      "test_first_message_survives_slow_terminal_startup",
+      "test_slash_command_waits_for_a_silently_booting_terminal"
+    ],
+    "tests/e2e_ui/chat/test_claude_native_slow_ready_first_prompt.py": [
+      "test_slow_ready_wrapper_waits_for_delivery",
+      "test_claude_native_first_prompt_survives_slow_terminal_boot"
+    ]
+  },
+  "expectedWindowsMatrix": {
+    "tests/harnesses/claude_native/test_claude_native_bridge.py": [
+      "test_inject_user_message_pastes_content_then_submits",
+      "test_usable_composer_height_restores_size_after_delivery"
+    ]
+  },
+  "gatewayFailure": {
+    "path": "tests/inner/test_pi_executor.py",
+    "test": "test_gateway_helper_failure_is_bounded_and_redacted",
+    "target": "pytest.mark.parametrize(\n  (\"command\", \"error\"), [\n    (\"printf secret; printf secret >&2; exit 1\", \"command failed\"),\n    (\"printf '  '\", \"empty token\"),\n    (\"sleep 30 & wait\", \"timed out\"),\n  ]\n)",
+    "portable": "pytest.mark.parametrize(\n  (\"script\", \"error\"), [\n    (\"import sys; print('secret'); print('secret', file=sys.stderr); sys.exit(1)\", \"command failed\"),\n    (\"print('  ')\", \"empty token\"),\n    (\"import time; time.sleep(30)\", \"timed out\"),\n  ]\n)"
+  }
+}

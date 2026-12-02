@@ -394,6 +394,27 @@ def _no_workspace_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _forget_gadget_grants() -> Generator[None, None, None]:
+    """Forget the in-memory gadget grants after each test that used them.
+
+    They are kept per database URI, and a shared test database keeps its URI while its
+    tables are emptied between tests.
+    """
+    yield
+    grant_store = sys.modules.get("tests.gadgets.grant_store")
+    if grant_store is not None:
+        grant_store.reset_gadget_grants()
+
+
+@pytest.fixture
+def restore_recursion_limit() -> Generator[None, None, None]:
+    """Undo CEL's process-wide recursion-limit change for tests that opt in."""
+    limit = sys.getrecursionlimit()
+    yield
+    sys.setrecursionlimit(limit)
+
+
 @pytest.fixture
 def frozen_recurrence_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep a slow runner from tripping the RRULE search's CPU-time limit.
@@ -560,6 +581,8 @@ def _isolate_claude_managed_settings(
     would otherwise add a phantom Claude credential to every detection assertion.
     ``claude_native`` resolves this same tuple at call time, so neutralizing it
     here covers its Smart-Routing gateway check and managed model overrides too.
+    MDM plist discovery is isolated as well, so containment tests never inspect
+    the host's real managed credentials.
 
     ``autouse=True`` because the alternative leaves us one missed test away from
     host-dependent failures that reproduce only on configured machines. Tests
@@ -574,6 +597,9 @@ def _isolate_claude_managed_settings(
     if "claude_managed_settings" in request.fixturenames:
         return
     monkeypatch.setattr("omnigent.onboarding.ambient.CLAUDE_CODE_MANAGED_SETTINGS_PATHS", ())
+    monkeypatch.setattr(
+        "omnigent.inner.claude_model_access._claude_managed_preferences_paths", lambda: ()
+    )
 
 
 @pytest.fixture()

@@ -10,34 +10,34 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
 
-from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec, TerminalEnvSpec
-from omnigent.inner.terminal import TerminalInstance
+from omnigent.inner.claude_model_access import ClaudeModelAccess
+from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec, TerminalEnvSpec, WritePathSpec
+from omnigent.inner.os_env import OSEnvironment
+from omnigent.inner.sandbox import SandboxPolicy
+from omnigent.inner.terminal import TerminalCreateResult, TerminalInstance
 from omnigent.terminals import TerminalRegistry, registry
-from omnigent.terminals.backend import TmuxTerminalMuxBackend
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(20)]
 requires_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is required")
 
 
-def _capture_instances(
-    monkeypatch: pytest.MonkeyPatch, backend: TmuxTerminalMuxBackend
-) -> list[TerminalInstance]:
+def _capture_instances(monkeypatch: pytest.MonkeyPatch) -> list[TerminalInstance]:
     created: list[TerminalInstance] = []
-    original = backend.create
+    original = registry.create_terminal_instance
 
-    def create(*args: Any, **kwargs: Any) -> tuple[TerminalInstance, Path]:
-        instance, cwd = original(*args, **kwargs)
-        created.append(instance)
-        return instance, cwd
+    def create(*args: Any, **kwargs: Any) -> TerminalCreateResult:
+        result = original(*args, **kwargs)
+        created.append(result.instance)
+        return result
 
-    monkeypatch.setattr(backend, "create", create)
+    monkeypatch.setattr(registry, "create_terminal_instance", create)
     return created
 
 
@@ -68,13 +68,115 @@ def _launch_failed_event(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
     return record
 
 
+@pytest.mark.parametrize("held_stage", ["construction", "source_protection"])
+async def test_cancelled_terminal_preparation_keeps_loop_responsive_and_reclaims_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_stage: str
+) -> None:
+    private_dir = tmp_path / "private"
+    private_dir.mkdir()
+    instance = _stub_instance(private_dir)
+    instance.sandbox_policy = SandboxPolicy("linux_bwrap", True, [tmp_path], [tmp_path], [], False)
+    started = threading.Event()
+    release = threading.Event()
+
+    def hold_validation() -> None:
+        started.set()
+        assert release.wait(timeout=5)
+
+    def create(*_args: Any, **_kwargs: Any) -> TerminalCreateResult:
+        if held_stage == "construction":
+            hold_validation()
+        return TerminalCreateResult(instance, tmp_path)
+
+    monkeypatch.setattr(registry, "create_terminal_instance", create)
+    access = ClaudeModelAccess("https://model.test", "authorization", lambda: "key")
+    if held_stage == "source_protection":
+
+        def protect_sources(
+            self: ClaudeModelAccess, policy: SandboxPolicy, cwd: Path
+        ) -> SandboxPolicy:
+            hold_validation()
+            return policy
+
+        monkeypatch.setattr(ClaudeModelAccess, "protect_sources", protect_sources)
+
+    terminal_registry = TerminalRegistry()
+    spec = TerminalEnvSpec(
+        command="cat",
+        os_env=OSEnvSpec(cwd=str(tmp_path), sandbox=OSEnvSandboxSpec(type="linux_bwrap")),
+    )
+    task = asyncio.create_task(
+        terminal_registry.launch(
+            "owned-session",
+            "shell",
+            "main",
+            spec,
+            model_access_factory=(lambda: access) if held_stage == "source_protection" else None,
+        )
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        heartbeat = asyncio.Event()
+        asyncio.get_running_loop().call_soon(heartbeat.set)
+        await asyncio.wait_for(heartbeat.wait(), timeout=1)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not private_dir.exists()
+        assert terminal_registry.active_conversation_ids() == []
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+async def test_cancelled_shared_environment_resolution_keeps_loop_responsive(
+    tmp_path: Path,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    terminal_registry = TerminalRegistry()
+
+    def resolve_environment(_session: str, _spec: OSEnvSpec) -> OSEnvironment:
+        started.set()
+        assert release.wait(timeout=5)
+        return cast(OSEnvironment, object())
+
+    terminal_registry.environment_resolver = resolve_environment
+    spec = TerminalEnvSpec(
+        command="cat",
+        os_env=OSEnvSpec(
+            cwd=str(tmp_path),
+            sandbox=OSEnvSandboxSpec(
+                type="linux_bwrap",
+                write_paths=[WritePathSpec(str(tmp_path), copy_on_write=True)],
+            ),
+        ),
+    )
+    launch = asyncio.create_task(terminal_registry.launch("owned-session", "shell", "main", spec))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        heartbeat = asyncio.Event()
+        asyncio.get_running_loop().call_soon(heartbeat.set)
+        await asyncio.wait_for(heartbeat.wait(), timeout=1)
+        launch.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await launch
+        assert terminal_registry.active_conversation_ids() == []
+    finally:
+        release.set()
+
+
 @requires_tmux
 async def test_missing_tmux_during_spawn_releases_private_resources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    backend = TmuxTerminalMuxBackend()
-    created = _capture_instances(monkeypatch, backend)
-    terminal_registry = TerminalRegistry(backend=backend)
+    created = _capture_instances(monkeypatch)
+    terminal_registry = TerminalRegistry()
     empty_bin = tmp_path / "empty-bin"
     empty_bin.mkdir()
     caplog.set_level(logging.WARNING, logger=registry.__name__)
@@ -125,14 +227,16 @@ async def test_cleanup_failure_keeps_original_launch_error(
             raise RuntimeError("synthetic-private-cleanup-error")
 
     monkeypatch.setattr(instance, "close", close)
-    backend = SimpleNamespace(create=lambda *_a, **_k: (instance, tmp_path))
+    monkeypatch.setattr(
+        registry,
+        "create_terminal_instance",
+        lambda *_a, **_k: TerminalCreateResult(instance, tmp_path),
+    )
     monkeypatch.setattr(registry, "_CLOSE_TIMEOUT_S", 0.02)
     caplog.set_level(logging.WARNING, logger=registry.__name__)
 
     with pytest.raises(FileNotFoundError) as raised:
-        await TerminalRegistry(backend=backend).launch(
-            "owned-session", "shell", "main", _spec(tmp_path)
-        )
+        await TerminalRegistry().launch("owned-session", "shell", "main", _spec(tmp_path))
 
     assert raised.value is original
     record = _launch_failed_event(caplog)
@@ -165,15 +269,17 @@ async def test_close_outliving_its_grace_is_retained_and_logged(
         raise RuntimeError("synthetic-private-cleanup-error")
 
     monkeypatch.setattr(instance, "close", close)
-    backend = SimpleNamespace(create=lambda *_a, **_k: (instance, tmp_path))
+    monkeypatch.setattr(
+        registry,
+        "create_terminal_instance",
+        lambda *_a, **_k: TerminalCreateResult(instance, tmp_path),
+    )
     monkeypatch.setattr(registry, "_CLOSE_TIMEOUT_S", 0.02)
     caplog.set_level(logging.WARNING, logger=registry.__name__)
 
     preexisting_closes = set(registry._ABANDONED_CLOSES)
     with pytest.raises(FileNotFoundError) as raised:
-        await TerminalRegistry(backend=backend).launch(
-            "owned-session", "shell", "main", _spec(tmp_path)
-        )
+        await TerminalRegistry().launch("owned-session", "shell", "main", _spec(tmp_path))
 
     try:
         assert raised.value is original
@@ -215,11 +321,15 @@ async def test_caller_cancellation_during_cleanup_finishes_close_then_propagates
         closed = True
 
     monkeypatch.setattr(instance, "close", close)
-    backend = SimpleNamespace(create=lambda *_a, **_k: (instance, tmp_path))
+    monkeypatch.setattr(
+        registry,
+        "create_terminal_instance",
+        lambda *_a, **_k: TerminalCreateResult(instance, tmp_path),
+    )
     caplog.set_level(logging.WARNING, logger=registry.__name__)
 
     task = asyncio.create_task(
-        TerminalRegistry(backend=backend).launch("owned-session", "shell", "main", _spec(tmp_path))
+        TerminalRegistry().launch("owned-session", "shell", "main", _spec(tmp_path))
     )
     try:
         await asyncio.wait_for(close_started.wait(), timeout=5)
@@ -249,9 +359,13 @@ async def test_immediate_exit_closes_once_and_keeps_exit_evidence(
     monkeypatch.setattr(instance, "is_alive", AsyncMock(return_value=False))
     close = AsyncMock()
     monkeypatch.setattr(instance, "close", close)
-    backend = SimpleNamespace(create=lambda *_a, **_k: (instance, tmp_path))
+    monkeypatch.setattr(
+        registry,
+        "create_terminal_instance",
+        lambda *_a, **_k: TerminalCreateResult(instance, tmp_path),
+    )
     caplog.set_level(logging.WARNING, logger=registry.__name__)
-    terminal_registry = TerminalRegistry(backend=backend)
+    terminal_registry = TerminalRegistry()
 
     with pytest.raises(registry.TerminalExitedDuringLaunch) as raised:
         await terminal_registry.launch("owned-session", "shell", "main", _spec(tmp_path))
@@ -275,8 +389,7 @@ async def test_cancelled_launch_reaps_real_tmux(
     cancel_stage: str,
     program_status_app: str | None,
 ) -> None:
-    backend = TmuxTerminalMuxBackend()
-    created = _capture_instances(monkeypatch, backend)
+    created = _capture_instances(monkeypatch)
     caplog.set_level(logging.INFO, logger=registry.__name__)
     reached = asyncio.Event()
     release = asyncio.Event()
@@ -304,7 +417,7 @@ async def test_cancelled_launch_reaps_real_tmux(
 
     monkeypatch.setattr(TerminalInstance, "launch", launch)
     monkeypatch.setattr(TerminalInstance, "is_alive", alive)
-    terminal_registry = TerminalRegistry(backend=backend)
+    terminal_registry = TerminalRegistry()
     task = asyncio.create_task(
         terminal_registry.launch(
             "owned-session",

@@ -27,26 +27,23 @@ class _LaunchEnvironment:
 
 
 _SCRIPT_EDITS = (
-    ("import json\nimport subprocess\n", "import json\nimport os\nimport subprocess\n"),
+    ("import json\nimport subprocess\n", "import json\nimport os\nimport subprocess\n", 1),
     (
         '            path = decode(data["path"])\n',
         '            path = decode(data["path"])\n'
         '            if os.sep == "\\\\":\n'
         '                path = path.replace("\\\\", "/")\n',
+        1,
     ),
-    (
-        '{"matches": matches, "truncated": truncated, "warning": warning}, ensure_ascii=False\n',
-        '{"matches": matches, "truncated": truncated, "warning": warning},\n'
-        '    ensure_ascii=(os.sep == "\\\\"),\n',
-    ),
+    ("ensure_ascii=False", 'ensure_ascii=(os.sep == "\\\\")', 2),
 )
 
 
 def search_script(original: str) -> str:
     """Return the ripgrep helper script with forward-slash paths and ASCII JSON on Windows."""
     script = original
-    for old, new in _SCRIPT_EDITS:
-        if script.count(old) != 1:
+    for old, new, count in _SCRIPT_EDITS:
+        if script.count(old) != count:
             raise RuntimeError("upstream changed the content-search script; update the edits")
         script = script.replace(old, new)
     return script

@@ -62,7 +62,7 @@ def test_exec_launcher_on_windows_emits_a_runnable_cmd_script(monkeypatch) -> No
         # back doubled so cmd.exe doesn't expand it as a variable.
         assert "format='%(message)s'" not in script, script
         assert "format='%%(message)s'" in script, script
-        assert f'"{sys.executable}" -c "' in script, script
+        assert f'"{sys.executable}" -I -c "' in script, script
         assert script.rstrip("\r\n").endswith("%*"), script
     finally:
         with contextlib.suppress(OSError):

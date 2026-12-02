@@ -49,7 +49,7 @@ register(
         _REGISTRY,
         "create_terminal_instance",
         _create_terminal_instance,
-        "40fbf541b5857fe4",
+        "138432edccd296df",
         "dispatch terminal creation to the mux backend of the launching registry",
     )
 )
@@ -58,7 +58,7 @@ register(
         _REGISTRY,
         "TerminalRegistry.__init__",
         _registry_init,
-        "613eb37a5182e8f9",
+        "80aff2a5a910a29b",
         "add the backend option",
     )
 )
@@ -67,7 +67,7 @@ register(
         _REGISTRY,
         "TerminalRegistry.launch",
         _registry_launch,
-        "c961a08c18853cfd",
+        "12f85e3736b4a43a",
         "scope the mux backend to one launch",
     )
 )

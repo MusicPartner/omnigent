@@ -75,7 +75,7 @@ class TmuxTerminalMuxBackend:
             session_key,
             spec,
             parent_os_env_spec=parent_os_env,
-            **({"parent_environment": parent_environment} if parent_environment else {}),
+            parent_environment=parent_environment,
             cwd_override=cwd_override,
             sandbox_override=sandbox_override,
             conversation_link=conversation_link,

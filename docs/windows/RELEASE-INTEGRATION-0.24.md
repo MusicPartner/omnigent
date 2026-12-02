@@ -1,0 +1,116 @@
+# Windows release integration record: upstream v0.24.0
+
+Status: merge in progress on `windows-parity/v0.24-integration`. Version and lock resolution is done. Test conflicts, the registry fingerprint review and the CI release profile are in progress. Push and Actions dispatch are pending maintainer confirmation.
+
+## Scope and refs
+
+- Date, operator and request: 2026-12-02; coding agent; upstream stable release integration into the Windows fork.
+- Fork source branch/full SHA: `windows-parity/v0.23-integration` at `5a14531b226016f0dcaaf5d07593b85a9d0481f0` (validated checkpoint `50a9a3f7b` plus docs).
+- Previous upstream stable tag/full SHA: v0.23.0 `033963227a3b54803ae00c5ef0f0f6fe97f5549d`.
+- Actual Git merge base/full SHA: `4cd6dc5832d08c21e3ed0b9f5bdfd6021227c07e`, the commit before the v0.23 release bump. The fork has 174 commits since this base.
+- Target upstream tag/full SHA and provenance: v0.24.0 `0814a5599d516862ab6e1bfd5e5c09a31f76c559`, local ref `refs/upstream-release/v0.24.0`. The tag was cut from upstream main at `b4d8705dd` (2026-11-30). It has a release commit and two cherry-picked fixes: workspace file handles during transfers, and local config reads anchored to workspace directories. Upstream commits from v0.23.0 to v0.24.0: 566.
+- Selected strategy: history-preserving merge in the single checkout. Replay was not used.
+  - `git switch -c windows-parity/v0.24-integration 5a14531b226016f0dcaaf5d07593b85a9d0481f0`
+  - `git merge --no-ff refs/upstream-release/v0.24.0` (in progress)
+- Recoverable source ref: `windows-parity/v0.23-integration` stays at `5a14531b2`. Rollback is to switch back to it and delete the unpushed integration branch.
+- Foreign edits, worktrees and installations to preserve: other agents edit other files during the merge. No stash, checkout, reset, add or commit is run outside the integration work.
+- Worktree: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\upstream-pr-20261202\wt` on branch `fix/command-text-helper` (based on upstream main). It holds the upstream command-text change. It is separate from this integration and is removed after that change is pushed.
+- Evidence folder: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v024-integration-20261202\`.
+- Current permissions: plan, merge and local commits on `windows-parity/v0.24-integration` are allowed. Pushes and manual Actions dispatch on this branch are allowed within a budget of 10 rounds (maintainer, 2026-12-02).
+- Accepted differences, exclusions and policy-blocked resources: none decided.
+- Missing/partial history and evidence: none known. Pending.
+- Original v0.14 contracts, later extensions and current owner mapping: see [WINDOWS-INTEGRATION-MAP.json](WINDOWS-INTEGRATION-MAP.json).
+
+## Isolation readiness
+
+- Central patch registry (`omnigent/_fork/`) was in place before the merge.
+- Dry merge after isolation: 15 conflicting files, 0 needing source work. For comparison, v0.23 started at 70 conflicted files and had 34 after isolation.
+- Conflict classes:
+  - version/lock: 6 files
+  - fork-edited upstream tests: 9 files
+  - shared policy production code: 0
+  - other: 0 (the chatStore test is listed under tests)
+- Clean-merging overlap list (`isolation-footprint.ps1`) and files audited: pending.
+- Overrides, wrappers and rebinding checked against target symbols/signatures: pending (post-merge registry fingerprint review).
+- New upstream hooks/call sites lacking a Windows transport: pending.
+- Remaining isolation deferred: pending.
+
+## Per-file merge plan
+
+Method for every row: take upstream, then re-apply only the listed fork items. Status values are `done`, `in progress` or `pending`.
+
+| Path | Class | Disposition | Status |
+| --- | --- | --- | --- |
+| `pyproject.toml` | version-lock | Take upstream. Re-add the Windows-only `distlib>=0.4` test dependency and the `omnigent.resources.windows_launcher` package-data line. | done |
+| `integrations/slack/pyproject.toml` | version-lock | Take upstream. No fork-only delta. | done |
+| `sdks/python-client/pyproject.toml` | version-lock | Take upstream. No fork-only delta. | done |
+| `sdks/ui/pyproject.toml` | version-lock | Take upstream. No fork-only delta. | done |
+| `omnigent/version.py` | version-lock | Take upstream. | done |
+| `uv.lock` | version-lock | Regenerated with the CI-pinned uv 0.13.4. The only difference from upstream is four distlib entries. Not hand-merged. | done |
+| `tests/e2e_ui/conftest.py` | fork-test | Take upstream; re-apply fork hunks. | in progress |
+| `tests/inner/test_claude_sdk_executor.py` | fork-test | Take upstream; re-apply fork hunks. | in progress |
+| `tests/inner/test_codex_worker_containment.py` | fork-test | Take upstream; re-apply fork hunks. | in progress |
+| `tests/inner/test_model_auth.py` | fork-test | Take upstream; re-apply fork hunks. | in progress |
+| `tests/inner/test_sandbox.py` | fork-test | Take upstream; re-apply fork hunks. | in progress |
+| `tests/inner/test_terminal.py` | fork-test | Take upstream; re-apply fork hunks (terminal tests agent). | in progress |
+| `tests/runtime/harnesses/test_executor_adapter.py` | fork-test | Take upstream; re-apply fork hunks. | in progress |
+| `tests/terminals/test_launch_failure_cleanup.py` | fork-test | Take upstream; re-apply fork hunks. | in progress |
+| `web/src/store/chatStore.test.ts` | fork-test (web) | Port the fork test to the upstream store (OPEN-WORK W-084). | pending |
+
+## Version/lock resolution
+
+1. Took upstream for all six version and lock files: `pyproject.toml`, `integrations/slack/pyproject.toml`, `sdks/python-client/pyproject.toml`, `sdks/ui/pyproject.toml`, `omnigent/version.py`, `uv.lock`.
+2. Re-added two fork lines in `pyproject.toml`:
+   - `distlib>=0.4; sys_platform == 'win32'` in the test extra.
+   - `omnigent.resources.windows_launcher` package data.
+3. Regenerated `uv.lock` with the CI-pinned uv 0.13.4. The only difference from upstream is four distlib entries.
+4. Sync check (`uv sync --locked --group dev --extra tracing`) and wheel content check: pending.
+
+## Post-merge checklist
+
+- [ ] Registry fingerprint review (skill procedure "After merging an upstream release"): pending.
+- [ ] Isolation footprint audit (`isolation-footprint.ps1`): pending.
+- [ ] Platform-marker audit (`audit-platform-markers.py`): pending.
+- [ ] Contracts and delta audits: pending.
+- [ ] Test conflicts resolved and re-applied (9 files): pending.
+- [ ] chatStore test port (W-084): pending.
+- [ ] CI v0.24 release profile: in progress.
+- [ ] Local ruff, pyrefly and vitest runs on the merged tree: pending.
+- [ ] Merge commit created (`--no-ff`): pending.
+
+## Shared permission and attempt budget
+
+| Round | Permission/counting rule | Source SHA | Push/dispatch/run IDs | Outcome | Remaining |
+| --- | --- | --- | --- | --- | --- |
+
+Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). No rounds used yet.
+
+## Validation evidence
+
+| Source SHA | Platform/selection | Exact command/run URL | Passed/skipped/deselected/errors | Raw summary/JUnit | Limits |
+| --- | --- | --- | --- | --- | --- |
+| pending | pending | pending | pending | pending | pending |
+
+- Input closure unchanged since earlier checks, with path/diff evidence: pending.
+- Earlier runs not relabeled as final-source results: pending.
+- Policy-blocked scope, independent permitted checks and unrun hooks: pending.
+
+## Human acceptance
+
+- Fresh Claude/Codex/Copilot sessions and supported economical models: pending.
+- Other-drive/space/Unicode workspace, breadcrumbs and worktrees: pending.
+- Two-pane short/multiline/large paste and chat resume: pending.
+- Native shell command, Stop Session and follow-up: pending.
+- Desktop Quit, owned descendant exit and independent CLI survival: pending.
+- Image/ZIP reads and Stop/resume in the actual vendor sandbox: pending.
+- Unperformed checks and intentional support limits: pending.
+
+## Handover
+
+- Final refs, topic dispositions and differences: pending.
+- Workspace state after cleanup (`git worktree list`, `git branch -vv`, stashes, `git status --short`): pending.
+- Worktrees/branches/stashes created in this integration and whether each was removed: the upstream command-text worktree is removed after its change is pushed.
+- Next exact step: finish the test conflicts, the registry fingerprint review and the CI release profile, then run the post-merge checklist.
+- Remaining permissions/attempts and decisions: 10 rounds approved 2026-12-02; none used.
+- Config/data backup and rollback without downgrading migrated databases: pending.
+- Superseded assumptions and evidence: none yet.

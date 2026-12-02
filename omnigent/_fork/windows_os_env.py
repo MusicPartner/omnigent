@@ -11,6 +11,7 @@ from omnigent._fork.patches import Patch, register
 _OS_ENV = "omnigent.inner.os_env"
 _FILESYSTEM = "omnigent.runner.environment_filesystem"
 _SEARCH = "omnigent.runner.content_search"
+_SEARCH_SOURCE = "omnigent.workspace_content_search"
 _LOCAL = "omnigent.tools.local"
 
 
@@ -153,7 +154,7 @@ register(
 )
 register(
     Patch(
-        _SEARCH,
+        _SEARCH_SOURCE,
         "_SEARCH_SCRIPT",
         _search_script,
         None,
@@ -175,7 +176,7 @@ register(
         _SEARCH,
         "search_content",
         _search_content,
-        "82823a4365557969",
+        "048f6ad032e464be",
         "search a local Windows workspace by argv instead of a shell",
     )
 )

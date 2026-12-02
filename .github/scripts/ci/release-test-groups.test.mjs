@@ -192,7 +192,7 @@ test("isolation branch runs source-matched contracts and exact branch-only audit
   assert.match(workflow, /baseline="\$RELEASE_BASELINE_SHA"/);
   assert.match(
     workflow,
-    /if: \$\{\{ github\.ref == 'refs\/heads\/windows-parity\/v0\.19-isolation-p1-p2' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.20-integration' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.20-isolation-p3-p5' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.23-integration' \}\}/,
+    /if: \$\{\{ github\.ref == 'refs\/heads\/windows-parity\/v0\.19-isolation-p1-p2' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.20-integration' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.20-isolation-p3-p5' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.23-integration' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.24-integration' \}\}/,
   );
   const profiles = JSON.parse(
     readFileSync(path.join(SCRIPT_DIRECTORY, "release-profiles.json"), "utf8"),
@@ -207,7 +207,7 @@ test("isolation branch runs source-matched contracts and exact branch-only audit
   );
   assert.match(
     workflow,
-    /if: \$\{\{ github\.ref == 'refs\/heads\/windows-parity\/v0\.20-integration' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.20-isolation-p3-p5' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.23-integration' \}\}/g,
+    /if: \$\{\{ github\.ref == 'refs\/heads\/windows-parity\/v0\.20-integration' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.20-isolation-p3-p5' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.23-integration' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.24-integration' \}\}/g,
   );
   assert.match(workflow, /git merge-base --is-ancestor "\$baseline" "\$RELEASE_CANDIDATE_SHA"/);
   assert.match(workflow, /--ref "\$GITHUB_REF" --candidate-sha "\$GITHUB_SHA"/);
@@ -220,7 +220,7 @@ test("maintenance candidate buffer owner and paste safety run on both contract p
   const job = jobSection("terminal-preparation-contracts", "focused-linux");
   assert.match(job, /os: \[ubuntu-24\.04, windows-2025\]/);
   const step = stepSection(job, "Verify candidate buffer routing and paste failure safety");
-  assert.match(step, /if: \$\{\{ github\.ref == 'refs\/heads\/windows-parity\/v0\.20-isolation-p3-p5' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.23-integration' \}\}/);
+  assert.match(step, /if: \$\{\{ github\.ref == 'refs\/heads\/windows-parity\/v0\.20-isolation-p3-p5' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.23-integration' \|\| github\.ref == 'refs\/heads\/windows-parity\/v0\.24-integration' \}\}/);
   assert.match(step, /tests\/test_native_mux\.py/);
   assert.match(step, /::test_inject_user_message_pastes_content_then_submits/);
   assert.match(step, /::test_inject_user_message_buffer_failure_cleans_file_without_submitting/);

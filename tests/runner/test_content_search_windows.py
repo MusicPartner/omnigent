@@ -12,9 +12,10 @@ import pytest
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.os_env import CallerProcessOSEnvironment, OSEnvironment, create_os_environment
-from omnigent.runner.content_search import _SEARCH_SCRIPT, search_content
+from omnigent.runner.content_search import search_content
 from omnigent.runner.environment_filesystem import _python_script_command
 from omnigent.runner.python_probe import windows_python_argv
+from omnigent.workspace_content_search import content_search_script
 
 
 @pytest.mark.parametrize(("windows", "local"), [(True, True), (False, True), (True, False)])
@@ -23,14 +24,16 @@ async def test_content_search_transport_follows_execution_environment(
     monkeypatch: pytest.MonkeyPatch, windows: bool, local: bool
 ) -> None:
     environment = Mock(spec=CallerProcessOSEnvironment if local else OSEnvironment)
-    environment.shell = AsyncMock(return_value={"stdout": '{"matches": []}'})
-    environment.launch_command = AsyncMock(return_value={"stdout": '{"matches": []}'})
+    summary = {"stdout": '{"truncated": false, "warning": null}\n'}
+    environment.shell = AsyncMock(return_value=summary)
+    environment.launch_command = AsyncMock(return_value=summary)
     monkeypatch.setattr("omnigent.runner.content_search.IS_WINDOWS", windows)
-    assert await search_content(environment, "needle") == {"matches": []}
-    script = (
-        "query = 'needle'\ncase_sensitive = False\n"
-        "regex = False\nlimit = 500\nglob_args = []\n" + _SEARCH_SCRIPT
-    )
+    assert await search_content(environment, "needle") == {
+        "matches": [],
+        "truncated": False,
+        "warning": None,
+    }
+    script = content_search_script("needle")
     if windows and local:
         environment.launch_command.assert_awaited_once_with(
             [sys.executable, "-I", "-X", "utf8", "-c", script],
