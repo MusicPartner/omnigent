@@ -35,18 +35,14 @@ import argparse
 import contextlib
 import json
 import os
-import shutil
-import subprocess as subprocess  # re-exported for tests that patch it
+import shlex
 import sys
 import threading
 import time
 from pathlib import Path
 from urllib import error, request
 
-from omnigent._platform import IS_WINDOWS
-from omnigent.native.mux import terminal_mux_command
-from omnigent.native.shell import shell_join
-from omnigent.native.windows_cost_popup import windows_popup_command
+from omnigent.native import windows_cost_popup as _wcp
 
 # Timeout for the (fast, local) ``tmux list-clients`` lookup the launcher
 # runs before popping a modal.
@@ -106,7 +102,7 @@ def _list_tmux_clients(socket_path: str, tmux_target: str) -> list[str]:
     try:
         proc = subprocess.run(
             [
-                *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+                *_wcp.mux_command(globals(), socket_path),
                 "list-clients",
                 "-t",
                 tmux_target,
@@ -144,7 +140,7 @@ def _tmux_window_activity_at(socket_path: str, tmux_target: str) -> float | None
     try:
         proc = subprocess.run(
             [
-                *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+                *_wcp.mux_command(globals(), socket_path),
                 "display-message",
                 "-p",
                 "-t",
@@ -190,7 +186,7 @@ def _tmux_last_client_input_at(socket_path: str, tmux_target: str) -> float | No
     try:
         proc = subprocess.run(
             [
-                *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+                *_wcp.mux_command(globals(), socket_path),
                 "list-clients",
                 "-t",
                 tmux_target,
@@ -221,11 +217,7 @@ def _tmux_last_client_input_at(socket_path: str, tmux_target: str) -> float | No
 
 def _popup_command(argv: list[str]) -> str | None:
     """Serialize for tmux sh or psmux's fixed pwsh popup consumer."""
-    if not IS_WINDOWS:
-        return shell_join(argv, consumer="posix")
-    if shutil.which("pwsh") is None:
-        return None
-    return windows_popup_command(argv, shell_join=shell_join)
+    return _wcp.build_popup_command(globals(), argv)
 
 
 def launch_cost_popup(
@@ -294,9 +286,7 @@ def launch_cost_popup(
     ]
     if policy_name:
         argv += ["--policy-name", policy_name]
-    inner_cmd = _popup_command(argv)
-    if inner_cmd is None:
-        return
+    inner_cmd = shlex.join(argv)
     for client in clients:
         # ``-c`` targets a specific attached client (required: the runner
         # invoking this is not a tmux client). ``-E`` closes the popup when
@@ -304,7 +294,7 @@ def launch_cost_popup(
         # percentage args are tmux >= 3.2). The inner command is one
         # shell-string run via /bin/sh.
         cmd = [
-            *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+            *_wcp.mux_command(globals(), socket_path),
             "display-popup",
             "-E",
             "-c",
@@ -369,12 +359,10 @@ def launch_blocked_notice(
     ]
     if policy_name:
         argv += ["--policy-name", policy_name]
-    inner_cmd = _popup_command(argv)
-    if inner_cmd is None:
-        return
+    inner_cmd = shlex.join(argv)
     for client in clients:
         cmd = [
-            *terminal_mux_command(socket_path, windows=IS_WINDOWS),
+            *_wcp.mux_command(globals(), socket_path),
             "display-popup",
             "-E",
             "-c",

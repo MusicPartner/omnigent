@@ -4041,10 +4041,6 @@ def _build_host_daemon_env(
             or key in forwarded_names
             or key.startswith(daemon_env_prefixes)
         }
-    # Detached Windows processes choose the ANSI code page for redirected
-    # stdio. Default to UTF-8 unless the user chose a PYTHONUTF8 value.
-    if IS_WINDOWS:
-        env.setdefault("PYTHONUTF8", "1")
     # The daemon outlives the dispatch that spawned it and is reused by later
     # invocations, so a dispatch-scoped caller trace context must not stick to
     # it — a reused daemon would funnel every later run into the first
@@ -4642,10 +4638,10 @@ def _bind_server_listener(host: str, port: int) -> Iterator[socket.socket]:
     :returns: The bound listener owned by this context manager.
     :raises click.ClickException: If the host/port cannot be bound.
     """
-    from omnigent.host.windows_sockets import set_listener_reuse_option
-
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family=family, type=socket.SOCK_STREAM) as listener:
+        from omnigent.host.windows_sockets import set_listener_reuse_option
+
         set_listener_reuse_option(listener)
         try:
             listener.bind((host, port))
