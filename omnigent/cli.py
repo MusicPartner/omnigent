@@ -15100,9 +15100,9 @@ from omnigent.host import windows_daemon as _wd  # noqa: E402
 from omnigent.inner.windows_shutdown_cli import register_shutdown_command  # noqa: E402
 
 _stop_spawned_host_daemon_process = _wd.stop_spawned_host_daemon_process(
-    _stop_spawned_host_daemon_process
+    _stop_spawned_host_daemon_process, cli_module=sys.modules[__name__]
 )
-_terminate_daemon = _wd.terminate_daemon(_terminate_daemon)
+_terminate_daemon = _wd.terminate_daemon(_terminate_daemon, cli_module=sys.modules[__name__])
 register_shutdown_command(_internal)
 
 

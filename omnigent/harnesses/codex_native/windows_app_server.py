@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import functools
 import json
 import os
 import shlex
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
@@ -93,13 +93,17 @@ def _wrap_terminal_env(
 ) -> Callable[[Any], dict[str, str]]:
     @functools.wraps(original)
     def codex_terminal_env(app_server: Any) -> dict[str, str]:
+        if not module.IS_WINDOWS:
+            return original(app_server)
         env = prepare_native_powershell_env(
             {**app_server.env, "CODEX_HOME": str(app_server.codex_home)},
             installation_env=os.environ,
         )
-        result = original(SimpleNamespace(env=env, codex_home=app_server.codex_home))
-        if module.IS_WINDOWS:
-            result.update({key: value for key, value in env.items() if key.casefold() == "path"})
+        prepared = copy.copy(app_server)
+        # object.__setattr__ also covers a frozen app-server wrapper.
+        object.__setattr__(prepared, "env", env)
+        result = original(prepared)
+        result.update({key: value for key, value in env.items() if key.casefold() == "path"})
         return result
 
     return codex_terminal_env

@@ -12,9 +12,7 @@ import asyncio
 import contextlib
 import logging
 import subprocess
-import sys
 from collections.abc import Callable
-from types import ModuleType
 from typing import Any
 
 import click
@@ -114,19 +112,18 @@ def with_shutdown_listener(server: Any) -> Any:
     return server
 
 
-def _cli() -> ModuleType:
-    return sys.modules["omnigent.cli"]
-
-
-def stop_spawned_host_daemon_process(upstream: Callable[..., None]) -> Callable[..., None]:
+def stop_spawned_host_daemon_process(
+    upstream: Callable[..., None], *, cli_module: Any
+) -> Callable[..., None]:
     """Wrap ``cli._stop_spawned_host_daemon_process`` for Windows.
 
     :param upstream: The POSIX implementation.
+    :param cli_module: The module object that binds the wrapper (``python -m`` safe).
     :returns: A function that closes the spawned daemon tree on Windows.
     """
 
     def _stop(spawned: Any, **kwargs: Any) -> None:
-        if not _cli().IS_WINDOWS:
+        if not cli_module.IS_WINDOWS:
             upstream(spawned, **kwargs)
             return
         from omnigent.inner.windows_process_shutdown import stop_process, stop_processes
@@ -143,15 +140,16 @@ def stop_spawned_host_daemon_process(upstream: Callable[..., None]) -> Callable[
     return _stop
 
 
-def terminate_daemon(upstream: Callable[..., str]) -> Callable[..., str]:
+def terminate_daemon(upstream: Callable[..., str], *, cli_module: Any) -> Callable[..., str]:
     """Wrap ``cli._terminate_daemon`` to stop a verified daemon tree on Windows.
 
-    :param upstream: The POSIX implementation (also handles stale records).
+    :param upstream: The POSIX implementation (used off Windows only).
+    :param cli_module: The module object that binds the wrapper (``python -m`` safe).
     :returns: A function that pins the daemon's creation time before stopping it.
     """
 
     def _terminate(record: Any, *, force: bool, **kwargs: Any) -> str:
-        cli = _cli()
+        cli = cli_module
         if not cli.IS_WINDOWS:
             return upstream(record, force=force, **kwargs)
         try:
@@ -162,7 +160,15 @@ def terminate_daemon(upstream: Callable[..., str]) -> Callable[..., str]:
         except psutil.AccessDenied as exc:
             raise click.ClickException(f"Cannot verify daemon {record.pid} ownership.") from exc
         if not cli._pid_is_recorded_daemon(record):
-            return upstream(record, force=force, **kwargs)
+            # Decide once: a stale record is dropped here, never signalled by POSIX code.
+            if cli._pid_alive(record.pid):
+                click.echo(
+                    f"Skipping stale daemon record for {cli._host_display_url(record.target)!r}: "
+                    f"{cli._describe_pid(record.pid)} is not this daemon (pid recycled).",
+                    err=True,
+                )
+            cli._delete_daemon_record(record)
+            return cli._STOP_DROPPED_STALE
         from omnigent.inner.windows_process_shutdown import stop_process
 
         if stop_process(record.pid, expected_create_time=birth, grace_seconds=35.0, force=force):

@@ -53,16 +53,17 @@ def tmux_alias_is_psmux(which: Callable[[str], str | None] | None = None) -> boo
 def native_harness_unavailable_reason(
     harness: str,
     *,
-    windows: bool = IS_WINDOWS,
+    windows: bool | None = None,
     which: Callable[[str], str | None] | None = None,
 ) -> str | None:
     """Return why a native *harness* cannot run on Windows, or ``None`` when it can.
 
     :param harness: Canonical native spelling, e.g. ``"cursor-native"``.
-    :param windows: Whether the host is native Windows; POSIX always returns ``None``.
+    :param windows: Whether the host is native Windows (default: this module's ``IS_WINDOWS``,
+        read at call time); POSIX always returns ``None``.
     :param which: Executable resolver override for tests.
     """
-    if not windows:
+    if not (IS_WINDOWS if windows is None else windows):
         return None
     base = _base_name(harness)
     if base is None:
@@ -79,3 +80,16 @@ def native_harness_unavailable_reason(
             "alias. Install psmux so tmux.exe sits next to psmux.exe and is on PATH."
         )
     return None
+
+
+def ensure_native_harness_available(harness: str) -> None:
+    """Fail a native start with the gate's reason when *harness* cannot run on Windows.
+
+    :param harness: Canonical native spelling, e.g. ``"cursor-native"``.
+    :raises OmnigentError: ``HARNESS_NOT_CONFIGURED`` carrying the reason text.
+    """
+    reason = native_harness_unavailable_reason(harness)
+    if reason:
+        from omnigent.errors import ErrorCode, OmnigentError
+
+        raise OmnigentError(reason, code=ErrorCode.HARNESS_NOT_CONFIGURED)

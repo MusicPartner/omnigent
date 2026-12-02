@@ -76,6 +76,7 @@ from omnigent.host.harness_startup import env_wrapper_chdir, env_wrapper_environ
 from omnigent.inference_config import ModelNotAllowedError
 from omnigent.inner.terminal import build_terminal_os_env_spec, terminal_pane_environment
 from omnigent.models.model_override import validate_model_override
+from omnigent.native import windows_harness_gate
 from omnigent.native.failure_telemetry import (
     FailureContext,
     exception_code_origin,
@@ -11019,6 +11020,7 @@ async def _launch_native_terminal(
             return None
         _publish_terminal_pending(ctx.publish_event, ctx.session_id, True)
         try:
+            windows_harness_gate.ensure_native_harness_available(harness_name)
             if build_context is not None:
                 ctx = await build_context(ctx)
             elif resolve_agent_spec is not None:
