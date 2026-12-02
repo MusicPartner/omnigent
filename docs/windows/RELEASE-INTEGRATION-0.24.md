@@ -82,8 +82,9 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 
 | Round | Permission/counting rule | Source SHA | Push/dispatch/run IDs | Outcome | Remaining |
 | --- | --- | --- | --- | --- | --- |
+| 1 | Push plus Fork and Lint dispatch | `c7d89f736` (merge) | fork 46977386921, lint 46977394995 | Lint green. Both contract jobs failed two fork contract tests: the backend passed an explicit `parent_environment=None` (a typing fix had made it unconditional), and the registry test passed a cwd and sandbox override that v0.24 now validates before delegating. Fixed in the next commit | 9 |
 
-Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). No rounds used yet.
+Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
 ## Validation evidence
 

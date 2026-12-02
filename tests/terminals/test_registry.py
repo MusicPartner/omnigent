@@ -362,7 +362,9 @@ async def test_launch_forwards_backend_context_and_assigns_lifecycle_before_laun
         ),
     )
     parent_environment = Mock(spec=OSEnvironment)
-    spec = TerminalEnvSpec(command="bash")
+    # The registry validates overrides before delegating.
+    # A copy-on-write parent forbids a sandbox override.
+    spec = TerminalEnvSpec(command="bash", allow_cwd_override=True)
     instance = TerminalInstance(
         name=terminal_name,
         session_key=session_key,
@@ -399,7 +401,6 @@ async def test_launch_forwards_backend_context_and_assigns_lifecycle_before_laun
         spec,
         parent_os_env=parent_os_env,
         cwd_override="child-cwd",
-        sandbox_override="none",
         program_status_app="claude-code",
     )
 
@@ -413,7 +414,7 @@ async def test_launch_forwards_backend_context_and_assigns_lifecycle_before_laun
         parent_os_env=parent_os_env,
         parent_environment=parent_environment,
         cwd_override="child-cwd",
-        sandbox_override="none",
+        sandbox_override=None,
         conversation_link="/c/conv_contract",
     )
     assert backend.create.call_args.kwargs["parent_environment"] is parent_environment
