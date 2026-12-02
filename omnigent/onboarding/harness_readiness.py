@@ -233,7 +233,7 @@ def _harness_availability_core(harness: str) -> HarnessAvailability:
         ``False`` or a reason string otherwise.
     """
     canonical = _canonical_harness(harness)
-    if canonical in NATIVE_HARNESSES and not native_terminal_supported():
+    if canonical in NATIVE_HARNESSES and not native_harness_terminal_supported(canonical):
         # Windows native harnesses need psmux before binary/auth probes can apply.
         return False
     if canonical == "acp":
@@ -896,6 +896,17 @@ def native_terminal_supported() -> bool:
     return supported()
 
 
+def native_harness_terminal_supported(canonical: str) -> bool:
+    """Report whether *canonical* can run natively here (psmux plus per-harness gate)."""
+    from omnigent.native import windows_harness_gate
+
+    return (
+        native_terminal_supported()
+        and windows_harness_gate.native_harness_unavailable_reason(canonical, windows=IS_WINDOWS)
+        is None
+    )
+
+
 def _harness_readiness_cache_key(canonical: str) -> tuple[str, ...]:
     """Keep Windows-native readiness separate and sensitive to psmux presence."""
     if IS_WINDOWS and canonical in NATIVE_HARNESSES:
@@ -983,7 +994,7 @@ def _cli_family_availability(canonical: str, install_key: str) -> HarnessAvailab
 
 def _harness_availability(canonical: str) -> HarnessAvailability:
     """Return picker-facing availability for one canonical harness spelling."""
-    if canonical in NATIVE_HARNESSES and not native_terminal_supported():
+    if canonical in NATIVE_HARNESSES and not native_harness_terminal_supported(canonical):
         return False
     if _is_codex_family_harness(canonical):
         from omnigent.harnesses.codex_native.main import _codex_auth_unavailable_reason

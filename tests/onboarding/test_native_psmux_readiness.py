@@ -34,9 +34,14 @@ def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
         {key: lambda: True for key in readiness._FAMILY_CREDENTIAL_CHECK},
     )
     monkeypatch.setattr(codex, "_codex_auth_unavailable_reason", lambda: None)
+    from omnigent.native import windows_harness_gate as gate
+
+    monkeypatch.setattr(gate, "tmux_alias_is_psmux", lambda which=None: True)
     canonical = readiness._canonical_harness(harness)
-    assert readiness.harness_is_configured(harness) is True
-    assert readiness._harness_availability(canonical) is True
+    # Load-buffer bridges stay unavailable on Windows until a live check passes.
+    expected = gate.native_harness_unavailable_reason(canonical, windows=True) is None
+    assert readiness.harness_is_configured(harness) is expected
+    assert readiness._harness_availability(canonical) is expected
 
 
 @pytest.mark.parametrize("reason", ["binary-missing", "needs-auth", "version-too-low"])

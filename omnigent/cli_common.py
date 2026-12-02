@@ -42,3 +42,10 @@ def reject_native_on_windows(harness: str) -> None:
             f"Windows. Use an SDK-based harness via `{cli_invocation()} run <agent.yaml>` "
             "or the web UI."
         )
+    from omnigent.native import windows_harness_gate
+
+    reason = windows_harness_gate.native_harness_unavailable_reason(
+        f"{harness}-native", windows=IS_WINDOWS
+    )
+    if reason:
+        raise click.ClickException(reason)
