@@ -34,10 +34,13 @@ Batch B, isolation round 2), [OPEN-WORK.md](OPEN-WORK.md) (every open item, W-ID
 | 8 | `4de5a24df` | lint, integration, e2e, docker | green (one E2E shard flaky, green on rerun) |
 | 9 | `597d11dae` | fork 46738720042, lint 46738726312 | fixed in later commits |
 | 10 | `7341a46bd` | fork 46742985248, lint 46742992168 | all green |
-| 11 | `524ee65d5` | fork 46864481430, lint 46864488199 | pending |
+| 11 | `524ee65d5` | fork 46864481430, lint 46864488199 | contract jobs failed (fork mux test patch targets), fixed `24fcc8c0c` |
+| 12 | `24fcc8c0c` | fork 46868770938, lint 46868777481 | focused Linux: two `.cmd` launcher tests marked `windows_only`, `810b2780d` |
+| 13 | `810b2780d` | fork 46874382007, lint 46874389071 | all green |
+| 14 | `810b2780d` | integration 46880585027, e2e 46880591482, docker 46880597947 | green (E2E shard 4 rerun once) |
 
-Budget: 15 rounds in total, 11 used, 4 remaining. Integration and E2E have not run
-since round 8 (`4de5a24df`); they must run once on the final SHA.
+Budget: 20 rounds in total (raised 2026-12-02), 14 used, 6 remaining. `810b2780d` is the validated v0.23
+checkpoint (all workflows green); its artifacts are the human-acceptance target.
 
 ## Measurements (base `refs/upstream-release/v0.23.0`)
 
@@ -51,11 +54,14 @@ since round 8 (`4de5a24df`); they must run once on the final SHA.
 
 ## Next steps (in order)
 
-1. **Round 11 result and fixes.** Read both runs. Fix only failing tests or leaves, in
-   small commits; each fix costs a round (4 remain).
-2. **Integration and E2E on the final SHA** (manual dispatch with
-   `--ref windows-parity/v0.23-integration`; Docker only with `publish=false`). Record
-   run IDs in the release record.
+1. **Done 2026-12-02:** rounds 11-13 fixed and green; round 14 validated `810b2780d` with
+   Integration, E2E and Docker (see the release record, "Final-SHA validation").
+2. **Central Windows patch module (in progress, maintainer decision 2026-12-02).** Fork
+   wrappers move into one fork package (`omnigent/_fork/`) applied by a post-import hook
+   from one line in `omnigent/__init__.py`, with fingerprint guard tests that fail CI when
+   upstream changes a wrapped function. Target: upstream-file fork edits 266 -> about 60-80.
+   Design: `_evidence/central-patches-20261202/DESIGN.md` (copy its decisions into the
+   roadmap when wave 1 lands). Upstream contributions: not now.
 3. **Human acceptance on a real Windows machine** (W-008, W-009): install or launch the
    artifacts; Claude and Codex native sessions; two-pane short, multiline and 20 KB paste;
    Stop then a follow-up; file-edit original content; hooks fire; desktop Quit leaves an

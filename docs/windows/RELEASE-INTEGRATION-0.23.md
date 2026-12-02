@@ -136,7 +136,11 @@ Procedure:
 | — | Budget raised by the user on 2026-12-01: up to 15 rounds in total | | | | |
 | 9 | Fork and Lint | `597d11dae` (Batch B) | fork 46738720042, lint 46738726312 | lint green. Fork: Linux failed one B1 test (hand-written claim lacked the boot id; fixed `8145d5312`); Windows stable subset named job-object tests at their old path (fixed `39dc795f7`) | 6 remaining |
 | 10 | Fork and Lint | `7341a46bd` (round 9 fixes, B8 slices) | fork 46742985248, lint 46742992168 | **all green**: contracts, focused Linux, native Windows, CLI bundle and desktop builds, Lint | 5 remaining |
-| 11 | Fork and Lint | `524ee65d5` (isolation round 2, review fixes, push triggers removed) | fork 46864481430, lint 46864488199 | pending | 4 remaining |
+| 11 | Fork and Lint | `524ee65d5` (isolation round 2, review fixes, push triggers removed) | fork 46864481430, lint 46864488199 | lint green. Fork: both contract jobs failed in `tests/test_native_mux.py` (fork test still patched the old `main.IS_WINDOWS` and popup `subprocess` locations); fixed `24fcc8c0c`. Local run of every CI-named test file then matched the round-10 baseline (no new failures) | 4 remaining |
+| 12 | Fork and Lint | `24fcc8c0c` | fork 46868770938, lint 46868777481 | lint and both contract jobs and native Windows green; focused Linux failed two `.cmd` launcher tests that fake `os.name` on Linux (upstream builds a `WindowsPath` before the seam runs); marked `windows_only`, still run on native Windows, `810b2780d` | 3 remaining |
+| — | Budget raised by the user on 2026-12-02: up to 20 rounds in total | | | | |
+| 13 | Fork and Lint | `810b2780d` | fork 46874382007, lint 46874389071 | **all green**: contracts, focused Linux, native Windows, CLI bundle and desktop builds, Lint | 7 remaining |
+| 14 | Integration, E2E, Docker (`publish=false`) on the final SHA | `810b2780d` | integration 46880585027, e2e 46880591482, docker 46880597947 | **green.** Integration and Docker first time. E2E shard 4/8 failed `test_pi_compact_restart_resume` on attempt 1 (the test upstream's nightly also fails in shard 4) and passed on a rerun of the failed job (attempt 2) | 6 remaining |
 
 ## Validation evidence
 
@@ -175,6 +179,17 @@ Procedure:
 - Clean-wheel imports and disposable install/uninstall: run by the fork build job ("Test upstream-style artifact installer and uninstaller", provenance re-verified after install).
 - Exact executable/launch command, version and instance UI URL: pending human acceptance (A6).
 - Later changes invalidating older evidence: `4de5a24df` and later record commits change only `docs/windows/`; the artifacts' code input closure equals `e9d562e00`.
+
+## Final-SHA validation (`810b2780d`, 2026-12-02)
+
+Fork release validation 46874382007 and Lint 46874389071 all green; Integration 46880585027 green; E2E
+46880591482 green on attempt 2 (shard 4 rerun once, see round 14); Docker 46880597947 green (`publish=false`).
+Artifacts for human acceptance (run 46874382007, SHA-256 digests from the Actions artifact API):
+
+| Artifact | Size (bytes) | Digest |
+| --- | --- | --- |
+| `omnigent-windows-810b2780d6a684bffd06093062322ae113d084b7` (CLI bundle) | 16059896 | `sha256:15e83a492505b0001e6d0045f6dbeb3118f2a4aacd22c2b4b4d427b0395e7949` |
+| `omnigent-windows-desktop-810b2780d6a684bffd06093062322ae113d084b7` (Electron ZIP) | 157983403 | `sha256:3eeccd024ef2b482fec63529ac9c95ce4b7ef86b4a5c226df98f14fba0a6f0c8` |
 
 ## Human acceptance
 
