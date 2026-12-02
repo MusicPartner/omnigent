@@ -1459,18 +1459,11 @@ def create_exec_launcher(
         )
 
     if os.name == "nt":
-        if os.environ.get("OMNIGENT_WINDOWS_EXEC_LAUNCHER") in {"native", "native-dev"}:
-            from omnigent.inner.windows_exec_launcher import create_native_exec_launcher
-
-            return create_native_exec_launcher(inline, interpreter, active=sandbox.active)
-        # CreateProcess cannot run .py associations; use a batch launcher
-        # that invokes the current interpreter instead.
-        fd, path = tempfile.mkstemp(prefix="omnigent-sandbox-", suffix=".cmd")
-        # A bare ``%`` in a batch file is expanded as a variable reference
-        # even inside a quoted argument; double it so the embedded source
-        # round-trips unchanged.
-        escaped_inline = inline.replace("%", "%%")
-        script = f'@echo off\r\n"{interpreter}" -c "{escaped_inline}" %*\r\n'
+        # Windows resolves ``.py`` through PATHEXT; keep the ``#!`` line so
+        # the ``py`` launcher (a common .py association) picks the *current*
+        # interpreter rather than the machine default.
+        fd, path = tempfile.mkstemp(prefix="omnigent-sandbox-", suffix=".py", dir=launcher_dir)
+        script = f"#!{interpreter}\n{inline}\n"
     else:
         # ``/bin/sh`` is the only interpreter guaranteed to be a native
         # executable. Naming ``sys.executable`` in a shebang instead
@@ -1482,13 +1475,15 @@ def create_exec_launcher(
         fd, path = tempfile.mkstemp(prefix="omnigent-sandbox-", suffix=".sh", dir=launcher_dir)
         script = f'#!/bin/sh\nexec {shlex.quote(interpreter)} -P -c {shlex.quote(inline)} "$@"\n'
 
-    # ``newline=""`` disables text-mode newline translation: the ``.cmd``
-    # branch already embeds literal ``\r\n``, and on real Windows the
-    # default translation would double it into ``\r\r\n``.
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(script)
     os.chmod(path, 0o700)
     return path
+
+
+from omnigent.inner import windows_sandbox_launcher  # noqa: E402
+
+create_exec_launcher = windows_sandbox_launcher.wrap_exec_launcher(create_exec_launcher)
 
 
 def get_backend(type_name: str) -> SandboxBackend:

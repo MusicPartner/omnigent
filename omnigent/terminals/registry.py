@@ -48,8 +48,7 @@ from urllib.parse import quote
 from omnigent.debug_logging import debug_event
 from omnigent.inner.datamodel import OSEnvSpec, TerminalEnvSpec
 from omnigent.inner.os_env import OSEnvironment
-from omnigent.inner.terminal import TerminalInstance
-from omnigent.terminals.backend import TerminalMuxBackend, default_terminal_mux_backend
+from omnigent.inner.terminal import TerminalInstance, create_terminal_instance
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +188,10 @@ def _log_abandoned_close(instance_id: str, task: asyncio.Future[None]) -> None:
         )
 
 
+from omnigent.terminals import windows_registry  # noqa: E402
+
+
+@windows_registry.install
 class TerminalRegistry:
     """The single registry of per-conversation tmux terminal instances.
 
@@ -203,12 +206,7 @@ class TerminalRegistry:
     map-level consistency.
     """
 
-    def __init__(
-        self,
-        *,
-        conversation_link_base_url: str | None = None,
-        backend: TerminalMuxBackend | None = None,
-    ) -> None:
+    def __init__(self, *, conversation_link_base_url: str | None = None) -> None:
         """
         Construct an empty registry.
 
@@ -217,7 +215,6 @@ class TerminalRegistry:
             ``None`` keeps links relative.
         """
         self._conversation_link_base_url = conversation_link_base_url
-        self._backend = backend or default_terminal_mux_backend()
         # Two-level dict: conversation_id -> (name, key) -> instance.
         # Per-conversation maps make ``cleanup_conversation`` cheap
         # (one pop) and ``list_for_conversation`` direct.
@@ -330,11 +327,11 @@ class TerminalRegistry:
         shared_environment_args = (
             {"parent_environment": parent_environment} if parent_environment else {}
         )
-        created_instance, created_cwd = self._backend.create(
+        created = create_terminal_instance(
             terminal_name,
             session_key,
             spec,
-            parent_os_env=parent_os_env,
+            parent_os_env_spec=parent_os_env,
             **shared_environment_args,
             cwd_override=cwd_override,
             sandbox_override=sandbox_override,
@@ -342,16 +339,16 @@ class TerminalRegistry:
         )
         stage = "terminal_spawn"
         try:
-            created_instance.program_status_app = program_status_app
-            created_instance.lifecycle_trace.transfer_session(conversation_id)
-            await created_instance.launch(cwd=created_cwd)
+            created.instance.program_status_app = program_status_app
+            created.instance.lifecycle_trace.transfer_session(conversation_id)
+            await created.instance.launch(cwd=created.cwd)
             stage = "terminal_liveness"
-            if not await created_instance.is_alive():
-                created_instance.lifecycle_trace.note_exit()
-                raise TerminalExitedDuringLaunch(created_instance)
+            if not await created.instance.is_alive():
+                created.instance.lifecycle_trace.note_exit()
+                raise TerminalExitedDuringLaunch(created.instance)
         except (Exception, asyncio.CancelledError) as exc:
             # Until registration, no shutdown sweep can discover this instance.
-            cleanup = await _close_unregistered_instance(created_instance)
+            cleanup = await _close_unregistered_instance(created.instance)
             cancelled = isinstance(exc, asyncio.CancelledError)
             logger.log(
                 logging.INFO if cancelled and cleanup.outcome == "closed" else logging.WARNING,
@@ -363,8 +360,8 @@ class TerminalRegistry:
                     session_id=conversation_id,
                     terminal_name=terminal_name,
                     terminal_key=session_key,
-                    terminal_instance_id=created_instance.diagnostic_id,
-                    terminal_launch_id=created_instance.lifecycle_trace.launch_id,
+                    terminal_instance_id=created.instance.diagnostic_id,
+                    terminal_launch_id=created.instance.lifecycle_trace.launch_id,
                     launch_stage=stage,
                     launch_outcome="cancelled" if cancelled else "error",
                     exception_type=type(exc).__name__,
@@ -388,12 +385,12 @@ class TerminalRegistry:
             racer = slot.get(key)
             if racer is not None and racer.running:
                 # Close ours outside the lock; racer wins.
-                instance_to_close: TerminalInstance | None = created_instance
+                instance_to_close: TerminalInstance | None = created.instance
                 winning_instance = racer
             else:
-                slot[key] = created_instance
+                slot[key] = created.instance
                 instance_to_close = None
-                winning_instance = created_instance
+                winning_instance = created.instance
                 # Allocate a per-instance lock alongside the
                 # registration. Tools fetch it via
                 # :meth:`get_instance_lock` to serialize concurrent

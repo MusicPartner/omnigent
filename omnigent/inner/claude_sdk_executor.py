@@ -63,9 +63,7 @@ from omnigent.databricks_ai_gateway import (
 )
 from omnigent.inner import _proc
 from omnigent.inner.bundle_skills import ensure_bundle_plugin_manifest
-from omnigent.inner.claude_windows import prefer_native_claude_exe
 from omnigent.inner.hook_scripts import subagent_router
-from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.llms.adapters._content import parse_data_uri as _parse_replay_data_uri
 from omnigent.models import model_catalog
@@ -1478,6 +1476,10 @@ def _augment_system_prompt_for_omnigent_mcp_tools(
     return f"{system_prompt.rstrip()}\n\n{note}"
 
 
+from omnigent.inner import windows_claude_sdk  # noqa: E402
+
+
+@windows_claude_sdk.prefer_native_claude
 def _find_system_claude() -> str | None:
     """Find a system-installed ``claude`` CLI binary.
 
@@ -1488,10 +1490,7 @@ def _find_system_claude() -> str | None:
     beta flags the Databricks gateway doesn't support. Returns the absolute
     path, or ``None`` if not found.
     """
-    resolved = resolve_cli_binary("claude", env_var=_CLAUDE_PATH_ENV)
-    if resolved is not None and sys.platform == "win32":
-        return prefer_native_claude_exe(resolved)
-    return resolved
+    return resolve_cli_binary("claude", env_var=_CLAUDE_PATH_ENV)
 
 
 # DATABRICKS-PATCH(claude-sdk-live-model-discovery)
@@ -3686,6 +3685,7 @@ class ClaudeSDKExecutor(Executor):
         # ``_get_or_create_client`` via ``_unset_env_var`` — setting it to
         # ``""`` here would still leave an empty key in the child env.
         env = dict(self._extra_env)
+        env = windows_claude_sdk.prepare_env(env)
         env["CLAUDE_AGENT_SDK_CLIENT_APP"] = "omnigent"
         api_key_helper = env.pop(_CLAUDE_API_KEY_HELPER_ENV_KEY, None)
         # Windows uses a Python helper instead of POSIX printf.
@@ -3770,7 +3770,6 @@ class ClaudeSDKExecutor(Executor):
         bundle_plugins: list[Any] = []  # type: ignore[explicit-any]  # SdkPluginConfig is a TypedDict — typed Any here to keep the import lazy
         if self._bundle_dir is not None and (self._bundle_dir / "skills").is_dir():
             bundle_plugins.append({"type": "local", "path": str(self._bundle_dir)})
-        env = prepare_native_powershell_env(env, installation_env=os.environ)
         if resolved.setting_sources == [] and not self._gateway:
             # The CLI then skips the user settings env, which may hold the only provider endpoint.
             env = {**_claude_user_settings_env(self._cwd), **env}
