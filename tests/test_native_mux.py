@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,13 +77,8 @@ async def test_websocket_liveness_selects_host_mux(
     process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"0", b"")))
     spawn = AsyncMock(return_value=process)
     monkeypatch.setattr(ws_common, "IS_WINDOWS", windows)
-    monkeypatch.setattr(
-        ws_common,
-        "asyncio",
-        SimpleNamespace(
-            create_subprocess_exec=spawn, wait_for=asyncio.wait_for, subprocess=asyncio.subprocess
-        ),
-    )
+    # ws_common spawns through a proxy that forwards to the real ``asyncio``.
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     assert await ws_common._tmux_session_alive("private socket", "main") is True
     assert await ws_common._check_pane_dead_definitive("private socket", "main") is False
     assert [call.args[:3] for call in spawn.call_args_list] == [
@@ -128,9 +124,8 @@ def test_popup_queries_and_launches_use_host_mux(
 
 
 def _patch_which(monkeypatch: pytest.MonkeyPatch, which: object) -> None:
-    # The upstream path in main and the Windows launch leaf each resolve executables.
-    for module in (main, windows_launch):
-        monkeypatch.setattr(module, "shutil", SimpleNamespace(which=which))
+    # main's proxy and the Windows launch leaf both resolve executables through ``shutil``.
+    monkeypatch.setattr(shutil, "which", which)
 
 
 @pytest.mark.parametrize("windows,binary", [(True, "psmux"), (False, "tmux")])

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import os
+from typing import Any
 
 
 def psmux_claude_env_unset() -> list[str]:
@@ -15,3 +17,16 @@ def psmux_claude_env_unset() -> list[str]:
     if not os.environ.get("CLAUDE_CONFIG_DIR"):
         return ["CLAUDE_CONFIG_DIR"]
     return []
+
+
+def wrap_claude_env_unset(original: Any, module: Any) -> Any:
+    """Wrap ``_claude_terminal_env_unset`` to add the psmux names when the module flags Windows."""
+
+    @functools.wraps(original)
+    def _claude_terminal_env_unset(*args: Any, **kwargs: Any) -> list[str]:
+        env_unset = original(*args, **kwargs)
+        if module.IS_WINDOWS:
+            env_unset.extend(psmux_claude_env_unset())
+        return env_unset
+
+    return _claude_terminal_env_unset

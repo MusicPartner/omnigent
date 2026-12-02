@@ -404,10 +404,6 @@ class NativeInterruptRunner:
         if agent is None:
             return None
         key = agent.key
-        if key == "codex":
-            from omnigent.runner.native.windows_interrupt import codex_stop
-
-            return await codex_stop(self, conv_id)
         if key == "claude":
             return await self._claude_stop(conv_id)
         if key in ("codex", "pi", "opencode"):

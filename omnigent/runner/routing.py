@@ -543,9 +543,3 @@ def _runner_supports_harness(session: RunnerSession, harness: str) -> bool:
     """
     canonical = canonicalize_harness(harness) or harness
     return canonical in session.hello.harnesses or harness in session.hello.harnesses
-
-
-# Append-only fork layer: route through a configured local runner transport locator.
-from omnigent.runner.transport_locator import install_locator_routing  # noqa: E402
-
-install_locator_routing(RunnerRouter)

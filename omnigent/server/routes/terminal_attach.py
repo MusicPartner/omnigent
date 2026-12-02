@@ -77,7 +77,6 @@ from typing import Any, Final
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, WebSocketException
 from starlette import status
-from websockets.frames import EXTERNAL_CLOSE_CODES
 
 from omnigent.debug_logging import debug_event, set_current_user_id
 from omnigent.errors import OmnigentError
@@ -94,7 +93,6 @@ from omnigent.server.auth import LEVEL_OWNER, LEVEL_READ, AuthProvider
 from omnigent.server.routes._auth_helpers import require_access
 from omnigent.stores import ConversationStore
 from omnigent.stores.permission_store import PermissionStore
-from omnigent.terminals.capture_bridge import bridge_capture_to_websocket
 from omnigent.terminals.control_bridge import bridge_tmux_control_to_websocket
 from omnigent.terminals.ws_common import (
     WS_CLOSE_INTERNAL_ERROR,
@@ -262,13 +260,9 @@ def create_terminal_attach_router(
                             ),
                         )
             except _RunnerWSClosed as closed:
-                # Tunnel aborts use internal codes such as 1006, which cannot be sent.
-                code = (
-                    closed.code
-                    if closed.code is not None
-                    and (closed.code in EXTERNAL_CLOSE_CODES or 3000 <= closed.code < 5000)
-                    else status.WS_1011_INTERNAL_ERROR
-                )
+                from omnigent.server.routes.windows_terminal_attach import sendable_close_code
+
+                code = sendable_close_code(closed.code)
                 with contextlib.suppress(RuntimeError):
                     await websocket.close(
                         code=code,
@@ -312,6 +306,8 @@ def create_terminal_attach_router(
         from omnigent.runtime import telemetry
 
         if getattr(entry.instance, "backend_name", "tmux") == "psmux":
+            from omnigent.terminals.capture_bridge import bridge_capture_to_websocket
+
             await bridge_capture_to_websocket(
                 websocket, instance=entry.instance, read_only=read_only
             )

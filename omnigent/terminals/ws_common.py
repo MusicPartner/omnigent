@@ -7,10 +7,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Final
-
-from omnigent._platform import IS_WINDOWS
-from omnigent.native.mux import terminal_mux_program
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from fastapi import WebSocket
@@ -35,19 +32,6 @@ WS_CLOSE_INTERNAL_ERROR: Final[int] = 4500
 _TMUX_HAS_SESSION_TIMEOUT_S: Final[float] = 2.0
 
 
-async def _create_mux_subprocess(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
-    """Spawn a mux command written for tmux, using psmux on native Windows.
-
-    :param args: Command line starting with ``"tmux"``, e.g.
-        ``("tmux", "-S", socket_path, "list-panes")``.
-    :param kwargs: Keyword arguments for :func:`asyncio.create_subprocess_exec`.
-    :returns: The spawned process.
-    """
-    if IS_WINDOWS:
-        args = (terminal_mux_program(windows=True), *args[1:])
-    return await asyncio.create_subprocess_exec(*args, **kwargs)
-
-
 def _monotonic() -> float:
     """Return a monotonic clock reading for terminal bridge timing."""
     return time.monotonic()
@@ -62,7 +46,7 @@ async def _tmux_session_alive(socket_path: str, tmux_target: str) -> bool:
     reinterpret a removed window/pane index as a surviving pane.
     """
     try:
-        proc = await _create_mux_subprocess(
+        proc = await asyncio.create_subprocess_exec(
             "tmux",
             "-S",
             socket_path,
@@ -94,7 +78,7 @@ async def _tmux_session_alive(socket_path: str, tmux_target: str) -> bool:
 async def _check_pane_dead_definitive(socket_path: str, tmux_target: str) -> bool | None:
     """Return pane death, or ``None`` if inconclusive; targets follow `_tmux_session_alive`."""
     try:
-        proc = await _create_mux_subprocess(
+        proc = await asyncio.create_subprocess_exec(
             "tmux",
             "-S",
             socket_path,

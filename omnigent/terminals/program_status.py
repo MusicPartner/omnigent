@@ -16,8 +16,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from omnigent._platform import IS_WINDOWS
-
 _STATES = {"idle", "working", "done", "blocked", "error", "clear"}
 _KINDS = {"permission", "question", "auth"}
 _VALUE = re.compile(r"[A-Za-z0-9_.,+/=-]*")
@@ -192,8 +190,9 @@ class ProgramStatusParser:
 
 
 def program_status_relay_supported() -> bool:
-    """The observer transport requires a POSIX PTY, not a captured Windows grid."""
-    return not IS_WINDOWS
+    from omnigent.terminals import windows_program_status
+
+    return windows_program_status.relay_supported()
 
 
 class ProgramStatusReader:
@@ -207,13 +206,9 @@ class ProgramStatusReader:
             record = json.loads(self.path.read_text())
             if not isinstance(record, dict) or not isinstance(record.get("relay_pid"), int):
                 return {}
-            if IS_WINDOWS:
-                from omnigent.inner._proc import process_alive
+            from omnigent.terminals import windows_program_status
 
-                if not process_alive(record["relay_pid"]):
-                    return {}
-            else:
-                os.kill(record["relay_pid"], 0)
+            windows_program_status.probe_relay(record["relay_pid"])
             return record
         except (OSError, ValueError):
             return {}

@@ -1,3 +1,213 @@
 """Runner, orchestration, terminal transport and Claude launch wrappers."""
 
+# ruff: noqa: ARG001
+
 from __future__ import annotations
+
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+_TERMINALS = "omnigent.terminals"
+_WS_COMMON = "omnigent.terminals.ws_common"
+_PROGRAM_STATUS = "omnigent.terminals.program_status"
+_ORCHESTRATION = "omnigent.runner.native.orchestration"
+_INTERRUPT = "omnigent.runner.native.interrupt"
+_ROUTING = "omnigent.runner.routing"
+_CLAUDE_MAIN = "omnigent.harnesses.claude_native.main"
+_BACKEND_NAMES = (
+    "PsmuxTerminalMuxBackend",
+    "TerminalMuxBackend",
+    "TmuxTerminalMuxBackend",
+    "default_terminal_mux_backend",
+)
+
+
+def _is_windows(original: Any, module: Any) -> bool:
+    from omnigent._platform import IS_WINDOWS
+
+    return IS_WINDOWS
+
+
+def _backend_name(name: str) -> Any:
+    def factory(original: Any, module: Any) -> Any:
+        from omnigent.terminals import backend
+
+        return getattr(backend, name)
+
+    return factory
+
+
+def _terminal_all(original: Any, module: Any) -> Any:
+    return sorted({*original, *_BACKEND_NAMES})
+
+
+def _ws_common_asyncio(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_mux_shim
+
+    return windows_mux_shim.proxy_asyncio(original, lambda: bool(module.IS_WINDOWS))
+
+
+def _claude_asyncio(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_launch
+    from omnigent.native import windows_mux_shim
+
+    return windows_mux_shim.proxy_asyncio(original, lambda: bool(windows_launch.IS_WINDOWS))
+
+
+def _claude_shutil(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_launch
+    from omnigent.native import windows_mux_shim
+
+    return windows_mux_shim.proxy_shutil(original, lambda: bool(windows_launch.IS_WINDOWS))
+
+
+def _claude_env_unset(original: Any, module: Any) -> Any:
+    from omnigent.runner.native import windows_env
+
+    return windows_env.wrap_claude_env_unset(original, module)
+
+
+def _stop(original: Any, module: Any) -> Any:
+    from omnigent.runner.native import windows_interrupt
+
+    return windows_interrupt.wrap_stop(original, module)
+
+
+def _client_for_runner(original: Any, module: Any) -> Any:
+    from omnigent.runner import transport_locator
+
+    return transport_locator.wrap_client_for_runner(original)
+
+
+def _router_aclose(original: Any, module: Any) -> Any:
+    from omnigent.runner import transport_locator
+
+    return transport_locator.wrap_aclose(original)
+
+
+def _terminal_env(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_launch
+
+    return windows_launch.wrap_terminal_env(original)
+
+
+def _run_claude_native(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_launch
+
+    return windows_launch.wrap_run_claude_native(original, module)
+
+
+for _name in _BACKEND_NAMES:
+    register(
+        Patch(
+            _TERMINALS,
+            _name,
+            _backend_name(_name),
+            None,
+            "re-export the terminal multiplexer backends",
+            create=True,
+        )
+    )
+register(Patch(_TERMINALS, "__all__", _terminal_all, None, "list the re-exported backends"))
+register(
+    Patch(
+        _WS_COMMON,
+        "IS_WINDOWS",
+        _is_windows,
+        None,
+        "expose the host platform flag the Windows wrappers read",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _WS_COMMON,
+        "asyncio",
+        _ws_common_asyncio,
+        None,
+        "spawn the host multiplexer where the source says tmux",
+    )
+)
+register(
+    Patch(
+        _PROGRAM_STATUS,
+        "IS_WINDOWS",
+        _is_windows,
+        None,
+        "expose the host platform flag the Windows wrappers read",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _CLAUDE_MAIN,
+        "asyncio",
+        _claude_asyncio,
+        None,
+        "spawn the host multiplexer where the source says tmux",
+    )
+)
+register(
+    Patch(
+        _CLAUDE_MAIN,
+        "shutil",
+        _claude_shutil,
+        None,
+        "look up the host multiplexer where the source says tmux",
+    )
+)
+register(
+    Patch(
+        _CLAUDE_MAIN,
+        "build_native_claude_terminal_env",
+        _terminal_env,
+        "e83ab2d5fbf336c5",
+        "add the PowerShell settings the native pane needs",
+    )
+)
+register(
+    Patch(
+        _CLAUDE_MAIN,
+        "run_claude_native",
+        _run_claude_native,
+        "fa56998bf35a3326",
+        "fall back to the default Claude command when it is blank",
+    )
+)
+register(
+    Patch(
+        _ORCHESTRATION,
+        "_claude_terminal_env_unset",
+        _claude_env_unset,
+        "140e5fd97ded8d8a",
+        "unset the variables psmux turns into empty strings",
+    )
+)
+register(
+    Patch(
+        _INTERRUPT,
+        "NativeInterruptRunner.stop",
+        _stop,
+        "63ad9e24bf087b87",
+        "confirm Codex-native teardown before reporting a stop",
+    )
+)
+register(
+    Patch(
+        _ROUTING,
+        "RunnerRouter._client_for_runner",
+        _client_for_runner,
+        "0175e8b1db3244e1",
+        "route through a configured local runner transport locator",
+    )
+)
+register(
+    Patch(
+        _ROUTING,
+        "RunnerRouter.aclose",
+        _router_aclose,
+        "47436512ecfffb0f",
+        "close clients owned by the transport locator",
+    )
+)

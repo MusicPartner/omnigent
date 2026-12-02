@@ -76,7 +76,6 @@ from omnigent.host.harness_startup import env_wrapper_chdir, env_wrapper_environ
 from omnigent.inference_config import ModelNotAllowedError
 from omnigent.inner.terminal import build_terminal_os_env_spec, terminal_pane_environment
 from omnigent.models.model_override import validate_model_override
-from omnigent.native import windows_harness_gate
 from omnigent.native.failure_telemetry import (
     FailureContext,
     exception_code_origin,
@@ -8388,16 +8387,11 @@ def _claude_terminal_env_unset(
     """
     from omnigent.harnesses.claude_native.main import native_claude_auth_env_unset
 
-    env_unset = [
+    return [
         "DATABRICKS_CONFIG_PROFILE",
         "CLAUDECODE",
         *native_claude_auth_env_unset(claude_config),
     ]
-    if IS_WINDOWS:
-        from omnigent.runner.native.windows_env import psmux_claude_env_unset
-
-        env_unset.extend(psmux_claude_env_unset())
-    return env_unset
 
 
 def _claude_terminal_launch_cwd(spec: TerminalEnvSpec, parent_os_env: OSEnvSpec | None) -> Path:
@@ -11020,6 +11014,8 @@ async def _launch_native_terminal(
             return None
         _publish_terminal_pending(ctx.publish_event, ctx.session_id, True)
         try:
+            from omnigent.native import windows_harness_gate
+
             windows_harness_gate.ensure_native_harness_available(harness_name)
             if build_context is not None:
                 ctx = await build_context(ctx)

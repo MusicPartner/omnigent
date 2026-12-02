@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import functools
+from typing import TYPE_CHECKING, Any
 
 from fastapi.responses import JSONResponse, Response
 
@@ -47,3 +48,18 @@ async def codex_stop(runner: NativeInterruptRunner, conv_id: str) -> Response:
             delivery_ack.reason,
         )
     return Response(status_code=204)
+
+
+def wrap_stop(original: Any, module: Any) -> Any:
+    """Wrap ``NativeInterruptRunner.stop`` so Codex-native stops confirm their teardown."""
+
+    @functools.wraps(original)
+    async def stop(self: Any, *args: Any, **kwargs: Any) -> Response | None:
+        harness_name = args[0] if args else kwargs.get("harness_name")
+        conv_id: Any = args[1] if len(args) > 1 else kwargs["conv_id"]
+        agent = module.native_coding_agent_for_harness(harness_name)
+        if agent is not None and agent.key == "codex":
+            return await codex_stop(self, conv_id)
+        return await original(self, *args, **kwargs)
+
+    return stop

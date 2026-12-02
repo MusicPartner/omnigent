@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from omnigent.runner.app import _pane_tmux_target
+from omnigent.runner.windows_panes import pane_tmux_target as _pane_tmux_target
 
 
 class _TargetNamed:
@@ -28,3 +28,17 @@ def test_pane_probe_uses_backend_named_target() -> None:
 def test_pane_probe_falls_back_to_main(instance: object) -> None:
     """Plain tmux panes, or no instance at all, keep the session named ``main``."""
     assert _pane_tmux_target(instance) == "main"
+
+
+def test_reaper_resolves_the_probe_target_from_the_registry_instance() -> None:
+    """The reaper reads the registry once and probes the target that instance names."""
+    import inspect
+    import re
+
+    from omnigent.runner import app
+
+    source = inspect.getsource(app)
+    assert len(re.findall(r"pane_tmux_target\(instance\)", source)) == 1
+    assert '_pane_reaper_registry.get(conv_id, pane.terminal_name, "main")' in source
+    block = source.split("pane_tmux_target(instance)")[0].rsplit("instance = ", 1)[1]
+    assert block.startswith("_pane_reaper_registry.get(")
