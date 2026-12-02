@@ -38,7 +38,6 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus, InvalidURI
 
 from omnigent._platform import (
     IS_POSIX,
-    IS_WINDOWS,
     WINDOWS_ENV_PASSTHROUGH,
     installed_interactive_shells,
     normalize_interactive_shells,
@@ -161,7 +160,6 @@ from omnigent.host.git_worktree import (
 from omnigent.host.host_listing import host_native_path, is_untraversable_junction
 from omnigent.host.identity import HostIdentity, load_or_create_host_identity
 from omnigent.host.maintenance import HostMaintenanceJanitor
-from omnigent.host.runner_process_stop import windows_runner_stop
 from omnigent.host.runner_zygote import ZygoteManager, ZygoteRunnerProc, ZygoteUnavailable
 from omnigent.host.session_env import consume_session_env_handoff
 from omnigent.inner import _proc
@@ -2673,7 +2671,6 @@ class HostProcess:
                 self._trigger_maintenance(reason)
 
     @staticmethod
-    @windows_runner_stop
     def _stop_runner_proc(proc: subprocess.Popen[bytes] | ZygoteRunnerProc) -> None:
         """Terminate a runner: SIGTERM, brief wait, then SIGKILL. Blocking.
 
@@ -5524,19 +5521,6 @@ class HostProcess:
 
         :returns: None.
         """
-        if IS_WINDOWS:
-            from omnigent.inner.windows_process_shutdown import stop_processes
-
-            processes: list[subprocess.Popen[bytes]] = []
-            for handle in self._runners.values():
-                if not isinstance(handle.proc, subprocess.Popen):
-                    raise RuntimeError("Windows runner shutdown requires direct process handles")
-                processes.append(handle.proc)
-            if not stop_processes(processes):
-                _logger.error("Runner process trees did not stop during host shutdown")
-                raise RuntimeError("Runner process trees did not stop during host shutdown")
-            self._runners.clear()
-            return
         for runner_id, handle in self._runners.items():
             if handle.proc.poll() is None:
                 _logger.info("Terminating runner %s on shutdown", runner_id)
@@ -6677,7 +6661,7 @@ def _serve_host_until_exit(
     )
     crash_reporting.set_hangup_callback(host.signal_runners_finish_work)
     try:
-        asyncio.run(_run_host_with_windows_shutdown(host) if IS_WINDOWS else host.run())
+        asyncio.run(_windows_daemon.run_host(host))
     except HostConnectError as exc:
         # Fail loud: a permanent connection failure must not look like the
         # process is still working. Print the cause + fix, then exit non-zero
@@ -6699,33 +6683,12 @@ def _serve_host_until_exit(
     return host.lifecycle_lost
 
 
-async def _run_host_with_windows_shutdown(host: HostProcess) -> None:
-    """Request host teardown once when its Windows shutdown endpoint is notified."""
-    from omnigent.inner.windows_process_shutdown import install_shutdown_listener
+# Windows runner/host shutdown rebinds; the upstream bodies above stay POSIX-only.
+import omnigent.host.windows_daemon as _windows_daemon  # noqa: E402
+from omnigent.host.runner_process_stop import windows_runner_stop  # noqa: E402
 
-    loop = asyncio.get_running_loop()
-    task: asyncio.Task[None] | None = None
-    shutdown_requested = False
-
-    def request_shutdown() -> None:
-        nonlocal shutdown_requested
-        if shutdown_requested:
-            return
-        shutdown_requested = True
-        if task is not None:
-            task.cancel()
-
-    def notify_shutdown() -> None:
-        loop.call_soon_threadsafe(request_shutdown)
-
-    listener = install_shutdown_listener(notify_shutdown)
-    try:
-        task = asyncio.create_task(host.run(), name="host-main")
-        if shutdown_requested:
-            task.cancel()
-        await task
-    except asyncio.CancelledError:
-        if not shutdown_requested:
-            raise
-    finally:
-        listener.close()
+_run_host_with_windows_shutdown = _windows_daemon.run_host_with_windows_shutdown
+HostProcess._cleanup_runners = _windows_daemon.cleanup_runners(HostProcess._cleanup_runners)  # type: ignore[method-assign]
+HostProcess._stop_runner_proc = staticmethod(  # type: ignore[method-assign]
+    windows_runner_stop(HostProcess._stop_runner_proc)
+)
