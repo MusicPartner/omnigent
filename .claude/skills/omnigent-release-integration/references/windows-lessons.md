@@ -1,6 +1,6 @@
 # Windows integration lessons
 
-Reviewed 2026-12-01 against the v0.20 isolation pass and v0.23 preparation.
+Reviewed 2026-12-01 against the v0.20 isolation pass and the merged v0.23 integration (`0086c554b`).
 These are demonstrated lessons, not permanent dependency versions or claims of
 support. Recheck the target's implementation.
 
@@ -23,7 +23,8 @@ support. Recheck the target's implementation.
   `omnigent/inner/pi_windows_auth.py`, `omnigent/native/windows_tool_observer.py`,
   `omnigent/host/runner_process_stop.py`); a decorator wrapping an upstream
   function (`windows_runner_stop`); an append-only `if IS_WINDOWS:` override
-  placed after unchanged upstream lines; a module-end `if IS_WINDOWS:` rebinding.
+  placed after unchanged upstream lines; an `if IS_WINDOWS:` rebinding placed directly after the wrapped function
+  (not at module end; see below).
 - Wrappers and rebinding must forward unknown keyword arguments so new upstream
   parameters pass through. Overrides that rebuild one item of an upstream
   structure break when upstream adds items; prefer a single post-processing pass
@@ -39,10 +40,30 @@ support. Recheck the target's implementation.
   general fixes rather than Windows mechanics stay in upstream tests and are
   upstream candidates.
 - Workflows: keep upstream `.github/workflows` files byte-identical where
-  possible. Enforce fork policy (no schedules, no main guard) through repository
-  settings. Fork-only workflows live in `fork-housekeeping.yml`,
+  possible. GitHub Actions is enabled on the fork. Runs are dispatched manually
+  (`gh workflow run <file> -R MusicPartner/omnigent --ref <integration branch>`),
+  by the user or by an agent the user has authorized for the current task, and only
+  the affected workflows. `fork-release-ci.yml` has no push trigger. It keeps `pull_request` and `workflow_dispatch`, and fork validation is run by manual dispatch. Upstream-owned workflow files on main are not edited: changes to main are out of scope for integration work, and every upstream sync would restore them. Main's workflow files carry no `schedule:` triggers (verified 2026-12-01; no scheduled run since 2026-10-20). A sync of main can start upstream push workflows: the 2026-10-30 and 2026-10-31 syncs did (CI, UI Preview and web Tests failed on 2026-10-30), and the 2026-12-01 sync started none. Fork-only workflows live in `fork-housekeeping.yml`,
   `fork-release-ci.yml` and `upstream-sync.yml`. `docker-build.yml`, `lint.yml`,
   `windows.yml` and `merge-ready/required.sh` still carried fork edits at v0.23.
+
+- Module-end append is not conflict-free: upstream rewrites file tails (dev main rewrote the tail of `inner/terminal.py`,
+  conflicting with a wrapper appended at file end). Place wrappers and rebinding directly after the wrapped function, then
+  dry-merge against the upstream ref (`git merge-tree --write-tree HEAD <upstream-ref>`; upstream is not a remote here).
+- Before committing, check each touched upstream file with a 3-way `git merge-file` (base: the release tag; theirs:
+  upstream main). For the whole tree use `git merge-tree --write-tree` with a temporary index. Files with CRLF in the
+  working tree show whole-file conflicts in `merge-file`; normalise them to LF first.
+- A leaf module that takes a module object types it as `Any`; pyrefly rejects attribute writes on `ModuleType`.
+- A wrapper bound from a module must receive that module object (`sys.modules[__name__]`). Looking up `"omnigent.cli"` by
+  name finds the wrong copy under `python -m omnigent.cli`.
+- A wrapper that delegates to upstream after its own check must not let upstream evaluate that check again (TOCTOU), for
+  example a daemon identity decided on Windows and then re-read on the POSIX signal path.
+- Fork platform-marker registry `tests/_fork_platform_markers.py` (one line in `tests/conftest.py`; checked by
+  `tests/test_fork_platform_markers.py`) replaces fork-added `posix_only` decorators in upstream tests. It applies markers
+  before `-m` deselection and fails on stale node IDs; keep decorators for prohibited reference-policy terms.
+- Before moving tests out of upstream files, grep `.github/`, `scripts/` (for example `scripts/windows_safe_pytest.ps1` node
+  lists) and `.github/scripts/ci/release-inputs.json` (pinned `CONTRACT_TESTS`, compared to an immutable workflow). Pinned
+  contract tests must not move.
 
 ## Historical intent and current ownership
 
@@ -96,6 +117,11 @@ support. Recheck the target's implementation.
   arbitrary data to satisfy a payload check. A raw-reader fixture validates
   framed composer/focus/clear/paste bytes, not a real Claude session.
 
+- psmux panes already default to `TERM=xterm-256color` (`show-options -g default-terminal`). Xanth's `tmux-256color` change
+  is not needed for psmux.
+- Seven native bridges paste with an untargeted `load-buffer`. psmux buffers are session-owned, so these paths are reported
+  unavailable on Windows until a live check passes (`omnigent/native/windows_harness_gate.py`).
+
 ## Windows tooling gotchas and v0.23 risks
 
 - The pre-commit mixed-line-ending hook can fail a first commit: re-stage and
@@ -140,6 +166,10 @@ support. Recheck the target's implementation.
   (live `0 0`, retained dead pane `1 0`, missing target exits 1); exit status
   stays a placeholder. psmux terminals carry no owner claim, so the upstream
   orphan sweep never reclaims them.
+
+- On Windows two sockets that both set `SO_REUSEADDR` can bind the same port, and a probe with `SO_REUSEADDR` can hand out a
+  running uvicorn port. Use `SO_EXCLUSIVEADDRUSE` (`host/windows_sockets.py`); rebinding after server-side TIME_WAIT still
+  works.
 
 ## Shell consumers and hooks
 
@@ -215,6 +245,9 @@ support. Recheck the target's implementation.
 - Respect content-policy denials and shared push budgets. Unverified manual
   command fragments and blocked worker reports are not check passes.
 
+- Hand-written owner-claim fixtures must use the production writer (`owner_claim.write_owner_claim`). Linux requires a
+  matching boot id and Windows has none, so a hand-written claim passes locally and fails on Linux CI.
+
 ## Human acceptance
 
 Start an explicitly identified artifact/checkout with isolated state and use its
@@ -232,3 +265,12 @@ against a migrated database without restoring its backup.
    exits. Do not infer this from a turn-interruption test.
 7. Verify small image/ZIP reads, Stop/resume and reuse in the actual vendor
    sandbox. State unperformed checks instead of inferring them from mocks.
+
+## Workflow policy and delegated edits
+
+- The fork workflow policy test (`tests/scripts/test_fork_release_tooling.py`) pins `fork-release-ci.yml` against an
+  immutable baseline. Acknowledge intended changes in its `changed_commands` and `expected_additions`; do not loosen it.
+- Delegated sub-agents: give each one disjoint file ownership. Commit only after all editing agents finish, because pre-
+  commit stashes unstaged files during hooks.
+- pre-commit also runs on untracked files, so pyrefly sees the whole tree: commit only when no agent is editing. A failed commit
+  leaves its files staged; check that the index is empty before the next commit.

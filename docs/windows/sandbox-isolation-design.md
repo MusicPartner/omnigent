@@ -1,5 +1,7 @@
 # Windows sandbox and egress isolation design
 
+> FUTURE design. No backend decision (OPEN-WORK W-068). Current boundary: [SUPPORT-LIMITS.md](SUPPORT-LIMITS.md).
+
 ## Problem
 
 Windows Job Objects provide process-tree containment and cleanup, but they do not

@@ -1,0 +1,131 @@
+# Open work register (Windows fork)
+
+Single register of open, deferred and decided items. Plans link here instead of
+keeping their own lists. "Was" is the ID in the 2026-12-01 review register
+(`_evidence/docs-review-20261201/PLANNED-ITEMS.md`). Status is as of 2026-12-02,
+HEAD `524ee65d5`.
+
+Relevance is to the primary goal: cheap, predictable upstream integrations with
+native Windows support. Status values: OPEN, DECISION, DEFERRED, DONE,
+PARTLY DONE, SUPERSEDED-IN-PART. Closed as obsolete and omitted: G8, I15, I18, I43.
+
+## Governance and records
+
+| ID | Was | Item | Source | Relevance | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-001 | G1 | GitHub Actions is enabled; runs are dispatched manually, only affected workflows; no push triggers on integration branches; no `schedule:` on main | [FORK_MAINTENANCE](../../.github/FORK_MAINTENANCE.md) | HIGH | DONE in docs. `RELEASE-INTEGRATION-0.23.md` L19 still says disabled (coordinator) |
+| W-002 | G2 | Record Batch B CI results: run 46738720042 on `597d11dae` failed; run 46742985248 on `7341a46bd` not recorded | [RELEASE-0.23](RELEASE-INTEGRATION-0.23.md) | HIGH | OPEN (coordinator) |
+| W-003 | G3 | Stale status text: session2 L12, L40-42, L84; RELEASE L121, L190 | [session2](HANDOVER-CURRENT.md) | MEDIUM | PARTLY DONE: roadmap, sources, SKILL and FORK_MAINTENANCE fixed; rest coordinator-owned |
+| W-004 | G4 | Protected-branch list omits v0.20 and v0.23 integration branches | `.github/workflows/fork-housekeeping.yml` L155 | LOW | OPEN (workflow change) |
+| W-005 | G5 | FORK_MAINTENANCE pointers and push-trigger wording | [FORK_MAINTENANCE](../../.github/FORK_MAINTENANCE.md) | MEDIUM | DONE |
+| W-006 | G6 | Worktree rule conflict: "no extra worktrees" vs one temporary baseline worktree | session2 §1; RELEASE-0.23 | LOW | DECISION |
+| W-007 | G7 | Record that the evaluate-policy hook omits v0.23 relay-curl and policy cache (intentional) | [roadmap](WINDOWS-ISOLATION-ROADMAP.md) | MEDIUM | OPEN (record in RELEASE-0.23 handover) |
+
+## Release acceptance
+
+| ID | Was | Item | Source | Relevance | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-008 | R1 | Human acceptance A6 on Windows: install/launch artifacts; Claude and Codex native sessions; two-pane short, multiline and 20 KB paste; Stop then follow-up; file-edit original content; hooks fire; desktop Quit leaves CLI alive; Electron Quit/updater (was R8) | session2 §8 A6; [RELEASE-0.23](RELEASE-INTEGRATION-0.23.md) Human acceptance | HIGH | OPEN |
+| W-009 | R2 | Exact executable, launch command, version and instance UI URL for the artifact | RELEASE-0.23 Artifact identity | MEDIUM | OPEN (with W-008) |
+| W-010 | R3 | A7 final records: README, roadmap, skill lessons done; memory file and RELEASE validation tables pending | session2 §8 A7 | MEDIUM | PARTLY DONE |
+| W-011 | R4 | Final-SHA Lint, Integration, E2E and Docker (runs 46728294207 to 46728313599) | RELEASE-0.23 round 8 | HIGH | DONE on `4de5a24df` only |
+| W-012 | R5 | Fork CI round 7 green on `e9d562e00` | RELEASE-0.23 round 7 | HIGH | DONE |
+| W-013 | R6 | E2E Linux codex-native poll timeout under xdist: watch later runs | RELEASE-0.23 failure table | LOW | OPEN (watch) |
+| W-014 | R7 | E2E UI native codex side-chat test: red in upstream's nightly; non-gating; do not weaken | session2 §5 | LOW | DEFERRED |
+| W-015 | R9 | Disposable installer/uninstaller roundtrip with `-NoPath` on a source-matched bundle | [roadmap](WINDOWS-ISOLATION-ROADMAP.md) item 15; [QUICKSTART](QUICKSTART.md) | MEDIUM | OPEN |
+| W-016 | R10 | Broad `-m "not posix_only"` sweep required | [qa-matrix](qa-matrix.md); FORK_MAINTENANCE | MEDIUM | DONE (fork job blocking; qa-matrix updated) |
+
+## Isolation and integration (primary goal)
+
+| ID | Was | Item | Source | Relevance | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-017 | I1 | Batch B leaves: B1 `0b9824742` (+ `8145d5312` claim format), B2 `b6674b445`, B3 `736e10435`, B4 `f455ffc75`, B5 `23ef2c6e9`, B6 `ef40dc69c`, B8a `2425f03f9`, B8b `a2f54d363`, CI `3b8ff265d` | [RELEASE-0.23](RELEASE-INTEGRATION-0.23.md) Batch B | HIGH | DONE |
+| W-018 | I2 | B8 remaining MOVE-PARTIAL test files (152 fork-edited upstream test files, 17 restored; progress in `7341a46bd`, `e29dd8ddc`, `39dc795f7`). Inventory `_evidence/batch-b-20261201/b8/` | session2 §8; RELEASE-0.23 Batch B | HIGH | OPEN (in progress) |
+| W-019 | I3 | `IS_WINDOWS` monkeypatch inside an upstream test body, `tests/inner/test_codex_native_executor.py` (~L2515) | RELEASE-0.23 Batch B | LOW | OPEN |
+| W-020 | new | `routing.py` `transport_locator` kwarg removable once `tests/runner/test_routing.py` stops passing it | `omnigent/runner/routing.py` L188 | LOW | OPEN |
+| W-021 | I4 | B7: route literal `["tmux", ...]` argv through one `native/mux` helper (37 literal sites in 14 files outside `native/mux.py`) | session2 §8 C | HIGH | OPEN |
+| W-022 | I5 | B7 strategy: session2 mux seam vs XANTH-REVIEW option (a) tmux alias + (d) PATH shim + capability gating | XANTH-REVIEW L89-99 | HIGH | DECISION (before W-021) |
+| W-023 | I6 | Register the 44 unregistered shared files and the Batch B leaves in `WINDOWS-INTEGRATION-MAP.json` (34 rows today) | session2 §8 C; ASSESSMENT | HIGH | OPEN |
+| W-024 | I7 | File upstream contributions: O_NONBLOCK, reaper target, exclusive binds, TEMP/TMP, user-shell inventory | [UPSTREAM](UPSTREAM.md) | HIGH | OPEN (see W-028) |
+| W-025 | I37 | Native file-edit originals: fork fix `cecee1a4c` done; upstream filing open | RELEASE-0.23 | HIGH | DONE in fork; upstream OPEN (W-024) |
+| W-026 | I8 | Upstream comments: #11597, #10934, #11598, #5852; offer #11609 answer; suggest closing #11596 duplicate | XANTH-REVIEW L104-113 | MEDIUM | OPEN |
+| W-027 | I9 | Refresh upstream watch (#11596, #11598, #11609, #10934, #8660, #5852) before acting | session2 §8 | MEDIUM | OPEN |
+| W-028 | new | Upstream contribution drafts | user direction | MEDIUM | DEFERRED (user said not now) |
+| W-029 | I10 | Phase D: psmux control-mode experiment, time-boxed; promote only if at most 5 small patches outside `control_bridge.py` | session2 §8 D; `terminal-lifecycle-report` §8 | MEDIUM | OPEN (not started) |
+| W-030 | I11 | Roadmap F: complete post-plan integration census (zero unexplained candidates) | [roadmap](WINDOWS-ISOLATION-ROADMAP.md) | HIGH | SUPERSEDED-IN-PART (W-023 and Batch B) |
+| W-031 | I12 | Roadmap G: review every census point and rank simplification candidates (no artifact yet) | roadmap | HIGH | OPEN |
+| W-032 | I13 | Roadmap H: approved small batches from G candidates | roadmap | MEDIUM | SUPERSEDED-IN-PART |
+| W-033 | I14 | Roadmap I: measured acceptance and handoff (conflict count, post-merge fix commits, shared-file count, unregistered count) | roadmap; session2 §8 | HIGH | OPEN |
+| W-034 | I19 | Conflict baseline: 32 after merge fixes (RELEASE-0.23) vs 34 after isolation steps; SKILL now cites both | [SKILL](../../.claude/skills/omnigent-release-integration/SKILL.md) | HIGH | DONE in docs (scripted measurement is W-033) |
+| W-035 | I20 | Xanth review rows 12, 18, 20 not yet analysed; adopt, keep-ours or reject each idea | XANTH-REVIEW L16-41 | HIGH | OPEN |
+| W-036 | I21 | Upstream-ready patch with fail-before test for every fork fix (no export exists) | XANTH-REVIEW row 24 | HIGH | OPEN |
+| W-037 | I22 | TERM `default-terminal` for psmux | XANTH-REVIEW row 12 | HIGH | DONE (analysis): psmux panes default to `xterm-256color`; no change needed ([lessons](../../.claude/skills/omnigent-release-integration/references/windows-lessons.md)) |
+| W-038 | I17 | Gate 0 deferred: Electron auth-only edits and pnpm whole-web gate (#13/#14); credential lock, privacy and ACL (#16/#25); hook reproducibility and formatter failure on 1,469 files (#27/#36); rows #18-28 | archived GATE-0; roadmap L500-528 | LOW | DEFERRED |
+| W-039 | I16 | Gate 0 deferred: batch launcher `%*` and `&` handling (`sandbox.py`) | roadmap; archived GATE-0 | MEDIUM | DEFERRED |
+| W-040 | I23 | Codex startup-prompt keep-alive (X-05): analyse whether psmux shows the prompt | XANTH-REVIEW row 20 | MEDIUM | DEFERRED |
+| W-041 | I24 | `#5852` stdio hardening: commit `b71c1deea` unread; adopt only if it removes the `cli.py` env hunk | XANTH-REVIEW row 18 | MEDIUM | OPEN |
+| W-042 | I25 | Lifecycle evidence reads without POSIX fds: `claude_native/lifecycle.py` uses `O_NOFOLLOW` with no Windows branch (PRD P2-02) | PRD L56; XANTH row 15 | MEDIUM | OPEN |
+| W-043 | I26 | User-shell inventory: pwsh, powershell, cmd, Git Bash; exclude WSL aliases (PRD P2-01) | PRD L55 | MEDIUM | OPEN |
+| W-044 | I27 | Attachment regression cases (binary CRLF, Ctrl-Z, junction, link folder) as Windows tests | XANTH-REVIEW row 17 | MEDIUM | OPEN |
+| W-045 | I28 | TCP runner transport hardening. Reviewed 2026-12-01; decided 2026-12-02: not needed now. The TCP runner transport is used only when `OMNIGENT_RUNNER_TCP_BASE_URL` is set by hand; no production code sets it, and the default websocket tunnel authenticates with a binding token. Reopen trigger: any code, installer or doc starts setting that variable. Proposed fix if reopened: per-launch bearer token on both sides via the existing runner auth middleware (check WebSocket coverage), fail closed without it, loopback only | `_evidence/tcp-auth-review-20261201/notes.md` | MEDIUM | Not needed now (decided 2026-12-02) |
+| W-046 | I29 | Real Windows launch of the Claude SDK CLI under the configured policy (PRD P2-06) | PRD L60 | MEDIUM | OPEN |
+| W-047 | I30 | pnpm static pattern for Node shims, fail-closed refusal (PRD P1-04) | PRD L54 | LOW | OPEN |
+| W-048 | I31 | Capture route lacks clipboard, scrollback, bracketed paste, alt-screen and raw input (PRD P0-02) | ASSESSMENT; XANTH | MEDIUM | OPEN (feeds W-029) |
+| W-049 | I32 | Pane-liveness probe: `display-message` confirmed on live psmux; dead-pane remain-on-exit not proven | RELEASE-0.23; [lessons](../../.claude/skills/omnigent-release-integration/references/windows-lessons.md) | MEDIUM | OPEN |
+| W-050 | I33 | psmux exit status placeholder (exit 37 reports 0) | session2 §6 | MEDIUM | DEFERRED (accepted limit, [SUPPORT-LIMITS](SUPPORT-LIMITS.md)) |
+| W-051 | I34 | Cursor on Windows: smoke-tested only; no acceptance | RELEASE-0.23 | MEDIUM | DEFERRED |
+| W-052 | I35 | Pane reaper `"main"` hard-coded target | `runner/app.py` | HIGH | DONE (`b6674b445`; `"main"` kept as fallback) |
+| W-053 | I36 | psmux orphan sweep and owner claim; always attempt `kill-server` in `close()` | RELEASE-0.23 Batch B | HIGH | DONE (`0b9824742`, `8145d5312`) |
+| W-054 | I38 | Retire fork eager unsandboxed tmpdir `elif` (upstream lazy creation #13957) | RELEASE-0.23 Batch B | MEDIUM | DONE (`ef40dc69c`) |
+| W-055 | I39 | MCP `set_disabled` cannot persist on Windows (fcntl only); candidate `msvcrt.locking` | session2 §5 | MEDIUM | DEFERRED |
+| W-056 | I40 | `pi_mcp` private-file ACL relies on inherited ACLs on Windows | session2 §5 | LOW | OPEN |
+| W-057 | I41 | Web and Electron Windows path linkification (`startsWith("/")`), cosmetic | session2 §5 | LOW | OPEN |
+| W-058 | I42 | `docker-build.yml` `image_tag` default `0.20.0.mp` is stale; keep `publish=false` | session2 §5 | LOW | DEFERRED |
+
+## Product tracks
+
+| ID | Was | Item | Source | Relevance | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-059 | D1 | Attachment live acceptance on Claude and Codex native (png, zip, resume, resize) | [ATTACHMENT-DELIVERY-PLAN](ATTACHMENT-DELIVERY-PLAN.md) | MEDIUM | OPEN |
+| W-060 | D2 | Codex sandbox read of the private attachment cache; approval-policy decision | ATTACHMENT-DELIVERY-PLAN | MEDIUM | DECISION |
+| W-061 | D3 | Copilot filesystem and image attachments | ATTACHMENT-DELIVERY-PLAN | LOW | DEFERRED |
+| W-062 | D4 | Claude debug capture on Windows: secure diagnostic file operations | PRD L57 | LOW | DEFERRED |
+| W-063 | D5 | Private job launcher: signed artifact with an approved signer; fail-closed strict native mode until then | [PRIVATE-JOB-LAUNCHER-PLAN](PRIVATE-JOB-LAUNCHER-PLAN.md) | LOW | OPEN |
+| W-064 | D6 | Launcher release workflow run, clean-machine AV/SmartScreen check, release-default and rollback plan | PRIVATE-JOB-LAUNCHER-PLAN | LOW | OPEN |
+| W-065 | D7 | Launcher x64-only; ARM64 and x86 need separate evidence | PRIVATE-JOB-LAUNCHER-PLAN | LOW | DEFERRED |
+| W-066 | D8 | Brokered signer deferral; Job Object is not FS/network isolation | PRIVATE-JOB-LAUNCHER-PLAN; archive PARITY-NEXT-STEPS | LOW | DECISION |
+| W-067 | D9 | Hardened filesystem/network sandbox, ConPTY raw parity, signed/ARM64/service distribution (roadmap #29-31) | roadmap | LOW | DEFERRED |
+| W-068 | D10 | Sandbox backend choice after maintainers pick a threat model | [ADR](../windows-first-class-support-adr.md); [sandbox-isolation-design](sandbox-isolation-design.md) | LOW | DECISION |
+
+## Documentation and skill
+
+| ID | Was | Item | Source | Relevance | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-069 | S1 | Move superseded and merged docs to archive; repoint links | this review | MEDIUM | DONE |
+| W-070 | S2 | Refresh SKILL.md, sources.md, windows-lessons.md, integration record template | skill | HIGH | DONE |
+| W-071 | S3 | ADR status and documentation map | [ADR](../windows-first-class-support-adr.md) | MEDIUM | DONE |
+| W-072 | S4 | qa-matrix CI-level table matches fork-release-ci | [qa-matrix](qa-matrix.md) | MEDIUM | DONE |
+| W-073 | — | Push triggers. Resolved: `fork-release-ci.yml` has no `push` trigger (it keeps `pull_request` and `workflow_dispatch`), and fork validation is manual dispatch. Upstream-owned workflow files on main are not edited: changes to main are out of scope for integration work, and every upstream sync would restore them. Observed: the 2026-12-01 sync of main started no workflow runs; the 2026-10-30 and 2026-10-31 syncs did (CI, UI Preview and web Tests failed on 2026-10-30) | gh run list --event push | HIGH | DONE (decided 2026-12-02) |
+
+## Added 2026-12-02 (isolation round 2 and review)
+
+Source for the review rows: the code review of `1d191379f..7cb0ea0ef`. The fixes it
+led to are in `b49c3e288`. "F" numbers are the review's finding numbers.
+
+| ID | Was | Item | Source | Relevance | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-074 | F1 | Codex policy and router hook argv is rebuilt in the leaves (copied from upstream's argv). Windows skips the allow-cache guard because it uses `/bin/sh`. Add an argv-equivalence test | review F1; `codex_native/windows_app_server.py` | MEDIUM | OPEN |
+| W-075 | F3 | `_MUX_AWARE_HARNESSES` claim: codex and claude still use the literal `"tmux"` in attach and registry paths. This works only while psmux's tmux alias is on PATH. Verify it or drop the exemption | review F3 | MEDIUM | OPEN |
+| W-076 | F6 | No test that `create_app` wires the runner locator; private `RunnerRouter` attributes are rebound after construction | review F6; `server/windows_runner_transport.py` | LOW | OPEN |
+| W-077 | F9 | Readiness cache key ignores the tmux alias check; a bare `False` loses the reason text | review F9 | LOW | OPEN |
+| W-078 | F10 | `cleanup_runners` and `terminate_daemon` replace whole upstream bodies on Windows (older drift, now less visible); the wrappers lack `functools.wraps` | review F10; `host/windows_daemon.py` | LOW | OPEN |
+| W-079 | F11 | `IS_WINDOWS` is read from different modules (cli, windows_daemon, native_shell) | review F11 | LOW | OPEN |
+| W-080 | F12 | `_windows_sandbox_override` is set with `setattr`, not as a dataclass field | review F12 | LOW | OPEN |
+| W-081 | F14 | Route-hook re-quoting assumes upstream's current `shlex.join` string | review F14 | LOW | OPEN |
+| W-082 | new | Upstream main adds `model_access` to terminal launches. The registry seam (`terminals/windows_registry.py`) sends those launches to upstream's tmux builder, which is wrong on Windows. Resolve at the v0.24 merge | `_evidence/round11-20261202/FACTS.md` | HIGH | OPEN |
+| W-083 | new | `runner/content_search.py`: upstream rewrote it and moved the search script to `omnigent/workspace_content_search.py`. At the next merge take upstream's file, move the Windows transport to `CallerProcessOSEnvironment.shell`, and retarget `tests/runner/test_content_search_windows.py` | FACTS | HIGH | OPEN |
+| W-084 | new | `web/src/store/chatStore.test.ts`: upstream split it into `chatStore.testHarness.ts` and per-topic files. At the merge, port the fork's ready-heartbeat harness edits into `chatStore.testHarness.ts` (ready default true) and put the image-only first-turn test in a fork-owned `chatStore.fork.test.ts` | FACTS | HIGH | OPEN |
+| W-085 | new | `web/src/store/forkSessionReady.ts` `tapStreamReady` duplicates `sse.ts` framing. Add a dedicated test so a framing change cannot silently delay the first send by the 120 s timeout. Drop candidates: the now unused fork `onEvent` callback in `web/src/lib/sse.ts`; the fork pending-question invalidation, if it duplicates upstream's inbox query key (after a test) | FACTS | MEDIUM | OPEN |
+| W-086 | new | `os_env.py` (11 fork edits) carries the fork `launch_command` feature used by content search and `environment_filesystem`. Candidate for an upstream contribution together with the portable `O_NONBLOCK` fix | FACTS; [UPSTREAM](UPSTREAM.md) | LOW | OPEN |
+| W-087 | new | Fork edits in upstream test files (742 hunks) are the largest remaining merge cost: mostly body edits, pinned `CONTRACT_TESTS` in `test_terminal.py`, and harness rewrites in `test_launch_failure_cleanup.py`. Move them to sibling files where the contract allows | FACTS; extends W-018 | HIGH | OPEN |
+| W-088 | new | Local Windows hangs: the `claude_native` exit-on-escape-dialog and shell-mode-draft tests loop on "confirming workspace selected" (present at HEAD before this round); `test_read_file_content_has_no_agent_line_cap` hangs locally (no baseline check yet) | FACTS | LOW | OPEN |

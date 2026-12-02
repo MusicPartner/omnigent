@@ -42,6 +42,15 @@ the bundle ownership helper. Do not treat it, or any other historical bundle
 without `windows_bundle_state.ps1`, as providing the safeguards below. A future
 source-matched run is required to validate the helper-equipped bundle.
 
+### Install from PyPI or source (`scripts/install_oss.ps1`)
+
+Prerequisites: PowerShell 5.1+ and `uv` for release installs; `git`, Node.js 22 LTS and `npm` for `-Repo`; psmux is optional. Check first with `.\scripts\install_oss.ps1 -CheckOnly`.
+
+- Release-pinned: `.\scripts\install_oss.ps1 -Version 0.1.0` installs `omnigent==0.1.0`. Without `-Version`, the current published package.
+- Preview/from-source: `.\scripts\install_oss.ps1 -Repo <repository-url>` installs from a mutable ref. It is labelled preview and is not release evidence.
+
+Repeat installs use `uv tool install --force`. The installer adds `uv tool dir --bin` to the user `PATH` only when it is missing. Capability limits: [SUPPORT-LIMITS.md](SUPPORT-LIMITS.md).
+
 ## Upgrade
 
 Download the newer successful `omnigent-windows-<commit-sha>` artifact, extract it to a new folder, and run `INSTALL.cmd` again.

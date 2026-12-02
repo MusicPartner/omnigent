@@ -8,21 +8,20 @@ policy-excluded content. Use immutable code and results over stale summaries.
 
 | Role | Full ref |
 | --- | --- |
-| Isolation branch (pushed) | `windows-parity/v0.20-isolation-p3-p5`, `931941343`; verify the live tip with `git ls-remote` |
+| Isolation branch (merged into v0.23) | `windows-parity/v0.20-isolation-p3-p5` at `06b3c4e2d816e2609a746ad51f816c3ae486a7b5` (rollback ref). `931941343` and `16ec98109c28` are older tips named in earlier records; verify with `git ls-remote` |
 | Upstream v0.20.0 / v0.23.0 | `bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee` / `033963227a3b54803ae00c5ef0f0f6fe97f5549d` |
 | Actual merge base with v0.23.0 | `82e771b99df260c5034183952c6af41a30435000` (parent of the v0.20 tag commit) |
-| Next integration branch | `windows-parity/v0.23-integration` (history-preserving merge) |
+| Merged integration | `windows-parity/v0.23-integration`, merge `0086c554b` (history-preserving; record: [RELEASE-INTEGRATION-0.23.md](../../../../docs/windows/RELEASE-INTEGRATION-0.23.md)) |
 
 All work happens in the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`;
 older worktrees were retired with backups under `_evidence\retired-worktrees\`.
-Actions is disabled repository-wide; the user triggers runs manually. The
-remote-round budget was 0 of 5 used at the isolation closeout.
+GitHub Actions is enabled on the fork. Runs are dispatched manually (`gh workflow run <file> -R MusicPartner/omnigent --ref <integration branch>`), by the user or by an agent the user has authorized for the current task, and only the affected workflows. `fork-release-ci.yml` has no push trigger. It keeps `pull_request` and `workflow_dispatch`, and fork validation is run by manual dispatch. Upstream-owned workflow files on main are not edited: changes to main are out of scope for integration work, and every upstream sync would restore them. Main's workflow files carry no `schedule:` triggers (verified 2026-12-01; no scheduled run since 2026-10-20). A sync of main can start upstream push workflows: the 2026-10-30 and 2026-10-31 syncs did (CI, UI Preview and web Tests failed on 2026-10-30), and the 2026-12-01 sync started none.
 
 - [Isolation roadmap](../../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md):
-  steps, conflict counts and the v0.23 preview. Update after each major step.
-- [Isolation handover](../../../../docs/windows/WINDOWS-ISOLATION-HANDOVER-2026-11-01.md)
-  section 0 and [Gate 0 review](../../../../docs/windows/GATE-0-REVIEW-2026-11-02.md):
-  current state and kept/deferred items with reopening conditions.
+  current status (2026-12-01), steps, conflict counts and the v0.23 preview. Update after each major step.
+- [Open work register](../../../../docs/windows/OPEN-WORK.md): every open and deferred item with IDs.
+- [Gate 0 review, archived](../../../../docs/windows/archive/GATE-0-REVIEW-2026-11-02.md):
+  kept/deferred items with reopening conditions (open deferrals are in OPEN-WORK).
 - `_evidence\v023-isolation-preview-20261130\`: per-step conflict lists, hunk
   reports and baseline-versus-after JUnit runs.
 - `_evidence\v023-integration-20261201\review\isolation-review.md`: pre-merge
@@ -72,16 +71,17 @@ remain outstanding. The release artifacts are dev/unsigned and not approved.
 
 The v0.20 ledger has 328 rows: 282 pending, 45 review-pending and one excluded.
 Its 46 `REVIEW` paths remain unresolved; automated success does not clear them.
-The maintained isolation plan is `docs/windows/ISOLATION-PLAN-0.20.md`; use it for the
-staged work and authorization boundary; this evidence index is not
-implementation authorization.
+The staged work and authorization boundary now live in the maintained
+[isolation roadmap](../../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md); the archived
+v0.20 plan (`docs/windows/archive/ISOLATION-PLAN-0.20.md`) is historical. This evidence
+index is not implementation authorization.
 
 ## Maintained records
 
-- [v0.20 isolation plan](../../../../docs/windows/ISOLATION-PLAN-0.20.md)
+- [v0.20 isolation plan](../../../../docs/windows/archive/ISOLATION-PLAN-0.20.md)
   (staged work and authorization boundary).
-- [v0.20 integration snapshot](../../../../docs/windows/RELEASE-INTEGRATION-0.20.md)
-  and [ledger](../../../../docs/windows/RELEASE-INTEGRATION-0.20-ledger.csv).
+- [v0.20 integration snapshot](../../../../docs/windows/archive/RELEASE-INTEGRATION-0.20.md)
+  and [ledger](../../../../docs/windows/archive/RELEASE-INTEGRATION-0.20-ledger.csv).
 - Local final evidence: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`.
 - [Maintenance map](../../../../.github/FORK_MAINTENANCE.md) and
   [Windows documentation](../../../../docs/windows/README.md).

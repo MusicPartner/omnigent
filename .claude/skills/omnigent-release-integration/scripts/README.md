@@ -9,3 +9,12 @@ others also run under `powershell -NoProfile -ExecutionPolicy Bypass -File`.
 | `show-conflict-hunks.ps1 -Path <file> -Target <ref> -OutDir <dir>` | Per-file conflict block count and blocks (base defaults to the actual merge base) |
 | `isolation-footprint.ps1 -Target <ref> -OutDir <dir> [-ConflictList <file>]` | Fork footprint and the clean-merging overlap list that needs a semantic audit |
 | `run-tests-per-file.ps1 -Name <run> -Tests <paths> -OutDir <dir> [-Baseline <run>]` | One pytest process per file; JUnit summary and failures new relative to a baseline run |
+
+Audit scripts (run from the repository root; they live under `.github/scripts/ci/`):
+
+| Script | Purpose |
+| --- | --- |
+| `audit-platform-markers.py --baseline-sha <sha>` | Platform marker ownership against the pinned upstream test sources |
+| `audit-windows-contracts.py` | Explicit Windows boundary contracts and required JUnit cases |
+| `audit-windows-delta.py` | Review-only owner and path overlaps across Windows integration refs (reads the owner register) |
+| `compare-contract-nodes.py` | Baseline and candidate contract node IDs; allows only pinned parametrized expansions |

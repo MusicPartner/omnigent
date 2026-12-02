@@ -1,5 +1,7 @@
 # Native Windows installer
 
+> Archived 2026-12-01. Merged into [SUPPORT-LIMITS.md](../SUPPORT-LIMITS.md) or [qa-matrix.md](../qa-matrix.md); kept for provenance.
+
 Omnigent provides a PowerShell installer for native Windows at
 `scripts/install_oss.ps1`. The installer supports two explicit modes:
 

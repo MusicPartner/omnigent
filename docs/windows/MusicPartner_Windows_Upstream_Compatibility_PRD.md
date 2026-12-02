@@ -1,6 +1,6 @@
 # PRD: Native Windows compatibility and upstream-aligned architecture
 
-**Status:** Proposed engineering handover, 1 December 2026  
+**Status:** Proposed engineering handover, 1 December 2026. Batch B was approved on 2026-12-01 and is partly executed (see [RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md) Batch B and [OPEN-WORK.md](OPEN-WORK.md)). Requirements below are unchanged.  
 **Repository:** MusicPartner/omnigent  
 **Reference:** xanth/omnigent and relevant upstream contributions  
 **Target:** Native Windows, no WSL; preserve the existing Linux/macOS behavior  

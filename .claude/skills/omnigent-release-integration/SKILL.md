@@ -90,7 +90,8 @@ Measure with the bundled [scripts](./scripts/README.md): `measure-conflicts.ps1`
 (conflicted files), `show-conflict-hunks.ps1` (blocks per file) and
 `isolation-footprint.ps1` (fork footprint plus fork-modified files that upstream
 also changed but that merge cleanly). v0.23 dropped from 70 to 34 conflicted
-files; 120 further files merged cleanly yet overlapped upstream changes.
+files after the isolation steps and to 32 after merge fixes
+([RELEASE-INTEGRATION-0.23.md](../../../docs/windows/RELEASE-INTEGRATION-0.23.md)); 120 further files merged cleanly yet overlapped upstream changes.
 
 Stop isolating when the remaining conflicts are version/lock files, shared
 policy kept upstream-shaped, or fork-edited upstream tests whose edits are not
@@ -145,9 +146,8 @@ of copying obsolete `uv sync --extra dev` commands.
 For new isolation, map historical contracts to current owners, tests and
 support limits; verify each checkout's HEAD, since any copy can lag. Do not restore
 obsolete code or old patch targets. The
-[isolation roadmap](../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md) and the
-[v0.20 isolation plan](../../../docs/windows/ISOLATION-PLAN-0.20.md) are the maintained
-sources for staged work; planning does not authorize runtime refactors.
+[isolation roadmap](../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md) is the maintained
+source for staged work; planning does not authorize runtime refactors.
 
 ## Delegate bounded work economically
 
@@ -193,6 +193,10 @@ Resolve conflicts by class: version/lock/`pyproject` take upstream, then
 reapply only real Windows pins and regenerate the lock; fork-edited upstream
 tests take upstream and re-add fork assertions in sibling files where possible;
 shared-policy code takes upstream and re-adds Windows as append-only calls.
+Place each wrapper or rebinding directly after the function it wraps, not at module
+end, because upstream rewrites file tails. Before committing an isolation edit, run a
+3-way `git merge-file` (base: release tag; theirs: upstream main) on each touched
+upstream file; see the lessons for the whole-tree variant.
 
 Audit clean merges as well as conflicts, starting from the
 `isolation-footprint.ps1` overlap list: factory arguments, status wrapping,
@@ -237,10 +241,11 @@ attribution. Do not commit raw transcripts, credentials or demo captures.
 ## Publish only within current scope
 
 For authorized pushes/Actions, use explicit repository and branch; verify each
-run's `headSha`. Since 2026-11-30 Actions is disabled repository-wide on the
-fork and the user triggers needed runs manually: pushes run no CI, and agents
-must not enable Actions or dispatch runs unless asked. Inspect triggers and
-disabled workflows before any authorized dispatch.
+run's `headSha`. GitHub Actions is enabled on the fork. Runs are dispatched
+manually (`gh workflow run <file> -R MusicPartner/omnigent --ref <integration branch>`),
+by the user or by an agent the user has authorized for the current task, and
+only the affected workflows. `fork-release-ci.yml` has no push trigger. It keeps `pull_request` and `workflow_dispatch`, and fork validation is run by manual dispatch. Upstream-owned workflow files on main are not edited: changes to main are out of scope for integration work, and every upstream sync would restore them. Main's workflow files carry no `schedule:` triggers (verified 2026-12-01; no scheduled run since 2026-10-20). A sync of main can start upstream push workflows: the 2026-10-30 and 2026-10-31 syncs did (CI, UI Preview and web Tests failed on 2026-10-30), and the 2026-12-01 sync started none. Inspect triggers and disabled workflows before
+any authorized dispatch.
 Do not reactivate main schedules or upstream publishing as an integration side
 effect. Validate fork release, integration, backend E2E, UI/Browser Contract
 and Docker as applicable. Default Docker verification to `publish=false`.

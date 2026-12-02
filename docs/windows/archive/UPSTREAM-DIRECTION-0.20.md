@@ -1,8 +1,10 @@
 # Upstream direction after v0.20.0: Windows integration
 
+> Archived 2026-12-01. Historical record; superseded by [WINDOWS-ISOLATION-ROADMAP.md](../WINDOWS-ISOLATION-ROADMAP.md) and [RELEASE-INTEGRATION-0.23.md](../RELEASE-INTEGRATION-0.23.md). Do not use as current guidance.
+
 ## Current maintenance pointer — 2026-11-01
 
-The [master isolation roadmap](WINDOWS-ISOLATION-ROADMAP.md) supersedes the
+The [master isolation roadmap](../WINDOWS-ISOLATION-ROADMAP.md) supersedes the
 current-source statements below. Published maintenance is full
 `96ee061d690a26ef37f9d432a98231105fa68d9f`; implementation follow-up is local.
 No upstream PR state was refreshed for this update. The pins and proposal

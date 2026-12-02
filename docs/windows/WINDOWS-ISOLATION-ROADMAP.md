@@ -1,7 +1,18 @@
 # Windows isolation implementation roadmap
 
-Updated 2026-11-01. This is the current master roadmap; older release and
+Updated 2026-12-01 (status snapshot below). This is the master roadmap; older release and
 isolation records remain dated evidence, not current execution instructions.
+
+## Current status (2026-12-01)
+
+Replaces the 2026-11-30 section 0 of `WINDOWS-ISOLATION-HANDOVER-2026-11-01.md` (now archived).
+
+- Single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`, branch `windows-parity/v0.23-integration`; no extra worktrees.
+- Upstream v0.23.0 is merged (`0086c554b`). Dry-merge conflicted files: 70 at start, 34 after the isolation steps below, 32 after merge fixes ([RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md)).
+- Batch B (PRD corrective work) is on the branch: B1-B6, B8a, B8b and the CI commit. B8 continues; B7 is not started. Remaining work and decisions: [OPEN-WORK.md](OPEN-WORK.md).
+- GitHub Actions is enabled on the fork. Runs are dispatched manually (see [FORK_MAINTENANCE.md](../../.github/FORK_MAINTENANCE.md), Release validation). Main has no `schedule:` triggers.
+- Gate 0 (v0.20 track) is superseded for v0.23; its open deferrals are carried in OPEN-WORK.md (I15-I17).
+- Current handover: [HANDOVER-CURRENT.md](HANDOVER-CURRENT.md).
 
 ## v0.23 isolation preview and conflict reduction (2026-11-30)
 
@@ -19,11 +30,11 @@ Every step is behavior-neutral: generated hook settings were compared byte-for-b
 
 Evidence and reusable scripts: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v023-isolation-preview-20261130` (`README.md`, `measure-conflicts.ps1` for the whole-tree dry merge, `show-conflict-hunks.ps1` for per-file 3-way hunks). The isolation work lives on the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent` (branch `windows-parity/v0.20-isolation-p3-p5`, pushed to origin at `eb4523f45`; no other worktrees or local branches). Remaining conflicts after step 4 (34 files) include version/lock/pyproject files (`.pre-commit-config.yaml`, `pyproject.toml`, `uv.lock`, `omnigent/version.py`, `integrations/slack`, `sdks/python-client`, `sdks/ui` pyproject), which resolve by taking upstream and reapplying the real Windows pins, plus about 20 test files. The tooling is `measure-conflicts.ps1 -Label <X>` and `show-conflict-hunks.ps1 -Path <file>`.
 
-Next step: create `windows-parity/v0.23-integration` and a history-preserving merge of v0.23.0. Known integration risks: v0.23 changes the pane-liveness probe from `list-panes` to a `display-message` conditional format (psmux support unknown), and the Windows evaluate-policy hook drops the v0.23 relay-curl/policy cache (intentional parity; record it). Coordinated remote CI budget: 0 of 5 used; GitHub Actions stays disabled repository-wide, and runs are triggered manually by the user only.
+Done: `windows-parity/v0.23-integration` was created and v0.23.0 merged with history (`0086c554b`). The Actions and remote-budget statements in this paragraph are superseded by the 2026-12-01 status above. Known integration risks: v0.23 changes the pane-liveness probe from `list-panes` to a `display-message` conditional format (psmux support unknown), and the Windows evaluate-policy hook drops the v0.23 relay-curl/policy cache (intentional parity; record it). (Superseded: GitHub Actions is enabled; see the 2026-12-01 status.)
 
 ## Gate 0 execution checkpoint (2026-11-02)
 
-See [the current Gate 0 review](GATE-0-REVIEW-2026-11-02.md) for fresh source
+See [the Gate 0 review (archived)](archive/GATE-0-REVIEW-2026-11-02.md) for fresh source
 verification, finite per-ID keep/defer decisions, actual test failures and
 the approved same-v0.20 rehearsal. The user explicitly approved conservative
 dispositions and **five additional coordinated remote rounds: 0/5 used**;
@@ -71,7 +82,7 @@ still need their applicable implementation/publication limits reconfirmed.
 The implementation session is **paused**, not hung or complete. No local worker
 or foreground validation task remains active. Already dispatched GitHub Actions
 may continue independently; do not cancel or redispatch them on session restart.
-Read [the new-session handover](WINDOWS-ISOLATION-HANDOVER-2026-11-01.md) before
+Read [the new-session handover (archived)](archive/WINDOWS-ISOLATION-HANDOVER-2026-11-01.md) before
 resuming. The first step is source/worktree verification and then exact-SHA
 round 3 result/artifact acceptance (#35), not repeating publication.
 

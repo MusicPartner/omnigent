@@ -1,5 +1,7 @@
 # psmux browser attach fidelity
 
+> Archived 2026-12-01. Merged into [SUPPORT-LIMITS.md](../SUPPORT-LIMITS.md) or [qa-matrix.md](../qa-matrix.md); kept for provenance.
+
 ## Decision
 
 The first Windows terminal milestone supports browser attach as a documented

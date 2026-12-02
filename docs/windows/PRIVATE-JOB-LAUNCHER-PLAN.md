@@ -1,5 +1,7 @@
 # Native Windows private-job launcher: candidate and release plan
 
+> Status 2026-12-01: open plan. Base is v0.17 (`bfa24bfe`). Release gates are open (OPEN-WORK W-063, W-064); not tied to the v0.23 record.
+
 Date: 2026-10-09. Base: `bfa24bfee64acbef8b150999bdfb5fee46792010` on `windows-parity/v0.17-integration`.
 
 ## Completed prototype milestone

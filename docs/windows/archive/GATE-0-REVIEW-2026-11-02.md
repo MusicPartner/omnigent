@@ -1,5 +1,7 @@
 # Gate 0 implementation review — 2026-11-02
 
+> Archived 2026-12-01. Historical record; superseded by [WINDOWS-ISOLATION-ROADMAP.md](../WINDOWS-ISOLATION-ROADMAP.md) and [RELEASE-INTEGRATION-0.23.md](../RELEASE-INTEGRATION-0.23.md). Do not use as current guidance.
+
 ## Source, authority and state
 
 Actual Git preflight verified `omnigent-v020-isolation`, branch

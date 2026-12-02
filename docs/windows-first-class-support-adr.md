@@ -2,7 +2,10 @@
 
 ## Status
 
-Proposed for the Windows enablement PR sequence.
+Accepted for the MusicPartner fork (2026-12-02). Any upstream PR is a future
+proposal and remains a maintainer decision. Current state:
+[docs/windows/README.md](windows/README.md); support boundary:
+[SUPPORT-LIMITS.md](windows/SUPPORT-LIMITS.md).
 
 ## Context
 
@@ -33,19 +36,23 @@ equivalent.
 Detailed operational and design material lives under `docs/windows/` so this
 ADR can stay readable as the top-level decision record:
 
-- [`docs/windows/qa-matrix.md`](windows/qa-matrix.md) defines hard CI,
-  non-blocking CI, manual QA, and PR evidence expectations.
+- [`docs/windows/README.md`](windows/README.md) is the reading order and index
+  of the target set.
+- [`docs/windows/SUPPORT-LIMITS.md`](windows/SUPPORT-LIMITS.md) records what is
+  and is not supported: sandbox and egress, psmux terminals, installer, tests.
+- [`docs/windows/qa-matrix.md`](windows/qa-matrix.md) defines CI levels, manual
+  QA, and PR evidence expectations.
 - [`docs/windows/test-execution.md`](windows/test-execution.md) documents the
-  native PowerShell test helper and the stable/broad Windows test split.
-- [`docs/windows/e2e-evidence.md`](windows/e2e-evidence.md) describes the
-  evidence package expected for end-to-end Windows validation.
-- [`docs/windows/sandbox-egress.md`](windows/sandbox-egress.md) records the
-  current Windows sandbox and egress capability boundary.
+  native PowerShell test helper, the stable/broad split and fork platform markers.
+- [`docs/windows/RELEASE-INTEGRATION-0.23.md`](windows/RELEASE-INTEGRATION-0.23.md)
+  is the current integration record; [`docs/windows/OPEN-WORK.md`](windows/OPEN-WORK.md)
+  lists open work.
 - [`docs/windows/sandbox-isolation-design.md`](windows/sandbox-isolation-design.md)
-  compares future Windows isolation options such as AppContainer, restricted
-  tokens, WFP/firewall policy, proxy enforcement, and VM/container isolation.
-- [`docs/windows/upstream-related-work.md`](windows/upstream-related-work.md)
-  tracks adjacent upstream workstreams that affect Windows enablement.
+  (future design, no decision) compares Windows isolation options such as
+  AppContainer, restricted tokens, WFP/firewall policy, proxy enforcement, and
+  VM/container isolation.
+- [`docs/windows/UPSTREAM.md`](windows/UPSTREAM.md) holds the upstream policy,
+  fork fixes proposed upstream, and the watch list.
 
 ## Decision
 

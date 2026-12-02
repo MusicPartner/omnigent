@@ -1,0 +1,61 @@
+# Windows support limits
+
+What native Windows Omnigent supports, what it does not, and the evidence needed
+before a limit can be called supported. Decision record:
+[ADR](../windows-first-class-support-adr.md). Open work: [OPEN-WORK.md](OPEN-WORK.md).
+Native Windows only; no WSL.
+
+## Sandbox and egress
+
+Windows uses Job Object process containment for agent process trees. It gives
+cleanup and lifecycle control, not the hardened POSIX sandboxes. Source of truth:
+`omnigent/inner/sandbox_capabilities.py`.
+
+| Backend | Platform | Process containment | Filesystem isolation | Network isolation | Egress rules |
+| --- | --- | --- | --- | --- | --- |
+| `linux_bwrap` | Linux | Yes | Yes | Yes | Yes |
+| `darwin_seatbelt` | macOS | Yes | Yes | Yes | Yes |
+| `windows_jobobject` | Windows | Yes | No | No | No |
+| `none` | Any | No | No | No | No |
+
+- Filesystem read/write policy is not hard-enforced.
+- `allow_network: false` is not a guaranteed network deny.
+- `egress_rules` and `credential_proxy` are unsupported until a backend forces all traffic through the egress proxy.
+- Unsupported combinations fail closed during validation, before runtime, with an actionable message. Check: a spec with `type: windows_jobobject` and `allow_network: false` must fail validation.
+
+## Terminals (psmux)
+
+- Omnigent-managed terminals use psmux (`omnigent/terminals/psmux.py`). psmux is required for native managed terminal sessions; the installer tries to install it.
+- Browser attach is a capture/send bridge (`bridge_capture_to_websocket`), not POSIX tmux fidelity. It polls `read()` about every 250 ms. Detach closes the websocket, not the psmux session. Ended sessions close with the terminal-not-found code.
+- Fidelity ceiling until a psmux streaming/control API is used: fast redraws can be missed; latency follows the poll interval; ANSI, cursor and alternate-screen behavior depends on `psmux read()`; complex TUIs may differ from POSIX tmux attach.
+- psmux exit status is a placeholder: exit 37 reports 0. Status is reported as unknown, not success (OPEN-WORK W-050).
+- Parity is not claimed. A control-mode experiment is time-boxed (OPEN-WORK W-029).
+- Terminal evidence: an unlocked desktop recording or screenshots showing attach, a typed command round trip (`Write-Output omnigent-windows-terminal-ok`), detach/reconnect, ended-session behavior, and the ANSI/TUI limit. Gated capture test: `tests/e2e_ui/windows/test_psmux_terminal_evidence.py` with `OMNIGENT_WINDOWS_EVIDENCE=1`. Artifacts go under `.pi/evidence/` and are attached to the PR, not committed.
+
+## Native harnesses and shells
+
+- Seven native bridges paste with an untargeted `load-buffer`. psmux buffers are session-owned, so these paths are reported unavailable on Windows until a live check passes (`omnigent/native/windows_harness_gate.py`).
+- Cursor on Windows is smoke-tested only (W-051).
+- The agent shell is cmd.exe. The user-shell inventory is open (W-043).
+- Claude debug capture and the Codex startup-prompt keep-alive are deferred (W-063, W-040).
+
+## Installer
+
+`scripts/install_oss.ps1` has two explicit modes:
+
+- **Release-pinned** from PyPI: `-Version <x.y.z>` installs `omnigent==<x.y.z>`; without it, the current published package.
+- **Preview/from-source** with `-Repo <url>`: installs from a mutable ref and is labelled preview.
+
+Prerequisites: PowerShell 5.1+ and `uv` (release installs); `git`, Node.js 22 LTS and `npm` (`-Repo`); psmux optional for terminals. Repeat installs use `uv tool install --force`. Bundle install and uninstall are in [QUICKSTART.md](QUICKSTART.md). Bundles built before `windows_bundle_state.ps1` do not carry its safeguards.
+
+## Tests
+
+- The broad `-m "not posix_only"` Windows sweep is a required, blocking job in fork-release-ci (see [qa-matrix.md](qa-matrix.md)).
+- POSIX-only coverage (pexpect/pyte, pty/termios/fcntl, tmux control mode, Unix signals, bwrap/seatbelt) stays on Linux, macOS or WSL2 for upstream's own runs, and is marked `posix_only`. The fork applies those markers from `tests/_fork_platform_markers.py`.
+- TCP egress: 19 broker tests are `posix_only`; the 52 parser cases run on Windows.
+
+## Not yet established
+
+- Human acceptance A6 on Windows (OPEN-WORK W-008). Desktop artifacts are unsigned dev builds; GUI and signing acceptance are separate.
+- TCP runner transport authentication is not needed now (decided 2026-12-02; OPEN-WORK W-045): the TCP runner has no auth and is used only when `OMNIGENT_RUNNER_TCP_BASE_URL` is set by hand; no production code sets it. Reopen if any code, installer or doc starts setting that variable.
+- Windows user-shell inventory and lifecycle reads without POSIX fds (OPEN-WORK W-043, W-042).

@@ -1,105 +1,69 @@
 # Windows QA matrix
 
-This matrix defines the Windows validation contract while native Windows support
-is being built incrementally. It separates automated CI signals from manual QA
-so contributors know which evidence belongs in each PR.
+The validation contract for native Windows. CI jobs are in
+`.github/workflows/fork-release-ci.yml` (manual dispatch; see
+[FORK_MAINTENANCE](../../.github/FORK_MAINTENANCE.md)). Support boundaries are in
+[SUPPORT-LIMITS.md](SUPPORT-LIMITS.md). Test commands are in
+[test-execution.md](test-execution.md).
 
-## Support levels
+## CI levels
 
-| Level | Signal | Required for merge? | Purpose |
+| Level | Signal | Blocking? | Purpose |
 | --- | --- | --- | --- |
-| Hard CI | `Windows smoke + unit` import/CLI smoke, Windows-support unit tests, and the psmux terminal backend lifecycle test | Yes | Catch native Windows regressions in cross-platform primitives and the native terminal backend. |
-| Non-blocking CI | Broader `-m "not posix_only"` sweep in `.github/workflows/windows.yml` | No | Surface the next Windows parity gaps without blocking unrelated work. |
-| Manual QA | PowerShell transcript and screenshots/recordings where visual | Yes for Windows feature PRs | Prove native Windows behavior that CI cannot exercise reliably yet. |
-| POSIX parity | Linux/macOS/WSL full test coverage | Yes through existing CI | Keep Unix terminal/sandbox behavior unchanged. |
+| Contracts | Terminal preparation contracts, Linux and Windows; contract-node check; marker audit | Yes | Shared launch and fork-tooling invariants |
+| Focused Linux | Ruff, Windows integration surfaces, focused release test groups | Yes | Linux regressions in Windows seams |
+| Native Windows | `Windows smoke + unit` (`windows.yml`), psmux lifecycle test, broad `-m "not posix_only"` sweep | Yes | Native Windows execution |
+| Artifact | CLI bundle, desktop ZIP, clean wheel install, installer/uninstaller round-trip, checksums | Yes for a release record | Installable, source-matched bundle |
+| Upstream Windows sweep | Upstream's `Windows (native)` signal | No | Optional extra signal |
+| Manual QA | Transcripts and screenshots (below) | Yes for Windows feature PRs and release acceptance | Behavior CI cannot prove |
+| POSIX parity | Upstream Linux/macOS CI | Yes | POSIX behavior unchanged |
 
-## Windows-safe automated coverage
+The broad sweep was promoted to required: round 7 ran 5,641 tests with 0 failed and 317 skipped. Its skips are tracked by platform markers (`tests/_fork_platform_markers.py`), not by blanket skips.
 
-Run these commands from native Windows PowerShell when validating Windows-facing
-changes:
+## Windows-safe commands
+
+Run from native Windows PowerShell:
 
 ```powershell
 $env:OMNIGENT_SKIP_WEB_UI = "true"
-$env:UV_INDEX_URL = "https://pypi.org/simple"
-$env:PIP_INDEX_URL = "https://pypi.org/simple"
-
 uv sync --locked --group dev
 .\scripts\windows_safe_pytest.ps1 -StableOnly
 uv run pytest tests/terminals/test_windows_psmux.py::test_windows_psmux_backend_launch_send_read_close -p no:cacheprovider -q
 .\scripts\windows_safe_pytest.ps1 -CollectOnly
 ```
 
-The dedicated psmux lifecycle test is hard CI because native terminal support
-requires a real Windows multiplexer signal. Broad Windows-safe collection is
-non-blocking while native bridge imports and remaining terminal coverage are
-being made Windows-safe. A PR that expands Windows support should include the
-broad collection output and explicitly call out any remaining collection or
-execution gaps.
+POSIX-only coverage (`tmux`, raw PTYs, `termios`, `fcntl`, Unix signals, `pexpect`/`pyte`, bwrap or seatbelt) runs on Linux, macOS or WSL2 and carries `posix_only`.
 
-## POSIX-only coverage
+## Manual QA by change type
 
-Use Linux, macOS, or WSL2 for tests that depend on:
+- **Installer or setup:** fresh checkout; `uv sync --locked --group dev`; `uv run omnigent --help`; PowerShell transcript attached.
+- **Terminal backend or attach:** start server and host from PowerShell; create a Windows-backed terminal; attach from the web UI; prove input and output round-trip; screenshot or recording. Smoke commands:
 
-- `tmux`, raw PTYs, `termios`, `fcntl`, or Unix signals
-- `pexpect`/`pyte` terminal rendering harnesses
-- bwrap or seatbelt filesystem/network sandbox enforcement
-- Unix-domain-socket-only paths or fork behavior
+  ```powershell
+  uv run omnigent server
+  uv run omnigent host --server http://localhost:6767
+  ```
 
-Those tests should be marked `posix_only` and skipped on native Windows before
-importing POSIX-only modules.
+  In the terminal: `$PSVersionTable.PSVersion`, `pwd`, `Write-Output "omnigent-windows-terminal-ok"`.
+- **Runner or transport:** prove the preferred path and the fallback or error path; logs must name the selected transport; errors must be actionable.
+- **Sandbox or containment:** document the supported capability; prove fail-closed behavior for unsupported policy, for example a spec with `type: windows_jobobject` and `allow_network: false` must fail validation with a message that Job Objects do not enforce network denial.
+- **Docs only:** check links and command syntax; demo section `N/A`.
 
-## Manual QA checklist by change type
+## PR evidence
 
-### Installer / setup changes
+Windows PRs include:
 
-- Fresh native Windows checkout.
-- `uv sync --locked --group dev` succeeds from PowerShell.
-- `uv run omnigent --help` succeeds.
-- Attach the PowerShell transcript to the PR.
-
-### Terminal backend or attach changes
-
-- Start a local server and host from PowerShell.
-- Create a Windows-backed terminal session.
-- Attach from the web UI and prove input/output round-trips.
-- Include a screenshot or screen recording showing the terminal attached in the
-  browser.
-
-### Runner / transport changes
-
-- Prove both the preferred Windows path and the fallback/error path.
-- Include logs showing which transport was selected.
-- Verify error messages are actionable when the transport is unavailable.
-
-### Sandbox / containment changes
-
-- Document exactly which capability is supported on Windows.
-- Prove fail-closed behavior for unsupported policy combinations.
-- Include the command output and, if UI-visible, a screenshot of the surfaced
-  error.
-
-### Docs-only Windows changes
-
-- Validate links and commands for syntax.
-- No screenshot required; use `N/A` in the PR demo section.
-
-## PR evidence expectations
-
-Windows PRs should include:
-
-1. The Windows command transcript for the relevant automated/manual checks.
-2. Any screenshot or recording required by the change type.
-3. The exact known gaps, especially when relying on non-blocking CI.
-4. Whether POSIX parity was validated by existing CI, local Linux/macOS/WSL, or
-   is not affected.
+- [ ] PowerShell transcript with environment inventory (`$PSVersionTable`, `where.exe git uv python node npm psmux`, versions).
+- [ ] Automated commands and results, including the targeted test command from the PR body.
+- [ ] Browser attach screenshot or recording for terminal or UI work.
+- [ ] Runner transport selection logs for transport work.
+- [ ] Sandbox fail-closed output for policy work.
+- [ ] Known gaps listed explicitly, especially any reliance on non-blocking signals.
+- [ ] Evidence files stay under `.pi/evidence/` or another ignored directory; do not commit screenshots, recordings, transcripts or machine inventories.
 
 ## Promotion path
 
-1. Keep the stable smoke/unit subset required through merge-ready.
-2. Keep broad native Windows coverage non-blocking while known PTY/runtime gaps
-   remain.
-3. Move additional Windows-safe subsets into the hard `Windows smoke + unit` job
-   as each feature lands.
-4. Promote the broad `-m "not posix_only"` sweep to required only after it is
-   deterministic on `windows-latest` and all remaining POSIX-only tests are
-   correctly marked.
+1. Keep the stable subset required through merge-ready.
+2. Keep the broad sweep required in fork-release-ci; keep it green on the final SHA.
+3. Move further Windows-safe subsets into the hard `Windows smoke + unit` job as each feature lands.
+4. Record intentional changes to the fork workflow in its policy test, not by loosening the test (see [windows-lessons](../../.claude/skills/omnigent-release-integration/references/windows-lessons.md)).

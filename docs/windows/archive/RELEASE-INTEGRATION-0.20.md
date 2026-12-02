@@ -1,5 +1,7 @@
 # Windows integration: upstream v0.20.0 — candidate ledger
 
+> Archived 2026-12-01. Historical record; superseded by [WINDOWS-ISOLATION-ROADMAP.md](../WINDOWS-ISOLATION-ROADMAP.md) and [RELEASE-INTEGRATION-0.23.md](../RELEASE-INTEGRATION-0.23.md). Do not use as current guidance.
+
 ## Current status (verified 2026-10-30)
 
 The integration branch `windows-parity/v0.20-integration` has round-5 snapshot

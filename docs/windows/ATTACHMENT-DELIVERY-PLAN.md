@@ -1,5 +1,7 @@
 # Windows native attachment delivery plan
 
+> Status 2026-12-01: open plan, candidate until verified. Live acceptance is not run (OPEN-WORK W-059). Open decisions: [OPEN-WORK.md](OPEN-WORK.md).
+
 ## Supported contract
 
 The Windows work must preserve the existing shared attachment contract rather

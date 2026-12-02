@@ -1,5 +1,7 @@
 # Windows sandbox and egress support boundary
 
+> Archived 2026-12-01. Merged into [SUPPORT-LIMITS.md](../SUPPORT-LIMITS.md) or [qa-matrix.md](../qa-matrix.md); kept for provenance.
+
 Native Windows support currently uses Job Object-style process containment for
 agent process trees. This is useful for cleanup and lifecycle control, but it is
 not equivalent to the hardened POSIX sandboxes.

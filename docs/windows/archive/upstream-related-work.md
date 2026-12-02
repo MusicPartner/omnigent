@@ -1,5 +1,7 @@
 # Windows native development scope
 
+> Archived 2026-12-01. Merged into [SUPPORT-LIMITS.md](../SUPPORT-LIMITS.md) or [qa-matrix.md](../qa-matrix.md); kept for provenance.
+
 This note tracks the Windows support boundary used by contributor workflow and
 incremental Windows parity work.
 

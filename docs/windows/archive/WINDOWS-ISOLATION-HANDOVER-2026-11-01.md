@@ -1,5 +1,7 @@
 # Windows isolation — new-session handover
 
+> Archived 2026-12-01. Section 0 is carried into the "Current status" section of [WINDOWS-ISOLATION-ROADMAP.md](../WINDOWS-ISOLATION-ROADMAP.md). Remaining sections are historical.
+
 Written 2026-11-01. **Session state: paused for handover.** This finishes the
 handover request, not the overall implementation plan. No local worker is
 active. Existing GitHub Actions can continue independently; their last read
@@ -287,10 +289,10 @@ must stay canonical. Do not merge different lock or state ownership contracts.
 
 Primary maintained files:
 
-- [Master roadmap](WINDOWS-ISOLATION-ROADMAP.md), including paused state and
+- [Master roadmap](../WINDOWS-ISOLATION-ROADMAP.md), including paused state and
   complete Gate 0/F–I scope, verification, approval and rollback.
-- [Canonical owner map](WINDOWS-INTEGRATION-MAP.json).
-- [Documentation index](README.md).
+- [Canonical owner map](../WINDOWS-INTEGRATION-MAP.json).
+- [Documentation index](../README.md).
 - `.github/FORK_MAINTENANCE.md` and dated release/P0 ledgers. Committed top
   snapshots can predate publication; this handover is the current resume record.
 - Persistent `/memories/repo/windows-parity-handover.md`; session plan memory

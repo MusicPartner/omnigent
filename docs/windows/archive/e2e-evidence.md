@@ -1,5 +1,7 @@
 # Windows native E2E evidence package
 
+> Archived 2026-12-01. Merged into [SUPPORT-LIMITS.md](../SUPPORT-LIMITS.md) or [qa-matrix.md](../qa-matrix.md); kept for provenance.
+
 Use this package to collect review evidence for native Windows parity PRs. It is
 intended to be filled from a fresh Windows machine against either a specific PR
 branch or the fork-only integration branch.

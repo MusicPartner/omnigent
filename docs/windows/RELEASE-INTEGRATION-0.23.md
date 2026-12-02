@@ -16,7 +16,7 @@ Status: merged (`0086c554b`) and validated in fork CI (round 7 green on `e9d562e
 - Worktrees: none beyond the main checkout. One temporary baseline worktree may be created for test comparison and must be removed afterwards.
 - Recoverable source ref: `windows-parity/v0.20-isolation-p3-p5` stays at `16ec98109`. Rollback is to switch back to it and delete the unpushed integration branch.
 - Foreign edits to preserve: another agent is editing tests concurrently. Do not stash, checkout or reset those paths.
-- Current permissions: local implementation, commits and pushes to `windows-parity/v0.23-integration` are allowed. GitHub Actions is disabled repo-wide; the user triggers runs manually. No PR and no promotion to `main`. No WSL.
+- Current permissions: local implementation, commits and pushes to `windows-parity/v0.23-integration` are allowed. GitHub Actions is enabled; runs are dispatched manually (`gh workflow run`) on this branch, only for affected workflows, within the round budget below. No PR and no promotion to `main`. No WSL.
 - Accepted differences, exclusions and policy-blocked resources: none decided.
 - Missing/partial history and evidence: the isolation review (`_evidence/v023-integration-20261201/review/isolation-review.md`) cites HEAD `931941343` and predates the fixes listed under Isolation readiness.
 - Original v0.14 contracts, later extensions and current owner mapping: not re-audited here; see [WINDOWS-INTEGRATION-MAP.json](WINDOWS-INTEGRATION-MAP.json).
@@ -118,7 +118,7 @@ Procedure:
 - [x] Run `.github/scripts/ci/audit-platform-markers.py` (passes); contracts and delta audits run in fork CI.
 - [x] Re-diff `docker-build.yml`, `lint.yml`, `windows.yml`, `required.sh`: fork additions still needed; `docker-build.yml` `image_tag` default `0.20.0.mp` is stale.
 - [x] Re-run `tests/terminals/test_windows_psmux.py` and claude readiness tests (round 7 Native Windows job, run 46722002762: "psmux terminal backend tests" and readiness steps green).
-- [ ] Follow-up (not v0.23 blocking): `runner/app.py` pane reaper probes target `"main"`, which never matches psmux targets (PRD Batch B2).
+- [x] Follow-up: `runner/app.py` pane reaper now probes the instance's tmux target (B2, `b6674b445`).
 
 ## Shared permission and attempt budget
 
@@ -133,6 +133,10 @@ Procedure:
 | 6 | Fork and E2E UI | `bb905e76f` | fork 46675781174, e2e-ui 46675787975 | contracts and all release groups green on both OSes; Linux focused integration 1 failure; Windows broad sweep 13 failed + 36 errors (JUnit 5,677 cases); E2E UI only the upstream-red side-chat test | |
 | 7 | Fork | `e9d562e00` | 46722002762 | **all six jobs green**: contracts (both OSes), focused Linux, Native Windows (broad sweep 5,641 tests, 0 failed, 0 errors, 317 skipped), CLI bundle and desktop artifact builds | |
 | 8 | Lint, Integration, E2E, Docker (`publish=false`) once on the final SHA | `4de5a24df` (= `e9d562e00` + handover doc only) | lint 46728294207, integration 46728299544, e2e 46728305169, docker 46728313599 | **all green.** Lint, Integration (same job set as round 1) and Docker passed first time. E2E shard 4/8 failed one test on attempt 1 and passed on a rerun of the failed jobs (attempt 2); see the failure table | v0.23 checkpoint validated; Batch B commits follow on the same branch |
+| — | Budget raised by the user on 2026-12-01: up to 15 rounds in total | | | | |
+| 9 | Fork and Lint | `597d11dae` (Batch B) | fork 46738720042, lint 46738726312 | lint green. Fork: Linux failed one B1 test (hand-written claim lacked the boot id; fixed `8145d5312`); Windows stable subset named job-object tests at their old path (fixed `39dc795f7`) | 6 remaining |
+| 10 | Fork and Lint | `7341a46bd` (round 9 fixes, B8 slices) | fork 46742985248, lint 46742992168 | **all green**: contracts, focused Linux, native Windows, CLI bundle and desktop builds, Lint | 5 remaining |
+| 11 | Fork and Lint | `524ee65d5` (isolation round 2, review fixes, push triggers removed) | fork 46864481430, lint 46864488199 | pending | 4 remaining |
 
 ## Validation evidence
 
@@ -182,12 +186,60 @@ Procedure:
 - Image/ZIP reads and Stop/resume in the actual vendor sandbox:
 - Unperformed checks and intentional support limits:
 
+## Isolation round 2 (2026-12-02)
+
+Goal: fewer fork edits in upstream-owned files, measured against the v0.23.0 tag. Round 10 was `7341a46bd`; HEAD is `524ee65d5`. All commits are pushed.
+
+| Commit | Item | Measured change |
+| --- | --- | --- |
+| `1d191379f` | psmux reaper wrapper placed beside the wrapped function | `terminal.py` no longer conflicts with upstream main |
+| `602b41737` | B7 Windows harness gate (`native/windows_harness_gate.py`): load-buffer harnesses not verified on psmux are blocked on Windows | new leaf; no Linux or macOS effect |
+| `92b0f38ea` | I2 runner transport selection into `server/windows_runner_transport.py` | `server/app.py` 6 to 2 edits |
+| `0896df72e` | I3 host daemon shutdown into `host/windows_daemon.py` | `connect.py` 9 to 5, `cli.py` 13 to 9 |
+| `7cb0ea0ef` | I4 Codex overrides from `codex_native/windows_app_server.py` and `inner/codex_windows.py` | `app_server.py` 11 to 3, `codex_executor.py` 13 to 7 |
+| `b49c3e288` | review fixes (see below) | no new edits in upstream files except one gate call in `orchestration.py` |
+| `01f767364` | update check, resume hint, cost popup | `update_check` 5 to 3 (conflict cleared); resume hint 7 to 3; popup 16 to 10 |
+| `662342c20` | terminal registry, sandbox, Claude SDK executor | registry 12 to 1, sandbox 2 to 1, `claude_sdk_executor` 4 to 2; all three conflicts with upstream main cleared |
+| `169de2751` | runner interrupt, `environment_filesystem` | interrupt 6 to 3 (conflict cleared); `environment_filesystem` 17 to 11 |
+| `3c06b4c75` | Claude native `main.py` and `status.py` | `main.py` 12 to 8; `status.py` 7 to 2 (conflict cleared) |
+| `5d0a1c6f0` | Claude bridge | 41 to 32; the rest is mostly non-Windows fork features (workspace-trust gate, prompt-ready marker, relay-token check) |
+| `d79bcc18b` | web: stream-ready handshake and pending-question sync into fork modules | `chatStore.ts` 19 to 17, `SessionUpdatesProvider` 5 to 3; both conflicts cleared |
+| `234ddb868` | tests: `test_terminal` markers to the registry; fork test out of `test_sandbox` | `test_terminal` 25 to 18; `test_sandbox` conflict 2 to 1 |
+| `524ee65d5` | CI: push trigger removed from `fork-release-ci` (manual dispatch and `pull_request` only); 16 new sibling tests in the Linux focused list and the Windows seam step | tooling test acknowledges the change |
+
+### Measurements (base `refs/upstream-release/v0.23.0`)
+
+```text
+Fork edits (diff hunks) in upstream-owned omnigent/ files:
+  328 at merge 0086c554b; 342 at 7341a46bd (Batch B added); 266 at 524ee65d5 (-19% vs merge); 58 files
+Fork edits in upstream test files: 768 at merge; 742 now
+Trial merge against upstream dev main (2691976ca): 24 conflicting files at 7341a46bd; 16 now
+```
+
+The 16 remaining conflicts: 6 version and lock files (`integrations/slack/pyproject.toml`, `omnigent/version.py`, `pyproject.toml`, `sdks/python-client/pyproject.toml`, `sdks/ui/pyproject.toml`, `uv.lock`), 1 source file (`omnigent/runner/content_search.py`), and 9 tests (`tests/e2e_ui/conftest.py`, `tests/inner/test_claude_sdk_executor.py`, `test_codex_worker_containment.py`, `test_model_auth.py`, `test_sandbox.py`, `test_terminal.py`, `tests/runtime/harnesses/test_executor_adapter.py`, `tests/terminals/test_launch_failure_cleanup.py`, `web/src/store/chatStore.test.ts`).
+
+Largest remaining source edits: `bridge.py` 32, `environment_filesystem.py` 11, `os_env.py` 11, `native_cost_popup.py` 10, `model_catalog_store.py` 9, `cli.py` 9, `orchestration.py` 8, `claude_native/main.py` 8.
+
+Local checks on the `524ee65d5` tree: ruff clean, pyrefly 0 errors, contracts audit ok, platform-marker audit ok (it needs the full 40-character baseline SHA), new seam tests 224 passed and 1 skipped.
+
+### Review of `1d191379f..7cb0ea0ef`
+
+`1d191379f`, `92b0f38ea` (one nit) and `602b41737` were clean; `602b41737` cannot affect Linux or macOS. Fixed in `b49c3e288`:
+
+- The Codex terminal environment wrapper used `SimpleNamespace` on every platform; it now passes the environment through off Windows.
+- The daemon wrappers took the binding module by name; they now receive the module object, so `python -m omnigent.cli` is safe.
+- The stale daemon record is decided once on Windows, so upstream cannot re-evaluate it (TOCTOU into the POSIX signal path).
+- Runner native launches now apply the harness gate (one call in `orchestration.py`).
+- The gate default is read at call time, not at definition time.
+
+Recorded as risks in [OPEN-WORK.md](OPEN-WORK.md): W-074 (Codex hook argv rebuilt in leaves), W-075 (`_MUX_AWARE_HARNESSES` and literal `"tmux"`), W-076 (runner locator wiring test), W-077 (readiness cache key and reason text), W-078 (whole-body replacements, no `functools.wraps`), W-079 (`IS_WINDOWS` read from several modules), W-080 (`setattr` sandbox override), W-081 (route-hook re-quoting). Finding F8 (direct-attach resolver always `None` in local mode) is an edge-case difference and is not tracked. New items from this round: W-082 to W-088.
+
 ## Handover
 
 - Final refs, topic dispositions and differences:
 - Workspace state after cleanup (`git worktree list`, `git branch -vv`, stashes, `git status --short`):
 - Worktrees/branches/stashes created in this integration and whether each was removed:
-- Next exact step and active run IDs: create `windows-parity/v0.23-integration` from `16ec98109c28`, run the merge, resolve per the table above.
+- Next exact step and active run IDs: round 11 result (fork 46864481430, lint 46864488199), then Integration and E2E on the final SHA, then human acceptance. Current handover: [HANDOVER-CURRENT.md](HANDOVER-CURRENT.md). Open items: [OPEN-WORK.md](OPEN-WORK.md).
 - Remaining permissions/attempts and decisions:
 - Config/data backup and rollback without downgrading migrated databases:
 - Superseded assumptions and evidence: the isolation review's HEAD `931941343` and its 34-file conflict count.

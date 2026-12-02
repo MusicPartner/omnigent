@@ -1,0 +1,51 @@
+# Upstream integration and contribution
+
+Live upstream policy and watch list for the Windows fork. Current integration:
+[RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md). Open items:
+[OPEN-WORK.md](OPEN-WORK.md). Dated v0.20 and v0.17 upstream records:
+[archive](archive/UPSTREAM-DIRECTION-0.20.md), [archive](archive/upstream-related-work.md).
+
+## Policy
+
+- Integration target: exact stable releases (current: v0.23.0, `033963227a3b54803ae00c5ef0f0f6fe97f5549d`). Do not adopt upstream main or unreleased PRs wholesale. Take narrow security backports only with evidence.
+- Shared upstream files carry only: an append-only rebinding at module end, one call into a Windows leaf, or a generic portability fix proposed upstream. See [isolation rules](WINDOWS-ISOLATION-ROADMAP.md).
+- Every generic fork fix should ship as an upstream-ready patch with a fail-before test. No export exists yet (OPEN-WORK W-038).
+- Upstream contribution drafts are not started; the user has deferred them (OPEN-WORK W-028).
+
+## Fork fixes that are upstream candidates
+
+| Fork change | Commit | Upstream target | Status |
+| --- | --- | --- | --- |
+| Native file-edit originals: bounded read without `O_NONBLOCK` | `cecee1a4c` | `omnigent/inner/os_env.py` | Not filed (W-025) |
+| Pane reaper probes the instance's own tmux target | `b6674b445` | `omnigent/runner/app.py` | Not filed (W-025) |
+| Exclusive loopback binds on Windows | `f455ffc75` | `cli.py`, `host/local_server.py`, Claude bridge | Coordinate with upstream #11598 |
+| TEMP and TMP passed to the runner | `736e10435` | `_platform.py` / connect allowlist | Comment on #10934 and #11596 |
+| `PYTHONUTF8` set as Windows-only `setdefault` | `23ef2c6e9` | `cli.py`, host daemon test | Comment on #5852; `b71c1deea` unread |
+| Windows user-shell inventory | none | n/a | Not started (W-043) |
+
+## Upstream items watched
+
+Refresh state and ancestry before acting. Do not duplicate an open PR.
+
+| Upstream item | Relation | Planned action |
+| --- | --- | --- |
+| #11596 runner TEMP | Overlaps fork B3 | Comment or co-author; propose closing as duplicate |
+| #11597 helper scratch dir | Superseded by upstream #13957 (merged) | Comment |
+| #11598 exclusive port binds | Overlaps fork B4 | Comment |
+| #11609 attachments | Windows attachment edge cases | Offer TOCTOU answer; regression cases (W-044) |
+| #10934 TEMP/TMP | Overlaps fork B3 | Comment |
+| #8660 Git Bash | Fork keeps cmd.exe agent shell | No action |
+| #5852 daemon stdio | Related to `PYTHONUTF8` (W-041) | Analyse `b71c1deea` |
+
+Merged in v0.23 and not needed by the fork: #11606 (bridge data dir), #11495 (terminal query replies), #4475 (tzdata). Closed by the stale bot: #11590 and #11591 to #11595. Not merit decisions.
+
+## Future release integration
+
+1. Choose an explicit release SHA or tag.
+2. Refresh the overlap measurement (`measure-conflicts.ps1`, see the [skill scripts](../../.claude/skills/omnigent-release-integration/scripts/README.md)).
+3. Keep upstream implementations that satisfy existing contracts.
+4. Replay only remaining fork behavior, in the leaf modules listed in the [topic map](../../.github/FORK_MAINTENANCE.md).
+5. Validate platform capability and lifecycle contracts.
+6. Publish a new integration branch without rewriting the previous one.
+
+Before moving tests out of an upstream file, check the node-id references listed in the [skill lessons](../../.claude/skills/omnigent-release-integration/references/windows-lessons.md).

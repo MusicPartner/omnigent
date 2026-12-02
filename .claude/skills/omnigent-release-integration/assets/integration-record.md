@@ -84,6 +84,13 @@ model/session changes do not reset a budget.
 - Image/ZIP reads and Stop/resume in the actual vendor sandbox:
 - Unperformed checks and intentional support limits:
 
+## Corrective batch (after the validated checkpoint)
+
+Record the approval, the checkpoint SHA that artifacts and acceptance refer to, and one row per commit.
+
+| Item | Commit | Change | Test evidence | Upstream-file footprint |
+| --- | --- | --- | --- | --- |
+
 ## Handover
 
 - Final refs, topic dispositions and differences:
