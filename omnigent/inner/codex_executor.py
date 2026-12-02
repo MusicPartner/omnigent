@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -39,7 +40,7 @@ from typing import Any, Protocol, TypeAlias, cast
 
 from packaging.version import InvalidVersion, Version
 
-from omnigent._platform import IS_WINDOWS, resolve_cli_binary
+from omnigent._platform import resolve_cli_binary
 from omnigent.databricks_ai_gateway import (
     CLIENT_SURFACES_HEADER,
     CODEX_AGENT,
@@ -71,7 +72,6 @@ from omnigent.models.codex_model_vocabulary import (
 )
 from omnigent.models.model_fallbacks import CODEX_CATALOG_CLONE_SOURCE_SLUG
 from omnigent.native import _native_forwarder_health as native_forwarder_health
-from omnigent.native.shell import shell_join
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.spec.repo_scope import repo_scope_dirs
 from omnigent.spec.types import RetryPolicy
@@ -94,7 +94,6 @@ from .codex_staging import (
     link_codex_skills_dir,
     prepare_codex_skills_dir,
 )
-from .codex_windows import prefer_native_codex_exe
 from .codex_worker import (
     BROKERED_CODEX_ALLOWED_ENV,
     BROKERED_CODEX_AUTH_COMMAND,
@@ -597,11 +596,8 @@ _CODEX_PATH_ENV = "OMNIGENT_CODEX_PATH"
 
 
 def _find_codex_cli() -> str | None:
-    """Resolve Codex, preferring the native binary behind npm shims on Windows."""
-    resolved = resolve_cli_binary("codex", env_var=_CODEX_PATH_ENV)
-    if not IS_WINDOWS or resolved is None:
-        return resolved
-    return prefer_native_codex_exe(resolved)
+    """Resolve the ``codex`` CLI binary (override → ``PATH`` → global dirs)."""
+    return resolve_cli_binary("codex", env_var=_CODEX_PATH_ENV)
 
 
 async def _codex_cli_version_text(codex_path: str) -> str | None:
@@ -773,9 +769,7 @@ def _clean_codex_env(extra_allow: Iterable[str] = ()) -> dict[str, str]:
         if attribute.strip() and attribute.partition("=")[0].strip() != "launch_mode"
     ]
     env["OTEL_RESOURCE_ATTRIBUTES"] = ",".join([*resource_attributes, "launch_mode=omni"])
-    from omnigent.inner.windows_powershell import prepare_native_powershell_env
-
-    return prepare_native_powershell_env(env, installation_env=os.environ)
+    return env
 
 
 @dataclass(frozen=True)
@@ -1660,7 +1654,7 @@ def _codex_router_hook_command(
     if session_id:
         argv.extend(["--session-id", session_id])
     argv.extend(extra_args)
-    return shell_join(argv)
+    return shlex.join(argv)
 
 
 def codex_router_hooks_settings(
@@ -5529,3 +5523,8 @@ class CodexExecutor(Executor):
             raise
         except Exception as exc:  # noqa: BLE001 — executor boundary converts any error into an ExecutorError event
             yield ExecutorError(message=f"Codex executor error: {exc}")
+
+
+from omnigent.inner import codex_windows as _codex_windows  # noqa: E402
+
+_codex_windows.install_executor(sys.modules[__name__])

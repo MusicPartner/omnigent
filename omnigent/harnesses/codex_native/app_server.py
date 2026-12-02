@@ -36,7 +36,6 @@ from cachetools import TTLCache
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.models import model_catalog
 from omnigent.telemetry.surface import CLIENT_SURFACE_ENV_VAR
 from omnigent.util.json_types import JsonObject as _JsonObject
@@ -115,12 +114,6 @@ from omnigent.inner.codex_executor import (
     materialize_codex_provider_config,
     read_codex_model_catalog,
     write_codex_hooks_file,
-)
-from omnigent.inner.codex_windows import native_codex_windows_sandbox
-from omnigent.inner.codex_windows_env import (
-    prepare_native_powershell_env,
-    shell_join,
-    windows_hook_command,
 )
 from omnigent.inner.databricks_executor import (
     _databricks_gateway_host,
@@ -2621,7 +2614,6 @@ class CodexNativeAppServer:
     # bridge so the forwarder can fail a stuck turn with the cause.
     certificate_failure: CertificateFailure | None = field(default=None, init=False)
     _stderr_diagnostics: CodexStderrDiagnostics | None = field(default=None, init=False)
-    _windows_sandbox_override: str | None = field(default=None, init=False)
 
     async def _spawn_app_server_process(self, resolved_listen: str) -> None:
         """
@@ -2639,9 +2631,7 @@ class CodexNativeAppServer:
             launch_args=launch_args,
         )
         proc_env = codex_app_server_diagnostic_env(
-            prepare_native_powershell_env(
-                {**self.env, "CODEX_HOME": str(self.codex_home)}, installation_env=os.environ
-            )
+            {**self.env, "CODEX_HOME": str(self.codex_home)}
         )
         self.process_owner_lock = acquire_codex_native_process_owner_lock()
         try:
@@ -2686,7 +2676,9 @@ class CodexNativeAppServer:
             raise OmnigentError(
                 "The session workspace is no longer available.", code=ErrorCode.WORKSPACE_MISSING
             )
-        windows_sandbox = native_codex_windows_sandbox()
+        from omnigent.harnesses.codex_native import windows_app_server as _windows
+
+        windows_sandbox = _windows.native_codex_windows_sandbox()
         config_source = _codex_home_config_source_from_env()
         if self.codex_home.resolve() == config_source.resolve():
             raise ValueError(
@@ -2815,16 +2807,7 @@ class CodexNativeAppServer:
             client_surface=self.env.get(CLIENT_SURFACE_ENV_VAR),
             app_server_command=self.app_server_command,
         )
-        if self._windows_sandbox_override is not None:
-            for index in range(len(self.config_overrides) - 1, -1, -1):
-                if self.config_overrides[index] == self._windows_sandbox_override:
-                    del self.config_overrides[index]
-                    break
-        self._windows_sandbox_override = None
-        if windows_sandbox is not None:
-            # Both native processes receive this invocation-only host setting.
-            self._windows_sandbox_override = f"windows.sandbox={json.dumps(windows_sandbox)}"
-            self.config_overrides.append(self._windows_sandbox_override)
+        _windows.apply_windows_sandbox_override(self, windows_sandbox)
         if codex_version is not None and not policy_hooks_supported:
             self._disable_policy_hook(
                 f"Codex CLI {_format_codex_version(codex_version)} is older than "
@@ -3430,11 +3413,6 @@ def _codex_policy_hook_command(bridge_dir: Path, python_executable: str | None) 
         omnigent.harnesses.codex_native.hook evaluate-policy --bridge-dir
         /home/u/.omnigent/codex-native/abc"``.
     """
-    windows_command = windows_hook_command(
-        python_executable or sys.executable, _POLICY_HOOK_MODULE, "evaluate-policy", bridge_dir
-    )
-    if windows_command is not None:
-        return windows_command
     python = python_executable or sys.executable
     command = shlex.join(
         [
@@ -3532,7 +3510,7 @@ def _codex_route_turn_hook(bridge_dir: Path, python_executable: str | None) -> _
 
     return {
         "type": "command",
-        "command": shell_join(
+        "command": shlex.join(
             [
                 python_executable or sys.executable,
                 "-I",
@@ -5689,16 +5667,12 @@ def codex_terminal_env(app_server: CodexNativeAppServer) -> dict[str, str]:
     :param app_server: Running app-server wrapper.
     :returns: Environment variables for the terminal process.
     """
-    env = prepare_native_powershell_env(
-        {**app_server.env, "CODEX_HOME": str(app_server.codex_home)}, installation_env=os.environ
-    )
     return {
         key: value
-        for key, value in env.items()
+        for key, value in {**app_server.env, "CODEX_HOME": str(app_server.codex_home)}.items()
         if key
         in {"CODEX_HOME", "DATABRICKS_HOST", "DATABRICKS_CODEX_TOKEN", "OTEL_RESOURCE_ATTRIBUTES"}
         or key.startswith(("OPENAI_", "HTTP_", "HTTPS_", "NO_PROXY", "ALL_PROXY"))
-        or (IS_WINDOWS and key.casefold() == "path")
     }
 
 
@@ -5973,3 +5947,8 @@ def _kill_process_tree(process: asyncio.subprocess.Process) -> None:
     :returns: None.
     """
     _proc.kill_tree(process)
+
+
+from omnigent.harnesses.codex_native import windows_app_server as _windows_app_server  # noqa: E402
+
+_windows_app_server.install(sys.modules[__name__])

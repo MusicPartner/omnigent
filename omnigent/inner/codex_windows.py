@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import functools
 import os
+import shlex
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from omnigent._platform import IS_WINDOWS, resolve_cli_binary
+from omnigent.inner.codex_windows_env import prepare_native_powershell_env, shell_join
+from omnigent.native import shell as native_shell
 
 
 def prefer_native_codex_exe(resolved: str) -> str:
@@ -48,3 +53,37 @@ def native_codex_windows_sandbox(env: Mapping[str, str] | None = None) -> str | 
     if value not in {"elevated", "unelevated"}:
         raise ValueError(f"{CODEX_WINDOWS_SANDBOX_ENV_VAR} must be 'elevated' or 'unelevated'")
     return value
+
+
+def install_executor(module: Any) -> None:
+    """
+    Rebind the Codex executor's Windows-sensitive helpers on ``module``.
+
+    :param module: The ``codex_executor`` module, patched in place at import end.
+    """
+    module.IS_WINDOWS = IS_WINDOWS
+    original_find = module._find_codex_cli
+    original_env = module._clean_codex_env
+    original_router = module._codex_router_hook_command
+
+    @functools.wraps(original_find)
+    def _find_codex_cli() -> str | None:
+        resolved = original_find()
+        if not module.IS_WINDOWS or resolved is None:
+            return resolved
+        return prefer_native_codex_exe(resolved)
+
+    @functools.wraps(original_env)
+    def _clean_codex_env(*args: Any, **kwargs: Any) -> dict[str, str]:
+        env = original_env(*args, **kwargs)
+        return prepare_native_powershell_env(env, installation_env=os.environ)
+
+    @functools.wraps(original_router)
+    def _codex_router_hook_command(*args: Any, **kwargs: Any) -> str:
+        # The POSIX join round-trips exactly, so re-quote the same argv for Windows.
+        command = original_router(*args, **kwargs)
+        return shell_join(shlex.split(command)) if native_shell.IS_WINDOWS else command
+
+    module._find_codex_cli = _find_codex_cli
+    module._codex_router_hook_command = _codex_router_hook_command
+    module._clean_codex_env = _clean_codex_env
