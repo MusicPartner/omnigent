@@ -366,6 +366,7 @@ jobs:
           tests/host/test_connect_windows_env.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
+          tests/test_fork_patch_guards.py
           tests/onboarding/test_native_harness_gate_windows.py
           tests/server/test_windows_runner_transport_select.py
           tests/harnesses/codex_native/test_windows_app_server_windows.py
@@ -606,6 +607,7 @@ jobs:
           tests/host/test_connect_windows_env.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
+          tests/test_fork_patch_guards.py
           tests/onboarding/test_native_harness_gate_windows.py
           tests/server/test_windows_runner_transport_select.py
           tests/harnesses/codex_native/test_windows_app_server_windows.py
