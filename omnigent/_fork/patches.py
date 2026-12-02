@@ -3,12 +3,19 @@
 Topic modules register :class:`Patch` records; :func:`install` hooks the import
 system so each patch is applied right after its target module finishes executing.
 Install is cheap: factories import their Windows leaves lazily when applied.
+
+Blind spot: only the import hook and :func:`apply_main` patch modules. A module run
+as ``python -m`` executes as ``__main__`` and is not patched unless it calls
+:func:`apply_main` itself (only ``omnigent/cli.py`` does), so such a module's
+``main()`` path must not rely on injected names (guarded in
+``tests/test_fork_patch_guards.py``).
 """
 
 from __future__ import annotations
 
 import contextlib
 import sys
+import warnings
 from collections.abc import Callable
 from importlib import import_module
 from types import ModuleType
@@ -66,13 +73,32 @@ class Patch:
 
 PATCHES: list[Patch] = []
 _APPLIED: set[tuple[str, int]] = set()
+# create=True patches whose name upstream already defined; CI fails on any entry.
+PRE_EXISTING: set[str] = set()
 _installed = False
 
 
 def register(patch: Patch) -> Patch:
-    """Add *patch* to :data:`PATCHES` (once per key) and return it."""
-    if all(existing.key != patch.key for existing in PATCHES):
-        PATCHES.append(patch)
+    """Add *patch* to :data:`PATCHES` (once per key) and return it.
+
+    Registering the same patch again is a no-op; a different factory for an
+    already registered key raises ``ValueError``.
+    """
+    for existing in PATCHES:
+        if existing.key != patch.key:
+            continue
+        same = existing.factory is patch.factory or (
+            existing.factory.__module__ == patch.factory.__module__
+            and existing.factory.__qualname__ == patch.factory.__qualname__
+        )
+        if (
+            not same
+            or existing.fingerprint != patch.fingerprint
+            or existing.create != patch.create
+        ):
+            raise ValueError(f"conflicting fork patch registration for {patch.key}")
+        return existing
+    PATCHES.append(patch)
     return patch
 
 
@@ -102,9 +128,23 @@ def _apply_one(patch: Patch, module: Any) -> None:
             raise _fail(patch, f"{patch.module} has no {part!r}") from None
     namespace = vars(owner)
     if patch.create:
+        value = patch.factory(None, module)
         if name in namespace:
-            raise _fail(patch, f"upstream now defines {name!r}; drop this injection")
-        setattr(owner, name, patch.factory(None, module))
+            # Never crash an import: the guard test flags the clash loudly in CI.
+            PRE_EXISTING.add(patch.key)
+            existing = namespace[name]
+            same = existing is value
+            if not same:
+                with contextlib.suppress(Exception):
+                    same = bool(existing == value)
+            if not same:
+                warnings.warn(
+                    f"fork patch {patch.key}: upstream now defines {name!r}; "
+                    f"overriding it ({patch.reason})",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        setattr(owner, name, value)
     else:
         if name not in namespace:
             raise _fail(patch, f"{patch.module} no longer defines {patch.attr!r}")
