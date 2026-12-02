@@ -232,8 +232,8 @@ _UNIFORM_INTERRUPT: dict[str, _UniformInterrupt] = {
     ),
 }
 
-# The seven uniform stop harnesses (Claude/Codex have dedicated stops; Pi has no
-# distinct stop — it routes to interrupt, handled in ``stop``).
+# The seven uniform stop harnesses (claude has a special stop; codex/pi have no
+# distinct stop — they route to interrupt, handled in ``stop``).
 _UNIFORM_STOP: dict[str, _UniformStop] = {
     "cursor": _UniformStop(
         "omnigent.harnesses.cursor_native.bridge",
@@ -307,8 +307,8 @@ def native_agent_for_cancel(wrapper_label: str | None) -> NativeCodingAgent | No
 def native_cancel_capability(wrapper_label: str | None) -> str:
     """Classify a child's wrapper for parent-side ``sys_cancel_task`` routing.
 
-    Uses the stop registry where the runner can confirm child ownership.
-    Codex UI sessions have a dedicated stop, but CLI-owned sessions may not:
+    Mirrors :meth:`NativeInterruptRunner.stop` instead of comparing one Claude
+    wrapper label:
 
     * ``"stop"`` — Claude's dedicated stop, or a key in :data:`_UNIFORM_STOP`
     * ``"best_effort"`` — remaining native agents (Codex/Pi/OpenCode alias
@@ -405,9 +405,9 @@ class NativeInterruptRunner:
             return None
         key = agent.key
         if key == "codex":
-            # Fork: Codex tears down its owned app-server and terminals instead
-            # of aliasing to interrupt below.
-            return await self._codex_stop(conv_id)
+            from omnigent.runner.native.windows_interrupt import codex_stop
+
+            return await codex_stop(self, conv_id)
         if key == "claude":
             return await self._claude_stop(conv_id)
         if key in ("codex", "pi", "opencode"):
@@ -709,38 +709,6 @@ class NativeInterruptRunner:
         ):
             self._logger.warning(
                 "Claude-native stop succeeded but sub-agent delivery was "
-                "not confirmed; session=%s reason=%s",
-                conv_id,
-                delivery_ack.reason,
-            )
-        return Response(status_code=204)
-
-    async def _codex_stop(self, conv_id: str) -> Response:
-        from omnigent.runner.native.orchestration import teardown_codex_native_app_server
-
-        try:
-            await teardown_codex_native_app_server(conv_id)
-            await self._teardown_session_terminals(conv_id, strict=True)
-        except Exception as exc:
-            self._logger.warning("Codex-native stop failed for %s", conv_id, exc_info=True)
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": "codex_native_stop_failed",
-                    "detail": self._client_safe_error_detail(exc, context="codex-native stop"),
-                },
-            )
-        self.clear_pending_interrupt(conv_id)
-        self._publish_event(conv_id, {"type": "session.status", "status": "idle"})
-        # Strict teardown succeeded, so this ``cancelled`` is confirmed.
-        delivery_ack = self._mark_subagent_terminal_and_wake(
-            conv_id, status="cancelled", output=None, confirmed_cancellation=True
-        )
-        if not delivery_ack.delivered and (
-            delivery_ack.entry is not None or conv_id in self._session_sub_agent_names
-        ):
-            self._logger.warning(
-                "Codex-native stop succeeded but sub-agent delivery was "
                 "not confirmed; session=%s reason=%s",
                 conv_id,
                 delivery_ack.reason,

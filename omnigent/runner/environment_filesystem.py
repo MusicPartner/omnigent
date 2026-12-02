@@ -50,7 +50,6 @@ from omnigent.inner.sandbox import (
     is_unconfined,
     reachable_roots,
 )
-from omnigent.runner.python_probe import windows_python_argv
 
 if TYPE_CHECKING:
     from omnigent.inner.os_env import OpResult, OSEnvironment
@@ -77,15 +76,15 @@ def _shell_quote(s: str) -> str:
 
 
 def _python_script_command(script: str) -> str:
-    """Build an isolated shell command for a stdlib-only *script*.
+    """Shell command that runs a stdlib-only *script* with ``python3``.
 
-    POSIX sandboxes use ``python3`` so the interpreter remains the one
-    provided inside the sandbox rather than the parent process environment.
-    Isolated mode keeps workspace files and ``PYTHON*`` variables from
-    shadowing standard-library imports.
+    The helper runs it with the workspace as cwd. Isolated mode (``-I``) keeps
+    that directory off ``sys.path`` and ignores ``PYTHON*`` variables, so
+    workspace files never stand in for the modules the script imports. ``-P``
+    would need Python 3.11, which the environment's ``python3`` may predate.
 
-    :param script: Python source passed to ``python -c``.
-    :returns: A command string for :meth:`OSEnvironment.shell`.
+    :param script: Python source that imports only the standard library.
+    :returns: Shell-quoted command for ``os_env.shell``.
     """
     return f"python3 -I -c {_shell_quote(script)}"
 
@@ -545,20 +544,17 @@ def is_absolute_request(path: str) -> bool:
     """Whether a client-supplied path names an absolute location.
 
     The filesystem routes accept either a workspace-relative path (the
-    historical contract) or an absolute one, using the same rule
-    :func:`_validate_path` uses to reject an absolute path passed through the
-    relative route: ``os.path.isabs``. On POSIX that is exactly "starts with
-    ``/``"; on Windows it also recognizes a drive-letter path (``C:\\...``)
-    or a UNC path, so a native absolute path is routed the same way
-    regardless of host OS. ``~`` is deliberately NOT expanded here: the
-    environment metadata already reports ``home``, so the caller expands it
-    and sends a real path rather than relying on whose home the runner
-    would guess.
+    historical contract) or an absolute one. A path is absolute exactly
+    when it starts with ``/`` — the same rule the filesystem itself uses.
+    ``~`` is deliberately NOT expanded here: the environment metadata
+    already reports ``home``, so the caller expands it and sends a real
+    path rather than relying on whose home the runner would guess.
 
     :param path: Client-supplied path string, e.g. ``"src/app.py"`` or
         ``"/etc/hosts"``.
     :returns: ``True`` for absolute paths.
     """
+    # Windows drive-letter and UNC paths are absolute too.
     return os.path.isabs(path)
 
 
@@ -599,11 +595,8 @@ def resolve_browse_target(
         raise InvalidPath("Path contains NUL bytes")
     # An unconfined environment's reach IS the filesystem root — stating it as
     # a root keeps every return below a containment check, rather than having
-    # one branch hand back an unchecked path. The anchor is derived from
-    # *absolute_path* itself (``/`` on POSIX; the drive or UNC share, e.g.
-    # ``C:\``, on Windows) rather than hardcoded to ``/`` -- a fixed POSIX
-    # root would never contain a Windows drive-letter path, so every
-    # unconfined request would be wrongly rejected as unreachable.
+    # one branch hand back an unchecked path. The anchor is the drive or share
+    # on Windows, so a drive-letter path is still contained.
     root_anchor = Path(absolute_path).anchor or os.sep
     allowed = (
         [
@@ -682,8 +675,8 @@ class CallerProcessFilesystem:
 
     Routes read/write/edit through the OSEnvironment's methods so
     sandbox policies (bwrap, seatbelt) are enforced by the helper
-    subprocess. Directory listing and stat use that helper's shell or
-    direct argv execution for the same reason.  The ``_root`` path is used only for
+    subprocess.  Directory listing and stat use ``os_env.shell()``
+    for the same reason.  The ``_root`` path is used only for
     path validation (traversal checks), not for direct I/O.
 
     :param os_env: The backing OSEnvironment instance.
@@ -719,6 +712,8 @@ class CallerProcessFilesystem:
         :returns: The helper's command result.
         """
         if IS_WINDOWS:
+            from omnigent.runner.python_probe import windows_python_argv
+
             return await _run_os_env_async(
                 self._os_env.launch_command,
                 windows_python_argv(sys.executable, script),
