@@ -24,9 +24,7 @@ import subprocess
 import sys
 import uuid
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.llms.adapters._content import redact_binary_payloads
-from omnigent.native.mux import terminal_mux_command
 from omnigent.runtime.tool_result_replay import (
     blocks_from_parsed_list,
     image_payloads_in_blocks,
@@ -93,6 +91,7 @@ from omnigent.databricks_ai_gateway import (
     with_gateway_attribution_lines,
 )
 from omnigent.entities.session_resources import terminal_resource_id
+from omnigent.harnesses.claude_native import windows_launch
 from omnigent.harnesses.claude_native.bridge import (
     BRIDGE_ID_LABEL_KEY,
     RESUME_COPY_MARKER_SUFFIX,
@@ -133,7 +132,6 @@ from omnigent.inner._subprocess_lifecycle import (
     close_subprocess_transport,
     terminate_direct_subprocess,
 )
-from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.models import model_catalog
 from omnigent.models.claude_model_vocabulary import (
     ALIAS_MODEL_ENV_VARS,
@@ -1742,7 +1740,7 @@ def build_native_claude_terminal_env(
                 f"carries a raw {name}; the credential must reach "
                 "Claude Code via the helper, not the environment."
             )
-    return prepare_native_powershell_env(terminal_env, installation_env=os.environ)
+    return windows_launch.finalize_terminal_env(terminal_env)
 
 
 def _mark_startup_step(
@@ -1825,9 +1823,9 @@ def run_claude_native(
         env_var=_CLAUDE_STARTUP_PROFILE_ENV_VAR,
     )
     startup_profiler.mark("native launch entered")
-    resolved_command = command.strip() if isinstance(command, str) else ""
+    resolved_command = windows_launch.resolve_claude_command(command, _DEFAULT_CLAUDE_COMMAND)
     if not resolved_command:
-        resolved_command = _DEFAULT_CLAUDE_COMMAND
+        raise click.ClickException("Claude command must not be empty.")
     startup_profiler.mark("checking local tools")
     _preflight_local_tools(resolved_command)
     startup_profiler.mark("local tools ready")
@@ -4128,8 +4126,7 @@ def _can_attach_direct_tmux(prepared: PreparedClaudeTerminal) -> bool:
         prepared.tmux_socket is not None
         and prepared.tmux_target is not None
         and prepared.tmux_socket.exists()
-        and shutil.which(terminal_mux_command(str(prepared.tmux_socket), windows=IS_WINDOWS)[0])
-        is not None
+        and shutil.which(windows_launch.mux_program()) is not None
     )
 
 
@@ -4167,7 +4164,7 @@ async def _attach_direct_tmux(
     env.pop("TMUX", None)
     startup_profiler.mark("starting tmux attach subprocess", detail=f"target={tmux_target}")
     process = await asyncio.create_subprocess_exec(
-        *terminal_mux_command(str(socket_path), windows=IS_WINDOWS),
+        *windows_launch.mux_prefix(str(socket_path)),
         "-f",
         os.devnull,
         "attach",
@@ -6727,11 +6724,13 @@ def _preflight_local_tools(command: str) -> None:
         validate_claude_hook_interpreter_compatibility(resolved_command)
     except ClaudeNativeHookInterpreterMismatchError as exc:
         raise click.ClickException(str(exc)) from exc
-    mux = terminal_mux_command("", windows=IS_WINDOWS)[0]
-    if shutil.which(mux) is None:
+    if windows_launch.IS_WINDOWS:
+        windows_launch.preflight_mux()
+        return
+    if shutil.which("tmux") is None:
         raise click.ClickException(
-            f"{mux} was not found on local PATH. The native Claude wrapper "
-            f"launches Claude through the local runner's {mux} terminal."
+            "tmux was not found on local PATH. The native Claude wrapper "
+            "launches Claude through the local runner's tmux terminal."
         )
 
 

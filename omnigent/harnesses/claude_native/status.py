@@ -11,7 +11,6 @@ stdin so its terminal output still renders.
 from __future__ import annotations
 
 import argparse
-import base64
 import contextlib
 import json
 import os
@@ -134,15 +133,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = parsed
     if payload is not None:
         _write_context_atomic(Path(args.bridge_dir), payload)
-    chain = args.chain
-    if args.chain_b64:
-        try:
-            chain = base64.b64decode(args.chain_b64, validate=True).decode("utf-8")
-        except (ValueError, UnicodeDecodeError):
-            print("omnigent claude status: invalid encoded chain", file=sys.stderr)
-            chain = None
-    if chain:
-        _chain(chain, raw)
+    if args.chain:
+        _chain(args.chain, raw)
     return 0
 
 
@@ -159,8 +151,9 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     # set we exec it with the same stdin so claude-hud / their custom
     # status bar still renders for omnigent-launched sessions.
     parser.add_argument("--chain", default=None)
-    parser.add_argument("--chain-b64", default=None)
-    return parser.parse_args(argv)
+    from omnigent.harnesses.claude_native import windows_status
+
+    return windows_status.parse_args(parser, argv)
 
 
 def _write_context_atomic(bridge_dir: Path, payload: dict[str, object]) -> None:
@@ -216,19 +209,14 @@ def _chain(command: str, stdin_payload: str) -> None:
         what Claude Code sent.
     """
     try:
-        shell_command: str | list[str] = command
-        if os.name == "nt":
-            from omnigent.harnesses.claude_native.windows_hooks import status_shell_command
+        from omnigent.harnesses.claude_native import windows_status
 
-            shell_command = status_shell_command(command)
-        proc = subprocess.run(
-            shell_command,
+        proc = windows_status.run_chain(
+            command,
             input=stdin_payload,
-            shell=os.name != "nt",
+            shell=True,
             capture_output=True,
             text=True,
-            encoding="utf-8",
-            errors="replace",
             check=False,
             timeout=5.0,
         )
