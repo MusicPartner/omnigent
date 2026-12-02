@@ -6,6 +6,8 @@ import contextlib
 import os
 import sys
 
+import pytest
+
 from omnigent.inner.sandbox import SandboxPolicy, create_exec_launcher
 
 
@@ -26,6 +28,7 @@ def _noop_policy() -> SandboxPolicy:
     )
 
 
+@pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")
 def test_exec_launcher_on_windows_emits_a_runnable_cmd_script(monkeypatch) -> None:
     """On Windows the launcher must be a ``.cmd`` batch file, not a ``.py``.
 

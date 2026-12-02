@@ -21,6 +21,7 @@ def _policy() -> SandboxPolicy:
     )
 
 
+@pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")
 def test_nt_launcher_is_cmd_with_escaped_percent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", raising=False)
     monkeypatch.setattr(os, "name", "nt")
