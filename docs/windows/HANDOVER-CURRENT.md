@@ -62,14 +62,26 @@ since round 8 (`4de5a24df`); they must run once on the final SHA.
    independent CLI alive. Steps are in `windows-lessons.md` "Human acceptance".
 4. **Final records.** Release record validation, artifact and human tables; README and
    roadmap status; skill lessons; repo memory file.
-5. **Next isolation targets** (each measured with the dry merge, one commit per item):
-   - fork edits in upstream test files (W-087; 742 hunks), starting with `test_terminal.py`
-     and `test_launch_failure_cleanup.py`;
-   - a plan for `content_search.py` (W-083);
-   - `os_env.py` `launch_command` and the portable `O_NONBLOCK` fix as an upstream
-     candidate (W-086);
-   - bridge features that are not Windows mechanics (workspace-trust gate, prompt-ready
-     marker, relay-token check) as upstream candidates; `bridge.py` still has 32 edits.
+5. **Next isolation targets**, ranked by the 2026-12-02 goal review (merge-cost cut per
+   effort; measure each with the dry merge, one commit per item). Source edits fell
+   19 %, but test-file edits (742 hunks in 124 files, 75 % in 36 files) barely moved:
+   1. Fork-owned portability fixtures (`tests/_fork_fixtures.py`: short socket paths,
+      LF writer, absolute-dir helper, Linux `os` emulation) replacing repeated test edits
+      (W-087).
+   2. Test-edit policy: no Windows branches in upstream test bodies; new cases go to
+      `test_*_windows.py` siblings and skips to the marker registry (bulk, cheap model).
+   3. A fork backend fixture for `test_terminal.py` and `test_launch_failure_cleanup.py`,
+      keeping the pinned contract node ids (design work).
+   4. Seam contract tests for every wrapper/rebinding seam, plus a body-hash guard for
+      functions replaced wholesale on Windows (W-078), so upstream changes fail loudly.
+   5. v0.24 rehearsal: rerun the trial merge after each upstream sync; pre-resolve
+      `content_search.py` (W-083), `chatStore.test.ts` (W-084) and `model_access` (W-082).
+   6. Upstream candidates (only when the maintainer approves contributions): pure test
+      portability fixes, `O_NONBLOCK`, pane reaper, `os_env` `launch_command` (W-086),
+      and the non-Windows bridge features (`bridge.py` still has 32 edits).
+   7. Web: framing test for `forkSessionReady.ts`, then drop unused code (W-085).
+   Proposed gate for v0.24: at most 8 conflicting files excluding version files, and no
+   source file needing semantic rework.
 6. **v0.24 preparation.** Use the 16-file conflict list below. Version and lock files take
    upstream, then reapply real Windows pins and regenerate the lock. Resolve W-082
    (`model_access`), W-083 and W-084 at the merge.
