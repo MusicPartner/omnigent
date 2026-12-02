@@ -21,6 +21,13 @@ _TOPICS = (
     "omnigent._fork.windows_cli_text",
     "omnigent._fork.windows_launch",
     "omnigent._fork.windows_terminals",
+    "omnigent._fork.windows_claude_bridge",
+    "omnigent._fork.windows_os_env",
+    "omnigent._fork.windows_host_cli",
+    "omnigent._fork.windows_runner",
+    "omnigent._fork.windows_harness_codex",
+    "omnigent._fork.windows_harness_misc",
+    "omnigent._fork.windows_misc",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 
