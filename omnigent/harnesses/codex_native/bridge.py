@@ -438,11 +438,10 @@ def codex_mcp_config_overrides(
             "serve-mcp",
             "--bridge-dir",
             str(bridge_dir),
-        ],
-        separators=(",", ":"),
+        ]
     )
     return [
-        f"mcp_servers.omnigent.command={json.dumps(python)}",
+        f'mcp_servers.omnigent.command="{python}"',
         f"mcp_servers.omnigent.args={args_toml}",
         f"mcp_servers.omnigent.tool_timeout_sec={OMNIGENT_MCP_TOOL_TIMEOUT_S}",
         f"mcp_servers.omnigent.env.{DATA_DIR_ENV_VAR}={json.dumps(str(native_bridge_common.native_bridge_data_dir()))}",

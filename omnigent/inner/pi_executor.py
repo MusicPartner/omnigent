@@ -56,7 +56,6 @@ from importlib.resources import files
 from typing import Any, NotRequired, Protocol, TypeAlias, TypedDict, cast
 from urllib.parse import urlparse as _urlparse
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.databricks_ai_gateway import PI_AGENT, gateway_attribution_headers, is_ug_route
 from omnigent.debug_logging import debug_event
 from omnigent.harnesses.pi_native.credentials import (
@@ -81,7 +80,6 @@ from omnigent.models.pi_model_compatibility import (
     pi_model_with_thinking_defaults,
     unsupported_in_pi,
 )
-from omnigent.native.shell import shell_join
 from omnigent.onboarding.provider_config import CHAT_WIRE_API, RESPONSES_WIRE_API
 from omnigent.pi_prompt import pi_prompt_args
 from omnigent.runner.identity import OMNIGENT_SESSION_ENV_VAR
@@ -1195,14 +1193,9 @@ def _databricks_model_wire_catalog(
 
 def _pi_spawn_argv(pi_path: str, env: Mapping[str, str]) -> list[str]:
     """Windows Pi shim facade, preserving this module's test injection points."""
-    from .pi_windows import windows_pi_spawn_argv
+    from omnigent.inner import windows_pi
 
-    return windows_pi_spawn_argv(
-        pi_path,
-        env,
-        windows=IS_WINDOWS,
-        which=shutil.which,
-    )
+    return windows_pi.pi_spawn_argv(pi_path, env, globals())
 
 
 async def _create_subprocess_exec(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:  # type: ignore[explicit-any]
@@ -2766,7 +2759,9 @@ class PiExecutor(Executor):
             assert models_json is not None
             auth_client = _write_gateway_auth_client(tmp_dir, tool_server_port, tool_server_token)
             for provider in models_json["providers"].values():
-                provider["apiKey"] = "!" + shell_join(["node", str(auth_client)])
+                from omnigent.inner import windows_pi
+
+                provider["apiKey"] = windows_pi.gateway_api_key(auth_client)
             models_path = os.path.join(tmp_dir, "models.json")
             with open(models_path, "w") as f:
                 json.dump(models_json, f)
@@ -3581,22 +3576,3 @@ class PiExecutor(Executor):
                 logger.exception("PiExecutor: form elicitation handler failed")
                 result = None
         await rpc.send_command(to_ui_response(event, result))
-
-
-async def _fetch_shell_command_token_windows(
-    command: str, *, timeout_s: float | None = None
-) -> str:
-    """Windows runner for the gateway auth helper (no ``sh``/``killpg``)."""
-    from .pi_windows_auth import fetch_shell_command_token_windows
-
-    return await fetch_shell_command_token_windows(
-        command,
-        timeout_s=_GATEWAY_AUTH_TIMEOUT_S if timeout_s is None else timeout_s,
-        error_type=_GatewayAuthError,
-        timeout_error_type=_GatewayAuthTimeout,
-    )
-
-
-# Append-only Windows override: the POSIX body above stays identical to upstream.
-if IS_WINDOWS:
-    _fetch_shell_command_token = _fetch_shell_command_token_windows

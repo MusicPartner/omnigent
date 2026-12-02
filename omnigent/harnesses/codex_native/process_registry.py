@@ -586,15 +586,6 @@ def reap_codex_native_processes_for_state_dir(
         survivors to SIGKILL, e.g. ``1.5``.
     :returns: Number of matched processes signalled.
     """
-    if os.name == "nt":
-        # Windows matches the exact private CODEX_HOME and waits for the
-        # app-server and its descendants to exit; raises RuntimeError if a
-        # matched writer cannot be stopped.
-        from omnigent.harnesses.codex_native.windows_process_cleanup import (
-            reap_windows_codex_processes_for_state_dir,
-        )
-
-        return reap_windows_codex_processes_for_state_dir(state_dir, grace_s=grace_s)
     victims = _live_codex_app_server_processes(state_dir)
     if not victims:
         return 0

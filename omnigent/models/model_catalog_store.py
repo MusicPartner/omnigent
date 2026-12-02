@@ -22,8 +22,8 @@ import json
 import logging
 import os
 import shutil
+import tempfile
 import time
-import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -158,17 +158,16 @@ def write_catalog(harness: str, fingerprint: str, rows: list[dict[str, Any]]) ->
         "written_at": time.time(),
         "models": rows,
     }
-    tmp_path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        handle = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        handle, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as tmp:
+            with os.fdopen(handle, "w") as tmp:
                 json.dump(payload, tmp, separators=(",", ":"))
-            os.replace(tmp_path, path)
+            os.replace(tmp_name, path)
         except BaseException:
             with contextlib.suppress(OSError):
-                tmp_path.unlink()
+                os.unlink(tmp_name)
             raise
     except OSError:
         _logger.warning("could not persist the %s model catalog", harness, exc_info=True)
