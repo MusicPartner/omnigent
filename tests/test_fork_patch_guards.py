@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import re
 import sys
+import types
+import warnings
 from pathlib import Path
 
 import pytest
@@ -106,3 +109,133 @@ def test_no_import_time_capture_of_an_unpatched_original() -> None:
             if module_name.startswith("omnigent.") and vars(module).get(patch.attr) is original:
                 stale.append(f"{module_name}.{patch.attr}")
     assert not stale, f"captured the unpatched original: {stale}"
+
+
+def _fresh_module(name: str = "fork_guard_probe") -> types.ModuleType:
+    return types.ModuleType(name)
+
+
+def test_create_injections_never_clash_with_upstream() -> None:
+    """A create=True name that upstream now defines must be reviewed and dropped."""
+    assert not patches.PRE_EXISTING, (
+        f"upstream now defines {sorted(patches.PRE_EXISTING)}; drop these injections "
+        "from their omnigent/_fork topic module"
+    )
+
+
+def test_create_over_an_equal_existing_value_is_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(patches, "PRE_EXISTING", set())
+    module = _fresh_module()
+    module.flag = True  # type: ignore[attr-defined]
+    patch = patches.Patch(module.__name__, "flag", lambda o, m: True, None, "test", create=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        patches._apply_one(patch, module)
+    assert module.flag is True  # type: ignore[attr-defined]
+
+
+def test_create_over_a_different_value_warns_and_applies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(patches, "PRE_EXISTING", set())
+    module = _fresh_module()
+    module.flag = "upstream"  # type: ignore[attr-defined]
+    patch = patches.Patch(module.__name__, "flag", lambda o, m: "fork", None, "test", create=True)
+    with pytest.warns(RuntimeWarning, match="upstream now defines"):
+        patches._apply_one(patch, module)
+    assert module.flag == "fork"  # type: ignore[attr-defined]
+    assert patches.PRE_EXISTING == {patch.key}  # noqa: SIM300
+
+
+def test_register_rejects_a_conflicting_duplicate_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(patches, "PATCHES", [])
+
+    def first(original: object, module: object) -> object:
+        return original
+
+    def second(original: object, module: object) -> object:
+        return module
+
+    kept = patches.register(patches.Patch("m", "a", first, None, "one"))
+    assert patches.register(patches.Patch("m", "a", first, None, "one")) is kept
+    with pytest.raises(ValueError, match="conflicting"):
+        patches.register(patches.Patch("m", "a", second, None, "two"))
+    assert patches.PATCHES == [kept]  # noqa: SIM300
+
+
+def _referenced_names(node: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            names.add(child.id)
+        elif isinstance(child, ast.Attribute):
+            names.add(child.attr)
+    return names
+
+
+def _main_path_nodes(tree: ast.Module) -> list[ast.AST]:
+    nodes: list[ast.AST] = []
+    for node in tree.body:
+        is_main = isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == "main"
+        is_guard = isinstance(node, ast.If) and "__main__" in ast.dump(node.test)
+        if is_main or is_guard:
+            nodes.append(node)
+    return nodes
+
+
+def test_modules_run_with_dash_m_do_not_use_patched_names_in_main() -> None:
+    """``python -m`` runs a module as ``__main__``, which the import hook never patches."""
+    by_module: dict[str, set[str]] = {}
+    for patch in _ALL:
+        by_module.setdefault(patch.module, set()).add(patch.attr.split(".")[0])
+    offenders: list[str] = []
+    for module_name, patched in by_module.items():
+        source = Path(sys.modules[module_name].__file__ or "").read_text(encoding="utf-8")
+        if "apply_main(" in source:
+            continue
+        tree = ast.parse(source)
+        for node in _main_path_nodes(tree):
+            used = _referenced_names(node) & patched
+            offenders.extend(f"{module_name}: {name}" for name in sorted(used))
+    assert not offenders, (
+        f"main() of a module run with python -m uses patched names {offenders}; call "
+        "patches.apply_main in that module or keep the name out of the main path"
+    )
+
+
+def _count_calls(module_name: str, pattern: str) -> int:
+    source = Path(sys.modules[module_name].__file__ or "").read_text(encoding="utf-8")
+    return len(re.findall(pattern, source))
+
+
+@pytest.mark.parametrize(
+    ("module_name", "pattern", "expected", "proxy"),
+    [
+        (
+            "omnigent.terminals.ws_common",
+            r'asyncio\.create_subprocess_exec\(\s*"tmux"',
+            2,
+            "asyncio",
+        ),
+        (
+            "omnigent.harnesses.claude_native.main",
+            r'asyncio\.create_subprocess_exec\(\s*"tmux"',
+            1,
+            "asyncio",
+        ),
+        ("omnigent.harnesses.claude_native.main", r'shutil\.which\("tmux"\)', 2, "shutil"),
+        ("omnigent.native.native_cost_popup", r"shlex\.join\(", 2, "shlex"),
+    ],
+)
+def test_module_proxy_call_sites_are_pinned(
+    module_name: str, pattern: str, expected: int, proxy: str
+) -> None:
+    found = _count_calls(module_name, pattern)
+    assert found == expected, (
+        f"{module_name} now has {found} call sites matching {pattern!r} (expected {expected}); "
+        f"review the {proxy} proxy in omnigent/_fork before updating the count"
+    )
