@@ -2212,28 +2212,12 @@ def create_app(
             )
 
     from omnigent.runner.routing import RunnerRouter
-    from omnigent.runner.transport_locator import LocalRunnerTransportLocator
     from omnigent.runner.transports.ws_tunnel.frames import RUNNER_IDLE_SHUTDOWN_CLOSE_REASON
     from omnigent.runner.transports.ws_tunnel.registry import RunnerSession, TunnelRegistry
-    from omnigent.server._runner_transport import (
-        build_runner_transport_from_env,
-        runner_transport_env_configured,
-    )
     from omnigent.server.host_registry import HostRegistry, RunnerExitReports
     from omnigent.server.routes._host_launch import configure_host_sharding
 
     configure_host_sharding(host_sharded)
-    local_runner_ws_factory = None
-    runner_transport_name = "ws-tunnel"
-    runner_transport_locator = None
-    if runner_transport_env_configured():
-        local_runner_client, local_runner_ws_factory, runner_transport_name = (
-            build_runner_transport_from_env()
-        )
-        runner_transport_locator = LocalRunnerTransportLocator(local_runner_client)
-    logging.getLogger("omnigent.server.runner_transport").info(
-        "selected runner transport: %s", runner_transport_name
-    )
     # A tunnel this replica retires on purpose is a handoff, not a lost runner.
     tunnel_registry = TunnelRegistry(
         on_retire=shutdown_state.note_runner_tunnel_retired,
@@ -2252,10 +2236,12 @@ def create_app(
         # is the latter, not a false wrong-replica.
         host_registry=host_registry,
         host_store=host_store,
-        transport_locator=runner_transport_locator,
         agent_store=agent_store,
         agent_cache=agent_cache,
     )
+    from omnigent.server import windows_runner_transport as _windows_runner_transport
+
+    _windows_runner_transport.select_local_runner_transport(runner_router)
     runner_session_initializer = RunnerSessionInitializer(
         tunnel_registry,
         server_version=_server_version(),
@@ -2375,18 +2361,19 @@ def create_app(
         # Install the tunnel-backed WS factory so browser terminal
         # attach can proxy frames over the same persistent WebSocket
         # the runner already uses for HTTP.
-        if local_runner_ws_factory is not None:
-            set_runner_ws_factory(local_runner_ws_factory)
-        else:
-            from omnigent.server._runner_ws_tunnel import (
-                make_direct_attach_resolver,
-                make_tunnel_ws_factory,
-            )
+        from omnigent.server._runner_ws_tunnel import (
+            make_direct_attach_resolver,
+            make_tunnel_ws_factory,
+        )
 
-            set_runner_ws_factory(make_tunnel_ws_factory(runner_router, tunnel_registry))
-            set_runner_direct_attach_resolver(
-                make_direct_attach_resolver(runner_router, tunnel_registry)
-            )
+        set_runner_ws_factory(make_tunnel_ws_factory(runner_router, tunnel_registry))
+        # Companion resolver: lets the terminals API surface a runner's
+        # advertised loopback attach endpoint so a browser on the same
+        # machine can skip the relay entirely.
+        set_runner_direct_attach_resolver(
+            make_direct_attach_resolver(runner_router, tunnel_registry)
+        )
+        _windows_runner_transport.override_runner_ws_factory(runner_router)
 
         # MCP execution moved to the runner (designs/RUNNER_MCP.md);
         # SessionFilesystemRegistry moved to the runner. Both

@@ -133,3 +133,30 @@ def _http_to_ws_url(url: str) -> str:
     else:
         raise ValueError(f"runner TCP base URL must be http(s), got {parsed.scheme!r}")
     return urlunparse(parsed._replace(scheme=scheme))
+
+
+def select_local_runner_transport(router: Any) -> None:
+    """Attach the env-configured local runner transport to ``router``, if any."""
+    import logging
+
+    from omnigent.runner.transport_locator import LocalRunnerTransportLocator
+
+    name = "ws-tunnel"
+    router._local_runner_ws_factory = None
+    if runner_transport_env_configured():
+        client, router._local_runner_ws_factory, name = build_runner_transport_from_env()
+        router._transport_locator = LocalRunnerTransportLocator(client)
+    logging.getLogger("omnigent.server.runner_transport").info(
+        "selected runner transport: %s", name
+    )
+
+
+def override_runner_ws_factory(router: Any) -> None:
+    """Use the local transport's terminal WS factory instead of the tunnel one."""
+    factory = getattr(router, "_local_runner_ws_factory", None)
+    if factory is None:
+        return
+    from omnigent.runtime import set_runner_direct_attach_resolver, set_runner_ws_factory
+
+    set_runner_ws_factory(factory)
+    set_runner_direct_attach_resolver(None)
