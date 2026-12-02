@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import click
 import pytest
 
-from omnigent.harnesses.claude_native import bridge, main
+from omnigent.harnesses.claude_native import bridge, main, windows_launch
 from omnigent.native import native_cost_popup
 from omnigent.native.mux import (
     terminal_mux_command,
@@ -103,16 +103,9 @@ def test_popup_queries_and_launches_use_host_mux(
     )
     popen = Mock()
     monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", windows)
-    monkeypatch.setattr(
-        native_cost_popup,
-        "subprocess",
-        SimpleNamespace(
-            run=run,
-            Popen=popen,
-            DEVNULL=subprocess.DEVNULL,
-            SubprocessError=subprocess.SubprocessError,
-        ),
-    )
+    # The popup helpers import subprocess locally, so patch the real functions.
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     assert native_cost_popup._list_tmux_clients("sock", "main") == ["client"]
     assert native_cost_popup._tmux_window_activity_at("sock", "main") == 123
     assert native_cost_popup._tmux_last_client_input_at("sock", "main") == 124
@@ -134,20 +127,20 @@ def test_popup_queries_and_launches_use_host_mux(
     assert popen.call_count == 2
 
 
+def _patch_which(monkeypatch: pytest.MonkeyPatch, which: object) -> None:
+    # The upstream path in main and the Windows launch leaf each resolve executables.
+    for module in (main, windows_launch):
+        monkeypatch.setattr(module, "shutil", SimpleNamespace(which=which))
+
+
 @pytest.mark.parametrize("windows,binary", [(True, "psmux"), (False, "tmux")])
 def test_claude_preflight_requires_the_selected_mux(
     monkeypatch: pytest.MonkeyPatch, windows: bool, binary: str
 ) -> None:
-    monkeypatch.setattr(main, "IS_WINDOWS", windows)
-    monkeypatch.setattr(
-        main,
-        "shutil",
-        SimpleNamespace(which=lambda name: name if name in {"claude", binary} else None),
-    )
+    monkeypatch.setattr(windows_launch, "IS_WINDOWS", windows)
+    _patch_which(monkeypatch, lambda name: name if name in {"claude", binary} else None)
     main._preflight_local_tools("claude")
-    monkeypatch.setattr(
-        main, "shutil", SimpleNamespace(which=lambda name: "claude" if name == "claude" else None)
-    )
+    _patch_which(monkeypatch, lambda name: "claude" if name == "claude" else None)
     with pytest.raises(click.ClickException, match=f"{binary} was not found"):
         main._preflight_local_tools("claude")
 
@@ -166,12 +159,10 @@ def test_claude_direct_attach_selects_available_host_mux(
         tmux_socket=socket,
         tmux_target="main",
     )
-    monkeypatch.setattr(main, "IS_WINDOWS", windows)
-    monkeypatch.setattr(
-        main, "shutil", SimpleNamespace(which=lambda name: name if name == binary else None)
-    )
+    monkeypatch.setattr(windows_launch, "IS_WINDOWS", windows)
+    _patch_which(monkeypatch, lambda name: name if name == binary else None)
     assert main._can_attach_direct_tmux(prepared) is True
-    monkeypatch.setattr(main, "shutil", SimpleNamespace(which=lambda name: None))
+    _patch_which(monkeypatch, lambda name: None)
     assert main._can_attach_direct_tmux(prepared) is False
     assert terminal_mux_command(str(socket), windows=windows) == [binary, "-S", str(socket)]
 
