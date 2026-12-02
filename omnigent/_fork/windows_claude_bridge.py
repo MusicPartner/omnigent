@@ -1,3 +1,175 @@
 """Claude native bridge, status and hook wrappers."""
 
+# ruff: noqa: ARG001
+
 from __future__ import annotations
+
+import contextlib
+import functools
+import sys
+from collections.abc import Callable
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+_BRIDGE = "omnigent.harnesses.claude_native.bridge"
+_RELAY = "ClaudeNativeToolRelay"
+
+
+def _pin_runner_tmpdir(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        if module.IS_WINDOWS:
+            return args[0] if args else kwargs["command"]
+        return original(*args, **kwargs)
+
+    return wrapper
+
+
+def _build_hook_settings(original: Callable[..., Any], module: Any) -> Any:
+    import inspect
+
+    signature = inspect.signature(original)
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        settings = original(*args, **kwargs)
+        if not module.IS_WINDOWS:
+            return settings
+        from omnigent.harnesses.claude_native import windows_bridge
+
+        arguments = signature.bind(*args, **kwargs).arguments
+        return windows_bridge.hook_settings(
+            settings,
+            python=arguments.get("python_executable") or sys.executable,
+            bridge_dir=arguments["bridge_dir"],
+        )
+
+    return wrapper
+
+
+def _write_tmux_target(original: Callable[..., Any], module: Any) -> Any:
+    import inspect
+
+    signature = inspect.signature(original)
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        from omnigent.harnesses.claude_native import windows_bridge
+
+        # A replacement pane must prove readiness again before recovery code is
+        # allowed to send Escape at a composer-less screen.
+        bridge_dir = signature.bind(*args, **kwargs).arguments["bridge_dir"]
+        module._ensure_secure_dir(bridge_dir)
+        with contextlib.suppress(OSError):
+            (bridge_dir / windows_bridge.PROMPT_READY_FILE).unlink(missing_ok=True)
+        return original(*args, **kwargs)
+
+    return wrapper
+
+
+def _relay_init(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        result = original(self, *args, **kwargs)
+        self._relay_token = self._relay_info.get("token")
+        return result
+
+    return wrapper
+
+
+def _relay_close(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(self: Any) -> Any:
+        # URL equality alone is insufficient when an OS reuses a port after a
+        # relay restart; the per-relay token is the ownership identity.
+        advertised = module._read_json_file(self._bridge_dir / module._TOOL_RELAY_FILE)
+        if advertised.get("token") == self._relay_token:
+            return original(self)
+        saved = self._advertised_url
+        self._advertised_url = object()  # never equals the file's url: no unlink
+        try:
+            return original(self)
+        finally:
+            self._advertised_url = saved
+
+    return wrapper
+
+
+def _prompt_ready_file(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    return windows_bridge.PROMPT_READY_FILE
+
+
+def _prepare_prompt(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    return windows_bridge.prepare_prompt_for_injection
+
+
+register(
+    Patch(
+        _BRIDGE,
+        "_pin_runner_tmpdir",
+        _pin_runner_tmpdir,
+        "234fbf7da2e83fa9",
+        "Windows commands carry no POSIX env prefix",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "build_hook_settings",
+        _build_hook_settings,
+        "be9b961bb4f1b7b6",
+        "rewrite POSIX hook commands for native Windows",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "write_tmux_target",
+        _write_tmux_target,
+        "764be8cdfa3adc72",
+        "a replacement pane must prove prompt readiness again",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        f"{_RELAY}.__init__",
+        _relay_init,
+        "84fcb1a75b38fa68",
+        "remember the relay token that identifies this relay",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        f"{_RELAY}.close",
+        _relay_close,
+        "2c1f53682950de4d",
+        "unlink the relay file only when url and token both match",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_PROMPT_READY_FILE",
+        _prompt_ready_file,
+        None,
+        "expose the prompt-ready marker name",
+        create=True,
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_prepare_prompt_for_injection",
+        _prepare_prompt,
+        None,
+        "expose the first-delivery prompt preparation",
+        create=True,
+    )
+)

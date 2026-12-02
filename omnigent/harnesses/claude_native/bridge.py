@@ -273,7 +273,6 @@ _TERMINAL_ENV_HEADERS = (
     (TERMINAL_LAUNCH_SESSION_ID_ENV, "X-Omnigent-Terminal-Launch-Session-Id"),
 )
 _TMUX_FILE = "tmux.json"
-_PROMPT_READY_FILE = "prompt-ready"
 # Written into the pane's private dir just before Omnigent kills the pane, so the
 # runner reads the exit as Omnigent's own close rather than the terminal dying.
 _EXPECTED_CLOSE_FILE = "expected_close"
@@ -547,11 +546,6 @@ _AUTO_MODE_BILLING_BODY_PATTERN = (
         ).replace(" ", "")
     )
 )
-# Claude 2.1.266 can still show this gate even when its legacy
-# ``projects[workspace].hasTrustDialogAccepted`` state was pre-seeded.
-_WORKSPACE_TRUST_HINT = "Quick safety check: Is this a project you created or one you trust?"
-_WORKSPACE_TRUST_NO = "No, exit"
-_WORKSPACE_TRUST_YES = "Yes, I trust this folder"
 _AUTO_MODE_BILLING_NOTICE = re.compile(
     _AUTO_MODE_BILLING_BODY_PATTERN + re.escape("Entertocontinue·Esctocancel")
 )
@@ -1462,9 +1456,8 @@ class ClaudeNativeToolRelay:
     :param bridge_dir: Bridge directory containing
         ``tool_relay.json``, e.g. ``/tmp/omnigent/claude-native/x``.
     :param httpd: Started HTTP server for tool calls.
-    :param advertised_url: Base URL written to ``tool_relay.json``.
-    :param relay_info: Current relay advertisement, including its stable token.
-    :param tool_executor: Callback for the current tool surface.
+    :param advertised_url: Base URL written to ``tool_relay.json``; it
+        identifies this relay's advertisement on close.
     """
 
     def __init__(
@@ -1497,7 +1490,6 @@ class ClaudeNativeToolRelay:
         # what the relay runs.
         self._advertised_tool_names = _relay_info_tool_names(relay_info)
         self._tool_executor = tool_executor
-        self._relay_token = relay_info.get("token")
         self._closed = closed
 
     def update_tools(self, tools: list[_JsonObject], tool_executor: ToolExecutor) -> None:
@@ -1521,7 +1513,7 @@ class ClaudeNativeToolRelay:
         Stop the relay's HTTP server and remove its advertisement file.
 
         Only unlinks ``tool_relay.json`` when it still advertises *this*
-        relay (its ``url`` and ``token`` match this server). Sessions
+        relay (its ``url`` matches this server's bound address). Sessions
         that fork/clear/resume keep the same ``bridge_id`` — hence the same
         bridge dir and relay file — so a newer session's relay may have
         overwritten the file with its own address. Unlinking unconditionally
@@ -1532,13 +1524,10 @@ class ClaudeNativeToolRelay:
         :returns: None.
         """
         relay_file = self._bridge_dir / _TOOL_RELAY_FILE
-        # URL equality alone is insufficient when an OS reuses a port after
-        # a relay restart; the per-relay token is the ownership identity.
-        advertised = _read_json_file(relay_file)
-        if (
-            advertised.get("url") == self._advertised_url
-            and advertised.get("token") == self._relay_token
-        ):
+        # A newer relay that overwrote the file advertises a different url
+        # (this relay's socket is still bound, so its port is unique), so the
+        # file is left for that relay to own.
+        if _read_json_file(relay_file).get("url") == self._advertised_url:
             with contextlib.suppress(FileNotFoundError):
                 relay_file.unlink()
         self._closed.set()
@@ -2616,8 +2605,6 @@ def _launches_session_relay(entry: object) -> bool:
 
 def _pin_runner_tmpdir(command: str) -> str:
     """Run a generated command with the runner's temp root."""
-    if IS_WINDOWS:
-        return command
     return f"env TMPDIR={shlex.quote(str(_TRUSTED_PARENT))} {command}"
 
 
@@ -3047,8 +3034,6 @@ def build_hook_settings(
     if chain_command is not None:
         status_command += f"; printf '%s' \"$p\" | ( {chain_command} )"
     settings["statusLine"] = {"type": "command", "command": status_command}
-    if IS_WINDOWS:
-        settings = windows_bridge.hook_settings(settings, python=python, bridge_dir=bridge_dir)
     return settings
 
 
@@ -4904,29 +4889,7 @@ def write_tmux_target(
     }
     if pid is not None:
         payload["pid"] = pid
-    # A replacement pane must prove readiness again before recovery code is
-    # allowed to send Escape at a composer-less screen.
-    with contextlib.suppress(OSError):
-        (bridge_dir / _PROMPT_READY_FILE).unlink(missing_ok=True)
     _write_json_file(bridge_dir / _TMUX_FILE, payload)
-
-
-def _prepare_prompt_for_injection(
-    bridge_dir: Path,
-    socket_path: str,
-    tmux_target: str,
-    *,
-    timeout_s: float,
-) -> None:
-    """Use the shared readiness path and accept only the exact first-launch trust gate."""
-    _reclaim_and_wait_for_prompt(
-        bridge_dir,
-        socket_path,
-        tmux_target,
-        timeout_s=timeout_s,
-        accept_workspace_trust=True,
-        ready_timeout_s=None,
-    )
 
 
 @delivery_diagnostics.trace_delivery(
@@ -5005,10 +4968,10 @@ def inject_user_message(
     delivery_diagnostics.set_stage("waiting_for_tmux")
     info = _wait_for_tmux_info(bridge_dir, timeout_s=timeout_s)
     delivery_diagnostics.set_stage("restoring_input")
-    if not (bridge_dir / _PROMPT_READY_FILE).exists():
+    if not (bridge_dir / windows_bridge.PROMPT_READY_FILE).exists():
         # First delivery to this pane: accept Claude's exact workspace-trust gate
         # before restoring the composer, which could otherwise dismiss it.
-        _prepare_prompt_for_injection(
+        windows_bridge.prepare_prompt_for_injection(
             bridge_dir,
             info["socket_path"],
             info["tmux_target"],
@@ -8108,7 +8071,7 @@ def _wait_for_claude_prompt_ready(
             last_nonempty = pane
         else:
             empty_polls += 1
-        if accept_workspace_trust and _accept_workspace_trust_prompt(
+        if accept_workspace_trust and windows_bridge.accept_workspace_trust_prompt(
             pane, socket_path, tmux_target
         ):
             time.sleep(_CLAUDE_READY_POLL_INTERVAL_S)
@@ -8262,22 +8225,6 @@ def _wait_for_claude_prompt_ready(
     )
 
 
-def _accept_workspace_trust_prompt(pane: str, socket_path: str, tmux_target: str) -> bool:
-    """Accept Claude's exact startup trust gate for the selected workspace."""
-    if not all(
-        hint in pane for hint in (_WORKSPACE_TRUST_HINT, _WORKSPACE_TRUST_NO, _WORKSPACE_TRUST_YES)
-    ):
-        return False
-    lines = [line.strip() for line in pane.splitlines()]
-    if any(line.startswith(f"❯ {_WORKSPACE_TRUST_NO}") for line in lines):
-        _run_tmux(socket_path, "send-keys", "-t", tmux_target, "Down")
-    elif not any(line.startswith(f"❯ {_WORKSPACE_TRUST_YES}") for line in lines):
-        return False
-    _logger.info("claude-native: confirming workspace selected for this session")
-    _run_tmux(socket_path, "send-keys", "-t", tmux_target, "Enter")
-    return True
-
-
 def _reclaim_and_wait_for_prompt(
     bridge_dir: Path,
     socket_path: str,
@@ -8325,7 +8272,7 @@ def _reclaim_and_wait_for_prompt(
         :func:`_restore_occupied_input` raise.
     """
     started = time.monotonic()
-    ready_marker = bridge_dir / _PROMPT_READY_FILE
+    ready_marker = bridge_dir / windows_bridge.PROMPT_READY_FILE
     if accept_workspace_trust and not ready_marker.exists():
         delivery_diagnostics.set_stage("waiting_for_prompt")
         _wait_for_claude_prompt_ready(

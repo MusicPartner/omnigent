@@ -32,9 +32,7 @@ def test_missing_pwsh_keeps_popup_approval_fallback(
     monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", True)
     monkeypatch.setattr(native_cost_popup.shutil, "which", lambda _: None)
     monkeypatch.setattr(native_cost_popup, "_list_tmux_clients", lambda *_: ["client"])
-    monkeypatch.setattr(
-        native_cost_popup.subprocess, "Popen", lambda *_a, **_k: pytest.fail("spawned")
-    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: pytest.fail("spawned"))
     native_cost_popup.launch_cost_popup(
         "socket",
         "pane",

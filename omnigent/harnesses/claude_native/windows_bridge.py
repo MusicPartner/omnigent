@@ -16,11 +16,17 @@ from omnigent.host.windows_sockets import set_listener_reuse_option
 from omnigent.native import mux as native_mux
 
 __all__ = [
+    "PROMPT_READY_FILE",
+    "WORKSPACE_TRUST_HINT",
+    "WORKSPACE_TRUST_NO",
+    "WORKSPACE_TRUST_YES",
     "BridgeHTTPServer",
+    "accept_workspace_trust_prompt",
     "hook_settings",
     "is_subagent_transcript_path",
     "load_buffer_args",
     "mux_exit_status",
+    "prepare_prompt_for_injection",
     "run_mux",
 ]
 
@@ -73,4 +79,48 @@ def is_subagent_transcript_path(transcript_path: object) -> bool:
         isinstance(transcript_path, str)
         and "\\" in transcript_path
         and "/subagents/" in transcript_path.replace("\\", "/")
+    )
+
+
+PROMPT_READY_FILE = "prompt-ready"
+WORKSPACE_TRUST_HINT = "Quick safety check: Is this a project you created or one you trust?"
+WORKSPACE_TRUST_NO = "No, exit"
+WORKSPACE_TRUST_YES = "Yes, I trust this folder"
+
+
+def accept_workspace_trust_prompt(pane: str, socket_path: str, tmux_target: str) -> bool:
+    """Accept Claude's exact startup trust gate for the selected workspace."""
+    from omnigent.harnesses.claude_native import bridge
+
+    if not all(
+        hint in pane for hint in (WORKSPACE_TRUST_HINT, WORKSPACE_TRUST_NO, WORKSPACE_TRUST_YES)
+    ):
+        return False
+    lines = [line.strip() for line in pane.splitlines()]
+    if any(line.startswith(f"❯ {WORKSPACE_TRUST_NO}") for line in lines):
+        bridge._run_tmux(socket_path, "send-keys", "-t", tmux_target, "Down")
+    elif not any(line.startswith(f"❯ {WORKSPACE_TRUST_YES}") for line in lines):
+        return False
+    bridge._logger.info("claude-native: confirming workspace selected for this session")
+    bridge._run_tmux(socket_path, "send-keys", "-t", tmux_target, "Enter")
+    return True
+
+
+def prepare_prompt_for_injection(
+    bridge_dir: Path,
+    socket_path: str,
+    tmux_target: str,
+    *,
+    timeout_s: float,
+) -> None:
+    """Use the shared readiness path and accept only the exact first-launch trust gate."""
+    from omnigent.harnesses.claude_native import bridge
+
+    bridge._reclaim_and_wait_for_prompt(
+        bridge_dir,
+        socket_path,
+        tmux_target,
+        timeout_s=timeout_s,
+        accept_workspace_trust=True,
+        ready_timeout_s=None,
     )
