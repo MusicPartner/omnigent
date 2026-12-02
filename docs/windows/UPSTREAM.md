@@ -12,6 +12,12 @@ Live upstream policy and watch list for the Windows fork. Current integration:
 - Every generic fork fix should ship as an upstream-ready patch with a fail-before test. No export exists yet (OPEN-WORK W-038).
 - Upstream contribution drafts are not started; the user has deferred them (OPEN-WORK W-028).
 
+## Prepared pull requests (not sent)
+
+| Proposal | Upstream text | Fork impact | Status |
+| --- | --- | --- | --- |
+| One helper for host command strings and TOML values (`omnigent/command_text.py`); fixes Kimi hooks TOML and Codex MCP overrides for paths with `'`, `"`, `\` or emoji | [command-text-PR.md](upstream-prs/command-text-PR.md) | [command-text-integration-impact.md](upstream-prs/command-text-integration-impact.md): −22 source edits, −10 patches (net −7), about −250 to −330 fork lines | Drafted 2026-12-02; sending is a maintainer decision |
+
 ## Fork fixes that are upstream candidates
 
 | Fork change | Commit | Upstream target | Status |
