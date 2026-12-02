@@ -49,8 +49,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from omnigent._platform import IS_WINDOWS
-from omnigent.native.shell import shell_join, split_command
+from omnigent import windows_update
+from omnigent._platform import IS_WINDOWS as IS_WINDOWS
 
 if TYPE_CHECKING:
     # Imported only for type hints; the heavy/optional imports remain lazy
@@ -1477,9 +1477,14 @@ def _pip_invocation() -> str:
         ``shlex.split`` in :func:`_run_upgrade_command`), or ``"pip"``
         when no interpreter path is available.
     """
+    import shlex
+
     if not sys.executable:
         return "pip"
-    return shell_join([sys.executable, "-m", "pip"])
+    return f"{shlex.quote(sys.executable)} -m pip"
+
+
+_pip_invocation = windows_update.wrap_pip_invocation(globals(), _pip_invocation)
 
 
 def _package_spec(*, version: str | None = None, extras: Collection[str] = ()) -> str:
@@ -1728,10 +1733,11 @@ def _run_upgrade_command(command: str, console: Console) -> int:
         command string). The caller treats any non-zero return as
         "upgrade failed" and falls back to the existing install.
     """
+    import shlex
+
     console.print(f"[yellow]Running:[/yellow] {command}")
     try:
-        args = split_command(command, windows=IS_WINDOWS)
-        result = subprocess.run(args, check=False)
+        result = subprocess.run(shlex.split(command), check=False)
     except (OSError, ValueError) as exc:
         # OSError: binary not on PATH. ValueError: shlex.split
         # rejected the command (extremely unlikely for our
@@ -1739,6 +1745,9 @@ def _run_upgrade_command(command: str, console: Console) -> int:
         console.print(f"[red]Upgrade failed to start:[/red] {exc}")
         return -1
     return result.returncode
+
+
+_run_upgrade_command = windows_update.wrap_run_upgrade(globals(), _run_upgrade_command)
 
 
 def upgrade_command_for_installed() -> _UpgradeSuggestion | None:

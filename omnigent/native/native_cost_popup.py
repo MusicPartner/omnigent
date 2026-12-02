@@ -36,7 +36,7 @@ import contextlib
 import json
 import os
 import shutil
-import subprocess
+import subprocess as subprocess  # re-exported for tests that patch it
 import sys
 import threading
 import time
@@ -101,6 +101,8 @@ def _list_tmux_clients(socket_path: str, tmux_target: str) -> list[str]:
         client is attached or the lookup fails (treated as "nothing to
         render on").
     """
+    import subprocess
+
     try:
         proc = subprocess.run(
             [
@@ -137,6 +139,8 @@ def _tmux_window_activity_at(socket_path: str, tmux_target: str) -> float | None
     :returns: Epoch seconds of the window's last activity, or ``None`` when
         the tmux server/target is gone or the value is unparseable.
     """
+    import subprocess
+
     try:
         proc = subprocess.run(
             [
@@ -181,6 +185,8 @@ def _tmux_last_client_input_at(socket_path: str, tmux_target: str) -> float | No
         attached clients, or ``None`` when none is attached, the tmux
         server/target is gone, or the output is unparseable.
     """
+    import subprocess
+
     try:
         proc = subprocess.run(
             [
@@ -266,6 +272,8 @@ def launch_cost_popup(
         valid on the host the tmux server runs on).
     :returns: None.
     """
+    import subprocess
+
     clients = _list_tmux_clients(socket_path, tmux_target)
     if not clients:
         return
@@ -294,7 +302,7 @@ def launch_cost_popup(
         # invoking this is not a tmux client). ``-E`` closes the popup when
         # the script exits; ``-w/-h`` are percentages (display-popup +
         # percentage args are tmux >= 3.2). The inner command is one
-        # shell-string run via /bin/sh on tmux or pwsh on psmux.
+        # shell-string run via /bin/sh.
         cmd = [
             *terminal_mux_command(socket_path, windows=IS_WINDOWS),
             "display-popup",
@@ -344,6 +352,8 @@ def launch_blocked_notice(
         :data:`sys.executable`.
     :returns: None.
     """
+    import subprocess
+
     clients = _list_tmux_clients(socket_path, tmux_target)
     if not clients:
         return
