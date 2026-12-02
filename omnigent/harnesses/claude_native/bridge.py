@@ -69,6 +69,7 @@ from urllib import request
 from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 
+import omnigent.harnesses.claude_native.windows_bridge as windows_bridge
 from omnigent._platform import IS_WINDOWS, is_wsl, stable_user_id
 from omnigent.harnesses.claude_native import (
     PEER_MESSAGE_WAKE_KIND,
@@ -83,9 +84,6 @@ from omnigent.harnesses.claude_native.submit_verification import (
     capture_submit_boundary,
     has_matching_hook_refusal,
 )
-from omnigent.harnesses.claude_native.windows_hooks import (
-    windows_hook_settings,
-)
 from omnigent.harnesses.diagnostics import (
     SIGN_IN_RESEND_STEP,
     detect_sign_in_prompt,
@@ -96,10 +94,8 @@ from omnigent.harnesses.diagnostics import (
 )
 from omnigent.harnesses.kiro_native import bridge as kiro_bridge
 from omnigent.host.identity_env import in_managed_sandbox
-from omnigent.host.windows_sockets import set_listener_reuse_option
 from omnigent.models.claude_model_vocabulary import MODEL_VOCABULARY_ENV_VARS
 from omnigent.models.model_metadata import concrete_reported_model
-from omnigent.native import mux as native_mux
 from omnigent.native.failure_telemetry import FailureContext
 from omnigent.runtime.tool_call_deadline import ToolCallDeadline, bind_tool_call_deadline
 from omnigent.util.json_types import JsonObject as _JsonObject
@@ -1430,26 +1426,20 @@ def _start_bridge_http_server(
     OS-assigned port so local use never fails when the pool is exhausted —
     though a sandbox allowlisting only the pool cannot reach that fallback.
     """
+    from omnigent.harnesses.claude_native.windows_bridge import (
+        BridgeHTTPServer as ThreadingHTTPServer,
+    )
+
     bind_host, advertised_host = _bridge_bind_hosts()
-
-    class _BridgeHTTPServer(ThreadingHTTPServer):
-        """Relay server: upstream reuse on POSIX, exclusive bind on Windows."""
-
-        allow_reuse_address = False
-
-        def server_bind(self) -> None:
-            set_listener_reuse_option(self.socket)
-            super().server_bind()
-
     httpd: ThreadingHTTPServer | None = None
     for port in _bridge_port_pool():
         try:
-            httpd = _BridgeHTTPServer((bind_host, port), handler_cls)
+            httpd = ThreadingHTTPServer((bind_host, port), handler_cls)
         except OSError:
             continue
         break
     if httpd is None:
-        httpd = _BridgeHTTPServer((bind_host, 0), handler_cls)
+        httpd = ThreadingHTTPServer((bind_host, 0), handler_cls)
     _, port = _http_server_host_port(httpd)
     return httpd, f"http://{advertised_host}:{port}"
 
@@ -2178,8 +2168,8 @@ def ensure_claude_workspace_trusted(
         data["hasSeenAutoDefaultNudge"] = True
         changed = True
 
-    # Per-directory trust gate. Claude's project keys use forward slashes,
-    # including on Windows; as_posix preserves literal backslashes in POSIX names.
+    # Per-directory trust gate. Claude keys its ``projects`` map by the
+    # resolved absolute path, so match that exactly.
     projects = data.setdefault("projects", {})
     if not isinstance(projects, dict):
         raise ValueError(f"{config_path} 'projects' is not a JSON object; refusing to overwrite.")
@@ -2625,7 +2615,7 @@ def _launches_session_relay(entry: object) -> bool:
 
 
 def _pin_runner_tmpdir(command: str) -> str:
-    """Run a generated POSIX command with the runner's temp root."""
+    """Run a generated command with the runner's temp root."""
     if IS_WINDOWS:
         return command
     return f"env TMPDIR={shlex.quote(str(_TRUSTED_PARENT))} {command}"
@@ -3058,7 +3048,7 @@ def build_hook_settings(
         status_command += f"; printf '%s' \"$p\" | ( {chain_command} )"
     settings["statusLine"] = {"type": "command", "command": status_command}
     if IS_WINDOWS:
-        settings = windows_hook_settings(settings, python=python, bridge_dir=bridge_dir)
+        settings = windows_bridge.hook_settings(settings, python=python, bridge_dir=bridge_dir)
     return settings
 
 
@@ -4490,9 +4480,8 @@ def stop_hook_seen_since(bridge_dir: Path, start_event_count: int) -> bool:
                         continue
                     if payload.get("agent_id"):
                         continue
-                    if isinstance(transcript_path, str) and "\\" in transcript_path:
-                        if "/subagents/" in transcript_path.replace("\\", "/"):
-                            continue
+                    if windows_bridge.is_subagent_transcript_path(transcript_path):
+                        continue
                     return True
     except FileNotFoundError:
         return False
@@ -5292,8 +5281,8 @@ def _paste_and_await_draft(
             paste_file.write(payload)
         _run_tmux(
             socket_path,
-            *native_mux.terminal_mux_load_buffer_args(
-                "omnigent-paste", paste_path, tmux_target, windows=IS_WINDOWS
+            *windows_bridge.load_buffer_args(
+                "omnigent-paste", paste_path, tmux_target, IS_WINDOWS
             ),
         )
         _run_tmux(
@@ -6511,15 +6500,14 @@ def _run_tmux(socket_path: str, *args: str, allow_missing_target: bool = False) 
     if operation == "send-keys" and "-t" in args:
         target = args[args.index("-t") + 1]
         args = ("copy-mode", "-q", "-t", target, ";", *args)
-    cmd = [*native_mux.terminal_mux_command(socket_path, windows=IS_WINDOWS), *args]
+    cmd = ["tmux", "-S", socket_path, *args]
     try:
-        proc = subprocess.run(
+        proc = windows_bridge.run_mux(
+            IS_WINDOWS,
             cmd,
             check=False,
             capture_output=True,
             text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=_TMUX_SEND_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired as exc:
@@ -6550,9 +6538,12 @@ def _usable_composer_height(socket_path: str, tmux_target: str) -> Iterator[bool
 
     _check_injection_cancelled()
     try:
-        proc = subprocess.run(
+        proc = windows_bridge.run_mux(
+            IS_WINDOWS,
             [
-                *native_mux.terminal_mux_command(socket_path, windows=IS_WINDOWS),
+                "tmux",
+                "-S",
+                socket_path,
                 "display-message",
                 "-p",
                 "-t",
@@ -6569,8 +6560,6 @@ def _usable_composer_height(socket_path: str, tmux_target: str) -> Iterator[bool
             check=False,
             capture_output=True,
             text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=_TMUX_SEND_TIMEOUT_S,
         )
         lines = proc.stdout.splitlines()
@@ -6634,23 +6623,16 @@ def _capture_pane(socket_path: str, tmux_target: str, *, join_wrapped: bool = Fa
     import subprocess
 
     _check_injection_cancelled()
-    args = [
-        *native_mux.terminal_mux_command(socket_path, windows=IS_WINDOWS),
-        "capture-pane",
-        "-t",
-        tmux_target,
-        "-p",
-    ]
+    args = ["tmux", "-S", socket_path, "capture-pane", "-t", tmux_target, "-p"]
     if join_wrapped:
         args.append("-J")
     try:
-        proc = subprocess.run(
+        proc = windows_bridge.run_mux(
+            IS_WINDOWS,
             args,
             check=False,
             capture_output=True,
             text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=_TMUX_SEND_TIMEOUT_S,
         )
     except (subprocess.SubprocessError, OSError):
@@ -6697,9 +6679,10 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
 
     _check_injection_cancelled()
     try:
-        proc = subprocess.run(
+        proc = windows_bridge.run_mux(
+            IS_WINDOWS,
             [
-                native_mux.terminal_mux_program(windows=IS_WINDOWS),
+                "tmux",
                 "-S",
                 socket_path,
                 "display-message",
@@ -6711,8 +6694,6 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
             check=False,
             capture_output=True,
             text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=_TMUX_SEND_TIMEOUT_S,
         )
     except (subprocess.SubprocessError, OSError):
@@ -6733,8 +6714,8 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
         return _ClaudePaneState(
             False,
             exited=True,
-            exit_status=native_mux.terminal_mux_exit_status(
-                fields[1] if len(fields) > 1 else None, windows=IS_WINDOWS
+            exit_status=windows_bridge.mux_exit_status(
+                fields[1] if len(fields) > 1 else None, IS_WINDOWS
             ),
         )
     return _ClaudePaneState(None)

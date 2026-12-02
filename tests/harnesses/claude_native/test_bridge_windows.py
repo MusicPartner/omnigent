@@ -1,0 +1,89 @@
+"""Behaviour of the Windows seams used by the Claude native bridge."""
+
+from __future__ import annotations
+
+import subprocess
+from typing import Any
+
+import pytest
+
+from omnigent.harnesses.claude_native import windows_bridge
+
+
+def _capture_run(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], dict[str, Any]]]:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    return calls
+
+
+@pytest.mark.parametrize(("windows", "program"), [(True, "psmux"), (False, "tmux")])
+def test_run_mux_selects_program_and_decodes_lossily(
+    monkeypatch: pytest.MonkeyPatch, windows: bool, program: str
+) -> None:
+    calls = _capture_run(monkeypatch)
+
+    windows_bridge.run_mux(windows, ["tmux", "-S", "sock", "list-panes"], check=False)
+
+    cmd, kwargs = calls[0]
+    assert cmd == [program, "-S", "sock", "list-panes"]
+    assert kwargs["encoding"] == "utf-8"
+    assert kwargs["errors"] == "replace"
+    assert kwargs["check"] is False
+
+
+def test_run_mux_keeps_caller_text_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _capture_run(monkeypatch)
+
+    windows_bridge.run_mux(False, ["tmux", "x"], encoding="latin-1", errors="strict")
+
+    assert calls[0][1]["encoding"] == "latin-1"
+    assert calls[0][1]["errors"] == "strict"
+
+
+def test_load_buffer_args_target_only_on_windows() -> None:
+    assert windows_bridge.load_buffer_args("b", "/p", "s:0.0", True) == (
+        "load-buffer",
+        "-b",
+        "b",
+        "-t",
+        "s:0.0",
+        "/p",
+    )
+    assert windows_bridge.load_buffer_args("b", "/p", "s:0.0", False) == (
+        "load-buffer",
+        "-b",
+        "b",
+        "/p",
+    )
+
+
+def test_mux_exit_status_is_unknown_on_windows() -> None:
+    assert windows_bridge.mux_exit_status("3", True) is None
+    assert windows_bridge.mux_exit_status("3", False) == "3"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (r"C:\u\.claude\projects\p\s\subagents\a.jsonl", True),
+        (r"C:\u\.claude\projects\p\s.jsonl", False),
+        ("/home/u/.claude/subagents/a.jsonl", False),
+        (None, False),
+    ],
+)
+def test_is_subagent_transcript_path(path: object, expected: bool) -> None:
+    assert windows_bridge.is_subagent_transcript_path(path) is expected
+
+
+def test_bridge_http_server_binds_without_address_reuse_flag() -> None:
+    server = windows_bridge.BridgeHTTPServer(("127.0.0.1", 0), lambda *a, **k: None)
+    try:
+        assert server.allow_reuse_address is False
+        assert server.server_address[1] > 0
+    finally:
+        server.server_close()
