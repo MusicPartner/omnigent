@@ -880,7 +880,9 @@ beforeEach(() => {
 afterEach(() => {
   pageV2.set(false);
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
+  // Tests swap in their own mock answers and spies; reset both so none reaches the next test.
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
   // Title and description drafts outlive the panel, as they do in the app.
   resetPullRequestDescriptionDrafts();
 });
@@ -3872,6 +3874,75 @@ describe("on the new pull request page", () => {
     }
     // One tab list: the layout's triggers are the details' only ones.
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
+  });
+
+  describe("the header's account", () => {
+    const signedIn = (login: string) => {
+      state.info!.data!.auth = {
+        authenticated: true,
+        hint: null,
+        cli: null,
+        accounts: null,
+        selected_account: login,
+      };
+    };
+    // The PR the view reads: its own read, as a session-free view reads only a selected PR.
+    const selectPullRequest = ({ listed = true } = {}) => {
+      const pr = state.info!.data!.pr!;
+      state.info!.data!.selected_pr_url = pr.url;
+      if (listed) {
+        state.info!.data!.prs = [
+          {
+            url: pr.url,
+            host: "example.com",
+            repository: "acme/app",
+            number: pr.number,
+            relationship: "attached",
+          },
+        ];
+      }
+      signedIn("octo");
+      return pr.url;
+    };
+    const headerTop = () => document.querySelector<HTMLElement>(".pr-page-header-top")!;
+
+    it("names the account the PR's own read reports, in the top-right corner", () => {
+      const prUrl = selectPullRequest();
+      renderPanel();
+      expect(within(headerTop()).getByLabelText("Changes as @octo")).toHaveTextContent("@octo");
+      expect(vi.mocked(usePullRequestInfo)).toHaveBeenCalledWith(
+        "conv_1",
+        expect.objectContaining({ prUrl }),
+      );
+    });
+
+    it("names no account from the session's own read, which no PR was selected for", () => {
+      signedIn("octo");
+      renderPanel();
+      expect(screen.getByRole("heading", { level: 1, name: "chore: dummy PR" })).toBeVisible();
+      expect(screen.queryByLabelText(/^Changes as/)).toBeNull();
+    });
+
+    it("says the account is unknown while the session's read stands in for the PR's own", () => {
+      selectPullRequest();
+      state.info = { ...state.info!, isPlaceholderData: true } as never;
+      renderPanel();
+      expect(
+        within(headerTop()).getByLabelText("Changes as an account not known yet"),
+      ).toBeVisible();
+    });
+
+    it("names the linking session's account in a session-free view, and none without one", () => {
+      const prUrl = selectPullRequest({ listed: false });
+      renderPanel(false, undefined, undefined, {
+        id: "conv_1",
+        linkingSessionOf: (url) => (url === prUrl ? { id: "conv_auth", name: "auth" } : undefined),
+      });
+      expect(within(headerTop()).getByLabelText("Changes as @octo")).toBeVisible();
+      cleanup();
+      renderPanel(false, undefined, undefined, { id: "conv_1" });
+      expect(screen.queryByLabelText(/^Changes as/)).toBeNull();
+    });
   });
 
   it("shows nothing to choose about where it's read where only one source exists", () => {
@@ -7177,6 +7248,50 @@ describe("pull request list", () => {
     await user.click(screen.getByRole("button", { name: /^acme\/app #1/ }));
     expect(screen.getByRole("tab", { name: "Summary" })).toBeVisible();
     expect(screen.queryByRole("list", { name: "Pull requests" })).toBeNull();
+  });
+
+  describe("a row's reads in flight as it opens its PR", () => {
+    /** `session`'s read of `url`'s overview still in flight, and how many observers keep it alive. */
+    function readInFlight(client: QueryClient, url: string, session = "conv_1") {
+      const queryKey = ["pr-page-github-info", session, url];
+      void client.prefetchQuery({ queryKey, queryFn: () => new Promise<never>(() => {}) });
+      return {
+        observers: () => client.getQueryCache().find({ queryKey })!.getObserversCount(),
+        cancel: () => client.cancelQueries({ queryKey }),
+      };
+    }
+
+    it("on the new list, carry over to the page that opens for the row", async () => {
+      pageV2.set(true);
+      linkThree();
+      const onOpenPullRequest = vi.fn();
+      const { client } = renderControlled(
+        { selected: undefined, showingDetails: false, subtab: "summary" },
+        { kind: "overview", onOpenPullRequest },
+      );
+      const read = readInFlight(client, OPEN);
+      const other = readInFlight(client, MERGED);
+      const elsewhere = readInFlight(client, OPEN, "conv_2");
+      const grid = await screen.findByRole("grid", { name: "Linked pull requests" });
+      fireEvent.click(within(grid).getByText("Retry uploads"));
+      expect(onOpenPullRequest).toHaveBeenCalledWith(OPEN, expect.anything());
+      expect(read.observers()).toBe(1);
+      // Only this session's reads of the opened PR are held.
+      expect(other.observers()).toBe(0);
+      expect(elsewhere.observers()).toBe(0);
+      await Promise.all([read.cancel(), other.cancel(), elsewhere.cancel()]);
+    });
+
+    it("on the classic list, are left as they are", async () => {
+      const user = userEvent.setup();
+      linkThree();
+      const { client } = renderPanel();
+      const read = readInFlight(client, OPEN);
+      await user.click(screen.getByRole("button", { name: /^acme\/app #1/ }));
+      expect(screen.getByRole("tab", { name: "Summary" })).toBeVisible();
+      expect(read.observers()).toBe(0);
+      await read.cancel();
+    });
   });
 
   it("says when a copy fails", async () => {
