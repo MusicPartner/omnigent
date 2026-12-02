@@ -39,7 +39,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from omnigent.harness_install_spec import HarnessInstallSpec
-from omnigent.native.shell import shell_join
 
 
 @dataclass(frozen=True)
@@ -84,6 +83,8 @@ class AcpCliHarness:
         """The vendor login command to show in setup steps, or ``None``."""
         if self.install.login_args is None:
             return None
+        from omnigent.native.shell import shell_join
+
         return shell_join([self.binary, *self.install.login_args])
 
 

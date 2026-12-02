@@ -13,7 +13,6 @@ from typing import Any, Literal
 
 import json5
 
-from omnigent.native.shell import shell_join
 from omnigent.onboarding.acp_auth import AcpAgentEntry, acp_agents, slugify
 
 SourceKind = Literal["acpx", "openclaw"]
@@ -32,6 +31,8 @@ class OpenClawAgentEntry:
     @property
     def command_line(self) -> str:
         """Return the shell command Omnigent should persist."""
+        from omnigent.native.shell import shell_join
+
         return shell_join([self.command, *self.args])
 
 

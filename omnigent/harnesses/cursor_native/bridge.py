@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING
 import click
 
 from omnigent._platform import stable_user_id
-from omnigent.native.shell import shell_join
 from omnigent.util.json_types import JsonObject as _JsonObject
 
 if TYPE_CHECKING:
@@ -382,9 +381,12 @@ def build_hooks_config(bridge_dir: Path, *, python_executable: str | None = None
     badge). Bakes the absolute ``--bridge-dir`` so the recorder writes where the
     forwarder reads, regardless of the hook's working directory.
     """
+    import shlex
+
     python = python_executable or sys.executable
-    command = shell_join(
-        [
+    command = " ".join(
+        shlex.quote(part)
+        for part in (
             python,
             "-I",
             "-m",
@@ -392,7 +394,7 @@ def build_hooks_config(bridge_dir: Path, *, python_executable: str | None = None
             "record-usage",
             "--bridge-dir",
             str(bridge_dir),
-        ]
+        )
     )
     return {"version": 1, "hooks": {"stop": [{"command": command}]}}
 
@@ -496,7 +498,7 @@ def approve_mcp_server_for_workspace(workspace: Path) -> None:
 
 def cursor_project_key(workspace: Path) -> str:
     """Return Cursor's project-state directory key for *workspace*."""
-    return str(workspace).strip("/\\").replace("\\", "-").replace("/", "-") or "root"
+    return str(workspace).strip("/").replace("/", "-") or "root"
 
 
 def enable_mcp_for_workspace(workspace: Path) -> None:

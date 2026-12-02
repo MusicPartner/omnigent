@@ -86,7 +86,6 @@ from omnigent.inner.executor import (
     describe_exception,
 )
 from omnigent.inner.os_env import OSEnvironment, create_os_environment
-from omnigent.native.shell import split_command
 from omnigent.process_logging import current_process_log_path, display_log_path
 
 logger = logging.getLogger(__name__)
@@ -200,9 +199,6 @@ class AcpAgentConfig:
     :param command: The command to launch, e.g. ``"gemini --experimental-acp"``.
         Split with :func:`shlex.split` into an argv and exec'd directly (never
         via a shell), so quoting works but ``$VAR`` / pipes / redirects do not.
-        Split in non-POSIX mode on Windows: POSIX mode treats ``\\`` as an
-        escape character, which mangles a Windows path's drive/backslash
-        separators (``C:\\Users\\...`` becomes ``C:Users...``).
     :param name: Human label for logs / elicitation cards (e.g. ``"Gemini CLI"``).
     :param model: Optional model id, applied to the live session when a turn
         carries no per-turn pick — via ``session/set_model`` for agents that
@@ -497,6 +493,8 @@ class AcpExecutor(Executor):
 
         # Parsed argv; the first token is the binary we resolve / sandbox.
         # Non-POSIX splitting on Windows preserves backslashes in paths.
+        from omnigent.native.shell import split_command
+
         self._argv: list[str] = split_command(config.command, windows=IS_WINDOWS)
         if not self._argv:
             raise ValueError("AcpAgentConfig.command is empty")

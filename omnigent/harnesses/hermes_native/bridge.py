@@ -43,7 +43,6 @@ from typing import TypeAlias
 from omnigent._platform import stable_user_id
 from omnigent.harnesses.hermes_native.credentials import with_hermes_ci_request_tags
 from omnigent.native.input_ready import PaneSettledProbe
-from omnigent.native.shell import shell_join
 
 _logger = logging.getLogger(__name__)
 
@@ -443,6 +442,7 @@ def inject_relay_into_policy_hook(
 
     hook_script_path = _policy_hook_script_path()
     from omnigent.native.native_policy_hook import _RELAY_TOKEN_ENV, _RELAY_URL_ENV
+    from omnigent.native.shell import shell_join
 
     new_text = (
         "#!/bin/sh\n"
