@@ -163,7 +163,6 @@ def is_wsl() -> bool:
 #:   ``expanduser("~")`` resolve (the Windows analog of POSIX ``HOME``).
 #: - ``APPDATA`` / ``LOCALAPPDATA`` are where Windows apps (keyring, pip, npm,
 #:   …) keep per-user config and cache.
-#: - ``TEMP`` / ``TMP`` are the Windows temp-dir pointers (the ``TMPDIR`` analog).
 #: - The rest let a Windows process and shell resolve binaries normally.
 #:
 #: All are path/identity constants, not credentials — consistent with POSIX

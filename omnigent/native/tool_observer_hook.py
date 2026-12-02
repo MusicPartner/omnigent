@@ -90,9 +90,3 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"omnigent tool observer: {type(exc).__name__}", file=sys.stderr)
     return 0
-
-
-# Append-only fork layer: the base definitions above stay identical to upstream.
-from omnigent.native.windows_tool_observer import with_command_formatter  # noqa: E402
-
-hook_settings = with_command_formatter(hook_settings)

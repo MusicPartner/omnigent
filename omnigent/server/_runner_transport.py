@@ -45,14 +45,3 @@ def build_uds_runner(uds_path: str) -> tuple[httpx.AsyncClient, RunnerWSFactory]
         )
 
     return client, ws_factory
-
-
-# Append-only fork layer: TCP and env-selected local runner transports.
-from omnigent.server.windows_runner_transport import (  # noqa: E402, F401
-    RUNNER_TCP_BASE_URL_ENV,
-    RUNNER_UDS_PATH_ENV,
-    build_runner_transport,
-    build_runner_transport_from_env,
-    build_tcp_runner,
-    runner_transport_env_configured,
-)

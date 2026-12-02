@@ -5,11 +5,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from omnigent.inner.sandbox_capabilities import (
-    egress_capable_backends,
-    sandbox_egress_policy_error,
-    sandbox_network_deny_error,
-)
 from omnigent.spec.types import AgentSpec, ToolRuntime
 from omnigent.util.reasoning_effort import EFFORT_VALUES, validate_effort
 
@@ -547,6 +542,12 @@ def _validate_os_env(spec: AgentSpec, result: ValidationResult) -> None:
     egress_rules = (
         list(getattr(sandbox, "egress_rules", None) or []) if sandbox is not None else []
     )
+    from omnigent.inner.sandbox_capabilities import (
+        egress_capable_backends,
+        sandbox_egress_policy_error,
+        sandbox_network_deny_error,
+    )
+
     allow_network = bool(getattr(sandbox, "allow_network", True)) if sandbox is not None else True
     git_ssh = list(getattr(sandbox, "git_ssh", None) or []) if sandbox is not None else []
     tcp_egress = list(getattr(sandbox, "tcp_egress", None) or []) if sandbox is not None else []

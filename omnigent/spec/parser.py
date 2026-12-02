@@ -37,12 +37,6 @@ from omnigent.inner.datamodel import (
 )
 from omnigent.inner.git_ssh_policy import parse_git_ssh_bindings as _parse_git_ssh
 from omnigent.inner.sandbox import containment_prefix
-from omnigent.inner.sandbox_capabilities import (
-    egress_capable_backends,
-    sandbox_credential_proxy_error,
-    sandbox_egress_policy_error,
-    sandbox_network_deny_error,
-)
 from omnigent.spec.types import (
     DEFAULT_ASK_TIMEOUT,
     MEMORY_TOOL_NAMES,
@@ -1170,6 +1164,13 @@ def _parse_os_env_sandbox(
     mask_paths = _parse_mask_paths(raw.get("mask_paths"))
     env_passthrough = _parse_env_passthrough(raw.get("env_passthrough"))
     egress_rules = _parse_egress_rules(raw.get("egress_rules"))
+    from omnigent.inner.sandbox_capabilities import (
+        egress_capable_backends,
+        sandbox_credential_proxy_error,
+        sandbox_egress_policy_error,
+        sandbox_network_deny_error,
+    )
+
     allow_network = bool(raw.get("allow_network", True))
     git_ssh = _parse_git_ssh(raw.get("git_ssh"))
     from omnigent.inner.tcp_egress_policy import parse_tcp_egress
