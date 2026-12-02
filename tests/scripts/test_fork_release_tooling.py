@@ -138,8 +138,8 @@ def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
     }
 
     raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    # The v0.23 branch is validated by manual dispatch only, never on push.
-    assert V023_BRANCH not in raw["on"]["push"]["branches"]
+    # Fork validation runs by manual dispatch only, never on push.
+    assert "push" not in raw["on"]
     assert "workflow_dispatch" in raw["on"]
     isolation = "refs/heads/windows-parity/v0.20-isolation-p3-p5"
     for job_name, job in raw["jobs"].items():
@@ -263,7 +263,9 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
     candidate = WORKFLOW_PATH.read_text(encoding="utf-8")
     baseline_workflow = _load_workflow(original)
     candidate_workflow = _load_workflow(candidate)
-    assert baseline_workflow["on"] == candidate_workflow["on"]
+    # Push triggers were removed on purpose; every other trigger is unchanged.
+    expected_on = {key: value for key, value in baseline_workflow["on"].items() if key != "push"}
+    assert candidate_workflow["on"] == expected_on
     for key in ("permissions", "concurrency", "env"):
         assert baseline_workflow[key] == candidate_workflow[key]
     assert list(baseline_workflow["jobs"]) == list(candidate_workflow["jobs"])

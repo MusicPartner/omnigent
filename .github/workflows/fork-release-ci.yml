@@ -6,17 +6,6 @@ on:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
-  push:
-    branches:
-      - main
-      - windows-parity/v0.14-integration
-      - windows-parity/v0.17-integration
-      - windows-parity/v0.19-integration
-      - windows-parity/v0.19-isolation-p1-p2
-      - windows-parity/v0.20-integration
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
   workflow_dispatch:
 
 permissions:
@@ -377,6 +366,22 @@ jobs:
           tests/host/test_connect_windows_env.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
+          tests/onboarding/test_native_harness_gate_windows.py
+          tests/server/test_windows_runner_transport_select.py
+          tests/harnesses/codex_native/test_windows_app_server_windows.py
+          tests/harnesses/codex_native/test_windows_app_server_terminal_env_windows.py
+          tests/host/test_windows_daemon_cli_module_windows.py
+          tests/native/test_windows_harness_gate_windows.py
+          tests/runner/test_native_launch_gate_windows.py
+          tests/cli/test_update_check_windows.py
+          tests/test_native_resume_hint_windows.py
+          tests/terminals/test_registry_windows.py
+          tests/inner/test_sandbox_windows.py
+          tests/inner/test_claude_sdk_windows.py
+          tests/inner/test_sandbox_exec_launcher_windows.py
+          tests/runner/test_windows_interrupt_windows.py
+          tests/harnesses/claude_native/test_claude_native_launch_windows.py
+          tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
           tests/terminals/test_windows_psmux.py
           tests/harnesses/claude_native/test_claude_native_windows_hooks.py
@@ -601,6 +606,22 @@ jobs:
           tests/host/test_connect_windows_env.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
+          tests/onboarding/test_native_harness_gate_windows.py
+          tests/server/test_windows_runner_transport_select.py
+          tests/harnesses/codex_native/test_windows_app_server_windows.py
+          tests/harnesses/codex_native/test_windows_app_server_terminal_env_windows.py
+          tests/host/test_windows_daemon_cli_module_windows.py
+          tests/native/test_windows_harness_gate_windows.py
+          tests/runner/test_native_launch_gate_windows.py
+          tests/cli/test_update_check_windows.py
+          tests/test_native_resume_hint_windows.py
+          tests/terminals/test_registry_windows.py
+          tests/inner/test_sandbox_windows.py
+          tests/inner/test_claude_sdk_windows.py
+          tests/inner/test_sandbox_exec_launcher_windows.py
+          tests/runner/test_windows_interrupt_windows.py
+          tests/harnesses/claude_native/test_claude_native_launch_windows.py
+          tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
           -n 0 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
