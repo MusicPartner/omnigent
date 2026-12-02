@@ -3,7 +3,7 @@
 Single register of open, deferred and decided items. Plans link here instead of
 keeping their own lists. "Was" is the ID in the 2026-12-01 review register
 (`_evidence/docs-review-20261201/PLANNED-ITEMS.md`). Status is as of 2026-12-02,
-HEAD `524ee65d5`.
+HEAD `50a9a3f7b`.
 
 Relevance is to the primary goal: cheap, predictable upstream integrations with
 native Windows support. Status values: OPEN, DECISION, DEFERRED, DONE,
@@ -123,9 +123,14 @@ led to are in `b49c3e288`. "F" numbers are the review's finding numbers.
 | W-080 | F12 | `_windows_sandbox_override` is set with `setattr`, not as a dataclass field | review F12 | LOW | OPEN |
 | W-081 | F14 | Route-hook re-quoting assumes upstream's current `shlex.join` string | review F14 | LOW | OPEN |
 | W-082 | new | Upstream main adds `model_access` to terminal launches. The registry seam (`terminals/windows_registry.py`) sends those launches to upstream's tmux builder, which is wrong on Windows. Resolve at the v0.24 merge | `_evidence/round11-20261202/FACTS.md` | HIGH | OPEN |
-| W-083 | new | `runner/content_search.py`: upstream rewrote it and moved the search script to `omnigent/workspace_content_search.py`. At the next merge take upstream's file, move the Windows transport to `CallerProcessOSEnvironment.shell`, and retarget `tests/runner/test_content_search_windows.py` | FACTS | HIGH | OPEN |
+| W-083 | new | `runner/content_search.py` now equals the v0.23.0 text (2026-12-02). Upstream rewrote it and moved the search script to `omnigent/workspace_content_search.py`. At the v0.24 merge that rewrite trips the `_SEARCH_SCRIPT` edit check and the registry fingerprints: re-derive the wrappers then, move the Windows transport to `CallerProcessOSEnvironment.shell`, and retarget `tests/runner/test_content_search_windows.py` | FACTS; [roadmap](WINDOWS-ISOLATION-ROADMAP.md) | HIGH | OPEN |
 | W-084 | new | `web/src/store/chatStore.test.ts`: upstream split it into `chatStore.testHarness.ts` and per-topic files. At the merge, port the fork's ready-heartbeat harness edits into `chatStore.testHarness.ts` (ready default true) and put the image-only first-turn test in a fork-owned `chatStore.fork.test.ts` | FACTS | HIGH | OPEN |
 | W-085 | new | `web/src/store/forkSessionReady.ts` `tapStreamReady` duplicates `sse.ts` framing. Add a dedicated test so a framing change cannot silently delay the first send by the 120 s timeout. Drop candidates: the now unused fork `onEvent` callback in `web/src/lib/sse.ts`; the fork pending-question invalidation, if it duplicates upstream's inbox query key (after a test) | FACTS | MEDIUM | OPEN |
 | W-086 | new | `os_env.py` (11 fork edits) carries the fork `launch_command` feature used by content search and `environment_filesystem`. Candidate for an upstream contribution together with the portable `O_NONBLOCK` fix | FACTS; [UPSTREAM](UPSTREAM.md) | LOW | OPEN |
 | W-087 | new | Fork edits in upstream test files (742 hunks) are the largest remaining merge cost: mostly body edits, pinned `CONTRACT_TESTS` in `test_terminal.py`, and harness rewrites in `test_launch_failure_cleanup.py`. Move them to sibling files where the contract allows | FACTS; extends W-018 | HIGH | OPEN |
 | W-088 | new | Local Windows hangs: the `claude_native` exit-on-escape-dialog and shell-mode-draft tests loop on "confirming workspace selected" (present at HEAD before this round); `test_read_file_content_has_no_agent_line_cap` hangs locally (no baseline check yet) | FACTS | LOW | OPEN |
+| W-089 | new | Central registry (`omnigent/_fork/`) does not support properties yet. Two harness properties still carry fork edits. Add property support, then move them into the registry | FACTS; [roadmap](WINDOWS-ISOLATION-ROADMAP.md) (registry section) | MEDIUM | OPEN |
+| W-090 | new | Registry patches `python -m` only for `cli.py` (one `apply_main` line). Other `python -m` modules are unpatched; the guard test checks that `main()` does not use patched names | FACTS; `tests/test_fork_patch_guards.py` | LOW | OPEN |
+| W-091 | new | 36 of 85 registry patches are unguarded (49 are fingerprinted) (injected names and module proxies). Injected names fail loudly; module proxies are pinned by count. Decide whether any need a stronger guard | FACTS; `tests/test_fork_patch_guards.py` | MEDIUM | OPEN |
+| W-092 | new | Remaining mid-body edits (`bridge.py` 21, `os_env.py` 9, kimi credentials, qwen) cannot move into the registry without copying upstream code. They are upstream-contribution candidates when contributions reopen | FACTS; [roadmap](WINDOWS-ISOLATION-ROADMAP.md) (registry section); W-086 | MEDIUM | DEFERRED (contributions not now) |
+| W-093 | new | Human acceptance build: `50a9a3f7b` (all workflows green, round 18) replaces `810b2780d` as the acceptance target. Record the result with W-008 | release record | HIGH | DONE (decided 2026-12-02) |

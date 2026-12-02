@@ -19,12 +19,16 @@ support. Recheck the target's implementation.
 
 ## Isolation seams and tests {#isolation-seams}
 
-- Prefer, in order: a new leaf module (e.g. `omnigent/inner/codex_windows_env.py`,
-  `omnigent/inner/pi_windows_auth.py`, `omnigent/native/windows_tool_observer.py`,
-  `omnigent/host/runner_process_stop.py`); a decorator wrapping an upstream
-  function (`windows_runner_stop`); an append-only `if IS_WINDOWS:` override
-  placed after unchanged upstream lines; an `if IS_WINDOWS:` rebinding placed directly after the wrapped function
-  (not at module end; see below).
+- Prefer, in order (since 2026-12-02):
+  1. A registry wrapper in `omnigent/_fork/` (topic module `windows_*.py`) that wraps a whole upstream
+     function, class or method. It is applied after import, reads the module's `IS_WINDOWS` at call time
+     and passes through off Windows. Upstream files get no fork lines.
+  2. One call into a leaf module (e.g. `omnigent/inner/codex_windows_env.py`,
+     `omnigent/native/windows_tool_observer.py`) for a branch in the middle of an upstream body.
+  3. A generic portability fix that is correct on every platform. Treat it as an upstream candidate.
+  The earlier order (append-only `if IS_WINDOWS:` override, `if IS_WINDOWS:` rebinding after the wrapped
+  function, and module-end rebinding) is superseded. Existing seams from that era stay until they are
+  converted. Never copy an upstream function body into the fork.
 - Wrappers and rebinding must forward unknown keyword arguments so new upstream
   parameters pass through. Overrides that rebuild one item of an upstream
   structure break when upstream adds items; prefer a single post-processing pass
@@ -47,9 +51,10 @@ support. Recheck the target's implementation.
   `fork-release-ci.yml` and `upstream-sync.yml`. `docker-build.yml`, `lint.yml`,
   `windows.yml` and `merge-ready/required.sh` still carried fork edits at v0.23.
 
-- Module-end append is not conflict-free: upstream rewrites file tails (dev main rewrote the tail of `inner/terminal.py`,
-  conflicting with a wrapper appended at file end). Place wrappers and rebinding directly after the wrapped function, then
-  dry-merge against the upstream ref (`git merge-tree --write-tree HEAD <upstream-ref>`; upstream is not a remote here).
+- Superseded (2026-12-02): module-end append is not conflict-free, because upstream rewrites file tails (dev main
+  rewrote the tail of `inner/terminal.py`, conflicting with a wrapper appended at file end). The registry removes the
+  need for wrappers inside upstream files. Still dry-merge against the upstream ref (`git merge-tree --write-tree HEAD <upstream-ref>`;
+  upstream is not a remote here).
 - Before committing, check each touched upstream file with a 3-way `git merge-file` (base: the release tag; theirs:
   upstream main). For the whole tree use `git merge-tree --write-tree` with a temporary index. Files with CRLF in the
   working tree show whole-file conflicts in `merge-file`; normalise them to LF first.
@@ -64,6 +69,21 @@ support. Recheck the target's implementation.
 - Before moving tests out of upstream files, grep `.github/`, `scripts/` (for example `scripts/windows_safe_pytest.ps1` node
   lists) and `.github/scripts/ci/release-inputs.json` (pinned `CONTRACT_TESTS`, compared to an immutable workflow). Pinned
   contract tests must not move.
+
+## Central registry: merge-time procedure and test lessons (2026-12-02)
+
+- Merge procedure: after merging an upstream release, run `tests/test_fork_patch_guards.py`. Each fingerprint
+  failure means upstream changed a wrapped function. Review the wrapper first (raised and returned types, new
+  keyword arguments), then update the fingerprint with `python dev/fork/print_patch_fingerprints.py`. Never update
+  a fingerprint without the review.
+- Emulate Linux flags locally before a CI round. A pytest plugin sets every omnigent `IS_WINDOWS` to False on
+  Windows. Run the CI flag-patching test files with it and compare the result with a baseline tree. Round 16 matched
+  the baseline this way.
+- On Windows, run tests one file per process, each with its own `--basetemp`. A hang kills the process, and
+  leftover temp folders lock a shared basetemp.
+- A wrapper must read the `IS_WINDOWS` of the module the test patches. Round 16 failed because content search
+  lost its own flag wrapper in a review fix (fixed in `50a9a3f7b`).
+- Review agents must never kill processes by broad filters (for example by image name or a command-line pattern).
 
 ## Historical intent and current ownership
 

@@ -3,12 +3,71 @@
 Updated 2026-12-01 (status snapshot below). This is the master roadmap; older release and
 isolation records remain dated evidence, not current execution instructions.
 
+## Central patch registry (current isolation mechanism, 2026-12-02)
+
+Maintainer decision (2026-12-02): fork wrappers are applied from one central fork package,
+`omnigent/_fork/`, and each wrapped upstream function is protected by a guard test. Upstream
+contributions are not part of this step. Round budget is 20 CI rounds.
+
+Mechanism:
+
+- `omnigent/_fork/patches.py` holds a `Patch` record (module, attribute path, factory,
+  fingerprint, reason). A post-import hook applies the patches when the upstream module is
+  first imported. The hook wraps the loader, so shared loaders are never mutated.
+- One activation line sits at the end of `omnigent/__init__.py`. `cli.py` keeps one
+  `apply_main` line so that `python -m omnigent.cli` gets the same patches.
+- Topic modules `omnigent/_fork/windows_*.py` register the patches. Leaf modules
+  `windows_*.py` next to the upstream files hold the logic. Factories import leaves lazily, so
+  `import omnigent` stays fast (the package costs about 1 ms).
+
+Rules:
+
+- Wrappers go in after the upstream import, not into upstream file bodies.
+- Wrappers read the module's own `IS_WINDOWS` at call time.
+- Off Windows a wrapper passes straight through to the original. The exception is a non-Windows
+  fork feature, which keeps today's behaviour on every platform.
+- Never copy an upstream function body into the fork.
+- A branch in the middle of an upstream body keeps one call into a leaf.
+- Guard tests live in `tests/test_fork_patch_guards.py`. Each patch has a fingerprint: a
+  sha256 of the normalised AST of the original upstream object, first 16 hex characters.
+  The test also checks that injected names do not already exist upstream, that proxy call
+  sites keep their pinned counts, and that modules run with `python -m` do not use patched
+  names in `main()`.
+- When a guard fails, upstream changed a wrapped function. Review the wrapper first. Then update
+  the fingerprint with `python dev/fork/print_patch_fingerprints.py`.
+
+Limits:
+
+- Branches in the middle of an upstream body stay as one call into a leaf.
+- Properties are not yet supported by the registry. Two harness properties still carry fork edits.
+- Only `cli.py` is patched for `python -m`. Other `python -m` modules are not patched; the guard
+  test covers them.
+- The registry holds 49 patches. 36 of them are unguarded (no fingerprint). These are injected
+  names and module proxies, which fail loudly or are pinned by count.
+
+Measurements (base `refs/upstream-release/v0.23.0`):
+
+- Fork edits (diff hunks) in upstream `omnigent/` files: 328 at the merge `0086c554b`, 266 at
+  `524ee65d5`, 149 at `50a9a3f7b` (46 files; 28 of them have one or two edits). That is -55%
+  against the merge.
+- Largest remaining: `claude_native/bridge.py` 21, `inner/os_env.py` 9, `native_cost_popup.py` 7,
+  `cli.py` 7, `codex_executor.py` 6, `kimi_native/credentials.py` 6.
+- Fork edits in upstream test files: 742 (unchanged; next target W-087).
+- Trial merge against upstream dev main (`2691976ca`): 24 conflicting files at `7341a46bd`,
+  16 at `524ee65d5`, 15 at `50a9a3f7b`. The only `omnigent/` file left is `omnigent/version.py`.
+  The others are version, lock and test files.
+
+Older seam guidance that conflicts with this section is superseded: the "append-only
+`if IS_WINDOWS:` override" and "module-end rebinding" as the preferred seams, and the
+per-item overrides in the Windows lessons. The earlier sections below are kept as dated history.
+Current seam order: [Windows lessons](../../.claude/skills/omnigent-release-integration/references/windows-lessons.md#isolation-seams).
+
 ## Current status (2026-12-01)
 
 Replaces the 2026-11-30 section 0 of `WINDOWS-ISOLATION-HANDOVER-2026-11-01.md` (now archived).
 
 - Single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`, branch `windows-parity/v0.23-integration`; no extra worktrees.
-- Upstream v0.23.0 is merged (`0086c554b`). Dry-merge conflicted files: 70 at start, 34 after the isolation steps below, 32 after merge fixes ([RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md)).
+- Upstream v0.23.0 is merged (`0086c554b`). Dry-merge conflicted files: 70 at start, 34 after the isolation steps below, 32 after merge fixes ([RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md)). Current count (2026-12-02): 15 against upstream dev main, see the registry section above.
 - Batch B (PRD corrective work) is on the branch: B1-B6, B8a, B8b and the CI commit. B8 continues; B7 is not started. Remaining work and decisions: [OPEN-WORK.md](OPEN-WORK.md).
 - GitHub Actions is enabled on the fork. Runs are dispatched manually (see [FORK_MAINTENANCE.md](../../.github/FORK_MAINTENANCE.md), Release validation). Main has no `schedule:` triggers.
 - Gate 0 (v0.20 track) is superseded for v0.23; its open deferrals are carried in OPEN-WORK.md (I15-I17).
@@ -23,7 +82,7 @@ Upstream stable v0.23.0 (`033963227a3b54803ae00c5ef0f0f6fe97f5549d`) was release
 | Start | — | 70 |
 | 1 | Restored 58 upstream workflows exactly; removed the fork-only `main` guard and schedule removals (automation policy now lives in repository settings) — `02920b3cf` | 50 |
 | 2 | Moved fork-added tests into sibling modules (`test_program_status_windows.py`, `test_os_env_launch.py`, `test_claude_native_fallbacks.py`); CI selectors updated — `b40becf3b` | 49 |
-| 3 | `bridge.py`: upstream `shlex` quoting (`a8e63446f`), upstream hook construction with append-only Windows overrides (`e47acb505`), upstream mux argv shape (`ca3497414`); conflict blocks in `bridge.py` 14 → 8 | 49 |
+| 3 | `bridge.py`: upstream `shlex` quoting (`a8e63446f`), upstream hook construction with append-only Windows overrides (`e47acb505`; this seam is superseded by the registry, 2026-12-02), upstream mux argv shape (`ca3497414`); conflict blocks in `bridge.py` 14 → 8 | 49 |
 | 4 | Runner/host/server upstream shape (`87c7e4d6c`, new `omnigent/host/runner_process_stop.py`); harness leaf modules (`ac3ac709e`, new `omnigent/inner/codex_windows_env.py`, `omnigent/inner/pi_windows_auth.py`, `omnigent/native/windows_tool_observer.py`); web fork edits outside upstream hunks (`eb4523f45`). Runner/host/server 19→9 (kept: `runner/_entry.py` 7, `runner/routing.py` 1, `cli.py` 1 shared lifecycle); harness leaf files 20→1 (`chatStore.ts`); `WorkspacePicker.tsx` 0 | 34 |
 
 Every step is behavior-neutral: generated hook settings were compared byte-for-byte on both platforms, collected test IDs are unchanged, and owning test suites show the same pre-existing native-Windows failure sets before and after. Remaining `bridge.py` conflicts include shared-policy fixes (prompt-ready marker, relay token ownership, trust prompt) that should be kept or proposed upstream rather than hidden in a Windows leaf.

@@ -1,6 +1,6 @@
 # Windows release integration record: upstream v0.23.0
 
-Status: merged (`0086c554b`) and validated in fork CI (round 7 green on `e9d562e00`); final-SHA Lint/Integration/E2E/Docker in round 8; human acceptance pending. The sections below "Post-merge semantic checklist" were written before the merge and are kept as the plan of record.
+Status: merged (`0086c554b`); latest validated checkpoint `50a9a3f7b` (rounds 17-18: fork, Lint, Integration, E2E, Docker all green); human acceptance pending. The sections below "Post-merge semantic checklist" were written before the merge and are kept as the plan of record.
 
 ## Scope and refs
 
@@ -141,6 +141,11 @@ Procedure:
 | — | Budget raised by the user on 2026-12-02: up to 20 rounds in total | | | | |
 | 13 | Fork and Lint | `810b2780d` | fork 46874382007, lint 46874389071 | **all green**: contracts, focused Linux, native Windows, CLI bundle and desktop builds, Lint | 7 remaining |
 | 14 | Integration, E2E, Docker (`publish=false`) on the final SHA | `810b2780d` | integration 46880585027, e2e 46880591482, docker 46880597947 | **green.** Integration and Docker first time. E2E shard 4/8 failed `test_pi_compact_restart_resume` on attempt 1 (the test upstream's nightly also fails in shard 4) and passed on a rerun of the failed job (attempt 2) | 6 remaining |
+| 15 | Fork and Lint | `dcf635f49` (central registry, wave 1) | fork 46896398846, lint 46896406427 | **all green**, including the real Windows bundle install | 5 remaining |
+| 16 | Fork and Lint | `fd1182e7f` (registry wave 2, guard tests, CI selection) | fork 46933990273, lint 46933992467 | lint, contracts and native Windows green. Focused Linux failed `tests/runner/test_content_search_windows.py::...[True-True]`: content search had lost its own flag wrapper in a review fix. Fixed in `50a9a3f7b`. A Linux-flag emulation run (every omnigent `IS_WINDOWS` forced to False on Windows) over 34 flag-patching CI test files matched the baseline | 4 remaining |
+| 17 | Fork and Lint | `50a9a3f7b` | fork 46938690107, lint 46938700760 | **all green**: contracts, focused Linux, native Windows, CLI bundle and desktop builds, Lint | 3 remaining |
+| — | Budget raised by the user on 2026-12-02: up to 25 rounds in total | | | | 8 remaining |
+| 18 | Integration, E2E, Docker (`publish=false`) on the final SHA | `50a9a3f7b` | integration 46946267737, e2e 46946274886, docker 46946282859 | **all green on the first attempt** (E2E 11 of 11 jobs) | 7 remaining |
 
 ## Validation evidence
 
@@ -179,6 +184,17 @@ Procedure:
 - Clean-wheel imports and disposable install/uninstall: run by the fork build job ("Test upstream-style artifact installer and uninstaller", provenance re-verified after install).
 - Exact executable/launch command, version and instance UI URL: pending human acceptance (A6).
 - Later changes invalidating older evidence: `4de5a24df` and later record commits change only `docs/windows/`; the artifacts' code input closure equals `e9d562e00`.
+
+## Final-SHA validation (`50a9a3f7b`, central patch registry, 2026-12-02)
+
+Fork release validation 46938690107 and Lint 46938700760 all green; Integration 46946267737, E2E 46946274886
+and Docker 46946282859 (`publish=false`) all green on the first attempt. This supersedes `810b2780d` as the
+validated checkpoint. Artifacts (run 46938690107, SHA-256 digests from the Actions artifact API):
+
+| Artifact | Size (bytes) | Digest |
+| --- | --- | --- |
+| `omnigent-windows-50a9a3f7b97590371f553ef4db1456ecab82994e` (CLI bundle) | 16081594 | `sha256:8b82919f342bbcaf18dc6d09a8a0cab43699119f50b3a2d8c8595ebf0db0768c` |
+| `omnigent-windows-desktop-50a9a3f7b97590371f553ef4db1456ecab82994e` (Electron ZIP) | 157983391 | `sha256:d045f72929c25e9bdf35116d72dd0e285888f1b476202b794ac380801958fd00` |
 
 ## Final-SHA validation (`810b2780d`, 2026-12-02)
 
@@ -249,12 +265,60 @@ Local checks on the `524ee65d5` tree: ruff clean, pyrefly 0 errors, contracts au
 
 Recorded as risks in [OPEN-WORK.md](OPEN-WORK.md): W-074 (Codex hook argv rebuilt in leaves), W-075 (`_MUX_AWARE_HARNESSES` and literal `"tmux"`), W-076 (runner locator wiring test), W-077 (readiness cache key and reason text), W-078 (whole-body replacements, no `functools.wraps`), W-079 (`IS_WINDOWS` read from several modules), W-080 (`setattr` sandbox override), W-081 (route-hook re-quoting). Finding F8 (direct-attach resolver always `None` in local mode) is an edge-case difference and is not tracked. New items from this round: W-082 to W-088.
 
+## Central patch registry (2026-12-02)
+
+Fork wrappers now come from one central package, `omnigent/_fork/`, instead of edits inside
+upstream files. The mechanism and rules are in [the roadmap](WINDOWS-ISOLATION-ROADMAP.md#central-patch-registry-current-isolation-mechanism-2026-12-02).
+
+Commits on `windows-parity/v0.23-integration`:
+
+| Commit | Change |
+| --- | --- |
+| `54d98273f` | Registry `omnigent/_fork/`: post-import hook, one activation line at the end of `omnigent/__init__.py`, one `apply_main` line in `cli.py` for `python -m` |
+| `689b3af13` | CI runs `tests/test_fork_patch_guards.py` |
+| `ad665376e` | Topic modules |
+| `2a41d9567` | Wave 2 registry hardening: injected names never crash an import; conflicting duplicate registrations raise |
+| `dfbd0f839` | Claude bridge wrappers |
+| `5f9f970f2` | OS environment, probes and content search. Windows probes now run Python with `-I -X utf8` |
+| `952185192` | CLI, host server and cost popup |
+| `0cee88907` | Runner, terminals and Claude launch; host-mux proxies |
+| `3c0909264` | Codex, Pi and catalog. The catalog write override is dropped as redundant |
+| `0ec49328e` | Cursor and other harnesses |
+| `0d3b54f58` | Spec, platform and small modules |
+| `fd1182e7f` | Guard tests and CI test selection |
+| `50a9a3f7b` | Content search follows its own platform flag again (round 16 fix) |
+
+Wave 2 ran as seven agents, one topic module each.
+
+Review summary: an independent review of wave 2 found no Linux or macOS regression. Twelve
+findings were fixed before the commit. They covered import cost, the injected-name crash risk,
+`ScriptCommand` pickling, the isolated probe interpreter, the prompt-ready marker order, the
+reaper double lookup, the `python -m` blind spot (now documented and guarded), proxy call
+sites (now pinned), the redundant catalog override (dropped), duplicate registrations, and
+call-time defaults.
+
+Intended Windows-only behaviour changes:
+
+- A local server stop runs sidecar cleanup when the pidfile has vanished.
+- The cost popup checks for `pwsh` before it lists clients.
+- Filesystem probes run Python in isolated UTF-8 mode (a hardening change).
+
+Measurements (base `refs/upstream-release/v0.23.0`):
+
+```text
+Fork edits (diff hunks) in upstream omnigent/ files: 328 at merge 0086c554b; 266 at 524ee65d5; 149 at 50a9a3f7b (46 files; 28 files have 1-2 edits). -55% vs merge.
+Fork edits in upstream test files: 742 (unchanged; next target W-087).
+Trial merge against upstream dev main (2691976ca): 24 -> 16 -> 15 conflicting files; the only omnigent/ file left is omnigent/version.py.
+Largest remaining source edits: claude_native/bridge.py 21, inner/os_env.py 9, native_cost_popup.py 7, cli.py 7, codex_executor.py 6, kimi_native/credentials.py 6.
+Registry: 49 patches in total, 36 unguarded (injected names and module proxies).
+```
+
 ## Handover
 
 - Final refs, topic dispositions and differences:
 - Workspace state after cleanup (`git worktree list`, `git branch -vv`, stashes, `git status --short`):
 - Worktrees/branches/stashes created in this integration and whether each was removed:
-- Next exact step and active run IDs: round 11 result (fork 46864481430, lint 46864488199), then Integration and E2E on the final SHA, then human acceptance. Current handover: [HANDOVER-CURRENT.md](HANDOVER-CURRENT.md). Open items: [OPEN-WORK.md](OPEN-WORK.md).
+- Next exact step and active run IDs: human acceptance on the `50a9a3f7b` artifacts (all workflows green, round 18); then test-file fork edits (W-087). Current handover: [HANDOVER-CURRENT.md](HANDOVER-CURRENT.md).
 - Remaining permissions/attempts and decisions:
 - Config/data backup and rollback without downgrading migrated databases:
 - Superseded assumptions and evidence: the isolation review's HEAD `931941343` and its 34-file conflict count.

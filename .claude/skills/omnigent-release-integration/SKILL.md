@@ -104,6 +104,17 @@ settings) to per-item overrides that break whenever upstream adds an item.
 Seam preference, Windows-only fork code, and test placement rules are in
 [Windows lessons](./references/windows-lessons.md#isolation-seams).
 
+Isolation seam order (since 2026-12-02; the current counts are in the
+[roadmap](../../../docs/windows/WINDOWS-ISOLATION-ROADMAP.md#central-patch-registry-current-isolation-mechanism-2026-12-02)):
+
+1. Registry wrapper in `omnigent/_fork/`: a patch that wraps a whole upstream function,
+   class or method. It is applied after import and passes through off Windows.
+2. One call into a leaf module for a branch in the middle of an upstream body.
+3. Generic portability fix (a change that is correct on every platform), which is an
+   upstream candidate.
+
+Module-end rebinding and append-only `if IS_WINDOWS:` overrides are superseded by step 1.
+
 ## Choose a strategy once
 
 Use the latest validated Windows integration as the next source, verified by
@@ -192,11 +203,24 @@ canonical policy rather than duplicating it.
 Resolve conflicts by class: version/lock/`pyproject` take upstream, then
 reapply only real Windows pins and regenerate the lock; fork-edited upstream
 tests take upstream and re-add fork assertions in sibling files where possible;
-shared-policy code takes upstream and re-adds Windows as append-only calls.
-Place each wrapper or rebinding directly after the function it wraps, not at module
-end, because upstream rewrites file tails. Before committing an isolation edit, run a
-3-way `git merge-file` (base: release tag; theirs: upstream main) on each touched
+shared-policy code takes upstream and re-adds Windows through the seam order above.
+Do not add wrappers or rebinding to upstream files. Before committing an isolation edit,
+run a 3-way `git merge-file` (base: release tag; theirs: upstream main) on each touched
 upstream file; see the lessons for the whole-tree variant.
+
+## After merging an upstream release
+
+Run `tests/test_fork_patch_guards.py` after every upstream merge. Each fingerprint failure
+means upstream changed a function that a registry patch wraps. For each failure:
+
+1. Review the wrapper in its topic module (`omnigent/_fork/windows_*.py`) against the new
+   upstream code. Check the raised and returned types and any new keyword arguments.
+2. Update the fingerprint with `python dev/fork/print_patch_fingerprints.py`, and paste the
+   value into the matching `Patch(...)`. Do this only after the review.
+
+Other guard failures (injected names that now exist upstream, changed proxy call counts,
+patched names used in a `python -m` module's `main()`) need a fix in the wrapper, not only a
+new fingerprint.
 
 Audit clean merges as well as conflicts, starting from the
 `isolation-footprint.ps1` overlap list: factory arguments, status wrapping,
