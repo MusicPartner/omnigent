@@ -320,10 +320,7 @@ async def test_cancelled_ucode_mint_terminates_helper(
                 await helper.wait()
 
 
-@pytest.mark.skipif(
-    os.name != "posix",
-    reason="the shell fixture forks a descendant and validates POSIX process-group cleanup",
-)
+@pytest.mark.skipif(os.name != "posix", reason="forked helper acceptance is POSIX-only")
 async def test_nonzero_helper_leader_exit_does_not_leave_descendants(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

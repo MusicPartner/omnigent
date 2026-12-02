@@ -438,6 +438,36 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "needs unix domain sockets",
     ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_launch_preserves_prompt_and_following_args_real_tmux",
+        "posix_only",
+        "real tmux uses POSIX sockets and shell scripts",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_server_survives_inner_process_exit_real_tmux",
+        "posix_only",
+        "real tmux uses POSIX sockets and shell scripts",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_exit_history_preserves_error_in_tall_pane_real_tmux",
+        "posix_only",
+        "real tmux uses POSIX sockets and shell scripts",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_exit_history_retains_scrolled_startup_error_real_tmux",
+        "posix_only",
+        "real tmux uses POSIX sockets and shell scripts",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_exit_history_omits_wrapped_credential_without_its_prefix_real_tmux",
+        "posix_only",
+        "real tmux uses POSIX sockets and shell scripts",
+    ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_create_terminal_instance_propagates_keep_alive_after_exit",
+        "posix_only",
+        "relies on POSIX tmux behavior",
+    ),
 )
 
 
