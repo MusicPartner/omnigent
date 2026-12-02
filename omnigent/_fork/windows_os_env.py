@@ -160,6 +160,16 @@ register(
         "emit forward-slash paths and ASCII JSON on Windows",
     )
 )
+# content_search imports the helper by name; this wrapper reads content_search's own flag.
+register(
+    Patch(
+        _SEARCH,
+        "_python_script_command",
+        _script_command,
+        "e102cc4ea0758339",
+        "mark the content-search script command for an argv run on Windows",
+    )
+)
 register(
     Patch(
         _SEARCH,
