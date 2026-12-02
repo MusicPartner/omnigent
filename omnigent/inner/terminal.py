@@ -1069,21 +1069,6 @@ def reap_orphaned_terminals() -> int:
     return reaped
 
 
-_reap_orphaned_tmux_terminals = reap_orphaned_terminals
-
-
-def reap_orphaned_terminals() -> int:
-    """Reap orphaned tmux terminals, plus psmux servers on native Windows.
-
-    :returns: The number of orphaned instance dirs reaped.
-    """
-    if not IS_WINDOWS:
-        return _reap_orphaned_tmux_terminals()
-    from omnigent.terminals.psmux import reap_orphaned_psmux_terminals
-
-    return reap_orphaned_psmux_terminals() + _reap_orphaned_tmux_terminals()
-
-
 def build_terminal_os_env_spec(
     spec: TerminalEnvSpec,
     *,

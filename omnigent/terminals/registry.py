@@ -188,10 +188,6 @@ def _log_abandoned_close(instance_id: str, task: asyncio.Future[None]) -> None:
         )
 
 
-from omnigent.terminals import windows_registry  # noqa: E402
-
-
-@windows_registry.install
 class TerminalRegistry:
     """The single registry of per-conversation tmux terminal instances.
 

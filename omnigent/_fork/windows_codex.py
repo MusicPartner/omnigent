@@ -1,0 +1,119 @@
+"""Windows wrappers for the native Codex app-server and the Codex executor."""
+
+# ruff: noqa: ARG001
+
+from __future__ import annotations
+
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+_APP_SERVER = "omnigent.harnesses.codex_native.app_server"
+_EXECUTOR = "omnigent.inner.codex_executor"
+
+
+def _is_windows(original: Any, module: Any) -> bool:
+    from omnigent._platform import IS_WINDOWS
+
+    return IS_WINDOWS
+
+
+def _app_server_leaf() -> Any:
+    from omnigent.harnesses.codex_native import windows_app_server
+
+    return windows_app_server
+
+
+def _diagnostic_env(original: Any, module: Any) -> Any:
+    return _app_server_leaf()._wrap_diagnostic_env(original)
+
+
+def _policy_hook_command(original: Any, module: Any) -> Any:
+    return _app_server_leaf()._wrap_policy_hook_command(module, original)
+
+
+def _route_turn_hook(original: Any, module: Any) -> Any:
+    return _app_server_leaf()._wrap_route_turn_hook(original)
+
+
+def _terminal_env(original: Any, module: Any) -> Any:
+    return _app_server_leaf()._wrap_terminal_env(module, original)
+
+
+def _find_codex_cli(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_find_codex_cli(module, original)
+
+
+def _clean_codex_env(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_clean_codex_env(original)
+
+
+def _router_hook_command(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_router_hook_command(original)
+
+
+for _module in (_APP_SERVER, _EXECUTOR):
+    register(
+        Patch(
+            _module,
+            "IS_WINDOWS",
+            _is_windows,
+            None,
+            "expose the host platform flag the Windows wrappers read",
+            create=True,
+        )
+    )
+for _attr, _factory, _fp, _why in (
+    (
+        "codex_app_server_diagnostic_env",
+        _diagnostic_env,
+        "e20ae6a416bf482f",
+        "prefer a native PowerShell on PATH",
+    ),
+    (
+        "_codex_policy_hook_command",
+        _policy_hook_command,
+        "5690177fa60a3dee",
+        "render the policy hook for Windows",
+    ),
+    (
+        "_codex_route_turn_hook",
+        _route_turn_hook,
+        "e7ce68b149d3cad4",
+        "re-quote the route-turn hook for Windows",
+    ),
+    (
+        "codex_terminal_env",
+        _terminal_env,
+        "dbd949151eb3bc0a",
+        "prepare the terminal env for native PowerShell",
+    ),
+):
+    register(Patch(_APP_SERVER, _attr, _factory, _fp, _why))
+for _attr, _factory, _fp, _why in (
+    (
+        "_find_codex_cli",
+        _find_codex_cli,
+        "9900c2c98817d4c3",
+        "prefer the native codex.exe over npm shims",
+    ),
+    (
+        "_clean_codex_env",
+        _clean_codex_env,
+        "968b707ac6c9ed24",
+        "prefer a native PowerShell on PATH",
+    ),
+    (
+        "_codex_router_hook_command",
+        _router_hook_command,
+        "70db230cc2b87632",
+        "re-quote the router hook for Windows",
+    ),
+):
+    register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))

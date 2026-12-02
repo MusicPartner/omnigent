@@ -1481,11 +1481,6 @@ def create_exec_launcher(
     return path
 
 
-from omnigent.inner import windows_sandbox_launcher  # noqa: E402
-
-create_exec_launcher = windows_sandbox_launcher.wrap_exec_launcher(create_exec_launcher)
-
-
 def get_backend(type_name: str) -> SandboxBackend:
     """
     Look up a registered :class:`SandboxBackend` by ``type_name``,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextvars
 import functools
-import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -16,14 +15,10 @@ _ACTIVE_BACKEND: contextvars.ContextVar[TerminalMuxBackend | None] = contextvars
 )
 
 
-def install(cls: Any) -> Any:  # type: ignore[explicit-any]  # decorates the registry class
-    """Give ``cls`` a ``backend`` option and route its terminal creation through it.
-
-    Rebinds the registry module's ``create_terminal_instance`` to a dispatcher that
-    uses the backend of the registry whose ``launch`` is running.
-    """
-    module: Any = sys.modules[cls.__module__]  # type: ignore[explicit-any]  # seam rule 7
-    upstream_create: Callable[..., TerminalCreateResult] = module.create_terminal_instance
+def wrap_create_terminal_instance(
+    upstream_create: Callable[..., TerminalCreateResult],
+) -> Callable[..., TerminalCreateResult]:
+    """Dispatch creation to the mux backend of the registry whose ``launch`` is running."""
 
     def create_terminal_instance(*args: Any, **kwargs: Any) -> TerminalCreateResult:  # type: ignore[explicit-any]
         backend = _ACTIVE_BACKEND.get()
@@ -36,16 +31,22 @@ def install(cls: Any) -> Any:  # type: ignore[explicit-any]  # decorates the reg
         instance, cwd = backend.create(*args, **kwargs)
         return TerminalCreateResult(instance=instance, cwd=cwd)
 
-    module.create_terminal_instance = create_terminal_instance
+    return create_terminal_instance
 
-    original_init = cls.__init__
+
+def wrap_init(original_init: Callable[..., None]) -> Callable[..., None]:
+    """Give the registry constructor a ``backend`` option."""
 
     @functools.wraps(original_init)
     def __init__(self: Any, *args: Any, backend: TerminalMuxBackend | None = None, **kwargs: Any):  # type: ignore[explicit-any]
         original_init(self, *args, **kwargs)
         self._backend = backend or default_terminal_mux_backend()
 
-    original_launch = cls.launch
+    return __init__
+
+
+def wrap_launch(original_launch: Callable[..., Any]) -> Callable[..., Any]:
+    """Scope the registry's mux backend to one ``launch`` call."""
 
     @functools.wraps(original_launch)
     async def launch(self: Any, *args: Any, **kwargs: Any) -> Any:  # type: ignore[explicit-any]
@@ -55,6 +56,4 @@ def install(cls: Any) -> Any:  # type: ignore[explicit-any]  # decorates the reg
         finally:
             _ACTIVE_BACKEND.reset(token)
 
-    cls.__init__ = __init__
-    cls.launch = launch
-    return cls
+    return launch

@@ -6661,6 +6661,8 @@ def _serve_host_until_exit(
     )
     crash_reporting.set_hangup_callback(host.signal_runners_finish_work)
     try:
+        from omnigent.host import windows_daemon as _windows_daemon
+
         asyncio.run(_windows_daemon.run_host(host))
     except HostConnectError as exc:
         # Fail loud: a permanent connection failure must not look like the
@@ -6681,14 +6683,3 @@ def _serve_host_until_exit(
         # window cannot signal runners through a torn-down host.
         crash_reporting.set_hangup_callback(None)
     return host.lifecycle_lost
-
-
-# Windows runner/host shutdown rebinds; the upstream bodies above stay POSIX-only.
-import omnigent.host.windows_daemon as _windows_daemon  # noqa: E402
-from omnigent.host.runner_process_stop import windows_runner_stop  # noqa: E402
-
-_run_host_with_windows_shutdown = _windows_daemon.run_host_with_windows_shutdown
-HostProcess._cleanup_runners = _windows_daemon.cleanup_runners(HostProcess._cleanup_runners)  # type: ignore[method-assign]
-HostProcess._stop_runner_proc = staticmethod(  # type: ignore[method-assign]
-    windows_runner_stop(HostProcess._stop_runner_proc)
-)

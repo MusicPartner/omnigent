@@ -11,7 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.inner.codex_windows import native_codex_windows_sandbox
 from omnigent.inner.codex_windows_env import (
     prepare_native_powershell_env,
@@ -21,7 +20,7 @@ from omnigent.inner.codex_windows_env import (
 from omnigent.native import shell as native_shell
 
 _SANDBOX_OVERRIDE_ATTR = "_windows_sandbox_override"
-__all__ = ["apply_windows_sandbox_override", "install", "native_codex_windows_sandbox"]
+__all__ = ["apply_windows_sandbox_override", "native_codex_windows_sandbox"]
 
 
 def apply_windows_sandbox_override(server: Any, windows_sandbox: str | None) -> None:
@@ -107,20 +106,3 @@ def _wrap_terminal_env(
         return result
 
     return codex_terminal_env
-
-
-def install(module: Any) -> None:
-    """
-    Rebind the app-server's Windows-sensitive helpers on ``module``.
-
-    :param module: The ``app_server`` module, patched in place at import end.
-    """
-    module.IS_WINDOWS = IS_WINDOWS
-    module.codex_app_server_diagnostic_env = _wrap_diagnostic_env(
-        module.codex_app_server_diagnostic_env
-    )
-    module._codex_policy_hook_command = _wrap_policy_hook_command(
-        module, module._codex_policy_hook_command
-    )
-    module._codex_route_turn_hook = _wrap_route_turn_hook(module._codex_route_turn_hook)
-    module.codex_terminal_env = _wrap_terminal_env(module, module.codex_terminal_env)

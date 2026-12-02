@@ -277,3 +277,8 @@ __all__ = [
     "is_tracing_enabled",
     "load_agent_def",
 ]
+
+# Fork patch registry: wraps upstream functions after they import (see omnigent/_fork).
+from omnigent._fork import patches as _fork_patches  # noqa: E402
+
+_fork_patches.install()

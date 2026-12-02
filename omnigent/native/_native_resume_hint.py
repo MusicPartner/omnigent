@@ -8,7 +8,6 @@ import shlex
 import click
 
 from omnigent._platform import IS_WINDOWS
-from omnigent.native import windows_resume_hint
 
 _RESUME_COMMAND_PREFIX_ENV_VAR = "OMNIGENT_RESUME_COMMAND_PREFIX"
 
@@ -49,11 +48,6 @@ def format_native_resume_command(
         parts.extend(["--server", server])
     parts.extend(["--resume", session_id])
     return " ".join(shlex.quote(part) for part in parts)
-
-
-format_native_resume_command = windows_resume_hint.wrap_format_command(
-    globals(), format_native_resume_command
-)
 
 
 def echo_native_resume_hint(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import os
 import shlex
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -55,35 +55,39 @@ def native_codex_windows_sandbox(env: Mapping[str, str] | None = None) -> str | 
     return value
 
 
-def install_executor(module: Any) -> None:
-    """
-    Rebind the Codex executor's Windows-sensitive helpers on ``module``.
+def wrap_find_codex_cli(
+    module: Any, original: Callable[[], str | None]
+) -> Callable[[], str | None]:
+    """Return ``original`` preferring the native codex binary over npm shims on Windows."""
 
-    :param module: The ``codex_executor`` module, patched in place at import end.
-    """
-    module.IS_WINDOWS = IS_WINDOWS
-    original_find = module._find_codex_cli
-    original_env = module._clean_codex_env
-    original_router = module._codex_router_hook_command
-
-    @functools.wraps(original_find)
+    @functools.wraps(original)
     def _find_codex_cli() -> str | None:
-        resolved = original_find()
+        resolved = original()
         if not module.IS_WINDOWS or resolved is None:
             return resolved
         return prefer_native_codex_exe(resolved)
 
-    @functools.wraps(original_env)
+    return _find_codex_cli
+
+
+def wrap_clean_codex_env(original: Callable[..., dict[str, str]]) -> Callable[..., dict[str, str]]:
+    """Return ``original`` preferring a native PowerShell on PATH."""
+
+    @functools.wraps(original)
     def _clean_codex_env(*args: Any, **kwargs: Any) -> dict[str, str]:
-        env = original_env(*args, **kwargs)
+        env = original(*args, **kwargs)
         return prepare_native_powershell_env(env, installation_env=os.environ)
 
-    @functools.wraps(original_router)
+    return _clean_codex_env
+
+
+def wrap_router_hook_command(original: Callable[..., str]) -> Callable[..., str]:
+    """Return ``original`` with the hook command re-quoted for Windows."""
+
+    @functools.wraps(original)
     def _codex_router_hook_command(*args: Any, **kwargs: Any) -> str:
         # The POSIX join round-trips exactly, so re-quote the same argv for Windows.
-        command = original_router(*args, **kwargs)
+        command = original(*args, **kwargs)
         return shell_join(shlex.split(command)) if native_shell.IS_WINDOWS else command
 
-    module._find_codex_cli = _find_codex_cli
-    module._codex_router_hook_command = _codex_router_hook_command
-    module._clean_codex_env = _clean_codex_env
+    return _codex_router_hook_command

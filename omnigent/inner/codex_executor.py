@@ -5523,8 +5523,3 @@ class CodexExecutor(Executor):
             raise
         except Exception as exc:  # noqa: BLE001 — executor boundary converts any error into an ExecutorError event
             yield ExecutorError(message=f"Codex executor error: {exc}")
-
-
-from omnigent.inner import codex_windows as _codex_windows  # noqa: E402
-
-_codex_windows.install_executor(sys.modules[__name__])

@@ -5313,6 +5313,8 @@ def server(
         timeout_graceful_shutdown=SERVER_GRACEFUL_SHUTDOWN_TIMEOUT_S,
     )
     try:
+        from omnigent.host import windows_daemon as _wd
+
         server_instance = _wd.with_shutdown_listener(ShutdownSignalingServer(_config))
         if listener is not None:
             server_instance.run(sockets=[listener])
@@ -15095,15 +15097,9 @@ def _run_harness_shorthand(harness: str, run_args: tuple[str, ...]) -> None:
 # shared launch helpers their bodies close over are already defined.
 _register_native_commands(cli)
 
-# Windows shutdown rebinds; the upstream bodies above stay POSIX-only.
-from omnigent.host import windows_daemon as _wd  # noqa: E402
-from omnigent.inner.windows_shutdown_cli import register_shutdown_command  # noqa: E402
+from omnigent._fork import patches as _fork_patches  # noqa: E402
 
-_stop_spawned_host_daemon_process = _wd.stop_spawned_host_daemon_process(
-    _stop_spawned_host_daemon_process, cli_module=sys.modules[__name__]
-)
-_terminate_daemon = _wd.terminate_daemon(_terminate_daemon, cli_module=sys.modules[__name__])
-register_shutdown_command(_internal)
+_fork_patches.apply_main(sys.modules[__name__], "omnigent.cli")
 
 
 if __name__ == "__main__":

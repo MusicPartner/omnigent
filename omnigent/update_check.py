@@ -49,9 +49,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from omnigent import windows_update
-from omnigent._platform import IS_WINDOWS as IS_WINDOWS
-
 if TYPE_CHECKING:
     # Imported only for type hints; the heavy/optional imports remain lazy
     # at runtime so importing this module stays cheap.
@@ -1484,9 +1481,6 @@ def _pip_invocation() -> str:
     return f"{shlex.quote(sys.executable)} -m pip"
 
 
-_pip_invocation = windows_update.wrap_pip_invocation(globals(), _pip_invocation)
-
-
 def _package_spec(*, version: str | None = None, extras: Collection[str] = ()) -> str:
     """Build a PEP 508 package spec for ``omnigent``.
 
@@ -1745,9 +1739,6 @@ def _run_upgrade_command(command: str, console: Console) -> int:
         console.print(f"[red]Upgrade failed to start:[/red] {exc}")
         return -1
     return result.returncode
-
-
-_run_upgrade_command = windows_update.wrap_run_upgrade(globals(), _run_upgrade_command)
 
 
 def upgrade_command_for_installed() -> _UpgradeSuggestion | None:

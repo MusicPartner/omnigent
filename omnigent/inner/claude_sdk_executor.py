@@ -1476,10 +1476,6 @@ def _augment_system_prompt_for_omnigent_mcp_tools(
     return f"{system_prompt.rstrip()}\n\n{note}"
 
 
-from omnigent.inner import windows_claude_sdk  # noqa: E402
-
-
-@windows_claude_sdk.prefer_native_claude
 def _find_system_claude() -> str | None:
     """Find a system-installed ``claude`` CLI binary.
 
@@ -3685,6 +3681,8 @@ class ClaudeSDKExecutor(Executor):
         # ``_get_or_create_client`` via ``_unset_env_var`` — setting it to
         # ``""`` here would still leave an empty key in the child env.
         env = dict(self._extra_env)
+        from omnigent.inner import windows_claude_sdk
+
         env = windows_claude_sdk.prepare_env(env)
         env["CLAUDE_AGENT_SDK_CLIENT_APP"] = "omnigent"
         api_key_helper = env.pop(_CLAUDE_API_KEY_HELPER_ENV_KEY, None)

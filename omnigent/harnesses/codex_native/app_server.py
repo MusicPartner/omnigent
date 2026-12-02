@@ -5947,8 +5947,3 @@ def _kill_process_tree(process: asyncio.subprocess.Process) -> None:
     :returns: None.
     """
     _proc.kill_tree(process)
-
-
-from omnigent.harnesses.codex_native import windows_app_server as _windows_app_server  # noqa: E402
-
-_windows_app_server.install(sys.modules[__name__])

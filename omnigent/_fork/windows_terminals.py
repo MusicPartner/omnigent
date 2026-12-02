@@ -1,0 +1,82 @@
+"""Windows terminal-mux backend routing and psmux orphan reaping."""
+
+# ruff: noqa: ARG001
+
+from __future__ import annotations
+
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+_REGISTRY = "omnigent.terminals.registry"
+
+
+def _create_terminal_instance(original: Any, module: Any) -> Any:
+    from omnigent.terminals import windows_registry
+
+    return windows_registry.wrap_create_terminal_instance(original)
+
+
+def _registry_init(original: Any, module: Any) -> Any:
+    from omnigent.terminals import windows_registry
+
+    return windows_registry.wrap_init(original)
+
+
+def _registry_launch(original: Any, module: Any) -> Any:
+    from omnigent.terminals import windows_registry
+
+    return windows_registry.wrap_launch(original)
+
+
+def _reap_orphaned_terminals(original: Any, module: Any) -> Any:
+    def reap_orphaned_terminals() -> int:
+        """Reap orphaned tmux terminals, plus psmux servers on native Windows.
+
+        :returns: The number of orphaned instance dirs reaped.
+        """
+        if not module.IS_WINDOWS:
+            return original()
+        from omnigent.terminals.psmux import reap_orphaned_psmux_terminals
+
+        return reap_orphaned_psmux_terminals() + original()
+
+    return reap_orphaned_terminals
+
+
+register(
+    Patch(
+        _REGISTRY,
+        "create_terminal_instance",
+        _create_terminal_instance,
+        "40fbf541b5857fe4",
+        "dispatch terminal creation to the mux backend of the launching registry",
+    )
+)
+register(
+    Patch(
+        _REGISTRY,
+        "TerminalRegistry.__init__",
+        _registry_init,
+        "613eb37a5182e8f9",
+        "add the backend option",
+    )
+)
+register(
+    Patch(
+        _REGISTRY,
+        "TerminalRegistry.launch",
+        _registry_launch,
+        "c961a08c18853cfd",
+        "scope the mux backend to one launch",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.terminal",
+        "reap_orphaned_terminals",
+        _reap_orphaned_terminals,
+        "7cbdf2273907fdd1",
+        "also reap orphaned psmux servers on Windows",
+    )
+)
