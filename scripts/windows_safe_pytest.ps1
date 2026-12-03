@@ -68,6 +68,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/harnesses/claude_native/test_windows_hook_transport.py',
     'tests/test_native_shell.py',
     'tests/test_native_resume_hint.py',
+    'tests/test_native_resume_hint_windows.py',
     'tests/test_native_cost_popup.py',
     'tests/test_native_cost_popup_fork.py',
     'tests/test_native_cost_popup_windows.py',

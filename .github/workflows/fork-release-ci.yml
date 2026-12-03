@@ -392,6 +392,13 @@ jobs:
           tests/inner/test_copilot_executor_fork.py
           tests/inner/test_copilot_executor_windows.py
           tests/inner/test_terminal_clipboard_fork.py
+          tests/harnesses/codex_native/app_server/test_router_hooks_windows.py
+          tests/harnesses/codex_native/app_server/test_startup_windows.py
+          tests/runner/test_native_interrupt_runner_fork.py
+          tests/test_hermes_native_bridge_windows.py
+          tests/test_kimi_native_credentials_windows.py
+          tests/test_native_policy_hook_windows.py
+          tests/test_acp_cli_harnesses_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_claude_sdk_windows.py
@@ -645,6 +652,13 @@ jobs:
           tests/inner/test_copilot_executor_fork.py
           tests/inner/test_copilot_executor_windows.py
           tests/inner/test_terminal_clipboard_fork.py
+          tests/harnesses/codex_native/app_server/test_router_hooks_windows.py
+          tests/harnesses/codex_native/app_server/test_startup_windows.py
+          tests/runner/test_native_interrupt_runner_fork.py
+          tests/test_hermes_native_bridge_windows.py
+          tests/test_kimi_native_credentials_windows.py
+          tests/test_native_policy_hook_windows.py
+          tests/test_acp_cli_harnesses_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_claude_sdk_windows.py

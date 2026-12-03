@@ -86,7 +86,9 @@ async def test_start_applies_host_windows_sandbox_only_to_native_argv(
             assert [
                 value for value in remote_overrides if value.startswith("windows.sandbox=")
             ] == expected
-            assert remote_args[: len(overrides) * 2] == argv[4:]
+            # The remote client starts with the same -c pairs, in order, as the app-server.
+            spawn_pairs = [item for value in overrides for item in ("-c", value)]
+            assert remote_args[: len(spawn_pairs)] == spawn_pairs
         raise RuntimeError("verified before spawn")
 
     monkeypatch.setattr(native, "_codex_cli_version", version)
