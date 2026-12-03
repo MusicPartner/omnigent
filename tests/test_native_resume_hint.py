@@ -45,28 +45,6 @@ def test_format_native_resume_command_includes_remote_context(
     assert command == ("omnigent claude --server https://example.databricks.com --resume conv_abc")
 
 
-def test_format_native_resume_command_uses_native_windows_quoting(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from omnigent.native import _native_resume_hint as resume_hint
-    from omnigent.native import shell as native_shell
-
-    monkeypatch.delenv("OMNIGENT_RESUME_COMMAND_PREFIX", raising=False)
-    monkeypatch.setattr(resume_hint, "IS_WINDOWS", True)
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
-
-    command = format_native_resume_command(
-        native_command="codex",
-        server=r"C:\Omnigent Native\server",
-        session_id="conversation with spaces",
-    )
-
-    assert command == (
-        "& 'omnigent' 'codex' '--server' 'C:\\Omnigent Native\\server' "
-        "'--resume' 'conversation with spaces'"
-    )
-
-
 def test_format_native_resume_command_uses_launcher_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

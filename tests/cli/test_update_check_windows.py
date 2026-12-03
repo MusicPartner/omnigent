@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 from rich.console import Console
@@ -38,3 +39,37 @@ def test_run_upgrade_command_unbalanced_quotes_fail_to_start(
     monkeypatch.setattr(update_check, "IS_WINDOWS", True)
 
     assert update_check._run_upgrade_command('python "oops', Console(stderr=True)) == -1
+
+
+def test_pip_invocation_and_runner_preserve_windows_interpreter_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess as _subprocess
+
+    from rich.console import Console
+
+    import omnigent.update_check as update_check
+    from omnigent.native import shell as native_shell
+
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
+    monkeypatch.setattr(update_check, "IS_WINDOWS", True)
+    monkeypatch.setattr(sys, "executable", r"C:\Program Files\Python312\python.exe")
+    command = update_check._pip_invocation()
+    assert command == '"C:/Program Files/Python312/python.exe" -m pip'
+
+    captured: list[list[str]] = []
+
+    def _fake_run(args: list[str], check: bool = False, env: object = None) -> object:
+        captured.append(args)
+        assert check is False
+        # Only ``uv tool`` upgrades get a custom environment.
+        assert env is None
+
+        class _Result:
+            returncode = 0
+
+        return _Result()
+
+    monkeypatch.setattr(_subprocess, "run", _fake_run)
+    assert update_check._run_upgrade_command(command, Console(stderr=True)) == 0
+    assert captured == [["C:/Program Files/Python312/python.exe", "-m", "pip"]]

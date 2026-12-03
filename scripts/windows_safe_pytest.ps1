@@ -48,6 +48,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_proc_and_platform.py',
     'tests/runtime/harnesses/test_process_manager.py',
     'tests/runner/test_routing.py',
+    'tests/runner/test_routing_fork.py',
     'tests/server/test_runner_transport.py',
     'tests/inner/test_sandbox_capabilities.py',
     'tests/spec/test_parser_windows.py::test_parse_windows_jobobject_rejects_network_deny',
@@ -68,6 +69,8 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_native_shell.py',
     'tests/test_native_resume_hint.py',
     'tests/test_native_cost_popup.py',
+    'tests/test_native_cost_popup_fork.py',
+    'tests/test_native_cost_popup_windows.py',
     'tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity',
     '--deselect', 'tests/test_native_cost_popup.py::test_tmux_last_client_input_at_tracks_keypresses_not_control_clients',
     # Fails at v0.17.0 too: it asserts b"ready\n" but Windows text-mode stdout emits CRLF.

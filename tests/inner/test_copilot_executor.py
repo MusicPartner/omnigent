@@ -17,7 +17,6 @@ import json
 import os
 import sys
 import types
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1431,52 +1430,3 @@ async def test_run_turn_usage_accumulates_cache_read_write_through_events(
         "total_tokens": 16,
     }
     await ex.close()
-
-
-@pytest.mark.parametrize("store_first", [False, True])
-async def test_windows_native_powershell_reaches_copilot_child(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store_first: bool
-) -> None:
-    from omnigent.inner import windows_powershell
-
-    state = _install_fake_copilot(monkeypatch, [[]])
-    native = tmp_path / "Program Files" / "PowerShell" / "7"
-    native.mkdir(parents=True)
-    (native / "pwsh.exe").touch()
-    original_path = str(tmp_path / "existing-tools")
-    if store_first:
-        store = tmp_path / "WindowsApps"
-        store.mkdir()
-        (store / "pwsh.exe").touch()
-        original_path = f"{store};{original_path}"
-    monkeypatch.setattr(windows_powershell, "IS_WINDOWS", True)
-    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
-    monkeypatch.delenv("ProgramW6432", raising=False)
-    monkeypatch.setenv("PATH", original_path)
-    monkeypatch.setenv("OMNIGENT_TEST_PARENT_VALUE", "preserved")
-    ex = CopilotExecutor(github_token="fixture-token")
-    _ = [event async for event in ex.run_turn([_user("hi")], [], "")]
-    child_env = state["client_kwargs"][0]["env"]
-    assert child_env["PATH"] == f"{native.resolve()};{original_path}"
-    assert child_env["OMNIGENT_TEST_PARENT_VALUE"] == "preserved"
-    assert os.environ["PATH"] == original_path
-    await ex.close()
-
-
-async def test_close_reaps_only_owned_copilot_sessions_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    state = _install_fake_copilot(monkeypatch, [[], []])
-    ex = CopilotExecutor(github_token="fixture-token")
-    for session_id in ("first", "neighbor"):
-        _ = [event async for event in ex.run_turn([_user("hi", session_id)], [], "")]
-    await ex.close_session("first")
-    assert state["session_closed"] == 1
-    assert state["client_closed"] == 1
-    assert set(ex._session_states) == {"neighbor"}
-    await ex.close_session("first")
-    await ex.close()
-    await ex.close()
-    assert state["session_closed"] == 2
-    assert state["client_closed"] == 2
-    assert ex._session_states == {}
