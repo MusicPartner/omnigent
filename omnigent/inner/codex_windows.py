@@ -91,3 +91,38 @@ def wrap_router_hook_command(original: Callable[..., str]) -> Callable[..., str]
         return shell_join(shlex.split(command)) if native_shell.IS_WINDOWS else command
 
     return _codex_router_hook_command
+
+
+# Credential files a private Codex home links to the real home. Windows without symlink
+# rights falls back to a copy, which the bridge then never refreshes.
+_REFRESHABLE_CREDENTIAL_COPIES = ("auth.json", ".credentials.json")
+
+
+def drop_stale_credential_copies(target_dir: Path, source_dir: Path) -> None:
+    """Remove copied credentials older than the real home's, so the bridge links them again.
+
+    A copy newer than its source is kept: Codex may have refreshed tokens into it.
+    """
+    for name in _REFRESHABLE_CREDENTIAL_COPIES:
+        copy, source = target_dir / name, source_dir / name
+        try:
+            if copy.is_symlink() or not copy.is_file() or not source.is_file():
+                continue
+            if os.path.samefile(copy, source):
+                continue
+            if copy.stat().st_mtime < source.stat().st_mtime:
+                copy.unlink()
+        except OSError:
+            continue  # In use or unreadable: the bridge keeps the existing copy.
+
+
+def wrap_populate_codex_home_config(original: Callable[..., None]) -> Callable[..., None]:
+    """Refresh stale credential copies before the bridge links the private Codex home."""
+
+    @functools.wraps(original)
+    def populate(target_dir: Path, source_dir: Path, *args: Any, **kwargs: Any) -> None:
+        if IS_WINDOWS and kwargs.get("include_credentials", True):
+            drop_stale_credential_copies(Path(target_dir), Path(source_dir))
+        original(target_dir, source_dir, *args, **kwargs)
+
+    return populate

@@ -112,6 +112,21 @@ def test_psmux_sweep_preserves_dir_when_kill_fails(
     assert dead.exists()
 
 
+def test_psmux_sweep_reaps_dir_whose_server_is_already_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        return SimpleNamespace(
+            returncode=1, stderr=f"psmux: no server running on {argv[2]}\r\n".encode()
+        )
+
+    _sweep_env(monkeypatch, tmp_path, run)
+    dead = _instance_dir(tmp_path, "dead", _dead_pid())
+
+    assert terminal_mod.reap_orphaned_terminals() == 1
+    assert not dead.exists()
+
+
 def test_posix_sweep_does_not_touch_psmux_dirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

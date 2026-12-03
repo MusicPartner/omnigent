@@ -58,6 +58,12 @@ def _router_hook_command(original: Any, module: Any) -> Any:
     return codex_windows.wrap_router_hook_command(original)
 
 
+def _populate_codex_home(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_populate_codex_home_config(original)
+
+
 for _module in (_APP_SERVER, _EXECUTOR):
     register(
         Patch(
@@ -114,6 +120,12 @@ for _attr, _factory, _fp, _why in (
         _router_hook_command,
         "70db230cc2b87632",
         "re-quote the router hook for Windows",
+    ),
+    (
+        "_populate_codex_home_config",
+        _populate_codex_home,
+        "8b017e8eb2336f86",
+        "refresh credential copies left where Windows could not create a symlink",
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -121,3 +122,36 @@ def test_native_codex_windows_sandbox_ignored_off_windows(
         )
         is None
     )
+
+
+def _homes(tmp_path: Path, *, copy_is_newer: bool) -> tuple[Path, Path]:
+    source, target = tmp_path / "codex", tmp_path / "private" / "codex-home"
+    source.mkdir()
+    target.mkdir(parents=True)
+    (source / "auth.json").write_text('{"tokens": "fresh login"}', encoding="utf-8")
+    (target / "auth.json").write_text('{"tokens": "old copy"}', encoding="utf-8")
+    older, newer = 1_700_000_000, 1_800_000_000
+    os.utime(source / "auth.json", (newer, older if copy_is_newer else newer))
+    os.utime(target / "auth.json", (newer, newer if copy_is_newer else older))
+    return source, target
+
+
+def test_bridge_replaces_credential_copy_older_than_the_real_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner import codex_executor
+
+    monkeypatch.setattr(codex_windows, "IS_WINDOWS", True)
+    source, target = _homes(tmp_path, copy_is_newer=False)
+
+    codex_executor._populate_codex_home_config(target, source, minimal_config=True)
+
+    assert (target / "auth.json").read_text(encoding="utf-8") == '{"tokens": "fresh login"}'
+
+
+def test_bridge_keeps_credential_copy_refreshed_after_the_real_home(tmp_path: Path) -> None:
+    source, target = _homes(tmp_path, copy_is_newer=True)
+
+    codex_windows.drop_stale_credential_copies(target, source)
+
+    assert (target / "auth.json").read_text(encoding="utf-8") == '{"tokens": "old copy"}'

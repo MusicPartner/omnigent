@@ -76,7 +76,8 @@ def reap_orphaned_psmux_terminals() -> int:
         except (OSError, subprocess.TimeoutExpired):
             logger.warning("Could not reap psmux terminal %s; preserving it for retry", entry)
             continue
-        detail = result.stderr.decode(errors="replace").strip()
+        # psmux prefixes tmux's messages, e.g. "psmux: no server running on <socket>".
+        detail = result.stderr.decode(errors="replace").strip().removeprefix("psmux: ")
         if result.returncode != 0 and not terminal_module._tmux_reports_target_gone(detail):
             logger.warning("psmux orphan cleanup failed (rc=%s) for %s", result.returncode, entry)
             continue
