@@ -54,6 +54,7 @@ First actions:
 | Remotes | `origin` (the fork) only; upstream tags live in `refs/upstream-release/*` |
 | Earlier checkpoint | `windows-parity/v0.23-integration` at `5a14531b2` (validated v0.23) |
 | Worktrees | `..\_evidence\upstream-pr-20261202\wt` (`fix/command-text-helper`) and `..\_evidence\upstream-pr-20261203\wt` (`fix/disabled-servers-filelock`); both pushed, keep until the upstream PRs need no local changes. The temporary v0.23 baseline worktree was removed after round 6 |
+| Branches | Deleted on 2026-12-03 at the maintainer's request, without backup tags: `windows-parity/v0.20-integration` (`a67684ae0`), `v0.20-isolation-p3-p5` (`06b3c4e2d`), `v0.19-isolation-p1-p2` (`430ea3caa`) and `v0.14-isolation` (`ca0088b9c`). Kept: v0.24 (current), v0.23 (until v0.24 acceptance), the policy-protected v0.14, v0.17 and v0.19 integration branches, and the two `fix/*` branches behind open upstream PRs |
 
 Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, rounds, audits),
 [OPEN-WORK.md](OPEN-WORK.md) (W-IDs), [SUPPORT-LIMITS.md](SUPPORT-LIMITS.md),

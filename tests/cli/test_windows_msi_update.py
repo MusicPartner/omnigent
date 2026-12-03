@@ -21,10 +21,10 @@ def _manifest(**overrides: Any) -> dict[str, Any]:
     document: dict[str, Any] = {
         "schema": 1,
         "product": "omnigent",
-        "version": "0.24.0.post3",
+        "version": "0.24.0+win.20261203",
         "commit": "0" * 40,
         "msi": {
-            "path": "releases/0.24.0.post3/Omnigent-0.24.0.post3-setup.msi",
+            "path": "releases/0.24.0+win.20261203/Omnigent-0.24.0+win.20261203-setup.msi",
             "sha256": hashlib.sha256(_PAYLOAD).hexdigest(),
             "size": len(_PAYLOAD),
         },
@@ -41,9 +41,25 @@ def _transport(routes: dict[str, tuple[int, bytes]]) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
+@pytest.mark.parametrize(
+    ("newer", "older"),
+    [
+        ("0.24.0+win.20261203", "0.24.0+win.20261202"),
+        ("0.24.0+win.20261203.2", "0.24.0+win.20261203"),
+        ("0.24.0+win.20270105", "0.24.0+win.20261231"),
+        ("0.25.0+win.20261201", "0.24.0+win.20261231"),
+        ("0.24.0+win.20261203", "0.24.0"),
+    ],
+)
+def test_release_numbers_sort_by_version_then_build_date(newer: str, older: str) -> None:
+    assert msi.is_newer(newer, older)
+    assert not msi.is_newer(older, newer)
+    assert not msi.is_newer(newer, newer)
+
+
 def test_valid_manifest_is_parsed() -> None:
     manifest = msi.parse_manifest(json.dumps(_manifest()).encode())
-    assert manifest.version == "0.24.0.post3"
+    assert manifest.version == "0.24.0+win.20261203"
     assert manifest.msi_path.endswith(".msi")
     assert manifest.size == len(_PAYLOAD)
 
@@ -104,7 +120,7 @@ def test_update_url_gains_a_trailing_slash(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_msi_managed_needs_windows_url_and_release(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(msi.UPDATE_URL_ENV, _BASE)
-    monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0.post2")
+    monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0+win.20261202")
     assert msi.msi_managed(True) is True
     assert msi.msi_managed(False) is False
     monkeypatch.setattr(msi, "installed_release", lambda: None)
@@ -171,13 +187,13 @@ def test_fetch_latest_version_wrapper_reads_latest_json_only_for_msi_installs(
     module = SimpleNamespace(IS_WINDOWS=True)
     wrapped = msi.wrap_fetch_latest_version(module, lambda *a, **k: "upstream")
     monkeypatch.setenv(msi.UPDATE_URL_ENV, _BASE)
-    monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0.post2")
+    monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0+win.20261202")
     monkeypatch.setattr(
         msi,
         "fetch_manifest",
         lambda base, timeout: msi.parse_manifest(json.dumps(_manifest()).encode()),
     )
-    assert wrapped(timeout=3.0) == "0.24.0.post3"
+    assert wrapped(timeout=3.0) == "0.24.0+win.20261203"
     module.IS_WINDOWS = False
     assert wrapped(timeout=3.0) == "upstream"
 
@@ -197,8 +213,8 @@ def test_installed_info_reports_the_msi_release(monkeypatch: pytest.MonkeyPatch)
     module = SimpleNamespace(IS_WINDOWS=True)
     wrapped = msi.wrap_read_installed_wheel_info(module, lambda: info)
     monkeypatch.setenv(msi.UPDATE_URL_ENV, _BASE)
-    monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0.post2")
-    assert wrapped().package_version == "0.24.0.post2"
+    monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0+win.20261202")
+    assert wrapped().package_version == "0.24.0+win.20261202"
     monkeypatch.delenv(msi.UPDATE_URL_ENV)
     assert wrapped().package_version == "0.24.0"
 
@@ -229,7 +245,7 @@ def _msi_install(monkeypatch: pytest.MonkeyPatch, current: str) -> None:
 def test_upgrade_starts_the_verified_msi(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     echoes: list[str] = []
     launched: list[Path] = []
-    _msi_install(monkeypatch, "0.24.0.post2")
+    _msi_install(monkeypatch, "0.24.0+win.20261202")
     monkeypatch.setattr(msi, "download_folder", lambda version: tmp_path)
     monkeypatch.setattr(msi, "download_msi", lambda base, manifest, dest: dest / "verified.msi")
     monkeypatch.setattr(msi, "launch_installer", launched.append)
@@ -268,15 +284,15 @@ def test_upgrade_check_only_exits_one_and_up_to_date_does_nothing(
         "dry_run": False,
     }
 
-    _msi_install(monkeypatch, "0.24.0.post2")
+    _msi_install(monkeypatch, "0.24.0+win.20261202")
     with pytest.raises(SystemExit) as exit_info:
         upgrade(check_only=True, **params)
     assert exit_info.value.code == 1
 
-    _msi_install(monkeypatch, "0.24.0.post3")
+    _msi_install(monkeypatch, "0.24.0+win.20261203")
     monkeypatch.setattr(msi, "launch_installer", lambda path: pytest.fail("must not install"))
     upgrade(check_only=False, **params)
-    assert echoes[-1] == "Omnigent is up to date (0.24.0.post3)."
+    assert echoes[-1] == "Omnigent is up to date (0.24.0+win.20261203)."
 
 
 def test_upgrade_keeps_upstream_path_without_msi_install(monkeypatch: pytest.MonkeyPatch) -> None:
