@@ -67,6 +67,7 @@ from omnigent.factory.ticket_store import (
     NOTIFICATION_PENDING,
     NOTIFICATION_QUEUED,
     NOTIFICATION_SKIPPED,
+    PendingNotification,
     Ticket,
     TicketEvent,
 )
@@ -201,7 +202,7 @@ class FactoryNotifications:
         self._enabled = turn_end_enabled
         self._loop = asyncio.get_running_loop()
         self._stops = [
-            self._runtime.on_ticket_events(self.wake),
+            self._runtime.on_ticket_events(lambda _change: self.wake()),
             self._runtime.on_turn_end(lambda _end: self.wake(), enabled=turn_end_enabled),
         ]
         self._task = asyncio.create_task(self._run(), name="factory-notifications")
@@ -254,7 +255,7 @@ class FactoryNotifications:
         return True
 
     async def _project_events(
-        self, workspace_id: int, project_id: str, events: Sequence[TicketEvent]
+        self, workspace_id: int, project_id: str, events: Sequence[PendingNotification]
     ) -> bool:
         with workspace_scope(workspace_id):
             project = await asyncio.to_thread(self._runtime.project, project_id)
@@ -270,7 +271,12 @@ class FactoryNotifications:
                 again = False
                 for event in events:
                     try:
-                        state = await self._event(project, event)
+                        decoded = await asyncio.to_thread(
+                            self._runtime.tickets.notification_event, event
+                        )
+                        if decoded is None:
+                            continue
+                        state = await self._event(project, decoded)
                     except Exception:
                         _logger.exception("Could not deliver ticket event %s", event.id)
                         state = None
@@ -284,7 +290,7 @@ class FactoryNotifications:
                         await self._settle_all([event], state)
                 return again
 
-    async def _settle_all(self, events: Sequence[TicketEvent], state: int) -> None:
+    async def _settle_all(self, events: Sequence[PendingNotification], state: int) -> None:
         for event in events:
             self._candidate_cursors.pop((event.workspace_id, event.id), None)
             await asyncio.to_thread(

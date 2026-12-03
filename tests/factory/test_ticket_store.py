@@ -56,6 +56,35 @@ def _create(
     )
 
 
+def test_activity_watermark_reads_only_the_ticket_counter(
+    store: SqlAlchemyProjectTicketStore,
+    project: str,
+) -> None:
+    ticket = _create(store, project, "Slow page")
+    second = _create(store, project, "Another page")
+    with _statements(store) as statements:
+        assert store.newest_position(project, ticket.id) == ticket.next_event_position - 1
+        assert store.newest_position(project, uuid.uuid4().hex) is None
+        with workspace_scope(99):
+            assert store.newest_position(project, ticket.id) is None
+        assert store.newest_position(uuid.uuid4().hex, ticket.id) is None
+        assert store.newest_positions(project, [ticket.id, second.id]) == {
+            ticket.id: ticket.next_event_position - 1,
+            second.id: second.next_event_position - 1,
+        }
+    with _statements(store) as rejected, pytest.raises(ValueError, match="Too many"):
+        store.newest_positions(project, [ticket.id] * (ticket_store.EVENT_PAGE_MAX + 1))
+    assert rejected == []
+    selects = _selects(statements)
+    assert len(selects) == 5
+    for query in selects:
+        assert "project_tickets.next_event_position" in query
+        assert "project_ticket_events" not in query
+        assert "project_tickets.title" not in query
+        assert "project_tickets.description" not in query
+        assert "workspace_id =" in query and "project_id =" in query and "id IN" in query
+
+
 def _pages(fetch: Any) -> list[list[Any]]:
     pages, cursor = [], None
     while True:
@@ -304,10 +333,146 @@ def test_events_take_consecutive_positions_and_count_comments(
     assert current is not None and (current.comment_count, current.latest_update) == (3, "note 4")
     pages = _pages(lambda after: store.list_events(project, ticket.id, after=after, limit=2))
     assert [event.position for page in pages for event in page] == list(range(6))
+    with _statements(store) as statements:
+        backwards = _pages(
+            lambda after: store.list_events(
+                project, ticket.id, after=after, limit=2, newest_first=True
+            )
+        )
+    assert [event.position for page in backwards for event in page] == list(reversed(range(6)))
+    assert len(_selects(statements)) == 3
+    assert all(
+        "LIMIT" in statement.upper() and "DESC" in statement.upper()
+        for statement in _selects(statements)
+    )
+    cursor = store.list_events(project, ticket.id, limit=2).next_cursor
+    assert cursor is not None
+    for boundary in (0, 1, 2, 5, 6):
+        for start_after, cursor_position in ((None, -1), (cursor, 1)):
+            caught_up = _pages(
+                lambda after, start_after=start_after, boundary=boundary: store.list_events(
+                    project,
+                    ticket.id,
+                    after=after if after is not None else start_after,
+                    limit=2,
+                    since_position=boundary,
+                )
+            )
+            assert [event.position for page in caught_up for event in page] == list(
+                range(max(boundary, cursor_position) + 1, 6)
+            )
+    reverse_cursor = store.list_events(project, ticket.id, limit=2, newest_first=True).next_cursor
+    assert reverse_cursor is not None
+    for boundary in (0, 2, 4, 5, 6):
+        for start_after, cursor_position in ((None, 6), (reverse_cursor, 4)):
+            caught_up = _pages(
+                lambda after, start_after=start_after, boundary=boundary: store.list_events(
+                    project,
+                    ticket.id,
+                    after=after if after is not None else start_after,
+                    limit=2,
+                    since_position=boundary,
+                    newest_first=True,
+                )
+            )
+            assert [event.position for page in caught_up for event in page] == list(
+                range(min(cursor_position, 6) - 1, boundary, -1)
+            )
     latest = store.latest_event(project, ticket.id, "comment")
     assert latest is not None and latest.payload == {"text": "note 4"}
     with pytest.raises(TicketStoreError):
         store.append_event(project, ticket.id, kind="nonsense", payload={}, actor=PERSON)
+
+    with pytest.raises(TicketStoreError, match="cursor"):
+        store.list_events(project, ticket.id, since_position=6, after="invalid")
+    with pytest.raises(TicketStoreError, match="cursor"):
+        store.list_events(project, ticket.id, since_position=6, after="invalid", newest_first=True)
+    if store._dialect == "sqlite":
+        with store._engine.begin() as connection:
+            template = dict(
+                connection.execute(
+                    sa.select(SqlProjectTicketEvent.__table__)
+                    .where(SqlProjectTicketEvent.ticket_id == ticket.id)
+                    .limit(1)
+                )
+                .mappings()
+                .one()
+            )
+            connection.execute(
+                sa.insert(SqlProjectTicketEvent.__table__),
+                [
+                    dict(template, id=uuid.uuid4().hex, position=position)
+                    for position in range(6, 1901)
+                ],
+            )
+        deep = store.list_events(project, ticket.id, since_position=1799, limit=1)
+        assert deep.items[0].position == 1800 and deep.next_cursor is not None
+        instructions: list[int] = []
+        connections: set[Any] = set()
+        reads: list[tuple[str, Any]] = []
+
+        def capture(
+            connection: Any, cursor: Any, statement: str, parameters: Any, *args: Any
+        ) -> None:
+            if (
+                statement.lstrip().upper().startswith("SELECT")
+                and "project_ticket_events" in statement
+            ):
+                reads.append((statement, parameters))
+                raw = connection.connection.driver_connection
+                connections.add(raw)
+                raw.set_progress_handler(lambda: instructions.append(1) or 0, 1)
+
+        def measured_page(
+            boundary: int | None, *, newest_first: bool = False
+        ) -> tuple[list[int], int, str]:
+            instructions.clear()
+            reads.clear()
+            sa.event.listen(store._engine, "before_cursor_execute", capture)
+            try:
+                page = store.list_events(
+                    project,
+                    ticket.id,
+                    after=deep.next_cursor,
+                    since_position=boundary,
+                    limit=3,
+                    newest_first=newest_first,
+                )
+                assert instructions, "Instrument the connection used by the store"
+                positions = [item.position for item in page.items]
+                steps = len(instructions)
+            finally:
+                sa.event.remove(store._engine, "before_cursor_execute", capture)
+                for raw in connections:
+                    raw.set_progress_handler(None, 0)
+            with store._engine.connect() as connection:
+                plan = str(
+                    connection.exec_driver_sql(
+                        "EXPLAIN QUERY PLAN " + reads[0][0], reads[0][1]
+                    ).all()
+                )
+            return positions, steps, plan
+
+        baseline, baseline_steps, _ = measured_page(None)
+        continued, continued_steps, continued_plan = measured_page(0)
+        equal, equal_steps, equal_plan = measured_page(1800)
+        assert baseline == continued == equal == [1801, 1802, 1803]
+        assert "ix_project_ticket_events_position" in continued_plan
+        assert "ix_project_ticket_events_position" in equal_plan
+        assert continued_steps <= baseline_steps * 2 + 200, (
+            baseline_steps,
+            continued_steps,
+            continued_plan,
+        )
+        assert equal_steps <= baseline_steps * 2 + 200, (baseline_steps, equal_steps, equal_plan)
+        reverse_baseline, reverse_steps, _ = measured_page(None, newest_first=True)
+        reverse_bounded, bounded_steps, bounded_plan = measured_page(0, newest_first=True)
+        assert reverse_baseline == reverse_bounded == [1799, 1798, 1797]
+        assert bounded_steps <= reverse_steps * 2 + 200, (
+            reverse_steps,
+            bounded_steps,
+            bounded_plan,
+        )
 
 
 def test_concurrent_appends_keep_positions_and_comment_counts(
@@ -672,30 +837,33 @@ def test_the_delivery_outbox_reads_states_across_workspaces_in_key_order(
     remaining = store.pending_notifications(wanted).items
     assert first.id not in {event.id for event in remaining} and len(remaining) == 3
 
-    assert store.set_notification_state(
-        first, NOTIFICATION_AWAITING_WORKER, expected=NOTIFICATION_SKIPPED
-    )
-    assert first.id in {
-        event.id for event in store.pending_notifications((NOTIFICATION_AWAITING_WORKER,)).items
-    }
-    assert store.set_notification_state(
-        first,
-        NOTIFICATION_HANDOFF_PENDING,
-        expected=NOTIFICATION_AWAITING_WORKER,
-        worker_session_ids=[],
-    )
-    assert not store.set_notification_state(
-        first, NOTIFICATION_AWAITING_WORKER, expected=NOTIFICATION_SKIPPED
-    )
-    assert first.id in {
-        event.id for event in store.pending_notifications((NOTIFICATION_HANDOFF_PENDING,)).items
-    }
-    assert store.set_notification_state(
-        first, NOTIFICATION_AWAITING_WORKER, expected=NOTIFICATION_HANDOFF_PENDING
-    )
-    assert first.id in {
-        event.id for event in store.pending_notifications((NOTIFICATION_QUEUED,)).items
-    }
+    with workspace_scope(first.workspace_id):
+        assert store.set_notification_state(
+            first, NOTIFICATION_AWAITING_WORKER, expected=NOTIFICATION_SKIPPED
+        )
+        assert first.id in {
+            event.id
+            for event in store.pending_notifications((NOTIFICATION_AWAITING_WORKER,)).items
+        }
+        assert store.set_notification_state(
+            first,
+            NOTIFICATION_HANDOFF_PENDING,
+            expected=NOTIFICATION_AWAITING_WORKER,
+            worker_session_ids=[],
+        )
+        assert not store.set_notification_state(
+            first, NOTIFICATION_AWAITING_WORKER, expected=NOTIFICATION_SKIPPED
+        )
+        assert first.id in {
+            event.id
+            for event in store.pending_notifications((NOTIFICATION_HANDOFF_PENDING,)).items
+        }
+        assert store.set_notification_state(
+            first, NOTIFICATION_AWAITING_WORKER, expected=NOTIFICATION_HANDOFF_PENDING
+        )
+        assert first.id in {
+            event.id for event in store.pending_notifications((NOTIFICATION_QUEUED,)).items
+        }
 
     # States outside the fixed set are refused before any query, on reads and writes.
     with _statements(store) as statements:
@@ -721,8 +889,9 @@ def test_the_delivery_outbox_reads_states_across_workspaces_in_key_order(
     assert len(_selects(statements)) == len(NOTIFICATION_STATES)
 
 
-def test_mysql_outbox_uses_notification_index_with_sparse_states(
-    store: SqlAlchemyProjectTicketStore, project: str
+@pytest.mark.parametrize("query_kind", ["outbox", "reverse_activity"])
+def test_mysql_event_queries_use_indexes(
+    store: SqlAlchemyProjectTicketStore, project: str, query_kind: str
 ) -> None:
     if store._dialect != "mysql":
         pytest.skip("This plan regression requires MySQL 8.")
@@ -763,21 +932,32 @@ def test_mysql_outbox_uses_notification_index_with_sparse_states(
 
     sa.event.listen(store._engine, "before_cursor_execute", explain)
     try:
-        first = store.pending_notifications((NOTIFICATION_PENDING,), limit=1)
-        assert first.items[0].ticket_id == ticket.id and first.items[0].position == 0
-        assert first.next_cursor is not None
-        continued = store.pending_notifications(
-            (NOTIFICATION_PENDING,), after=first.next_cursor, limit=1
-        )
+        if query_kind == "outbox":
+            first = store.pending_notifications((NOTIFICATION_PENDING,), limit=1)
+            assert first.items[0].ticket_id == ticket.id and first.items[0].position == 0
+            assert first.next_cursor is not None
+            continued = store.pending_notifications(
+                (NOTIFICATION_PENDING,), after=first.next_cursor, limit=1
+            )
+        else:
+            first = store.list_events(project, ticket.id, newest_first=True, limit=1)
+            assert first.items[0].position == 1000
+            assert first.next_cursor is not None
+            continued = store.list_events(
+                project, ticket.id, newest_first=True, after=first.next_cursor, limit=1
+            )
         assert [event.position for event in continued.items] == [999]
     finally:
         sa.event.remove(store._engine, "before_cursor_execute", explain)
     assert len(plans) == 2
-    print(f"MySQL sparse outbox EXPLAIN: {plans!r}")
+    print(f"MySQL {query_kind} EXPLAIN: {plans!r}")
     for plan in plans:
-        # Only this index may be considered, even when another plan looks cheaper.
-        assert plan["possible_keys"] == "ix_project_ticket_events_notification", plan
-        assert plan["key"] == "ix_project_ticket_events_notification", plan
+        expected_index = "ix_project_ticket_events_position"
+        if query_kind == "outbox":
+            expected_index = "ix_project_ticket_events_notification"
+            # The outbox hint must hold even when another plan looks cheaper.
+            assert plan["possible_keys"] == expected_index, plan
+        assert plan["key"] == expected_index, plan
         assert plan["type"] in ("ref", "range"), plan
         assert "filesort" not in (plan["Extra"] or "").lower(), plan
 
@@ -785,6 +965,11 @@ def test_mysql_outbox_uses_notification_index_with_sparse_states(
 def test_a_reply_settles_one_bounded_page_of_handoffs_in_each_state(
     store: SqlAlchemyProjectTicketStore, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from omnigent.db import envelope
+    from tests.db.test_envelope import _BatchCipher
+
+    cipher = _BatchCipher()
+    monkeypatch.setitem(envelope._ciphers, "factory", cipher)
     monkeypatch.setattr(ticket_store, "EVENT_PAGE_MAX", 2)
     ticket = _create(store, project, "Handoffs")
     worker, other = uuid.uuid4().hex, uuid.uuid4().hex
@@ -815,7 +1000,11 @@ def test_a_reply_settles_one_bounded_page_of_handoffs_in_each_state(
         def edit(*_: Any) -> TicketChange:
             return TicketChange(comment={"text": "Answered."}, settles_handoffs_for=by)
 
-        with _statements(store) as statements:
+        def refuse_single(_value: bytes) -> Any:
+            pytest.fail("reply autoflushed an unbatched envelope")
+
+        with monkeypatch.context() as patch, _statements(store) as statements:
+            patch.setattr(cipher, "encrypt", refuse_single)
             assert store.edit_ticket(project, ticket.id, actor=AGENT, edit=edit) is not None
         return [s for s in _selects(statements) if "notification_state" in s]
 
@@ -827,6 +1016,32 @@ def test_a_reply_settles_one_bounded_page_of_handoffs_in_each_state(
             for event in page
             if HANDOFF_PAYLOAD_KEY in event.payload
         }
+
+    before_ticket = store.get_ticket(project, ticket.id)
+    before_events = _pages(lambda cursor: store.list_events(project, ticket.id, after=cursor))
+    before_handoffs = handoffs()
+    select_rows = ticket_store.select_envelope_rows
+
+    def fail_handoff_page(session: Any, statement: Any, model: Any) -> Any:
+        if model is ticket_store.SqlProjectTicketEvent:
+            inserted = session.scalar(
+                sa.select(sa.func.count()).select_from(model).where(model.ticket_id == ticket.id)
+            )
+            assert inserted == sum(len(page) for page in before_events) + 1
+            with monkeypatch.context() as patch:
+                patch.setattr(cipher, "failure", "decrypt")
+                return select_rows(session, statement, model)
+        return select_rows(session, statement, model)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ticket_store, "select_envelope_rows", fail_handoff_page)
+        with pytest.raises(envelope.EnvelopeCipherUnavailableError):
+            reply(worker)
+    assert store.get_ticket(project, ticket.id) == before_ticket
+    assert (
+        _pages(lambda cursor: store.list_events(project, ticket.id, after=cursor)) == before_events
+    )
+    assert handoffs() == before_handoffs
 
     awaiting, pending, done = (
         NOTIFICATION_AWAITING_WORKER,
@@ -867,6 +1082,8 @@ def test_a_reply_settles_one_bounded_page_of_handoffs_in_each_state(
     assert store.awaiting_worker(project, ticket.id, session_id=worker)
     assert len(reply(worker)) == 2
     assert list(handoffs().values()) == [done] * 7
+
+    assert len(reply(worker)) == 2
 
 
 def test_sessions_link_once_and_page_by_session_id(
@@ -1051,3 +1268,63 @@ def test_every_listing_query_is_limited(store: SqlAlchemyProjectTicketStore, pro
 def _default_workspace() -> Iterator[None]:
     with workspace_scope(0):
         yield
+
+
+def test_ticket_pages_and_multi_field_writes_use_one_cipher_batch(
+    store: SqlAlchemyProjectTicketStore,
+    project: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from omnigent.db import envelope
+    from tests.db.test_envelope import _BatchCipher
+
+    cipher = _BatchCipher()
+    monkeypatch.setitem(envelope._ciphers, "factory", cipher)
+    created = [_create(store, project, f"Ticket {index}") for index in range(3)]
+    assert cipher.calls == [("encrypt", 0, 5)] * 3
+    cipher.calls.clear()
+    page = store.list_tickets(project, limit=2)
+    assert len(page.items) == 2 and page.next_cursor is not None
+    assert cipher.calls == [("decrypt", 0, 12)]
+    cipher.calls.clear()
+    ticket = store.get_ticket(project, created[0].id)
+    assert ticket is not None and ticket.title == "Ticket 0"
+    assert cipher.calls == [("decrypt", 0, 4)]
+    cipher.calls.clear()
+    edited = store.update_ticket(
+        project, ticket.id, actor=PERSON, title="Renamed", description="New text"
+    )
+    assert edited is not None and edited.title == "Renamed"
+    assert cipher.calls == [("decrypt", 0, 4), ("encrypt", 0, 3)]
+    persisted = store.get_ticket(project, ticket.id)
+    assert persisted is not None
+    assert (persisted.title, persisted.description) == ("Renamed", "New text")
+    previous_events = store.list_events(project, ticket.id)
+    cipher.failure = "encrypt"
+    with pytest.raises(envelope.EnvelopeCipherUnavailableError):
+        store.update_ticket(
+            project, ticket.id, actor=PERSON, title="Not saved", description="Not saved"
+        )
+    cipher.failure = None
+    assert store.get_ticket(project, ticket.id) == persisted
+    assert store.list_events(project, ticket.id) == previous_events
+    cipher.failure = "encrypt"
+    with pytest.raises(envelope.EnvelopeCipherUnavailableError):
+        _create(store, project, "Not committed")
+    cipher.failure = None
+    assert len(store.list_tickets(project).items) == 3
+    cipher.calls.clear()
+    events = store.list_events(project, ticket.id)
+    assert len(events.items) == 2
+    assert cipher.calls == [("decrypt", 0, 2)]
+    cipher.damage = 0
+    caplog.clear()
+    with pytest.raises(envelope.EnvelopeDecodeError):
+        store.list_tickets(project)
+    assert "Unreadable stored content in project_tickets" in caplog.text
+    assert all(value not in caplog.text for value in ("Renamed", "New text", "damaged item"))
+    cipher.damage = None
+    cipher.failure = "decrypt"
+    with pytest.raises(envelope.EnvelopeCipherUnavailableError):
+        store.list_tickets(project)

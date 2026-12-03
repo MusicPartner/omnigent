@@ -57,6 +57,32 @@ def _ok(response: Any) -> Any:
     return response.json()
 
 
+async def test_cursor_catch_up_reads_only_new_events(board: Any) -> None:
+    client, _project, board_url = board
+    created = _ok(await client.post(board_url, json={"title": "Slow page"}, headers=AS_ALICE))
+    url = f"{board_url}/{created['id']}"
+    initial = _ok(await client.get(f"{url}/events", headers=AS_ALICE))["data"]
+    for text in ("One", "Two", "Three"):
+        _ok(await client.post(f"{url}/comments", json={"text": text}, headers=AS_ALICE))
+    params = {"since_position": initial[-1]["position"], "limit": 2}
+    page = _ok(await client.get(f"{url}/events", params=params, headers=AS_ALICE))
+    assert [event["payload"]["text"] for event in page["data"]] == ["One", "Two"]
+    params["after"] = page["next_cursor"]
+    final = _ok(await client.get(f"{url}/events", params=params, headers=AS_ALICE))
+    assert [event["payload"]["text"] for event in final["data"]] == ["Three"]
+    assert final["next_cursor"] is None
+    reverse_params = {"since_position": 0, "newest_first": True, "limit": 2}
+    reverse = _ok(await client.get(f"{url}/events", params=reverse_params, headers=AS_ALICE))
+    assert [event["payload"]["text"] for event in reverse["data"]] == ["Three", "Two"]
+    reverse_params["after"] = reverse["next_cursor"]
+    earlier = _ok(await client.get(f"{url}/events", params=reverse_params, headers=AS_ALICE))
+    assert [event["payload"]["text"] for event in earlier["data"]] == ["One"]
+    assert earlier["next_cursor"] is None
+    assert (
+        await client.get(f"{url}/events?since_position=-1", headers=AS_ALICE)
+    ).status_code == 422
+
+
 async def test_the_board_works_through_its_routes(board: Any, db_uri: str) -> None:
     client, project_id, board = board
     builder = _ok(
@@ -102,6 +128,26 @@ async def test_the_board_works_through_its_routes(board: Any, db_uri: str) -> No
     assert comment["comment"]["payload"] == {"text": "Ok", "audience": "human"}
     events = _ok(await client.get(f"{ticket}/events", headers=AS_ALICE))["data"]
     assert [event["kind"] for event in events] == ["created", "updated", "comment", "comment"]
+
+    # The cursor retains its shape and follows the requested direction.
+    newest = _ok(
+        await client.get(
+            f"{ticket}/events", params={"newest_first": True, "limit": 2}, headers=AS_ALICE
+        )
+    )
+    assert [event["position"] for event in newest["data"]] == [3, 2]
+    earlier = _ok(
+        await client.get(
+            f"{ticket}/events",
+            params={"newest_first": True, "limit": 2, "after": newest["next_cursor"]},
+            headers=AS_ALICE,
+        )
+    )
+    assert [event["position"] for event in earlier["data"]] == [1, 0]
+    assert earlier["next_cursor"] is None
+    assert (
+        await client.get(f"{ticket}/events", params={"newest_first": True}, headers=AS_BOB)
+    ).status_code == 404
 
     session_id = uuid.uuid4().hex
     linked = _ok(
@@ -235,9 +281,54 @@ async def test_the_summary_counts_each_stage_up_to_a_bound(
     client, _project_id, board = board
     for index in range(3):
         _ok(await client.post(board, json={"title": f"t{index}"}, headers=AS_ALICE))
+    _ok(await client.post(board, json={"title": "shipped", "stage_id": "done"}, headers=AS_ALICE))
     monkeypatch.setattr(tickets, "SUMMARY_STAGE_COUNT_MAX", 2)
     with recorded_statements(db_uri) as statements:
-        summary = _ok(await client.get(f"{board}/summary", headers=AS_ALICE))["stages"]
-    assert summary[0] == {"id": "open", "name": "Open", "count": 2, "more": True}
+        summary = _ok(await client.get(f"{board}/summary", headers=AS_ALICE))
+    assert summary["stages"][0] == {
+        "id": "open",
+        "name": "Open",
+        "is_complete": False,
+        "outcome": None,
+        "count": 2,
+        "more": True,
+    }
+    # The default stages end in Done, which delivers.
+    assert (summary["delivered"], summary["cancelled"]) == (
+        {"count": 1, "more": False},
+        {"count": 0, "more": False},
+    )
     counted = [statement for statement in statements if "project_tickets" in statement]
     assert len(counted) == 4 and all("LIMIT" in statement.upper() for statement in counted)
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_storage_failures_distinguish_damage_from_retryable_outages(
+    board: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    unavailable: bool,
+    wrapped: bool,
+) -> None:
+    from sqlalchemy.exc import StatementError
+
+    from omnigent.db.envelope import EnvelopeCipherUnavailableError, EnvelopeDecodeError
+
+    client, _, route = board
+    failure = EnvelopeCipherUnavailableError if unavailable else EnvelopeDecodeError
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        error = failure("private stored content and key-service details")
+        if wrapped:
+            raise StatementError("private parameters", "query", {"secret": "private"}, error)
+        raise error
+
+    monkeypatch.setattr(tickets, "list_tickets", fail)
+    response = await client.get(route, headers=AS_ALICE)
+    assert response.status_code == (503 if unavailable else 500)
+    assert response.json()["error"]["code"] == (
+        "storage_unavailable" if unavailable else "stored_content_unreadable"
+    )
+    assert response.headers.get("retry-after") == ("1" if unavailable else None)
+    assert "private" not in response.text and "private" not in caplog.text
