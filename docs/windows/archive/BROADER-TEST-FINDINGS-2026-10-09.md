@@ -213,7 +213,7 @@ CLI version/help checks and uninstaller passed in CI.
 To repeat the completed local selection without synchronizing dependencies:
 
 ```powershell
-Set-Location D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v017
+Set-Location <workspace>\omnigent-v017
 .\.venv\Scripts\python.exe -m pytest tests/inner tests/runtime/harnesses -m "not posix_only" -n0 -p no:cacheprovider -vv --tb=short --timeout=60 -ra
 ```
 

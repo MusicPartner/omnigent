@@ -14,8 +14,8 @@ Status: merge in progress on `windows-parity/v0.24-integration`. Version and loc
   - `git merge --no-ff refs/upstream-release/v0.24.0` (in progress)
 - Recoverable source ref: `windows-parity/v0.23-integration` stays at `5a14531b2`. Rollback is to switch back to it and delete the unpushed integration branch.
 - Foreign edits, worktrees and installations to preserve: other agents edit other files during the merge. No stash, checkout, reset, add or commit is run outside the integration work.
-- Worktree: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\upstream-pr-20261202\wt` on branch `fix/command-text-helper` (based on upstream main). It holds the upstream command-text change. It is separate from this integration and is removed after that change is pushed.
-- Evidence folder: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v024-integration-20261202\`.
+- Worktree: `<workspace>\_evidence\upstream-pr-20261202\wt` on branch `fix/command-text-helper` (based on upstream main). It holds the upstream command-text change. It is separate from this integration and is removed after that change is pushed.
+- Evidence folder: `<workspace>\_evidence\v024-integration-20261202\`.
 - Current permissions: plan, merge and local commits on `windows-parity/v0.24-integration` are allowed. Pushes and manual Actions dispatch on this branch are allowed within a budget of 10 rounds (maintainer, 2026-12-02).
 - Accepted differences, exclusions and policy-blocked resources: none decided.
 - Missing/partial history and evidence: none known. Pending.

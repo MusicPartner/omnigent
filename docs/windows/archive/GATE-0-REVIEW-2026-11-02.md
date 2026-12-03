@@ -26,7 +26,7 @@ the final gate review must be completed before freezing F's accepted source.
 
 ## Executed evidence
 
-External root: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-gate0-20261102`.
+External root: `<workspace>\_evidence\v020-isolation-gate0-20261102`.
 
 - `gate0-focused.xml`: **128 passed, 2 skipped**, 15.41s. Existing register,
   contract auditor, workflow preservation, backend launch, sandbox capability,

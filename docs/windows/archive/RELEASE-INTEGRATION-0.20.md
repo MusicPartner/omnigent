@@ -38,7 +38,7 @@ outcome are unknown. No seventh round is authorized.
    paths remain unresolved.
 
 Final exact-SHA results are to be stored externally at
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`;
+`<workspace>\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`;
 do not make an additional documentation-only push after round 6.
 
 ## Historical round 3 outcome and round 4 scope
@@ -190,7 +190,7 @@ checkout, not the editor's older checkout.
 
 | Role | Verified value |
 | --- | --- |
-| Selected checkout | `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v020` |
+| Selected checkout | `<workspace>\omnigent-v020` |
 | Integration branch | `windows-parity/v0.20-integration` |
 | Latest Windows application source / merge first parent | `430ea3caabec09ff894e92c0c03bfe029361418e` |
 | Source branch | `windows-parity/v0.19-isolation-p1-p2` in sibling `omnigent-v019-isolation` |
@@ -202,7 +202,7 @@ checkout, not the editor's older checkout.
 | Actual Git merge base of source and target | `71fb9694ecf4b54b37919fbb1acd575dfd28243f` |
 | Recoverable backup branch | `backup/windows-v019-isolation-before-v020-20261030`, resolving to `430ea3caabec09ff894e92c0c03bfe029361418e` |
 | Fork remote | `https://github.com/MusicPartner/omnigent.git` |
-| External private evidence root | `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-integration-20261030` |
+| External private evidence root | `<workspace>\_evidence\v020-integration-20261030` |
 
 Strategy: **history-preserving merge from the latest isolation source into a
 new integration branch**, merging only the exact stable target plus separately
@@ -502,7 +502,7 @@ Remaining validation gates and limits at round-5 snapshot
    45 review-pending, and 1 excluded; all 46 REVIEW paths remain unresolved.
 7. Round 6 is the last authorized push (6/6 after it). Record final exact-SHA
    results externally at
-   `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`;
+   `<workspace>\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`;
    no seventh documentation/status push is authorized.
 
 No local Python, pre-commit, hook bypass, replacement environment, WSL,
@@ -573,7 +573,7 @@ unvalidated candidate against real user state.
    the real installation merely to verify this integration.
 
 Rollback remains the unchanged source checkout
-`D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v019-isolation` at
+`<workspace>\omnigent-v019-isolation` at
 `430ea3caabec09ff894e92c0c03bfe029361418e`, recoverable through
 `backup/windows-v019-isolation-before-v020-20261030`. Use an explicitly identified
 previous source/artifact with its original isolated state. **Never point the

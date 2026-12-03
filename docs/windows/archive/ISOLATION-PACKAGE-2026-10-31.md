@@ -91,7 +91,7 @@ The plain whole-web Prettier check's failure is not relabelled as a pass;
 the CRLF-aware check and changed-file hook pass establish the narrower claim.
 
 Raw source-labelled results and reproducer are outside the tracked tree at
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-next-20261031`.
+`<workspace>\_evidence\v020-isolation-next-20261031`.
 Remote builds, two-OS execution, actual wheel/install/desktop verification
 and human/vendor acceptance are not inferred from local fixture success.
 

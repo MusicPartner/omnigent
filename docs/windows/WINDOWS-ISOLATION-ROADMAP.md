@@ -66,7 +66,7 @@ Current seam order: [Windows lessons](../../.claude/skills/omnigent-release-inte
 
 Replaces the 2026-11-30 section 0 of `WINDOWS-ISOLATION-HANDOVER-2026-11-01.md` (now archived).
 
-- Single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`, branch `windows-parity/v0.23-integration`; no extra worktrees.
+- Single checkout `<workspace>\omnigent`, branch `windows-parity/v0.23-integration`; no extra worktrees.
 - Upstream v0.23.0 is merged (`0086c554b`). Dry-merge conflicted files: 70 at start, 34 after the isolation steps below, 32 after merge fixes ([RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md)). Current count (2026-12-02): 15 against upstream dev main, see the registry section above.
 - Batch B (PRD corrective work) is on the branch: B1-B6, B8a, B8b and the CI commit. B8 continues; B7 is not started. Remaining work and decisions: [OPEN-WORK.md](OPEN-WORK.md).
 - GitHub Actions is enabled on the fork. Runs are dispatched manually (see [FORK_MAINTENANCE.md](../../.github/FORK_MAINTENANCE.md), Release validation). Main has no `schedule:` triggers.
@@ -87,7 +87,7 @@ Upstream stable v0.23.0 (`033963227a3b54803ae00c5ef0f0f6fe97f5549d`) was release
 
 Every step is behavior-neutral: generated hook settings were compared byte-for-byte on both platforms, collected test IDs are unchanged, and owning test suites show the same pre-existing native-Windows failure sets before and after. Remaining `bridge.py` conflicts include shared-policy fixes (prompt-ready marker, relay token ownership, trust prompt) that should be kept or proposed upstream rather than hidden in a Windows leaf.
 
-Evidence and reusable scripts: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v023-isolation-preview-20261130` (`README.md`, `measure-conflicts.ps1` for the whole-tree dry merge, `show-conflict-hunks.ps1` for per-file 3-way hunks). The isolation work lives on the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent` (branch `windows-parity/v0.20-isolation-p3-p5`, pushed to origin at `eb4523f45`; no other worktrees or local branches). Remaining conflicts after step 4 (34 files) include version/lock/pyproject files (`.pre-commit-config.yaml`, `pyproject.toml`, `uv.lock`, `omnigent/version.py`, `integrations/slack`, `sdks/python-client`, `sdks/ui` pyproject), which resolve by taking upstream and reapplying the real Windows pins, plus about 20 test files. The tooling is `measure-conflicts.ps1 -Label <X>` and `show-conflict-hunks.ps1 -Path <file>`.
+Evidence and reusable scripts: `<workspace>\_evidence\v023-isolation-preview-20261130` (`README.md`, `measure-conflicts.ps1` for the whole-tree dry merge, `show-conflict-hunks.ps1` for per-file 3-way hunks). The isolation work lives on the single checkout `<workspace>\omnigent` (branch `windows-parity/v0.20-isolation-p3-p5`, pushed to origin at `eb4523f45`; no other worktrees or local branches). Remaining conflicts after step 4 (34 files) include version/lock/pyproject files (`.pre-commit-config.yaml`, `pyproject.toml`, `uv.lock`, `omnigent/version.py`, `integrations/slack`, `sdks/python-client`, `sdks/ui` pyproject), which resolve by taking upstream and reapplying the real Windows pins, plus about 20 test files. The tooling is `measure-conflicts.ps1 -Label <X>` and `show-conflict-hunks.ps1 -Path <file>`.
 
 Done: `windows-parity/v0.23-integration` was created and v0.23.0 merged with history (`0086c554b`). The Actions and remote-budget statements in this paragraph are superseded by the 2026-12-01 status above. Known integration risks: v0.23 changes the pane-liveness probe from `list-panes` to a `display-message` conditional format (psmux support unknown), and the Windows evaluate-policy hook drops the v0.23 relay-curl/policy cache (intentional parity; record it). (Superseded: GitHub Actions is enabled; see the 2026-12-01 status.)
 
@@ -518,7 +518,7 @@ Reduce Windows-specific mechanics in frequently changing upstream owners and
 reduce the work required to integrate the next exact stable release. Preserve
 shared application policy; more leaf files alone do not demonstrate success.
 
-- Worktree: `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v020-isolation`.
+- Worktree: `<workspace>\omnigent-v020-isolation`.
 - Branch: `windows-parity/v0.20-isolation-p3-p5`.
 - Latest published basis: `752eb023e82b40bb23b37d081c7e39b547815412`.
 - Original extraction basis: `e1714c416d2608f7bfd5bf4ea93ee81b108d7311`.

@@ -79,7 +79,7 @@ See [P0 checkpoint](ISOLATION-P0-2026-10-31.md). Its command-path OSC
 failure is newly reproduced; its psmux chained-capture concern did not fail
 on the observed 3.4.0 private server. Neither finding authorizes a runtime
 fix. Source-labelled raw evidence lives outside the tracked tree under
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-next-20261031`.
+`<workspace>\_evidence\v020-isolation-next-20261031`.
 
 The [approved implementation package](ISOLATION-PACKAGE-2026-10-31.md) records
 the separate fresh R approval, neutral topic commits and local gates.
@@ -211,7 +211,7 @@ formatted-source gate and remote baseline/candidate contracts, full suites,
 live psmux and candidate artifacts still await publication results.
 Earlier release checks/artifacts validate a676, not these uncommitted edits.
 Local evidence is outside the tracked tree at
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-20261031`.
+`<workspace>\_evidence\v020-isolation-20261031`.
 
 Final read-only `gh` refresh at `2026-10-31T11:12:06+01:00` confirmed the eight
 core composer/lifecycle/queue/attach PR pins and states in the direction record.

@@ -13,7 +13,7 @@ policy-excluded content. Use immutable code and results over stale summaries.
 | Actual merge base with v0.23.0 | `82e771b99df260c5034183952c6af41a30435000` (parent of the v0.20 tag commit) |
 | Merged integration | `windows-parity/v0.23-integration`, merge `0086c554b` (history-preserving; record: [RELEASE-INTEGRATION-0.23.md](../../../../docs/windows/RELEASE-INTEGRATION-0.23.md)) |
 
-All work happens in the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`;
+All work happens in the single checkout `<workspace>\omnigent`;
 older worktrees were retired with backups under `_evidence\retired-worktrees\`.
 GitHub Actions is enabled on the fork. Runs are dispatched manually (`gh workflow run <file> -R MusicPartner/omnigent --ref <integration branch>`), by the user or by an agent the user has authorized for the current task, and only the affected workflows. `fork-release-ci.yml` has no push trigger. It keeps `pull_request` and `workflow_dispatch`, and fork validation is run by manual dispatch. Upstream-owned workflow files on main are not edited: changes to main are out of scope for integration work, and every upstream sync would restore them. Main's workflow files carry no `schedule:` triggers (verified 2026-12-01; no scheduled run since 2026-10-20). A sync of main can start upstream push workflows: the 2026-10-30 and 2026-10-31 syncs did (CI, UI Preview and web Tests failed on 2026-10-30), and the 2026-12-01 sync started none.
 
@@ -82,7 +82,7 @@ index is not implementation authorization.
   (staged work and authorization boundary).
 - [v0.20 integration snapshot](../../../../docs/windows/archive/RELEASE-INTEGRATION-0.20.md)
   and [ledger](../../../../docs/windows/archive/RELEASE-INTEGRATION-0.20-ledger.csv).
-- Local final evidence: `D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`.
+- Local final evidence: `<workspace>\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`.
 - [Maintenance map](../../../../.github/FORK_MAINTENANCE.md) and
   [Windows documentation](../../../../docs/windows/README.md).
 

@@ -229,7 +229,7 @@ and external evidence are not a published candidate. A subsequent coordinated
 publication/validation batch consumes round 2, including documentation pushes.
 
 Raw evidence and executable reproducer:
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-next-20261031`
+`<workspace>\_evidence\v020-isolation-next-20261031`
 (`closeout-probe.py`, `closeout-probe-result.json`, `closeout-focused.xml`,
 `closeout-final.xml`, `auth-state-probe.cjs`).
 The first probe attempt used the wrong checksum parent; its verification code

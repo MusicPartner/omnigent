@@ -219,7 +219,7 @@ Round 6 is planned as the final authorized push (5/6 used, 1 remaining before
 push; 6/6 afterward). Its SHA and result are not yet known. Do not spend a
 seventh round or push another status-only update; place final exact-SHA results
 in the external evidence record at
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`.
+`<workspace>\_evidence\v020-integration-20261030\FINAL-VALIDATION.md`.
 Earlier UI, backend and Integration successes remain scoped to
 `dfcf012803e7045cd25b29bee60f6184c9fac482`; the nonpublishing Docker success is
 scoped to `9ba784ca2fd4eb44a8033cc3be07ffb12a5a869c`. Runtime/artifact/human

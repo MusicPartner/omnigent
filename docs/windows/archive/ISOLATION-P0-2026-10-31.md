@@ -4,7 +4,7 @@
 
 Implementation source: `e1714c416d2608f7bfd5bf4ea93ee81b108d7311`, branch
 `windows-parity/v0.20-isolation-p3-p5`, worktree
-`D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v020-isolation`.
+`<workspace>\omnigent-v020-isolation`.
 Preflight independently verified clean status and live origin equality.
 The selected interpreter is its `.venv\Scripts\python.exe`, CPython 3.12.14.
 Installed psmux reports `3.4.0 (20aa1d7 2026-10-13)`; the probe started a
@@ -118,7 +118,7 @@ source-labelled evidence remains scoped to its original selections.
 ## Execution evidence and limits
 
 Raw evidence is outside the tracked tree:
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-next-20261031`.
+`<workspace>\_evidence\v020-isolation-next-20261031`.
 `probe-p0.py` and `p0-probe-result.json` contain the exact source/interpreter,
 generated-command results and real operation argv. It used fresh HOME and
 USERPROFILE/config/data/PSMUX_DATA_DIR, `PSMUX_NO_WARM=1`, unique socket and

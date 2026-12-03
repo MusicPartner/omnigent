@@ -21,9 +21,9 @@ attachment sandbox acceptance limits.
 
 ## Start here
 
-Work in **`D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v017`**, branch
+Work in **`<workspace>\omnigent-v017`**, branch
 **`windows-parity/v0.17-integration`**. The other checkout,
-`D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`, is the agent's default
+`<workspace>\omnigent`, is the agent's default
 workspace, not the integration checkout. Always set the working directory
 explicitly. The integration checkout can require an approved sandbox escalation
 for writes, git operations, and native tests. Do not copy changes to the wrong
@@ -104,7 +104,7 @@ checks or broad collection does not prove this broader execution passed.
 Local preserved evidence (ignored, not committed; only available on this machine):
 
 ```text
-D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent\.tmp\windows-attachment-release\
+<workspace>\omnigent\.tmp\windows-attachment-release\
   run-37970056214-windows-job-113954086537.log
   run-37970056214-windows-job-113954086537.log.failed-nodes.txt
 ```
@@ -177,7 +177,7 @@ requires separate setup and must not borrow ambient credentials accidentally.
 Use a fresh report directory per run:
 
 ```powershell
-Set-Location 'D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v017'
+Set-Location '<workspace>\omnigent-v017'
 git status --short
 git branch --show-current
 git rev-parse HEAD

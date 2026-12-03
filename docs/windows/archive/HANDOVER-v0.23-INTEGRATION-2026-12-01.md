@@ -15,7 +15,7 @@ Use this as the opening prompt for a new session. Load the
 - Actions is **enabled** on `MusicPartner/omnigent`, but runs must be
   **dispatched manually** (`gh workflow run ... --ref <branch>`). Do not add
   push or schedule triggers for integration branches.
-- Work in the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`.
+- Work in the single checkout `<workspace>\omnigent`.
   Avoid extra worktrees. If one is needed for a baseline comparison, remove it
   afterwards, and remove its `.venv` junction with `cmd /c rmdir` first. Keep
   branches, stashes and scratch files tidy; scratch goes under `..\_evidence\`.

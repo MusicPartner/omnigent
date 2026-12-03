@@ -585,7 +585,7 @@ ignored by Git. This supersedes the older local build's `2d43e9d9` stamp; the
 previous validation section remains historical evidence for that baseline.
 
 Open two PowerShell terminals in
-`D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v017`.
+`<workspace>\omnigent-v017`.
 In the first:
 
 ```powershell
@@ -836,7 +836,7 @@ Stop the existing Omnigent host and start it from this checkout in a fresh
 PowerShell window, keeping the existing server running at the usual local URL:
 
 ```powershell
-Set-Location D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v017
+Set-Location <workspace>\omnigent-v017
 $env:OMNIGENT_CODEX_WINDOWS_SANDBOX = "unelevated"
 .\.venv\Scripts\omni.exe host --server http://127.0.0.1:6767
 ```

@@ -185,7 +185,10 @@ without asking.
 - `release-test-groups.json` and the pinned steps in `fork-release-ci.yml` are frozen
   against fixtures. New fork test files go only into the fork-owned lists (next to
   `test_native_resume_hint_windows.py`) and into `scripts/windows_safe_pytest.ps1`.
-- Single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`. Scratch and evidence
+- `<workspace>` is the maintainer's local folder that holds the checkout, `_evidence`, `_scripts`
+  and `_artifacts`; real local paths, internal host names, the installer and its URLs stay out
+  of this public repository.
+- Single checkout `<workspace>\omnigent`. Scratch and evidence
   go to `..\_evidence\v024-integration-20261202\`.
 - Sub-agents: Haiku for bulk work, Sonnet for complex work. Verify their diffs yourself.
 - Shell and search: follow "Windows shell and search" in `AGENTS.md` (native PowerShell,

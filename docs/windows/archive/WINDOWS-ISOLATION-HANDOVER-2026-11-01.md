@@ -9,7 +9,7 @@ is recorded below, not inferred future completion.
 
 ## 0. Current state (updated 2026-11-30) — supersedes older statements below
 
-- **Working location:** the single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent` on `windows-parity/v0.20-isolation-p3-p5`, pushed to origin at `eb4523f45`. No other worktrees or local branches exist. All old per-release worktrees were removed; uncommitted work was backed up first (`_evidence\uncommitted-work-backup-20261130`, `_evidence\consolidation-backup-20261130-run2`).
+- **Working location:** the single checkout `<workspace>\omnigent` on `windows-parity/v0.20-isolation-p3-p5`, pushed to origin at `eb4523f45`. No other worktrees or local branches exist. All old per-release worktrees were removed; uncommitted work was backed up first (`_evidence\uncommitted-work-backup-20261130`, `_evidence\consolidation-backup-20261130-run2`).
 - **Isolation commits (oldest → newest):** `02920b3cf` restores 58 upstream workflow files (fork-only `fork-housekeeping.yml`, `fork-release-ci.yml`, `upstream-sync.yml` kept); `b40becf3b` moves fork tests to sibling files; `a8e63446f` bridge uses upstream `shlex`; `e47acb505` bridge hook settings use upstream construction with append-only Windows overrides; `ca3497414` `native/mux.py` `terminal_mux_program`; `b589e8a3c` skill docs for single checkout; `87c7e4d6c` runner/host/server upstream shape; `ac3ac709e` harness leaf modules; `eb4523f45` web fork edits outside upstream hunks.
 - **Remote budget:** the user granted a fresh allowance of **5 coordinated remote rounds, 0 used**. The older "3/5 used, two left" counter in this document is historical.
 - **GitHub Actions:** disabled for the whole `MusicPartner/omnigent` repository by the owner's choice. Do **not** enable it; the user triggers needed runs manually. Pushes run no workflows.
@@ -37,11 +37,11 @@ current-plan Gate 0 closes. No complete census has been executed yet.
 
 ## 2. Authoritative source — the consolidated `omnigent` checkout
 
-**Updated 2026-11-30:** the separate `omnigent-v020-isolation` worktree was removed; this branch is now checked out in `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`, the only working location.
+**Updated 2026-11-30:** the separate `omnigent-v020-isolation` worktree was removed; this branch is now checked out in `<workspace>\omnigent`, the only working location.
 
 | Item | Last verified value |
 | --- | --- |
-| Checkout | `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent` |
+| Checkout | `<workspace>\omnigent` |
 | Branch | `windows-parity/v0.20-isolation-p3-p5` |
 | Local HEAD and live origin (2026-11-30) | `eb4523f45` (pushed to origin) |
 | Origin | `https://github.com/MusicPartner/omnigent.git` |
@@ -299,7 +299,7 @@ Primary maintained files:
   is supplementary and not a durable replacement for the maintained roadmap.
 
 External evidence root:
-`D:\Develop\Source\OpenSource\_AI\Omnigent\_evidence\v020-isolation-implementation-20261101`.
+`<workspace>\_evidence\v020-isolation-implementation-20261101`.
 
 | Evidence | Actual recorded result |
 | --- | --- |
@@ -329,7 +329,7 @@ just for PR media. No human acceptance is asserted in this handover.
 
 > Read `docs/windows/WINDOWS-ISOLATION-HANDOVER-2026-11-01.md` and the maintained
 > `omnigent-release-integration` skill in
-> `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`, the consolidated checkout.
+> `<workspace>\omnigent`, the consolidated checkout.
 > Resume the Windows isolation work from published `eb4523f45` on
 > `windows-parity/v0.20-isolation-p3-p5` (pushed to origin). Reverify source,
 > origin, index and all local edits. The v0.23.0 integration is next: create

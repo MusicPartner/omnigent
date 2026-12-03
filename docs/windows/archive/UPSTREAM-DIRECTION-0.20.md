@@ -73,7 +73,7 @@ changes described below.
 | Previous stable / semantic comparison base | `d43340fec4e7d2d767f319d715e84aa82f4d1bc8`, upstream `v0.19.0` |
 | Actual source/target Git merge base | `71fb9694ecf4b54b37919fbb1acd575dfd28243f` |
 | Upstream main research snapshot only | `9006942724baeafccbc54a042145b9538b5c0637` |
-| Selected worktree / branch | `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent-v020`, `windows-parity/v0.20-integration` |
+| Selected worktree / branch | `<workspace>\omnigent-v020`, `windows-parity/v0.20-integration` |
 
 The merge is committed, followed by the terminal/test and CI commits above;
 there is no current `MERGE_HEAD` or unmerged index state. The recovered release

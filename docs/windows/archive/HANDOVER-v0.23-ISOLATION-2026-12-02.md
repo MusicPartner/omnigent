@@ -151,7 +151,7 @@ W-089 to W-093 are new.
   only the affected workflows, within the round budget. No push or schedule triggers.
 - No PR and no change to `main`. No WSL. No force-push or history rewrite. No `--no-verify`.
   Do not end processes you did not start; never run `kill-server -a`.
-- Single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`. Scratch and
+- Single checkout `<workspace>\omnigent`. Scratch and
   evidence go to `..\_evidence\<topic>-<date>\`. A temporary baseline worktree is allowed
   only for a simultaneous baseline run; remove it, and `cmd /c rmdir` its `.venv` junction first.
 - Commit only when no agent is editing (pre-commit also runs on untracked files). A failed

@@ -80,7 +80,9 @@ generic proposals as established behavior or reuse one-off permissions.
 ## Workspace, branches and cleanup
 
 Work in the single consolidated checkout
-(`D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`). Switch branches in place
+(`<workspace>\omnigent`, where `<workspace>` is the maintainer's local folder that also holds
+`_evidence`, `_scripts` and `_artifacts`). The fork is public: keep real local paths, internal
+host names, keys, the installer and its URLs out of the repository. Switch branches in place
 with `git switch`; do not create a second folder, clone or worktree by default.
 
 - **Before switching:** `git status --short` must be clean. Commit finished work,
