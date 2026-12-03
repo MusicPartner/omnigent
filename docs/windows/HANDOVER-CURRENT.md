@@ -151,6 +151,10 @@ the maintainer's internal host; the maintainer uploads releases manually. Deploy
 maintainer's local `_scripts` folder and user-level skills. Implement as its own batch with a CI
 round, after the validated SHA.
 
+Status 2026-12-03: client implemented and tested locally (W-102); the maintainer's local
+`_scripts\package-omnigent.ps1` builds the MSI with `-Release`, `-UpdateBaseUrl` and
+`-StageUpdateFolder`. Next: CI round for the batch, then the first upload.
+
 ### Background items (do while long runs are going, never instead of step 1)
 
 - Upstream PRs, from fork branches `fix/command-text-helper` (its earlier `server-rest`
