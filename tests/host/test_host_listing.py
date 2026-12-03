@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
 import pytest
@@ -49,9 +48,9 @@ def test_is_untraversable_junction_true_on_permission_error(monkeypatch) -> None
     assert host_listing.is_untraversable_junction("C:/repo") is True
 
 
-def test_host_native_path_matches_abspath_for_absolute_paths() -> None:
-    path = os.path.abspath("repo") + "/subdir/../child"
-    assert host_listing.host_native_path(path) == os.path.abspath(path)
+def test_host_native_path_normalizes_absolute_paths(tmp_path) -> None:
+    path = f"{tmp_path}/subdir/../child"
+    assert host_listing.host_native_path(path) == str(tmp_path / "child")
 
 
 @pytest.mark.windows_only
