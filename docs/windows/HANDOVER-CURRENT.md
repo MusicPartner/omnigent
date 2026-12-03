@@ -1,4 +1,4 @@
-# Current handover: Windows fork, v0.24 integration (2026-12-03, after round 5)
+# Current handover: Windows fork, v0.24 integration (2026-12-03, round 6 running)
 
 Opening prompt for the next session. The v0.23 handovers are archived in
 [archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md](archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md)
@@ -47,13 +47,13 @@ First actions:
 
 | Item | Value |
 | --- | --- |
-| Branch | `windows-parity/v0.24-integration`, HEAD `30355efb2` (local commits `2459f2191`, `c84583d53`, `30355efb2` and the docs are not pushed yet) |
-| Last pushed | `5685ac811` (round 5) |
+| Branch | `windows-parity/v0.24-integration`; round 6 pushes the CTRL_BREAK fix `fd533e5f8` and the docs commit on top of it |
+| Last pushed | round 6 head (see the release record) |
 | Merge commit | `c7d89f736` (parents `5a14531b2`, the v0.23 branch tip, and `0814a5599`, upstream v0.24.0) |
 | Upstream refs | `refs/upstream-release/v0.24.0` = `0814a5599d516862ab6e1bfd5e5c09a31f76c559`; v0.23.0 = `033963227a3b54803ae00c5ef0f0f6fe97f5549d` |
 | Remotes | `origin` (the fork) only; upstream tags live in `refs/upstream-release/*` |
 | Earlier checkpoint | `windows-parity/v0.23-integration` at `5a14531b2` (validated v0.23) |
-| Worktrees | `..\_evidence\upstream-pr-20261202\wt` (`fix/command-text-helper`) and `..\_evidence\upstream-pr-20261203\wt` (`fix/disabled-servers-filelock`); both pushed, keep until the upstream PRs need no local changes |
+| Worktrees | `..\_evidence\upstream-pr-20261202\wt` (`fix/command-text-helper`) and `..\_evidence\upstream-pr-20261203\wt` (`fix/disabled-servers-filelock`); both pushed, keep until the upstream PRs need no local changes. Temporary: `..\omnigent-wt-v023` (`5a14531b2`, baseline runs); remove after round 6 triage |
 
 Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, rounds, audits),
 [OPEN-WORK.md](OPEN-WORK.md) (W-IDs), [SUPPORT-LIMITS.md](SUPPORT-LIMITS.md),
@@ -62,7 +62,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 ## CI rounds and budget
 
 Budget: 15 rounds (10 set 2026-12-02, raised to 15 on 2026-12-03). A round is one push plus
-its manual dispatches. **5 used, 10 left.**
+its manual dispatches. **6 used, 9 left.**
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -70,60 +70,21 @@ its manual dispatches. **5 used, 10 left.**
 | 2 | `c0e65ab61` | fork 46980322603, lint 46980328843 | content-search transport test (moved `_SEARCH_SCRIPT`); fixed `c843c2585` |
 | 3 | `c843c2585` | fork 47076790760, lint 47076796464 | new POSIX-only v0.24 test (W-055); marked `posix_only` |
 | 4 | `c186d77bf` | fork 47084840629, lint 47084845742 | psmux pane-output read race; fixed `8b9f90674` |
-| 5 | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; "Broader Windows unit sweep" died with no summary (see step 1) |
+| 5 | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; "Broader Windows unit sweep" died with no summary (cause and fix in step 1) |
+| 6 | head after `fd533e5f8` | pending | CTRL_BREAK fix; local sweep passes the round 5 test |
 
 ## Next steps (in order)
 
-### 1. Fix the round 5 failure (the only blocker)
+### 1. Fix the round 5 failure (done locally, 2026-12-03)
 
-**What CI shows:** the "Broader Windows unit sweep" step in `.github/workflows/fork-release-ci.yml`
-runs `uv run python -X dev -m pytest tests/inner tests/runtime/harnesses -m "not posix_only"
--p no:cacheprovider -vv --tb=short -ra --junitxml=broader-windows.xml` with
-`PYTHONMALLOC=debug`. On round 5 the process died about 4m20s after collection with no
-pytest summary and no JUnit file. The same step passed on v0.23 in 18 minutes. Read the
-raw log first: `gh run view 47088181528 -R MusicPartner/omnigent --log-failed`, and find
-the last test node it printed.
-
-**What is known locally** (evidence in `..\_evidence\v024-integration-20261202\sweep\`):
-- `sweep.log`: the local sweep stops at
-  `tests/inner/test_claude_sdk_windows_static_helper_session.py::test_windows_static_key_gateway_completes_real_sdk_turns`.
-  (`test_windows_key_file_has_a_protected_current_user_acl` also fails locally; check
-  whether it fails at the v0.23 baseline before treating it as new.)
-- `single.log` (from `run-single.ps1`): run alone, all four SDK turns succeed (the last
-  lines are "Reply: WINDOWS_STATIC_HELPER_OK" and "Strict refreshed-key-only turn
-  authenticated…"). After that, nothing more: no PASSED or FAILED line and no
-  `single-exit.txt`. The runner was stopped by the previous session, so it is **not proven**
-  whether the test hangs in cleanup or the interpreter crashed.
-- The test's cleanup is `await executor.close()`, then `server.should_exit = True`,
-  `worker.join(5)`, then assertions that the CLI process exited and the key-file directory
-  was removed.
-- The test file is identical in v0.23 and v0.24. `claude-agent-sdk` is pinned at 0.2.121 in
-  both releases. `omnigent/inner/claude_sdk_executor.py` changed by 768 insertions and 341
-  deletions between v0.23.0 and v0.24.0, so the executor's close path is the main suspect.
-  The test runs the real Claude CLI installed on the machine (locally 2.1.332).
-
-**Do this, in order, without stopping between steps:**
-1. Rerun the single test in the background with a stack dump on hang:
-   add `-o faulthandler_timeout=60` to the `run-single.ps1` command (keep `-X dev`), set
-   `PYTHONMALLOC=debug` like CI, and write the exit code at the end. Record the PID. The
-   dump shows where cleanup blocks; a missing dump plus a non-zero exit code means a crash.
-2. Run the same test on the v0.23 code: `git worktree add ..\omnigent-wt-v023 5a14531b2`
-   (record it, remove it afterwards), using the main checkout's `.venv` with
-   `PYTHONPATH` pointing at the worktree. Confirm it passes there, on the same Claude CLI.
-3. Diff the close and shutdown path:
-   `git diff refs/upstream-release/v0.23.0 refs/upstream-release/v0.24.0 -- omnigent/inner/claude_sdk_executor.py`
-   (look at `close`, client disconnect, process termination and the API-key-helper key
-   file cleanup), together with the fork wrappers that touch it
-   (`omnigent/_fork/windows_claude_bridge.py`, `omnigent/_fork/windows_launch.py` and their
-   leaf modules; find them with the Grep tool on `claude_sdk_executor`).
-4. Fix the cause in a registry wrapper or leaf module (seam order in the skill), with a test
-   that fails before the fix. Do not skip, mark or weaken the test. If the cause is in
-   upstream code that is wrong on every platform, also note it as an upstream candidate in
-   [UPSTREAM.md](UPSTREAM.md).
-5. Run the whole `tests/inner/test_claude_sdk_windows_*.py` group and
-   `tests/test_fork_patch_guards.py` locally, then run the broader sweep locally in the
-   background (`run-sweep.ps1`) and check it gets past this file.
-
+Cause: v0.24's Claude SDK `close()` force-closes a live CLI, and the fork's Windows
+`terminate_tree` branch sent CTRL_BREAK to a PID that leads no console group, so Windows broke
+every process on the console, pytest included (`0xC000013A`). Fix: CTRL_BREAK only for children
+recorded as group leaders (the harness runner, via a registry patch); other processes use the
+census termination. Details, tests and evidence: "Fix after round 5" in
+[RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md). Local evidence is in
+`..\_evidence\v024-integration-20261202\sweep\` (`ctrl-trace.txt`, `single-fixed.log`,
+`shutdown-before.xml`, `shutdown-after.xml`, `sweep-r6.log`).
 ### 2. Commit and push round 6
 
 - Commit the fix, plus the doc changes that are already in the working tree:
@@ -180,9 +141,8 @@ without asking.
 - Single checkout `D:\Develop\Source\OpenSource\_AI\Omnigent\omnigent`. Scratch and evidence
   go to `..\_evidence\v024-integration-20261202\`.
 - Sub-agents: Haiku for bulk work, Sonnet for complex work. Verify their diffs yourself.
-- Search with the Grep and Glob tools. For `rg` in a terminal, the session PATH can be
-  stale; prefix only that command with
-  `$env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User") + ";" + $env:Path`.
+- Shell and search: follow "Windows shell and search" in `AGENTS.md` (native PowerShell,
+  Grep and Glob tools first, `rg` or `git grep` in a terminal, no PATH edits).
 - New docs carry no PR or issue numbers.
 
 ## Environment notes
@@ -200,8 +160,9 @@ without asking.
 
 ## Open risks
 
-- Round 5 sweep failure (step 1): a Claude SDK session on Windows may not close cleanly in
-  v0.24. This is a product issue, not only a test issue.
+- Round 5 sweep failure: fixed locally (step 1); the round 6 CI run must confirm the broader
+  sweep completes. Upstream v0.24 still terminates the Claude CLI on every close instead of
+  disconnecting it (an upstream candidate in [UPSTREAM.md](UPSTREAM.md)).
 - W-082: Claude model-access launches need a Windows design (they need a sandbox).
 - W-055: disabling MCP servers does not persist on Windows until the upstream locking PR
   lands; the strict MCP test is marked `posix_only` in the registry meanwhile.

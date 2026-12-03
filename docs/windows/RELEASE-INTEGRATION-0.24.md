@@ -87,7 +87,8 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 | 2 | Push plus Fork and Lint dispatch | `c0e65ab61` | fork 46980322603, lint 46980328843 | Lint green. Both contract jobs (native Windows and focused Linux) failed only `test_content_search_rejects_invalid_helper_output`: the fork assertion imported `_SEARCH_SCRIPT` from `omnigent.runner.content_search`, and v0.24 moved it to `omnigent.workspace_content_search` and added `extra_args`, `search_paths` and `time_limit` to the script header. Fixed in `c843c2585` by comparing with `content_search_script("needle")` | 8 |
 | 3 | Push plus Fork and Lint dispatch | `c843c2585` | fork 47076790760, lint 47076796464 | Lint green; focused Linux and contracts green. Native Windows failed only `test_strict_mcp_early_exit_keeps_disables` (2 cases), a new v0.24 test that calls `set_disabled`, which upstream made POSIX-only (fcntl; open work W-055). Marked `posix_only` in the marker registry (`e26783281`) | 7 |
 | 4 | Push plus Fork and Lint dispatch | `c186d77bf` | fork 47084840629, lint 47084845742 | Lint, focused Linux and contracts green; native Windows passed the codex step and failed one psmux test in a later step: a poll read the output file while the pane's `Add-Content` still held it open (`PermissionError`). Both pane-output polls now tolerate the open handle | 6 |
-| 5 | Push plus Fork and Lint dispatch | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; the psmux fix held. Native Windows "Broader Windows unit sweep" (`tests/inner tests/runtime/harnesses`, `-X dev`, `PYTHONMALLOC=debug`) died about 4m20s after collection with no pytest summary and no JUnit file (it passed on v0.23 in 18 minutes). Locally the sweep stops at `tests/inner/test_claude_sdk_windows_static_helper_session.py::test_windows_static_key_gateway_completes_real_sdk_turns`: the SDK turns succeed, then the process stops in cleanup without a result. The test file is unchanged from v0.23. Under investigation | 10 (budget raised to 15) |
+| 5 | Push plus Fork and Lint dispatch | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; the psmux fix held. Native Windows "Broader Windows unit sweep" (`tests/inner tests/runtime/harnesses`, `-X dev`, `PYTHONMALLOC=debug`) died about 4m20s after collection with no pytest summary and no JUnit file (it passed on v0.23 in 18 minutes). Locally the sweep stops at `tests/inner/test_claude_sdk_windows_static_helper_session.py::test_windows_static_key_gateway_completes_real_sdk_turns`: the SDK turns succeed, then the process stops in cleanup without a result. The test file is unchanged from v0.23. Cause: a console-wide CTRL_BREAK from the fork's `terminate_tree` (see "Fix after round 5") | 10 (budget raised to 15) |
+| 6 | Push plus Fork and Lint dispatch | pending | pending | pending | 9 |
 
 Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release, raised to 15 on 2026-12-03 after round 5 (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
@@ -103,6 +104,33 @@ Local commits on top of `c843c2585`, validated in round 4:
 | `44e053051` | Fork-added tests move to `*_windows.py` / `*_fork.py` siblings (W-087); siblings added to fork-owned CI lists; update-check Windows test fixed for v0.24's `env` argument | 15 upstream test files: 691 to 94 fork-added lines, 5 identical to the release |
 
 Trial merge with upstream `main` (`88e22ad55`, 177 commits after v0.24.0): 6 conflicts, all version or lock files; patch guards pass on the merged tree (199).
+
+## Fix after round 5 (2026-12-03)
+
+- **Symptom:** the single test exits with `0xC000013A` (`STATUS_CONTROL_C_EXIT`) about one second
+  after its last turn, with no faulthandler dump; a parent PowerShell received the same break. The
+  v0.23 tree passes the same test on the same Claude CLI.
+- **Cause:** v0.24's `ClaudeSDKExecutor.close()` runs its cleanup in a new task, so
+  `_disconnect_client_state` never matches the connecting task and force-closes the still-running
+  CLI instead of disconnecting it. Force-close calls `_proc.terminate_tree`, whose fork-added
+  Windows branch (W-shutdown) sent `CTRL_BREAK_EVENT` to the CLI PID. The SDK spawns the CLI
+  without `CREATE_NEW_PROCESS_GROUP`, and for a PID that leads no group Windows delivers the break
+  to every process on the console, including pytest. A stack-tracing `os.kill` probe confirmed
+  this call chain.
+- **Fix:** `omnigent/inner/_windows_shutdown.py` records children known to lead their own console
+  group; `terminate_tree` sends CTRL_BREAK only to those and uses the existing census termination
+  for any other process. A registry patch on `HarnessProcessManager._spawn_harness_process` (the
+  only CTRL_BREAK consumer, spawned with `spawn_kwargs()`) records the harness runner.
+- **Tests:** `tests/inner/test_windows_shutdown.py` gains an unregistered-child unit test, a
+  PID-binding test, a spawn-wrapper test, and a real Windows test in a private hidden console. The
+  unit test and the real test fail without the guard (`[4242] == []`; helper exit `3221225786`)
+  and pass with it (27 passed). The SDK session test passes (1 passed, 3.5 s), and the
+  `test_claude_sdk_windows_*` group shows only the pre-existing local ACL failure.
+  `tests/test_fork_patch_guards.py`: 213 passed.
+- **Local-only, pre-existing:** `test_windows_key_file_has_a_protected_current_user_acl` fails on
+  this machine at the v0.23 tree too (`5a14531b2`, temporary worktree `..\omnigent-wt-v023`).
+- **Instructions:** `AGENTS.md` gains a fork section, "Windows shell and search" (requested by the
+  maintainer), which makes it a fork-edited upstream file for later syncs.
 ## Validation evidence
 
 | Source SHA | Platform/selection | Exact command/run URL | Passed/skipped/deselected/errors | Raw summary/JUnit | Limits |

@@ -29,6 +29,7 @@ Live upstream policy and watch list for the Windows fork. Current integration:
 | TEMP and TMP passed to the runner | `736e10435` | `_platform.py` / connect allowlist | Comment on #10934 and #11596 |
 | `PYTHONUTF8` set as Windows-only `setdefault` | `23ef2c6e9` | `cli.py`, host daemon test | Comment on #5852; `b71c1deea` unread |
 | Windows user-shell inventory | none | n/a | Not started (W-043) |
+| v0.24 `ClaudeSDKExecutor.close()` runs cleanup in a new task, so `_disconnect_client_state` always force-closes and terminates a live CLI instead of disconnecting it (the SDK then logs "Fatal error in message reader") | none (observation; the fork only made the Windows termination safe) | `omnigent/inner/claude_sdk_executor.py` | Not filed |
 
 ## Upstream items watched
 

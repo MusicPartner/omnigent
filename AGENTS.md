@@ -215,3 +215,13 @@ instructions:
   not duplicate policy across adapters or add lifecycle metadata to `AgentSpec`.
 - If framework instructions grow beyond a small ordered list, introduce a
   structured `FrameworkInstructions` value at the prompt-composition boundary.
+
+## Windows shell and search
+
+- Use native PowerShell syntax for shell commands.
+- Prefer the built-in Grep and Glob tools for codebase exploration.
+- For shell-based searches, use `rg`, `rg --files` or `git grep` instead of
+  recursive PowerShell pipelines (`Select-String`, recursive `Get-ChildItem`).
+  If `rg` is not on the session PATH, use `git grep` or the Grep tool; do not
+  edit PATH to find it.
+- Minimize search scope, output and unnecessary file reads.
