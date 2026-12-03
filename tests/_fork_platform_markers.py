@@ -1,6 +1,7 @@
 """Fork-owned platform markers applied by node id, keeping upstream test files untouched.
 
-Each entry marks a whole file (no ``::``) or one test (``file::[Class::]name``).
+Each entry marks a whole file (no ``::``), one test (``file::[Class::]name``), one
+parametrized case (``file::name[id]``) or every test in a class (``file::Class``).
 """
 
 from __future__ import annotations
@@ -548,14 +549,57 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "needs native tmux terminals, which are unsupported on Windows",
     ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::test_strict_mcp_early_exit_keeps_disables",
+        "posix_only",
+        "set_disabled persists disabled MCP servers with fcntl only (open work W-055)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_signer_lifecycle.py"
+        "::test_signer_backed_home_is_private_and_outside_workspace",
+        "posix_only",
+        "requires POSIX private signer-home permissions",
+    ),
+    MarkerEntry(
+        "tests/inner/test_model_signer_lifecycle.py"
+        "::test_signer_backed_home_rejects_symlink_temp_root",
+        "posix_only",
+        "requires POSIX private signer-home permissions",
+    ),
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py"
+        "::test_content_search_process_boundaries[timeout]",
+        "posix_only",
+        "fakes ripgrep with an extensionless shebang script, which Windows cannot execute",
+    ),
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py"
+        "::test_content_search_process_boundaries[long-line]",
+        "posix_only",
+        "fakes ripgrep with an extensionless shebang script, which Windows cannot execute",
+    ),
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py"
+        "::test_content_search_read_errors_keep_partial_results",
+        "posix_only",
+        "denies reads with chmod(0), which does not remove read access on Windows",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env_fork.py::TestForkedOSEnvironment",
+        "posix_only",
+        "copy-on-write helper runs are POSIX-only in the fork (kept since the v0.17 replay)",
+    ),
 )
 
 
 def _matches(nodeid: str, target: str) -> bool:
     if "::" not in target:
         return nodeid.startswith(target + "::")
-    # Parametrize ids are appended as ``[...]``; match the bare test name.
-    return nodeid.split("[", 1)[0] == target
+    if "[" in target:
+        # A parametrized case is matched exactly, leaving its sibling cases alone.
+        return nodeid == target
+    # A class target covers its methods; parametrize ids are appended as ``[...]``.
+    return nodeid.split("[", 1)[0] == target or nodeid.startswith(target + "::")
 
 
 @pytest.hookimpl(tryfirst=True)

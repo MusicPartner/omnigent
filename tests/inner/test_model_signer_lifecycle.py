@@ -296,7 +296,6 @@ async def test_signer_backed_home_excludes_host_credential_files(
     await session.close()
 
 
-@pytest.mark.skipif(os.name != "posix", reason="requires POSIX private signer-home permissions")
 async def test_signer_backed_home_is_private_and_outside_workspace(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -325,7 +324,6 @@ async def test_signer_backed_home_is_private_and_outside_workspace(
     assert not codex_home.exists()
 
 
-@pytest.mark.skipif(os.name != "posix", reason="requires POSIX private signer-home permissions")
 async def test_signer_backed_home_rejects_symlink_temp_root(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

@@ -30,6 +30,7 @@ def _defined_names(path: Path) -> set[str]:
     def walk(node: ast.AST, prefix: str) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.ClassDef):
+                found.add(f"{prefix}{child.name}")
                 walk(child, f"{prefix}{child.name}::")
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 found.add(f"{prefix}{child.name}")
@@ -44,7 +45,8 @@ def test_every_entry_resolves_to_a_real_test(entry: registry.MarkerEntry) -> Non
     path = REPO_ROOT / file_part
     assert path.is_file(), f"registry file is gone: {file_part}"
     if test_part:
-        assert test_part in _defined_names(path), f"registry test is gone: {entry.target}"
+        name = test_part.split("[", 1)[0]
+        assert name in _defined_names(path), f"registry test is gone: {entry.target}"
 
 
 def test_entries_are_unique_and_use_known_markers() -> None:
@@ -61,6 +63,33 @@ def test_hook_marks_matching_items_only() -> None:
         _FakeItem(f"{single}[param-1]"),
         _FakeItem(f"{single}_suffix"),
         _FakeItem("tests/unrelated.py::test_any"),
+    ]
+    registry.pytest_collection_modifyitems(items)  # type: ignore[arg-type]
+    assert [i.names() for i in items] == [["posix_only"], ["posix_only"], [], []]
+
+
+def test_parametrized_entry_marks_only_that_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = registry.MarkerEntry("tests/example.py::test_mode[slow]", "posix_only", "example")
+    monkeypatch.setattr(registry, "MARKER_ENTRIES", (entry,))
+    items = [
+        _FakeItem("tests/example.py::test_mode[slow]"),
+        _FakeItem("tests/example.py::test_mode[fast]"),
+        _FakeItem("tests/example.py::test_mode"),
+    ]
+    registry.pytest_collection_modifyitems(items)  # type: ignore[arg-type]
+    assert [i.names() for i in items] == [["posix_only"], [], []]
+
+
+def test_class_entry_marks_every_method_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = registry.MarkerEntry("tests/example.py::TestExample", "posix_only", "example")
+    monkeypatch.setattr(registry, "MARKER_ENTRIES", (entry,))
+    items = [
+        _FakeItem("tests/example.py::TestExample::test_one"),
+        _FakeItem("tests/example.py::TestExample::test_two[param-1]"),
+        _FakeItem("tests/example.py::TestExampleOther::test_one"),
+        _FakeItem("tests/example.py::test_module_level"),
     ]
     registry.pytest_collection_modifyitems(items)  # type: ignore[arg-type]
     assert [i.names() for i in items] == [["posix_only"], ["posix_only"], [], []]
