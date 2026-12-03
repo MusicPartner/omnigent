@@ -88,7 +88,8 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 | 3 | Push plus Fork and Lint dispatch | `c843c2585` | fork 47076790760, lint 47076796464 | Lint green; focused Linux and contracts green. Native Windows failed only `test_strict_mcp_early_exit_keeps_disables` (2 cases), a new v0.24 test that calls `set_disabled`, which upstream made POSIX-only (fcntl; open work W-055). Marked `posix_only` in the marker registry (`e26783281`) | 7 |
 | 4 | Push plus Fork and Lint dispatch | `c186d77bf` | fork 47084840629, lint 47084845742 | Lint, focused Linux and contracts green; native Windows passed the codex step and failed one psmux test in a later step: a poll read the output file while the pane's `Add-Content` still held it open (`PermissionError`). Both pane-output polls now tolerate the open handle | 6 |
 | 5 | Push plus Fork and Lint dispatch | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; the psmux fix held. Native Windows "Broader Windows unit sweep" (`tests/inner tests/runtime/harnesses`, `-X dev`, `PYTHONMALLOC=debug`) died about 4m20s after collection with no pytest summary and no JUnit file (it passed on v0.23 in 18 minutes). Locally the sweep stops at `tests/inner/test_claude_sdk_windows_static_helper_session.py::test_windows_static_key_gateway_completes_real_sdk_turns`: the SDK turns succeed, then the process stops in cleanup without a result. The test file is unchanged from v0.23. Cause: a console-wide CTRL_BREAK from the fork's `terminate_tree` (see "Fix after round 5") | 10 (budget raised to 15) |
-| 6 | Push plus Fork and Lint dispatch | pending | pending | pending | 9 |
+| 6 | Push plus Fork and Lint dispatch | `dcd03a78e` | fork 47113690411, lint 47113697222 | Lint, focused Linux and both terminal-contract jobs green; the CTRL_BREAK fix held. Native Windows was cancelled at its 35-minute job limit while the broader sweep ran (21 minutes into the sweep; v0.23 needed 30 of 35 minutes for the whole job). The interrupted JUnit artifact shows 6,672 cases, 83 failures and 12 errors in 8 files, all in tests new or changed in v0.24 (see "Fix after round 6") | 9 |
+| 7 | Push plus Fork and Lint dispatch | pending | pending | pending | 8 |
 
 Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release, raised to 15 on 2026-12-03 after round 5 (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
@@ -131,6 +132,31 @@ Trial merge with upstream `main` (`88e22ad55`, 177 commits after v0.24.0): 6 con
   this machine at the v0.23 tree too (`5a14531b2`, temporary worktree `..\omnigent-wt-v023`).
 - **Instructions:** `AGENTS.md` gains a fork section, "Windows shell and search" (requested by the
   maintainer), which makes it a fork-edited upstream file for later syncs.
+
+## Fix after round 6 (2026-12-03)
+
+Sources: the round 6 JUnit artifact (`broader-windows-dcd03a78e…`), a local sweep (18m52s; 234
+failing cases, 153 of them only because this machine could not create symlinks), and a rerun with
+Developer Mode on (101 left, matching CI apart from local-only `sh`, ACL and `.pth` cases).
+
+- **Job limit:** `windows-native` `timeout-minutes` 35 → 50. v0.24 selects 6,653 sweep tests
+  (v0.23: 5,587). The workflow policy test pins the new value for that one job only, and a probe
+  confirmed that an unacknowledged timeout change still fails it.
+- **Product fix:** `pi_claude_plugins._read_bytes` refused symlinks only through `O_NOFOLLOW`, which
+  Windows lacks, so a symlinked plugin `package.json` was read. A registry wrapper
+  (`windows_pi.wrap_read_bytes_refusing_links`) refuses it with an `lstat` first. The upstream case
+  `test_unusable_metadata_is_skipped_without_blocking[package-symlink]` and the new
+  `tests/inner/test_pi_claude_plugins_windows.py` fail without it.
+- **Scoped to POSIX (64 registry entries, 93 cases):** upstream v0.24 features or assumptions that
+  do not apply on Windows, each with a stated reason. Upstream skips Pi plugin commands on Windows;
+  Claude model access has no Windows design (W-082, W-098); upstream refuses sandboxed Claude SDK
+  workers on job objects; contained bundle skills need `O_NOFOLLOW`; the launcher-runtime checks
+  belong to the `linux_bwrap`/`darwin_seatbelt` backends only (`_SPAWN_WRAP_BACKENDS`); POSIX path
+  strings, `~user` expansion and `echo` spacing. `tests/inner/test_os_env_windows.py` keeps the
+  explicit-retry contract covered in `cmd.exe` syntax.
+- **Checked and rejected:** a sub-agent reported that the `.pth` launcher validation breaks every
+  Windows install (pywin32 adds `import pywin32_bootstrap`). It runs only for the POSIX spawn-wrap
+  backends, so Windows job-object launches never reach it.
 ## Validation evidence
 
 | Source SHA | Platform/selection | Exact command/run URL | Passed/skipped/deselected/errors | Raw summary/JUnit | Limits |

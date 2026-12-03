@@ -1,4 +1,4 @@
-# Current handover: Windows fork, v0.24 integration (2026-12-03, round 6 running)
+# Current handover: Windows fork, v0.24 integration (2026-12-03, round 7 running)
 
 Opening prompt for the next session. The v0.23 handovers are archived in
 [archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md](archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md)
@@ -47,13 +47,13 @@ First actions:
 
 | Item | Value |
 | --- | --- |
-| Branch | `windows-parity/v0.24-integration`; round 6 pushes the CTRL_BREAK fix `fd533e5f8` and the docs commit on top of it |
-| Last pushed | round 6 head (see the release record) |
+| Branch | `windows-parity/v0.24-integration`; round 7 pushes the round 6 fixes on top of `dcd03a78e` |
+| Last pushed | `dcd03a78e` (round 6); round 7 head in the release record |
 | Merge commit | `c7d89f736` (parents `5a14531b2`, the v0.23 branch tip, and `0814a5599`, upstream v0.24.0) |
 | Upstream refs | `refs/upstream-release/v0.24.0` = `0814a5599d516862ab6e1bfd5e5c09a31f76c559`; v0.23.0 = `033963227a3b54803ae00c5ef0f0f6fe97f5549d` |
 | Remotes | `origin` (the fork) only; upstream tags live in `refs/upstream-release/*` |
 | Earlier checkpoint | `windows-parity/v0.23-integration` at `5a14531b2` (validated v0.23) |
-| Worktrees | `..\_evidence\upstream-pr-20261202\wt` (`fix/command-text-helper`) and `..\_evidence\upstream-pr-20261203\wt` (`fix/disabled-servers-filelock`); both pushed, keep until the upstream PRs need no local changes. Temporary: `..\omnigent-wt-v023` (`5a14531b2`, baseline runs); remove after round 6 triage |
+| Worktrees | `..\_evidence\upstream-pr-20261202\wt` (`fix/command-text-helper`) and `..\_evidence\upstream-pr-20261203\wt` (`fix/disabled-servers-filelock`); both pushed, keep until the upstream PRs need no local changes. The temporary v0.23 baseline worktree was removed after round 6 |
 
 Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, rounds, audits),
 [OPEN-WORK.md](OPEN-WORK.md) (W-IDs), [SUPPORT-LIMITS.md](SUPPORT-LIMITS.md),
@@ -62,7 +62,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 ## CI rounds and budget
 
 Budget: 15 rounds (10 set 2026-12-02, raised to 15 on 2026-12-03). A round is one push plus
-its manual dispatches. **6 used, 9 left.**
+its manual dispatches. **7 used, 8 left** (counting round 7).
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -71,31 +71,34 @@ its manual dispatches. **6 used, 9 left.**
 | 3 | `c843c2585` | fork 47076790760, lint 47076796464 | new POSIX-only v0.24 test (W-055); marked `posix_only` |
 | 4 | `c186d77bf` | fork 47084840629, lint 47084845742 | psmux pane-output read race; fixed `8b9f90674` |
 | 5 | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; "Broader Windows unit sweep" died with no summary (cause and fix in step 1) |
-| 6 | head after `fd533e5f8` | pending | CTRL_BREAK fix; local sweep passes the round 5 test |
+| 6 | `dcd03a78e` | fork 47113690411, lint 47113697222 | Lint and Linux green; Windows job hit its 35-minute limit; 94 v0.24 test failures in the JUnit |
+| 7 | pending | pending | timeout 50, Pi symlink fix, POSIX scoping for 93 cases |
 
 ## Next steps (in order)
 
-### 1. Fix the round 5 failure (done locally, 2026-12-03)
+### 1. Rounds 5 and 6 (done)
 
-Cause: v0.24's Claude SDK `close()` force-closes a live CLI, and the fork's Windows
-`terminate_tree` branch sent CTRL_BREAK to a PID that leads no console group, so Windows broke
-every process on the console, pytest included (`0xC000013A`). Fix: CTRL_BREAK only for children
-recorded as group leaders (the harness runner, via a registry patch); other processes use the
-census termination. Details, tests and evidence: "Fix after round 5" in
-[RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md). Local evidence is in
-`..\_evidence\v024-integration-20261202\sweep\` (`ctrl-trace.txt`, `single-fixed.log`,
-`shutdown-before.xml`, `shutdown-after.xml`, `sweep-r6.log`).
-### 2. Commit and push round 6
+- Round 5: v0.24's Claude SDK `close()` force-closes a live CLI, and the fork's Windows
+  `terminate_tree` sent CTRL_BREAK to a PID that leads no console group, which breaks every
+  process on the console (`0xC000013A`). Fixed in `fd533e5f8` ("Fix after round 5").
+- Round 6: the sweep no longer crashed, but the 35-minute job limit cut it off, and the
+  interrupted JUnit showed 94 failing cases in tests new or changed in v0.24. Round 7 raises the
+  limit to 50 minutes, fixes the Pi plugin symlink refusal on Windows, and scopes 93 cases to POSIX
+  through the marker registry with reasons ("Fix after round 6"). Evidence:
+  `..\_evidence\v024-integration-20261202\sweep\` (`ci-r6-artifact\`, `devmode\`, `r7-local\`,
+  `triage-r6.md`, `triage-posix-r6.md`).
+- Local runs need Developer Mode (enabled 2026-12-03) so tests can create symlinks; the 11 tracked
+  symlinks in the checkout were re-created with `git checkout-index --force`.
 
-- Commit the fix, plus the doc changes that are already in the working tree:
-  `UPSTREAM.md` (filed status), `upstream-prs/disabled-servers-lock-PR.md`, the round 5 row
-  in the release record, and this handover.
-- Push and dispatch Fork release validation and Lint:
+### 2. Round 7 (in progress)
+
+- Push the round 7 commits and dispatch Fork release validation and Lint:
   `gh workflow run fork-release-ci.yml -R MusicPartner/omnigent --ref windows-parity/v0.24-integration`
-  and the Lint workflow. Verify each run's `headSha`. Add the round 6 row before pushing.
-- If a step fails, read the raw log, fix and continue with the next round. Batch all known
-  fixes into one push.
-
+  and `gh workflow run lint.yml ...`. Verify each run's `headSha`.
+- The sweep's console output never reaches the job log (W-099); read the
+  `broader-windows-<sha>` JUnit artifact instead (`gh run download <run> -n broader-windows-<sha>`).
+- If a step fails, read the JUnit or raw log, fix and continue with the next round. Batch all
+  known fixes into one push.
 ### 3. Final-SHA validation
 
 When Fork and Lint are green on one SHA, dispatch Integration, E2E and Docker
@@ -153,6 +156,11 @@ without asking.
   test file names; use generic names.
 - Local pytest: one process per test file with its own `--basetemp` under the evidence
   folder; use `.\.venv\Scripts\python.exe`.
+- On this machine `bash` resolves to `C:\WINDOWS\system32\bash.EXE`, the WSL launcher, and
+  `sh` is missing. `tests/inner/test_os_env.py::test_shell_impl_timeout_includes_exit_code`
+  runs `shutil.which("bash")`, so the 2026-12-03 local sweeps started it (no output; it passes
+  on CI with Git Bash). WSL is not allowed: before local sweeps, put
+  `C:\Program Files\Git\usr\bin` first on PATH for that process, or deselect that test.
 - Linux-flag emulation for marker checks: `-p linux_flags` with `PYTHONPATH` pointing at
   `..\_evidence\central-patches-20261202\plug`.
 - Platform-marker audit: `audit-platform-markers.py --baseline-sha 0814a5599d516862ab6e1bfd5e5c09a31f76c559`.
@@ -160,8 +168,8 @@ without asking.
 
 ## Open risks
 
-- Round 5 sweep failure: fixed locally (step 1); the round 6 CI run must confirm the broader
-  sweep completes. Upstream v0.24 still terminates the Claude CLI on every close instead of
+- Round 5 sweep failure: fixed (step 1); round 6 confirmed the sweep runs to the end.
+  Upstream v0.24 still terminates the Claude CLI on every close instead of
   disconnecting it (an upstream candidate in [UPSTREAM.md](UPSTREAM.md)).
 - W-082: Claude model-access launches need a Windows design (they need a sandbox).
 - W-055: disabling MCP servers does not persist on Windows until the upstream locking PR
