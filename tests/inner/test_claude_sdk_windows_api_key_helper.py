@@ -431,12 +431,8 @@ foreach ($path in @($env:OMNI_TEST_KEY_DIRECTORY, $env:OMNI_TEST_KEY_PATH)) {
         $rules[0].FileSystemRights -ne 'FullControl') { throw 'Wrong rights' }
 }
 Write-Output 'owner-only ACL verified'
-$directory = $env:OMNI_TEST_KEY_DIRECTORY
-$acl = Get-Acl -LiteralPath $directory
-$world = [System.Security.Principal.SecurityIdentifier]::new('S-1-1-0')
-$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($world, 'Read', 'Allow')
-$acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $directory -AclObject $acl
+& icacls.exe $env:OMNI_TEST_KEY_DIRECTORY /grant '*S-1-1-0:(R)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not add a World read entry' }
 """
     try:
         result = subprocess.run(

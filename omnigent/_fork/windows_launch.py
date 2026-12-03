@@ -15,6 +15,12 @@ def _exec_launcher(original: Any, module: Any) -> Any:
     return windows_sandbox_launcher.wrap_exec_launcher(original)
 
 
+def _jobobject_resolve(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_sandbox_policy
+
+    return windows_sandbox_policy.wrap_resolve(original)
+
+
 def _find_system_claude(original: Any, module: Any) -> Any:
     from omnigent.inner import windows_claude_sdk
 
@@ -28,6 +34,15 @@ register(
         _exec_launcher,
         "d6e3075f68957ee3",
         "re-emit the exec launcher so CreateProcess can run it",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.windows_jobobject_sandbox",
+        "WindowsJobObjectSandboxBackend.resolve",
+        _jobobject_resolve,
+        "53e7297f6bf05194",
+        "refuse network, egress and credential-proxy policy a Job Object cannot enforce",
     )
 )
 register(

@@ -37,7 +37,7 @@ First actions:
 ## Definition of done for v0.24
 
 1. One SHA on `windows-parity/v0.24-integration` with green Fork release validation and
-   Lint, then green Integration, E2E and Docker (`publish=false`) on that same SHA.
+   Lint, then green Integration, E2E, E2E UI and Docker (`publish=false`) on that same SHA (v0.23 ran all six; v0.24 round 8 missed E2E UI, run in round 11).
 2. The release record shows that final-SHA validation with run IDs, and this handover is
    updated for human acceptance.
 3. Human acceptance steps (W-008, W-009) are written out for the maintainer; the maintainer
@@ -63,7 +63,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 ## CI rounds and budget
 
 Budget: 15 rounds (10 set 2026-12-02, raised to 15 on 2026-12-03). A round is one push plus
-its manual dispatches. **9 used, 6 left** (counting the documentation-only round 9).
+its manual dispatches. **11 used, 4 left** (counting round 11).
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -76,6 +76,8 @@ its manual dispatches. **9 used, 6 left** (counting the documentation-only round
 | 7 | `a1213aa02` | fork 47123470128, lint 47123476153 | all green; sweep 6,633 tests, 0 failures |
 | 8 | `327f8ae35` | fork 47131734656, lint 47131741520, integration 47131750029, e2e 47131757189, docker 47131762881 | validated; one accepted pre-existing upstream E2E failure |
 | 9 | documentation | no dispatch | final-SHA records, acceptance steps, open items W-100 to W-103 |
+| 10 | `2930a4665` | fork 47147664570, lint 47147670682 | update client, identifier scrub; green |
+| 11 | `54007f011` | fork 47156341564, lint 47156349126, docker 47156357159, integration 47157839665, e2e 47157848958, e2e-ui 47161919311 | release source; all green except W-103 (E2E) and four E2E UI tests that fail identically upstream (47072746422) |
 
 ## Next steps (in order)
 

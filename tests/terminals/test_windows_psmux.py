@@ -991,3 +991,67 @@ async def test_windows_claude_paste_targets_resumed_session(
     finally:
         for instance in reversed(instances):
             await instance.close()
+
+
+@pytest.mark.windows_only
+async def test_psmux_sandboxed_pane_filters_inherited_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(PsmuxTerminalMuxBackend, "validate_available", lambda self: None)
+    monkeypatch.setenv("OMNIGENT_TEST_PANE_SECRET", "leaked")
+    spec = TerminalEnvSpec(
+        command=sys.executable,
+        os_env=OSEnvSpec(
+            type="caller_process",
+            cwd=str(tmp_path),
+            sandbox=OSEnvSandboxSpec(
+                type="windows_jobobject", read_paths=[str(tmp_path)], write_paths=[str(tmp_path)]
+            ),
+        ),
+    )
+    instance, _ = PsmuxTerminalMuxBackend().create("shell", "s1", spec)
+    try:
+        assert isinstance(instance, PsmuxTerminalInstance)
+        assert instance.pane_env_policy is not None and instance.pane_env_policy.active
+        assert instance.sandbox_policy is None
+        proc = AsyncMock()
+        proc.returncode = 0
+        proc.communicate.return_value = (b"", b"")
+        spawn = AsyncMock(return_value=proc)
+        monkeypatch.setattr(
+            psmux_module,
+            "asyncio",
+            SimpleNamespace(create_subprocess_exec=spawn, subprocess=asyncio.subprocess),
+        )
+        await instance.launch(cwd=tmp_path)
+        assert "OMNIGENT_TEST_PANE_SECRET" not in spawn.call_args.kwargs["env"]
+    finally:
+        shutil.rmtree(instance.private_dir, ignore_errors=True)
+
+
+@pytest.mark.windows_only
+def test_psmux_refused_sandbox_policy_removes_instance_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(PsmuxTerminalMuxBackend, "validate_available", lambda self: None)
+    instance_dir = tmp_path / "instance"
+    instance_dir.mkdir()
+    monkeypatch.setattr(
+        psmux_module, "tempfile", SimpleNamespace(mkdtemp=lambda prefix: str(instance_dir))
+    )
+    spec = TerminalEnvSpec(
+        command=sys.executable,
+        os_env=OSEnvSpec(
+            type="caller_process",
+            cwd=str(tmp_path),
+            sandbox=OSEnvSandboxSpec(type="windows_jobobject", allow_network=False),
+        ),
+    )
+    with pytest.raises(ValueError, match="network"):
+        PsmuxTerminalMuxBackend().create("shell", "s1", spec)
+    assert not instance_dir.exists()

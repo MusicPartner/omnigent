@@ -31,6 +31,12 @@ def _model_auth_provenance(original: Any, module: Any) -> Any:
     return wrap_validate_provenance_chain(original)
 
 
+def _private_tokens_file(original: Any, module: Any) -> Any:
+    from omnigent import windows_auth_tokens
+
+    return windows_auth_tokens.wrap_write_tokens_file(original)
+
+
 def _runner_transport_export(name: str) -> Any:
     def export(original: Any, module: Any) -> Any:
         from omnigent.server import windows_runner_transport
@@ -56,6 +62,15 @@ register(
         _model_auth_provenance,
         "46d8fcc522a4712f",
         "refuse credential helpers whose ownership cannot be checked without POSIX user ids",
+    )
+)
+register(
+    Patch(
+        "omnigent.cli_auth",
+        "_write_tokens_file",
+        _private_tokens_file,
+        "97a4ad0c199615eb",
+        "store login tokens with an owner-only DACL; chmod changes no Windows ACL",
     )
 )
 for _name in _RUNNER_TRANSPORT_EXPORTS:

@@ -21,7 +21,7 @@ cleanup and lifecycle control, not the hardened POSIX sandboxes. Source of truth
 - Filesystem read/write policy is not hard-enforced.
 - `allow_network: false` is not a guaranteed network deny.
 - `egress_rules` and `credential_proxy` are unsupported until a backend forces all traffic through the egress proxy.
-- Unsupported combinations fail closed during validation, before runtime, with an actionable message. Check: a spec with `type: windows_jobobject` and `allow_network: false` must fail validation.
+- Unsupported combinations fail closed during validation, before runtime, with an actionable message. Network, egress, credential-proxy, git_ssh and tcp_egress policy on `windows_jobobject` is refused rather than silently ignored. Check: a spec with `type: windows_jobobject` and `allow_network: false` must fail validation.
 - Since v0.24 upstream refuses a sandboxed Claude SDK worker on `windows_jobobject` ("cannot enforce filesystem or network policy"). Claude model access, its owned worker environment and contained bundle skills (which need `O_NOFOLLOW` and directory-relative opens) are therefore not available on Windows (OPEN-WORK W-082, W-098).
 
 ## Terminals (psmux)
@@ -38,7 +38,7 @@ cleanup and lifecycle control, not the hardened POSIX sandboxes. Source of truth
 - Seven native bridges paste with an untargeted `load-buffer`. psmux buffers are session-owned, so these paths are reported unavailable on Windows until a live check passes (`omnigent/native/windows_harness_gate.py`).
 - Cursor on Windows is smoke-tested only (W-051).
 - The agent shell is cmd.exe. The user-shell inventory is open (W-043).
-- Claude debug capture and the Codex startup-prompt keep-alive are deferred (W-063, W-040).
+- Claude debug capture and the Codex startup-prompt keep-alive are deferred (W-062, W-040).
 - Pi: enabled Claude plugins contribute skills and packages on Windows, but not commands. Upstream skips them because Pi names a command after its file and `plugin:command` is not a legal Windows file name (W-097). Plugin metadata symlinks are refused by an `lstat` check before the open, which is not atomic like `O_NOFOLLOW`.
 
 ## Installer

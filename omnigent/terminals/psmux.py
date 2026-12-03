@@ -22,7 +22,7 @@ from omnigent.inner import terminal as terminal_module
 from omnigent.inner.claude_windows import prefer_native_claude_exe
 from omnigent.inner.datamodel import OSEnvSpec, TerminalEnvSpec
 from omnigent.inner.os_env import OSEnvironment, create_os_environment
-from omnigent.inner.sandbox import with_additional_read_roots
+from omnigent.inner.sandbox import SandboxPolicy, resolve_sandbox, with_additional_read_roots
 from omnigent.inner.terminal import (
     TerminalInstance,
     build_terminal_os_env_spec,
@@ -94,6 +94,9 @@ class PsmuxTerminalInstance(TerminalInstance):
     """Terminal instance launched through psmux on native Windows."""
 
     backend_name: str = "psmux"
+    # The active sandbox whose env allowlist filters the pane's inherited environment, as on
+    # POSIX. Kept apart from ``sandbox_policy``, which also turns on terminal model access.
+    pane_env_policy: SandboxPolicy | None = None
 
     @property
     def tmux_target(self) -> str:
@@ -139,6 +142,7 @@ class PsmuxTerminalInstance(TerminalInstance):
             env=self.env,
             env_unset=self.env_unset,
             launch_environment=launch_environment,
+            sandbox_policy=self.pane_env_policy,
         )
 
         executable = prefer_native_claude_exe(shutil.which(self.command) or self.command)
@@ -318,4 +322,14 @@ class PsmuxTerminalMuxBackend:
             tmux_start_on_attach=spec.tmux_start_on_attach,
             keep_alive_after_exit=spec.keep_alive_after_exit,
         )
+        sandbox_spec = effective_os_env.sandbox
+        if sandbox_spec is not None and sandbox_spec.type != "none":
+            try:
+                policy = getattr(os_env, "sandbox", None) or resolve_sandbox(effective_os_env, cwd)
+            except BaseException:
+                # A policy Windows cannot enforce is refused; leave no instance dir behind.
+                shutil.rmtree(private_dir, ignore_errors=True)
+                raise
+            if policy.active:
+                instance.pane_env_policy = policy
         return instance, cwd
