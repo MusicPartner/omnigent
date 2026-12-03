@@ -51,6 +51,7 @@ import {
   listingFilter,
   normalizeTypedPath,
   parentOf,
+  upTargetOf,
 } from "./hostPaths";
 import { workspaceBreadcrumbItems, workspaceBreadcrumbSeparator } from "./workspaceBreadcrumbs";
 
@@ -396,7 +397,7 @@ export function WorkspacePicker({
     }
   }, [currentAbsolute]);
 
-  const parent = parentOf(currentAbsolute);
+  const parent = upTargetOf(currentAbsolute);
 
   // Filter from the search field, else the path bar (a fragment or a path into this folder).
   const searchFilter = listingFilter(searchInput, currentAbsolute, resolvedHome);

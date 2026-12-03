@@ -128,6 +128,20 @@ export function parentOf(absolutePath: string): string | null {
 }
 
 /**
+ * Target of the folder picker's up button.
+ *
+ * Like {@link parentOf}, except a Windows drive root such as ``C:\\`` goes
+ * up to ``"/"``, which a Windows host lists as its drives, so every drive
+ * stays reachable.
+ *
+ * @param absolutePath Absolute path or empty string.
+ * @returns Path to open, or ``null`` when there is nothing above.
+ */
+export function upTargetOf(absolutePath: string): string | null {
+  return /^[A-Za-z]:[\\/]?$/.test(absolutePath) ? "/" : parentOf(absolutePath);
+}
+
+/**
  * Normalize a path the user typed into the path input.
  *
  * Trims whitespace, expands a leading ``~`` against the resolved

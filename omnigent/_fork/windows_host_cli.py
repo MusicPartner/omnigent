@@ -171,3 +171,20 @@ for _name, _fingerprint in (
             "skip the Windows popup when pwsh is unavailable",
         )
     )
+
+
+def _host_list_dir(original: Any, module: Any) -> Any:
+    from omnigent.host.host_listing import wrap_handle_list_dir
+
+    return wrap_handle_list_dir(module, original)
+
+
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._handle_list_dir",
+        _host_list_dir,
+        "4e45f3df65a54eef",
+        "list the host's drives for the folder browser's root on Windows",
+    )
+)

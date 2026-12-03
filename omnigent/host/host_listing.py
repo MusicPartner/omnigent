@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import os
+from collections.abc import Callable
+from typing import Any, cast
+
+from omnigent._platform import IS_WINDOWS
 
 
 def is_untraversable_junction(path: str) -> bool:
@@ -20,8 +25,43 @@ def is_untraversable_junction(path: str) -> bool:
 
 
 def host_native_path(path: str) -> str:
-    """Normalize a path to host-native separator spelling.
+    """Normalize a path to host-native spelling, drive included on Windows.
 
-    DirEntry paths can mix separators when input used URL-style slashes.
+    DirEntry paths can mix separators when input used URL-style slashes, and a listing of
+    a rooted path without a drive on Windows yields paths without the drive letter.
     """
-    return os.path.normpath(path)
+    native = os.path.abspath(path)
+    drive, rest = os.path.splitdrive(native)
+    # One spelling per drive (``D:`` not ``d:``) so recents and breadcrumbs match.
+    return drive.upper() + rest if len(drive) == 2 else native
+
+
+# A browser asking for "/" on a Windows host gets the drives, so every drive is reachable.
+_DRIVE_LIST_PATHS = frozenset({"/", "\\"})
+
+
+def wrap_handle_list_dir(module: Any, original: Callable[..., Any]) -> Callable[..., Any]:
+    """List the host's drives for the virtual root ``/`` on Windows."""
+
+    @functools.wraps(original)
+    def handle_list_dir(self: Any, frame: Any) -> Any:
+        if not IS_WINDOWS or frame.path.strip() not in _DRIVE_LIST_PATHS:
+            return original(self, frame)
+        # Windows-only in the os module, so not in the type stubs other platforms use.
+        list_drives = cast(Callable[[], list[str]], vars(os)["listdrives"])
+        entries = [
+            module.HostListDirEntry(
+                name=drive, path=drive, type="directory", bytes=None, modified_at=0
+            )
+            for drive in list_drives()
+            if os.path.isdir(drive)  # skips drives with no media
+        ]
+        return module._paginate_list_dir(
+            entries=entries,
+            request_id=frame.request_id,
+            limit=frame.limit,
+            after=frame.after,
+            before=frame.before,
+        )
+
+    return handle_list_dir

@@ -8,6 +8,7 @@ import {
   normalizeTypedPath,
   parentOf,
   resolveWorkspacePath,
+  upTargetOf,
 } from "./hostPaths";
 
 describe("host path helpers", () => {
@@ -16,6 +17,14 @@ describe("host path helpers", () => {
     expect(parentOf("C:\\Users\\me")).toBe("C:\\Users");
     expect(joinPath("C:\\", " child ")).toBe("C:\\child");
     expect(listingFilter("c:\\users\\alice\\pro", "C:\\Users\\Alice")).toBe("pro");
+  });
+
+  it("goes up from a Windows drive root to the drive list", () => {
+    expect(upTargetOf("C:\\")).toBe("/");
+    expect(upTargetOf("D:/")).toBe("/");
+    expect(upTargetOf("C:\\Users")).toBe("C:\\");
+    expect(upTargetOf("/")).toBeNull();
+    expect(upTargetOf("/home/me")).toBe("/home");
   });
 
   it("keeps POSIX backslashes as characters and comparisons case-sensitive", () => {
