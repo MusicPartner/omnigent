@@ -77,7 +77,7 @@ PARTLY DONE, SUPERSEDED-IN-PART. Closed as obsolete and omitted: G8, I15, I18, I
 | W-052 | I35 | Pane reaper `"main"` hard-coded target | `runner/app.py` | HIGH | DONE (`b6674b445`; `"main"` kept as fallback) |
 | W-053 | I36 | psmux orphan sweep and owner claim; always attempt `kill-server` in `close()` | RELEASE-0.23 Batch B | HIGH | DONE (`0b9824742`, `8145d5312`) |
 | W-054 | I38 | Retire fork eager unsandboxed tmpdir `elif` (upstream lazy creation #13957) | RELEASE-0.23 Batch B | MEDIUM | DONE (`ef40dc69c`) |
-| W-055 | I39 | MCP `set_disabled` cannot persist on Windows (fcntl only); candidate `msvcrt.locking` A v0.24 test that calls `set_disabled` directly (`test_strict_mcp_early_exit_keeps_disables`) is `posix_only` in the marker registry, citing this item (2026-12-03). | session2 §5 | MEDIUM | DEFERRED |
+| W-055 | I39 | MCP `set_disabled` cannot persist on Windows (fcntl only); candidate `msvcrt.locking` A v0.24 test that calls `set_disabled` directly (`test_strict_mcp_early_exit_keeps_disables`) is `posix_only` in the marker registry, citing this item (2026-12-03). Upstream proposal drafted and validated on Windows (2026-12-03): use the shared `filelock.FileLock` in `set_disabled` ([draft](upstream-prs/disabled-servers-lock-PR.md)); the fork adds no code meanwhile. | session2 §5 | MEDIUM | DEFERRED |
 | W-056 | I40 | `pi_mcp` private-file ACL relies on inherited ACLs on Windows | session2 §5 | LOW | OPEN |
 | W-057 | I41 | Web and Electron Windows path linkification (`startsWith("/")`), cosmetic | session2 §5 | LOW | OPEN |
 | W-058 | I42 | `docker-build.yml` `image_tag` default `0.20.0.mp` is stale; keep `publish=false` | session2 §5 | LOW | DEFERRED |

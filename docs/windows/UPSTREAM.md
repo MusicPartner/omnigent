@@ -17,6 +17,7 @@ Live upstream policy and watch list for the Windows fork. Current integration:
 | Proposal | Upstream text | Fork impact | Status |
 | --- | --- | --- | --- |
 | One helper for host command strings and TOML values (`omnigent/command_text.py`); fixes Kimi hooks TOML and Codex MCP overrides for paths with `'`, `"`, `\` or emoji | [command-text-PR.md](upstream-prs/command-text-PR.md) | [command-text-integration-impact.md](upstream-prs/command-text-integration-impact.md): −22 source edits, −10 patches (net −7), about −250 to −330 fork lines | Drafted 2026-12-02; sending is a maintainer decision |
+| Lock the disabled-MCP-servers file with the shared `filelock.FileLock` instead of `fcntl`, so `set_disabled` works on every host | [disabled-servers-lock-PR.md](upstream-prs/disabled-servers-lock-PR.md) | Part E of the same file: closes W-055 with no fork code | Drafted and validated on Windows 2026-12-03; sending is a maintainer decision |
 
 ## Fork fixes that are upstream candidates
 
