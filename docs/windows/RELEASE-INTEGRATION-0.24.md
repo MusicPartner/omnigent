@@ -90,7 +90,7 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 | 5 | Push plus Fork and Lint dispatch | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; the psmux fix held. Native Windows "Broader Windows unit sweep" (`tests/inner tests/runtime/harnesses`, `-X dev`, `PYTHONMALLOC=debug`) died about 4m20s after collection with no pytest summary and no JUnit file (it passed on v0.23 in 18 minutes). Locally the sweep stops at `tests/inner/test_claude_sdk_windows_static_helper_session.py::test_windows_static_key_gateway_completes_real_sdk_turns`: the SDK turns succeed, then the process stops in cleanup without a result. The test file is unchanged from v0.23. Cause: a console-wide CTRL_BREAK from the fork's `terminate_tree` (see "Fix after round 5") | 10 (budget raised to 15) |
 | 6 | Push plus Fork and Lint dispatch | `dcd03a78e` | fork 47113690411, lint 47113697222 | Lint, focused Linux and both terminal-contract jobs green; the CTRL_BREAK fix held. Native Windows was cancelled at its 35-minute job limit while the broader sweep ran (21 minutes into the sweep; v0.23 needed 30 of 35 minutes for the whole job). The interrupted JUnit artifact shows 6,672 cases, 83 failures and 12 errors in 8 files, all in tests new or changed in v0.24 (see "Fix after round 6") | 9 |
 | 7 | Push plus Fork and Lint dispatch | `a1213aa02` | fork 47123470128, lint 47123476153 | All green: Lint, both terminal-contract jobs, focused Linux, native Windows (broader sweep 6,633 tests, 0 failures, 0 errors, 557 skipped, 20.5 minutes; job 32m50s of 50) and both Windows artifact builds | 8 |
-| 8 | Push (skill update, `AGENTS.fork.md`, records) plus Fork, Lint, Integration, E2E and Docker (`publish=false`) on one SHA | pending | pending | pending | 7 |
+| 8 | Push (skill update, `AGENTS.fork.md`, records) plus Fork, Lint, Integration, E2E and Docker (`publish=false`) on one SHA | `327f8ae35` | fork 47131734656, lint 47131741520, integration 47131750029, e2e 47131757189, docker 47131762881 | Fork, Lint, Integration and Docker green (GHCR publish job skipped). E2E: 7 of 8 shards green; shard 4 failed only `test_pi_compacted_session_resumes_compacted_after_restart`, a pre-existing upstream nightly failure (accepted by the maintainer 2026-12-03, see Validation evidence) | 7 |
 
 Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release, raised to 15 on 2026-12-03 after round 5 (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
@@ -162,11 +162,16 @@ Developer Mode on (101 left, matching CI apart from local-only `sh`, ACL and `.p
 
 | Source SHA | Platform/selection | Exact command/run URL | Passed/skipped/deselected/errors | Raw summary/JUnit | Limits |
 | --- | --- | --- | --- | --- | --- |
-| pending | pending | pending | pending | pending | pending |
+| `327f8ae35` | Fork release validation (Windows native, focused Linux, contracts, artifacts) | https://github.com/MusicPartner/omnigent/actions/runs/47131734656 | broader Windows sweep 6,633 tests, 0 failures, 0 errors, 557 skipped (20.7 min) | `broader-windows-327f8ae35…` JUnit | sweep console output is not in the job log (W-099) |
+| `327f8ae35` | Lint | https://github.com/MusicPartner/omnigent/actions/runs/47131741520 | green | job log | none |
+| `327f8ae35` | Integration | https://github.com/MusicPartner/omnigent/actions/runs/47131750029 | green | job log | none |
+| `327f8ae35` | E2E (full pass including nightly, 8 shards) | https://github.com/MusicPartner/omnigent/actions/runs/47131757189 | 7 shards green; shard 4: 122 passed, 1 failed, 31 skipped | shard logs and server logs artifact | accepted exception below |
+| `327f8ae35` | Docker build, `publish=false` | https://github.com/MusicPartner/omnigent/actions/runs/47131762881 | build and smoke green; publish job skipped | `omnigent-server-327f8ae35…` image (kept until 2026-12-10) | not published |
 
-- Input closure unchanged since earlier checks, with path/diff evidence: pending.
-- Earlier runs not relabeled as final-source results: pending.
-- Policy-blocked scope, independent permitted checks and unrun hooks: pending.
+- Accepted exception (maintainer, 2026-12-03): `tests/e2e/test_pi_compact_restart_resume.py::test_pi_compacted_session_resumes_compacted_after_restart` fails with "maximum context length is 32768 tokens, however you requested 33676 tokens". Upstream's scheduled full E2E fails on the same test with the same error every day since at least 2026-11-26 (runs 47072284463, 46847218759); the test is unchanged since v0.23, the fork's Pi changes do not touch context handling on Linux, and the Pi CLI is pinned at 1.3.0. Not skipped or weakened; watched as W-103.
+- Input closure: round 8 (`327f8ae35`) differs from the fully green round 7 (`a1213aa02`) only in `.claude/skills/omnigent-release-integration/**`, `AGENTS.md`, `AGENTS.fork.md` and two files under `docs/windows/`; round 8 re-ran every workflow on its own SHA anyway.
+- Earlier runs are not relabeled: rounds 1 to 7 stay results for their own SHAs.
+- Local-only, not CI: the key-file ACL test fails on this workstation at v0.23 too; `test_shell_impl_timeout_includes_exit_code` resolves `bash` to the WSL launcher on this workstation and is not run locally (handover environment notes).
 
 ## Human acceptance
 

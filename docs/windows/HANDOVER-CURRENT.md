@@ -1,4 +1,4 @@
-# Current handover: Windows fork, v0.24 integration (2026-12-03, round 8 running)
+# Current handover: Windows fork, v0.24 integration (2026-12-03, v0.24 validated; awaiting human acceptance)
 
 Opening prompt for the next session. The v0.23 handovers are archived in
 [archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md](archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md)
@@ -47,8 +47,8 @@ First actions:
 
 | Item | Value |
 | --- | --- |
-| Branch | `windows-parity/v0.24-integration`; round 8 pushes the skill update, `AGENTS.fork.md` and records on top of `a1213aa02` |
-| Last pushed | `a1213aa02` (round 7, Fork and Lint green); round 8 head in the release record |
+| Branch | `windows-parity/v0.24-integration`; validated SHA `327f8ae35` (round 8); later commits are documentation and skills only |
+| Last pushed | round 9 (documentation only, see the release record) |
 | Merge commit | `c7d89f736` (parents `5a14531b2`, the v0.23 branch tip, and `0814a5599`, upstream v0.24.0) |
 | Upstream refs | `refs/upstream-release/v0.24.0` = `0814a5599d516862ab6e1bfd5e5c09a31f76c559`; v0.23.0 = `033963227a3b54803ae00c5ef0f0f6fe97f5549d` |
 | Remotes | `origin` (the fork) only; upstream tags live in `refs/upstream-release/*` |
@@ -62,7 +62,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 ## CI rounds and budget
 
 Budget: 15 rounds (10 set 2026-12-02, raised to 15 on 2026-12-03). A round is one push plus
-its manual dispatches. **8 used, 7 left** (counting round 8).
+its manual dispatches. **9 used, 6 left** (counting the documentation-only round 9).
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -73,7 +73,8 @@ its manual dispatches. **8 used, 7 left** (counting round 8).
 | 5 | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; "Broader Windows unit sweep" died with no summary (cause and fix in step 1) |
 | 6 | `dcd03a78e` | fork 47113690411, lint 47113697222 | Lint and Linux green; Windows job hit its 35-minute limit; 94 v0.24 test failures in the JUnit |
 | 7 | `a1213aa02` | fork 47123470128, lint 47123476153 | all green; sweep 6,633 tests, 0 failures |
-| 8 | pending | pending | final-SHA validation: Fork, Lint, Integration, E2E, Docker (`publish=false`) |
+| 8 | `327f8ae35` | fork 47131734656, lint 47131741520, integration 47131750029, e2e 47131757189, docker 47131762881 | validated; one accepted pre-existing upstream E2E failure |
+| 9 | documentation | no dispatch | final-SHA records, acceptance steps, open items W-100 to W-103 |
 
 ## Next steps (in order)
 
@@ -91,28 +92,64 @@ its manual dispatches. **8 used, 7 left** (counting round 8).
 - Local runs need Developer Mode (enabled 2026-12-03) so tests can create symlinks; the 11 tracked
   symlinks in the checkout were re-created with `git checkout-index --force`.
 
-### 2. Round 7 (done, green) and round 8 (final-SHA validation, in progress)
+### 2. Rounds 7 and 8 (done)
 
-- Round 7 (`a1213aa02`) was all green: Fork release validation 47123470128 and Lint
-  47123476153, broader sweep 6,633 tests with 0 failures.
-- Round 8 pushes only documentation and the skill update, then dispatches all five workflows on
-  the new head: `fork-release-ci.yml`, `lint.yml`, `integration.yml`, `e2e.yml` and
-  `docker-build.yml -f publish=false`. Verify every run's `headSha`; their run IDs are in the
-  release record.
-- The sweep's console output never reaches the job log (W-099); read the
-  `broader-windows-<sha>` JUnit artifact (`gh run download <run> -n broader-windows-<sha>`).
-- If a step fails, read the JUnit or raw log, fix and continue with the next round.
-### 3. Final-SHA validation
+- Round 7 (`a1213aa02`): Fork release validation and Lint all green.
+- Round 8 (`327f8ae35`, the validated SHA): Fork, Lint, Integration and Docker (`publish=false`)
+  green; E2E green except one pre-existing upstream nightly failure, accepted by the maintainer on
+  2026-12-03 (release record, Validation evidence; watched as W-103).
 
-When Fork and Lint are green on one SHA, dispatch Integration, E2E and Docker
-(`publish=false`) on that SHA as one round. Record the run IDs and results in the release
-record.
+### 3. Final-SHA validation (done)
 
-### 4. Hand over for human acceptance
+Recorded in [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) with run IDs. Later commits
+on the branch are documentation and skills only.
 
-Write the W-008 and W-009 steps (from `windows-lessons.md` "Human acceptance") with the
-artifact links of the validated SHA into this file, then stop: acceptance is the
-maintainer's.
+### 4. Human acceptance (maintainer; W-008, W-009)
+
+Artifacts of the validated SHA `327f8ae357e1f2e8a5abac483e0b261304f9d5f5` (kept until 2027-01-02):
+[CLI bundle](https://github.com/MusicPartner/omnigent/actions/runs/47131734656/artifacts/15744241026)
+and [desktop ZIP](https://github.com/MusicPartner/omnigent/actions/runs/47131734656/artifacts/15743246201).
+Use an isolated state or back up `%USERPROFILE%\.omnigent` first; do not downgrade against a
+migrated database without restoring the backup.
+
+1. Identity (W-009): extract the CLI bundle to a new folder; `BUNDLE-PROVENANCE.json` shows
+   `source_sha` `327f8ae357e1…` and `expected_version` `0.24.0`. Run `INSTALL.cmd`, open a new
+   PowerShell, then `where.exe omni`, `omni --version` (0.24.0) and `(Get-Command omni).Source`.
+   Start the server and note the printed UI URL; record executable, command, version and URL.
+2. Workspaces: a folder on another drive with a space and non-ASCII characters; check
+   breadcrumbs and worktrees.
+3. Fresh Claude, Codex and Copilot sessions with economical models: trust prompt and startup,
+   rendering, cursor, Escape and window resize.
+4. Two panes: short, multiline and a 20 KB paste; resume a chat.
+5. Native PowerShell `Start-Sleep -Seconds 30`, Stop Session, then send another message without
+   opening the terminal.
+6. A file edit shows the original content; hooks fire.
+7. Desktop: unzip the desktop artifact and start `Omnigent Dev.exe` while an independent `omni`
+   runs in a terminal. Quit the desktop app: only its own work exits and the independent CLI
+   survives.
+8. Small image and ZIP reads, Stop and resume in the vendor sandbox.
+9. Optional: build the MSI with the maintainer's local release skill (steps 1 to 3 and 5, no
+   publishing) and check install, the CLI/Desktop feature choice, Change and uninstall.
+
+Record pass, fail or not performed for each item in the release record's "Human acceptance".
+Rollback: `UNINSTALL.cmd` from the bundle, delete the desktop folder, restore the backup.
+
+### 5. After acceptance, before the v0.25 merge: reduce the footprint (W-101, W-100)
+
+Approved by the maintainer on 2026-12-03. Follow OPEN-WORK W-101: mechanical marker and plugin
+moves and verified reverts first, then sibling test files, then product code to registry
+wrappers and leaf calls. Fix W-100 (Windows-only spawn arguments) in the same batch. Use
+low-cost sub-agents for the mechanical moves and verify every diff. Upstream PRs need the
+maintainer's approval for each one. Record the footprint numbers before and after.
+
+### 6. Self-hosted updates (W-102, approved 2026-12-03)
+
+Design approved by the maintainer: the MSI is the single update unit for the CLI and the
+desktop app; each fork build gets its own version; files are served as a static folder from
+the maintainer's internal host; the maintainer uploads releases manually. Deployment details
+(host names, registry, release skill, PRD) are kept outside this public repository, in the
+maintainer's local `_scripts` folder and user-level skills. Implement as its own batch with a CI
+round, after the validated SHA.
 
 ### Background items (do while long runs are going, never instead of step 1)
 
