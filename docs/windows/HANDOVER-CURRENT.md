@@ -1,4 +1,4 @@
-# Current handover: Windows fork, v0.24 integration (2026-12-03, round 7 running)
+# Current handover: Windows fork, v0.24 integration (2026-12-03, round 8 running)
 
 Opening prompt for the next session. The v0.23 handovers are archived in
 [archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md](archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md)
@@ -47,8 +47,8 @@ First actions:
 
 | Item | Value |
 | --- | --- |
-| Branch | `windows-parity/v0.24-integration`; round 7 pushes the round 6 fixes on top of `dcd03a78e` |
-| Last pushed | `dcd03a78e` (round 6); round 7 head in the release record |
+| Branch | `windows-parity/v0.24-integration`; round 8 pushes the skill update, `AGENTS.fork.md` and records on top of `a1213aa02` |
+| Last pushed | `a1213aa02` (round 7, Fork and Lint green); round 8 head in the release record |
 | Merge commit | `c7d89f736` (parents `5a14531b2`, the v0.23 branch tip, and `0814a5599`, upstream v0.24.0) |
 | Upstream refs | `refs/upstream-release/v0.24.0` = `0814a5599d516862ab6e1bfd5e5c09a31f76c559`; v0.23.0 = `033963227a3b54803ae00c5ef0f0f6fe97f5549d` |
 | Remotes | `origin` (the fork) only; upstream tags live in `refs/upstream-release/*` |
@@ -62,7 +62,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 ## CI rounds and budget
 
 Budget: 15 rounds (10 set 2026-12-02, raised to 15 on 2026-12-03). A round is one push plus
-its manual dispatches. **7 used, 8 left** (counting round 7).
+its manual dispatches. **8 used, 7 left** (counting round 8).
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -72,7 +72,8 @@ its manual dispatches. **7 used, 8 left** (counting round 7).
 | 4 | `c186d77bf` | fork 47084840629, lint 47084845742 | psmux pane-output read race; fixed `8b9f90674` |
 | 5 | `5685ac811` | fork 47088181528, lint 47088188350 | Lint green; "Broader Windows unit sweep" died with no summary (cause and fix in step 1) |
 | 6 | `dcd03a78e` | fork 47113690411, lint 47113697222 | Lint and Linux green; Windows job hit its 35-minute limit; 94 v0.24 test failures in the JUnit |
-| 7 | pending | pending | timeout 50, Pi symlink fix, POSIX scoping for 93 cases |
+| 7 | `a1213aa02` | fork 47123470128, lint 47123476153 | all green; sweep 6,633 tests, 0 failures |
+| 8 | pending | pending | final-SHA validation: Fork, Lint, Integration, E2E, Docker (`publish=false`) |
 
 ## Next steps (in order)
 
@@ -90,15 +91,17 @@ its manual dispatches. **7 used, 8 left** (counting round 7).
 - Local runs need Developer Mode (enabled 2026-12-03) so tests can create symlinks; the 11 tracked
   symlinks in the checkout were re-created with `git checkout-index --force`.
 
-### 2. Round 7 (in progress)
+### 2. Round 7 (done, green) and round 8 (final-SHA validation, in progress)
 
-- Push the round 7 commits and dispatch Fork release validation and Lint:
-  `gh workflow run fork-release-ci.yml -R MusicPartner/omnigent --ref windows-parity/v0.24-integration`
-  and `gh workflow run lint.yml ...`. Verify each run's `headSha`.
+- Round 7 (`a1213aa02`) was all green: Fork release validation 47123470128 and Lint
+  47123476153, broader sweep 6,633 tests with 0 failures.
+- Round 8 pushes only documentation and the skill update, then dispatches all five workflows on
+  the new head: `fork-release-ci.yml`, `lint.yml`, `integration.yml`, `e2e.yml` and
+  `docker-build.yml -f publish=false`. Verify every run's `headSha`; their run IDs are in the
+  release record.
 - The sweep's console output never reaches the job log (W-099); read the
-  `broader-windows-<sha>` JUnit artifact instead (`gh run download <run> -n broader-windows-<sha>`).
-- If a step fails, read the JUnit or raw log, fix and continue with the next round. Batch all
-  known fixes into one push.
+  `broader-windows-<sha>` JUnit artifact (`gh run download <run> -n broader-windows-<sha>`).
+- If a step fails, read the JUnit or raw log, fix and continue with the next round.
 ### 3. Final-SHA validation
 
 When Fork and Lint are green on one SHA, dispatch Integration, E2E and Docker
