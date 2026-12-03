@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
@@ -21,3 +23,21 @@ def test_spawn_env_uses_native_windows_shell_quoting(
     env = _build_acp_cli_spawn_env(_spec("fakecli"), harness="fakecli")
 
     assert env["HARNESS_ACP_COMMAND"] == '"C:/Program Files/Omnigent/fakecli.exe" agent stdio'
+
+
+def test_login_command_uses_native_windows_shell_quoting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.native import shell as native_shell
+
+    install = dataclasses.replace(
+        _FAKE_ROW.install, login_args=("login", "--profile", "work account")
+    )
+    row = dataclasses.replace(_FAKE_ROW, install=install)
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
+
+    assert row.login_command == 'fakecli login --profile "work account"'
+
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
+
+    assert row.login_command == "fakecli login --profile 'work account'"

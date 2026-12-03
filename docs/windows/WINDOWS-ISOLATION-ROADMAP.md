@@ -39,7 +39,7 @@ Rules:
 Limits:
 
 - Branches in the middle of an upstream body stay as one call into a leaf.
-- Properties are not yet supported by the registry. Two harness properties still carry fork edits.
+- Properties are supported since 2026-12-03: a patch on `Class.prop` wraps the getter and keeps the setter, deleter and docstring (use `functools.wraps`). The two former property edits are now patches.
 - Only `cli.py` is patched for `python -m`. Other `python -m` modules are not patched; the guard
   test covers them.
 - The registry holds 49 patches. 36 of them are unguarded (no fingerprint). These are injected

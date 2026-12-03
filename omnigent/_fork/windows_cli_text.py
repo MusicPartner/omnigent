@@ -1,4 +1,4 @@
-"""Windows command rendering for self-upgrade and the native resume hint."""
+"""Windows command rendering for self-upgrade, the resume hint and setup command text."""
 
 # ruff: noqa: ARG001
 
@@ -28,6 +28,12 @@ def _run_upgrade(original: Any, module: Any) -> Any:
     from omnigent import windows_update
 
     return windows_update.wrap_run_upgrade(vars(module), original)
+
+
+def _requote_shell_text(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_command_text
+
+    return windows_command_text.requote_shell_text(original)
 
 
 def _format_resume(original: Any, module: Any) -> Any:
@@ -67,3 +73,16 @@ register(
         "render the resume command for PowerShell",
     )
 )
+for _module, _attr, _fingerprint in (
+    ("omnigent.acp_cli_harnesses", "AcpCliHarness.login_command", "0870e4541730e283"),
+    ("omnigent.onboarding.openclaw_config", "OpenClawAgentEntry.command_line", "8711c50dd407bcda"),
+):
+    register(
+        Patch(
+            _module,
+            _attr,
+            _requote_shell_text,
+            _fingerprint,
+            "quote setup command text for the Windows shell",
+        )
+    )

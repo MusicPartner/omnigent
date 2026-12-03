@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import ast
+import functools
 import importlib
 import re
 import sys
 import types
 import warnings
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -45,6 +47,7 @@ def test_patch_is_installed(patch: patches.Patch) -> None:
     assert name in vars(owner)
     if patch.fingerprint is not None:
         current = vars(owner)[name]
+        current = current.fget if isinstance(current, property) else current
         current = getattr(current, "__func__", current)
         assert hasattr(current, patches._ORIGINAL_ATTR), f"{patch.key} is not wrapped"
     assert any(key == patch.key for key, _ in patches._APPLIED)
@@ -73,6 +76,41 @@ def test_apply_to_is_idempotent_on_the_patched_module() -> None:
     wrapped = module._pip_invocation
     patches.apply_to(module)
     assert module._pip_invocation is wrapped
+
+
+def test_property_patch_wraps_the_getter_and_keeps_the_setter() -> None:
+    module = types.ModuleType("omnigent_fork_property_probe")
+
+    class Probe:
+        def __init__(self) -> None:
+            self._value = "upstream"
+
+        @property
+        def value(self) -> str:
+            """Upstream docstring."""
+            return self._value
+
+        @value.setter
+        def value(self, new: str) -> None:
+            self._value = new
+
+    module.Probe = Probe  # type: ignore[attr-defined]
+
+    def factory(original: Any, owner_module: Any) -> Any:
+        @functools.wraps(original)
+        def value(self: Probe) -> str:
+            return original(self) + "+fork"
+
+        return value
+
+    patch = patches.Patch(module.__name__, "Probe.value", factory, None, "test")
+    patches._apply_one(patch, module)
+    probe = Probe()
+    assert probe.value == "upstream+fork"
+    probe.value = "changed"
+    assert probe.value == "changed+fork"
+    assert Probe.value.__doc__ == "Upstream docstring."
+    assert getattr(Probe.value.fget, patches._ORIGINAL_ATTR).__name__ == "value"
 
 
 def test_missing_attribute_fails_loudly() -> None:
