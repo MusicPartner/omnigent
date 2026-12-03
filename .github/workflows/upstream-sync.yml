@@ -81,7 +81,7 @@ jobs:
           echo "branch=${sync_branch}" >> "${GITHUB_OUTPUT}"
 
           git config user.name "MusicPartner Upstream Sync"
-          git config user.email "keivan@musicpartner.se"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -C "${sync_branch}" "origin/${TARGET_BRANCH}"
 
           set +e

@@ -13,7 +13,7 @@ is recorded below, not inferred future completion.
 - **Isolation commits (oldest → newest):** `02920b3cf` restores 58 upstream workflow files (fork-only `fork-housekeeping.yml`, `fork-release-ci.yml`, `upstream-sync.yml` kept); `b40becf3b` moves fork tests to sibling files; `a8e63446f` bridge uses upstream `shlex`; `e47acb505` bridge hook settings use upstream construction with append-only Windows overrides; `ca3497414` `native/mux.py` `terminal_mux_program`; `b589e8a3c` skill docs for single checkout; `87c7e4d6c` runner/host/server upstream shape; `ac3ac709e` harness leaf modules; `eb4523f45` web fork edits outside upstream hunks.
 - **Remote budget:** the user granted a fresh allowance of **5 coordinated remote rounds, 0 used**. The older "3/5 used, two left" counter in this document is historical.
 - **GitHub Actions:** disabled for the whole `MusicPartner/omnigent` repository by the owner's choice. Do **not** enable it; the user triggers needed runs manually. Pushes run no workflows.
-- **Sub-agents:** cheap bulk work uses `Claude Haiku 5.5 (Heroma)`; complex work uses `Claude Sonnet 5.5 (Heroma)`. The GPT-6 Luna selector mentioned below is historical.
+- **Sub-agents:** cheap bulk work uses a low-cost Claude model; complex work uses a stronger Claude model. The GPT-6 Luna selector mentioned below is historical.
 - **Workflow policy:** upstream workflows are restored to upstream (no `main` guard or schedule edits) to reduce release conflicts; automation policy lives in repository settings. Fork edits remain in `docker-build.yml` (GHCR publish dispatch), `lint.yml` (`workflow_dispatch`), `windows.yml` (fork test paths) and `.github/scripts/merge-ready/required.sh`; moving them to fork-only files is open isolation work.
 - **Next release:** upstream v0.23.0 (`033963227a3b54803ae00c5ef0f0f6fe97f5549d`) is out. Dry-merge conflicted-file count: 70 at start → 50 → 49 → 49 → 34 after step 4. Per-file: `bridge.py` 14→8 (remaining shared policy); runner/host/server 19→9; harness leaf files 20→1; `WorkspacePicker.tsx` 0. Next step: create `windows-parity/v0.23-integration` and a history-preserving merge of v0.23.0 (see the roadmap section "v0.23 isolation preview and conflict reduction").
 - **Gate 0** remains open as described below; #35 artifact acceptance is complete.
@@ -272,13 +272,13 @@ must stay canonical. Do not merge different lock or state ownership contracts.
   then restore the environment. Serial native/index operations; pytest
   `--reruns 0`, not `--retries`; focused one-shot commands synchronous.
 - Node 24.21.0 local versus Node 22 CI; cached pnpm 11.15.1 lives under
-  `C:\Users\keivan.kechmiri\AppData\Local\node\corepack\v1\pnpm\11.15.1`.
+  `%LOCALAPPDATA%\node\corepack\v1\pnpm\11.15.1`.
   Node invocation of its `bin\pnpm.cjs` works; nodejs `pnpm.cmd` was absent,
   Corepack cmd present. Required wrapper failed nested dependency-install
   discovery before Prettier; do not fabricate a successful gate.
 - Normal EOL/format hooks may fix files and exit nonzero; reread and rerun.
   System Git autocrlf true; scoped web LF attrs do not rewrite old checkout.
-- Requested cheap selector: **`GPT-6 Luna (Copilot) (heromallm)`**, user-stated
+- Requested cheap selector: a low-cost GPT model through a private model gateway, user-stated
   ID `github-copilot:gpt-6-luna`. Selector accepted; actual runtime provider ID
   not exposed. Do not claim verified runtime ID or change global settings.
   Read-only inventories/mechanical tests are delegated; coordinator owns
@@ -344,6 +344,6 @@ just for PR media. No human acceptance is asserted in this handover.
 > Only after Gate 0 closes execute F–I's
 > complete inventory and simplify/separate plan. Keep shared policy upstream-owned,
 > neutral extraction separate from portability fixes, and use the requested
-> `Claude Haiku 5.5 (Heroma)` (bulk) or `Claude Sonnet 5.5 (Heroma)` (complex) sub-agent selectors. Reference original
+> low-cost (bulk) or stronger (complex) Claude sub-agent selectors. Reference original
 > item IDs and update the chat plan after each major step. Reconfirm applicable
 > implementation/publication limits before new contracts or follow-up batches.

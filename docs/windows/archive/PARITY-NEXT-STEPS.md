@@ -988,7 +988,7 @@ Manual acceptance from a freshly restarted desktop built from this checkout:
 To run the maintained native smoke test without using existing sessions:
 
 ```powershell
-$env:OMNIGENT_TEST_CODEX_EXE = "C:\Users\keivan.kechmiri\AppData\Local\AI-Harness-Runtimes\codex\bin\codex.exe"
+$env:OMNIGENT_TEST_CODEX_EXE = "$env:LOCALAPPDATA\AI-Harness-Runtimes\codex\bin\codex.exe"
 .\.venv\Scripts\python.exe -m pytest tests/runner/test_windows_runner_shutdown.py -k owned_native_codex -n0 -q
 Remove-Item Env:OMNIGENT_TEST_CODEX_EXE
 ```
