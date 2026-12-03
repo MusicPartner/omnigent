@@ -87,6 +87,18 @@ of each merge:
   helper, upstream code that uses it is correct on Windows without fork work. A follow-up lint, proposed in the PR
   as out of scope, would keep it that way.
 
+### 2.6 Update after the v0.24 merge (2026-12-03)
+
+- `acp_cli_harnesses.py` and `onboarding/openclaw_config.py` are back to the release text. Their two properties
+  (`AcpCliHarness.login_command`, `OpenClawAgentEntry.command_line`) are now registry property patches in
+  `omnigent/_fork/windows_cli_text.py`. Once upstream adopts the helper, those 2 patches are deleted instead of the
+  4 inline edits in section 2.1.
+- v0.24 added call sites that build shell text with no Windows transport (open work W-095): `pi_native/main.py`
+  (`pi_version`), `inner/claude_model_access.py` (`shlex.split` of the helper command) and
+  `policies/builtins/gitlab.py` (command tokenization). With the helper they need no fork work; without it, each
+  needs a patch.
+- The trial merge of v0.24 plus upstream `main` (2026-12-03) has 6 conflicts, all version or lock files.
+
 ## 3. What it does not solve
 
 - Multiplexer selection (`tmux` literals: 17 edits, 6 patches, `native/windows_mux_shim.py`) is next in rank.

@@ -85,10 +85,23 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 | --- | --- | --- | --- | --- | --- |
 | 1 | Push plus Fork and Lint dispatch | `c7d89f736` (merge) | fork 46977386921, lint 46977394995 | Lint green. Both contract jobs failed two fork contract tests: the backend passed an explicit `parent_environment=None` (a typing fix had made it unconditional), and the registry test passed a cwd and sandbox override that v0.24 now validates before delegating. Fixed in the next commit | 9 |
 | 2 | Push plus Fork and Lint dispatch | `c0e65ab61` | fork 46980322603, lint 46980328843 | Lint green. Both contract jobs (native Windows and focused Linux) failed only `test_content_search_rejects_invalid_helper_output`: the fork assertion imported `_SEARCH_SCRIPT` from `omnigent.runner.content_search`, and v0.24 moved it to `omnigent.workspace_content_search` and added `extra_args`, `search_paths` and `time_limit` to the script header. Fixed in `c843c2585` by comparing with `content_search_script("needle")` | 8 |
-| 3 | Push plus Fork and Lint dispatch | `c843c2585` | fork 47076790760, lint 47076796464 | Running | 7 |
+| 3 | Push plus Fork and Lint dispatch | `c843c2585` | fork 47076790760, lint 47076796464 | Lint green; focused Linux and contracts green. Native Windows failed only `test_strict_mcp_early_exit_keeps_disables` (2 cases), a new v0.24 test that calls `set_disabled`, which upstream made POSIX-only (fcntl; open work W-055). Marked `posix_only` in the marker registry (`e26783281`) | 7 |
+| 4 | Push plus Fork and Lint dispatch | `44e053051` + docs | pending | pending | 6 |
 
 Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
+## Improvements after round 3 (2026-12-03)
+
+Local commits on top of `c843c2585`, validated in round 4:
+
+| Commit | Change | Effect |
+| --- | --- | --- |
+| `0e684c0af` | `model_auth` provenance check refuses with `PermissionError` without POSIX user ids (W-094) | Windows reports "provider authentication required" instead of an `AttributeError` |
+| `973249b39` | Registry wraps property getters; `AcpCliHarness.login_command` and `OpenClawAgentEntry.command_line` become patches (W-089) | 2 upstream source files back to the release text |
+| `e26783281` | Marker registry: class and parametrized-case targets; W-055, W-096, signer-home and copy-on-write entries | Inline markers leave 2 upstream test files; `[missing]` content-search case still runs on Windows |
+| `44e053051` | Fork-added tests move to `*_windows.py` / `*_fork.py` siblings (W-087); siblings added to fork-owned CI lists; update-check Windows test fixed for v0.24's `env` argument | 15 upstream test files: 691 to 94 fork-added lines, 5 identical to the release |
+
+Trial merge with upstream `main` (`88e22ad55`, 177 commits after v0.24.0): 6 conflicts, all version or lock files; patch guards pass on the merged tree (199).
 ## Validation evidence
 
 | Source SHA | Platform/selection | Exact command/run URL | Passed/skipped/deselected/errors | Raw summary/JUnit | Limits |

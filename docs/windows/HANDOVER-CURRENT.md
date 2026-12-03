@@ -36,7 +36,8 @@ dispatches. Details and outcomes are in the release record.
 | --- | --- | --- | --- |
 | 1 | `c7d89f736` | fork 46977386921, lint 46977394995 | two fork contract tests failed; fixed `c0e65ab61` |
 | 2 | `c0e65ab61` | fork 46980322603, lint 46980328843 | one content-search transport test failed (moved `_SEARCH_SCRIPT`); fixed `c843c2585` |
-| 3 | `c843c2585` | fork 47076790760, lint 47076796464 | running |
+| 3 | `c843c2585` | fork 47076790760, lint 47076796464 | Lint green; native Windows failed one new POSIX-only v0.24 test (W-055); marked `posix_only` |
+| 4 | `44e053051` + docs | pending | W-094, W-089, W-096 fixes and W-087 test moves |
 
 ## Measurements (base `refs/upstream-release/v0.24.0`, HEAD `c843c2585`)
 
@@ -58,8 +59,8 @@ dispatches. Details and outcomes are in the release record.
    fix within the budget.
 2. **Human acceptance** on the validated v0.24 artifacts (W-008, W-009). Steps are in
    `windows-lessons.md` "Human acceptance".
-3. **New v0.24 Windows gaps:** W-094 (`model_auth.py` calls `os.getuid()` unguarded), W-082
-   (model-access terminal launches use the tmux builder), W-095 (new shell-text call sites).
+3. **Remaining v0.24 Windows gaps:** W-082 (model-access terminal launches use the tmux builder)
+   and W-095 (new shell-text call sites; waits on the upstream command-text helper). W-094 is fixed.
 4. **Upstream proposal:** watch the command-text issue and pull request for maintainer replies. The
    "Maintainer Approval" check fails until a maintainer acts. If the change lands upstream,
    follow the removal plan in
@@ -69,10 +70,8 @@ dispatches. Details and outcomes are in the release record.
 
 ## Open risks
 
-- W-094 is a Windows product bug: the `model_auth.py` owner check raises `AttributeError`.
 - W-082: Claude model-access launches need a Windows design (they need a sandbox).
-- W-096: four content-search tests fail on local Windows at v0.23 and v0.24 alike; they are
-  outside the Windows CI selection.
+- W-055: disabling MCP servers does not persist on Windows (`set_disabled` uses fcntl only).
 - Local only: `test_stale_liveness_cleanup_preserves_real_replacement` fails at the baseline too.
 
 ## Working rules
