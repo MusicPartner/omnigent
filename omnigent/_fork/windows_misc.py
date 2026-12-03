@@ -25,6 +25,12 @@ def _tool_observer_hook_settings(original: Any, module: Any) -> Any:
     return with_command_formatter(original)
 
 
+def _model_auth_provenance(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_model_auth import wrap_validate_provenance_chain
+
+    return wrap_validate_provenance_chain(original)
+
+
 def _runner_transport_export(name: str) -> Any:
     def export(original: Any, module: Any) -> Any:
         from omnigent.server import windows_runner_transport
@@ -41,6 +47,15 @@ register(
         _tool_observer_hook_settings,
         "98d14c4c0a09c1a1",
         "add the Windows command formatter to the shared observer hook settings",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.model_auth",
+        "_validate_provenance_chain",
+        _model_auth_provenance,
+        "46d8fcc522a4712f",
+        "refuse credential helpers whose ownership cannot be checked without POSIX user ids",
     )
 )
 for _name in _RUNNER_TRANSPORT_EXPORTS:

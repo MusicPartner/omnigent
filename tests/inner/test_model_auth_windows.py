@@ -39,6 +39,28 @@ def _use_helper_script(monkeypatch: pytest.MonkeyPatch, script: Path) -> None:
     monkeypatch.setattr(model_auth, "_profile_token_argv", _argv)
 
 
+def test_provenance_check_fails_closed_without_posix_uids(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Windows has no os.getuid, so helper ownership cannot be proven.
+    monkeypatch.delattr(os, "getuid", raising=False)
+
+    with pytest.raises(PermissionError, match="cannot be verified"):
+        model_auth._validate_provenance_chain(tmp_path)
+
+
+async def test_profile_mint_without_posix_uids_requires_authentication(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    helper = tmp_path / "auth-helper"
+    helper.write_text("", encoding="utf-8")
+    monkeypatch.setattr(model_auth.shutil, "which", lambda name: str(helper))
+    monkeypatch.delattr(os, "getuid", raising=False)
+
+    with pytest.raises(model_auth.ProviderAuthRequired):
+        await mint_profile_token(host=_HOST, profile=_PROFILE)
+
+
 async def test_python_helper_gets_fixed_argv_and_hermetic_environment(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
