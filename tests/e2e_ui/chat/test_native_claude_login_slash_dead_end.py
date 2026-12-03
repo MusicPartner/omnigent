@@ -35,6 +35,8 @@ _CLAUDE_MOCK_MODEL = "claude-sonnet-4-20250514"
 # mock LLM plays it as the fallback for all requests, exactly reproducing
 # the reported session state.
 _LOGIN_EXPIRED_LINE = "Login expired · Please run /login"
+# The same line as it appears in JSON-serialized request content.
+_LOGIN_EXPIRED_JSON = json.dumps(_LOGIN_EXPIRED_LINE)[1:-1]
 
 _AUTH_COMMAND_ERROR = (
     "Claude Code's /login and /logout commands require its terminal. "
@@ -201,8 +203,12 @@ def test_login_slash_is_not_silently_spent_on_the_model(
         transcript_login = [
             text for text in _user_item_texts(base_url, session_id) if "/login" in text
         ]
+        # Background requests (titles, summaries) quote the mock's own fallback reply,
+        # which itself says "/login"; only a forwarded command counts.
         model_login = [
-            text for text in _captured_request_user_texts(mock_llm_server_url) if "/login" in text
+            text
+            for text in _captured_request_user_texts(mock_llm_server_url)
+            if "/login" in text.replace(_LOGIN_EXPIRED_JSON, "")
         ]
         if transcript_login or model_login:
             pytest.fail(
