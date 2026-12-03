@@ -46,6 +46,12 @@ def _run_host_with_shutdown(original: Any, module: Any) -> Any:
     return windows_daemon.run_host_with_windows_shutdown
 
 
+def _record_harness_group_leader(original: Any, module: Any) -> Any:
+    from omnigent.inner import _windows_shutdown
+
+    return _windows_shutdown.record_spawned_group_leader(original, module)
+
+
 register(
     Patch(
         "omnigent.cli",
@@ -99,5 +105,14 @@ register(
         None,
         "export the Windows host shutdown runner",
         create=True,
+    )
+)
+register(
+    Patch(
+        "omnigent.runtime.harnesses.process_manager",
+        "HarnessProcessManager._spawn_harness_process",
+        _record_harness_group_leader,
+        "7613ff75bd629f72",
+        "let terminate_tree send CTRL_BREAK only to the harness group it spawned",
     )
 )

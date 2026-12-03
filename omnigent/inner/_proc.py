@@ -37,7 +37,7 @@ from typing import Any, Protocol, TypedDict
 import psutil  # type: ignore[import-untyped]
 
 from omnigent._platform import IS_LINUX, IS_POSIX, IS_WINDOWS
-from omnigent.inner._windows_shutdown import send_ctrl_break
+from omnigent.inner._windows_shutdown import is_console_group_leader, send_ctrl_break
 
 logger = logging.getLogger(__name__)
 
@@ -406,7 +406,8 @@ def terminate_tree(process: _ProcessLike | None, *, grace: float = 0.0) -> None:
             same_process = psutil.Process(pid).create_time() == observed[pid]
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             same_process = False
-        if same_process and send_ctrl_break(pid):
+        # Any other PID would make Windows break every process on the console.
+        if same_process and is_console_group_leader(process) and send_ctrl_break(pid):
             if not grace:
                 return
             # Console children (e.g. cmd.exe running ping) may ignore CTRL_BREAK.

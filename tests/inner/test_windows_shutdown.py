@@ -89,6 +89,7 @@ class _FakeProcess:
 @pytest.fixture
 def windows_tree(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     process = _FakeProcess(4242)
+    _windows_shutdown.remember_console_group_leader(process)
     state = SimpleNamespace(process=process, sent=[], waited=[], census=[])
     monkeypatch.setattr(_proc, "IS_WINDOWS", True)
     monkeypatch.setattr(_proc, "IS_POSIX", False)
@@ -159,6 +160,7 @@ def test_terminate_tree_stops_a_child_that_ignores_ctrl_break() -> None:
     proc = subprocess.Popen(
         [sys.executable, "-c", script], stdout=subprocess.PIPE, **_proc.spawn_kwargs()
     )
+    _windows_shutdown.remember_console_group_leader(proc)
     try:
         assert proc.stdout is not None
         assert proc.stdout.readline().strip() == b"ready"
@@ -167,6 +169,42 @@ def test_terminate_tree_stops_a_child_that_ignores_ctrl_break() -> None:
     finally:
         _proc.kill_tree(proc)
         proc.wait(timeout=5)
+
+
+def test_terminate_tree_never_breaks_a_child_outside_its_own_group(
+    windows_tree: SimpleNamespace,
+) -> None:
+    child = _FakeProcess(4242)
+    _proc.terminate_tree(child)
+    assert windows_tree.sent == []
+    assert windows_tree.census == [{"force": False, "remove": False, "snapshot_root": True}]
+
+
+def test_group_leader_record_is_bound_to_the_spawned_pid(windows_tree: SimpleNamespace) -> None:
+    windows_tree.process.pid = 4343
+    assert _windows_shutdown.is_console_group_leader(windows_tree.process) is False
+    assert _windows_shutdown.is_console_group_leader(object()) is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="console process groups are Windows-only")
+def test_terminate_tree_spares_the_console_of_a_child_without_its_own_group() -> None:
+    # The helper owns a private hidden console, so a console-wide break cannot reach pytest.
+    helper = (
+        "import subprocess, sys\n"
+        "from omnigent.inner import _proc\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "_proc.terminate_tree(child)\n"
+        "child.wait(timeout=10)\n"
+        "print('survived', flush=True)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", helper],
+        capture_output=True,
+        timeout=120,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    assert result.returncode == 0, result.stderr.decode(errors="replace")[-2000:]
+    assert result.stdout.strip() == b"survived"
 
 
 def test_terminate_tree_never_breaks_a_previously_reused_root(
@@ -286,5 +324,26 @@ async def test_harness_spawn_isolates_windows_console_group(
         assert calls[0][1]["creationflags"] == 512
         assert "start_new_session" not in calls[0][1]
         assert calls[0][1]["env"] is env
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.parametrize("is_windows", [True, False])
+async def test_harness_spawn_records_its_console_group_leader(
+    is_windows: bool, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.runtime.harnesses import process_manager
+
+    process = _FakeProcess(4242)
+
+    async def spawn(*args, **kwargs):
+        return process
+
+    monkeypatch.setattr(process_manager.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(process_manager, "IS_WINDOWS", is_windows)
+    manager = process_manager.HarnessProcessManager(tmp_parent=tmp_path)
+    try:
+        assert await manager._spawn_harness_process(["--harness", "test"], {}) is process
+        assert _windows_shutdown.is_console_group_leader(process) is is_windows
     finally:
         await manager.shutdown()
