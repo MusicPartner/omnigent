@@ -9,6 +9,7 @@ others also run under `powershell -NoProfile -ExecutionPolicy Bypass -File`.
 | `show-conflict-hunks.ps1 -Path <file> -Target <ref> -OutDir <dir>` | Per-file conflict block count and blocks (base defaults to the actual merge base) |
 | `isolation-footprint.ps1 -Target <ref> -OutDir <dir> [-ConflictList <file>]` | Fork footprint and the clean-merging overlap list that needs a semantic audit |
 | `run-tests-per-file.ps1 -Name <run> -Tests <paths> -OutDir <dir> [-Baseline <run>]` | One pytest process per file; JUnit summary and failures new relative to a baseline run |
+| `python -I upstream-delta-scan.py --previous <tag> --target <tag> [--fork <ref>] --out <file.md>` | Before merging: new modules, test growth, platform-sensitive additions, changed patched modules and overlaps, for the Windows impact ledger (standard library only, about 10 s) |
 
 Audit scripts (run from the repository root; they live under `.github/scripts/ci/`):
 

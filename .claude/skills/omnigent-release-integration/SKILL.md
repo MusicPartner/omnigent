@@ -34,6 +34,43 @@ Save planning documents only when requested or required by the current workflow.
    for local implementation, commits, pushes, Actions and publishing in the
    [integration record](./assets/integration-record.md).
 
+## Analyze the upstream release before merging
+
+Find the Windows gaps a release brings before the first CI round, not through it. In v0.24
+every Windows problem surfaced only in CI rounds 5 and 6. The static scan below would have
+flagged 9 of 11 of them; the other 2 needed a native Windows run of the changed tests.
+
+1. **Scan the delta.** Run `scripts/upstream-delta-scan.py --previous <old tag> --target
+   <new tag> --fork <pre-merge fork tip> --out <evidence>/upstream-delta.md`. It lists new
+   modules, test growth, platform-sensitive additions by category (POSIX file system, links,
+   processes and signals, lifecycle and close paths, shell and paths, terminals, sandbox,
+   platform checks), modules whose registry patches upstream changed, fork-edited files that
+   upstream also changed, dependency and workflow changes. Read the release notes too.
+2. **Build the Windows impact ledger** (template in the [integration record](./assets/integration-record.md)):
+   one row per new feature or module, and per flagged area. Every row gets exactly one
+   disposition: works as is; needs a Windows transport (registry wrapper or leaf); upstream
+   refuses on Windows (support limit); POSIX-only test (marker registry entry with a reason);
+   unknown. Delegate the first pass to a low-cost model, grouped by module; the coordinator
+   verifies every disposition other than "works as is" against the code.
+3. **Check behaviour, not only fingerprints.** For modules with registry patches or fork
+   seams, read upstream's changed callers and lifecycle (close, shutdown, task ownership).
+   v0.24 moved Claude `close()` into a new task, which sent a live CLI into the fork's
+   Windows termination path.
+4. **Run the new and changed tests on native Windows early**, on a temporary worktree of the
+   target tag and again on the merged tree, before the first CI round. Prepare the host first:
+   Developer Mode on (symlink tests), Git's `usr\bin` first on PATH so `bash`/`sh` are Git's
+   and never the WSL launcher. Resolve every "unknown" row from these results.
+5. **Budget CI time.** Scale the last green Windows sweep duration by the test growth and
+   compare it with each job's `timeout-minutes`; change a limit through the workflow policy
+   test, never by loosening it.
+6. **Gate.** Merge only with a complete ledger, and dispatch the first CI round only after
+   step 4. Record new support limits and open items as you go.
+
+Keep integration points few: prefer a support limit or marker with a reason over new code
+when upstream itself refuses a feature on Windows, and prefer one registry wrapper over
+several edits. Record the footprint per release (fork-edited upstream files, registry
+patches, marker entries); it should not grow without a reason in the record.
+
 The v0.19, v0.20 and v0.23 integrations used dedicated
 `windows-parity/v0.<N>-integration` branches, not promotion to main. Preserve
 the no-PR-to-main and no-WSL boundaries, and keep main's manual-only automation

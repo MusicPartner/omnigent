@@ -105,6 +105,26 @@ support. Recheck the target's implementation.
   (`python -m pytest` from the worktree imports that worktree's `omnigent`; print `omnigent.__file__` to check), then
   remove the worktree.
 
+## v0.24 CI rounds 5 to 7 lessons (2026-12-03)
+
+- `os.kill(pid, CTRL_BREAK_EVENT)` for a PID that does not lead its own console group makes
+  Windows break every process on the console, including the sender (exit `0xC000013A`, no
+  traceback, no faulthandler dump). Send it only to children recorded as group leaders at spawn.
+- An upstream lifecycle change can route live processes into fork-only code: v0.24 runs Claude
+  `close()` in a new task, so it always force-closes. Review changed close paths of modules the
+  fork touches, not only fingerprints.
+- Upstream v0.24 refuses harness filesystem/network policy on `windows_jobobject`, and its
+  launcher-runtime checks run only for `linux_bwrap`/`darwin_seatbelt`. Check such gates before
+  accepting a sub-agent's "breaks every Windows install" claim.
+- New upstream tests assumed `O_NOFOLLOW`, `dir_fd`, `mkfifo`, `geteuid`, `~user` errors, POSIX
+  path strings and `echo` spacing. Scope them in the marker registry with a reason, and add a
+  Windows sibling when the behaviour still applies on Windows.
+- The broader sweep prints nothing after collection in the job log; pytest still writes the
+  JUnit artifact when the job limit cancels it. Read the artifact.
+- Local host: symlink tests need Developer Mode. A clone made before it holds tracked symlinks
+  as text files (`git status` shows `T`; recreate with `git checkout-index --force`). On this
+  host `bash` resolves to the System32 WSL launcher; put Git's `usr\bin` first on PATH.
+
 ## Historical intent and current ownership
 
 - Recover v0.14's leaf-module, path, argv, hook, shutdown and native-env

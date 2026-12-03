@@ -16,6 +16,20 @@
 - Missing/partial history and evidence:
 - Original v0.14 contracts, later extensions and current owner mapping:
 
+## Upstream delta and Windows impact ledger (before merging)
+
+- Scan report (`upstream-delta-scan.py`) path, refs and counts (new modules, flagged lines, patched modules changed, overlaps):
+- Release notes read:
+- Test growth and CI time budget (last green sweep duration, scaled estimate, job limits):
+- Native Windows run of new and changed tests on the target tag and on the merged tree (host prepared: Developer Mode, Git `usr\bin` first on PATH):
+- Footprint before and after (fork-edited upstream files, registry patches, marker entries):
+
+| Feature/module or flagged area | Upstream files | Windows behaviour (evidence) | Disposition | Fork action (wrapper/leaf, support limit, marker, none) | Verification |
+| --- | --- | --- | --- | --- | --- |
+
+Dispositions: works as is; needs a Windows transport; upstream refuses on Windows; POSIX-only
+test; unknown. No row may stay "unknown" at the merge gate.
+
 ## Isolation readiness
 
 - Dry-merge conflicted files and blocks before/after isolation steps (label, count, report path):
