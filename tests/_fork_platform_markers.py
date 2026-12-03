@@ -552,7 +552,7 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
         "tests/inner/test_codex_executor.py::test_strict_mcp_early_exit_keeps_disables",
         "posix_only",
-        "set_disabled persists disabled MCP servers with fcntl only (open work W-055)",
+        "upstream set_disabled refuses to write off POSIX (open work W-055)",
     ),
     MarkerEntry(
         "tests/inner/test_model_signer_lifecycle.py"

@@ -113,6 +113,30 @@ def test_property_patch_wraps_the_getter_and_keeps_the_setter() -> None:
     assert getattr(Probe.value.fget, patches._ORIGINAL_ATTR).__name__ == "value"
 
 
+def test_property_patch_keeps_the_upstream_docstring_without_wraps() -> None:
+    module = types.ModuleType("omnigent_fork_property_doc_probe")
+
+    class Probe:
+        @property
+        def value(self) -> str:
+            """Upstream docstring."""
+            return "upstream"
+
+    module.Probe = Probe  # type: ignore[attr-defined]
+
+    def factory(original: Any, owner_module: Any) -> Any:
+        def value(self: Probe) -> str:
+            return original(self) + "+fork"
+
+        return value
+
+    patches._apply_one(
+        patches.Patch(module.__name__, "Probe.value", factory, None, "test"), module
+    )
+    assert Probe().value == "upstream+fork"
+    assert Probe.value.__doc__ == "Upstream docstring."
+
+
 def test_missing_attribute_fails_loudly() -> None:
     patch = patches.Patch("omnigent._fork", "no_such_name", lambda o, m: o, "x", "test")
     with pytest.raises(RuntimeError, match="no_such_name"):

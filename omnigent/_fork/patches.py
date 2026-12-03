@@ -150,11 +150,15 @@ def _apply_one(patch: Patch, module: Any) -> None:
             raise _fail(patch, f"{patch.module} no longer defines {patch.attr!r}")
         raw = namespace[name]
         if isinstance(raw, property):
+            if raw.fget is None:
+                raise _fail(patch, f"{patch.module}.{patch.attr} has no getter to wrap")
             # Wrap the getter only; the setter, deleter and docstring stay upstream's.
             getter = patch.factory(raw.fget, module)
             if getter is not raw.fget:
                 with contextlib.suppress(AttributeError, TypeError):
                     setattr(getter, _ORIGINAL_ATTR, raw.fget)
+                    if getter.__doc__ is None:
+                        getter.__doc__ = raw.__doc__
             setattr(owner, name, raw.getter(getter))
             _APPLIED.add((patch.key, id(module)))
             return
