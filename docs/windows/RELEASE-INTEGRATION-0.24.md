@@ -16,7 +16,7 @@ Status: merge in progress on `windows-parity/v0.24-integration`. Version and loc
 - Foreign edits, worktrees and installations to preserve: other agents edit other files during the merge. No stash, checkout, reset, add or commit is run outside the integration work.
 - Worktree: `<workspace>\_evidence\upstream-pr-20261202\wt` on branch `fix/command-text-helper` (based on upstream main). It holds the upstream command-text change. It is separate from this integration and is removed after that change is pushed.
 - Evidence folder: `<workspace>\_evidence\v024-integration-20261202\`.
-- Current permissions: plan, merge and local commits on `windows-parity/v0.24-integration` are allowed. Pushes and manual Actions dispatch on this branch are allowed within a budget of 10 rounds (maintainer, 2026-12-02).
+- Current permissions: plan, merge and local commits on `windows-parity/v0.24-integration` are allowed. Pushes and manual Actions dispatch on this branch are allowed within a budget of 20 rounds (maintainer: 10 on 2026-12-02, 15 and then 20 on 2026-12-03).
 - Accepted differences, exclusions and policy-blocked resources: none decided.
 - Missing/partial history and evidence: none known. Pending.
 - Original v0.14 contracts, later extensions and current owner mapping: see [WINDOWS-INTEGRATION-MAP.json](WINDOWS-INTEGRATION-MAP.json).
@@ -94,8 +94,9 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 | 9 | Documentation push, no dispatch | `19c9d183b` | none | Final-SHA records, acceptance steps, W-100 to W-103 | 6 |
 | 10 | Push plus Fork and Lint dispatch (two runs first dispatched by mistake on `19c9d183b` after a failed push, cancelled within a minute) | `2930a4665` | fork 47147664570, lint 47147670682 | Self-hosted MSI update client (W-102), identifier scrub; all green | 5 |
 | 11 | Push plus Fork, Lint and Docker (`publish=false`), then Integration, E2E and E2E UI on the same SHA | `54007f011` | fork 47156341564, lint 47156349126, docker 47156357159, integration 47157839665, e2e 47157848958, e2e-ui 47161919311 | Release source. Lint, Docker and Integration green; E2E green except the accepted W-103 test (same as round 8). E2E UI was missing from the v0.24 validation until this round (v0.23 ran it). Fork green. E2E UI failed four native Claude/Codex tests (`test_native_codex_side_chat` desktop and mobile, two `test_claude_model_picker` cases) that fail identically on upstream main schedule 47072746422, so they are upstream baseline, not fork regressions | 4 |
+| 12 | Push plus all six workflows | `82e03ec72` | fork 47173826523, lint 47173833104, integration 47173839795, e2e 47173847134, e2e-ui 47173855432, docker 47173863533 | Fork, Lint, Integration and Docker green. E2E: only W-103. E2E UI: the four upstream-baseline tests plus a flake in the fork-edited `test_native_claude_login_slash_dead_end.py` (the mock's own `/login` reply quoted by a background request), fixed in round 13 | 8 |
 
-Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release, raised to 15 on 2026-12-03 after round 5 (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
+Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release, raised to 15 on 2026-12-03 after round 5 and to 20 after round 12 (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
 ## Improvements after round 3 (2026-12-03)
 

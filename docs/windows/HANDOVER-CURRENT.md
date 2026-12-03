@@ -62,8 +62,8 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 
 ## CI rounds and budget
 
-Budget: 15 rounds (10 set 2026-12-02, raised to 15 on 2026-12-03). A round is one push plus
-its manual dispatches. **11 used, 4 left** (counting round 11).
+Budget: 20 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03). A round is one push plus
+its manual dispatches. **13 used, 7 left** (counting round 13).
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -78,6 +78,8 @@ its manual dispatches. **11 used, 4 left** (counting round 11).
 | 9 | documentation | no dispatch | final-SHA records, acceptance steps, open items W-100 to W-103 |
 | 10 | `2930a4665` | fork 47147664570, lint 47147670682 | update client, identifier scrub; green |
 | 11 | `54007f011` | fork 47156341564, lint 47156349126, docker 47156357159, integration 47157839665, e2e 47157848958, e2e-ui 47161919311 | release source; all green except W-103 (E2E) and four E2E UI tests that fail identically upstream (47072746422) |
+| 12 | `82e03ec72` | fork 47173826523, lint 47173833104, integration 47173839795, e2e 47173847134, e2e-ui 47173855432, docker 47173863533 | security fixes (Job Object refusal, psmux pane env, owner-only login tokens); green except W-103 (E2E) and four E2E UI tests that fail identically upstream; `test_login_slash_is_not_silently_spent_on_the_model` flaked (fixed in round 13) |
+| 13 | see release record | six workflows | Developer Mode independence (W-111), Codex credential sync, psmux orphan sweep, folder picker drives, upstream Pi test fix `86168e8eb` (W-103), login test flake |
 
 ## Next steps (in order)
 
