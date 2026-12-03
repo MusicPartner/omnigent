@@ -2685,7 +2685,8 @@ async def test_content_search_rejects_invalid_helper_output(
     import shlex
     from unittest.mock import AsyncMock
 
-    from omnigent.runner.content_search import _SEARCH_SCRIPT, search_content
+    from omnigent.runner.content_search import search_content
+    from omnigent.workspace_content_search import content_search_script
 
     environment = registry._primary_envs["conv_test"]
     shell = AsyncMock(return_value={"stdout": stdout})
@@ -2703,10 +2704,7 @@ async def test_content_search_rejects_invalid_helper_output(
     else:
         command = shlex.split(args[0])
         assert command[:3] == ["python3", "-I", "-c"]
-    assert command[-1] == (
-        "query = 'needle'\ncase_sensitive = False\n"
-        "regex = False\nlimit = 500\nglob_args = []\n" + _SEARCH_SCRIPT
-    )
+    assert command[-1] == content_search_script("needle")
     assert kwargs == {"timeout": 20, "max_output": 4 * 1024 * 1024}
 
 
