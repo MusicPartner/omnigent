@@ -47,8 +47,8 @@ First actions:
 
 | Item | Value |
 | --- | --- |
-| Branch | `windows-parity/v0.24-integration`; validated SHA `327f8ae35` (round 8); later commits are documentation and skills only |
-| Last pushed | round 9 (documentation only, see the release record) |
+| Branch | `windows-parity/v0.24-integration`; validated SHA `e87c4a4d6` (round 13, all six workflows); later commits are documentation and a psmux test timing window (round 14) |
+| Last pushed | round 14 (documentation and one test timing change; Fork and Lint) |
 | Merge commit | `c7d89f736` (parents `5a14531b2`, the v0.23 branch tip, and `0814a5599`, upstream v0.24.0) |
 | Upstream refs | `refs/upstream-release/v0.24.0` = `0814a5599d516862ab6e1bfd5e5c09a31f76c559`; v0.23.0 = `033963227a3b54803ae00c5ef0f0f6fe97f5549d` |
 | Remotes | `origin` (the fork) only; upstream tags live in `refs/upstream-release/*` |
@@ -63,7 +63,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 ## CI rounds and budget
 
 Budget: 20 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03). A round is one push plus
-its manual dispatches. **13 used, 7 left** (counting round 13).
+its manual dispatches. **14 used, 6 left** (counting round 14).
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -79,7 +79,8 @@ its manual dispatches. **13 used, 7 left** (counting round 13).
 | 10 | `2930a4665` | fork 47147664570, lint 47147670682 | update client, identifier scrub; green |
 | 11 | `54007f011` | fork 47156341564, lint 47156349126, docker 47156357159, integration 47157839665, e2e 47157848958, e2e-ui 47161919311 | release source; all green except W-103 (E2E) and four E2E UI tests that fail identically upstream (47072746422) |
 | 12 | `82e03ec72` | fork 47173826523, lint 47173833104, integration 47173839795, e2e 47173847134, e2e-ui 47173855432, docker 47173863533 | security fixes (Job Object refusal, psmux pane env, owner-only login tokens); green except W-103 (E2E) and four E2E UI tests that fail identically upstream; `test_login_slash_is_not_silently_spent_on_the_model` flaked (fixed in round 13) |
-| 13 | see release record | six workflows | Developer Mode independence (W-111), Codex credential sync, psmux orphan sweep, folder picker drives, upstream Pi test fix `86168e8eb` (W-103), login test flake |
+| 13 | `e87c4a4d6` | fork 47186051699, lint 47186057711, integration 47186064372, e2e 47186072180, e2e-ui 47186079906, docker 47186087314 | **validated release SHA**: Developer Mode independence (W-111), Codex credential sync, psmux orphan sweep, folder picker drives, upstream Pi test fix (W-103 closed), login test flake; green except four upstream-baseline E2E UI tests |
+| 14 | see release record | fork, lint | documentation and the psmux pane poll window |
 
 ## Next steps (in order)
 
@@ -106,19 +107,22 @@ its manual dispatches. **13 used, 7 left** (counting round 13).
 
 ### 3. Final-SHA validation (done)
 
-Recorded in [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) with run IDs. Later commits
-on the branch are documentation and skills only.
+Round 13 on `e87c4a4d6`: Fork release validation (green on attempt 2 after a psmux timing flake),
+Lint, Integration, E2E and Docker green; E2E UI green except four tests that fail identically on
+upstream main (two Claude model-picker, two Codex side-chat). W-103 is closed by the cherry-picked
+upstream fix `86168e8eb`. Run IDs in [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md).
 
 ### 4. Human acceptance (maintainer; W-008, W-009)
 
-Artifacts of the validated SHA `327f8ae357e1f2e8a5abac483e0b261304f9d5f5` (kept until 2027-01-02):
-[CLI bundle](https://github.com/MusicPartner/omnigent/actions/runs/47131734656/artifacts/15744241026)
-and [desktop ZIP](https://github.com/MusicPartner/omnigent/actions/runs/47131734656/artifacts/15743246201).
+Artifacts of the validated SHA `e87c4a4d651139775f315fec3b13175d2fbbfc1d` (kept until 2027-01-02):
+[CLI bundle](https://github.com/MusicPartner/omnigent/actions/runs/47186051699/artifacts/15770877018)
+and [desktop ZIP](https://github.com/MusicPartner/omnigent/actions/runs/47186051699/artifacts/15770597968).
+The maintainer's per-user installer for this SHA is built outside the repository from these artifacts.
 Use an isolated state or back up `%USERPROFILE%\.omnigent` first; do not downgrade against a
 migrated database without restoring the backup.
 
 1. Identity (W-009): extract the CLI bundle to a new folder; `BUNDLE-PROVENANCE.json` shows
-   `source_sha` `327f8ae357e1…` and `expected_version` `0.24.0`. Run `INSTALL.cmd`, open a new
+   `source_sha` `e87c4a4d6511…` and `expected_version` `0.24.0`. Run `INSTALL.cmd`, open a new
    PowerShell, then `where.exe omni`, `omni --version` (0.24.0) and `(Get-Command omni).Source`.
    Start the server and note the printed UI URL; record executable, command, version and URL.
 2. Workspaces: a folder on another drive with a space and non-ASCII characters; check
