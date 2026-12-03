@@ -22,6 +22,10 @@ from omnigent.terminals.ws_common import (
     WS_CLOSE_TERMINAL_NOT_FOUND,
 )
 
+# Polls of 0.1 s for a pane's first output: a cold PowerShell inside psmux can take
+# several seconds on CI runners, so allow 15 s.
+_PANE_OUTPUT_POLLS = 150
+
 
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
 @pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
@@ -79,7 +83,7 @@ async def test_windows_psmux_retains_dead_pane_output(tmp_path: Path) -> None:
     try:
         instance = await reg.launch("conv_psmux_retained", "shell", "s1", spec)
         read: dict[str, object] = {}
-        for _ in range(50):
+        for _ in range(_PANE_OUTPUT_POLLS):
             await asyncio.sleep(0.1)
             read = await instance.read()
             if "retained-output" in str(read.get("screen", "")):
@@ -315,7 +319,7 @@ async def test_windows_psmux_backend_strips_runner_auth_secrets(
     try:
         await reg.launch("conv_psmux_secret", "shell", "s1", spec)
         lines: list[str] | None = None
-        for _ in range(50):
+        for _ in range(_PANE_OUTPUT_POLLS):
             try:
                 lines = output_path.read_text().splitlines()
             except (FileNotFoundError, PermissionError):
@@ -358,7 +362,7 @@ async def test_windows_psmux_honors_env_unset_after_pane_creation(
     try:
         await reg.launch("conv_psmux_unset", "shell", "s1", spec)
         written: str | None = None
-        for _ in range(50):
+        for _ in range(_PANE_OUTPUT_POLLS):
             try:
                 written = output_path.read_text().strip() or None
             except (FileNotFoundError, PermissionError):
