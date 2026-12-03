@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import functools
+import json
 import os
 import shlex
+import shutil
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -93,36 +96,77 @@ def wrap_router_hook_command(original: Callable[..., str]) -> Callable[..., str]
     return _codex_router_hook_command
 
 
-# Credential files a private Codex home links to the real home. Windows without symlink
-# rights falls back to a copy, which the bridge then never refreshes.
-_REFRESHABLE_CREDENTIAL_COPIES = ("auth.json", ".credentials.json")
+# Upstream symlinks auth.json into private Codex homes; without symlink rights (no Developer
+# Mode) it falls back to a copy. Codex follows only symlinks and replaces auth.json by rename on
+# every token refresh, which also severs a hard link. So each launch syncs the newer login, then
+# links the pair: a symlink when Windows allows one, otherwise a hard link.
+_SYNCED_CREDENTIALS = ("auth.json",)
+_SOURCE_RECORD = ".omnigent-codex-source"
 
 
-def drop_stale_credential_copies(target_dir: Path, source_dir: Path) -> None:
-    """Remove copied credentials older than the real home's, so the bridge links them again.
+def _login(path: Path) -> tuple[str, datetime] | None:
+    """The account and refresh time of a Codex ChatGPT login, or ``None`` for anything else."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        account = document["tokens"]["account_id"]
+        refreshed = datetime.fromisoformat(document["last_refresh"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (account, refreshed) if isinstance(account, str) and account else None
 
-    A copy newer than its source is kept: Codex may have refreshed tokens into it.
+
+def _replace_atomically(source: Path, destination: Path) -> None:
+    staged = destination.with_name(f".{destination.name}.omnigent-sync")
+    shutil.copy2(source, staged)
+    try:
+        os.replace(staged, destination)
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
+    """Keep a private home's credentials and the real Codex home's in step without symlink rights.
+
+    Only two logins of the same account are synced, by Codex's own ``last_refresh``: a newer
+    private login holds tokens Codex refreshed there and is written back, an older one is
+    replaced. Any other private file (an override, another account) stays, as upstream intends.
+    The pair is then linked: a symlink when Windows allows one (Developer Mode is optional),
+    else a hard link, which needs no privilege. When neither works, upstream copies the file.
     """
-    for name in _REFRESHABLE_CREDENTIAL_COPIES:
-        copy, source = target_dir / name, source_dir / name
+    for name in _SYNCED_CREDENTIALS:
+        private, source = target_dir / name, source_dir / name
         try:
-            if copy.is_symlink() or not copy.is_file() or not source.is_file():
+            if not source.is_file() or private.is_symlink():
                 continue
-            if os.path.samefile(copy, source):
+            if private.is_file():
+                if os.path.samefile(private, source):
+                    continue
+                private_login, source_login = _login(private), _login(source)
+                if not private_login or not source_login or private_login[0] != source_login[0]:
+                    continue
+                if private_login[1] > source_login[1]:
+                    _replace_atomically(private, source)
+                private.unlink()
+            try:
+                private.symlink_to(source)
                 continue
-            if copy.stat().st_mtime < source.stat().st_mtime:
-                copy.unlink()
+            except OSError:
+                os.link(source, private)
+            # Nested launches find the source home through this record, as for upstream links.
+            (target_dir / _SOURCE_RECORD).write_text(f"{source_dir.resolve()}\n")
         except OSError:
-            continue  # In use or unreadable: the bridge keeps the existing copy.
+            continue  # In use, or another volume: the upstream bridge handles this file.
 
 
 def wrap_populate_codex_home_config(original: Callable[..., None]) -> Callable[..., None]:
-    """Refresh stale credential copies before the bridge links the private Codex home."""
+    """Sync credentials without symlink rights before the bridge fills the private Codex home."""
 
     @functools.wraps(original)
     def populate(target_dir: Path, source_dir: Path, *args: Any, **kwargs: Any) -> None:
-        if IS_WINDOWS and kwargs.get("include_credentials", True):
-            drop_stale_credential_copies(Path(target_dir), Path(source_dir))
+        if IS_WINDOWS and kwargs.get("include_credentials", True) and Path(source_dir).is_dir():
+            Path(target_dir).mkdir(parents=True, exist_ok=True)
+            sync_private_credentials(Path(target_dir), Path(source_dir))
         original(target_dir, source_dir, *args, **kwargs)
 
     return populate
