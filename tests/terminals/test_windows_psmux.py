@@ -314,16 +314,17 @@ async def test_windows_psmux_backend_strips_runner_auth_secrets(
     )
     try:
         await reg.launch("conv_psmux_secret", "shell", "s1", spec)
+        lines: list[str] | None = None
         for _ in range(50):
-            if output_path.exists() and len(output_path.read_text().splitlines()) == len(
-                RUNNER_AUTH_SECRET_ENV_VARS
-            ):
+            try:
+                lines = output_path.read_text().splitlines()
+            except (FileNotFoundError, PermissionError):
+                # Not written yet, or the pane's Add-Content still holds it open.
+                lines = None
+            if lines is not None and len(lines) == len(RUNNER_AUTH_SECRET_ENV_VARS):
                 break
             await asyncio.sleep(0.1)
-        assert output_path.exists()
-        assert output_path.read_text().splitlines() == [
-            f"{name}=" for name in sorted(RUNNER_AUTH_SECRET_ENV_VARS)
-        ]
+        assert lines == [f"{name}=" for name in sorted(RUNNER_AUTH_SECRET_ENV_VARS)]
     finally:
         await reg.shutdown()
 
@@ -356,11 +357,17 @@ async def test_windows_psmux_honors_env_unset_after_pane_creation(
     )
     try:
         await reg.launch("conv_psmux_unset", "shell", "s1", spec)
+        written: str | None = None
         for _ in range(50):
-            if output_path.exists():
+            try:
+                written = output_path.read_text().strip() or None
+            except (FileNotFoundError, PermissionError):
+                # Not written yet, or the pane's Set-Content still holds it open.
+                written = None
+            if written is not None:
                 break
             await asyncio.sleep(0.1)
-        assert output_path.read_text().strip() == "unset"
+        assert written == "unset"
     finally:
         await reg.shutdown()
 
