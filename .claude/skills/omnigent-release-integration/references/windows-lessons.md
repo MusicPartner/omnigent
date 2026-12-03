@@ -85,6 +85,26 @@ support. Recheck the target's implementation.
   lost its own flag wrapper in a review fix (fixed in `50a9a3f7b`).
 - Review agents must never kill processes by broad filters (for example by image name or a command-line pattern).
 
+## v0.24 merge lessons (2026-12-03)
+
+- Fork assertions in upstream tests break when upstream moves a private symbol. In v0.24 `_SEARCH_SCRIPT` moved to
+  `omnigent/workspace_content_search.py` and its header gained fields. Compare against the public builder
+  (`content_search_script(...)`), not a hand-written payload, so the assertion follows the module global the
+  registry patches.
+- A typing clean-up can change call shapes that contract tests pin. Round 1 failed because `parent_environment`
+  became an unconditional `None` keyword. Pass optional keywords only when set (a `TypedDict` keeps that typed).
+- Upstream can start validating arguments earlier. v0.24's registry rejects a sandbox override next to
+  copy-on-write paths and checks cwd overrides before delegating, so fork contract tests need specs that allow them.
+- Run `audit-windows-delta.py` with the pre-merge fork tip as `--fork-sha`. With the merge commit, the fork side
+  includes all of upstream's changes and the overlap count is meaningless.
+- The merge commit runs every hook. Set `PYTHONUTF8=1`, or custom-lint fails with `UnicodeDecodeError`. Run
+  `pnpm install --frozen-lockfile` in `web/` when upstream added web dependencies. The reference-policy hook flags
+  upstream's own text: check the fork-added text with `lint_reference_policy.py --base MERGE_HEAD`, then the
+  maintainer commits with `SKIP=reference-policy` (the agent's permission policy blocks hook skips).
+- Before calling a local failure new, run it on a temporary baseline worktree with the shared venv
+  (`python -m pytest` from the worktree imports that worktree's `omnigent`; print `omnigent.__file__` to check), then
+  remove the worktree.
+
 ## Historical intent and current ownership
 
 - Recover v0.14's leaf-module, path, argv, hook, shutdown and native-env

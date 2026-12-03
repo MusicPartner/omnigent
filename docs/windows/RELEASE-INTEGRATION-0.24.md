@@ -68,21 +68,24 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 
 ## Post-merge checklist
 
-- [ ] Registry fingerprint review (skill procedure "After merging an upstream release"): pending.
-- [ ] Isolation footprint audit (`isolation-footprint.ps1`): pending.
-- [ ] Platform-marker audit (`audit-platform-markers.py`): pending.
-- [ ] Contracts and delta audits: pending.
-- [ ] Test conflicts resolved and re-applied (9 files): pending.
-- [ ] chatStore test port (W-084): pending.
-- [ ] CI v0.24 release profile: in progress.
-- [ ] Local ruff, pyrefly and vitest runs on the merged tree: pending.
-- [ ] Merge commit created (`--no-ff`): pending.
+- [x] Registry fingerprint review: done in the merge commit. The content-search patches now target `omnigent/workspace_content_search.py`, and `omnigent/inner/windows_sandbox_launcher.py` handles the environment snapshot and `-I`. `tests/test_fork_patch_guards.py` and `tests/scripts/test_fork_release_tooling.py` pass locally (234 tests, `c843c2585`).
+- [ ] Isolation footprint audit (`isolation-footprint.ps1`): not run. The delta audit below gives the overlap list instead.
+- [x] Platform-marker audit: `audit-platform-markers.py --baseline-sha 0814a5599` exits 0 locally on `c843c2585`.
+- [x] Contracts audit: `audit-windows-contracts.py --mode boundaries` returns `ok: true` with no findings (2 facade symbols, 3 frontend modules, 6 Python leaves).
+- [x] Delta audit: `audit-windows-delta.py` with base v0.23.0 `033963227`, fork `5a14531b2` and target `0814a5599`. It reports 485 fork paths, 138 of them mapped, and 96 path overlaps with the 3,919 upstream changes. The overlaps are a review signal, not conflicts. The report is in the evidence folder (`delta-audit.json`).
+- [x] Test conflicts resolved and re-applied (9 files): done in the merge commit. Fork assertions are kept inline or in sibling files.
+- [x] chatStore test port (W-084): `chatStore.test.ts` equals upstream. The fork edits are in the harness, navigation, firstSend and externalSend tests, plus the new `chatStore.fork.test.ts`.
+- [x] CI v0.24 release profile: `release-inputs.json`, `release-profiles.json`, the `fork-release-ci.yml` gates and the `platform-markers.0814.json` fixture.
+- [x] Local ruff and pyrefly: the commit hooks passed on every commit. Vitest ran through the web type-check hook.
+- [x] Merge commit created (`--no-ff`): `c7d89f736`.
 
 ## Shared permission and attempt budget
 
 | Round | Permission/counting rule | Source SHA | Push/dispatch/run IDs | Outcome | Remaining |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Push plus Fork and Lint dispatch | `c7d89f736` (merge) | fork 46977386921, lint 46977394995 | Lint green. Both contract jobs failed two fork contract tests: the backend passed an explicit `parent_environment=None` (a typing fix had made it unconditional), and the registry test passed a cwd and sandbox override that v0.24 now validates before delegating. Fixed in the next commit | 9 |
+| 2 | Push plus Fork and Lint dispatch | `c0e65ab61` | fork 46980322603, lint 46980328843 | Lint green. Both contract jobs (native Windows and focused Linux) failed only `test_content_search_rejects_invalid_helper_output`: the fork assertion imported `_SEARCH_SCRIPT` from `omnigent.runner.content_search`, and v0.24 moved it to `omnigent.workspace_content_search` and added `extra_args`, `search_paths` and `time_limit` to the script header. Fixed in `c843c2585` by comparing with `content_search_script("needle")` | 8 |
+| 3 | Push plus Fork and Lint dispatch | `c843c2585` | fork 47076790760, lint 47076796464 | Running | 7 |
 
 Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
