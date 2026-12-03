@@ -30,6 +30,24 @@ def _run_upgrade(original: Any, module: Any) -> Any:
     return windows_update.wrap_run_upgrade(vars(module), original)
 
 
+def _msi_latest_version(original: Any, module: Any) -> Any:
+    from omnigent import windows_msi_update
+
+    return windows_msi_update.wrap_fetch_latest_version(module, original)
+
+
+def _msi_installed_info(original: Any, module: Any) -> Any:
+    from omnigent import windows_msi_update
+
+    return windows_msi_update.wrap_read_installed_wheel_info(module, original)
+
+
+def _msi_upgrade(original: Any, module: Any) -> Any:
+    from omnigent import windows_msi_update
+
+    return windows_msi_update.wrap_upgrade_callback(module, original)
+
+
 def _requote_shell_text(original: Any, module: Any) -> Any:
     from omnigent.native import windows_command_text
 
@@ -62,6 +80,33 @@ register(
         _run_upgrade,
         "04a93b71035a0134",
         "split upgrade commands for Windows",
+    )
+)
+register(
+    Patch(
+        _UPDATE,
+        "fetch_latest_version",
+        _msi_latest_version,
+        "224faca6b421be80",
+        "MSI installs read the latest release from the update folder's latest.json",
+    )
+)
+register(
+    Patch(
+        _UPDATE,
+        "_read_installed_wheel_info",
+        _msi_installed_info,
+        "9d11ab339c879476",
+        "MSI installs compare against the MSI release, not the wheel version",
+    )
+)
+register(
+    Patch(
+        "omnigent.cli",
+        "upgrade.callback",
+        _msi_upgrade,
+        "0ca60ac80c93f589",
+        "omni upgrade verifies and starts the newer MSI for MSI installs",
     )
 )
 register(

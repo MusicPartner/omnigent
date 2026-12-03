@@ -385,6 +385,7 @@ jobs:
           tests/native/test_windows_harness_gate_windows.py
           tests/runner/test_native_launch_gate_windows.py
           tests/cli/test_update_check_windows.py
+          tests/cli/test_windows_msi_update.py
           tests/test_native_resume_hint_windows.py
           tests/test_native_cost_popup_fork.py
           tests/test_native_cost_popup_windows.py
@@ -645,6 +646,7 @@ jobs:
           tests/native/test_windows_harness_gate_windows.py
           tests/runner/test_native_launch_gate_windows.py
           tests/cli/test_update_check_windows.py
+          tests/cli/test_windows_msi_update.py
           tests/test_native_resume_hint_windows.py
           tests/test_native_cost_popup_fork.py
           tests/test_native_cost_popup_windows.py
