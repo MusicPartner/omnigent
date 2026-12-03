@@ -1,6 +1,7 @@
 # Upstream proposal: lock the disabled-MCP-servers file with the shared cross-platform lock
 
-Status: draft for maintainer review. Nothing has been sent upstream. Target: `omnigent-ai/omnigent`, branch `main`
+Status: filed upstream on 2026-12-03 (issue, then a ready pull request from the fork branch `fix/disabled-servers-filelock`,
+commit `8df282b96`; the multi-process writer test is also renamed there). Target: `omnigent-ai/omnigent`, branch `main`
 (checked against upstream `main` `88e22ad55`, 2026-12-03). Part A is the issue text, part B the pull request
 description in the upstream template, part C the exact change, part D the validation done for this draft, and
 part E what the change means for the fork.
