@@ -385,6 +385,8 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             "Verify inspected Windows desktop provenance before upload",
         ],
     }
+    # v0.24's broader Windows sweep (about 21 minutes) no longer fits the baseline 35.
+    changed_timeouts = {"windows-native": "50"}
     moved_inputs = {
         "CHARACTERIZATION_SHA",
         "VALIDATED_BASE_SHA",
@@ -404,7 +406,10 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             "permissions",
         )
         for key in policy_keys:
-            assert baseline_job.get(key) == candidate_job.get(key), (job_name, key)
+            expected_value = baseline_job.get(key)
+            if key == "timeout-minutes" and job_name in changed_timeouts:
+                expected_value = changed_timeouts[job_name]
+            assert expected_value == candidate_job.get(key), (job_name, key)
         baseline_env = dict(baseline_job.get("env", {}))
         candidate_env = dict(candidate_job.get("env", {}))
         if job_name == "terminal-preparation-contracts":

@@ -24,6 +24,12 @@ def _fetch_token(original: Any, module: Any) -> Any:
     return windows_pi.wrap_fetch_shell_command_token(module, original)
 
 
+def _read_plugin_bytes(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_pi
+
+    return windows_pi.wrap_read_bytes_refusing_links(module, original)
+
+
 def _run_codex_native(original: Any, module: Any) -> Any:
     from omnigent.harnesses.codex_native import windows_native_patches
 
@@ -59,6 +65,15 @@ register(
         _fetch_token,
         "e98061079c07106a",
         "run the gateway auth helper without sh/killpg on Windows",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.pi_claude_plugins",
+        "_read_bytes",
+        _read_plugin_bytes,
+        "79b17001da05afb3",
+        "refuse symlinked Claude plugin metadata where O_NOFOLLOW is missing",
     )
 )
 register(

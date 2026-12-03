@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import functools
+import os
+import stat
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from omnigent.native.shell import shell_join
@@ -45,3 +49,31 @@ def wrap_fetch_shell_command_token(module: Any, original: Any) -> Any:
 
     _fetch_shell_command_token.__doc__ = getattr(original, "__doc__", None)
     return _fetch_shell_command_token
+
+
+def wrap_read_bytes_refusing_links(module: Any, original: Any) -> Any:
+    """Refuse a symlinked Pi resource file where ``O_NOFOLLOW`` cannot, as the reader promises.
+
+    Without ``O_NOFOLLOW`` the check is an ``lstat`` before the open, not atomic with it.
+    """
+
+    @functools.wraps(original)
+    def _read_bytes(
+        path: Path, limit: int, *args: Any, follow_symlinks: bool = False, **kwargs: Any
+    ) -> bytes | None:
+        if not follow_symlinks and getattr(module.os, "O_NOFOLLOW", None) is None:
+            try:
+                info = os.lstat(path)
+            except FileNotFoundError:
+                return None
+            except OSError as exc:
+                module._logger.warning("Skipping Pi resource file %s: %s", path, exc)
+                return None
+            if stat.S_ISLNK(info.st_mode):
+                module._logger.warning(
+                    "Skipping Pi resource file %s: symlinks are not followed", path
+                )
+                return None
+        return original(path, limit, *args, follow_symlinks=follow_symlinks, **kwargs)
+
+    return _read_bytes
