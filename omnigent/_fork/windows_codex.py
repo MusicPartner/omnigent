@@ -59,9 +59,12 @@ def _router_hook_command(original: Any, module: Any) -> Any:
 
 
 def _populate_codex_home(original: Any, module: Any) -> Any:
-    from omnigent.inner import codex_windows
+    import functools
 
-    return codex_windows.wrap_populate_codex_home_config(original)
+    from omnigent.inner import codex_windows, windows_links
+
+    link_dirs = functools.partial(windows_links.link_codex_home_dirs, module)
+    return windows_links.before(link_dirs)(codex_windows.wrap_populate_codex_home_config(original))
 
 
 for _module in (_APP_SERVER, _EXECUTOR):
@@ -125,7 +128,7 @@ for _attr, _factory, _fp, _why in (
         "_populate_codex_home_config",
         _populate_codex_home,
         "8b017e8eb2336f86",
-        "refresh credential copies left where Windows could not create a symlink",
+        "sync credentials and junction shared dirs where Windows cannot create a symlink",
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))

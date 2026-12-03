@@ -41,6 +41,12 @@ cleanup and lifecycle control, not the hardened POSIX sandboxes. Source of truth
 - Claude debug capture and the Codex startup-prompt keep-alive are deferred (W-062, W-040).
 - Pi: enabled Claude plugins contribute skills and packages on Windows, but not commands. Upstream skips them because Pi names a command after its file and `plugin:command` is not a legal Windows file name (W-097). Plugin metadata symlinks are refused by an `lstat` check before the open, which is not atomic like `O_NOFOLLOW`.
 
+## Links without Developer Mode
+
+- No feature requires Developer Mode (the right to create symbolic links). Where upstream shares a home, skills or credentials through a symlink, the fork keeps the symlink when Windows allows one and otherwise uses a directory junction or a hard link (`omnigent/inner/windows_links.py`). Covered sites: Codex home directories, Kimi home, Pi agent resources and MCP file, Antigravity Gemini trees and framework skills in agent bundles.
+- Codex `auth.json`: Codex follows only symlinks when it saves and replaces the file by rename, so a hard link does not survive a token refresh. Each launch syncs two logins of the same account by `last_refresh` (a refresh made in a private home is written back) and links the pair again (`omnigent/inner/codex_windows.py`).
+- A hard-linked file stops tracking its source when a program saves the source by rename (some editors do). Without Developer Mode, Codex `memories_1.sqlite` is still copied into a private home (a snapshot), because hard-linking a SQLite database whose WAL file sits beside a different path risks corruption (OPEN-WORK W-112).
+
 ## Installer
 
 `scripts/install_oss.ps1` has two explicit modes:
