@@ -55,6 +55,12 @@ def _copilot_login_hint(original: Any, module: Any) -> Any:
     return copilot_cli_login.wrap_ensure_session(original)
 
 
+def _copilot_model_options(original: Any, module: Any) -> Any:
+    from omnigent.inner import copilot_models
+
+    return copilot_models.wrap_handle_model_options(original)
+
+
 def _runner_transport_export(name: str) -> Any:
     def export(original: Any, module: Any) -> Any:
         from omnigent.server import windows_runner_transport
@@ -127,5 +133,14 @@ register(
         _copilot_login_hint,
         "8db85d1b91660f27",
         "tell a token-less user to run `copilot login` when the session cannot start",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._handle_model_options",
+        _copilot_model_options,
+        "b35c480cb74c3a90",
+        "list the Copilot account's models in the launch picker instead of failing as unsupported",
     )
 )

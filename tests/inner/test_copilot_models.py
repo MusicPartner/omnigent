@@ -1,0 +1,135 @@
+"""Fork-owned tests: the Copilot account model list for the launch picker."""
+
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import omnigent.onboarding.copilot_auth as copilot_auth
+from omnigent.host.connect import HostModelOptionsFrame
+from omnigent.inner import copilot_models
+from tests.host.test_connect import _cleanup_host, _make_host_process
+
+
+class _FakeClient:
+    instances: list[_FakeClient] = []
+    models: list[object] = []
+    hang = False
+    fail = False
+
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
+        self.stopped = False
+        _FakeClient.instances.append(self)
+
+    async def start(self) -> None:
+        if _FakeClient.fail:
+            raise RuntimeError("not authenticated")
+
+    async def list_models(self) -> list[object]:
+        if _FakeClient.hang:
+            import asyncio
+
+            await asyncio.sleep(60)
+        return list(_FakeClient.models)
+
+    async def stop(self) -> None:
+        self.stopped = True
+
+
+@pytest.fixture(autouse=True)
+def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _FakeClient.instances = []
+    _FakeClient.models = [
+        SimpleNamespace(id="gpt-5-mini", name="GPT-5 mini"),
+        SimpleNamespace(id="claude-sonnet-4.5", name=""),
+    ]
+    _FakeClient.hang = False
+    _FakeClient.fail = False
+    module = types.ModuleType("copilot")
+    module.CopilotClient = _FakeClient  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "copilot", module)
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+    for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(copilot_models, "IS_WINDOWS", True)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: None)
+    monkeypatch.setattr(copilot_auth, "resolve_copilot_github_token", lambda config=None: None)
+    monkeypatch.setattr(copilot_auth, "copilot_github_host", lambda config=None: None)
+
+
+async def test_rows_are_mapped_and_client_stopped() -> None:
+    rows = await copilot_models.copilot_model_rows()
+    assert rows == [
+        {"id": "gpt-5-mini", "model": "gpt-5-mini", "displayName": "GPT-5 mini"},
+        {
+            "id": "claude-sonnet-4.5",
+            "model": "claude-sonnet-4.5",
+            "displayName": "claude-sonnet-4.5",
+        },
+    ]
+    assert [client.stopped for client in _FakeClient.instances] == [True]
+
+
+async def test_second_call_is_served_from_the_catalog() -> None:
+    await copilot_models.copilot_model_rows()
+    await copilot_models.copilot_model_rows()
+    assert len(_FakeClient.instances) == 1
+
+
+async def test_failure_and_timeout_return_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeClient.fail = True
+    assert await copilot_models.copilot_model_rows() is None
+    _FakeClient.fail = False
+    _FakeClient.hang = True
+    monkeypatch.setattr(copilot_models, "LIST_MODELS_TIMEOUT_S", 0.05)
+    assert await copilot_models.copilot_model_rows() is None
+    assert all(client.stopped for client in _FakeClient.instances)
+
+
+async def test_token_is_used_and_cli_login_passes_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    await copilot_models.copilot_model_rows()
+    assert _FakeClient.instances[-1].kwargs["github_token"] is None
+    monkeypatch.setenv("GH_TOKEN", "gho_secret")
+    await copilot_models.copilot_model_rows()
+    assert _FakeClient.instances[-1].kwargs["github_token"] == "gho_secret"
+    # Different credential source kind, different catalog key.
+    assert len(_FakeClient.instances) == 2
+
+
+async def test_fingerprint_ignores_token_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_TOKEN", "gho_one")
+    await copilot_models.copilot_model_rows()
+    monkeypatch.setenv("GH_TOKEN", "gho_two")
+    await copilot_models.copilot_model_rows()
+    assert len(_FakeClient.instances) == 1
+
+
+async def test_handler_serves_copilot_rows_and_falls_back() -> None:
+    from omnigent._fork import patches
+
+    patches.install()
+    host = _make_host_process()
+    ok = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r1", harness="copilot")
+    )
+    assert ok.status == "ok"
+    assert [row["id"] for row in ok.models] == ["gpt-5-mini", "claude-sonnet-4.5"]
+    assert ok.routable_models == ["gpt-5-mini", "claude-sonnet-4.5"]
+    _FakeClient.models = []
+    _FakeClient.fail = True
+    from omnigent.models import model_catalog_store
+
+    model_catalog_store.catalog_path("copilot", "x").parent.mkdir(parents=True, exist_ok=True)
+    for path in model_catalog_store.catalog_path("copilot", "x").parent.glob("copilot-*.json"):
+        path.unlink()
+    failed = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r2", harness="copilot")
+    )
+    assert failed.status == "failed"
+    assert "unsupported" in (failed.error or "")
+    _cleanup_host(host)

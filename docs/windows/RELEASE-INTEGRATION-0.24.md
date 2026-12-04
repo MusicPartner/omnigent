@@ -16,7 +16,7 @@ Status: merge in progress on `windows-parity/v0.24-integration`. Version and loc
 - Foreign edits, worktrees and installations to preserve: other agents edit other files during the merge. No stash, checkout, reset, add or commit is run outside the integration work.
 - Worktree: `<workspace>\_evidence\upstream-pr-20261202\wt` on branch `fix/command-text-helper` (based on upstream main). It holds the upstream command-text change. It is separate from this integration and is removed after that change is pushed.
 - Evidence folder: `<workspace>\_evidence\v024-integration-20261202\`.
-- Current permissions: plan, merge and local commits on `windows-parity/v0.24-integration` are allowed. Pushes and manual Actions dispatch on this branch are allowed within a budget of 20 rounds (maintainer: 10 on 2026-12-02, 15 and then 20 on 2026-12-03).
+- Current permissions: plan, merge and local commits on `windows-parity/v0.24-integration` are allowed. Pushes and manual Actions dispatch on this branch are allowed within a budget of 25 rounds (maintainer: 10 on 2026-12-02, 15 and then 20 on 2026-12-03).
 - Accepted differences, exclusions and policy-blocked resources: none decided.
 - Missing/partial history and evidence: none known. Pending.
 - Original v0.14 contracts, later extensions and current owner mapping: see [WINDOWS-INTEGRATION-MAP.json](WINDOWS-INTEGRATION-MAP.json).
@@ -98,7 +98,7 @@ Method for every row: take upstream, then re-apply only the listed fork items. S
 | 13 | Push plus all six workflows; one failed-job rerun | `e87c4a4d6` | fork 47186051699 (attempt 2), lint 47186057711, integration 47186064372, e2e 47186072180, e2e-ui 47186079906, docker 47186087314 | **Final-SHA validation.** All green except E2E UI's four upstream-baseline tests (two `test_claude_model_picker.py`, two `test_native_codex_side_chat.py`; upstream main schedule 47072746422 fails the same). Fork attempt 1 failed `test_windows_psmux_backend_strips_runner_auth_secrets` (5 s pane poll on a slow runner; passes locally in under 1 s); widened in round 14. E2E green with upstream `86168e8eb` (W-103 closed); the login dead-end flake fix passed | 7 |
 | 14 | Push plus Fork and Lint | see handover | | Documentation and the psmux pane poll window; the release stays on `e87c4a4d6` | 6 |
 
-Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release, raised to 15 on 2026-12-03 after round 5 and to 20 after round 12 (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
+Budget set by the maintainer on 2026-12-02: 10 remote rounds for this release, raised to 15 on 2026-12-03 after round 5 to 20 after round 12, and to 25 on 2026-12-04 after round 17 (pushes plus manual Actions dispatches on `windows-parity/v0.24-integration`). Rounds are counted per push plus its dispatches.
 
 ## Improvements after round 3 (2026-12-03)
 

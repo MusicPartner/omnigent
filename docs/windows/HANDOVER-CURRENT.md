@@ -62,8 +62,8 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 
 ## CI rounds and budget
 
-Budget: 20 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03). A round is one push plus
-its manual dispatches. **14 used, 6 left** (counting round 14).
+Budget: 25 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03, and to 25 on 2026-12-04).
+A round is one push plus its manual dispatches. **17 used, 8 left** (counting round 17).
 
 | Round | SHA | Runs | Result |
 | --- | --- | --- | --- |
@@ -81,6 +81,9 @@ its manual dispatches. **14 used, 6 left** (counting round 14).
 | 12 | `82e03ec72` | fork 47173826523, lint 47173833104, integration 47173839795, e2e 47173847134, e2e-ui 47173855432, docker 47173863533 | security fixes (Job Object refusal, psmux pane env, owner-only login tokens); green except W-103 (E2E) and four E2E UI tests that fail identically upstream; `test_login_slash_is_not_silently_spent_on_the_model` flaked (fixed in round 13) |
 | 13 | `e87c4a4d6` | fork 47186051699, lint 47186057711, integration 47186064372, e2e 47186072180, e2e-ui 47186079906, docker 47186087314 | **validated release SHA**: Developer Mode independence (W-111), Codex credential sync, psmux orphan sweep, folder picker drives, upstream Pi test fix (W-103 closed), login test flake; green except four upstream-baseline E2E UI tests |
 | 14 | see release record | fork, lint | documentation and the psmux pane poll window |
+| 15 | `c1dfe7799` | fork 47312810008, lint 47312850709 | Codex login copy from a previous account replaced; green |
+| 16 | `8500cd9ed` | fork 47331463178, lint 47331468122 | control-mode terminals, encrypted Codex MCP logins, 8.3 temp paths, dead psmux server, empty catalog; fork green, lint failed (pyrefly: Windows-only import on Linux) |
+| 17 | `6ad844582` | fork 47343669243, lint 47343675067 | lint fix, Copilot picker agents and CLI login (pending) |
 
 ## Next steps (in order)
 
@@ -178,6 +181,7 @@ instead of re-adapting them.
 | Empty model catalog re-checked after 60 s (W-116) | `omnigent/models/windows_catalog_store.py` | `model_catalog_store.catalog_is_stale` | stops caching a transient empty picker for the full TTL |
 | Copilot account login via `copilot login` (W-121) | `omnigent/onboarding/copilot_cli_login.py` | `harness_readiness._harness_availability`, `copilot_executor.CopilotExecutor._ensure_session` | counts a Copilot CLI login as a Copilot credential |
 | Copilot picker agent; host-advertised ACP agents in the picker (W-122) | `omnigent/server/fork_picker_agents.py` | `server.app._ensure_default_acp_agents`, `server.routes.host_tunnel.create_host_tunnel_router` | seeds an SDK Copilot agent and surfaces `acp:<slug>` agents a host advertises |
+| Copilot model list in the picker (W-123) | `omnigent/inner/copilot_models.py` | `host.connect.HostProcess._handle_model_options` | serves model options for the `copilot` harness |
 
 ### Background items (do while long runs are going, never instead of step 1)
 
