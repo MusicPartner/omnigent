@@ -51,7 +51,8 @@ def _bare_host(host: object) -> str:
 def copilot_cli_login_present(host: str | None = None) -> bool:
     """Return whether ``copilot login`` has recorded a user, optionally for *host*."""
     config = _read_config()
-    users = [config.get("lastLoggedInUser"), *(config.get("loggedInUsers") or [])]
+    logged_in = config.get("loggedInUsers")
+    users = [config.get("lastLoggedInUser"), *(logged_in if isinstance(logged_in, list) else [])]
     wanted = _bare_host(host) if host else ""
     for user in users:
         if not isinstance(user, dict) or not user.get("login"):

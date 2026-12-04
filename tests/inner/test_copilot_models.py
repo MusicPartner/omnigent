@@ -54,6 +54,7 @@ def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     module = types.ModuleType("copilot")
     module.CopilotClient = _FakeClient  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "copilot", module)
+    monkeypatch.setattr(copilot_models, "_recent_failures", {})
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
     for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
         monkeypatch.delenv(var, raising=False)
@@ -85,6 +86,7 @@ async def test_second_call_is_served_from_the_catalog() -> None:
 async def test_failure_and_timeout_return_none(monkeypatch: pytest.MonkeyPatch) -> None:
     _FakeClient.fail = True
     assert await copilot_models.copilot_model_rows() is None
+    copilot_models._recent_failures.clear()
     _FakeClient.fail = False
     _FakeClient.hang = True
     monkeypatch.setattr(copilot_models, "LIST_MODELS_TIMEOUT_S", 0.05)
@@ -177,6 +179,34 @@ async def test_rejected_credential_fails_with_the_reason(
     )
     assert "Traceback" not in caplog.text
     _cleanup_host(host)
+
+
+async def test_a_failed_listing_is_not_retried_until_it_expires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Each probe starts the Copilot CLI, so a failing host must not pay it on every picker open.
+    _FakeClient.fail = True
+    assert await copilot_models.copilot_model_rows() is None
+    assert await copilot_models.copilot_model_rows() is None
+    assert len(_FakeClient.instances) == 1
+
+    _FakeClient.fail = False
+    monkeypatch.setattr(copilot_models, "FAILURE_RETRY_AFTER_S", 0.0)
+    assert await copilot_models.copilot_model_rows() is not None
+    assert len(_FakeClient.instances) == 2
+    assert copilot_models._recent_failures == {}
+
+
+def test_rejection_reason_is_capped_and_redacts_tokens() -> None:
+    body = "bad credential ghp_" + "a" * 36 + " Bearer abc.def " + "x" * 400
+    error = RuntimeError(f'{{"status":401,"body":"{body}"}}')
+
+    reason = copilot_models._rejection("ambient-token", error) or ""
+
+    assert "ghp_" not in reason
+    assert "abc.def" not in reason
+    assert reason.count("[redacted]") == 2
+    assert len(reason) < 200 + len(copilot_cli_login.COPILOT_LOGIN_HINT) + 120
 
 
 def test_auto_is_marked_as_the_default_model() -> None:

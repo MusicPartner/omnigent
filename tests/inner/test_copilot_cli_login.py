@@ -45,6 +45,13 @@ def test_login_present_reads_only_login_labels(_isolated_credentials: Path) -> N
     assert copilot_cli_login.copilot_cli_login_present("acme.ghe.com") is False
 
 
+@pytest.mark.parametrize("users", [5, "someone", {"login": "someone"}, None])
+def test_malformed_logged_in_users_is_ignored(_isolated_credentials: Path, users: object) -> None:
+    body = {"loggedInUsers": users}
+    (_isolated_credentials / "config.json").write_text(json.dumps(body), "utf-8")
+    assert copilot_cli_login.copilot_cli_login_present() is False
+
+
 def test_readiness_ready_with_cli_login_and_no_token(_isolated_credentials: Path) -> None:
     _write_login(_isolated_credentials)
     assert harness_readiness._harness_availability("copilot") is True

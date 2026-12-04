@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -25,6 +26,9 @@ _logger = logging.getLogger(__name__)
 
 COPILOT_HARNESS = "copilot"
 LIST_MODELS_TIMEOUT_S = 20.0
+# A failed listing is answered from memory for this long; a new credential kind probes at once.
+FAILURE_RETRY_AFTER_S = 60.0
+_recent_failures: dict[str, tuple[float, str | None]] = {}
 # Copilot's own default: the service picks the model per request.
 _COPILOT_DEFAULT_MODEL = "auto"
 
@@ -96,6 +100,10 @@ _CREDENTIAL_LABELS = {
 }
 _HTTP_STATUS = re.compile(r'"status"\s*:\s*(40[13])')
 _HTTP_BODY = re.compile(r'"body"\s*:\s*"([^"\\]*)')
+_TOKEN_LIKE = re.compile(
+    r"\b(?:gh[opsur]_|github_pat_)[A-Za-z0-9_]+|\bBearer\s+\S+", re.IGNORECASE
+)
+_MAX_DETAIL = 200
 
 
 def _rejection(kind: str, exc: BaseException) -> str | None:
@@ -105,7 +113,9 @@ def _rejection(kind: str, exc: BaseException) -> str | None:
     if status is None:
         return None
     body = _HTTP_BODY.search(text)
-    detail = f"HTTP {status.group(1)}" + (f": {body.group(1).strip()}" if body else "")
+    # The reason reaches the web UI: keep it short and never echo a token-like value.
+    message = _TOKEN_LIKE.sub("[redacted]", body.group(1).strip())[:_MAX_DETAIL] if body else ""
+    detail = f"HTTP {status.group(1)}" + (f": {message}" if message else "")
     from omnigent.onboarding.copilot_cli_login import COPILOT_LOGIN_HINT
 
     label = _CREDENTIAL_LABELS.get(kind, "the GitHub credential")
@@ -129,11 +139,15 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
     if "copilot" not in sys.modules and importlib.util.find_spec("copilot") is None:
         return None, None
     kind = "unknown"
+    fingerprint: str | None = None
     try:
         kind, token, host = _credential()
         fingerprint = model_catalog_store.fingerprint_of(
             COPILOT_HARNESS, kind, host, _sdk_version()
         )
+        failure = _recent_failures.get(fingerprint)
+        if failure is not None and time.monotonic() - failure[0] < FAILURE_RETRY_AFTER_S:
+            return None, failure[1]
 
         async def resolve() -> list[dict[str, Any]] | None:
             rows = await asyncio.wait_for(
@@ -146,9 +160,14 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
         reason = _rejection(kind, exc)
         if reason is not None:
             _logger.warning("Copilot model list unavailable: %s", reason)
-            return None, reason
-        _logger.warning("Copilot model list unavailable", exc_info=True)
-        return None, None
+        else:
+            _logger.warning("Copilot model list unavailable", exc_info=True)
+        if fingerprint is not None:
+            # Each probe starts the Copilot CLI; don't repeat a failed one on every picker open.
+            _recent_failures[fingerprint] = (time.monotonic(), reason)
+        return None, reason
+    if fingerprint is not None:
+        _recent_failures.pop(fingerprint, None)
     return (list(rows) if rows else None), None
 
 
