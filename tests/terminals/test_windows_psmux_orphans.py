@@ -27,6 +27,7 @@ _REAL_VERSION_CHECK = psmux_module.warn_if_psmux_outdated
 @pytest.fixture(autouse=True)
 def _no_psmux_version_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(psmux_module, "warn_if_psmux_outdated", lambda: None)
+    monkeypatch.setattr(psmux_module, "psmux_executable", lambda: "psmux")
 
 
 _CLAIM_FILE = "psmux-owner.pid"

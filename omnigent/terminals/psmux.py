@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from asyncio import wait_for
 from pathlib import Path
 
 from omnigent._platform import IS_WINDOWS
@@ -33,6 +34,29 @@ from omnigent.inner.terminal import (
 from omnigent.native import owner_claim
 
 logger = logging.getLogger(__name__)
+
+
+_PSMUX_LAUNCH_TIMEOUT_S = 30.0
+
+
+@functools.cache
+def psmux_executable() -> str:
+    """Resolve psmux from ``PATH`` only (never the working directory), once per process.
+
+    :raises FileNotFoundError: When no absolute ``PATH`` entry holds psmux.
+    """
+    extensions = (
+        os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if IS_WINDOWS else [""]
+    )
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        directory = directory.strip('"')
+        if not directory or not os.path.isabs(directory):
+            continue
+        for extension in extensions:
+            candidate = Path(directory) / f"psmux{extension}"
+            if candidate.is_file():
+                return str(candidate)
+    raise FileNotFoundError("psmux was not found on PATH")
 
 
 def native_terminal_supported() -> bool:
@@ -69,7 +93,7 @@ def read_psmux_version() -> tuple[int, int, int] | None:
     :raises subprocess.TimeoutExpired: When psmux does not answer in time.
     """
     output = subprocess.run(
-        ["psmux", "-V"], capture_output=True, text=True, timeout=5, check=False
+        [psmux_executable(), "-V"], capture_output=True, text=True, timeout=5, check=False
     ).stdout
     match = _PSMUX_VERSION.search(output or "")
     if match is None:
@@ -120,7 +144,7 @@ def reap_orphaned_psmux_terminals() -> int:
             continue
         try:
             result = subprocess.run(
-                ["psmux", "-S", str(entry / "psmux.sock"), "kill-server"],
+                [psmux_executable(), "-S", str(entry / "psmux.sock"), "kill-server"],
                 check=False,
                 capture_output=True,
                 timeout=terminal_module._REAP_KILL_TIMEOUT_S,
@@ -134,6 +158,9 @@ def reap_orphaned_psmux_terminals() -> int:
             logger.warning("psmux orphan cleanup failed (rc=%s) for %s", result.returncode, entry)
             continue
         shutil.rmtree(entry, ignore_errors=True)
+        if entry.exists():
+            logger.warning("Could not remove reaped psmux terminal dir %s; will retry", entry)
+            continue
         logger.warning(
             "orphan sweep reaped psmux terminal dir %s (owner pid %s no longer running)",
             entry.name,
@@ -160,7 +187,7 @@ class PsmuxTerminalInstance(TerminalInstance):
     def _tmux_base_cmd(self, path_env: str | None = None) -> list[str]:
         # psmux owns its config handling; PATH-specific tmux resolution does not apply.
         del path_env
-        return ["psmux", "-S", str(self.socket_path)]
+        return [psmux_executable(), "-S", str(self.socket_path)]
 
     def _remember_exit_status(self, fields: str) -> None:
         """Ignore psmux's placeholder wait status on every pane-death path."""
@@ -232,7 +259,7 @@ class PsmuxTerminalInstance(TerminalInstance):
             # leaves its final pane available for diagnostics.
             config_path = self.private_dir / "psmux.conf"
             config_path.write_text("set-option -gq remain-on-exit on\n", encoding="utf-8")
-            base_cmd = ["psmux", "-f", str(config_path), "-S", str(self.socket_path)]
+            base_cmd = [psmux_executable(), "-f", str(config_path), "-S", str(self.socket_path)]
         proc = await asyncio.create_subprocess_exec(
             *base_cmd,
             *launch,
@@ -240,10 +267,21 @@ class PsmuxTerminalInstance(TerminalInstance):
             stderr=asyncio.subprocess.PIPE,
             env=env,
         )
-        _, stderr = await proc.communicate()
+        try:
+            _, stderr = await wait_for(proc.communicate(), _PSMUX_LAUNCH_TIMEOUT_S)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            with contextlib.suppress(Exception):
+                await self._tmux("kill-server")
+            raise RuntimeError(
+                f"psmux launch timed out after {_PSMUX_LAUNCH_TIMEOUT_S:.0f}s"
+            ) from None
         if proc.returncode != 0:
             raise RuntimeError(
-                f"psmux launch failed (rc={proc.returncode}): {stderr.decode().strip()}"
+                f"psmux launch failed (rc={proc.returncode}): "
+                f"{stderr.decode(errors='replace').strip()}"
             )
         self.running = True
         self.launch_cwd = effective_cwd
@@ -294,53 +332,55 @@ class PsmuxTerminalMuxBackend:
             sandbox_override=sandbox_override,
         )
         private_dir = Path(tempfile.mkdtemp(prefix="omnigent-terminal-"))
-        owner_claim.write_owner_claim(private_dir, filename=PSMUX_OWNER_FILENAME)
-        cwd = Path(effective_os_env.cwd or os.getcwd()).resolve()
-        os_env = None
-        if parent_environment is not None:
-            inherited_policy = None
-            if spec.os_env is None or spec.os_env == "inherit":
-                inherited_policy = getattr(parent_environment, "sandbox", None)
-                parent_cwd = getattr(parent_environment, "cwd", None)
-                if inherited_policy is not None and parent_cwd is not None:
-                    inherited_policy = with_additional_read_roots(inherited_policy, [parent_cwd])
-            os_env = create_os_environment(
-                effective_os_env,
-                sandbox_policy=inherited_policy,
-                copy_on_write_environment=parent_environment.copy_on_write_environment,
+        try:
+            owner_claim.write_owner_claim(private_dir, filename=PSMUX_OWNER_FILENAME)
+            cwd = Path(effective_os_env.cwd or os.getcwd()).resolve()
+            os_env = None
+            if parent_environment is not None:
+                inherited_policy = None
+                if spec.os_env is None or spec.os_env == "inherit":
+                    inherited_policy = getattr(parent_environment, "sandbox", None)
+                    parent_cwd = getattr(parent_environment, "cwd", None)
+                    if inherited_policy is not None and parent_cwd is not None:
+                        inherited_policy = with_additional_read_roots(
+                            inherited_policy, [parent_cwd]
+                        )
+                os_env = create_os_environment(
+                    effective_os_env,
+                    sandbox_policy=inherited_policy,
+                    copy_on_write_environment=parent_environment.copy_on_write_environment,
+                )
+            command = (
+                spec.command
+                or shutil.which("pwsh")
+                or shutil.which("powershell.exe")
+                or os.environ.get("COMSPEC")
+                or "cmd.exe"
             )
-        command = (
-            spec.command
-            or shutil.which("pwsh")
-            or shutil.which("powershell.exe")
-            or os.environ.get("COMSPEC")
-            or "cmd.exe"
-        )
-        instance = PsmuxTerminalInstance(
-            name=terminal_name,
-            session_key=session_key,
-            socket_path=private_dir / "psmux.sock",
-            private_dir=private_dir,
-            os_env=os_env,
-            command=command,
-            args=list(spec.args),
-            env=dict(spec.env),
-            env_unset=list(spec.env_unset),
-            inherit_env=spec.inherit_env,
-            conversation_link=conversation_link,
-            scrollback=spec.scrollback,
-            tmux_allow_passthrough=spec.tmux_allow_passthrough,
-            tmux_start_on_attach=spec.tmux_start_on_attach,
-            keep_alive_after_exit=spec.keep_alive_after_exit,
-        )
-        sandbox_spec = effective_os_env.sandbox
-        if sandbox_spec is not None and sandbox_spec.type != "none":
-            try:
+            instance = PsmuxTerminalInstance(
+                name=terminal_name,
+                session_key=session_key,
+                socket_path=private_dir / "psmux.sock",
+                private_dir=private_dir,
+                os_env=os_env,
+                command=command,
+                args=list(spec.args),
+                env=dict(spec.env),
+                env_unset=list(spec.env_unset),
+                inherit_env=spec.inherit_env,
+                conversation_link=conversation_link,
+                scrollback=spec.scrollback,
+                tmux_allow_passthrough=spec.tmux_allow_passthrough,
+                tmux_start_on_attach=spec.tmux_start_on_attach,
+                keep_alive_after_exit=spec.keep_alive_after_exit,
+            )
+            sandbox_spec = effective_os_env.sandbox
+            if sandbox_spec is not None and sandbox_spec.type != "none":
                 policy = getattr(os_env, "sandbox", None) or resolve_sandbox(effective_os_env, cwd)
-            except BaseException:
-                # A policy Windows cannot enforce is refused; leave no instance dir behind.
-                shutil.rmtree(private_dir, ignore_errors=True)
-                raise
-            if policy.active:
-                instance.pane_env_policy = policy
+                if policy.active:
+                    instance.pane_env_policy = policy
+        except BaseException:
+            # Any failure after mkdtemp (including an unenforceable sandbox) leaves no dir behind.
+            shutil.rmtree(private_dir, ignore_errors=True)
+            raise
         return instance, cwd
