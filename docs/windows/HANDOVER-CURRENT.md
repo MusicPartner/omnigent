@@ -62,7 +62,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 
 ## CI rounds and budget
 
-Budget: 25 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03, and to 25 on 2026-12-04).
+Budget: 30 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03, and to 25 and 30 on 2026-12-04).
 A round is one push plus its manual dispatches. **17 used, 8 left** (counting round 17).
 
 | Round | SHA | Runs | Result |
