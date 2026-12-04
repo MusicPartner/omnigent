@@ -160,13 +160,19 @@ def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
 
 
 def wrap_populate_codex_home_config(original: Callable[..., None]) -> Callable[..., None]:
-    """Sync credentials without symlink rights before the bridge fills the private Codex home."""
+    """Share logins without symlink rights before the bridge fills the private Codex home.
+
+    Covers ``auth.json`` and Codex's encrypted MCP login store (see codex_windows_mcp_login).
+    """
 
     @functools.wraps(original)
     def populate(target_dir: Path, source_dir: Path, *args: Any, **kwargs: Any) -> None:
         if IS_WINDOWS and kwargs.get("include_credentials", True) and Path(source_dir).is_dir():
             Path(target_dir).mkdir(parents=True, exist_ok=True)
             sync_private_credentials(Path(target_dir), Path(source_dir))
+            from omnigent.inner.codex_windows_mcp_login import share_mcp_login_store
+
+            share_mcp_login_store(Path(target_dir), Path(source_dir))
         original(target_dir, source_dir, *args, **kwargs)
 
     return populate
