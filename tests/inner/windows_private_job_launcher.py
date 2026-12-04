@@ -23,18 +23,22 @@ _OWNED_LAUNCHERS: set[Path] = set()
 def private_test_directory():
     """Use a private profile-root fixture; inherited AppData ACLs may be unsafe."""
     parent = _known_profile()
-    path = parent / f"Omnigent-LauncherTests-{uuid.uuid4().hex}"
+    # Tests also write siblings of their directory ("-outside" files); keep those inside a
+    # private container so cleanup removes them instead of leaving them in the profile.
+    container = parent / f"Omnigent-LauncherTests-{uuid.uuid4().hex}"
+    path = container / "work"
     kernel, security = _windows()
     attributes = _private_security(kernel, security)
     try:
+        assert kernel.CreateDirectoryW(str(container), ctypes.byref(attributes))
         assert kernel.CreateDirectoryW(str(path), ctypes.byref(attributes))
     finally:
         kernel.LocalFree(attributes.descriptor)
     try:
         yield path
     finally:
-        assert path.parent == parent and path.name.startswith("Omnigent-LauncherTests-")
-        shutil.rmtree(path)
+        assert container.parent == parent and container.name.startswith("Omnigent-LauncherTests-")
+        shutil.rmtree(container)
 
 
 def create_private_job_launcher(

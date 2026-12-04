@@ -6,6 +6,9 @@ parametrized case (``file::name[id]``) or every test in a class (``file::Class``
 
 from __future__ import annotations
 
+import os
+import shutil
+from pathlib import Path
 from typing import NamedTuple
 
 import pytest
@@ -1018,6 +1021,17 @@ def _matches(nodeid: str, target: str) -> bool:
         return nodeid == target
     # A class target covers its methods; parametrize ids are appended as ``[...]``.
     return nodeid.split("[", 1)[0] == target or nodeid.startswith(target + "::")
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Remove this process's Windows test data dir, which conftest puts in the home folder."""
+    del config
+    data_dir = os.environ.get("OMNIGENT_DATA_DIR")
+    if not data_dir:
+        return
+    path = Path(data_dir)
+    if path.parent == Path.home().resolve() and path.name.startswith("omnigent-pytest-"):
+        shutil.rmtree(path, ignore_errors=True)
 
 
 @pytest.hookimpl(tryfirst=True)
