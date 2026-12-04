@@ -50,9 +50,6 @@ async def test_windows_psmux_backend_launch_send_read_close(tmp_path: Path) -> N
             if "ready" in str(read.get("screen", "")):
                 break
         assert "ready" in str(read.get("screen", ""))
-        assert isinstance(read.get("cursor_x"), int)
-        assert isinstance(read.get("cursor_y"), int)
-        assert isinstance(read.get("cursor_visible"), bool)
         sent = await instance.send("Write-Output hi", keys="Enter")
         assert sent == {"status": "sent"}
         for _ in range(75):
@@ -150,7 +147,8 @@ async def test_windows_claude_role_launch_uses_supported_status_fallback(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
 @pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
-async def test_windows_psmux_read_retains_ansi_styles_and_cursor(tmp_path: Path) -> None:
+async def test_windows_psmux_read_returns_plain_text_like_tmux(tmp_path: Path) -> None:
+    # Readiness checks (e.g. Claude's prompt glyph, Codex's composer) parse plain pane text.
     reg = TerminalRegistry(backend=PsmuxTerminalMuxBackend())
     spec = TerminalEnvSpec(
         command=sys.executable,
@@ -178,13 +176,12 @@ async def test_windows_psmux_read_retains_ansi_styles_and_cursor(tmp_path: Path)
                 break
         screen = str(read.get("screen", ""))
         assert "SELECTED" in screen
-        assert "38;2;182;191;255" in screen
-        assert read["cursor_visible"] is True
+        assert "\x1b[" not in screen
     finally:
         await reg.shutdown()
 
 
-async def test_psmux_read_preserves_styles_and_keeps_cursor_visible(tmp_path: Path) -> None:
+async def test_psmux_read_is_one_plain_capture(tmp_path: Path) -> None:
     instance = PsmuxTerminalInstance(
         name="shell",
         session_key="s1",
@@ -207,11 +204,8 @@ async def test_psmux_read_preserves_styles_and_keeps_cursor_visible(tmp_path: Pa
 
     read = await instance.read()
 
-    assert read["screen"] == "\x1b[38;2;182;191;255m/status\x1b[0m"
-    assert read["cursor_x"] == 4
-    assert read["cursor_y"] == 1
-    assert read["cursor_visible"] is True
-    assert ("capture-pane", "-t", instance.tmux_target, "-p", "-e") in calls
+    assert read["screen"] == "/status"
+    assert calls == [("capture-pane", "-t", instance.tmux_target, "-p")]
 
 
 def test_capture_snapshot_preserves_ansi_styles_and_shows_cursor() -> None:
