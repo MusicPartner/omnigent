@@ -84,13 +84,16 @@ async def test_psmux_read_forwards_join_wrapped(tmp_path, monkeypatch):
     instance = psmux.PsmuxTerminalInstance(
         "shell", "s1", tmp_path / "sock", tmp_path, running=True
     )
-    output = AsyncMock(side_effect=["joined", "styled joined", "1,2"])
+    output = AsyncMock(return_value="joined")
     monkeypatch.setattr(instance, "_tmux_output", output)
     result = await instance.read(10, join_wrapped=True)
-    assert result["screen"] == "styled joined"
-    for call in output.call_args_list[:2]:
-        assert "-J" in call.args
-        assert "-10" in call.args
+    # One plain capture, as tmux: readiness checks parse plain pane text.
+    assert result["screen"] == "joined"
+    [call] = output.call_args_list
+    assert call.args[0] == "capture-pane"
+    assert "-e" not in call.args
+    assert "-J" in call.args
+    assert "-10" in call.args
 
 
 async def test_registry_preserves_release_early_exit_lifecycle(tmp_path):
