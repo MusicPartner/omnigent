@@ -353,6 +353,8 @@ jobs:
           tests/host/test_host_listing.py
           tests/inner/test_codex_windows.py
           tests/inner/test_codex_windows_mcp_login.py
+          tests/test_windows_paths.py
+          tests/test_windows_catalog_store.py
           tests/inner/test_windows_links.py
           tests/inner/test_claude_windows.py
           tests/test_native_mux.py

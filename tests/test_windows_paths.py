@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+import ctypes
+import os
+from pathlib import Path
+
+import pytest
+
+from omnigent import windows_paths
+
+pytestmark = pytest.mark.windows_only
+
+
+def _short_dir(tmp_path: Path) -> tuple[Path, str]:
+    """A long-named directory and its 8.3 spelling; skips when 8.3 names are disabled."""
+    long_dir = tmp_path / "directory with a long name"
+    long_dir.mkdir()
+    buffer = ctypes.create_unicode_buffer(32768)
+    vars(ctypes)["WinDLL"]("kernel32").GetShortPathNameW(str(long_dir), buffer, len(buffer))
+    if "~" not in buffer.value:
+        pytest.skip("8.3 short names are disabled on this volume")
+    return long_dir, buffer.value
+
+
+def test_long_path_expands_short_names_and_keeps_missing_tail(tmp_path: Path) -> None:
+    long_dir, short_dir = _short_dir(tmp_path)
+
+    assert windows_paths.long_path(short_dir) == str(long_dir)
+    missing_child = os.path.join(short_dir, "not-created")
+    assert windows_paths.long_path(missing_child) == str(long_dir / "not-created")
+
+
+def test_temp_variables_are_rewritten_in_long_form(tmp_path: Path) -> None:
+    long_dir, short_dir = _short_dir(tmp_path)
+    environ = {"TEMP": short_dir, "TMPDIR": short_dir, "PATH": short_dir}
+
+    windows_paths.normalize_temp_environment(environ)
+
+    assert environ == {"TEMP": str(long_dir), "TMPDIR": str(long_dir), "PATH": short_dir}
+
+
+def test_long_temp_variables_are_left_alone(tmp_path: Path) -> None:
+    environ = {"TEMP": str(tmp_path)}
+
+    windows_paths.normalize_temp_environment(environ)
+
+    assert environ == {"TEMP": str(tmp_path)}

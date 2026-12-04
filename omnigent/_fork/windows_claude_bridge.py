@@ -68,6 +68,19 @@ def _write_tmux_target(original: Callable[..., Any], module: Any) -> Any:
     return wrapper
 
 
+def _absolute_syntactic_path(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(path: Any) -> Any:
+        result = original(path)
+        if not module.IS_WINDOWS:
+            return result
+        from omnigent.harnesses.claude_native import windows_bridge
+
+        return type(result)(windows_bridge.long_path(str(result)))
+
+    return wrapper
+
+
 def _relay_init(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
@@ -171,5 +184,14 @@ register(
         None,
         "expose the first-delivery prompt preparation",
         create=True,
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_absolute_syntactic_path",
+        _absolute_syntactic_path,
+        "4ea5ab7cd29b8de9",
+        "expand 8.3 short names so a bridge dir and its root compare in one spelling",
     )
 )

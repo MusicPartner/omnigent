@@ -87,3 +87,32 @@ def test_bridge_http_server_binds_without_address_reuse_flag() -> None:
         assert server.server_address[1] > 0
     finally:
         server.server_close()
+
+
+def _short_name(path: str) -> str:
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(32768)
+    vars(ctypes)["WinDLL"]("kernel32").GetShortPathNameW(path, buffer, len(buffer))
+    return buffer.value
+
+
+@pytest.mark.windows_only
+def test_bridge_dir_in_short_form_is_under_its_long_form_root(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A hook process can see the temp dir as C:\Users\USERNA~1\... while the root is long.
+    import omnigent.cli  # noqa: F401  (installs the fork patches)
+    from omnigent.harnesses.claude_native import bridge
+
+    root = tmp_path / "temp dir with a long name" / "claude-native"
+    root.mkdir(parents=True)
+    short_root = _short_name(str(root))
+    if "~" not in short_root:
+        pytest.skip("8.3 short names are disabled on this volume")
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", root)
+    monkeypatch.setattr(bridge, "_TRUSTED_PARENT", root.parent)
+
+    target = bridge._absolute_syntactic_path(bridge.Path(short_root) / "session")
+
+    assert bridge._trusted_parent_for_bridge_dir(target) == root.parent

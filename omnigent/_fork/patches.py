@@ -251,6 +251,10 @@ def install() -> None:
     if _installed:
         return
     _installed = True
+    # Before any module derives paths from the temp dir: one spelling for every child.
+    from omnigent.windows_paths import normalize_temp_environment
+
+    normalize_temp_environment()
     _load_topics()
     _finder.refresh()
     sys.meta_path.insert(0, _finder)

@@ -1,0 +1,60 @@
+"""One spelling for Windows paths: expand 8.3 short names such as ``USERNA~1.ABC``.
+
+Windows often sets ``TEMP``/``TMP`` in short form when the user name is long or has a
+dot, while other tools resolve the same folder to its long form. Comparing the two
+spellings fails, so Omnigent expands short names where paths enter it.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from collections.abc import MutableMapping
+from typing import Any
+
+from omnigent._platform import IS_WINDOWS
+
+# Temp roots that reach Omnigent and its children through the environment.
+_TEMP_VARIABLES = ("TEMP", "TMP", "TMPDIR", "OMNIGENT_HARNESS_TMP_PARENT")
+
+
+def long_path(path: str) -> str:
+    """Return *path* with 8.3 short names expanded; components that do not exist are kept.
+
+    ``GetLongPathNameW`` only renames components and never follows links, so the
+    result names the same entry as *path*. Non-Windows paths are returned unchanged.
+    """
+    if not IS_WINDOWS or "~" not in path:
+        return path
+    import ctypes
+
+    # Windows-only in ctypes, so not in the type stubs other platforms use.
+    kernel32: Any = vars(ctypes)["WinDLL"]("kernel32", use_last_error=True)
+    get_long_path = kernel32.GetLongPathNameW
+    head, missing = path, []
+    while True:
+        buffer = ctypes.create_unicode_buffer(32768)
+        if get_long_path(head, buffer, len(buffer)):
+            return os.path.join(buffer.value, *reversed(missing))
+        parent, name = os.path.split(head)
+        if parent == head:
+            return path
+        missing.append(name)
+        head = parent
+
+
+def normalize_temp_environment(environ: MutableMapping[str, str] | None = None) -> None:
+    """Rewrite the temp-root variables in long form so this process and its children agree."""
+    if not IS_WINDOWS:
+        return
+    environ = os.environ if environ is None else environ
+    changed = False
+    for name in _TEMP_VARIABLES:
+        value = environ.get(name)
+        if value and "~" in value:
+            expanded = long_path(value)
+            if expanded != value:
+                environ[name] = expanded
+                changed = True
+    if changed and environ is os.environ:
+        tempfile.tempdir = None  # recompute from the rewritten variables

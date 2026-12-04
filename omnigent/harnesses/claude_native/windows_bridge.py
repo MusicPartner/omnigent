@@ -14,6 +14,7 @@ from typing import Any
 from omnigent.harnesses.claude_native.windows_hooks import windows_hook_settings
 from omnigent.host.windows_sockets import set_listener_reuse_option
 from omnigent.native import mux as native_mux
+from omnigent.windows_paths import long_path
 
 __all__ = [
     "PROMPT_READY_FILE",
@@ -25,6 +26,7 @@ __all__ = [
     "hook_settings",
     "is_subagent_transcript_path",
     "load_buffer_args",
+    "long_path",
     "mux_exit_status",
     "prepare_prompt_for_injection",
     "run_mux",
