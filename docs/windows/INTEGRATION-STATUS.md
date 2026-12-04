@@ -76,15 +76,15 @@ Review (88-agent swarm, 65 findings confirmed, 12 refuted) and fixes, as separat
 Open now (filed earlier, waiting for maintainers): #15649 command-text helper (one runner-cancelled
 job to re-run) and #15755 disabled-servers `FileLock` (closes #15754).
 
-Prepared on branches from upstream `main`, each with an issue text and a template-complete PR body,
-not yet opened (the upstream commit hooks need a Linux environment):
+Opened as drafts on 2026-12-04 (committed and pushed with upstream's own hooks from a Linux
+environment), each with its issue:
 
-| Branch | Change | Removes from the fork |
-| --- | --- | --- |
-| `fix/copilot-login` | count `copilot login` as ready and in `omnigent setup`; Copilot CLI credential order; login hint | `copilot_cli_login.py`, 3 patches |
-| `fix/copilot-models` | account model list for the `copilot` harness in the launch picker | `copilot_models.py`, 1 patch |
-| `fix/empty-catalog` | re-probe an empty model catalog after 60 s | `windows_catalog_store.py`, 1 patch |
-| `fix/lifecycle-portable` | lifecycle evidence reads without `O_NOFOLLOW` | `windows_lifecycle.py`, 1 patch |
+| PR | Issue | Change | Removes from the fork |
+| --- | --- | --- | --- |
+| #16047 | #16040 | count `copilot login` as ready and in `omnigent setup`; Copilot CLI credential order; login hint | `copilot_cli_login.py`, 3 patches |
+| #16043 | #16042 | account model list for the `copilot` harness in the launch picker | `copilot_models.py`, 1 patch |
+| #16045 | #16044 | re-probe an empty model catalog after 60 s | `windows_catalog_store.py`, 1 patch |
+| #16049 | #16048 | lifecycle evidence reads without `O_NOFOLLOW` | `windows_lifecycle.py`, 1 patch |
 
 Dropped as duplicates: the attach close-code fix (upstream #8930 and #8958 already address #8929).
 
@@ -105,6 +105,6 @@ reviewer trust):
 
 ## 5. Decisions for the maintainer
 
-1. Open the four prepared upstream PRs (after committing them with the upstream hooks on Linux).
+1. Mark the four draft PRs ready for review when you want maintainers to look at them.
 2. W-133: scope of host-advertised ACP agents.
 3. When to start the RFC for the terminal backend seam (step 4), which gates the large PRs.
