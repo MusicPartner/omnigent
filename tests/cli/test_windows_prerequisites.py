@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -226,3 +228,36 @@ def test_attention_line_names_required_items(monkeypatch: pytest.MonkeyPatch) ->
     line = prereq.attention_line(prereq.check_prerequisites())
     assert line is not None
     assert "psmux 3.3.8 < 3.4.0" in line
+
+
+def test_resolver_ignores_an_executable_planted_in_the_cwd(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planted = tmp_path / "winget.exe"
+    planted.write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(prereq.shutil, "which", lambda name: str(planted))
+    monkeypatch.setenv("PATH", r"C:\elsewhere")
+
+    assert prereq._which("winget") is None
+    assert prereq._resolve_executable(("winget", "x")) == ["winget", "x"]
+
+
+@pytest.mark.windows_only
+def test_resolver_finds_the_path_copy_behind_a_planted_one(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workdir, bindir = tmp_path / "work", tmp_path / "bin"
+    workdir.mkdir()
+    bindir.mkdir()
+    (workdir / "winget.exe").write_bytes(b"")
+    (bindir / "winget.exe").write_bytes(b"")
+    monkeypatch.chdir(workdir)
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+
+    found = prereq._which("winget")
+
+    assert found is not None
+    assert Path(found).parent == bindir
+    assert "NoDefaultCurrentDirectoryInExePath" not in os.environ

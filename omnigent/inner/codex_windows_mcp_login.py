@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -51,6 +52,9 @@ def keyring_account(codex_home: Path) -> str:
     return "secrets|" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
+_ACCOUNT_SHAPE = re.compile(r"secrets\|[0-9a-f]{16}")
+
+
 def _target(account: str) -> str:
     return f"{account}.{_KEYRING_SERVICE}"
 
@@ -73,6 +77,18 @@ def _read_record(path: Path) -> dict[str, str]:
     except (OSError, ValueError):
         return {}
     return {str(key): str(home) for key, home in value.items()} if isinstance(value, dict) else {}
+
+
+def _write_record(path: Path, shares: dict[str, str]) -> None:
+    """Replace the record atomically so a crash never leaves a truncated file."""
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        temp.write_text(json.dumps(shares, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
 
 
 def _not_found(exc: Exception) -> bool:
@@ -113,13 +129,16 @@ def share_mcp_login_store(
         record.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(record) + ".lock", timeout=10):
             shares = _read_record(record)
-            _prune(shares, store)
+            _prune(shares, store, keep=keyring_account(source_dir))
             if not _link_secrets_dir(target_dir, source_secrets):
                 return
             account = keyring_account(target_dir)
             if account == keyring_account(source_dir):
                 return
             key = store.CredRead(_target(keyring_account(source_dir)), _CRED_TYPE_GENERIC)
+            # Record first: a recorded but unwritten key is harmless, an unrecorded one leaks.
+            shares[account] = str(target_dir)
+            _write_record(record, shares)
             store.CredWrite(
                 {
                     "Type": _CRED_TYPE_GENERIC,
@@ -134,16 +153,21 @@ def share_mcp_login_store(
                 },
                 0,
             )
-            shares[account] = str(target_dir)
-            record.write_text(json.dumps(shares, indent=2, sort_keys=True), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - never block a launch; upstream behaviour remains
         if not _not_found(exc):
             _logger.warning("Could not share Codex MCP logins with %s: %r", target_dir, exc)
 
 
-def _prune(shares: dict[str, str], store: CredentialStore) -> None:
-    """Delete keys created for private homes that no longer exist."""
+def _prune(shares: dict[str, str], store: CredentialStore, *, keep: str | None = None) -> None:
+    """Delete keys created for private homes that no longer exist.
+
+    Entries that are not a Codex-shaped account, or are the real home's own, are dropped
+    from the record without touching Credential Manager.
+    """
     for account, home in list(shares.items()):
+        if not _ACCOUNT_SHAPE.fullmatch(account) or account == keep:
+            del shares[account]
+            continue
         if Path(home).exists():
             continue
         try:
@@ -155,7 +179,10 @@ def _prune(shares: dict[str, str], store: CredentialStore) -> None:
 
 
 def prune_shared_mcp_logins(
-    *, credentials: CredentialStore | None = None, record_path: Path | None = None
+    *,
+    credentials: CredentialStore | None = None,
+    record_path: Path | None = None,
+    source_dir: Path | None = None,
 ) -> None:
     """Remove keys left for deleted private homes; safe to call at any time."""
     record = record_path if record_path is not None else _record_path()
@@ -164,5 +191,6 @@ def prune_shared_mcp_logins(
     store = credentials if credentials is not None else _windows_credentials()
     with contextlib.suppress(Exception), FileLock(str(record) + ".lock", timeout=10):
         shares = _read_record(record)
-        _prune(shares, store)
-        record.write_text(json.dumps(shares, indent=2, sort_keys=True), encoding="utf-8")
+        keep = keyring_account(source_dir) if source_dir is not None else None
+        _prune(shares, store, keep=keep)
+        _write_record(record, shares)

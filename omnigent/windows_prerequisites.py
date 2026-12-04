@@ -6,6 +6,7 @@ Omnigent checks and fixes prerequisites itself, with the invoking user's PATH.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -73,8 +74,40 @@ def _format_version(version: tuple[int, ...] | None) -> str | None:
     return None if version is None else ".".join(map(str, version))
 
 
+_NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
+
+
+def _which(name: str) -> str | None:
+    """Resolve *name* on PATH only; Windows otherwise searches the current directory first."""
+    found = shutil.which(name)
+    if found is None:
+        return None
+    cwd = os.path.normcase(os.path.realpath(os.getcwd()))
+    if os.path.normcase(os.path.realpath(os.path.dirname(found) or ".")) != cwd:
+        return found
+    on_path = any(
+        entry and os.path.normcase(os.path.realpath(entry)) == cwd
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+    )
+    if on_path:
+        return found
+    # Search PATH again without the current directory, so a real install is still found.
+    previous = os.environ.get(_NO_CWD_SEARCH)
+    os.environ[_NO_CWD_SEARCH] = "1"
+    try:
+        found = shutil.which(name)
+    finally:
+        if previous is None:
+            os.environ.pop(_NO_CWD_SEARCH, None)
+        else:
+            os.environ[_NO_CWD_SEARCH] = previous
+    if found and os.path.normcase(os.path.realpath(os.path.dirname(found))) == cwd:
+        return None
+    return found
+
+
 def winget_available() -> bool:
-    return shutil.which("winget") is not None
+    return _which("winget") is not None
 
 
 def winget_argv(action: str, package_id: str) -> tuple[str, ...]:
@@ -147,7 +180,7 @@ def _harness_fix(harness_key: str, winget_id: str | None) -> tuple[tuple[str, ..
         argv = tuple(harness_install.harness_install_command(harness_key))
     except (KeyError, ValueError):
         argv = ()
-    needed = shutil.which(argv[0]) if argv else None
+    needed = _which(argv[0]) if argv else None
     if argv and needed:
         return argv, harness_install.harness_install_display(harness_key)
     if winget_id is not None and winget_available():
@@ -178,7 +211,7 @@ def _check_harness_cli(
 def _check_copilot_cli() -> PrerequisiteStatus:
     # Copilot has no harness install spec; its CLI is installed from winget.
     fix = _winget_fix(MISSING, _COPILOT_ID, has_winget=winget_available())
-    binary = shutil.which("copilot")
+    binary = _which("copilot")
     if binary is None:
         return _status("copilot", "GitHub Copilot CLI", False, MISSING, None, None, fix)
     try:
@@ -236,7 +269,7 @@ def psmux_servers_running() -> bool:
 
 def _resolve_executable(argv: tuple[str, ...]) -> list[str]:
     # CreateProcess does not resolve .cmd shims such as npm; use the user's PATH.
-    resolved = shutil.which(argv[0])
+    resolved = _which(argv[0])
     return [resolved or argv[0], *argv[1:]]
 
 
