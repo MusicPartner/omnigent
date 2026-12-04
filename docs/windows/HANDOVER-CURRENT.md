@@ -87,6 +87,8 @@ A round is one push plus its manual dispatches. **17 used, 8 left** (counting ro
 | 18 | `19ba14f3d` | fork 47355129927, lint 47355136605, integration 47355142930, e2e 47355148791, e2e-ui 47355155819, docker 47355161918 | **release 0.24.0-win.20261204**: Copilot model list; green except the four upstream-baseline E2E UI tests |
 | 19 | `da0a4591c` | fork 47373182078, lint 47373190504, integration 47373196692, e2e 47373204707, e2e-ui 47373212487, docker 47373219277 | `omni prerequisites` (W-126), psmux version warning, Copilot under Harnesses, `auto` default model; green except the four upstream-baseline E2E UI tests |
 | 20 | `abfedae41` | fork 47382576353, lint 47382582348, integration 47382589207, e2e 47382595372, e2e-ui 47382601964, docker 47382608342 | Copilot credential order (W-127), runner log fixes W-128 to W-131; fork failed: the terminal contract test still expected the styled psmux read W-128 removed (test moved to the plain contract, round 21) |
+| 21 | `a692f2b69` | fork 47385765580, lint 47385771199, integration 47385776854, e2e 47385782158, e2e-ui 47385788743, docker 47385794205 | contract test moved to the plain psmux read; superseded by round 22 (review fixes) |
+| 22 | review fixes W-135 | see the release record | security, performance and isolation review of 2026-12-03..04 (W-133 to W-136) |
 
 ## Next steps (in order)
 
@@ -182,9 +184,27 @@ instead of re-adapting them.
 | Feature | Leaf module | Patch points | Delete when upstream |
 | --- | --- | --- | --- |
 | Empty model catalog re-checked after 60 s (W-116) | `omnigent/models/windows_catalog_store.py` | `model_catalog_store.catalog_is_stale` | stops caching a transient empty picker for the full TTL |
-| Copilot account login via `copilot login` (W-121) | `omnigent/onboarding/copilot_cli_login.py` | `harness_readiness._harness_availability`, `copilot_executor.CopilotExecutor._ensure_session` | counts a Copilot CLI login as a Copilot credential |
+| Copilot account login via `copilot login`; Copilot CLI credential order (W-121, W-127) | `omnigent/onboarding/copilot_cli_login.py` | `harness_readiness._harness_availability`, `copilot_executor.CopilotExecutor._ensure_session`, `copilot_executor._ambient_github_token` | counts a Copilot CLI login as a Copilot credential and prefers it to the `gh` token |
 | Copilot picker agent; host-advertised ACP agents in the picker (W-122) | `omnigent/server/fork_picker_agents.py`, `web/src/lib/pickerSdkHarnesses.ts` | `server.app._ensure_default_acp_agents`, `server.routes.host_tunnel.create_host_tunnel_router`; web: one condition in `agentGrouping.partitionPickerEntries` (lists Copilot under Harnesses) | seeds an SDK Copilot agent and surfaces `acp:<slug>` agents a host advertises |
 | Copilot model list in the picker (W-123) | `omnigent/inner/copilot_models.py` | `host.connect.HostProcess._handle_model_options` | serves model options for the `copilot` harness |
+
+#### Upstream proposals that would shrink the fork (review of 2026-12-04)
+
+Ranked by fork code removed per upstream change; none needs a product decision except 4 and 5.
+Propose only when the maintainer asks.
+
+1. Copilot: count `copilot login` as ready, prefer it to the `gh` token (the Copilot CLI's own
+   order), list the account's models (W-121, W-123, W-124, W-127). Removes two leaf modules and
+   four patches; fixes a user-visible HTTP 403.
+2. Portable small fixes, one patch each: empty catalog re-probe (W-116), lifecycle reader without
+   `O_NOFOLLOW` (W-129), query-reply probe skipped for non-tmux servers (W-131), the attach close
+   code helper in `server/routes/terminal_attach.py` (the only in-body edit with no fingerprint).
+3. The drafted command-text helper and the disabled-servers `FileLock` (branches above).
+4. A picker extension list instead of the `agentGrouping.ts` condition (W-122), and an upstream
+   rule for host-advertised ACP agents (W-133).
+5. Larger seams that need a design pass: a pluggable terminal multiplexer backend (about nine
+   runner/terminal patches), a process-tree spawn/terminate helper (`windows_shutdown.py`), and
+   upstream `posix_only`/`requires_symlink` test markers (the fork's largest merge cost).
 
 ### Background items (do while long runs are going, never instead of step 1)
 
