@@ -112,7 +112,7 @@ register(
         "omnigent.runtime.harnesses.process_manager",
         "HarnessProcessManager._spawn_harness_process",
         _record_harness_group_leader,
-        "7613ff75bd629f72",
+        "d131fdc79bed67e1",
         "let terminate_tree send CTRL_BREAK only to the harness group it spawned",
     )
 )
