@@ -154,6 +154,22 @@ jobs:
       - name: CLI smoke
         run: docker run --rm omnigent-server:pr-${{ github.event.pull_request.number || github.sha }} omnigent --help
 
+      # --help never builds the app; a server that 500s on every request passed it.
+      - name: Server health smoke
+        env:
+          IMAGE: omnigent-server:pr-${{ github.event.pull_request.number || github.sha }}
+        run: |
+          docker run -d --name omnigent-health -p 18000:8000 \
+            -e DATABASE_URL=sqlite:////tmp/omnigent-smoke.db "$IMAGE"
+          ok=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18000/health; then ok=1; break; fi
+            sleep 2
+          done
+          docker logs omnigent-health 2>&1 | tail -n 60
+          docker rm -f omnigent-health
+          test "$ok" = 1
+
       - name: Export manual Docker image
         if: github.event_name == 'workflow_dispatch'
         run: |
