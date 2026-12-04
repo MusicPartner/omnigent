@@ -6,6 +6,7 @@
  */
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import { isNativeCodingAgent, nativeAgentSortRank } from "@/lib/nativeCodingAgents";
+import { isPickerSdkHarnessAgent } from "@/lib/pickerSdkHarnesses";
 
 // Built-in agents (by name slug) — the long-lived agents the server ships
 // out of the box. Pickers group these first, then a divider, then custom
@@ -163,7 +164,7 @@ export function partitionPickerEntries<T extends AvailableAgent>(
   agents: readonly T[],
 ): { harnesses: T[]; agents: T[] } {
   const harnessBacked = (a: T): boolean =>
-    !a.mine && (isNativeCodingAgent(a) || isAcpHarnessAgent(a));
+    !a.mine && (isNativeCodingAgent(a) || isAcpHarnessAgent(a) || isPickerSdkHarnessAgent(a));
   return {
     harnesses: agents.filter(harnessBacked),
     agents: agents.filter((a) => !harnessBacked(a)),
