@@ -30,6 +30,12 @@ def _reject_native(original: Any, module: Any) -> Any:
     return windows_cli_common.wrap_reject_native(module, original)
 
 
+def _antigravity_launch(original: Any, module: Any) -> Any:
+    from omnigent import windows_cli_common
+
+    return windows_cli_common.wrap_antigravity_launch(module, original)
+
+
 def _psmux_supported(original: Any, module: Any) -> Any:
     from omnigent.terminals.psmux import native_terminal_supported
 
@@ -113,6 +119,15 @@ register(
         _reject_native,
         "657094ee8ffb3f9b",
         "allow native harness commands on Windows when psmux and the gate allow",
+    )
+)
+register(
+    Patch(
+        "omnigent.harnesses.antigravity_native.main",
+        "run_antigravity_native",
+        _antigravity_launch,
+        "fb335bf585a92c58",
+        "refuse the console attach on Windows before a session exists",
     )
 )
 register(
