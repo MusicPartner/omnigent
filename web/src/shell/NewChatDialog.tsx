@@ -64,6 +64,13 @@ import {
   nativeModelTooltip,
   normalizeEffortLabel,
 } from "@/lib/composerModelLabel";
+import { isPickerSdkHarnessAgent } from "@/lib/pickerSdkHarnesses";
+import {
+  isPickerModelHarnessAgent,
+  pickerHarnessModelOverride,
+  pickerHarnessModelSummary,
+  usePickerHarnessModels,
+} from "@/lib/pickerHarnessModels";
 import { applyCodexApprovalSelection } from "@/lib/codexApprovalOptions";
 import {
   ChatComposer,
@@ -1214,6 +1221,7 @@ function agentHasAdvancedSettings(
   return (
     agent?.harness != null &&
     agent.harness in brainHarnessLabels &&
+    !isPickerSdkHarnessAgent(agent) &&
     !nativeAgentHasCapability(agent, "permissionMode") &&
     !nativeAgentHasCapability(agent, "approvalMode") &&
     !nativeAgentHasCapability(agent, "cursorMode") &&
@@ -3810,6 +3818,13 @@ function NewChatLandingContent({
   } = useHostModelOptions(selectedHostId, "devin-native", canLoadHostModels("devin-native"), {
     poll: selectedNativeHarness === "devin-native",
   });
+  const sdkPicker = usePickerHarnessModels(
+    selectedAgent,
+    selectedHostId,
+    hostSelected &&
+      selectedHost?.status === "online" &&
+      !hostModelsBlocked(selectedAgent?.harness ?? ""),
+  );
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
   const previewSandboxProvider =
     sandboxProvider ?? (info !== "loading" ? info.sandbox_provider : null);
@@ -3982,6 +3997,7 @@ function NewChatLandingContent({
   const isEntryConfigurable = (agent: AvailableAgent) =>
     (sandboxHasModelCatalog && agent.id === effectiveAgentId) ||
     nativeAgentHasModelSettings(agent) ||
+    (agent.id === effectiveAgentId && sdkPicker.models.length > 0) ||
     agentHasAdvancedSettings(agent, brainHarnessLabelsAll);
   // Only an eligible harness can display active per-turn Smart Routing.
   const routingOn = smartRoutingEligible && costControlMode === "on";
@@ -4168,7 +4184,7 @@ function NewChatLandingContent({
           ? piModelOptions
           : selectedNativeHarness === "codex-native"
             ? codexModelOptions
-            : [];
+            : sdkPicker.models;
   const pickerModelsLoading =
     sandboxCatalogPending ||
     (!sandboxSelected &&
@@ -4181,7 +4197,7 @@ function NewChatLandingContent({
             ? hostPiModelsLoading
             : selectedNativeHarness === "devin-native"
               ? hostDevinModelsLoading
-              : false));
+              : sdkPicker.loading));
   const pickerModelsError = sandboxSelected
     ? sandboxCatalogError || sandboxDefaultCatalogError
       ? new Error((sandboxCatalogError ?? sandboxDefaultCatalogError)!)
@@ -4317,7 +4333,8 @@ function NewChatLandingContent({
         value,
         label: normalizeEffortLabel(value),
       }))
-    : (nativeEffortOptions(selectedNativeHarness, pickerModelOptions, pickedModel) ?? []);
+    : (nativeEffortOptions(selectedNativeHarness, pickerModelOptions, pickedModel) ??
+      sdkPicker.effortOptions);
   const rememberPickerOptions = (harness: string, options: HarnessOptions) => {
     const picked = pickedOptionKeysRef.current.get(harness) ?? new Set<string>();
     for (const key of Object.keys(options)) picked.add(key);
@@ -4338,7 +4355,7 @@ function NewChatLandingContent({
   };
   const selectPickerModel = (model: string) => {
     const selectionHarness =
-      selectedNativeHarness ?? (sandboxHasModelCatalog ? previewHarness : null);
+      selectedNativeHarness ?? (sandboxHasModelCatalog ? previewHarness : sdkPicker.harness);
     if (!selectionHarness) return;
     // Every model-picker commit also settles the effort (routing and Fusion clear it).
     userPickedModelRef.current = true;
@@ -4385,7 +4402,7 @@ function NewChatLandingContent({
   };
   const selectPickerEffort = (effort: string) => {
     const selectionHarness =
-      selectedNativeHarness ?? (sandboxHasModelCatalog ? previewHarness : null);
+      selectedNativeHarness ?? (sandboxHasModelCatalog ? previewHarness : sdkPicker.harness);
     if (!selectionHarness) return;
     const picked = effort === EFFORT_SELECT_NONE ? "" : effort;
     userPickedEffortRef.current = true;
@@ -4447,6 +4464,7 @@ function NewChatLandingContent({
     supportsModelPicker ||
     supportsPermissionMode ||
     supportsDevinMode ||
+    sdkPicker.models.length > 0 ||
     selectedNativeHarness === "codex-native"
       ? {
           testId: "new-chat-landing-agent-models",
@@ -4636,6 +4654,14 @@ function NewChatLandingContent({
     [...harnessEntries, ...agentEntries].map((agent) => {
       const native = nativeCodingAgentForAvailableAgent(agent);
       if (!native) {
+        if (isPickerModelHarnessAgent(agent)) {
+          return [
+            agent.id,
+            agent.id === effectiveAgentId && sdkPicker.models.length > 0
+              ? pickerHarnessModelSummary(sdkPicker.models, pickedModel)
+              : "Default",
+          ];
+        }
         const harness = agent.id === effectiveAgentId ? pickedHarness : readLastHarness(agent.id);
         return [agent.id, brainHarnessLabelsAll[harness ?? agent.harness ?? ""] ?? "Default"];
       }
@@ -6452,7 +6478,7 @@ function NewChatLandingContent({
           nativeAgent?.harness === "devin-native") &&
         (submittedModel || nativeCatalogDefault)
           ? submittedModel || nativeCatalogDefault
-          : null;
+          : pickerHarnessModelOverride(agent, sdkPicker.models, pickedModel);
       const normalizedReasoningEffort =
         !smartRoutingHarnessSelected &&
         !routingOwnsModel &&
@@ -6460,7 +6486,8 @@ function NewChatLandingContent({
           agentSupportsPermissionMode ||
           selectedNativeHarness === "pi-native" ||
           nativeAgent?.harness === "codex-native" ||
-          nativeAgent?.harness === "devin-native") &&
+          nativeAgent?.harness === "devin-native" ||
+          sdkPicker.effortOptions.some((option) => option.value === pickedEffort)) &&
         pickedEffort
           ? pickedEffort
           : null;

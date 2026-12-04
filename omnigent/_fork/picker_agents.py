@@ -19,6 +19,21 @@ def _host_tunnel_router(original: Any, module: Any) -> Any:
     return fork_picker_agents.wrap_create_host_tunnel_router(original, module)
 
 
+def _hosts_router(original: Any, module: Any) -> Any:
+    from omnigent.server import fork_acp_model_options
+
+    return fork_acp_model_options.wrap_create_hosts_router(original, module)
+
+
+register(
+    Patch(
+        "omnigent.server.routes.hosts",
+        "create_hosts_router",
+        _hosts_router,
+        "76a8270427bea2b6",
+        "add an ACP model-options route that keeps the acp:<slug> agent key",
+    )
+)
 register(
     Patch(
         "omnigent.server.app",
