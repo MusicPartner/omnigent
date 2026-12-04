@@ -164,6 +164,20 @@ Status 2026-12-03: client implemented and tested locally (W-102); the maintainer
 `_scripts\package-omnigent.ps1` builds the MSI with `-Release`, `-UpdateBaseUrl` and
 `-StageUpdateFolder`. Next: CI round for the batch, then the first upload.
 
+### 7. Fork features beyond Windows (same maintenance policy)
+
+Some fork changes are not Windows-specific; they fill upstream gaps the maintainer asked for.
+They follow the Windows policy exactly: upstream lines stay byte-identical, the code lives in
+fork-owned leaf modules hooked in through the patch registry (a fingerprint mismatch fails the
+next integration loudly), and each is an upstream candidate in OPEN-WORK. At every version
+integration, check each row: if upstream now covers it, delete the leaf module and its patches
+instead of re-adapting them.
+
+| Feature | Leaf module | Patch points | Delete when upstream |
+| --- | --- | --- | --- |
+| Empty model catalog re-checked after 60 s (W-116) | `omnigent/models/windows_catalog_store.py` | `model_catalog_store.catalog_is_stale` | stops caching a transient empty picker for the full TTL |
+| Copilot picker agent; host-advertised ACP agents in the picker (W-122) | `omnigent/server/fork_picker_agents.py` | `server.app._ensure_default_acp_agents`, `server.routes.host_tunnel.create_host_tunnel_router` | seeds an SDK Copilot agent and surfaces `acp:<slug>` agents a host advertises |
+
 ### Background items (do while long runs are going, never instead of step 1)
 
 - Upstream PRs, from fork branches `fix/command-text-helper` (its earlier `server-rest`
