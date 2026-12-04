@@ -103,3 +103,19 @@ async def test_teardown_closes_server_when_cancel_wait_is_cancelled(
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_teardown_pops_registry_when_forwarder_cancel_raises(
+    registered_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def failing_cancel(session_id: str) -> None:
+        raise RuntimeError("cancel failed")
+
+    monkeypatch.setattr(orchestration, "_cancel_auto_forwarder_task", failing_cancel)
+    monkeypatch.setattr(orchestration, "_AUTO_CODEX_BRIDGE_DIRS", {})
+
+    with pytest.raises(RuntimeError, match="cancel failed"):
+        await orchestration.teardown_codex_native_app_server("session")
+
+    assert "session" not in orchestration._AUTO_CODEX_APP_SERVERS
+    registered_server.close.assert_awaited_once_with()

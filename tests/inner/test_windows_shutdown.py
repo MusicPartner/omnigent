@@ -328,6 +328,27 @@ async def test_harness_spawn_isolates_windows_console_group(
         await manager.shutdown()
 
 
+async def test_harness_spawn_adds_no_isolation_kwargs_on_posix(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.runtime.harnesses import process_manager
+
+    calls = []
+
+    async def spawn(*args, **kwargs):
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(process_manager.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(_proc, "IS_POSIX", True)
+    manager = process_manager.HarnessProcessManager(tmp_parent=tmp_path)
+    try:
+        await manager._spawn_harness_process(["--harness", "test"], {})
+        assert set(calls[0]) == {"stdout", "stderr", "env"}
+    finally:
+        await manager.shutdown()
+
+
 @pytest.mark.parametrize("is_windows", [True, False])
 async def test_harness_spawn_records_its_console_group_leader(
     is_windows: bool, tmp_path, monkeypatch: pytest.MonkeyPatch

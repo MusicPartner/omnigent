@@ -142,6 +142,11 @@ def spawn_kwargs() -> SpawnKwargs:
     return {"creationflags": _CREATE_NEW_PROCESS_GROUP}
 
 
+def windows_spawn_kwargs() -> SpawnKwargs:
+    """Return :func:`spawn_kwargs` on Windows and ``{}`` on POSIX (upstream behaviour)."""
+    return {} if IS_POSIX else spawn_kwargs()
+
+
 def pipe_supervised_command(command: str, *args: str) -> tuple[str, ...]:
     """Retain a POSIX group leader while descendants hold captured output pipes.
 
