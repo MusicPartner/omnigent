@@ -355,6 +355,9 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Test upstream-style artifact installer and uninstaller",
         "Verify the same contract nodes",
         "Focused integration tests",
+        "Ruff Windows integration surfaces",
+        "Install psmux",
+        "Windows hook and shell consumer tests",
     }
     expected_additions = {
         "terminal-preparation-contracts": [
@@ -412,6 +415,8 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             assert expected_value == candidate_job.get(key), (job_name, key)
         baseline_env = dict(baseline_job.get("env", {}))
         candidate_env = dict(candidate_job.get("env", {}))
+        if job_name == "windows-native":
+            candidate_env.pop("PSMUX_VERSION")
         if job_name == "terminal-preparation-contracts":
             baseline_env = {
                 key: value for key, value in baseline_env.items() if key not in moved_inputs

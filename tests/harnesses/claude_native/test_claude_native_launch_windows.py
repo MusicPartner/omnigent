@@ -23,7 +23,6 @@ def test_mux_helpers_follow_platform(
 ) -> None:
     monkeypatch.setattr(windows_launch, "IS_WINDOWS", windows)
     assert windows_launch.mux_program() == program
-    assert windows_launch.mux_prefix("sock") == [program, "-S", "sock"]
 
 
 def test_preflight_mux_reports_missing_program(monkeypatch: pytest.MonkeyPatch) -> None:

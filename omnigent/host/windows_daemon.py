@@ -9,7 +9,6 @@ module end, so the upstream function bodies stay untouched.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import subprocess
 from collections.abc import Callable
@@ -100,13 +99,9 @@ def with_shutdown_listener(server: Any) -> Any:
     run = server.run
 
     def _run(*args: Any, **kwargs: Any) -> Any:
-        from omnigent.inner.windows_process_shutdown import install_shutdown_listener
+        from omnigent.inner.windows_shutdown_cli import run_server
 
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(
-                install_shutdown_listener(lambda: setattr(server, "should_exit", True))
-            )
-            return run(*args, **kwargs)
+        return run_server(server, lambda: run(*args, **kwargs))
 
     server.run = _run
     return server

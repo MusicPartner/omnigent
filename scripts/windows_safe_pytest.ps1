@@ -81,9 +81,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_native_cost_popup_fork.py',
     'tests/test_native_cost_popup_windows.py',
     'tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity',
-    '--deselect', 'tests/test_native_cost_popup.py::test_tmux_last_client_input_at_tracks_keypresses_not_control_clients',
-    # Fails at v0.17.0 too: it asserts b"ready\n" but Windows text-mode stdout emits CRLF.
-    '--deselect', 'tests/runtime/harnesses/test_process_manager.py::test_release_reaps_term_resistant_process_when_graceful_wait_is_cancelled',
+    '-m', 'not posix_only',
     '-p', 'no:cacheprovider', '-q'
 )
 

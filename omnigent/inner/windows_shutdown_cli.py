@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 import click
 import psutil
@@ -16,13 +17,17 @@ class _Server(Protocol):
     def run(self) -> None: ...
 
 
-def run_server(server: _Server) -> None:
-    """Let a headless Windows server drain its existing lifespan on Stop."""
+def run_server(server: _Server, run: Callable[[], Any] | None = None) -> Any:
+    """Let a headless Windows server drain its existing lifespan on Stop.
+
+    :param server: A uvicorn-style server exposing ``should_exit``.
+    :param run: Callable that serves; defaults to ``server.run``.
+    """
     from omnigent.inner.windows_process_shutdown import install_shutdown_listener
 
     listener = install_shutdown_listener(lambda: setattr(server, "should_exit", True))
     try:
-        server.run()
+        return (run or server.run)()
     finally:
         listener.close()
 

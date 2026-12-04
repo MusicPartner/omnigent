@@ -224,13 +224,6 @@ def test_host_start_notice_logged_once(
     assert "psmux 3.3.8 < 3.4.0" in caplog.text
 
 
-def test_attention_line_names_required_items(monkeypatch: pytest.MonkeyPatch) -> None:
-    _stub_checks(monkeypatch, outdated=True)
-    line = prereq.attention_line(prereq.check_prerequisites())
-    assert line is not None
-    assert "psmux 3.3.8 < 3.4.0" in line
-
-
 def test_resolver_ignores_an_executable_planted_in_the_cwd(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -284,18 +284,3 @@ def fix_prerequisite(
             status.key, False, "installed; open a new terminal and re-check", tail, after
         )
     return FixResult(status.key, False, f"exit code {completed.returncode}", tail, after)
-
-
-def attention_line(statuses: list[PrerequisiteStatus]) -> str | None:
-    """One line naming required prerequisites that need attention, else ``None``."""
-    parts = []
-    for item in statuses:
-        if not (item.required and item.needs_attention):
-            continue
-        if item.state == MISSING:
-            parts.append(f"{item.name} is not installed")
-        else:
-            parts.append(f"{item.name} {item.detected} < {item.minimum}")
-    if not parts:
-        return None
-    return f"Prerequisites need attention: {'; '.join(parts)} - run `omni prerequisites --fix`"

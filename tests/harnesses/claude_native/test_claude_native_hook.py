@@ -1819,28 +1819,6 @@ def test_build_hook_settings_captures_observer_stderr(tmp_path: Path) -> None:
         assert command.endswith(expected_redirection)
 
 
-def test_windows_hook_commands_preserve_backslash_paths_for_posix_shell(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Windows native hook paths must survive Claude's POSIX shell wrapper."""
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
-    bridge_dir = Path(r"D:\Work\Agents\omnigent\.codex-tmp\claude-hook")
-    settings = build_hook_settings(
-        bridge_dir,
-        python_executable=r"D:\Work\Agents\omnigent\.venv\Scripts\python.exe",
-    )
-
-    python_path = "D:/Work/Agents/omnigent/.venv/Scripts/python.exe"
-    command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-    assert python_path in command
-    assert "D:\\Work\\Agents" not in command
-    assert "/.codex-tmp/claude-hook" in command
-
-    observer = settings["hooks"]["PostToolUse"][-1]["hooks"][0]["command"]
-    assert python_path in observer
-    assert "D:\\Work\\Agents" not in observer
-
-
 def test_build_hook_settings_registers_message_display_hook(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

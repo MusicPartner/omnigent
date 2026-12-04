@@ -8,15 +8,9 @@ server route that forwards to a runner.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import Any, Protocol
 
 import httpx
-
-from omnigent.runner.transports.ws_tunnel.transport import WSTunnelTransport
-from omnigent.runtime import telemetry
-
-if TYPE_CHECKING:
-    from omnigent.runner.transports.ws_tunnel.registry import TunnelRegistry
 
 
 class RunnerTransportLocator(Protocol):
@@ -49,41 +43,6 @@ class LocalRunnerTransportLocator:
     async def aclose(self) -> None:
         """Close the configured local runner client."""
         await self._client.aclose()
-
-
-class WSTunnelRunnerTransportLocator:
-    """Default runner transport locator backed by the WebSocket tunnel registry."""
-
-    def __init__(self, registry: object) -> None:
-        """
-        Create a WebSocket-tunnel transport locator.
-
-        :param registry: ``TunnelRegistry`` instance used by
-            :class:`WSTunnelTransport`. Typed as ``object`` to avoid importing the
-            registry at runtime for this small seam.
-        """
-        self._registry = registry
-        self._clients: dict[str, httpx.AsyncClient] = {}
-
-    def client_for_runner(self, runner_id: str) -> httpx.AsyncClient:
-        """Return a cached WebSocket-tunnel client for *runner_id*."""
-        client = self._clients.get(runner_id)
-        if client is None:
-            client = httpx.AsyncClient(
-                transport=WSTunnelTransport(cast("TunnelRegistry", self._registry), runner_id),
-                base_url="http://runner",
-                timeout=httpx.Timeout(5.0, read=None),
-            )
-            telemetry.instrument_httpx_client(client)
-            self._clients[runner_id] = client
-        return client
-
-    async def aclose(self) -> None:
-        """Close cached runner clients."""
-        clients = list(self._clients.values())
-        self._clients.clear()
-        for client in clients:
-            await client.aclose()
 
 
 def wrap_client_for_runner(upstream_client_for_runner: Any) -> Any:

@@ -11,17 +11,12 @@ import click
 
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
-from omnigent.native.mux import terminal_mux_command, terminal_mux_program
+from omnigent.native.mux import terminal_mux_program
 
 
 def mux_program() -> str:
     """Return the host terminal multiplexer executable name."""
     return terminal_mux_program(windows=IS_WINDOWS)
-
-
-def mux_prefix(socket_path: str) -> list[str]:
-    """Return the multiplexer executable and socket arguments for ``socket_path``."""
-    return terminal_mux_command(socket_path, windows=IS_WINDOWS)
 
 
 def preflight_mux() -> None:

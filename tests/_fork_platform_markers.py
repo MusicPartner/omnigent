@@ -1001,6 +1001,12 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         _HOOK_SH,
     ),
+    MarkerEntry(
+        "tests/test_native_cost_popup.py"
+        "::test_tmux_last_client_input_at_tracks_keypresses_not_control_clients",
+        "posix_only",
+        "imports fcntl and drives a POSIX pty",
+    ),
 )
 
 

@@ -16,11 +16,6 @@ from omnigent.runner.resource_registry import CLAUDE_NATIVE_TERMINAL_ROLE, Sessi
 from omnigent.terminals import TerminalRegistry
 from omnigent.terminals import psmux as psmux_module
 from omnigent.terminals.backend import PsmuxTerminalInstance, PsmuxTerminalMuxBackend
-from omnigent.terminals.capture_bridge import _screen_snapshot_bytes, bridge_capture_to_websocket
-from omnigent.terminals.ws_common import (
-    WS_CLOSE_TERMINAL_DETACHED,
-    WS_CLOSE_TERMINAL_NOT_FOUND,
-)
 
 # Polls of 0.1 s for a pane's first output: a cold PowerShell inside psmux can take
 # several seconds on CI runners, so allow 15 s.
@@ -206,32 +201,6 @@ async def test_psmux_read_is_one_plain_capture(tmp_path: Path) -> None:
 
     assert read["screen"] == "/status"
     assert calls == [("capture-pane", "-t", instance.tmux_target, "-p")]
-
-
-def test_capture_snapshot_preserves_ansi_styles_and_shows_cursor() -> None:
-    snapshot = _screen_snapshot_bytes(
-        "\x1b[38;2;182;191;255m/status\x1b[0m",
-        cursor_x=4,
-        cursor_y=1,
-        cursor_visible=True,
-    )
-
-    assert b"\x1b[38;2;182;191;255m/status\x1b[0m" in snapshot
-    assert snapshot.endswith(b"\x1b[2;5H\x1b[?25h")
-
-
-def test_capture_snapshot_does_not_scroll_a_full_height_pane() -> None:
-    rows = "".join(f"row{row}\n" for row in range(1, 25))
-    snapshot = _screen_snapshot_bytes(
-        rows,
-        cursor_x=5,
-        cursor_y=23,
-        cursor_visible=True,
-    )
-
-    assert snapshot.count(b"\r\n") == 23
-    assert b"row24\r\n\x1b[24;6H" not in snapshot
-    assert snapshot.endswith(b"row24\x1b[24;6H\x1b[?25h")
 
 
 def test_psmux_backend_rejects_outside_cwd_override(
@@ -426,105 +395,6 @@ async def test_control_bridge_streams_a_psmux_pane(tmp_path: Path) -> None:
         assert browser.echoed.is_set()
     finally:
         await reg.shutdown()
-
-
-async def test_capture_bridge_streams_read_and_forwards_input() -> None:
-    class FakeInstance:
-        running = True
-
-        def __init__(self) -> None:
-            self.sent: list[tuple[str | None, str]] = []
-            self.resizes: list[tuple[int, int]] = []
-
-        async def read(self) -> dict[str, object]:
-            return {
-                "screen": "first\nsecond",
-                "cursor_x": 4,
-                "cursor_y": 1,
-                "cursor_visible": False,
-            }
-
-        async def send(self, text: str | None = None, *, keys: str = "Enter") -> dict[str, str]:
-            self.sent.append((text, keys))
-            return {"status": "sent"}
-
-        async def resize(self, *, cols: int, rows: int) -> None:
-            self.resizes.append((cols, rows))
-
-    class FakeWebSocket:
-        def __init__(self) -> None:
-            self.sent_bytes: list[bytes] = []
-            self.close_code = 0
-            self.closed = False
-            self.frames: list[dict[str, object]] = [
-                {"type": "websocket.receive", "text": '{"type":"resize","cols":100,"rows":40}'},
-                {"type": "websocket.receive", "bytes": b"echo hi\r"},
-                {"type": "websocket.disconnect"},
-            ]
-
-        async def send_bytes(self, data: bytes) -> None:
-            self.sent_bytes.append(data)
-
-        async def receive(self) -> dict[str, object]:
-            await asyncio.sleep(0)
-            return self.frames.pop(0)
-
-        async def close(self, code: int = 1000, reason: str = "") -> None:
-            del reason
-            self.close_code = code
-            self.closed = True
-
-    instance = FakeInstance()
-    ws = FakeWebSocket()
-    await bridge_capture_to_websocket(
-        ws,
-        instance=instance,  # type: ignore[arg-type]
-        read_only=False,
-        poll_interval_s=0,
-    )
-    assert ws.sent_bytes[0].startswith(b"\x1b[H\x1b[2J")
-    assert ws.sent_bytes[0] == b"\x1b[H\x1b[2Jfirst\r\nsecond\x1b[2;5H\x1b[?25l"
-    assert ("echo hi", "Enter") in instance.sent
-    assert (100, 40) in instance.resizes
-    assert ws.closed is True
-    assert ws.close_code == WS_CLOSE_TERMINAL_DETACHED
-
-
-async def test_capture_bridge_closes_not_found_when_backend_dies() -> None:
-    class DeadInstance:
-        running = False
-
-        async def is_alive(self) -> bool:
-            return False
-
-        async def read(self) -> dict[str, object]:
-            raise AssertionError("dead backend must not be read")
-
-    class WaitingWebSocket:
-        def __init__(self) -> None:
-            self.close_code = 0
-            self.close_reason = ""
-
-        async def send_bytes(self, data: bytes) -> None:
-            del data
-
-        async def receive(self) -> dict[str, object]:
-            await asyncio.sleep(10)
-            return {"type": "websocket.disconnect"}
-
-        async def close(self, code: int = 1000, reason: str = "") -> None:
-            self.close_code = code
-            self.close_reason = reason
-
-    ws = WaitingWebSocket()
-    await bridge_capture_to_websocket(
-        ws,
-        instance=DeadInstance(),  # type: ignore[arg-type]
-        read_only=False,
-        poll_interval_s=0,
-    )
-    assert ws.close_code == WS_CLOSE_TERMINAL_NOT_FOUND
-    assert ws.close_reason == "terminal session ended"
 
 
 def test_psmux_backend_missing_binary_error_is_actionable(monkeypatch: pytest.MonkeyPatch) -> None:

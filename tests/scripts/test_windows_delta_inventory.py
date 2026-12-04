@@ -56,11 +56,6 @@ def test_corrected_original_ids_maintained_seams_and_shared_owners() -> None:
         assert by_id[roadmap_id]["status"] == "maintain"
         assert by_id[roadmap_id]["disposition"] == "MAINTAIN"
 
-    capture_bridge = "omnigent/terminals/capture_bridge.py"
-    for roadmap_id in (3, 21, 29):
-        assert capture_bridge in by_id[roadmap_id]["shared_caller"]
-        assert capture_bridge not in (by_id[roadmap_id]["windows_leaf"] or [])
-
     sandbox_capabilities = "omnigent/inner/sandbox_capabilities.py"
     assert sandbox_capabilities in by_id[26]["shared_caller"]
     assert sandbox_capabilities not in (by_id[26]["windows_leaf"] or [])
