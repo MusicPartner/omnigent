@@ -54,6 +54,21 @@ def _tmux_reports_target_gone(original: Any, module: Any) -> Any:
     return tmux_reports_target_gone
 
 
+def _tmux_answered_queries(original: Any, module: Any) -> Any:
+    async def tmux_answered_queries(tmux: str, client_env: Any) -> frozenset[str] | None:
+        """Skip the probe on Windows: its pane runs /bin/sh, stty and cat, so it only times out.
+
+        ``None`` is upstream's own fallback: the browser answers every query, as before.
+        """
+        from omnigent._platform import IS_WINDOWS
+
+        if IS_WINDOWS:
+            return None
+        return await original(tmux, client_env)
+
+    return tmux_answered_queries
+
+
 register(
     Patch(
         _REGISTRY,
@@ -97,5 +112,14 @@ register(
         _tmux_reports_target_gone,
         "173ef70a134d3d79",
         "treat a dead psmux server as gone instead of probing it forever",
+    )
+)
+register(
+    Patch(
+        "omnigent.terminals.query_replies",
+        "tmux_answered_queries",
+        _tmux_answered_queries,
+        "747c665379b2d445",
+        "skip the POSIX-shell query-reply probe that delays each first psmux attach by 2-3 s",
     )
 )

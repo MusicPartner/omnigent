@@ -302,3 +302,24 @@ def test_outdated_psmux_is_reported_once(
 
     assert len(calls) == 1  # once per process
     assert ("winget upgrade" in caplog.text) is warned
+
+
+@pytest.mark.parametrize("windows", [True, False])
+async def test_query_reply_probe_is_skipped_on_windows(
+    monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
+    # The probe's pane runs /bin/sh, stty and cat; on psmux it only timed out after 2 s.
+    import omnigent._platform as platform
+    from omnigent._fork.windows_terminals import _tmux_answered_queries
+
+    probed: list[str] = []
+
+    async def probe(tmux: str, client_env: Any) -> frozenset[str]:
+        probed.append(tmux)
+        return frozenset({"da1"})
+
+    monkeypatch.setattr(platform, "IS_WINDOWS", windows)
+    answered = await _tmux_answered_queries(probe, None)("tmux", {})
+
+    assert answered == (None if windows else frozenset({"da1"}))
+    assert probed == ([] if windows else ["tmux"])

@@ -965,6 +965,18 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         _POSIX_LAUNCHER_RUNTIME,
     ),
+    *(
+        MarkerEntry(
+            f"tests/terminals/test_query_replies.py::{name}",
+            "posix_only",
+            "the query-reply probe runs /bin/sh, stty and cat; Windows skips it",
+        )
+        for name in (
+            "test_probe_finds_the_queries_every_supported_tmux_answers",
+            "test_probe_runs_once_per_tmux_binary",
+            "test_probe_gives_up_on_a_hanging_tmux_and_reaps_it",
+        )
+    ),
     MarkerEntry(
         "tests/harnesses/claude_native/test_claude_native_lifecycle.py"
         "::test_session_end_is_source_timed_private_and_independent_of_debug_capture",
