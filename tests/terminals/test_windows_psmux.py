@@ -376,6 +376,64 @@ async def test_windows_psmux_honors_env_unset_after_pane_creation(
         await reg.shutdown()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
+@pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
+async def test_control_bridge_streams_a_psmux_pane(tmp_path: Path) -> None:
+    """The browser attach uses upstream's control-mode bridge for psmux panes too."""
+    from omnigent.terminals.control_bridge import bridge_tmux_control_to_websocket
+
+    reg = TerminalRegistry(backend=PsmuxTerminalMuxBackend())
+    spec = TerminalEnvSpec(
+        command="powershell.exe",
+        args=["-NoProfile", "-NoExit"],
+        os_env=OSEnvSpec(
+            type="caller_process", cwd=str(tmp_path), sandbox=OSEnvSandboxSpec(type="none")
+        ),
+    )
+    instance = await reg.launch("conv_psmux_control", "shell", "s1", spec)
+
+    class BrowserWebSocket:
+        """Types one command once attached, then disconnects when its output arrives."""
+
+        def __init__(self) -> None:
+            self.output = b""
+            self.echoed = asyncio.Event()
+            self.frames: list[dict[str, object]] = [
+                {"type": "websocket.receive", "text": '{"type":"resize","cols":100,"rows":30}'},
+                {"type": "websocket.receive", "bytes": b"Write-Output via-control-mode\r"},
+            ]
+
+        async def send_bytes(self, data: bytes) -> None:
+            self.output += data
+            if b"via-control-mode\r\n" in self.output:
+                self.echoed.set()
+
+        async def send_text(self, data: str) -> None:
+            del data
+
+        async def receive(self) -> dict[str, object]:
+            if self.frames:
+                await asyncio.sleep(0.5)
+                return self.frames.pop(0)
+            await asyncio.wait_for(self.echoed.wait(), timeout=_PANE_OUTPUT_POLLS / 10)
+            return {"type": "websocket.disconnect"}
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            del code, reason
+
+    browser = BrowserWebSocket()
+    try:
+        await bridge_tmux_control_to_websocket(
+            browser,  # type: ignore[arg-type]
+            socket_path=str(instance.socket_path),
+            tmux_target=instance.tmux_target,
+            read_only=False,
+        )
+        assert browser.echoed.is_set()
+    finally:
+        await reg.shutdown()
+
+
 async def test_capture_bridge_streams_read_and_forwards_input() -> None:
     class FakeInstance:
         running = True

@@ -1,4 +1,8 @@
-"""Capture/send WebSocket bridge used by native Windows psmux terminals."""
+"""Capture/send WebSocket bridge, formerly used by native Windows psmux terminals.
+
+Deprecated: psmux panes now attach through upstream's control-mode bridge
+(``control_bridge.py``). No route uses this module; remove it in the v0.25 integration.
+"""
 
 from __future__ import annotations
 

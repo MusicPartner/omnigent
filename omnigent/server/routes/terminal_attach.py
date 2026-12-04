@@ -305,14 +305,6 @@ def create_terminal_attach_router(
 
         from omnigent.runtime import telemetry
 
-        if getattr(entry.instance, "backend_name", "tmux") == "psmux":
-            from omnigent.terminals.capture_bridge import bridge_capture_to_websocket
-
-            await bridge_capture_to_websocket(
-                websocket, instance=entry.instance, read_only=read_only
-            )
-            return
-
         with telemetry.span(
             "terminal.attach",
             attributes={
