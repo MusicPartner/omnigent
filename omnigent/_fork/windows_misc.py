@@ -43,6 +43,18 @@ def _catalog_is_stale(original: Any, module: Any) -> Any:
     return windows_catalog_store.wrap_catalog_is_stale(module, original)
 
 
+def _copilot_cli_login_readiness(original: Any, module: Any) -> Any:
+    from omnigent.onboarding import copilot_cli_login
+
+    return copilot_cli_login.wrap_harness_availability(original)
+
+
+def _copilot_login_hint(original: Any, module: Any) -> Any:
+    from omnigent.onboarding import copilot_cli_login
+
+    return copilot_cli_login.wrap_ensure_session(original)
+
+
 def _runner_transport_export(name: str) -> Any:
     def export(original: Any, module: Any) -> Any:
         from omnigent.server import windows_runner_transport
@@ -99,3 +111,21 @@ for _name in _RUNNER_TRANSPORT_EXPORTS:
             create=True,
         )
     )
+register(
+    Patch(
+        "omnigent.onboarding.harness_readiness",
+        "_harness_availability",
+        _copilot_cli_login_readiness,
+        "afeab32dbf86e24b",
+        "count a `copilot login` session as a Copilot credential when no token resolves",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "CopilotExecutor._ensure_session",
+        _copilot_login_hint,
+        "8db85d1b91660f27",
+        "tell a token-less user to run `copilot login` when the session cannot start",
+    )
+)

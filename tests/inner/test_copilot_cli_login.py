@@ -1,0 +1,102 @@
+"""Fork-owned tests: the Copilot CLI login as a credential when no token resolves."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import omnigent.onboarding.copilot_auth as copilot_auth
+import omnigent.onboarding.harness_readiness as harness_readiness
+from omnigent.inner.copilot_executor import CopilotExecutor
+from omnigent.inner.executor import ExecutorError
+from omnigent.onboarding import copilot_cli_login
+from omnigent.onboarding.copilot_cli_login import COPILOT_LOGIN_HINT
+from tests.inner.test_copilot_executor import _install_fake_copilot, _user
+
+
+@pytest.fixture(autouse=True)
+def _isolated_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    home = tmp_path / "copilot-home"
+    home.mkdir()
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    monkeypatch.setattr(copilot_cli_login, "IS_WINDOWS", True)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: None)
+    monkeypatch.setattr(copilot_auth, "copilot_github_token_configured", lambda config=None: False)
+    monkeypatch.setattr(copilot_auth, "copilot_github_host", lambda config=None: None)
+    monkeypatch.setattr(harness_readiness, "_binary_availability_reason", lambda key: True)
+    return home
+
+
+def _write_login(home: Path, *, host: str = "https://github.com") -> None:
+    user = {"host": host, "login": "someone"}
+    body = {"lastLoggedInUser": user, "loggedInUsers": [user]}
+    (home / "config.json").write_text("// managed by the CLI\n" + json.dumps(body), "utf-8")
+
+
+def test_login_present_reads_only_login_labels(_isolated_credentials: Path) -> None:
+    assert copilot_cli_login.copilot_cli_login_present() is False
+    _write_login(_isolated_credentials)
+    assert copilot_cli_login.copilot_cli_login_present() is True
+    assert copilot_cli_login.copilot_cli_login_present("github.com") is True
+    assert copilot_cli_login.copilot_cli_login_present("acme.ghe.com") is False
+
+
+def test_readiness_ready_with_cli_login_and_no_token(_isolated_credentials: Path) -> None:
+    _write_login(_isolated_credentials)
+    assert harness_readiness._harness_availability("copilot") is True
+
+
+def test_readiness_not_ready_without_token_or_login() -> None:
+    assert harness_readiness._harness_availability("copilot") is not True
+
+
+def test_readiness_keeps_token_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_TOKEN", "gho_x")
+    assert harness_readiness._harness_availability("copilot") is True
+
+
+async def test_client_gets_no_token_so_the_sdk_uses_the_cli_login(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path
+) -> None:
+    _write_login(_isolated_credentials)
+    state = _install_fake_copilot(monkeypatch, [[]])
+    ex = CopilotExecutor()
+    async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
+        pass
+    assert state["client_kwargs"][0]["github_token"] is None
+    await ex.close()
+
+
+async def test_configured_token_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "gho_env")
+    state = _install_fake_copilot(monkeypatch, [[]])
+    ex = CopilotExecutor()
+    async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
+        pass
+    assert state["client_kwargs"][0]["github_token"] == "gho_env"
+    await ex.close()
+
+
+async def test_start_failure_without_token_or_login_says_to_run_copilot_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError("not authenticated"))
+    events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
+    errors = [e for e in events if isinstance(e, ExecutorError)]
+    assert errors and COPILOT_LOGIN_HINT in errors[0].message
+    assert "not authenticated" in errors[0].message
+
+
+async def test_start_failure_with_a_token_keeps_the_original_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError("boom"))
+    events = [
+        e async for e in CopilotExecutor(github_token="gho_x").run_turn([_user("hi")], [], "")
+    ]
+    errors = [e for e in events if isinstance(e, ExecutorError)]
+    assert errors and "copilot login" not in errors[0].message

@@ -176,6 +176,7 @@ instead of re-adapting them.
 | Feature | Leaf module | Patch points | Delete when upstream |
 | --- | --- | --- | --- |
 | Empty model catalog re-checked after 60 s (W-116) | `omnigent/models/windows_catalog_store.py` | `model_catalog_store.catalog_is_stale` | stops caching a transient empty picker for the full TTL |
+| Copilot account login via `copilot login` (W-121) | `omnigent/onboarding/copilot_cli_login.py` | `harness_readiness._harness_availability`, `copilot_executor.CopilotExecutor._ensure_session` | counts a Copilot CLI login as a Copilot credential |
 | Copilot picker agent; host-advertised ACP agents in the picker (W-122) | `omnigent/server/fork_picker_agents.py` | `server.app._ensure_default_acp_agents`, `server.routes.host_tunnel.create_host_tunnel_router` | seeds an SDK Copilot agent and surfaces `acp:<slug>` agents a host advertises |
 
 ### Background items (do while long runs are going, never instead of step 1)

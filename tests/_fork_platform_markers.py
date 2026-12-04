@@ -984,3 +984,11 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         for entry in MARKER_ENTRIES:
             if _matches(item.nodeid, entry.target):
                 item.add_marker(getattr(pytest.mark, entry.marker)(reason=entry.reason))
+
+
+@pytest.fixture(autouse=True)
+def _hide_host_copilot_cli_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Keep a developer's real `copilot login` from changing Copilot readiness verdicts."""
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path_factory.mktemp("copilot-home")))

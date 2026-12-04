@@ -1,0 +1,111 @@
+"""Copilot CLI login as a credential for the ``copilot`` harness (fork feature).
+
+Upstream candidate: with no GitHub token, the SDK already signs in as the user
+who ran ``copilot login``; this module only teaches readiness and the launch
+error about that login. Detection reads key names and login/host labels from the
+CLI's ``config.json``; token values live in the OS credential store and are
+never read.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import os
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from omnigent._platform import IS_WINDOWS
+
+COPILOT_LOGIN_HINT = (
+    "Run `copilot login` on this host, or set a GitHub token "
+    "(COPILOT_GITHUB_TOKEN / GH_TOKEN, or `omnigent setup`)."
+)
+
+
+def _config_path() -> Path:
+    home = os.environ.get("COPILOT_HOME")
+    return (Path(home) if home else Path.home() / ".copilot") / "config.json"
+
+
+def _read_config() -> dict[str, Any]:
+    try:
+        text = _config_path().read_text(encoding="utf-8-sig")
+    except OSError:
+        return {}
+    # The CLI writes ``//`` comment lines above the JSON body.
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _bare_host(host: object) -> str:
+    text = host.strip() if isinstance(host, str) else ""
+    return text.removeprefix("https://").removeprefix("http://").rstrip("/").lower()
+
+
+def copilot_cli_login_present(host: str | None = None) -> bool:
+    """Return whether ``copilot login`` has recorded a user, optionally for *host*."""
+    config = _read_config()
+    users = [config.get("lastLoggedInUser"), *(config.get("loggedInUsers") or [])]
+    wanted = _bare_host(host) if host else ""
+    for user in users:
+        if not isinstance(user, dict) or not user.get("login"):
+            continue
+        if not wanted or _bare_host(user.get("host")) == wanted:
+            return True
+    return False
+
+
+def _configured_host() -> str | None:
+    from omnigent.onboarding.copilot_auth import copilot_github_host
+
+    return copilot_github_host()
+
+
+def wrap_harness_availability(
+    original: Callable[[str], Any],
+) -> Callable[[str], Any]:
+    """Report Copilot ready when no token resolves but the CLI has a login."""
+
+    @functools.wraps(original)
+    def wrapper(canonical: str) -> Any:
+        result = original(canonical)
+        if result is True or not IS_WINDOWS:
+            return result
+        from omnigent.onboarding.harness_readiness import COPILOT_KEY
+
+        if canonical == COPILOT_KEY and copilot_cli_login_present(_configured_host()):
+            return True
+        return result
+
+    return wrapper
+
+
+def wrap_ensure_session(
+    original: Callable[..., Awaitable[None]],
+) -> Callable[..., Awaitable[None]]:
+    """Add the ``copilot login`` hint when a token-less session fails to start."""
+
+    @functools.wraps(original)
+    async def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
+        try:
+            await original(self, *args, **kwargs)
+        except ImportError:
+            raise
+        except Exception as exc:
+            if (
+                IS_WINDOWS
+                and not getattr(self, "_github_token", None)
+                and not copilot_cli_login_present(getattr(self, "_github_host", None))
+            ):
+                raise RuntimeError(
+                    f"GitHub Copilot is not signed in ({exc}). {COPILOT_LOGIN_HINT}"
+                ) from exc
+            raise
+
+    return wrapper
