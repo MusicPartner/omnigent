@@ -24,6 +24,8 @@ _logger = logging.getLogger(__name__)
 
 COPILOT_HARNESS = "copilot"
 LIST_MODELS_TIMEOUT_S = 20.0
+# Copilot's own default: the service picks the model per request.
+_COPILOT_DEFAULT_MODEL = "auto"
 
 
 def _credential() -> tuple[str, str | None, str | None]:
@@ -55,9 +57,16 @@ def _rows(models: list[Any]) -> list[dict[str, object]]:
         if not isinstance(model_id, str) or not model_id:
             continue
         name = getattr(model, "name", None)
-        rows.append(
-            {"id": model_id, "model": model_id, "displayName": name or model_id},
-        )
+        row: dict[str, object] = {
+            "id": model_id,
+            "model": model_id,
+            "displayName": name or model_id,
+        }
+        # Copilot's "auto" lets the service pick the model, which is what a session without a
+        # pinned model gets; the picker labels the default from this flag.
+        if model_id == _COPILOT_DEFAULT_MODEL:
+            row["isDefault"] = True
+        rows.append(row)
     return rows
 
 

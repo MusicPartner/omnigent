@@ -144,3 +144,13 @@ async def test_handler_serves_copilot_rows_and_falls_back() -> None:
     assert failed.status == "failed"
     assert "unsupported" in (failed.error or "")
     _cleanup_host(host)
+
+
+def test_auto_is_marked_as_the_default_model() -> None:
+    # The picker labels a harness by its default model; Copilot's "auto" lets the service choose.
+    models = [SimpleNamespace(id="auto", name="Auto"), SimpleNamespace(id="gpt-6-luna", name=None)]
+
+    rows = copilot_models._rows(models)
+
+    assert rows[0] == {"id": "auto", "model": "auto", "displayName": "Auto", "isDefault": True}
+    assert "isDefault" not in rows[1]
