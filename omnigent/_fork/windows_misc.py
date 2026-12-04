@@ -37,6 +37,12 @@ def _private_tokens_file(original: Any, module: Any) -> Any:
     return windows_auth_tokens.wrap_write_tokens_file(original)
 
 
+def _catalog_is_stale(original: Any, module: Any) -> Any:
+    from omnigent.models import windows_catalog_store
+
+    return windows_catalog_store.wrap_catalog_is_stale(module, original)
+
+
 def _runner_transport_export(name: str) -> Any:
     def export(original: Any, module: Any) -> Any:
         from omnigent.server import windows_runner_transport
@@ -71,6 +77,15 @@ register(
         _private_tokens_file,
         "97a4ad0c199615eb",
         "store login tokens with an owner-only DACL; chmod changes no Windows ACL",
+    )
+)
+register(
+    Patch(
+        "omnigent.models.model_catalog_store",
+        "catalog_is_stale",
+        _catalog_is_stale,
+        "5b5311ee5d95ae3c",
+        "re-probe an empty model catalog after a minute instead of serving it for an hour",
     )
 )
 for _name in _RUNNER_TRANSPORT_EXPORTS:
