@@ -84,8 +84,10 @@ def test_cli_guard_refuses_gated_harness(monkeypatch: pytest.MonkeyPatch) -> Non
 
     with pytest.raises(click.ClickException, match="load-buffer"):
         cli_common.reject_native_on_windows("cursor")
-    cli_common.reject_native_on_windows("claude")
-    cli_common.reject_native_on_windows("codex")
+    # Claude and Codex pass the harness gate but attach the local console, which Windows lacks.
+    for harness in ("claude", "codex"):
+        with pytest.raises(click.ClickException, match="cannot attach this console"):
+            cli_common.reject_native_on_windows(harness)
 
 
 def test_cli_guard_posix_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
