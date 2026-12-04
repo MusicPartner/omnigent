@@ -8,7 +8,7 @@ import os
 import shlex
 import shutil
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +112,8 @@ def _login(path: Path) -> tuple[str, datetime] | None:
         refreshed = datetime.fromisoformat(document["last_refresh"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    if refreshed.tzinfo is None:  # Naive and aware stamps cannot be compared.
+        refreshed = refreshed.replace(tzinfo=UTC)
     return (account, refreshed) if isinstance(account, str) and account else None
 
 

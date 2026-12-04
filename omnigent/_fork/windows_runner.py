@@ -104,6 +104,12 @@ def _run_claude_native(original: Any, module: Any) -> Any:
     return windows_launch.wrap_run_claude_native(original, module)
 
 
+def _delete_bridge_dirs(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_bridge_cleanup
+
+    return windows_bridge_cleanup.wrap_delete_native_bridge_dirs(original, module)
+
+
 for _name in _BACKEND_NAMES:
     register(
         Patch(
@@ -188,6 +194,15 @@ register(
         _claude_env_unset,
         "140e5fd97ded8d8a",
         "unset the variables psmux turns into empty strings",
+    )
+)
+register(
+    Patch(
+        _ORCHESTRATION,
+        "_delete_native_bridge_dirs",
+        _delete_bridge_dirs,
+        "f373d548648a78de",
+        "keep removing Codex bridge directories a closing codex still holds open",
     )
 )
 register(

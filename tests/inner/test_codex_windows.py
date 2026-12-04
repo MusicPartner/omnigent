@@ -192,6 +192,15 @@ def test_bridge_writes_tokens_refreshed_in_a_private_home_back_to_the_real_home(
     assert sorted(path.name for path in source.iterdir()) == ["auth.json"]
 
 
+def test_bridge_compares_offset_less_and_aware_refresh_times(tmp_path: Path) -> None:
+    refreshed = _login("account-1", "2026-12-10T08:00:00", "naive newer")
+    source, target = _homes(tmp_path, refreshed)
+
+    codex_windows.sync_private_credentials(target, source)
+
+    assert (source / "auth.json").read_text(encoding="utf-8") == refreshed
+
+
 def test_bridge_leaves_a_private_override_untouched(tmp_path: Path) -> None:
     private_auth = '{"override": true}'
     source, target = _homes(tmp_path, private_auth)
