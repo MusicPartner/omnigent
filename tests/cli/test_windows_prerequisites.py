@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -85,7 +86,7 @@ def test_missing_winget_reports_how_to_get_it_and_skips_fixes(
 
 def test_copilot_cli_is_installed_with_winget(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(prereq, "winget_available", lambda: True)
-    monkeypatch.setattr(prereq.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     status = prereq.check_prerequisite("copilot")
     assert status.state == prereq.MISSING
     assert status.fix_argv is not None
@@ -97,7 +98,7 @@ def test_agent_cli_fix_reuses_harness_install_command(monkeypatch: pytest.Monkey
     from omnigent.onboarding import harness_install
 
     monkeypatch.setattr(harness_install, "harness_cli_binary", lambda key: None)
-    monkeypatch.setattr(prereq.shutil, "which", lambda name: f"C:/bin/{name}.cmd")
+    monkeypatch.setattr(shutil, "which", lambda name: f"C:/bin/{name}.cmd")
     status = prereq.check_prerequisite("codex")
     assert status.state == prereq.MISSING
     assert status.fix_argv == ("npm", "install", "-g", "@openai/codex")
@@ -114,7 +115,7 @@ def test_fix_refuses_psmux_upgrade_while_servers_run(monkeypatch: pytest.MonkeyP
 def test_fix_runs_argv_then_rechecks(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_psmux(monkeypatch, "psmux 3.3.8")
     status = prereq.check_prerequisite("psmux")
-    monkeypatch.setattr(prereq.shutil, "which", lambda name: f"C:/bin/{name}.exe")
+    monkeypatch.setattr(shutil, "which", lambda name: f"C:/bin/{name}.exe")
     calls: list[list[str]] = []
 
     def runner(argv: list[str], **kwargs: Any) -> SimpleNamespace:
@@ -236,7 +237,7 @@ def test_resolver_ignores_an_executable_planted_in_the_cwd(
     planted = tmp_path / "winget.exe"
     planted.write_bytes(b"")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(prereq.shutil, "which", lambda name: str(planted))
+    monkeypatch.setattr(shutil, "which", lambda name: str(planted))
     monkeypatch.setenv("PATH", r"C:\elsewhere")
 
     assert prereq._which("winget") is None

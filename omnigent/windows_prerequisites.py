@@ -6,14 +6,13 @@ Omnigent checks and fixes prerequisites itself, with the invoking user's PATH.
 
 from __future__ import annotations
 
-import os
-import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any
 
 from omnigent.terminals.psmux import MIN_PSMUX_VERSION, read_psmux_version
+from omnigent.windows_exec import resolve_on_path
 
 OK = "ok"
 MISSING = "missing"
@@ -74,36 +73,7 @@ def _format_version(version: tuple[int, ...] | None) -> str | None:
     return None if version is None else ".".join(map(str, version))
 
 
-_NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
-
-
-def _which(name: str) -> str | None:
-    """Resolve *name* on PATH only; Windows otherwise searches the current directory first."""
-    found = shutil.which(name)
-    if found is None:
-        return None
-    cwd = os.path.normcase(os.path.realpath(os.getcwd()))
-    if os.path.normcase(os.path.realpath(os.path.dirname(found) or ".")) != cwd:
-        return found
-    on_path = any(
-        entry and os.path.normcase(os.path.realpath(entry)) == cwd
-        for entry in os.environ.get("PATH", "").split(os.pathsep)
-    )
-    if on_path:
-        return found
-    # Search PATH again without the current directory, so a real install is still found.
-    previous = os.environ.get(_NO_CWD_SEARCH)
-    os.environ[_NO_CWD_SEARCH] = "1"
-    try:
-        found = shutil.which(name)
-    finally:
-        if previous is None:
-            os.environ.pop(_NO_CWD_SEARCH, None)
-        else:
-            os.environ[_NO_CWD_SEARCH] = previous
-    if found and os.path.normcase(os.path.realpath(os.path.dirname(found))) == cwd:
-        return None
-    return found
+_which = resolve_on_path
 
 
 def winget_available() -> bool:

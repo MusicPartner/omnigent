@@ -1,0 +1,37 @@
+"""Windows fork helper: resolve executables from PATH only, never the current directory."""
+
+from __future__ import annotations
+
+import os
+import shutil
+
+NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
+
+
+def resolve_on_path(name: str) -> str | None:
+    """Resolve *name* on PATH only; Windows otherwise searches the current directory first."""
+    found = shutil.which(name)
+    if found is None:
+        return None
+    cwd = os.path.normcase(os.path.realpath(os.getcwd()))
+    if os.path.normcase(os.path.realpath(os.path.dirname(found) or ".")) != cwd:
+        return found
+    on_path = any(
+        entry and os.path.normcase(os.path.realpath(entry)) == cwd
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+    )
+    if on_path:
+        return found
+    # Search PATH again without the current directory, so a real install is still found.
+    previous = os.environ.get(NO_CWD_SEARCH)
+    os.environ[NO_CWD_SEARCH] = "1"
+    try:
+        found = shutil.which(name)
+    finally:
+        if previous is None:
+            os.environ.pop(NO_CWD_SEARCH, None)
+        else:
+            os.environ[NO_CWD_SEARCH] = previous
+    if found and os.path.normcase(os.path.realpath(os.path.dirname(found))) == cwd:
+        return None
+    return found

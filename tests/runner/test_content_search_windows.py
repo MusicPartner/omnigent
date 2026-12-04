@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -84,3 +86,28 @@ async def test_windows_content_search_uses_supplied_workspace(tmp_path: Path) ->
         assert result["matches"][0]["column"] == 4
     finally:
         environment.close()
+
+
+def test_search_script_resolves_rg_from_path_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.runner import windows_content_search
+
+    script = content_search_script("needle")
+    if "rg_command" not in script:  # the registry patch is not applied off Windows
+        script = windows_content_search.search_script(script)
+    assert 'args = ["rg",' not in script
+    namespace: dict[str, Any] = {}
+    helper = script[script.index("def rg_command") : script.index("args = [rg_command()")]
+    exec("import os" + chr(10) + helper, namespace)
+    bindir, workdir = tmp_path / "bin", tmp_path / "work"
+    bindir.mkdir()
+    workdir.mkdir()
+    (workdir / "rg.exe").write_bytes(b"")
+    (bindir / "rg.exe").write_bytes(b"")
+    monkeypatch.chdir(workdir)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(bindir)]))
+    assert namespace["rg_command"]() == str(bindir / "rg.exe")
+    monkeypatch.setenv("PATH", ".")
+    assert namespace["rg_command"]() == "rg"
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath")  # set by the helper itself

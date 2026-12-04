@@ -26,6 +26,16 @@ class _LaunchEnvironment:
         return await self._environment.launch_command(argv, **kwargs)
 
 
+# Resolves rg from absolute PATH entries only, so a workspace-planted rg.exe never runs.
+_RG_COMMAND = """def rg_command():
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = os.path.join(entry, "rg.exe")
+        if os.path.isabs(entry) and os.path.isfile(candidate):
+            return candidate
+    return "rg"
+"""
+
 _SCRIPT_EDITS = (
     ("import json\nimport subprocess\n", "import json\nimport os\nimport subprocess\n", 1),
     (
@@ -36,6 +46,11 @@ _SCRIPT_EDITS = (
         1,
     ),
     ("ensure_ascii=False", 'ensure_ascii=(os.sep == "\\\\")', 2),
+    (
+        'import threading\n\nargs = ["rg",',
+        "import threading\n\n" + _RG_COMMAND + "\nargs = [rg_command(),",
+        1,
+    ),
 )
 
 
