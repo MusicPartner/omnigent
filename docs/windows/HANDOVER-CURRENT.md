@@ -62,7 +62,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 
 ## CI rounds and budget
 
-Budget: 30 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03, and to 25 and 30 on 2026-12-04).
+Budget: 50 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03, and to 25, 30 and 50 on 2026-12-04).
 A round is one push plus its manual dispatches. **17 used, 8 left** (counting round 17).
 
 | Round | SHA | Runs | Result |
@@ -88,7 +88,9 @@ A round is one push plus its manual dispatches. **17 used, 8 left** (counting ro
 | 19 | `da0a4591c` | fork 47373182078, lint 47373190504, integration 47373196692, e2e 47373204707, e2e-ui 47373212487, docker 47373219277 | `omni prerequisites` (W-126), psmux version warning, Copilot under Harnesses, `auto` default model; green except the four upstream-baseline E2E UI tests |
 | 20 | `abfedae41` | fork 47382576353, lint 47382582348, integration 47382589207, e2e 47382595372, e2e-ui 47382601964, docker 47382608342 | Copilot credential order (W-127), runner log fixes W-128 to W-131; fork failed: the terminal contract test still expected the styled psmux read W-128 removed (test moved to the plain contract, round 21) |
 | 21 | `a692f2b69` | fork 47385765580, lint 47385771199, integration 47385776854, e2e 47385782158, e2e-ui 47385788743, docker 47385794205 | contract test moved to the plain psmux read; superseded by round 22 (review fixes) |
-| 22 | review fixes W-135 | see the release record | security, performance and isolation review of 2026-12-03..04 (W-133 to W-136) |
+| 22 | `19397ef4c` | fork 47390635820, lint 47390642894, integration 47390649373, e2e 47390655926, e2e-ui 47390661666, docker 47390667517 | **release 0.24.0-win.20261204.2** clients; green except upstream-baseline E2E UI tests. Its server image was withdrawn (unpinned install got opentelemetry-api 1.46.0; every request failed) |
+| 23 | `d45301b62` | fork 47401106911, lint 47401112573, integration 47401120115, e2e 47401126034, e2e-ui 47401134686, docker 47401141910 | review fix batch (W-137); fork failed: PATH-only psmux lookup raised without psmux on the runner (fixed `687e41e05`); one Pi E2E flake |
+| 24 | `687e41e05` | fork 47405002058, lint 47405008117, integration 47405013162, e2e 47405018328, e2e-ui 47405023282, docker 47405028088 | psmux fallback; server image pinned to uv.lock with a /health smoke (`2cc6b0879`, image 0.24.0-win.20261204.3 deployed) |
 
 ## Next steps (in order)
 

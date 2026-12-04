@@ -1,0 +1,110 @@
+# Windows integration status (2026-12-04)
+
+Status of the Windows fork on `windows-parity/v0.24-integration` against upstream `v0.24.0`, after
+the 2026-12-04 review. Audience: the fork maintainer deciding what to fix next and what to propose
+upstream. Details live in [OPEN-WORK.md](OPEN-WORK.md) and [HANDOVER-CURRENT.md](HANDOVER-CURRENT.md).
+
+## 1. Where we are
+
+- Native Windows works end to end: Claude Code, Codex, Copilot (SDK and ACP) and other harnesses run
+  in psmux-backed terminals with tmux control-mode attach, MCP tools and approvals, file browsing,
+  resume after restart, and an MSI or `setup.exe` install with self-update.
+- The integration goal (each upstream release merges easily) is largely met in production code:
+  Windows behaviour sits in fork leaf modules attached through the patch registry, with fingerprints
+  that fail loudly when upstream changes a wrapped function.
+- CI rounds used: 24 of 30. Round 22 (`19397ef4c`) is the validated source of release
+  `0.24.0-win.20261204.2`; rounds 23-24 validate the review fixes below.
+
+| Measure (v0.24.0..HEAD) | Value |
+| --- | --- |
+| Files differing from upstream | 544 (+55.9k / -1.4k lines) |
+| Fork-owned files added | 340 |
+| Upstream files modified | 204: 67 production (omnigent, web, electron, deploy), 120 tests, rest docs/CI |
+| Patch registrations | 96 |
+| Fork leaf modules | 77 |
+| Platform markers (`posix_only` and friends) | 183 |
+| OPEN-WORK rows | 137 (64 open, 48 done or closed, the rest deferred, superseded or human acceptance) |
+
+The remaining merge cost is concentrated in upstream test files (POSIX-only guards edited inline),
+`web/src/stores/chatStore.ts` (about 20 one-line readiness calls), and a handful of in-body hunks in
+`claude_native/bridge.py`, `codex_executor.py`, `spec/parser.py`/`validator.py` and
+`runner/native/orchestration.py`.
+
+## 2. Done today
+
+Release `0.24.0-win.20261204.2` (MSI, branded `setup.exe` that installs psmux 3.4, update folder) and
+server image `0.24.0-win.20261204.3`:
+
+- Copilot: `copilot login` before the `gh` token (fixes HTTP 403), refused credentials explained in
+  the picker, failed model listings backed off for 60 s, Copilot listed under Harnesses with `auto`.
+- `omni prerequisites` (`--fix`) for psmux 3.4+, winget and the harness CLIs.
+- Terminals: plain psmux reads (readiness detected; no 180 s warnings), no 2-3 s probe on first
+  attach.
+- Claude hook lifecycle evidence recorded on Windows; WinError 10054 teardown noise demoted.
+- Server image pinned to `uv.lock`; CI now starts the server and waits for `/health`. The previous
+  unpinned image picked up opentelemetry-api 1.46.0 and failed every request; it was withdrawn.
+
+Review (88-agent swarm, 65 findings confirmed, 12 refuted) and fixes, as separate commits:
+
+- Security: `omni prerequisites` and the workspace content search never run executables from the
+  current directory; Codex MCP login sharing writes its record atomically before the key copy and
+  prunes only Codex-shaped accounts; Copilot refusal text is capped and token-redacted.
+- Correctness: `omni claude`/`codex`/`antigravity` refuse local console attach on Windows before a
+  session exists (they crashed); Codex bridge dirs that exiting processes still held are removed
+  with retries (they leaked with their MCP key copies); naive login timestamps normalised; psmux
+  launch timeout, private-dir cleanup and PATH-only resolution.
+- Isolation: runner spawn arguments are upstream on POSIX again (W-100); `inject_user_message` and
+  `runner/routing.py` are byte-identical to upstream again (W-020); the dead capture bridge and
+  test-only helpers are gone.
+- Docs: README, QUICKSTART, SUPPORT-LIMITS and UPSTREAM brought up to v0.24 behaviour.
+
+## 3. Open items worth doing next
+
+| Item | Why | Effort |
+| --- | --- | --- |
+| Faster MSI updates: build the next release with `afterInstallExecute` (stable component IDs since .2); ship the private Python stdlib as a zip to cut thousands of files | updates rewrite ~18,300 files today | S / M |
+| W-133 host-advertised ACP picker agents are global | needs a product decision (seed only known slugs, or scope to the host owner) | S |
+| W-134 stale `copilot login` wins over a working `gh` token | retry once with `gh` when a token-less start fails | S |
+| W-132 Claude debug-log capture uses POSIX file APIs | only when debug capture is enabled | S |
+| W-067 Windows local console attach client | `omni claude`/`codex` locally (refused today; web terminal works) | L |
+| Move inline POSIX guards out of upstream test files | largest recurring merge cost | M |
+| `chatStore.ts` readiness calls behind one seam | second largest web conflict risk | M |
+| W-082/W-021 tmux-literal sites and a terminal backend seam | prerequisite for upstreaming the psmux backend | L |
+
+## 4. Upstream PR plan
+
+Open now (filed earlier, waiting for maintainers): #15649 command-text helper (one runner-cancelled
+job to re-run) and #15755 disabled-servers `FileLock` (closes #15754).
+
+Prepared on branches from upstream `main`, each with an issue text and a template-complete PR body,
+not yet opened (the upstream commit hooks need a Linux environment):
+
+| Branch | Change | Removes from the fork |
+| --- | --- | --- |
+| `fix/copilot-login` | count `copilot login` as ready and in `omnigent setup`; Copilot CLI credential order; login hint | `copilot_cli_login.py`, 3 patches |
+| `fix/copilot-models` | account model list for the `copilot` harness in the launch picker | `copilot_models.py`, 1 patch |
+| `fix/empty-catalog` | re-probe an empty model catalog after 60 s | `windows_catalog_store.py`, 1 patch |
+| `fix/lifecycle-portable` | lifecycle evidence reads without `O_NOFOLLOW` | `windows_lifecycle.py`, 1 patch |
+
+Dropped as duplicates: the attach close-code fix (upstream #8930 and #8958 already address #8929).
+
+Series toward a complete Windows integration PR, in order (each step shrinks the fork and builds
+reviewer trust):
+
+1. Small universal fixes (above, plus the Docker image pinned to `uv.lock` with a `/health` smoke,
+   which upstream images also need: an unpinned build today gets the broken opentelemetry pair).
+2. Copilot features (login, model list, then picker grouping via an extension point).
+3. Platform seams upstream would own: platform-neutral file-safety helpers (no `O_NOFOLLOW`
+   assumption), exclusive loopback binds, a process-tree spawn/terminate helper, and `posix_only`
+   markers applied upstream (the marker already exists; about 180 additions, best with a Windows
+   CI job).
+4. A pluggable terminal multiplexer backend (RFC first), tmux and psmux implementations.
+5. The Windows backend by layer (process tree, daemon, sockets, auth tokens, native harness glue),
+   after real-use soak on this fork.
+6. A Windows CI job, then packaging (MSI/bundle) as a separate, optional contribution.
+
+## 5. Decisions for the maintainer
+
+1. Open the four prepared upstream PRs (after committing them with the upstream hooks on Linux).
+2. W-133: scope of host-advertised ACP agents.
+3. When to start the RFC for the terminal backend seam (step 4), which gates the large PRs.
