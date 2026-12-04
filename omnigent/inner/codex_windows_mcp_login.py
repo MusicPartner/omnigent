@@ -56,8 +56,10 @@ def _target(account: str) -> str:
 
 
 def _windows_credentials() -> CredentialStore:
-    from win32ctypes.pywin32 import win32cred
+    # pywin32-ctypes is installed (via keyring) on Windows only, so import it by name.
+    import importlib
 
+    win32cred: Any = importlib.import_module("win32ctypes.pywin32.win32cred")
     return win32cred
 
 
