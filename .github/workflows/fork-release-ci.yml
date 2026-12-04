@@ -370,6 +370,7 @@ jobs:
           tests/spec/test_parser_windows.py
           tests/spec/test_validator_windows.py
           tests/terminals/test_windows_psmux_orphans.py
+          tests/cli/test_windows_prerequisites.py
           tests/host/test_local_server_windows_binds.py
           tests/host/test_connect_windows_env.py
           tests/cli/test_host_daemon_env_windows.py

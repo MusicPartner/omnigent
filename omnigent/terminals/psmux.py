@@ -61,26 +61,43 @@ MIN_PSMUX_VERSION = (3, 4, 0)
 _PSMUX_VERSION = re.compile(r"(?:psmux|tmux) (\d+)\.(\d+)\.(\d+)")
 
 
+def read_psmux_version() -> tuple[int, int, int] | None:
+    """Read ``psmux -V``.
+
+    :returns: The version, or ``None`` when the output has no version.
+    :raises OSError: When psmux cannot be started.
+    :raises subprocess.TimeoutExpired: When psmux does not answer in time.
+    """
+    output = subprocess.run(
+        ["psmux", "-V"], capture_output=True, text=True, timeout=5, check=False
+    ).stdout
+    match = _PSMUX_VERSION.search(output or "")
+    if match is None:
+        return None
+    return (int(match[1]), int(match[2]), int(match[3]))
+
+
 @functools.cache
 def warn_if_psmux_outdated() -> tuple[int, int, int] | None:
-    """Log once per process when psmux predates :data:`MIN_PSMUX_VERSION`.
+    """Log once per process when psmux is missing or predates :data:`MIN_PSMUX_VERSION`.
 
     :returns: The detected version, or ``None`` when it cannot be read.
     """
     try:
-        output = subprocess.run(
-            ["psmux", "-V"], capture_output=True, text=True, timeout=5, check=False
-        ).stdout
+        version = read_psmux_version()
+    except FileNotFoundError:
+        logger.warning(
+            "Prerequisites need attention: psmux is not installed; native terminals are "
+            "unavailable. Run `omni prerequisites --fix`"
+        )
+        return None
     except (OSError, subprocess.TimeoutExpired):
         return None
-    match = _PSMUX_VERSION.search(output or "")
-    if match is None:
-        return None
-    version = (int(match[1]), int(match[2]), int(match[3]))
-    if version < MIN_PSMUX_VERSION:
+    if version is not None and version < MIN_PSMUX_VERSION:
         logger.warning(
-            "psmux %s is older than %s; web terminals and prompt delivery to native "
-            "agents are unreliable. Upgrade with: winget upgrade --id marlocarlo.psmux -e",
+            "Prerequisites need attention: psmux %s < %s; web terminals and prompt delivery "
+            "to native agents are unreliable. Run `omni prerequisites --fix` "
+            "(or: winget upgrade --id marlocarlo.psmux -e)",
             ".".join(map(str, version)),
             ".".join(map(str, MIN_PSMUX_VERSION)),
         )

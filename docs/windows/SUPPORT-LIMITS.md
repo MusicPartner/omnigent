@@ -27,7 +27,7 @@ cleanup and lifecycle control, not the hardened POSIX sandboxes. Source of truth
 ## Terminals (psmux)
 
 - Omnigent-managed terminals use psmux (`omnigent/terminals/psmux.py`). psmux is required for native managed terminal sessions; the installer tries to install it.
-- Browser attach uses upstream's tmux control-mode bridge, as on Linux and macOS: output streams as `%output` events (measured keystroke echo about 15-30 ms through server, host and runner). It needs psmux 3.4 or later; upgrade older releases with `winget upgrade marlocarlo.psmux`. Detach closes the websocket, not the psmux session.
+- Browser attach uses upstream's tmux control-mode bridge, as on Linux and macOS: output streams as `%output` events (measured keystroke echo about 15-30 ms through server, host and runner). It needs psmux 3.4 or later: on psmux 3.3.8 pasted prompts never reached Claude and panes died. Hosts warn at start; `omni prerequisites --fix` installs or upgrades it (or `winget upgrade --id marlocarlo.psmux -e`). Detach closes the websocket, not the psmux session.
 - psmux answers `send-keys -H` with `%error command timed out` although the keys are typed; the bridge ignores reply blocks, so this is harmless.
 - psmux exit status is a placeholder: exit 37 reports 0. Status is reported as unknown, not success (OPEN-WORK W-050).
 - Terminal evidence: an unlocked desktop recording or screenshots showing attach, a typed command round trip (`Write-Output omnigent-windows-terminal-ok`), detach/reconnect, ended-session behavior, and the ANSI/TUI limit. Gated capture test: `tests/e2e_ui/windows/test_psmux_terminal_evidence.py` with `OMNIGENT_WINDOWS_EVIDENCE=1`. Artifacts go under `.pi/evidence/` and are attached to the PR, not committed.

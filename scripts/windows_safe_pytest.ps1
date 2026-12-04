@@ -74,6 +74,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_native_resume_hint.py',
     'tests/test_native_resume_hint_windows.py',
     'tests/cli/test_windows_msi_update.py',
+    'tests/cli/test_windows_prerequisites.py',
     'tests/inner/test_windows_sandbox_policy.py',
     'tests/cli/test_windows_auth_tokens.py',
     'tests/test_native_cost_popup.py',
