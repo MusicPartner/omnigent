@@ -39,12 +39,31 @@ logger = logging.getLogger(__name__)
 _PSMUX_LAUNCH_TIMEOUT_S = 30.0
 
 
-@functools.cache
 def psmux_executable() -> str:
-    """Resolve psmux from ``PATH`` only (never the working directory), once per process.
+    """Resolve psmux from ``PATH`` only (never the working directory), cached once found.
 
-    :raises FileNotFoundError: When no absolute ``PATH`` entry holds psmux.
+    Without psmux on ``PATH`` this returns the bare name, so a spawn fails as it always did.
     """
+    found = _psmux_on_path()
+    return found if found is not None else "psmux"
+
+
+@functools.cache
+def _psmux_on_path_cached() -> str:
+    found = _search_psmux_on_path()
+    if found is None:
+        raise FileNotFoundError("psmux was not found on PATH")
+    return found
+
+
+def _psmux_on_path() -> str | None:
+    try:
+        return _psmux_on_path_cached()
+    except FileNotFoundError:
+        return None
+
+
+def _search_psmux_on_path() -> str | None:
     extensions = (
         os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if IS_WINDOWS else [""]
     )
@@ -56,7 +75,7 @@ def psmux_executable() -> str:
             candidate = Path(directory) / f"psmux{extension}"
             if candidate.is_file():
                 return str(candidate)
-    raise FileNotFoundError("psmux was not found on PATH")
+    return None
 
 
 def native_terminal_supported() -> bool:
