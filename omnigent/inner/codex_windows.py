@@ -128,9 +128,9 @@ def _replace_atomically(source: Path, destination: Path) -> None:
 def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
     """Keep a private home's credentials and the real Codex home's in step without symlink rights.
 
-    Only two logins of the same account are synced, by Codex's own ``last_refresh``: a newer
-    private login holds tokens Codex refreshed there and is written back, an older one is
-    replaced. Any other private file (an override, another account) stays, as upstream intends.
+    A private login of the same account that Codex refreshed later (``last_refresh``) is written
+    back first; any other private login (older, or another account the user has since logged out
+    of) is replaced, as upstream's symlink would follow the real home. Non-login files stay.
     The pair is then linked: a symlink when Windows allows one (Developer Mode is optional),
     else a hard link, which needs no privilege. When neither works, upstream copies the file.
     """
@@ -143,9 +143,9 @@ def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
                 if os.path.samefile(private, source):
                     continue
                 private_login, source_login = _login(private), _login(source)
-                if not private_login or not source_login or private_login[0] != source_login[0]:
+                if not private_login or not source_login:
                     continue
-                if private_login[1] > source_login[1]:
+                if private_login[0] == source_login[0] and private_login[1] > source_login[1]:
                     _replace_atomically(private, source)
                 private.unlink()
             try:

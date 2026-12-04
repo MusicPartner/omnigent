@@ -154,8 +154,13 @@ def _without_symlink_rights(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "private_auth",
-    [None, _login("account-1", "2026-11-26T13:39:00Z", "old copy")],
-    ids=["new-home", "stale-copy"],
+    [
+        None,
+        _login("account-1", "2026-11-26T13:39:00Z", "old copy"),
+        # A newer copy of an account the user has since replaced must not be written back.
+        _login("account-2", "2026-12-10T08:00:00Z", "previous account"),
+    ],
+    ids=["new-home", "stale-copy", "previous-account"],
 )
 def test_bridge_shares_auth_with_the_real_home_without_symlink_rights(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, private_auth: str | None
@@ -187,12 +192,8 @@ def test_bridge_writes_tokens_refreshed_in_a_private_home_back_to_the_real_home(
     assert sorted(path.name for path in source.iterdir()) == ["auth.json"]
 
 
-@pytest.mark.parametrize(
-    "private_auth",
-    [_login("account-2", "2026-12-10T08:00:00Z", "other account"), '{"override": true}'],
-    ids=["other-account", "override"],
-)
-def test_bridge_leaves_other_private_auth_untouched(tmp_path: Path, private_auth: str) -> None:
+def test_bridge_leaves_a_private_override_untouched(tmp_path: Path) -> None:
+    private_auth = '{"override": true}'
     source, target = _homes(tmp_path, private_auth)
     real_login = (source / "auth.json").read_text(encoding="utf-8")
 
