@@ -83,7 +83,10 @@ A round is one push plus its manual dispatches. **17 used, 8 left** (counting ro
 | 14 | see release record | fork, lint | documentation and the psmux pane poll window |
 | 15 | `c1dfe7799` | fork 47312810008, lint 47312850709 | Codex login copy from a previous account replaced; green |
 | 16 | `8500cd9ed` | fork 47331463178, lint 47331468122 | control-mode terminals, encrypted Codex MCP logins, 8.3 temp paths, dead psmux server, empty catalog; fork green, lint failed (pyrefly: Windows-only import on Linux) |
-| 17 | `6ad844582` | fork 47343669243, lint 47343675067 | lint fix, Copilot picker agents and CLI login (pending) |
+| 17 | `6ad844582` | fork 47343669243, lint 47343675067 | lint fix, Copilot picker agents and CLI login; superseded by round 18 |
+| 18 | `19ba14f3d` | fork 47355129927, lint 47355136605, integration 47355142930, e2e 47355148791, e2e-ui 47355155819, docker 47355161918 | **release 0.24.0-win.20261204**: Copilot model list; green except the four upstream-baseline E2E UI tests |
+| 19 | `da0a4591c` | fork 47373182078, lint 47373190504, integration 47373196692, e2e 47373204707, e2e-ui 47373212487, docker 47373219277 | `omni prerequisites` (W-126), psmux version warning, Copilot under Harnesses, `auto` default model; green except the four upstream-baseline E2E UI tests |
+| 20 | `abfedae41` | fork 47382576353, lint 47382582348, integration 47382589207, e2e 47382595372, e2e-ui 47382601964, docker 47382608342 | Copilot credential order (W-127), runner log fixes W-128 to W-131 (pending) |
 
 ## Next steps (in order)
 
