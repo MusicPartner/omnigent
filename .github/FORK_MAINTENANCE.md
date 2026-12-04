@@ -19,9 +19,9 @@ Run **Actions -> Sync upstream release -> Run workflow**.
 
 The workflow always uses a PR; it does not push an upstream merge directly into `main`.
 
-## Current pointers (2026-12-01)
+## Current pointers (2026-12-04)
 
-- Current integration record: [RELEASE-INTEGRATION-0.23.md](../docs/windows/RELEASE-INTEGRATION-0.23.md).
+- Current integration record: [RELEASE-INTEGRATION-0.24.md](../docs/windows/RELEASE-INTEGRATION-0.24.md); the 0.23 record is history.
 - Isolation rules and gates: [WINDOWS-ISOLATION-ROADMAP.md](../docs/windows/WINDOWS-ISOLATION-ROADMAP.md).
 - Open work register: [OPEN-WORK.md](../docs/windows/OPEN-WORK.md).
 - Dated round logs (2026-10 and 2026-11): [archive](../docs/windows/archive/FORK-MAINTENANCE-ROUNDS-2026.md).

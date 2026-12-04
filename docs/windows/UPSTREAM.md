@@ -1,18 +1,18 @@
 # Upstream integration and contribution
 
 Live upstream policy and watch list for the Windows fork. Current integration:
-[RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md). Open items:
+[RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md). Open items:
 [OPEN-WORK.md](OPEN-WORK.md). Dated v0.20 and v0.17 upstream records:
 [archive](archive/UPSTREAM-DIRECTION-0.20.md), [archive](archive/upstream-related-work.md).
 
 ## Policy
 
-- Integration target: exact stable releases (current: v0.23.0, `033963227a3b54803ae00c5ef0f0f6fe97f5549d`). Do not adopt upstream main or unreleased PRs wholesale. Take narrow security backports only with evidence.
+- Integration target: exact stable releases (current: v0.24.0, `0814a5599d516862ab6e1bfd5e5c09a31f76c559`). Do not adopt upstream main or unreleased PRs wholesale. Take narrow security backports only with evidence.
 - Shared upstream files carry only: an append-only rebinding at module end, one call into a Windows leaf, or a generic portability fix proposed upstream. See [isolation rules](WINDOWS-ISOLATION-ROADMAP.md).
 - Every generic fork fix should ship as an upstream-ready patch with a fail-before test. No export exists yet (OPEN-WORK W-038).
-- Upstream contribution drafts are not started; the user has deferred them (OPEN-WORK W-028).
+- Two drafts exist (command text, disabled-servers lock); the lock one was filed on 2026-12-03. Any further upstream PR needs the maintainer's go-ahead (OPEN-WORK W-028).
 
-## Prepared pull requests (not sent)
+## Prepared pull requests
 
 | Proposal | Upstream text | Fork impact | Status |
 | --- | --- | --- | --- |
@@ -29,6 +29,7 @@ Live upstream policy and watch list for the Windows fork. Current integration:
 | TEMP and TMP passed to the runner | `736e10435` | `_platform.py` / connect allowlist | Comment on #10934 and #11596 |
 | `PYTHONUTF8` set as Windows-only `setdefault` | `23ef2c6e9` | `cli.py`, host daemon test | Comment on #5852; `b71c1deea` unread |
 | Windows user-shell inventory | none | n/a | Not started (W-043) |
+| Portable fixes W-116, W-129 and W-131 (see OPEN-WORK) | see OPEN-WORK | see OPEN-WORK | Not filed |
 | v0.24 `ClaudeSDKExecutor.close()` runs cleanup in a new task, so `_disconnect_client_state` always force-closes and terminates a live CLI instead of disconnecting it (the SDK then logs "Fatal error in message reader") | none (observation; the fork only made the Windows termination safe) | `omnigent/inner/claude_sdk_executor.py` | Not filed |
 
 ## Upstream items watched

@@ -1,12 +1,12 @@
 # Windows documentation: reading order
 
-Native Windows support for Omnigent (no WSL). Status as of 2026-12-02, branch
-`windows-parity/v0.23-integration`.
+Native Windows support for Omnigent (no WSL). Status as of 2026-12-04, branch
+`windows-parity/v0.24-integration` (upstream v0.24.0).
 
 ## Start here
 
 1. **Current handover:** [HANDOVER-CURRENT.md](HANDOVER-CURRENT.md). Read this first: state, CI budget, ordered next steps, rules.
-2. **Release record:** [RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md). Merge, CI rounds, Batch B, artifacts, human acceptance.
+2. **Release record:** [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md). Merge, CI rounds, artifacts, human acceptance. The v0.23 record ([RELEASE-INTEGRATION-0.23.md](RELEASE-INTEGRATION-0.23.md)) is history.
 3. **Open work:** [OPEN-WORK.md](OPEN-WORK.md). Every open, deferred and decided item, with IDs.
 4. **Isolation roadmap:** [WINDOWS-ISOLATION-ROADMAP.md](WINDOWS-ISOLATION-ROADMAP.md). Isolation rules, gates, conflict measures and the current status section.
 

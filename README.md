@@ -164,7 +164,7 @@ uv tool install -q --python 3.12 git+https://github.com/omnigent-ai/omnigent.git
   terminal wrappers (`claude`, `codex`, `cursor`, `devin`, `hermes`, `kiro`, `pi`)
   (`brew install tmux` / `apt install tmux`; the installer offers
   to install it for you).
-- **`psmux`** on native Windows, required for Omnigent-managed interactive
+- **`psmux`** (3.4 or later) on native Windows, required for Omnigent-managed interactive
   terminal environments and embedded terminal attach. It provides the
   Windows-compatible terminal multiplexer backend used instead of tmux.
 - **`bubblewrap`** (`bwrap`), **Linux only**. The native `omnigent <harness>`
@@ -227,12 +227,15 @@ What works on Windows: `omnigent server`, the web UI, SDK-based harnesses
 and Omnigent-managed interactive terminal environments when `psmux` is
 installed and on `PATH`. On Windows, Omnigent selects the `psmux` terminal
 backend instead of the POSIX `tmux`/PTY backend; terminal capture, input, and
-embedded web attach use that backend. Agents run under a Windows **Job Object**
-for process-tree containment.
+embedded web attach use that backend. Embedded terminal attach uses the
+control-mode bridge and needs psmux 3.4 or later; `omni prerequisites --fix`
+installs or upgrades it. Agents run under a Windows **Job Object** for
+process-tree containment. `omni claude` and `omni codex` local terminal attach
+is not supported on Windows; use the web UI terminal.
 
 What is **not** available on Windows (use Linux/macOS, or WSL, for these):
 
-- POSIX `tmux`/PTY terminal behavior and tmux control-mode attach;
+- POSIX `tmux`/PTY terminal behavior;
 - `bwrap`/`seatbelt` filesystem & network sandboxing and the L7 egress proxy
   — the Job Object backend contains the process tree and enforces resource
   limits but does **not** isolate the filesystem or network.

@@ -35,7 +35,11 @@ The real wheel-generated executables are installed under:
 %LOCALAPPDATA%\Programs\Omnigent\bin\omnigent.exe
 ```
 
-The installer also attempts to install `psmux`, which is required for native managed terminal sessions.
+The installer also attempts to install `psmux`, which is required for native managed terminal sessions. An existing psmux older than 3.4 is not upgraded by the bundle installer; run `omni prerequisites --fix`.
+
+### Prerequisites, MSI and setup.exe
+
+Native managed terminals need psmux 3.4 or later (server-only use does not). Check with `omni prerequisites`; `omni prerequisites --fix` (also `--yes`, `--json`) installs or upgrades psmux and winget and the optional Claude Code, Codex and Copilot CLIs. The MSI cannot run installers, so run `setup.exe` (it installs psmux 3.4 when missing or older) or `omni prerequisites --fix` first. Update URLs and packaging stay outside this repository. See [SUPPORT-LIMITS.md](SUPPORT-LIMITS.md) for MSI update signing (`OMNIGENT_UPDATE_SIGNER`) and Copilot sign-in order.
 
 The published `96ee061d690a26ef37f9d432a98231105fa68d9f` artifact predates
 the bundle ownership helper. Do not treat it, or any other historical bundle
@@ -44,7 +48,7 @@ source-matched run is required to validate the helper-equipped bundle.
 
 ### Install from PyPI or source (`scripts/install_oss.ps1`)
 
-Prerequisites: PowerShell 5.1+ and `uv` for release installs; `git`, Node.js 22 LTS and `npm` for `-Repo`; psmux is optional. Check first with `.\scripts\install_oss.ps1 -CheckOnly`.
+Prerequisites: PowerShell 5.1+ and `uv` for release installs; `git`, Node.js 22 LTS and `npm` for `-Repo`; psmux 3.4 or later is optional for server-only use. Check first with `.\scripts\install_oss.ps1 -CheckOnly`.
 
 - Release-pinned: `.\scripts\install_oss.ps1 -Version 0.1.0` installs `omnigent==0.1.0`. Without `-Version`, the current published package.
 - Preview/from-source: `.\scripts\install_oss.ps1 -Repo <repository-url>` installs from a mutable ref. It is labelled preview and is not release evidence.
@@ -173,7 +177,7 @@ omni --version
 omni --help
 omni server --help
 omni host --help
-psmux --version
+omni prerequisites
 ```
 
 Then verify the local server/host path:
