@@ -123,7 +123,11 @@ def share_mcp_login_store(
                     "Type": _CRED_TYPE_GENERIC,
                     "TargetName": _target(account),
                     "UserName": account,
-                    "CredentialBlob": key["CredentialBlob"],
+                    # CredRead returns raw bytes but CredWrite stores text as UTF-16, which
+                    # is how Codex saved the key; decode so the stored bytes stay identical.
+                    "CredentialBlob": bytes(key["CredentialBlob"]).decode(
+                        "utf-16-le", errors="surrogatepass"
+                    ),
                     "Persist": key.get("Persist", 2),
                 },
                 0,

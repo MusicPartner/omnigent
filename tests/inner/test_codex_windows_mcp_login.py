@@ -12,7 +12,11 @@ from omnigent.inner import windows_links
 
 
 class FakeCredentials:
-    """Credential Manager stand-in keyed by target name, like ``win32cred``."""
+    """Credential Manager stand-in keyed by target name, converting blobs like ``win32cred``.
+
+    ``CredRead`` returns the stored bytes; ``CredWrite`` stores text as UTF-16 and first
+    decodes a bytes blob with the ANSI code page, as pywin32-ctypes does.
+    """
 
     def __init__(self) -> None:
         self.entries: dict[str, dict[str, Any]] = {}
@@ -23,7 +27,10 @@ class FakeCredentials:
         return dict(self.entries[TargetName])
 
     def CredWrite(self, Credential: dict[str, Any], Flags: int) -> None:
-        self.entries[Credential["TargetName"]] = dict(Credential)
+        blob = Credential["CredentialBlob"]
+        text = blob if isinstance(blob, str) else blob.decode("cp1252")
+        stored = {**Credential, "CredentialBlob": text.encode("utf-16-le")}
+        self.entries[Credential["TargetName"]] = stored
 
     def CredDelete(self, TargetName: str, Type: int) -> None:
         self.entries.pop(TargetName)
@@ -42,7 +49,7 @@ def homes(tmp_path: Path) -> tuple[Path, Path, FakeCredentials]:
     private.mkdir(parents=True)
     credentials = FakeCredentials()
     credentials.CredWrite(
-        {"TargetName": _target(source), "CredentialBlob": b"file key", "Persist": 3}, 0
+        {"TargetName": _target(source), "CredentialBlob": "file key", "Persist": 3}, 0
     )
     return source, private, credentials
 
@@ -64,7 +71,8 @@ def test_private_home_reads_the_real_mcp_login_store(
 
     assert (private / "secrets" / "mcp_oauth.age").read_bytes() == b"encrypted"
     shared = credentials.entries[_target(private)]
-    assert shared["CredentialBlob"] == b"file key"
+    # Byte-identical to the key Codex stored, so Codex reads the same passphrase.
+    assert shared["CredentialBlob"] == credentials.entries[_target(source)]["CredentialBlob"]
     assert shared["UserName"] == mcp_login.keyring_account(private)
     assert shared["Persist"] == 3
     assert json.loads(record.read_text()) == {mcp_login.keyring_account(private): str(private)}
