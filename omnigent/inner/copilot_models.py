@@ -14,6 +14,7 @@ import importlib.metadata
 import importlib.util
 import logging
 import os
+import re
 import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -88,13 +89,46 @@ async def _list_with_client(token: str | None, host: str | None) -> list[dict[st
         await _safe_stop(client)
 
 
+_CREDENTIAL_LABELS = {
+    "config-token": "the GitHub token from `omnigent setup`",
+    "ambient-token": "the GitHub token from the environment or the gh CLI",
+    "cli-login": "the `copilot login` session",
+}
+_HTTP_STATUS = re.compile(r'"status"\s*:\s*(40[13])')
+_HTTP_BODY = re.compile(r'"body"\s*:\s*"([^"\\]*)')
+
+
+def _rejection(kind: str, exc: BaseException) -> str | None:
+    """Return a user-facing reason when Copilot refused the credential (HTTP 401/403)."""
+    text = str(exc)
+    status = _HTTP_STATUS.search(text)
+    if status is None:
+        return None
+    body = _HTTP_BODY.search(text)
+    detail = f"HTTP {status.group(1)}" + (f": {body.group(1).strip()}" if body else "")
+    from omnigent.onboarding.copilot_cli_login import COPILOT_LOGIN_HINT
+
+    label = _CREDENTIAL_LABELS.get(kind, "the GitHub credential")
+    return f"GitHub Copilot rejected {label} ({detail}). {COPILOT_LOGIN_HINT}"
+
+
 async def copilot_model_rows() -> list[dict[str, object]] | None:
     """Return the account's Copilot model rows, or ``None`` on any failure."""
+    rows, _error = await copilot_model_listing()
+    return rows
+
+
+async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str | None]:
+    """Return ``(rows, None)``, or ``(None, reason)`` when Copilot refused the credential.
+
+    Other failures return ``(None, None)`` so the caller keeps the default answer.
+    """
     from omnigent.models import model_catalog_store
 
     # Without the optional SDK the harness itself is unavailable; answer as before, quietly.
     if "copilot" not in sys.modules and importlib.util.find_spec("copilot") is None:
-        return None
+        return None, None
+    kind = "unknown"
     try:
         kind, token, host = _credential()
         fingerprint = model_catalog_store.fingerprint_of(
@@ -108,10 +142,14 @@ async def copilot_model_rows() -> list[dict[str, object]] | None:
             return list(rows) if rows else None
 
         rows = await model_catalog_store.ensure_catalog(COPILOT_HARNESS, fingerprint, resolve)
-    except Exception:  # no list, never a crash
+    except Exception as exc:  # no list, never a crash
+        reason = _rejection(kind, exc)
+        if reason is not None:
+            _logger.warning("Copilot model list unavailable: %s", reason)
+            return None, reason
         _logger.warning("Copilot model list unavailable", exc_info=True)
-        return None
-    return list(rows) if rows else None
+        return None, None
+    return (list(rows) if rows else None), None
 
 
 def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
@@ -125,13 +163,17 @@ def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callab
 
             harness = canonicalize_harness(frame.harness) or frame.harness
             if harness == COPILOT_HARNESS:
-                rows = await copilot_model_rows()
+                rows, error = await copilot_model_listing()
                 if rows:
                     return HostModelOptionsResultFrame(
                         request_id=frame.request_id,
                         status="ok",
                         models=rows,
                         routable_models=[str(row["id"]) for row in rows],
+                    )
+                if error:
+                    return HostModelOptionsResultFrame(
+                        request_id=frame.request_id, status="failed", error=error
                     )
         return await original(self, frame)
 

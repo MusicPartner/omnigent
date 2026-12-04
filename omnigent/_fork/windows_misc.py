@@ -55,6 +55,12 @@ def _copilot_login_hint(original: Any, module: Any) -> Any:
     return copilot_cli_login.wrap_ensure_session(original)
 
 
+def _copilot_login_before_gh(original: Any, module: Any) -> Any:
+    from omnigent.onboarding import copilot_cli_login
+
+    return copilot_cli_login.wrap_ambient_github_token(original)
+
+
 def _copilot_model_options(original: Any, module: Any) -> Any:
     from omnigent.inner import copilot_models
 
@@ -133,6 +139,15 @@ register(
         _copilot_login_hint,
         "8db85d1b91660f27",
         "tell a token-less user to run `copilot login` when the session cannot start",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "_ambient_github_token",
+        _copilot_login_before_gh,
+        "d0e85b88c349d726",
+        "use a `copilot login` session before the `gh` CLI token, in the Copilot CLI's order",
     )
 )
 register(

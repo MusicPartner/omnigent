@@ -81,6 +81,46 @@ async def test_configured_token_still_wins(monkeypatch: pytest.MonkeyPatch) -> N
     await ex.close()
 
 
+@pytest.mark.parametrize(
+    ("logged_in", "env_token", "expected"),
+    [
+        # The Copilot CLI's order: token env vars, then its own login, then the gh CLI.
+        (True, None, None),
+        (False, None, "gho_gh_cli"),
+        (True, "gho_env", "gho_env"),
+    ],
+)
+async def test_copilot_login_comes_before_the_gh_cli_token(
+    monkeypatch: pytest.MonkeyPatch,
+    _isolated_credentials: Path,
+    logged_in: bool,
+    env_token: str | None,
+    expected: str | None,
+) -> None:
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: "gho_gh_cli")
+    if logged_in:
+        _write_login(_isolated_credentials)
+    if env_token:
+        monkeypatch.setenv("GH_TOKEN", env_token)
+    state = _install_fake_copilot(monkeypatch, [[]])
+    ex = CopilotExecutor()
+    async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
+        pass
+    assert state["client_kwargs"][0]["github_token"] == expected
+    await ex.close()
+
+
+def test_a_login_for_another_host_keeps_the_gh_cli_token(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path
+) -> None:
+    from omnigent.inner import copilot_executor
+
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: "gho_gh_cli")
+    _write_login(_isolated_credentials, host="https://acme.ghe.com")
+    assert copilot_executor._ambient_github_token() == "gho_gh_cli"
+    assert copilot_executor._ambient_github_token("acme.ghe.com") is None
+
+
 async def test_start_failure_without_token_or_login_says_to_run_copilot_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

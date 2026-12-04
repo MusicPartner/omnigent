@@ -12,6 +12,7 @@ import pytest
 import omnigent.onboarding.copilot_auth as copilot_auth
 from omnigent.host.connect import HostModelOptionsFrame
 from omnigent.inner import copilot_models
+from omnigent.onboarding import copilot_cli_login
 from tests.host.test_connect import _cleanup_host, _make_host_process
 
 
@@ -143,6 +144,38 @@ async def test_handler_serves_copilot_rows_and_falls_back() -> None:
     )
     assert failed.status == "failed"
     assert "unsupported" in (failed.error or "")
+    _cleanup_host(host)
+
+
+async def test_rejected_credential_fails_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from omnigent._fork import patches
+
+    patches.install()
+    monkeypatch.setenv("GH_TOKEN", "gho_without_copilot")
+    rejection = (
+        "JSON-RPC Error -32603: Request models.list failed with message: GenericFailure, "
+        '{"kind":"http","status":403,"statusText":"Forbidden",'
+        '"body":"unauthorized: not authorized to use this Copilot feature\\n"}'
+    )
+
+    async def rejected(self: _FakeClient) -> list[object]:
+        raise RuntimeError(rejection)
+
+    monkeypatch.setattr(_FakeClient, "list_models", rejected)
+    host = _make_host_process()
+    result = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r1", harness="copilot")
+    )
+
+    assert result.status == "failed"
+    assert result.error == (
+        "GitHub Copilot rejected the GitHub token from the environment or the gh CLI "
+        "(HTTP 403: unauthorized: not authorized to use this Copilot feature). "
+        + copilot_cli_login.COPILOT_LOGIN_HINT
+    )
+    assert "Traceback" not in caplog.text
     _cleanup_host(host)
 
 

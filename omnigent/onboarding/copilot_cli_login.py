@@ -86,6 +86,32 @@ def wrap_harness_availability(
     return wrapper
 
 
+def wrap_ambient_github_token(
+    original: Callable[..., str | None],
+) -> Callable[..., str | None]:
+    """Prefer a ``copilot login`` session over the ``gh`` CLI token, as the Copilot CLI does.
+
+    A ``gh`` token from an account or app without Copilot access is rejected with 403,
+    while the CLI's own login works. Token environment variables still win.
+    """
+
+    @functools.wraps(original)
+    def wrapper(host: str | None = None) -> str | None:
+        if IS_WINDOWS:
+            from omnigent.inner.copilot_executor import (
+                GITHUB_TOKEN_ENV_VARS,
+                _configured_github_host,
+            )
+
+            if not any(os.environ.get(var) for var in GITHUB_TOKEN_ENV_VARS):
+                login_host = host if host is not None else _configured_github_host()
+                if copilot_cli_login_present(login_host or "github.com"):
+                    return None
+        return original(host)
+
+    return wrapper
+
+
 def wrap_ensure_session(
     original: Callable[..., Awaitable[None]],
 ) -> Callable[..., Awaitable[None]]:
