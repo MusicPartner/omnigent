@@ -266,8 +266,8 @@ async def test_runner_router_uses_pinned_runner_when_multiple_online() -> None:
     router = RunnerRouter(
         registry=registry,
         conversation_store=store,  # type: ignore[arg-type]
-        transport_locator=locator,
     )
+    router._transport_locator = locator  # type: ignore[attr-defined]
     try:
         routed = router.client_for_conversation(conversation_id="conv_test", harness="codex")
 

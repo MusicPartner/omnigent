@@ -95,7 +95,7 @@ def wrap_client_for_runner(upstream_client_for_runner: Any) -> Any:
     """
 
     def _client_for_runner(self: Any, runner_id: str) -> httpx.AsyncClient:
-        locator: RunnerTransportLocator | None = self._transport_locator
+        locator: RunnerTransportLocator | None = getattr(self, "_transport_locator", None)
         if locator is None:
             return upstream_client_for_runner(self, runner_id)
         return locator.client_for_runner(runner_id)
@@ -112,7 +112,8 @@ def wrap_aclose(upstream_aclose: Any) -> Any:
     async def aclose(self: Any) -> None:
         """Close cached runner clients and any clients owned by the locator."""
         await upstream_aclose(self)
-        if self._transport_locator is not None:
-            await self._transport_locator.aclose()
+        locator = getattr(self, "_transport_locator", None)
+        if locator is not None:
+            await locator.aclose()
 
     return aclose

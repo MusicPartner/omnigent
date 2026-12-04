@@ -5106,39 +5106,37 @@ def inject_user_message(
     info = _wait_for_tmux_info(bridge_dir, timeout_s=timeout_s)
     delivery_diagnostics.set_stage("restoring_input")
     if not (bridge_dir / windows_bridge.PROMPT_READY_FILE).exists():
-        # First delivery to this pane: accept Claude's exact workspace-trust gate
-        # before restoring the composer, which could otherwise dismiss it.
+        # First delivery: accept Claude's workspace-trust gate before the restore below.
         windows_bridge.prepare_prompt_for_injection(
             bridge_dir,
             info["socket_path"],
             info["tmux_target"],
             timeout_s=timeout_s,
         )
-    else:
-        # A surface left occupying the composer swallows everything typed
-        # below — and hides the input box, wedging the readiness gate — so
-        # reclaim the input box before waiting on it.
-        surface = _restore_occupied_input(
-            info["socket_path"], info["tmux_target"], bridge_dir=bridge_dir
+    # A surface left occupying the composer swallows everything typed
+    # below — and hides the input box, wedging the readiness gate — so
+    # reclaim the input box before waiting on it.
+    surface = _restore_occupied_input(
+        info["socket_path"], info["tmux_target"], bridge_dir=bridge_dir
+    )
+    if surface is not None and surface != _OVERLAY_SURFACE:
+        # An overlay may be launcher output the readiness gate waits through; a
+        # box held in another mode never frees itself, and timing out reaps the pane.
+        raise ClaudeInputBoxOccupied(
+            f"Claude Code's input box is occupied by {surface}, so the message was not "
+            "delivered. Open the terminal, dismiss it, then resend your message.",
+            surface=surface,
         )
-        if surface is not None and surface != _OVERLAY_SURFACE:
-            # An overlay may be launcher output the readiness gate waits through; a
-            # box held in another mode never frees itself, and timing out reaps the pane.
-            raise ClaudeInputBoxOccupied(
-                f"Claude Code's input box is occupied by {surface}, so the message was not "
-                "delivered. Open the terminal, dismiss it, then resend your message.",
-                surface=surface,
-            )
-        # tmux.json only means the tmux session exists; Claude Code's input
-        # box mounts a few seconds later. Block until the prompt renders so
-        # the first message isn't typed into a still-booting TUI and dropped.
-        delivery_diagnostics.set_stage("waiting_for_prompt")
-        _wait_for_claude_prompt_ready(
-            info["socket_path"],
-            info["tmux_target"],
-            timeout_s=timeout_s,
-            bridge_dir=bridge_dir,
-        )
+    # tmux.json only means the tmux session exists; Claude Code's input
+    # box mounts a few seconds later. Block until the prompt renders so
+    # the first message isn't typed into a still-booting TUI and dropped.
+    delivery_diagnostics.set_stage("waiting_for_prompt")
+    _wait_for_claude_prompt_ready(
+        info["socket_path"],
+        info["tmux_target"],
+        timeout_s=timeout_s,
+        bridge_dir=bridge_dir,
+    )
     # Escape unsupported slash commands (e.g. ``/help``, ``/exit``) so the
     # Claude Code TUI treats them as user text instead of invoking a state
     # that Omnigent cannot drive. Allowed commands (``/clear``,

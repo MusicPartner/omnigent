@@ -26,7 +26,6 @@ from omnigent.stores.conversation_store import SIDE_CHAT_LABEL_KEY, SIDE_CHAT_SO
 
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
-    from omnigent.runner.transport_locator import RunnerTransportLocator
     from omnigent.runner.transports.ws_tunnel.registry import RunnerSession, TunnelRegistry
     from omnigent.runtime.agent_cache import AgentCache
     from omnigent.server.host_registry import HostRegistry
@@ -185,7 +184,6 @@ class RunnerRouter:
         host_store: HostStore | None = None,
         agent_store: AgentStore | None = None,
         agent_cache: AgentCache | None = None,
-        transport_locator: RunnerTransportLocator | None = None,
     ) -> None:
         self._registry = registry
         self._conversation_store = conversation_store
@@ -195,7 +193,6 @@ class RunnerRouter:
         self._agent_cache = agent_cache
         self._clients: dict[str, httpx.AsyncClient] = {}
         self._lock = threading.RLock()
-        self._transport_locator = transport_locator
 
     def client_for_conversation(self, *, conversation_id: str, harness: str) -> RoutedRunner:
         """
