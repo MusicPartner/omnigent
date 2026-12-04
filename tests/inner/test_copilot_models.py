@@ -91,6 +91,17 @@ async def test_failure_and_timeout_return_none(monkeypatch: pytest.MonkeyPatch) 
     assert all(client.stopped for client in _FakeClient.instances)
 
 
+async def test_missing_sdk_returns_none_without_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delitem(sys.modules, "copilot")
+    monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
+
+    assert await copilot_models.copilot_model_rows() is None
+    assert "unavailable" not in caplog.text
+    assert _FakeClient.instances == []
+
+
 async def test_token_is_used_and_cli_login_passes_none(monkeypatch: pytest.MonkeyPatch) -> None:
     await copilot_models.copilot_model_rows()
     assert _FakeClient.instances[-1].kwargs["github_token"] is None

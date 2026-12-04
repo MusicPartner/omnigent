@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import functools
 import importlib.metadata
+import importlib.util
 import logging
 import os
+import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -81,6 +83,9 @@ async def copilot_model_rows() -> list[dict[str, object]] | None:
     """Return the account's Copilot model rows, or ``None`` on any failure."""
     from omnigent.models import model_catalog_store
 
+    # Without the optional SDK the harness itself is unavailable; answer as before, quietly.
+    if "copilot" not in sys.modules and importlib.util.find_spec("copilot") is None:
+        return None
     try:
         kind, token, host = _credential()
         fingerprint = model_catalog_store.fingerprint_of(

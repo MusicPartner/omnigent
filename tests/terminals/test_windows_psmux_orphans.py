@@ -20,6 +20,15 @@ from omnigent.native import owner_claim
 from omnigent.terminals import psmux as psmux_module
 from omnigent.terminals.backend import PsmuxTerminalMuxBackend
 
+# The sweep also checks the psmux version; keep that out of the tests that fake subprocess.run.
+_REAL_VERSION_CHECK = psmux_module.warn_if_psmux_outdated
+
+
+@pytest.fixture(autouse=True)
+def _no_psmux_version_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(psmux_module, "warn_if_psmux_outdated", lambda: None)
+
+
 _CLAIM_FILE = "psmux-owner.pid"
 
 
@@ -260,3 +269,36 @@ def test_prefixed_psmux_errors_report_the_target_gone(
     monkeypatch.setattr(terminal, "IS_WINDOWS", True)
 
     assert terminal._tmux_reports_target_gone(detail) is gone
+
+
+@pytest.mark.parametrize(
+    ("output", "version", "warned"),
+    [
+        ("tmux 3.3.8\npsmux 3.3.8 (66cf613 2026-08-18)\n", (3, 3, 8), True),
+        ("tmux 3.4.0\n", (3, 4, 0), False),
+        ("unexpected\n", None, False),
+    ],
+)
+def test_outdated_psmux_is_reported_once(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    output: str,
+    version: tuple[int, int, int] | None,
+    warned: bool,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(psmux_module.subprocess, "run", fake_run)
+    _REAL_VERSION_CHECK.cache_clear()
+    try:
+        assert _REAL_VERSION_CHECK() == version
+        assert _REAL_VERSION_CHECK() == version
+    finally:
+        _REAL_VERSION_CHECK.cache_clear()
+
+    assert len(calls) == 1  # once per process
+    assert ("winget upgrade" in caplog.text) is warned

@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,11 +55,44 @@ raise SystemExit(subprocess.call(sys.argv[unset_count + 2:]))
 PSMUX_OWNER_FILENAME = "psmux-owner.pid"
 
 
+# Control-mode attach and reliable prompt pasting were validated on psmux 3.4; older releases
+# left Claude prompts undelivered and panes dying, so say so where the user will see it.
+MIN_PSMUX_VERSION = (3, 4, 0)
+_PSMUX_VERSION = re.compile(r"(?:psmux|tmux) (\d+)\.(\d+)\.(\d+)")
+
+
+@functools.cache
+def warn_if_psmux_outdated() -> tuple[int, int, int] | None:
+    """Log once per process when psmux predates :data:`MIN_PSMUX_VERSION`.
+
+    :returns: The detected version, or ``None`` when it cannot be read.
+    """
+    try:
+        output = subprocess.run(
+            ["psmux", "-V"], capture_output=True, text=True, timeout=5, check=False
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = _PSMUX_VERSION.search(output or "")
+    if match is None:
+        return None
+    version = (int(match[1]), int(match[2]), int(match[3]))
+    if version < MIN_PSMUX_VERSION:
+        logger.warning(
+            "psmux %s is older than %s; web terminals and prompt delivery to native "
+            "agents are unreliable. Upgrade with: winget upgrade --id marlocarlo.psmux -e",
+            ".".join(map(str, version)),
+            ".".join(map(str, MIN_PSMUX_VERSION)),
+        )
+    return version
+
+
 def reap_orphaned_psmux_terminals() -> int:
     """Kill psmux servers whose proven-dead owner left them behind.
 
     :returns: The number of orphaned instance dirs reaped.
     """
+    warn_if_psmux_outdated()
     reaped = 0
     prefix = terminal_module._TERMINAL_DIR_PREFIX
     for entry in terminal_module._terminals_tmp_root().glob(f"{prefix}*"):
@@ -263,6 +298,7 @@ class PsmuxTerminalMuxBackend:
                 "but was not found on PATH. Install psmux and restart the Omnigent "
                 "host, or use WSL/Linux/macOS for the tmux terminal backend."
             )
+        warn_if_psmux_outdated()
 
     def create(
         self,
