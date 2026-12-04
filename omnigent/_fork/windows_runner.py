@@ -92,6 +92,12 @@ def _terminal_env(original: Any, module: Any) -> Any:
     return windows_launch.wrap_terminal_env(original)
 
 
+def _handle_loop_exception(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_entry
+
+    return windows_entry.wrap_handle_loop_exception(original, module)
+
+
 def _run_claude_native(original: Any, module: Any) -> Any:
     from omnigent.harnesses.claude_native import windows_launch
 
@@ -209,5 +215,14 @@ register(
         _router_aclose,
         "47436512ecfffb0f",
         "close clients owned by the transport locator",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner._entry",
+        "_handle_loop_exception",
+        _handle_loop_exception,
+        "5c81b1b8de0f1f52",
+        "log the proactor's close-time ConnectionResetError as teardown, not a failure",
     )
 )

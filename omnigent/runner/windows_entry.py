@@ -147,3 +147,32 @@ def with_windows_shutdown_listener(
         return listener
 
     return install
+
+
+def _proactor_close_reset(context: dict[str, object]) -> bool:
+    """Whether *context* is the proactor's reset-on-close of an already gone peer."""
+    exc = context.get("exception")
+    handle = context.get("handle")
+    callback = getattr(handle, "_callback", None)
+    while isinstance(callback, functools.partial):
+        callback = callback.func
+    name = getattr(callback, "__qualname__", "") or ""
+    return isinstance(exc, ConnectionResetError) and name.endswith("._call_connection_lost")
+
+
+def wrap_handle_loop_exception(original: Callable[..., None], module: Any) -> Callable[..., None]:
+    """Log the Windows proactor's close-time ``ConnectionResetError`` as teardown.
+
+    When a child process or socket peer has already gone, the proactor's
+    ``shutdown()`` in ``_call_connection_lost`` raises WinError 10054. The
+    transport is closed either way; upstream logs it as a failed callback.
+    """
+
+    @functools.wraps(original)
+    def wrapper(loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
+        if module.IS_WINDOWS and _proactor_close_reset(context):
+            module._logger.debug("asyncio teardown completed", exc_info=context.get("exception"))
+            return
+        original(loop, context)
+
+    return wrapper

@@ -86,3 +86,37 @@ async def test_signal_wrapper_forwards_everything_to_upstream_off_windows() -> N
 
     assert wrapped("stop", None, finish_work_event="finish") is None
     assert seen == [(("stop", None), {"finish_work_event": "finish"})]
+
+
+class _Transport:
+    def _call_connection_lost(self, exc: object) -> None:
+        del exc
+
+
+@pytest.mark.parametrize(
+    ("windows", "exception", "callback", "forwarded"),
+    [
+        (True, ConnectionResetError(10054, "reset"), _Transport()._call_connection_lost, False),
+        (False, ConnectionResetError(10054, "reset"), _Transport()._call_connection_lost, True),
+        (True, ConnectionResetError(10054, "reset"), print, True),
+        (True, RuntimeError("boom"), _Transport()._call_connection_lost, True),
+    ],
+)
+def test_loop_exception_treats_only_the_proactor_close_reset_as_teardown(
+    windows: bool, exception: BaseException, callback: Any, forwarded: bool
+) -> None:
+    from omnigent.runner.windows_entry import wrap_handle_loop_exception
+
+    seen: list[dict[str, object]] = []
+    debug: list[str] = []
+    module = SimpleNamespace(
+        IS_WINDOWS=windows,
+        _logger=SimpleNamespace(debug=lambda message, **_kwargs: debug.append(message)),
+    )
+    handler = wrap_handle_loop_exception(lambda _loop, context: seen.append(context), module)
+    context = {"exception": exception, "handle": SimpleNamespace(_callback=callback)}
+
+    handler(None, context)  # type: ignore[arg-type]
+
+    assert (seen == [context]) is forwarded
+    assert (debug == ["asyncio teardown completed"]) is not forwarded
