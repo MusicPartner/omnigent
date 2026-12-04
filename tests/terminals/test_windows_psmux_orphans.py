@@ -240,3 +240,23 @@ async def test_windows_psmux_sweep_reaps_crashed_owner_and_spares_foreign(
                 capture_output=True,
                 timeout=30,
             )
+
+
+@pytest.mark.parametrize(
+    ("detail", "gone"),
+    [
+        ("psmux: no server running on session 'omnigent-claude-main-1'", True),
+        ("psmux: can't find session: omnigent-claude-main-1", True),
+        ("psmux: access denied", False),
+    ],
+)
+def test_prefixed_psmux_errors_report_the_target_gone(
+    monkeypatch: pytest.MonkeyPatch, detail: str, gone: bool
+) -> None:
+    # Unrecognised, a dead psmux server left liveness unknown and was probed every second.
+    import omnigent.cli  # noqa: F401  (installs the fork patches)
+    from omnigent.inner import terminal
+
+    monkeypatch.setattr(terminal, "IS_WINDOWS", True)
+
+    assert terminal._tmux_reports_target_gone(detail) is gone

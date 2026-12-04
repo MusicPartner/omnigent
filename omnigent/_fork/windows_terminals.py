@@ -44,6 +44,16 @@ def _reap_orphaned_terminals(original: Any, module: Any) -> Any:
     return reap_orphaned_terminals
 
 
+def _tmux_reports_target_gone(original: Any, module: Any) -> Any:
+    def tmux_reports_target_gone(detail: str) -> bool:
+        """Also recognise psmux's prefixed errors ("psmux: no server running on ...")."""
+        if module.IS_WINDOWS:
+            detail = detail.removeprefix("psmux: ")
+        return original(detail)
+
+    return tmux_reports_target_gone
+
+
 register(
     Patch(
         _REGISTRY,
@@ -78,5 +88,14 @@ register(
         _reap_orphaned_terminals,
         "7cbdf2273907fdd1",
         "also reap orphaned psmux servers on Windows",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.terminal",
+        "_tmux_reports_target_gone",
+        _tmux_reports_target_gone,
+        "173ef70a134d3d79",
+        "treat a dead psmux server as gone instead of probing it forever",
     )
 )
