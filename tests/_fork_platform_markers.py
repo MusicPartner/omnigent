@@ -965,6 +965,30 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         _POSIX_LAUNCHER_RUNTIME,
     ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_lifecycle.py"
+        "::test_session_end_is_source_timed_private_and_independent_of_debug_capture",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_lifecycle.py"
+        "::test_lifecycle_lock_is_private_while_writing_evidence",
+        "posix_only",
+        "needs POSIX file modes",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_lifecycle.py"
+        "::test_lifecycle_reader_rejects_linked_nonregular_and_oversize_input[fifo]",
+        "posix_only",
+        "needs os.mkfifo",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_lifecycle.py"
+        "::test_generated_session_end_command_records_evidence_in_an_isolated_process",
+        "posix_only",
+        _HOOK_SH,
+    ),
 )
 
 

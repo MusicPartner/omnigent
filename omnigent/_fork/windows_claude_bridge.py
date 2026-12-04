@@ -16,6 +16,18 @@ _BRIDGE = "omnigent.harnesses.claude_native.bridge"
 _RELAY = "ClaudeNativeToolRelay"
 
 
+def _lifecycle_read(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(path: Any) -> Any:
+        if getattr(module.os, "O_NOFOLLOW", None) is None:
+            from omnigent.harnesses.claude_native import windows_lifecycle
+
+            return windows_lifecycle.read_lifecycle_record(path, module._MAX_BYTES)
+        return original(path)
+
+    return wrapper
+
+
 def _pin_runner_tmpdir(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -193,5 +205,14 @@ register(
         _absolute_syntactic_path,
         "4ea5ab7cd29b8de9",
         "expand 8.3 short names so a bridge dir and its root compare in one spelling",
+    )
+)
+register(
+    Patch(
+        "omnigent.harnesses.claude_native.lifecycle",
+        "_read",
+        _lifecycle_read,
+        "415726059cda2dd5",
+        "read hook lifecycle evidence without O_NOFOLLOW or POSIX owners",
     )
 )
