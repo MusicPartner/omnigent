@@ -172,7 +172,13 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
 
 
 def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
-    """Answer ``copilot`` model options from the account list on Windows hosts."""
+    """Answer ``copilot`` model options from the account list on Windows hosts.
+
+    ``acp:<slug>`` harnesses are answered by the agent's own advertisement on every host.
+    """
+    from omnigent.inner import acp_models
+
+    original = acp_models.wrap_handle_model_options(original)
 
     @functools.wraps(original)
     async def wrapper(self: Any, frame: Any) -> Any:
