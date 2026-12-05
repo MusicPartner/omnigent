@@ -5685,6 +5685,8 @@ def test_inject_user_message_pastes_content_then_submits(
     stops clearing the stale buffer.
     """
     monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", windows)
+    # The argv below names the bare program; resolving the installed psmux is tested elsewhere.
+    monkeypatch.setattr("omnigent.native.mux.psmux_on_path", lambda: None)
     monkeypatch.setattr("omnigent.harnesses.claude_native.bridge._TRUSTED_PARENT", tmp_path)
     bridge_dir = tmp_path / "bridge"
     socket_path = _TEST_TMUX_SOCKET_PATH
