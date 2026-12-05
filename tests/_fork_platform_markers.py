@@ -32,6 +32,132 @@ _PI_PLUGIN_COMMANDS = "upstream skips Claude plugin commands on Windows (':' in 
 _WINDOWS_EXPANDUSER = "Windows expanduser reads USERPROFILE and never rejects ~user"
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
+    # tests/host/test_connect.py (W-151 triage)
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_launch_spawns_subprocess",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_launch_recreates_missing_workspace",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_launch_prints_exact_runner_log_path",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_launch_immediate_exit_reports_exit_code_and_log_tail",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_watch_runner_reports_unexpected_exit",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_watch_runner_reports_refused_credentials_as_sign_in",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_watch_runner_silent_on_intentional_stop",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_watch_runner_silent_on_clean_exit",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_watch_runner_reports_clean_exit_before_connect",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_connect_watchdog_errors_when_runner_never_connects",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_connect_watchdog_errors_on_silent_pre_connect_exit",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_connect_watchdog_silent_when_runner_connects",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_connect_watchdog_silent_on_intentional_stop",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_stop_terminates_process",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_runner_status_alive_for_running_process",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_runner_status_dead_for_exited_process",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_alive_runner_ids_preserves_exit_reporting",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_cleanup_runners_terminates_all",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_reaper_does_not_steal_host_owned_subprocess_exit_code",
+        "posix_only",
+        "its fake Popen spawns the POSIX sleep command",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_reap_orphans_reaps_orphaned_children",
+        "posix_only",
+        "uses os.fork",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_stat_expands_tilde",
+        "posix_only",
+        "sets only HOME; Windows expanduser reads USERPROFILE",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_list_dir_expands_tilde",
+        "posix_only",
+        "sets only HOME; Windows expanduser reads USERPROFILE",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_create_dir_expands_tilde",
+        "posix_only",
+        "sets only HOME; Windows expanduser reads USERPROFILE",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_build_runner_env_allowlists_host_env_and_strips_secrets",
+        "posix_only",
+        "asserts POSIX /srv paths",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_live_host_real_readiness_map_recovers_after_tmux_install",
+        "posix_only",
+        "needs a real tmux",
+    ),
     MarkerEntry(
         "tests/e2e/test_native_policy_allow_cache_e2e.py",
         "posix_only",
