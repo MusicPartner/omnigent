@@ -17,8 +17,9 @@ in [OPEN-WORK.md](OPEN-WORK.md) (W-numbers) and [HANDOVER-CURRENT.md](HANDOVER-C
   path and shell assumptions, and leaks (section 3).
 - **Upstream.** Nine draft PRs are filed (section 5), including three policy fixes that also
   affect Linux and macOS.
-- **CI:** 31 of 50 rounds used. Releases: `0.24.0-win.20261205.2` (clients and server image) is
-  deployed; `.3` (all section 3 fixes) is being validated in round 31.
+- **CI:** 32 of 50 rounds used. Releases: `0.24.0-win.20261205.3` (all section 3 fixes, round 32
+  on `45bf7d8f5`) is built; `.2` is deployed until it is installed. W-156 (runner PATH refresh) and
+  W-157 (owner claims with creation times) landed after `.3` and need a CI round.
 
 ## 2. Isolation and merge cost
 
