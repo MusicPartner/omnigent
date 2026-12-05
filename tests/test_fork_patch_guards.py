@@ -291,6 +291,7 @@ def _count_calls(module_name: str, pattern: str) -> int:
         ),
         ("omnigent.harnesses.claude_native.main", r'shutil\.which\("tmux"\)', 2, "shutil"),
         ("omnigent.native.native_cost_popup", r"shlex\.join\(", 2, "shlex"),
+        ("omnigent.inner.claude_model_access", r"os\.O_NOFOLLOW", 1, "os"),
     ],
 )
 def test_module_proxy_call_sites_are_pinned(

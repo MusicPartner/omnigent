@@ -54,3 +54,20 @@ register(
         "prefer a native claude.exe over npm shims",
     )
 )
+
+
+def _claude_model_access_os(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_claude_model_access
+
+    return windows_claude_model_access.proxy_os(original)
+
+
+register(
+    Patch(
+        "omnigent.inner.claude_model_access",
+        "os",
+        _claude_model_access_os,
+        None,  # module proxy; its call site is pinned in tests/test_fork_patch_guards.py
+        "define the POSIX-only open flags so the OAuth credential file reads on Windows",
+    )
+)
