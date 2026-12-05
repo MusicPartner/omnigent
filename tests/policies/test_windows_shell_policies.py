@@ -436,3 +436,33 @@ def test_risk_points_for_bash_count_powershell_once() -> None:
     assert verdict["result"] == "ALLOW"
     assert len(verdict["state_updates"]) == 1
     assert "10" in str(verdict["state_updates"][0])
+
+
+_BS = chr(92)
+
+
+@pytest.mark.parametrize(
+    ("allowed", "command", "expected"),
+    [
+        ("C:@work@proj", "Set-Location C:@work@proj@src", "ALLOW"),
+        ("C:@work@proj@", "Set-Location C:@work@proj", "ALLOW"),
+        ("c:/work/proj", "Set-Location C:@WORK@Proj@src", "ALLOW"),
+        ("C:@work@proj", "Push-Location 'C:@work@proj@a@b'", "ALLOW"),
+        ("C:@work@proj", "git -C C:@work@proj@src status", "ALLOW"),
+        ("C:@work@proj", "Set-Location C:@work@proj@..@other", "DENY"),
+        ("C:@work@proj", "Set-Location C:@work@proj@..", "DENY"),
+        ("C:@work@proj", "Set-Location C:@work@projX", "DENY"),
+        ("C:@work@proj", "Set-Location C:@work@projX@src", "DENY"),
+        ("C:@work@proj", "Set-Location D:@work@proj@src", "DENY"),
+        ("C:@work@proj", "git -C D:@work@proj status", "DENY"),
+        ("C:@work@proj", "Set-Location C:@", "DENY"),
+        ("C:@work@proj", "Set-Location C:@work", "DENY"),
+        ("C:@work@proj", "Set-Location src", "DENY"),
+    ],
+)
+def test_working_dir_allowed_dirs_accept_windows_spellings(
+    allowed: str, command: str, expected: str
+) -> None:
+    evaluate = block_working_dir_changes(allowed_dirs=[allowed.replace("@", _BS)])
+    event = _event("PowerShell", command=command.replace("@", _BS))
+    assert _result(evaluate(event)) == expected

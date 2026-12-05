@@ -140,6 +140,7 @@ class ShellAnalysis:
     disk_destruction: list[str] = field(default_factory=list)
     skip_path_heads: bool = False
     strip_prefixes: bool = False
+    keep_drive: bool = False
 
 
 def analyze_command(
@@ -148,6 +149,7 @@ def analyze_command(
     powershell: bool = False,
     skip_path_heads: bool = False,
     strip_prefixes: bool = False,
+    keep_drive: bool = False,
 ) -> ShellAnalysis:
     """Normalise a PowerShell / cmd / wrapper command (string or argv) to POSIX statements.
 
@@ -162,9 +164,15 @@ def analyze_command(
         similar wrappers, for policies whose own parser does not unwrap them.
     :param skip_path_heads: Leave statements whose executable is a drive path
         to the upstream policy, which asks about them itself.
+    :param keep_drive: Spell directory-change targets as ``/<drive>/...`` (see
+        :func:`to_posix_path`) so a policy can tell drives apart.
     :returns: The derived POSIX statements plus anything unanalysable.
     """
-    analysis = ShellAnalysis(skip_path_heads=skip_path_heads, strip_prefixes=strip_prefixes)
+    analysis = ShellAnalysis(
+        skip_path_heads=skip_path_heads,
+        strip_prefixes=strip_prefixes,
+        keep_drive=keep_drive,
+    )
     if isinstance(command, str):
         _analyze_text(command, _POWERSHELL_ESCAPE, analysis, 0, powershell)
     elif len(command) == 1:
@@ -174,7 +182,7 @@ def analyze_command(
     return analysis
 
 
-def to_posix_path(path: str) -> str:
+def to_posix_path(path: str, *, keep_drive: bool = False) -> str:
     """Map a Windows path to a form the POSIX path rules already judge correctly.
 
     Drive roots and the Windows / Program Files trees map to ``/`` and ``/usr/...``
@@ -182,6 +190,8 @@ def to_posix_path(path: str) -> str:
     and any other drive path to the same path without its drive.
 
     :param path: A path token, e.g. ``C:\\work\\x`` or ``$env:USERPROFILE``.
+    :param keep_drive: Map a drive path to ``/<drive>/<rest>`` with no special trees
+        (lower-cased for ``C:`` spellings, as Windows paths are case-insensitive).
     :returns: The POSIX spelling, e.g. ``/work/x`` or ``~``.
     """
     text = _ENVIRONMENT_REFERENCE.sub(_expand_environment, path.strip())
@@ -191,6 +201,11 @@ def to_posix_path(path: str) -> str:
     drive_match = _DRIVE_PATH.match(text) or _POSIX_DRIVE_PATH.match(text)
     if drive_match is None:
         return text
+    if keep_drive:
+        drive = drive_match.group("drive").lower()
+        folded = _DRIVE_PATH.match(text) is not None
+        rest = drive_match.group("rest") or ""
+        return f"/{drive}" + (rest.lower() if folded else rest).rstrip("/")
     rest = (drive_match.group("rest") or "").rstrip("/")
     segments = [segment for segment in rest.split("/") if segment]
     if not segments:
@@ -376,7 +391,7 @@ def _map_statement(tokens: list[str], analysis: ShellAnalysis, depth: int, emit_
     elif name in _SHELL_INTERPRETERS:
         _map_shell_interpreter(name, arguments, analysis, depth)
     else:
-        converted = _convert_git_paths(arguments) if name == "git" else arguments
+        converted = _convert_git_paths(arguments, analysis) if name == "git" else arguments
         translated = name != tokens[0] or converted != arguments
         has_path_head = re.search(r"[\\/]", tokens[0]) is not None
         if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
@@ -437,15 +452,16 @@ def _map_change_directory(name: str, arguments: list[str], analysis: ShellAnalys
         target = arguments[index]
         break
     verb = "pushd" if name in _PUSH_VERBS else "cd"
-    analysis.commands.append(shlex.join([verb, *([to_posix_path(target)] if target else [])]))
+    posix_target = to_posix_path(target, keep_drive=analysis.keep_drive) if target else None
+    analysis.commands.append(shlex.join([verb, *([posix_target] if posix_target else [])]))
 
 
-def _convert_git_paths(arguments: list[str]) -> list[str]:
+def _convert_git_paths(arguments: list[str], analysis: ShellAnalysis) -> list[str]:
     converted: list[str] = []
     convert_next = False
     for token in arguments:
         if convert_next:
-            token = to_posix_path(token)
+            token = to_posix_path(token, keep_drive=analysis.keep_drive)
         convert_next = token in _GIT_PATH_OPTIONS
         converted.append(token)
     return converted

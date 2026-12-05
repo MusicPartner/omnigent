@@ -187,6 +187,23 @@ def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) 
     return {**command_hook(parts, stderr_file=stderr_file), **extras}
 
 
+# Gate events: a hook that fails to start is non-blocking, so the tool would run unchecked.
+_FAIL_CLOSED_EVENTS = frozenset({"PreToolUse", "PermissionRequest", "UserPromptSubmit"})
+
+
+def _require_windows_gate(event: str, entry: Any) -> None:
+    """Raise when a policy/approval gate hook still needs a POSIX shell after the rewrite."""
+    if not isinstance(entry, dict) or "args" in entry:
+        return
+    command = entry.get("command")
+    if isinstance(command, str):
+        shortened = command if len(command) <= 120 else command[:117] + "..."
+        raise RuntimeError(
+            f"Claude {event} hook cannot run on Windows (no argv rewrite for POSIX command "
+            f"{shortened!r}); refusing to launch with an ungated {event} hook."
+        )
+
+
 def _rewrite_status_line(
     status_line: dict[str, Any], python: str, bridge_dir: Path
 ) -> dict[str, Any]:
@@ -216,7 +233,9 @@ def windows_hook_settings(
     preserved. Commands that need a POSIX
     shell and are not one of those shapes (for example other curl
     relays) are left unchanged and logged, so they do not work on Windows until a
-    rewrite is added. *settings* is not mutated.
+    rewrite is added. For the ``PreToolUse``, ``PermissionRequest`` and ``UserPromptSubmit``
+    gates an unconverted command raises ``RuntimeError`` instead, because a hook that fails
+    to start is non-blocking and the tool would run unchecked. *settings* is not mutated.
 
     :param settings: Output of ``build_hook_settings``.
     :param python: Python executable the hooks must run, e.g. ``"C:/venv/Scripts/python.exe"``.
@@ -225,11 +244,13 @@ def windows_hook_settings(
     """
     rewritten: dict[int, dict[str, Any]] = {}
 
-    def rewrite(entry: Any) -> Any:
+    def rewrite(entry: Any, event: str) -> Any:
         if not isinstance(entry, dict):
             return entry
         if id(entry) not in rewritten:
             rewritten[id(entry)] = _rewrite_command_hook(entry, python, bridge_dir)
+        if event in _FAIL_CLOSED_EVENTS:
+            _require_windows_gate(event, rewritten[id(entry)])
         return rewritten[id(entry)]
 
     result = dict(settings)
@@ -237,7 +258,7 @@ def windows_hook_settings(
     if isinstance(hooks, dict):
         result["hooks"] = {
             event: [
-                {**group, "hooks": [rewrite(entry) for entry in group["hooks"]]}
+                {**group, "hooks": [rewrite(entry, event) for entry in group["hooks"]]}
                 if isinstance(group, dict) and isinstance(group.get("hooks"), list)
                 else group
                 for group in groups

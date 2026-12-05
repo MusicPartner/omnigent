@@ -15,7 +15,12 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from omnigent.policies.builtins._shell import SHELL_TOOLS
-from omnigent.policies.windows_shell import WINDOWS_SHELL_TOOLS, ShellAnalysis, analyze_command
+from omnigent.policies.windows_shell import (
+    WINDOWS_SHELL_TOOLS,
+    ShellAnalysis,
+    analyze_command,
+    to_posix_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +28,7 @@ _Verdict = dict[str, Any] | None  # type: ignore[explicit-any]
 _Event = dict[str, Any]  # type: ignore[explicit-any]
 _Evaluator = Callable[..., Any]
 
+_WINDOWS_DIR = re.compile(r"^[A-Za-z]:(?:[/\\]|$)|\\")
 _RANK = {"DENY": 3, "ASK": 2, "ALLOW": 1}
 _PATCH_TOOL_NAMES = frozenset({"apply_patch", "applypatch"})
 _PATCH_PATH_LINE = re.compile(
@@ -131,6 +137,7 @@ def _shell_evaluator(
     disk_deny_reason: str | None,
     defer_path_heads: bool = False,
     strip_prefixes: bool = False,
+    keep_drive: bool = False,
 ) -> _Evaluator:
     """Wrap a shell-gating evaluator so Windows command forms get the POSIX verdict."""
 
@@ -151,6 +158,7 @@ def _shell_evaluator(
                 powershell=powershell,
                 skip_path_heads=defer_path_heads and not powershell,
                 strip_prefixes=strip_prefixes,
+                keep_drive=keep_drive,
             )
         except Exception:  # an analysis bug must not let the command through unchecked
             logger.exception("Windows shell analysis failed; asking instead")
@@ -237,12 +245,13 @@ def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def wrap_shell_gate(
-    factory: Callable[..., Any], *, defer_path_heads: bool = False
+    factory: Callable[..., Any], *, defer_path_heads: bool = False, keep_drive: bool = False
 ) -> Callable[..., Any]:
     """Make a ``shell_tools``-configured gate (git, gh, glab, cd) see Windows shell forms.
 
     :param defer_path_heads: Leave Windows-path executables on POSIX tools to the
         upstream policy (GitLab already asks about every backslash path).
+    :param keep_drive: Derive directory targets as ``/<drive>/...`` so drives stay distinct.
     """
     return _wrap_factory(
         factory,
@@ -251,8 +260,36 @@ def wrap_shell_gate(
             _configured_shell_tools(options),
             disk_deny_reason=None,
             defer_path_heads=defer_path_heads,
+            keep_drive=keep_drive,
         ),
     )
+
+
+def _windows_allowed_dir(entry: str) -> str:
+    """Spell a Windows-form allowed directory like the derived ``/<drive>/...`` targets."""
+    if _WINDOWS_DIR.match(entry.strip()) is None:
+        return entry
+    return to_posix_path(entry, keep_drive=True)
+
+
+def wrap_working_dir_gate(factory: Callable[..., Any]) -> Callable[..., Any]:
+    """Make ``block_working_dir_changes`` see Windows shells and Windows-form ``allowed_dirs``.
+
+    Drive-letter or backslash entries match the drive-qualified, case-insensitive targets
+    the classifier derives, so other drives and sibling prefixes stay denied.
+    """
+    gated = wrap_shell_gate(factory, keep_drive=True)
+    signature = inspect.signature(factory)
+
+    @functools.wraps(factory)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:  # type: ignore[explicit-any]
+        bound = signature.bind(*args, **kwargs)
+        allowed = bound.arguments.get("allowed_dirs")
+        if allowed:
+            bound.arguments["allowed_dirs"] = [_windows_allowed_dir(entry) for entry in allowed]
+        return gated(*bound.args, **bound.kwargs)
+
+    return wrapped
 
 
 def wrap_read_only_os(factory: Callable[..., Any]) -> Callable[..., Any]:

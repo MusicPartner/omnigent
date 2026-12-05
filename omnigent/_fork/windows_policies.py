@@ -21,6 +21,10 @@ def _shell_gate(original: Any, module: Any) -> Any:  # noqa: ARG001
     return _wrappers().wrap_shell_gate(original)
 
 
+def _working_dir_gate(original: Any, module: Any) -> Any:  # noqa: ARG001
+    return _wrappers().wrap_working_dir_gate(original)
+
+
 def _gitlab_gate(original: Any, module: Any) -> Any:  # noqa: ARG001
     return _wrappers().wrap_shell_gate(original, defer_path_heads=True)
 
@@ -66,9 +70,9 @@ for _module, _attr, _factory, _fingerprint, _reason in (
     (
         "omnigent.policies.builtins.working_dir",
         "block_working_dir_changes",
-        _shell_gate,
+        _working_dir_gate,
         "d2d9247827c64e70",
-        "see Set-Location, Push-Location and Windows wrapper commands",
+        "see Set-Location and Windows wrapper commands; accept Windows allowed_dirs",
     ),
     (
         "omnigent.policies.builtins.github",
