@@ -176,3 +176,20 @@ register(
         "report a file in the parent path as on POSIX (Windows raises path-not-found)",
     )
 )
+
+
+def _runner_env_path_refresh(original: Any, module: Any) -> Any:
+    from omnigent.host.windows_path_refresh import wrap_build_runner_env
+
+    return wrap_build_runner_env(original)
+
+
+register(
+    Patch(
+        "omnigent.host.connect",
+        "_build_runner_env",
+        _runner_env_path_refresh,
+        "f72b00d6ee672150",
+        "give new runners the current User and Machine PATH (tools installed after host start)",
+    )
+)
