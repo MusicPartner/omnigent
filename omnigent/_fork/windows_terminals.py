@@ -49,6 +49,24 @@ def _reap_orphaned_terminals(original: Any, module: Any) -> Any:
     return reap_orphaned_terminals
 
 
+def _write_owner_claim(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_owner_claim
+
+    return windows_owner_claim.wrap_write_owner_claim(original)
+
+
+def _read_owner_claim(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_owner_claim
+
+    return windows_owner_claim.wrap_read_owner_claim(original)
+
+
+def _owner_is_gone(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_owner_claim
+
+    return windows_owner_claim.wrap_owner_is_gone(original)
+
+
 def _tmux_reports_target_gone(original: Any, module: Any) -> Any:
     def tmux_reports_target_gone(detail: str) -> bool:
         """Also recognise psmux's prefixed errors ("psmux: no server running on ...")."""
@@ -128,3 +146,17 @@ register(
         "skip the POSIX-shell query-reply probe that delays each first psmux attach by 2-3 s",
     )
 )
+for _attr, _factory, _fingerprint in (
+    ("write_owner_claim", _write_owner_claim, "ca669e852041668c"),
+    ("read_owner_claim", _read_owner_claim, "d33b6012cf024589"),
+    ("owner_is_gone", _owner_is_gone, "0049b376cc15ee3a"),
+):
+    register(
+        Patch(
+            "omnigent.native.owner_claim",
+            _attr,
+            _factory,
+            _fingerprint,
+            "record the owner's creation time so a reused Windows PID is not taken for the owner",
+        )
+    )
