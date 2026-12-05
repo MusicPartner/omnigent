@@ -12,12 +12,13 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from omnigent._platform import IS_WINDOWS
 
 _REPLACE_ATTEMPTS = 20
 _REPLACE_RETRY_SECONDS = 0.05
+_TRUST_LOCK_TIMEOUT_SECONDS = 30.0
 
 
 def wrap_token_file_lock(module: Any, original: Callable[[], Any]) -> Callable[[], Any]:
@@ -84,6 +85,32 @@ def wrap_atomic_write_user_json(original: Callable[..., None]) -> Callable[..., 
             original(path, payload)
 
     return atomic_write_user_json
+
+
+def wrap_ensure_claude_workspace_trusted(
+    module: Any, original: Callable[..., None]
+) -> Callable[..., None]:
+    """Serialise runners' trust writes so one cannot drop another's new ``--add-dir`` entry.
+
+    A lost entry shows Claude Code's "Adding a new directory" question, which no one answers.
+    """
+
+    @functools.wraps(original)
+    def ensure_claude_workspace_trusted(
+        workspace: Path, env: Any = None, *, added_dirs: Any = ()
+    ) -> None:
+        if not IS_WINDOWS:
+            return original(workspace, env, added_dirs=added_dirs)
+        lock_path = Path(module._BRIDGE_ROOT_PARENT) / "claude-config.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with FileLock(str(lock_path), timeout=_TRUST_LOCK_TIMEOUT_SECONDS):
+                return original(workspace, env, added_dirs=added_dirs)
+        except Timeout:
+            # A stuck holder must not block the launch; write unlocked as upstream does.
+            return original(workspace, env, added_dirs=added_dirs)
+
+    return ensure_claude_workspace_trusted
 
 
 def set_disabled_on_windows(module: Any, key: Any, disabled: bool) -> None:

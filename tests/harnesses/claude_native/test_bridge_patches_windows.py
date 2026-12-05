@@ -125,3 +125,31 @@ def test_claude_json_write_waits_for_a_reader_to_close_the_file(tmp_path: Path) 
         release.join()
         handle.close()
     assert json.loads(target.read_text(encoding="utf-8")) == {"hasCompletedOnboarding": True}
+
+
+def test_concurrent_trust_writes_keep_every_added_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / ".claude.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(windows_file_locks, "IS_WINDOWS", True)
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT_PARENT", tmp_path / "bridge-root")
+    env = {"HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(config_dir)}
+    added = [tmp_path / f"skills-{index}" for index in range(12)]
+    for directory in added:
+        directory.mkdir()
+    start = threading.Barrier(len(added))
+
+    def trust(directory: Path) -> None:
+        start.wait()
+        bridge.ensure_claude_workspace_trusted(tmp_path, env, added_dirs=(directory,))
+
+    threads = [threading.Thread(target=trust, args=(directory,)) for directory in added]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    projects = json.loads((config_dir / ".claude.json").read_text(encoding="utf-8"))["projects"]
+    missing = [d.name for d in added if d.resolve().as_posix() not in projects]
+    assert missing == []

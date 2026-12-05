@@ -240,6 +240,23 @@ register(
 )
 
 
+def _ensure_workspace_trusted(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent import windows_file_locks
+
+    return windows_file_locks.wrap_ensure_claude_workspace_trusted(module, original)
+
+
+register(
+    Patch(
+        _BRIDGE,
+        "ensure_claude_workspace_trusted",
+        _ensure_workspace_trusted,
+        "e4bf8e652affa6d4",
+        "serialise trust writes so concurrent starts keep every --add-dir entry",
+    )
+)
+
+
 def _wait_for_prompt_ready(original: Callable[..., Any], module: Any) -> Any:
     from omnigent.harnesses.claude_native.panel_diagnostics import wrap_wait_for_prompt_ready
 
