@@ -85,7 +85,7 @@ Releases: `0.24.0-win.20261205` and `.2` (clients and server images), with deter
 | Item | Why | Effort |
 | --- | --- | --- |
 | W-150 intermittent "panel is covering Claude Code's input box" on a slower host | diagnostics now log the covering screen; fix once it is identified | S-M |
-| W-152 archived session with a stuck turn keeps running | likely a duplicate runner launch the host does not track; reproduction in progress | M |
+| W-152 a message to an archived session relaunches a runner nothing stops | upstream, all platforms; fix is one `_spawn_archive_stop` call after the relaunch | S (upstream) |
 | W-154 encoding follow-ups | SDK attachment decodes, cp850 files in the viewer (rare) | S |
 | W-133 host-advertised ACP picker agents are global | product decision | S |
 | W-067 Windows local console attach | `omni claude`/`codex` locally (web terminal works) | L |
