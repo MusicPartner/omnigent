@@ -286,6 +286,9 @@ def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool]]
                 word.append(following)
                 in_word = True
             index += 1
+        elif char == "<" and following == "#" and not in_word and single_quotes:
+            end = text.find("#>", index + 2)
+            index = len(text) if end < 0 else end + 1
         elif char == "#" and not in_word and single_quotes:
             newline = text.find("\n", index)
             index = len(text) if newline < 0 else newline - 1
@@ -402,6 +405,9 @@ def _map_statement(tokens: list[str], analysis: ShellAnalysis, depth: int, emit_
         if inner and depth < _MAX_NESTING:
             _map_statement(inner, analysis, depth + 1, True)
         return
+    if tokens[0] in (".", "&") and len(tokens) > 1:
+        # Dot-sourcing and the call operator run the command that follows.
+        tokens = tokens[1:]
     glued = _CD_GLUED.match(tokens[0])
     if glued is not None:
         tokens = [glued.group("verb"), tokens[0][glued.end() :], *tokens[1:]]
@@ -452,6 +458,12 @@ def _is_recursive_flag(token: str) -> bool:
 
 def _map_remove(name: str, arguments: list[str], analysis: ShellAnalysis) -> None:
     recursive, targets = _remove_arguments(name, arguments)
+    variables = [t for t in targets if t.startswith("$") and not _ENVIRONMENT_REFERENCE.match(t)]
+    if variables:
+        # A variable target (``$_``, ``$path``) is unknown: recursive deletes stay risky.
+        targets = [t for t in targets if t not in variables]
+        if not recursive and not targets:
+            analysis.unanalysable.append(f"{name} deletes the target held in {variables[0]}")
     converted = [to_posix_path(target) for target in targets]
     separator = ["--"] if any(target.startswith("-") for target in converted) else []
     flags = ["-rf"] if recursive else []
@@ -477,6 +489,13 @@ def _remove_arguments(
             break
         if cmd_style and _CMD_FLAGS.fullmatch(token):
             recursive = recursive or "/s" in lowered
+        elif token.startswith("-") and ":" in token[2:]:
+            # ``-Name:value`` binds the value to the parameter in one token.
+            parameter, value = token.split(":", 1)
+            if parameter.lower() in _POWERSHELL_PATH_PARAMETERS:
+                targets.extend(part for part in value.split(",") if part)
+            elif _is_recursive_flag(parameter):
+                recursive = recursive or value.lower() not in ("$false", "0", "false")
         elif lowered in value_parameters:
             if lowered in _POWERSHELL_PATH_PARAMETERS and index + 1 < len(arguments):
                 targets.append(arguments[index + 1])
