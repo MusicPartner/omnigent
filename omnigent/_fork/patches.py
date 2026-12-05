@@ -39,6 +39,7 @@ _TOPICS = (
     "omnigent._fork.windows_links",
     "omnigent._fork.windows_policies",
     "omnigent._fork.windows_path_fixes",
+    "omnigent._fork.windows_encoding",
     "omnigent._fork.picker_agents",
 )
 _ORIGINAL_ATTR = "__fork_original__"
@@ -255,6 +256,10 @@ def install() -> None:
     if _installed:
         return
     _installed = True
+    # The CLI re-runs itself in UTF-8 mode before importing anything heavy.
+    from omnigent.windows_utf8_mode import reexec_if_needed
+
+    reexec_if_needed()
     # Before any module derives paths from the temp dir: one spelling for every child.
     from omnigent.windows_paths import normalize_temp_environment
 

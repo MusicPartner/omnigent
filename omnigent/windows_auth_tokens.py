@@ -25,7 +25,9 @@ def _owner_acl() -> Any:
     return _WindowsOwnerAcl()
 
 
-def write_private_tokens_file(path: Path, data: dict[str, Any], owner_acl: Any = None) -> None:
+def write_private_bytes_file(
+    path: Path, payload: bytes, owner_acl: Any = None, *, what: str = "private data"
+) -> None:
     """Atomically replace ``path`` with an owner-only file; fail closed without ACL support."""
     acl = owner_acl if owner_acl is not None else _owner_acl()
     parent = path.parent
@@ -36,14 +38,13 @@ def write_private_tokens_file(path: Path, data: dict[str, Any], owner_acl: Any =
         except OSError:
             if not parent.is_dir():
                 raise
-    payload = json.dumps(data, indent=2).encode("utf-8")
     tmp_path = parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     replaced = False
     try:
         try:
             acl.write_file(tmp_path, payload)
         except OSError as exc:
-            raise OSError(f"Could not store login tokens with owner-only access: {path}") from exc
+            raise OSError(f"Could not store {what} with owner-only access: {path}") from exc
         with open(tmp_path, "rb+") as stream:
             os.fsync(stream.fileno())
         os.replace(tmp_path, path)
@@ -52,6 +53,12 @@ def write_private_tokens_file(path: Path, data: dict[str, Any], owner_acl: Any =
         if not replaced:
             with contextlib.suppress(FileNotFoundError):
                 tmp_path.unlink()
+
+
+def write_private_tokens_file(path: Path, data: dict[str, Any], owner_acl: Any = None) -> None:
+    """Atomically replace ``path`` with the owner-only JSON login token file."""
+    payload = json.dumps(data, indent=2).encode("utf-8")
+    write_private_bytes_file(path, payload, owner_acl, what="login tokens")
 
 
 def wrap_write_tokens_file(original: Callable[..., None]) -> Callable[..., None]:

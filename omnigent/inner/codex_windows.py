@@ -161,7 +161,7 @@ def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
             except OSError:
                 os.link(source, private)
             # Nested launches find the source home through this record, as for upstream links.
-            (target_dir / _SOURCE_RECORD).write_text(f"{source_dir.resolve()}\n")
+            (target_dir / _SOURCE_RECORD).write_text(f"{source_dir.resolve()}\n", encoding="utf-8")
         except OSError:
             continue  # In use, or another volume: the upstream bridge handles this file.
 

@@ -1,0 +1,206 @@
+"""The Windows CLI keeps Swedish text intact in a cp1252 locale and guards shared state files."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from omnigent import windows_text_encoding, windows_utf8_mode
+from omnigent._platform import IS_WINDOWS
+
+windows_only = pytest.mark.skipif(not IS_WINDOWS, reason="Windows-only fork behaviour")
+
+SWEDISH = "Räksmörgås åäö ÅÄÖ"
+TRUST_TABLE = '[projects."C:/Users/Álvaro/repo"]\ntrust_level = "trusted"\n'
+
+
+def _child_environment(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    import os
+
+    environment = dict(os.environ)
+    for name in ("PYTHONUTF8", "OMNIGENT_NO_UTF8_REEXEC", "OMNIGENT_UTF8_REEXEC"):
+        environment.pop(name, None)
+    return environment
+
+
+def test_decode_user_text_handles_utf8_bom_and_cp1252() -> None:
+    assert windows_text_encoding.decode_user_text(SWEDISH.encode("utf-8")) == SWEDISH
+    assert windows_text_encoding.decode_user_text(b"\xef\xbb\xbf" + SWEDISH.encode()) == SWEDISH
+    assert windows_text_encoding.decode_user_text(SWEDISH.encode("cp1252")) == SWEDISH
+
+
+def test_open_text_reads_bom_and_writes_utf8(tmp_path: Path) -> None:
+    source = tmp_path / "config.yaml"
+    source.write_bytes(b"\xef\xbb\xbfname: " + SWEDISH.encode("utf-8") + b"\n")
+    with windows_text_encoding.open_text(source) as stream:
+        assert stream.read() == f"name: {SWEDISH}\n"
+    target = tmp_path / "out.txt"
+    with windows_text_encoding.open_text(target, "w") as stream:
+        stream.write(SWEDISH)
+    assert target.read_bytes() == SWEDISH.encode("utf-8")
+
+
+@windows_only
+def test_git_output_with_swedish_path_is_decoded(tmp_path: Path) -> None:
+    repository = tmp_path / "Räksmörgås"
+    repository.mkdir()
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)
+    result = windows_text_encoding.git_text_run(
+        ["rev-parse", "--show-toplevel"], str(repository), 30
+    )
+    assert Path(result.stdout.strip()) == repository
+
+
+@pytest.mark.parametrize(
+    ("orig_argv", "expected"),
+    [
+        (["python.exe", "C:/x/Scripts/omni.exe", "claude"], True),
+        (["python.exe", "-I", "C:/x/Scripts/omnigent-script.py"], True),
+        (["python", "-X", "dev", "-m", "omnigent", "server"], True),
+        (["python", "-m", "omnigent.host.daemon"], False),
+        (["python", "-m", "pytest"], False),
+        (["python", "-c", "import omnigent"], False),
+        (["python", "C:/x/omni_helper.py"], False),
+    ],
+)
+def test_cli_invocation_detection(orig_argv: list[str], expected: bool) -> None:
+    assert windows_utf8_mode.is_cli_invocation(orig_argv) is expected
+
+
+def test_utf8_command_keeps_every_original_argument() -> None:
+    command = windows_utf8_mode.utf8_command(["python", "-I", "omni.exe", "a b", SWEDISH], "py")
+    assert command == ["py", "-X", "utf8", "-I", "omni.exe", "a b", SWEDISH]
+
+
+@windows_only
+def test_cli_process_relaunches_in_utf8_mode_and_relays_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "omni.py"
+    script.write_text(
+        "import sys\nimport omnigent\n"
+        "print(sys.flags.utf8_mode, sys.argv[1:], flush=True)\nsys.exit(7)\n",
+        encoding="utf-8",
+    )
+    environment = _child_environment(monkeypatch)
+    environment["PYTHONPATH"] = str(Path(windows_utf8_mode.__file__).parents[1])
+    result = subprocess.run(
+        [sys.executable, str(script), "claude", SWEDISH],
+        env=environment,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert result.returncode == 7
+    assert result.stdout.strip() == f"1 ['claude', '{SWEDISH}']"
+    environment["OMNIGENT_NO_UTF8_REEXEC"] = "1"
+    result = subprocess.run(
+        [sys.executable, str(script)], env=environment, capture_output=True, text=True, check=False
+    )
+    assert result.stdout.startswith("0 ")
+
+
+@windows_only
+def test_token_file_lock_excludes_another_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import cli_auth
+
+    monkeypatch.setattr(cli_auth, "_token_file_path", lambda: tmp_path / "auth_tokens.json")
+    with cli_auth._token_file_lock():
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys, filelock;"
+                "lock = filelock.FileLock(sys.argv[1]);"
+                "\ntry:\n lock.acquire(timeout=0.3)\nexcept filelock.Timeout:\n sys.exit(3)",
+                str(tmp_path / "auth_tokens.lock"),
+            ],
+            check=False,
+        )
+        assert probe.returncode == 3
+    with cli_auth._token_file_lock():
+        pass
+
+
+@windows_only
+def test_disabled_servers_can_be_toggled_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import mcp_disabled_servers as disabled
+
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    server = disabled.ServerKey("claude", "Räksmörgås-mcp")
+    other = disabled.ServerKey("codex", "docs")
+    errors: list[BaseException] = []
+
+    def toggle(key: disabled.ServerKey) -> None:
+        try:
+            for _ in range(5):
+                disabled.set_disabled(key, True)
+                disabled.set_disabled(key, False)
+            disabled.set_disabled(key, True)
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=toggle, args=(key,)) for key in (server, other)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not errors
+    assert disabled.read_disabled_servers() == {server, other}
+    disabled.set_disabled(server, False)
+    assert disabled.read_disabled_servers() == {other}
+
+
+@windows_only
+def test_secret_files_are_owner_only_and_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import windows_auth_tokens
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+    from omnigent.onboarding import secrets as onboarding_secrets
+    from omnigent.server import accounts_secret
+
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OMNIGENT_ACCOUNTS_COOKIE_SECRET", raising=False)
+    onboarding_secrets._write_secrets_file({"anthropic": f"sk-{SWEDISH}"})
+    secrets_file = Path(onboarding_secrets._secrets_path())
+    _WindowsOwnerAcl().verify(secrets_file, directory=False)
+    assert onboarding_secrets._read_secrets_file() == {"anthropic": f"sk-{SWEDISH}"}
+
+    data_dir = tmp_path / "data"
+    cookie = accounts_secret.load_or_generate_cookie_secret(data_dir)
+    assert len(cookie) == 64
+    assert accounts_secret.load_or_generate_cookie_secret(data_dir) == cookie
+    _WindowsOwnerAcl().verify(data_dir / "accounts-cookie-secret", directory=False)
+
+    class FailingAcl:
+        def create_directory(self, path: Path) -> None:
+            path.mkdir()
+
+        def write_file(self, path: Path, data: bytes) -> None:
+            raise OSError("access check failed")
+
+    monkeypatch.setattr(windows_auth_tokens, "_owner_acl", FailingAcl)
+    with pytest.raises(OSError, match="owner-only"):
+        onboarding_secrets._write_secrets_file({"anthropic": "replacement"})
+    assert onboarding_secrets._read_secrets_file() == {"anthropic": f"sk-{SWEDISH}"}
+    with pytest.raises(OSError, match="owner-only"):
+        accounts_secret.load_or_generate_cookie_secret(tmp_path / "other")
+
+
+def test_decorated_token_lock_upstream_is_unchanged() -> None:
+    from omnigent import cli_auth
+    from omnigent._fork import patches
+
+    original = getattr(
+        cli_auth._token_file_lock, patches._ORIGINAL_ATTR, cli_auth._token_file_lock
+    )
+    assert patches.fingerprint(original) == "dc7ae3bd8c98b495"
