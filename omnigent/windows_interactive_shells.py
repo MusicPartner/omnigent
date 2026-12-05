@@ -18,7 +18,7 @@ _WINDOWS_SHELL_NAMES = frozenset({*NATIVE_WINDOWS_SHELLS, _GIT_BASH})
 def _is_wsl_launcher(path: str) -> bool:
     """Whether *path* is the WSL ``bash.exe`` stub (System32 or the WindowsApps alias)."""
     lowered = path.replace("/", "\\").lower()
-    return "\windows\system32\\" in lowered or "\windowsapps\\" in lowered
+    return "\\windows\\system32\\" in lowered or "\\windowsapps\\" in lowered
 
 
 def _find_git_bash() -> str | None:
