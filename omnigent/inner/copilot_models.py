@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import importlib.metadata
 import importlib.util
 import logging
@@ -46,6 +47,17 @@ def _credential() -> tuple[str, str | None, str | None]:
     if ambient:
         return "ambient-token", ambient, host
     return "cli-login", None, host
+
+
+def _account_key(kind: str, token: str | None) -> str:
+    """Identify the account behind the credential without storing the token itself."""
+    if token:
+        return hashlib.sha256(token.encode()).hexdigest()[:16]
+    if kind == "cli-login":
+        from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
+
+        return copilot_cli_login_user() or ""
+    return ""
 
 
 def _sdk_version() -> str:
@@ -100,23 +112,20 @@ _CREDENTIAL_LABELS = {
 }
 _HTTP_STATUS = re.compile(r'"status"\s*:\s*(40[13])')
 _HTTP_BODY = re.compile(r'"body"\s*:\s*"([^"\\]*)')
-_TOKEN_LIKE = re.compile(
-    r"\b(?:gh[opsur]_|github_pat_)[A-Za-z0-9_]+|\bBearer\s+\S+", re.IGNORECASE
-)
-_MAX_DETAIL = 200
 
 
 def _rejection(kind: str, exc: BaseException) -> str | None:
     """Return a user-facing reason when Copilot refused the credential (HTTP 401/403)."""
+    from omnigent.onboarding.copilot_cli_login import COPILOT_LOGIN_HINT, redact_token_text
+
     text = str(exc)
     status = _HTTP_STATUS.search(text)
     if status is None:
         return None
     body = _HTTP_BODY.search(text)
     # The reason reaches the web UI: keep it short and never echo a token-like value.
-    message = _TOKEN_LIKE.sub("[redacted]", body.group(1).strip())[:_MAX_DETAIL] if body else ""
+    message = redact_token_text(body.group(1).strip()) if body else ""
     detail = f"HTTP {status.group(1)}" + (f": {message}" if message else "")
-    from omnigent.onboarding.copilot_cli_login import COPILOT_LOGIN_HINT
 
     label = _CREDENTIAL_LABELS.get(kind, "the GitHub credential")
     return f"GitHub Copilot rejected {label} ({detail}). {COPILOT_LOGIN_HINT}"
@@ -141,9 +150,10 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
     kind = "unknown"
     fingerprint: str | None = None
     try:
-        kind, token, host = _credential()
+        # Credential resolution can run the gh CLI; keep it off the host's event loop.
+        kind, token, host = await asyncio.to_thread(_credential)
         fingerprint = model_catalog_store.fingerprint_of(
-            COPILOT_HARNESS, kind, host, _sdk_version()
+            COPILOT_HARNESS, kind, host, _account_key(kind, token), _sdk_version()
         )
         failure = _recent_failures.get(fingerprint)
         if failure is not None and time.monotonic() - failure[0] < FAILURE_RETRY_AFTER_S:

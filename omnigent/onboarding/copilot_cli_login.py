@@ -9,8 +9,10 @@ token values live in the OS credential store and are never read.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
+import logging
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -114,11 +116,29 @@ def wrap_ambient_github_token(
     return wrapper
 
 
+# Only an explicit refusal retries with another identity, never e.g. "token limit".
 _AUTH_FAILURE = re.compile(
-    r"\b(?:401|403)\b|unauthori[sz]ed|not authori[sz]ed|authenticat|sign(?:ed)? in|"
-    r"log(?:ged)? ?in|credential|token",
+    r"\b(?:401|403)\b|unauthori[sz]ed|forbidden|not authenticated|bad credentials|"
+    r"not signed in|authentication (?:failed|required)",
     re.IGNORECASE,
 )
+_TOKEN_LIKE = re.compile(
+    r"\b(?:gh[opsur]_|github_pat_)[A-Za-z0-9_]+|\bBearer\s+\S+", re.IGNORECASE
+)
+_MAX_DETAIL = 200
+_logger = logging.getLogger(__name__)
+
+
+def redact_token_text(text: object) -> str:
+    """Shorten an error for the UI and drop anything shaped like a GitHub token."""
+    return _TOKEN_LIKE.sub("[redacted]", str(text))[:_MAX_DETAIL]
+
+
+def copilot_cli_login_user() -> str | None:
+    """Return the login name ``copilot login`` last used, or ``None``."""
+    user = _read_config().get("lastLoggedInUser")
+    login = user.get("login") if isinstance(user, dict) else None
+    return login if isinstance(login, str) and login else None
 
 
 def _gh_cli_token(host: str | None) -> str | None:
@@ -145,20 +165,26 @@ def wrap_ensure_session(
             host = getattr(self, "_github_host", None)
             if not copilot_cli_login_present(host):
                 raise RuntimeError(
-                    f"GitHub Copilot is not signed in ({exc}). {COPILOT_LOGIN_HINT}"
+                    f"GitHub Copilot is not signed in ({redact_token_text(exc)}). "
+                    f"{COPILOT_LOGIN_HINT}"
                 ) from exc
             # The ``copilot login`` entry may be expired or revoked; a ``gh`` token can still work.
-            fallback = _gh_cli_token(host) if _AUTH_FAILURE.search(str(exc)) else None
+            if not _AUTH_FAILURE.search(str(exc)):
+                raise
+            # gh runs as a subprocess; keep it off the host's event loop.
+            fallback = await asyncio.to_thread(_gh_cli_token, host)
             if not fallback:
                 raise
+            _logger.info("Copilot refused the copilot login session; retrying with the gh token")
             self._github_token = fallback
             try:
                 await original(self, *args, **kwargs)
             except Exception as retry_exc:
                 self._github_token = None
                 raise RuntimeError(
-                    f"GitHub Copilot sign-in failed with the `copilot login` session ({exc}) "
-                    f"and with the gh CLI token ({retry_exc}). {COPILOT_LOGIN_HINT}"
+                    "GitHub Copilot sign-in failed with the `copilot login` session "
+                    f"({redact_token_text(exc)}) and with the gh CLI token "
+                    f"({redact_token_text(retry_exc)}). {COPILOT_LOGIN_HINT}"
                 ) from retry_exc
 
     return wrapper

@@ -115,12 +115,31 @@ async def test_token_is_used_and_cli_login_passes_none(monkeypatch: pytest.Monke
     assert len(_FakeClient.instances) == 2
 
 
-async def test_fingerprint_ignores_token_value(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_fingerprint_follows_the_account_without_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.models import model_catalog_store
+
+    keys: list[str] = []
+    real = model_catalog_store.fingerprint_of
+    monkeypatch.setattr(
+        model_catalog_store, "fingerprint_of", lambda *parts: keys.append(real(*parts)) or keys[-1]
+    )
     monkeypatch.setenv("GH_TOKEN", "gho_one")
+    await copilot_models.copilot_model_rows()
     await copilot_models.copilot_model_rows()
     monkeypatch.setenv("GH_TOKEN", "gho_two")
     await copilot_models.copilot_model_rows()
-    assert len(_FakeClient.instances) == 1
+    # Same account served from the catalog; another account lists its own models.
+    assert len(_FakeClient.instances) == 2
+    assert keys[0] == keys[1] != keys[2]
+    assert not any("gho_" in key for key in keys)
+
+
+def test_cli_login_account_key_is_the_login_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(copilot_cli_login, "copilot_cli_login_user", lambda: "someone")
+    assert copilot_models._account_key("cli-login", None) == "someone"
+    assert copilot_models._account_key("ambient-token", "gho_x") != "gho_x"
 
 
 async def test_handler_serves_copilot_rows_and_falls_back() -> None:

@@ -205,3 +205,31 @@ async def test_stale_login_does_not_retry_a_non_auth_failure(
     errors = [e for e in events if isinstance(e, ExecutorError)]
     assert errors and "CLI version skew" in errors[0].message
     assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None]
+
+
+@pytest.mark.parametrize("message", ["token limit exceeded", "credential helper crashed"])
+async def test_stale_login_does_not_retry_on_words_that_only_look_like_auth(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path, message: str
+) -> None:
+    _write_login(_isolated_credentials)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: "gho_gh_cli")
+    state = _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError(message))
+    events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
+    assert [e for e in events if isinstance(e, ExecutorError)]
+    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None]
+
+
+async def test_launch_errors_never_echo_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "gho_" + "A1" * 18
+    _install_fake_copilot(
+        monkeypatch, [[]], start_exc=RuntimeError(f"401 unauthorized: Bearer {secret}")
+    )
+    events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
+    errors = [e for e in events if isinstance(e, ExecutorError)]
+    assert errors and secret not in errors[0].message and "[redacted]" in errors[0].message
+
+
+def test_login_user_reads_the_last_login(_isolated_credentials: Path) -> None:
+    assert copilot_cli_login.copilot_cli_login_user() is None
+    _write_login(_isolated_credentials)
+    assert copilot_cli_login.copilot_cli_login_user() == "someone"

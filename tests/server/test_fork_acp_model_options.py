@@ -7,25 +7,38 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from omnigent.inner import acp_models
 from omnigent.server import fork_acp_model_options
-from omnigent.server.routes import hosts
+from omnigent.server.routes import _host_model_options, hosts
 
 
-def _client(result: dict[str, Any], seen: list[str]) -> TestClient:
+def _client(
+    monkeypatch: pytest.MonkeyPatch,
+    result: dict[str, Any] | BaseException,
+    seen: list[str],
+    *,
+    owner_error: HTTPException | None = None,
+) -> TestClient:
     async def owned_host(**_kwargs: Any) -> tuple[None, object]:
-        return None, object()
+        if owner_error is not None:
+            raise owner_error
+        return None, SimpleNamespace(host_id="host-1")
 
-    async def proxy(*, host_registry: Any, host_conn: Any, harness: str) -> dict[str, Any]:
+    async def request(*, host_registry: Any, host_conn: Any, harness: str, timeout_s: float):
         seen.append(harness)
+        timeouts.append(timeout_s)
+        if isinstance(result, BaseException):
+            raise result
         return result
 
+    timeouts: list[float] = []
+    monkeypatch.setattr(_host_model_options, "request_host_model_options", request)
     module = SimpleNamespace(
         _connected_owned_host=owned_host,
         _require_harness_setup_support=lambda _conn, _action: None,
-        _proxy_model_options=proxy,
         HostModelOptionsResponse=hosts.HostModelOptionsResponse,
     )
     router = APIRouter()
@@ -34,13 +47,17 @@ def _client(result: dict[str, Any], seen: list[str]) -> TestClient:
     )
     app = FastAPI()
     app.include_router(router, prefix="/v1")
-    return TestClient(app)
+    client = TestClient(app)
+    client.timeouts = timeouts  # type: ignore[attr-defined]
+    return client
 
 
-def test_route_forwards_the_full_acp_key() -> None:
+def test_route_forwards_the_full_acp_key(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
     rows = [{"id": "auto", "model": "auto", "displayName": "Auto", "isDefault": True}]
-    client = _client({"status": "ok", "models": rows, "routable_models": ["auto"]}, seen)
+    client = _client(
+        monkeypatch, {"status": "ok", "models": rows, "routable_models": ["auto"]}, seen
+    )
 
     response = client.get("/v1/hosts/host-1/acp-model-options/copilot-cli")
 
@@ -50,21 +67,57 @@ def test_route_forwards_the_full_acp_key() -> None:
 
 
 @pytest.mark.parametrize("slug", ["Copilot", "a_b", "-x", "x" * 49])
-def test_route_refuses_slugs_the_picker_never_seeds(slug: str) -> None:
+def test_route_refuses_slugs_the_picker_never_seeds(
+    monkeypatch: pytest.MonkeyPatch, slug: str
+) -> None:
     seen: list[str] = []
-    response = _client({"status": "ok"}, seen).get(f"/v1/hosts/h/acp-model-options/{slug}")
+    response = _client(monkeypatch, {"status": "ok"}, seen).get(
+        f"/v1/hosts/h/acp-model-options/{slug}"
+    )
 
     assert response.status_code == 400
     assert seen == []
 
 
-def test_route_reports_a_host_failure_as_502() -> None:
-    response = _client({"status": "failed", "error": "agent did not start"}, []).get(
+def test_route_reports_a_host_failure_as_502(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = _client(monkeypatch, {"status": "failed", "error": "agent did not start"}, []).get(
         "/v1/hosts/h/acp-model-options/copilot-cli"
     )
 
     assert response.status_code == 502
     assert response.json()["detail"] == "agent did not start"
+
+
+def test_route_waits_longer_than_the_host_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _client(monkeypatch, {"status": "ok", "models": []}, [])
+
+    assert client.get("/v1/hosts/h/acp-model-options/copilot-cli").status_code == 200
+    assert client.timeouts == [fork_acp_model_options.MODEL_OPTIONS_TIMEOUT_S]  # type: ignore[attr-defined]
+    assert fork_acp_model_options.MODEL_OPTIONS_TIMEOUT_S > acp_models.LIST_MODELS_TIMEOUT_S
+
+
+@pytest.mark.parametrize(
+    ("error", "status"), [(TimeoutError(), 504), (ConnectionError("gone"), 502)]
+)
+def test_route_maps_host_transport_errors(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException, status: int
+) -> None:
+    response = _client(monkeypatch, error, []).get("/v1/hosts/h/acp-model-options/copilot-cli")
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_route_keeps_the_host_ownership_checks(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    seen: list[str] = []
+    client = _client(
+        monkeypatch, {"status": "ok"}, seen, owner_error=HTTPException(status_code=status)
+    )
+
+    assert client.get("/v1/hosts/other/acp-model-options/copilot-cli").status_code == status
+    assert seen == []
 
 
 def test_hosts_router_carries_the_route() -> None:

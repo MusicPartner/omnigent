@@ -20,6 +20,33 @@ from fastapi import APIRouter, HTTPException, Request
 ROUTE = "/hosts/{host_id}/acp-model-options/{slug}"
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MAX_SLUG_LENGTH = 48
+# Above the host's ACP probe limit (acp_models.LIST_MODELS_TIMEOUT_S): a cold agent start
+# (npx, uvx) can exceed the generic route's 15 s.
+MODEL_OPTIONS_TIMEOUT_S = 35.0
+
+
+async def _request_model_options(host_registry: Any, conn: Any, harness: str) -> dict[str, Any]:
+    from omnigent.server.routes._host_model_options import request_host_model_options
+
+    try:
+        return await request_host_model_options(
+            host_registry=host_registry,
+            host_conn=conn,
+            harness=harness,
+            timeout_s=MODEL_OPTIONS_TIMEOUT_S,
+        )
+    except ConnectionError as exc:
+        raise HTTPException(
+            status_code=502, detail=f"host '{conn.host_id}' connection lost"
+        ) from exc
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail=(
+                f"host '{conn.host_id}' did not list the agent's models within "
+                f"{MODEL_OPTIONS_TIMEOUT_S:.0f}s"
+            ),
+        ) from exc
 
 
 def wrap_create_hosts_router(original: Callable[..., APIRouter], module: Any) -> Any:
@@ -66,9 +93,7 @@ def add_acp_model_options_route(
             host_store=host_store,
         )
         module._require_harness_setup_support(conn, "pre-launch model listing")
-        result = await module._proxy_model_options(
-            host_registry=host_registry, host_conn=conn, harness=f"acp:{slug}"
-        )
+        result = await _request_model_options(host_registry, conn, f"acp:{slug}")
         if result.get("status") != "ok":
             raise HTTPException(
                 status_code=502,
