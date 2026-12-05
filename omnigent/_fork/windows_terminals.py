@@ -37,9 +37,14 @@ def _reap_orphaned_terminals(original: Any, module: Any) -> Any:
         """
         if not module.IS_WINDOWS:
             return original()
-        from omnigent.terminals.psmux import reap_orphaned_psmux_terminals
+        from omnigent.terminals.psmux import (
+            reap_orphaned_psmux_terminals,
+            reap_orphaned_warm_servers,
+        )
 
-        return reap_orphaned_psmux_terminals() + original()
+        reaped = reap_orphaned_psmux_terminals() + original()
+        reap_orphaned_warm_servers()
+        return reaped
 
     return reap_orphaned_terminals
 

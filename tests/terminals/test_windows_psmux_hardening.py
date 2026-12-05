@@ -126,3 +126,39 @@ def test_reap_does_not_count_a_dir_that_survives_removal(
     )
     monkeypatch.setattr(psmux_module.shutil, "rmtree", lambda *_a, **_k: None)
     assert psmux_module.reap_orphaned_psmux_terminals() == 0
+
+
+def test_warm_spare_spawner_pid_is_read_from_its_command_line() -> None:
+    from omnigent.terminals.psmux import _warm_spawner_pid
+
+    spare = ["psmux.exe", "server", "-s", "__warm__", "-L", "sock-1", "--spawner", "4242:1234"]
+    assert _warm_spawner_pid(spare) == 4242
+    assert _warm_spawner_pid(["psmux.exe", "server", "-s", "omnigent-claude-main-1"]) is None
+    assert _warm_spawner_pid(["psmux.exe", "server", "-s", "__warm__", "--spawner"]) is None
+
+
+def test_only_spares_with_an_exited_spawner_are_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+    import psutil
+
+    from omnigent.terminals import psmux
+
+    killed: list[int] = []
+
+    class _Process:
+        def __init__(self, pid: int, cmdline: list[str]) -> None:
+            self.pid = pid
+            self.info = {"name": "psmux.exe", "cmdline": cmdline}
+
+        def kill(self) -> None:
+            killed.append(self.pid)
+
+    processes = [
+        _Process(1, ["psmux.exe", "server", "-s", "__warm__", "--spawner", "100:9"]),
+        _Process(2, ["psmux.exe", "server", "-s", "__warm__", "--spawner", "200:9"]),
+        _Process(3, ["psmux.exe", "server", "-s", "omnigent-claude-main-1"]),
+    ]
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: processes)
+    monkeypatch.setattr(psutil, "pid_exists", lambda pid: pid == 200)
+
+    assert psmux.reap_orphaned_warm_servers() == 1
+    assert killed == [1]

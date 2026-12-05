@@ -189,6 +189,46 @@ def reap_orphaned_psmux_terminals() -> int:
     return reaped
 
 
+_WARM_SESSION = "__warm__"
+_SPAWNER_ARGUMENT = re.compile(r"^(\d+):")
+
+
+def _warm_spawner_pid(cmdline: list[str]) -> int | None:
+    """Return the spawning server's pid of a psmux ``__warm__`` spare, or ``None``."""
+    if "server" not in cmdline or _WARM_SESSION not in cmdline or "--spawner" not in cmdline:
+        return None
+    index = cmdline.index("--spawner") + 1
+    match = _SPAWNER_ARGUMENT.match(cmdline[index]) if index < len(cmdline) else None
+    return int(match.group(1)) if match else None
+
+
+def reap_orphaned_warm_servers() -> int:
+    """Kill psmux ``__warm__`` spare servers whose spawning server has exited.
+
+    psmux pre-starts one spare per server for fast new windows; when the server dies (a
+    killed host or session) the spare is left running with nothing to serve.
+
+    :returns: The number of spares killed.
+    """
+    import psutil
+
+    killed = 0
+    for process in psutil.process_iter(["name", "cmdline"]):
+        name = (process.info.get("name") or "").lower()
+        spawner = _warm_spawner_pid(process.info.get("cmdline") or []) if "psmux" in name else None
+        if spawner is None or psutil.pid_exists(spawner):
+            continue
+        try:
+            process.kill()
+        except psutil.Error:
+            continue
+        logger.warning(
+            "orphan sweep killed psmux spare %s (spawner %s exited)", process.pid, spawner
+        )
+        killed += 1
+    return killed
+
+
 class PsmuxTerminalInstance(TerminalInstance):
     """Terminal instance launched through psmux on native Windows."""
 
