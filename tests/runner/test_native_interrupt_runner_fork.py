@@ -10,6 +10,14 @@ from fastapi.responses import Response
 from tests.runner.test_native_interrupt_runner import _FakeResourceRegistry, _make_runner
 
 
+@pytest.fixture(autouse=True)
+def _windows_codex_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The torn-down Codex stop is the Windows path; pin it on every runner."""
+    from omnigent.runner.native import windows_interrupt
+
+    monkeypatch.setattr(windows_interrupt, "IS_WINDOWS", True)
+
+
 @pytest.mark.asyncio
 async def test_codex_stop_tears_down_owned_process_without_interrupt_rpc(
     monkeypatch: pytest.MonkeyPatch,

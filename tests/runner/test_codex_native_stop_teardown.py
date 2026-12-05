@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omnigent.runner.native import orchestration
+from omnigent.runner.native.windows_interrupt import STRICT_CODEX_TEARDOWN
 
 
 @pytest.fixture
@@ -69,17 +70,33 @@ async def test_teardown_preserves_replacement_server(
     assert orchestration._AUTO_CODEX_APP_SERVERS["session"] is replacement
 
 
-async def test_teardown_propagates_close_failure_and_retains_registration(
+async def test_strict_teardown_propagates_close_failure_and_retains_registration(
     registered_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     registered_server.close.side_effect = RuntimeError("server still running")
     monkeypatch.setattr(orchestration, "_cancel_auto_forwarder_task", AsyncMock())
 
-    with pytest.raises(RuntimeError, match="server still running"):
-        await orchestration.teardown_codex_native_app_server("session")
+    token = STRICT_CODEX_TEARDOWN.set(True)
+    try:
+        with pytest.raises(RuntimeError, match="server still running"):
+            await orchestration.teardown_codex_native_app_server("session")
+    finally:
+        STRICT_CODEX_TEARDOWN.reset(token)
 
     registered_server.close.assert_awaited_once_with()
     assert orchestration._AUTO_CODEX_APP_SERVERS["session"] is registered_server
+
+
+async def test_cleanup_teardown_logs_close_failure_and_releases_registration(
+    registered_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registered_server.close.side_effect = RuntimeError("server still running")
+    monkeypatch.setattr(orchestration, "_cancel_auto_forwarder_task", AsyncMock())
+
+    await orchestration.teardown_codex_native_app_server("session")
+
+    registered_server.close.assert_awaited_once_with()
+    assert "session" not in orchestration._AUTO_CODEX_APP_SERVERS
 
 
 async def test_teardown_closes_server_when_cancel_wait_is_cancelled(

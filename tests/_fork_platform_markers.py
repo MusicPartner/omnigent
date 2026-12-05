@@ -30,8 +30,29 @@ _POSIX_LAUNCHER_RUNTIME = "validates the linux_bwrap/darwin_seatbelt launcher ru
 _CONTAINED_SKILLS = "contained bundle skills need O_NOFOLLOW and directory-relative opens"
 _PI_PLUGIN_COMMANDS = "upstream skips Claude plugin commands on Windows (':' in file names)"
 _WINDOWS_EXPANDUSER = "Windows expanduser reads USERPROFILE and never rejects ~user"
+_WINDOWS_CODEX_STOP = (
+    "Windows Codex stop tears the app server down instead of sending turn/interrupt "
+    "(covered by tests/runner/test_native_interrupt_runner_fork.py)"
+)
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
+    MarkerEntry(
+        "tests/runner/test_app_sessions_native_events_lifecycle.py::"
+        "test_events_stop_session_on_codex_native_uses_turn_interrupt_without_marker",
+        "posix_only",
+        _WINDOWS_CODEX_STOP,
+    ),
+    MarkerEntry(
+        "tests/runner/test_app_sessions_native_events_lifecycle.py::"
+        "test_events_stop_on_codex_native_cancels_mcp_startup_without_active_turn[stop_session]",
+        "posix_only",
+        _WINDOWS_CODEX_STOP,
+    ),
+    MarkerEntry(
+        "tests/runner/test_native_interrupt_runner.py::test_codex_and_pi_stop_route_to_interrupt",
+        "posix_only",
+        _WINDOWS_CODEX_STOP,
+    ),
     MarkerEntry(
         "tests/inner/test_databricks_executor.py::test_codex_executor_gateway_uses_host_only_oauth_profile",
         "posix_only",

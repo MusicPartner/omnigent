@@ -336,7 +336,15 @@ async def teardown_codex_native_app_server(session_id: str) -> None:
     try:
         await _cancel_auto_forwarder_task(session_id)
     finally:
-        await app_server.close()
+        try:
+            await app_server.close()
+        except Exception:
+            from omnigent.runner.native.windows_interrupt import STRICT_CODEX_TEARDOWN
+
+            # Only the Windows strict stop reports a failed close; cleanup callers continue.
+            if STRICT_CODEX_TEARDOWN.get():
+                raise
+            _logger.warning("Codex app-server close failed for %s", session_id, exc_info=True)
         registered_server = _AUTO_CODEX_APP_SERVERS.get(session_id)
         if registered_server is app_server:
             _AUTO_CODEX_APP_SERVERS.pop(session_id, None)

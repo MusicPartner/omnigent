@@ -557,10 +557,10 @@ async def test_uniform_stop_kill_failure_returns_503_without_idle(
 
 
 @pytest.mark.asyncio
-async def test_pi_stop_routes_to_interrupt(
+async def test_codex_and_pi_stop_route_to_interrupt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pi has no distinct stop and routes to its interrupt handler."""
+    """codex/pi have no distinct stop — stop() routes to their interrupt handler."""
     import omnigent.harnesses.pi_native.bridge as pi_bridge
 
     calls: list[str] = []

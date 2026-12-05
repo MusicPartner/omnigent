@@ -16,6 +16,14 @@ from omnigent.runner.native import orchestration
 from tests.runner.test_native_interrupt_runner import _make_runner
 
 
+@pytest.fixture(autouse=True)
+def _windows_codex_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The torn-down Codex stop is the Windows path; pin it on every runner."""
+    from omnigent.runner.native import windows_interrupt
+
+    monkeypatch.setattr(windows_interrupt, "IS_WINDOWS", True)
+
+
 async def _spawn_owned_server(home: Path) -> CodexNativeAppServer:
     """Hold a session file like a native writer without loading credentials."""
     home.mkdir()
