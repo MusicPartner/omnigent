@@ -33,6 +33,11 @@ _WINDOWS_EXPANDUSER = "Windows expanduser reads USERPROFILE and never rejects ~u
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
+        "tests/inner/test_databricks_executor.py::test_codex_executor_gateway_uses_host_only_oauth_profile",
+        "posix_only",
+        "asserts the POSIX databricks CLI auth command; Windows uses the Python token entry",
+    ),
+    MarkerEntry(
         "tests/e2e/test_pi_native_fork_parallel_tool_results_e2e.py",
         "posix_only",
         "needs a short /tmp AF_UNIX path; hangs on Windows",
@@ -1207,6 +1212,107 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "tests/inner/test_model_signer_lifecycle.py::test_windows_signer_home_refuses_before_worker_spawn",
         "windows_only",
         "Windows private signer-home refusal",
+    ),
+    # Windows process fixes: upstream tests asserting POSIX shell auth text
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::TestCodexExecutor::test_codex_config_overrides_neutralize_toml_breakout",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::TestCodexExecutor::test_constructor_databricks_flag_with_profile_uses_profile_credentials",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::TestCodexExecutor::test_databricks_codex_config_overrides",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::test_brokered_home_contains_only_generated_gateway_config",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::test_embedded_codex_materializes_provider_auth_outside_argv",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/inner/test_databricks_auth_command.py::test_an_explicit_fallback_is_not_overridden_by_the_broker",
+        "posix_only",
+        "asserts the POSIX databricks token script; Windows mints through Python",
+    ),
+    MarkerEntry(
+        "tests/inner/test_databricks_auth_command.py::test_an_explicit_fallback_still_chains_the_sdk_mint",
+        "posix_only",
+        "asserts the POSIX databricks token script; Windows mints through Python",
+    ),
+    MarkerEntry(
+        "tests/inner/test_databricks_auth_command.py::test_no_sidecar_falls_back_to_the_sdk_mint_not_the_broker",
+        "posix_only",
+        "asserts the POSIX databricks token script; Windows mints through Python",
+    ),
+    MarkerEntry(
+        "tests/inner/test_databricks_auth_command.py::test_the_broker_sidecar_becomes_the_fallback_for_the_connected_workspace",
+        "posix_only",
+        "asserts the POSIX databricks token script; Windows mints through Python",
+    ),
+    MarkerEntry(
+        "tests/inner/test_databricks_auth_command.py::test_the_connect_profile_tries_the_broker_then_the_sdk_fallback",
+        "posix_only",
+        "asserts the POSIX databricks token script; Windows mints through Python",
+    ),
+    MarkerEntry(
+        "tests/inner/test_databricks_auth_command.py::test_the_generated_helper_selects_by_profile_when_one_is_named",
+        "posix_only",
+        "asserts the POSIX databricks token script; Windows mints through Python",
+    ),
+    MarkerEntry(
+        "tests/inner/test_databricks_auth_command.py::test_the_sdk_fallback_selects_by_host_when_no_profile",
+        "posix_only",
+        "asserts the POSIX databricks token script; Windows mints through Python",
+    ),
+    MarkerEntry(
+        "tests/inner/test_proc_and_platform.py::test_normalize_interactive_shells_filters_and_deduplicates",
+        "posix_only",
+        "asserts POSIX shell names; Windows offers pwsh, powershell, cmd and Git Bash",
+    ),
+    MarkerEntry(
+        "tests/runner/test_session_resources.py::test_create_terminal_rejects_unavailable_native_shell",
+        "posix_only",
+        "relies on a POSIX $SHELL path; Windows shells resolve by name",
+    ),
+    MarkerEntry(
+        "tests/test_native_codex_provider.py::test_native_codex_inline_api_key_routes_to_declared_endpoint",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/test_native_codex_provider.py::test_native_codex_resolved_api_key_preserves_literal_dollars",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/test_native_codex_provider.py::test_provider_codex_overrides_coerce_chat_wire_to_responses",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/test_native_codex_provider.py::test_resolve_native_codex_launch_ambient_key_routes",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/test_native_codex_provider.py::test_resolve_native_codex_launch_key_default_routes_via_overrides",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
+    ),
+    MarkerEntry(
+        "tests/test_native_codex_provider.py::test_spec_provider_auth_routes_when_machine_has_nothing",
+        "posix_only",
+        "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
     ),
 )
 

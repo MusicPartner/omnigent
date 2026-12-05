@@ -40,6 +40,7 @@ _TOPICS = (
     "omnigent._fork.windows_policies",
     "omnigent._fork.windows_path_fixes",
     "omnigent._fork.windows_encoding",
+    "omnigent._fork.windows_processes",
     "omnigent._fork.picker_agents",
 )
 _ORIGINAL_ATTR = "__fork_original__"
