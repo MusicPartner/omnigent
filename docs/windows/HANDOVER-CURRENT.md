@@ -91,6 +91,8 @@ A round is one push plus its manual dispatches. **17 used, 8 left** (counting ro
 | 22 | `19397ef4c` | fork 47390635820, lint 47390642894, integration 47390649373, e2e 47390655926, e2e-ui 47390661666, docker 47390667517 | **release 0.24.0-win.20261204.2** clients; green except upstream-baseline E2E UI tests. Its server image was withdrawn (unpinned install got opentelemetry-api 1.46.0; every request failed) |
 | 23 | `d45301b62` | fork 47401106911, lint 47401112573, integration 47401120115, e2e 47401126034, e2e-ui 47401134686, docker 47401141910 | review fix batch (W-137); fork failed: PATH-only psmux lookup raised without psmux on the runner (fixed `687e41e05`); one Pi E2E flake |
 | 24 | `687e41e05` | fork 47405002058, lint 47405008117, integration 47405013162, e2e 47405018328, e2e-ui 47405023282, docker 47405028088 | psmux fallback; server image pinned to uv.lock with a /health smoke (`2cc6b0879`, image 0.24.0-win.20261204.3 deployed) |
+| 25 | `1de04ed99` | fork 47420124689, lint 47420131508, integration 47420136889, e2e 47420142946, e2e-ui 47420148603 (cancelled), docker 47420155036 | Copilot/ACP picker model choice, test-run cleanup; fork failed only the `console-attach` gate test (expected the old pass) and a Pi gateway timing flake |
+| 26 | `c2c85d09b` | fork 47423711570, lint 47423717474, integration 47423722814, e2e 47423727769, e2e-ui 47423733173, docker 47423739098 | **release 0.24.0-win.20261205** clients; green except the four upstream-baseline E2E UI tests (two `test_claude_model_picker`, two `test_native_codex_side_chat`); the Pi flake did not repeat |
 
 ## Next steps (in order)
 
