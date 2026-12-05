@@ -117,3 +117,22 @@ def test_helper_file_tools_roundtrip_cp1252(tmp_path: Path) -> None:
     assert edited.get("replacements") == 1, edited
     assert read["content"] == f"{SWEDISH}\nbar\n"
     assert target.read_bytes() == f"{SWEDISH}\nbar\n".encode("cp1252")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="CREATE_NO_WINDOW is a Windows flag")
+def test_run_isolated_children_get_a_hidden_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent.inner import _proc
+
+    seen: list[int] = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+        seen.append(int(kwargs.get("creationflags", 0)))  # type: ignore[call-overload]
+        return real_popen(*args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(_proc.subprocess, "Popen", recording_popen)
+    _proc.run_isolated([sys.executable, "-c", "pass"], capture_output=True, timeout=30)
+    assert seen and seen[0] & subprocess.CREATE_NO_WINDOW
+    assert seen[0] & subprocess.CREATE_NEW_PROCESS_GROUP
+    # Other spawns that use spawn_kwargs keep the caller's console.
+    assert not _proc.spawn_kwargs()["creationflags"] & subprocess.CREATE_NO_WINDOW

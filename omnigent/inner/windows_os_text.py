@@ -7,6 +7,7 @@ console OEM code page, then cp1252 instead of the helper's locale.
 
 from __future__ import annotations
 
+import contextvars
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -19,6 +20,11 @@ from omnigent.windows_text import (
     decode_text,
     encode_new_text,
     encode_text,
+)
+
+_CREATE_NO_WINDOW = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+_NO_WINDOW: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "omnigent_run_isolated_no_window", default=False
 )
 
 
@@ -151,13 +157,42 @@ def make_edit_impl(module: ModuleType) -> Callable[..., Any]:
     return _edit_impl
 
 
+def wrap_spawn_kwargs(original: Callable[[], dict[str, Any]]) -> Callable[[], dict[str, Any]]:
+    """Add ``CREATE_NO_WINDOW`` for children started by :func:`run_isolated` on Windows.
+
+    Its children capture their output and need no console; sharing the caller's let a CLI
+    such as ``pi`` retitle the host's terminal tab.
+    """
+
+    def spawn_kwargs() -> dict[str, Any]:
+        kwargs = original()
+        if _NO_WINDOW.get() and "creationflags" in kwargs:
+            kwargs = {**kwargs, "creationflags": kwargs["creationflags"] | _CREATE_NO_WINDOW}
+        return kwargs
+
+    return spawn_kwargs
+
+
 def wrap_run_isolated(original: Callable[..., Any]) -> Callable[..., Any]:
     """Return ``run_isolated`` whose text-mode output is decoded as console output.
 
     A ``text=True`` call without an explicit encoding runs in bytes mode and decodes
-    each stream with :func:`decode_console_output`, applying universal newlines.
+    each stream with :func:`decode_console_output`, applying universal newlines. The
+    child gets its own hidden console (see :func:`wrap_spawn_kwargs`).
     """
+    decoding = _wrap_decoding(original)
 
+    def run_isolated(*args: Any, **kwargs: Any) -> Any:
+        token = _NO_WINDOW.set(True)
+        try:
+            return decoding(*args, **kwargs)
+        finally:
+            _NO_WINDOW.reset(token)
+
+    return run_isolated
+
+
+def _wrap_decoding(original: Callable[..., Any]) -> Callable[..., Any]:
     def run_isolated(*args: Any, **kwargs: Any) -> Any:
         if not kwargs.get("text") or any(
             kwargs.get(name) for name in ("encoding", "errors", "universal_newlines")
@@ -189,4 +224,5 @@ __all__ = [
     "make_read_impl",
     "make_write_impl",
     "wrap_run_isolated",
+    "wrap_spawn_kwargs",
 ]

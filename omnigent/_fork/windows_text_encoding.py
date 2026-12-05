@@ -98,6 +98,23 @@ register(
         "decode shell output as UTF-8, then the console OEM code page, then cp1252",
     )
 )
+
+
+def _no_window_spawn_kwargs(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_text
+
+    return windows_os_text.wrap_spawn_kwargs(original)
+
+
+register(
+    Patch(
+        _PROC,
+        "spawn_kwargs",
+        _no_window_spawn_kwargs,
+        "5072bb17ebdafe15",
+        "give run_isolated children a hidden console so a CLI cannot retitle the host's tab",
+    )
+)
 register(
     Patch(
         _WORKSPACE_FS,
