@@ -28,6 +28,7 @@ def _isolated_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     monkeypatch.setattr(copilot_auth, "copilot_github_token_configured", lambda config=None: False)
     monkeypatch.setattr(copilot_auth, "copilot_github_host", lambda config=None: None)
     monkeypatch.setattr(harness_readiness, "_binary_availability_reason", lambda key: True)
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
     return home
 
 
@@ -233,3 +234,16 @@ def test_login_user_reads_the_last_login(_isolated_credentials: Path) -> None:
     assert copilot_cli_login.copilot_cli_login_user() is None
     _write_login(_isolated_credentials)
     assert copilot_cli_login.copilot_cli_login_user() == "someone"
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_readiness_needs_the_sdk_even_with_a_credential(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path, logged_in: bool
+) -> None:
+    if logged_in:
+        _write_login(_isolated_credentials)
+    else:
+        monkeypatch.setenv("GH_TOKEN", "gho_x")
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: False)
+
+    assert harness_readiness._harness_availability("copilot") == "binary-missing"

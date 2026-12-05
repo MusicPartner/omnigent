@@ -74,16 +74,26 @@ def _configured_host() -> str | None:
 def wrap_harness_availability(
     original: Callable[[str], Any],
 ) -> Callable[[str], Any]:
-    """Report Copilot ready when no token resolves but the CLI has a login."""
+    """Report Copilot ready when no token resolves but the CLI has a login.
+
+    Readiness also requires the ``github-copilot-sdk`` package: with a credential but no
+    SDK the harness was advertised as ready and every session failed at start.
+    """
 
     @functools.wraps(original)
     def wrapper(canonical: str) -> Any:
         result = original(canonical)
-        if result is True or not IS_WINDOWS:
+        if not IS_WINDOWS:
             return result
+        from omnigent.harness_availability import HARNESS_BINARY_MISSING
+        from omnigent.onboarding.copilot_auth import copilot_sdk_installed
         from omnigent.onboarding.harness_readiness import COPILOT_KEY
 
-        if canonical == COPILOT_KEY and copilot_cli_login_present(_configured_host()):
+        if canonical != COPILOT_KEY:
+            return result
+        if not copilot_sdk_installed():
+            return HARNESS_BINARY_MISSING
+        if result is not True and copilot_cli_login_present(_configured_host()):
             return True
         return result
 
