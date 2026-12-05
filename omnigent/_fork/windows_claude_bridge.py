@@ -223,6 +223,23 @@ register(
 )
 
 
+def _atomic_write_user_json(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent import windows_file_locks
+
+    return windows_file_locks.wrap_atomic_write_user_json(original)
+
+
+register(
+    Patch(
+        _BRIDGE,
+        "_atomic_write_user_json",
+        _atomic_write_user_json,
+        "be2c2d321d342ebe",
+        "retry the ~/.claude.json replace while another process holds the file",
+    )
+)
+
+
 def _wait_for_prompt_ready(original: Callable[..., Any], module: Any) -> Any:
     from omnigent.harnesses.claude_native.panel_diagnostics import wrap_wait_for_prompt_ready
 

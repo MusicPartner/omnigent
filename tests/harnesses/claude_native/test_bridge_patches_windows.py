@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from omnigent import windows_file_locks
 from omnigent._fork import patches
 from omnigent.harnesses.claude_native import bridge
 
@@ -84,3 +86,42 @@ def test_run_claude_native_reads_the_default_command_at_call_time(
     probe(command="")
     assert seen == ["first-claude", "second-claude"]
     assert original is not wrapped
+
+
+def test_claude_json_write_retries_a_blocked_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / ".claude.json"
+    target.write_text("{}", encoding="utf-8")
+    real_replace = windows_file_locks.os.replace
+    failures = iter([True, True])
+
+    def flaky_replace(source: str, destination: Path) -> None:
+        if next(failures, False):
+            raise PermissionError(5, "Access is denied")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(bridge, "IS_WINDOWS", True, raising=False)
+    monkeypatch.setattr(windows_file_locks, "IS_WINDOWS", True)
+    monkeypatch.setattr(windows_file_locks.os, "replace", flaky_replace)
+    monkeypatch.setattr(windows_file_locks, "_REPLACE_RETRY_SECONDS", 0)
+    bridge._atomic_write_user_json(
+        target, {"projects": {"C:/w": {"hasTrustDialogAccepted": True}}}
+    )
+    assert json.loads(target.read_text(encoding="utf-8"))["projects"]["C:/w"]
+    assert [path.name for path in tmp_path.iterdir()] == [".claude.json"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to replace an open file.")
+def test_claude_json_write_waits_for_a_reader_to_close_the_file(tmp_path: Path) -> None:
+    target = tmp_path / ".claude.json"
+    target.write_text("{}", encoding="utf-8")
+    handle = target.open("rb")
+    release = threading.Timer(0.2, handle.close)
+    release.start()
+    try:
+        bridge._atomic_write_user_json(target, {"hasCompletedOnboarding": True})
+    finally:
+        release.join()
+        handle.close()
+    assert json.loads(target.read_text(encoding="utf-8")) == {"hasCompletedOnboarding": True}

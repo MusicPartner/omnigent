@@ -49,6 +49,43 @@ def replace_with_retry(source: str, target: Path) -> None:
             time.sleep(_REPLACE_RETRY_SECONDS)
 
 
+def write_json_with_retry(path: Path, payload: Any) -> None:
+    """Atomically write ``payload`` as JSON, retrying a replace another process blocks."""
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = handle.name
+            json.dump(payload, handle, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        replace_with_retry(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                Path(temporary).unlink(missing_ok=True)
+
+
+def wrap_atomic_write_user_json(original: Callable[..., None]) -> Callable[..., None]:
+    """Survive Claude Code or another runner holding ``~/.claude.json`` open on Windows."""
+
+    @functools.wraps(original)
+    def atomic_write_user_json(path: Path, payload: Any) -> None:
+        if IS_WINDOWS:
+            write_json_with_retry(path, payload)
+        else:
+            original(path, payload)
+
+    return atomic_write_user_json
+
+
 def set_disabled_on_windows(module: Any, key: Any, disabled: bool) -> None:
     """Windows ``mcp_disabled_servers.set_disabled``: a file lock instead of ``flock``."""
     module._validate(key)
