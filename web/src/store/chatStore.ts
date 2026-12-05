@@ -252,11 +252,9 @@ import {
 import { toast } from "sonner";
 import {
   failStreamReadiness,
-  markStreamAttemptFailed,
-  markStreamAttemptStarted,
-  markStreamAwaitingReady,
   streamReadiness,
   tapStreamReady,
+  trackStreamOpen,
   waitForBoundStreamReady,
 } from "./forkSessionReady";
 
@@ -5851,7 +5849,6 @@ async function bindStream(
   // held by other tabs opens over budget (no slot) and raises the banner.
   await acquireStreamSlot(id, controller);
   if (isConversationDisposed(id)) {
-    failStreamReadiness(controller, new Error("conversation was disposed before stream startup"));
     // Switched away / evicted while awaiting the slot — don't open a dead
     // entry's stream, and hand any slot we took back to the origin.
     releaseOwnedStreamSlot(id, controller);
@@ -7491,7 +7488,6 @@ export async function startStreamPump(
       const onOuterAbort = () => attempt.abort();
       controller.signal.addEventListener("abort", onOuterAbort);
       presenceAttemptControllers.add(attempt);
-      markStreamAttemptStarted(controller);
       // Stamped from attempt start so the wake fast-path can also recycle
       // an open that has hung past the stale window, not just a dead body.
       streamAttemptActivity.set(attempt, Date.now());
@@ -7504,7 +7500,9 @@ export async function startStreamPump(
         const idle = presenceIdle.idleNow();
         let streamRes: Response;
         try {
-          streamRes = await openSessionStream(id, attempt.signal, { idle });
+          streamRes = await trackStreamOpen(controller, () =>
+            openSessionStream(id, attempt.signal, { idle }),
+          );
         } catch (err) {
           if (err instanceof Error && err.name === "AbortError") {
             if (controller.signal.aborted || isConversationDisposed(id)) break;
@@ -7514,7 +7512,6 @@ export async function startStreamPump(
           }
           if (isConversationDisposed(id)) break;
           console.warn(`Session ${id}: stream connect failed, will retry`, err);
-          markStreamAttemptFailed(controller);
           failedOpens += 1;
           // Offline failures are the network, not the sign-in, so only probe while online.
           if (navigator.onLine && (await streamSignInExpired(id, failedOpens, controller.signal))) {
@@ -7538,7 +7535,6 @@ export async function startStreamPump(
           // surfaces as offline liveness via ConnectionIndicator.
           if (streamRes.status === 401 || streamRes.status === 403) {
             console.warn(`Session ${id}: stream unavailable (${streamRes.status}), giving up`);
-            markStreamAttemptFailed(controller);
             failUnavailableStream(set, `stream unavailable (${streamRes.status})`);
             set({ status: "idle" });
             break;
@@ -7555,7 +7551,6 @@ export async function startStreamPump(
               );
               // Local lifecycle only — see the 401/403 branch above for why
               // `sessionStatus` is left to the server.
-              markStreamAttemptFailed(controller);
               finalizeActive(set, "failed", "stream unavailable (404)", null);
               set({ status: "idle" });
               break;
@@ -7563,12 +7558,10 @@ export async function startStreamPump(
             console.warn(
               `Session ${id}: stream open failed (404, attempt ${consecutive404s}/${MAX_TRANSIENT_404_RETRIES}), will retry`,
             );
-            markStreamAttemptFailed(controller);
             failedOpens += 1;
             continue;
           }
           console.warn(`Session ${id}: stream open failed (${streamRes.status}), will retry`);
-          markStreamAttemptFailed(controller);
           failedOpens += 1;
           continue;
         }
@@ -7587,7 +7580,6 @@ export async function startStreamPump(
             break;
           }
           console.warn(`Session ${id}: stream open returned '${contentType}', will retry`);
-          markStreamAttemptFailed(controller);
           failedOpens += 1;
           if (await streamSignInExpired(id, failedOpens, controller.signal)) {
             failUnavailableStream(set, null, SIGN_IN_NOTICE);
@@ -7597,7 +7589,6 @@ export async function startStreamPump(
           continue;
         }
 
-        markStreamAwaitingReady(controller);
         const reconnecting = hasConnected || hostReaddressed;
         const streamEpoch = streamRes.headers.get("x-omnigent-stream-epoch");
         if (!hasConnected) clearSseLog(id);

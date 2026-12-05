@@ -148,3 +148,30 @@ export function tapStreamReady(
     }),
   );
 }
+
+/**
+ * Open one stream attempt and record its outcome for `waitForStreamReady`:
+ * connecting while pending, failed on a network error or a non-SSE answer,
+ * awaiting the ready frame once a valid SSE response arrives. An aborted
+ * attempt leaves the state untouched; the pump settles readiness on exit.
+ */
+export async function trackStreamOpen(
+  controller: AbortController,
+  open: () => Promise<Response>,
+): Promise<Response> {
+  markStreamAttemptStarted(controller);
+  let response: Response;
+  try {
+    response = await open();
+  } catch (err) {
+    if (!(err instanceof Error && err.name === "AbortError")) markStreamAttemptFailed(controller);
+    throw err;
+  }
+  const contentType = response.headers.get("content-type") ?? "";
+  if (response.ok && response.body && contentType.toLowerCase().includes("text/event-stream")) {
+    markStreamAwaitingReady(controller);
+  } else {
+    markStreamAttemptFailed(controller);
+  }
+  return response;
+}
