@@ -34,7 +34,10 @@ def make_is_binary_file(module: ModuleType) -> Callable[[Path], bool]:
 
 
 def make_read_impl(module: ModuleType) -> Callable[..., Any]:
-    """Return ``_read_impl`` that decodes UTF-8 (BOM stripped) or cp1252 text."""
+    """Return ``_read_impl`` that decodes UTF-8 (BOM stripped) or cp1252 text.
+
+    The sniffed prefix picks the encoding: a UTF-8 prefix with invalid bytes later is binary.
+    """
 
     def _read_impl(path: Path, offset: int, limit: Any, max_bytes: int | None = None) -> Any:
         if offset < 1:
@@ -53,11 +56,17 @@ def make_read_impl(module: ModuleType) -> Callable[..., Any]:
             truncated = len(raw) > max_bytes
             raw = raw[:max_bytes]
         decoded = decode_text(raw, partial=truncated, normalize_newlines=False)
-        if decoded is None:
+        sniffed = decode_text(raw[: module._BINARY_SNIFF_BYTES], partial=True)
+        utf8_prefix = sniffed is not None and sniffed.encoding == "utf-8"
+        if decoded is None or (utf8_prefix and decoded.encoding != "utf-8"):
             # Text up front but binary further in: never return garbled text.
             return module._read_binary_impl(path, max_bytes)
+        text = decoded.text
+        if max_bytes is None:
+            # Uncapped reads use universal newlines, as ``Path.read_text`` does.
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
 
-        lines = decoded.text.splitlines(keepends=True)
+        lines = text.splitlines(keepends=True)
         start = offset - 1
         effective_limit = len(lines) if limit is None else limit
         resolved_limit = min(len(lines), start + effective_limit)

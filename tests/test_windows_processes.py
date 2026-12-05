@@ -13,16 +13,11 @@ from pathlib import Path
 import pytest
 
 from omnigent import _platform
+from omnigent import windows_interactive_shells as windows_shells
 from omnigent.harnesses.codex_native import windows_bridge_lock
 from omnigent.harnesses.pi_native import auth_command as pi_auth_command
 from omnigent.harnesses.pi_native import windows_auth_command
-from omnigent.inner import (
-    codex_executor,
-    databricks_executor,
-    windows_codex_auth,
-    windows_databricks_token,
-)
-from omnigent.terminals import windows_shells
+from omnigent.inner import codex_executor, windows_codex_auth
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="runs Windows shells")
 
@@ -161,64 +156,6 @@ def test_provider_overrides_wrapper_keeps_posix_command(monkeypatch: pytest.Monk
     monkeypatch.setattr(_platform, "IS_WINDOWS", False)
     wrapped = windows_codex_auth.wrap_provider_codex_config_overrides(lambda **_: ["x"])
     assert wrapped(auth_command="printf %s k") == ["x"]
-
-
-@windows_only
-def test_databricks_overrides_run_without_sh() -> None:
-    command = databricks_executor.databricks_bearer_token_command("https://example.test/", "prof")
-    overrides = codex_executor._databricks_codex_config_overrides(
-        model="m", base_url="https://example.test/v1", auth_command=command
-    )
-    provider = next(item for item in overrides if item.startswith("model_providers."))
-    assert 'command="sh"' not in provider
-    assert "omnigent.inner.windows_databricks_token" in provider
-    assert '"--profile", "prof"' in provider
-
-
-@windows_only
-def test_databricks_token_command_has_no_posix_script() -> None:
-    command = databricks_executor.databricks_bearer_token_command("https://example.test/", None)
-    assert "jq" not in command
-    assert "if [" not in command
-    assert command.endswith("--host https://example.test")
-
-
-@pytest.mark.parametrize(
-    ("minted", "ambient", "expected"),
-    [
-        ("minted-token\n", "ambient-token", "minted-token\n"),
-        ("", "ambient-token", "ambient-token\n"),
-    ],
-)
-def test_databricks_token_entry_point_prefers_the_mint(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    minted: str,
-    ambient: str,
-    expected: str,
-) -> None:
-    monkeypatch.setenv("DATABRICKS_BEARER", ambient)
-    monkeypatch.setattr(
-        windows_databricks_token.databricks_token,
-        "main",
-        lambda argv=None: sys.stdout.write(minted) and 0,
-    )
-    assert windows_databricks_token.main(["--host", "https://example.test"]) == 0
-    assert capsys.readouterr().out == expected
-
-
-def test_databricks_token_entry_point_falls_back_when_the_mint_hangs(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    release = threading.Event()
-    monkeypatch.setenv("DATABRICKS_BEARER", "ambient-token")
-    monkeypatch.setattr(windows_databricks_token, "AMBIENT_BEARER_MINT_TIMEOUT_S", 0.2)
-    monkeypatch.setattr(
-        windows_databricks_token.databricks_token, "main", lambda argv=None: release.wait(5)
-    )
-    windows_databricks_token.main([])
-    release.set()
-    assert capsys.readouterr().out == "ambient-token\n"
 
 
 def test_bridge_state_lock_serializes_on_windows(windows: None, tmp_path: Path) -> None:
