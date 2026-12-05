@@ -13,8 +13,8 @@ from typing import Any
 
 from omnigent.inner.codex_windows import native_codex_windows_sandbox
 from omnigent.inner.codex_windows_env import (
+    codex_hook_command_line,
     prepare_native_powershell_env,
-    shell_join,
     windows_hook_command,
 )
 from omnigent.native import shell as native_shell
@@ -81,7 +81,7 @@ def _wrap_route_turn_hook(
         hook = original(bridge_dir, python_executable, *args, **kwargs)
         if not native_shell.IS_WINDOWS:
             return hook
-        command = shell_join(shlex.split(hook["command"]))
+        command = codex_hook_command_line(shlex.split(hook["command"]))
         return {**hook, "command": command}
 
     return _codex_route_turn_hook

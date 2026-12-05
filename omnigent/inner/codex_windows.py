@@ -13,7 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS, resolve_cli_binary
-from omnigent.inner.codex_windows_env import prepare_native_powershell_env, shell_join
+from omnigent.inner.codex_windows_env import (
+    codex_hook_command_line,
+    prepare_native_powershell_env,
+)
 from omnigent.native import shell as native_shell
 
 
@@ -91,7 +94,9 @@ def wrap_router_hook_command(original: Callable[..., str]) -> Callable[..., str]
     def _codex_router_hook_command(*args: Any, **kwargs: Any) -> str:
         # The POSIX join round-trips exactly, so re-quote the same argv for Windows.
         command = original(*args, **kwargs)
-        return shell_join(shlex.split(command)) if native_shell.IS_WINDOWS else command
+        if not native_shell.IS_WINDOWS:
+            return command
+        return codex_hook_command_line(shlex.split(command))
 
     return _codex_router_hook_command
 
