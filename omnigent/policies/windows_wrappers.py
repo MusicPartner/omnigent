@@ -341,3 +341,46 @@ def wrap_ask_on_os_tools(evaluator: _Evaluator) -> _Evaluator:
         return verdict
 
     return wrapped
+
+
+def _with_updates_first(original: _Verdict, derived: _Verdict) -> _Verdict:
+    """Strictest verdict; on a tie keep the one carrying state updates (only one is applied)."""
+    if _rank(derived) != _rank(original):
+        return _strictest(original, derived)
+    if original is not None and original.get("state_updates"):
+        return original
+    return derived if derived is not None and derived.get("state_updates") else original
+
+
+def wrap_shell_alias(factory: Callable[..., Any]) -> Callable[..., Any]:
+    """Let rules written for ``Bash`` (CEL expressions, risk points) also judge other shells.
+
+    A PowerShell-family or Codex shell call (``WINDOWS_SHELL_TOOLS``) is evaluated as itself
+    and as the equivalent ``Bash`` call with POSIX-normalised command text; the stricter
+    verdict wins.
+    """
+
+    def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
+        del options
+
+        @functools.wraps(evaluator)
+        def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+            verdict = evaluator(event, *rest)
+            call = _tool_call(event)
+            if call is None or call[0] not in WINDOWS_SHELL_TOOLS:
+                return verdict
+            command = shell_command(call[1])
+            if command is None:
+                return verdict
+            try:
+                statements = analyze_command(command, powershell=True).commands
+            except Exception:
+                logger.exception("Windows shell analysis failed; judging the raw command")
+                statements = []
+            text = " ; ".join(statements) or _command_text(command)
+            derived = _derived_event(event, "Bash", {**call[1], "command": text})
+            return _with_updates_first(verdict, evaluator(derived, *rest))
+
+        return wrapped
+
+    return _wrap_factory(factory, wrap_evaluator)

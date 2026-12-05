@@ -61,6 +61,8 @@ def test_policy_patches_are_registered_and_installed() -> None:
         "github_policy",
         "gitlab_policy",
         "ask_on_os_tools",
+        "cel_policy",
+        "risk_score_policy",
     }
     for patch in _POLICY_PATCHES:
         assert patch.fingerprint == patches.fingerprint(patches.original_of(patch))
@@ -394,3 +396,43 @@ def test_env_split_string_runs_the_inner_command() -> None:
     event = {"type": "tool_call", "data": {"name": "Bash", "arguments": {"command": command}}}
 
     assert evaluator(event, {})["result"] == "DENY"
+
+
+def _shell_event(tool: str, command: object) -> dict[str, object]:
+    return {"type": "tool_call", "data": {"name": tool, "arguments": {"command": command}}}
+
+
+@pytest.mark.parametrize(
+    ("tool", "command"),
+    [
+        ("PowerShell", r"Remove-Item -Recurse -Force C:\work\x"),
+        ("shell", ["pwsh", "-Command", "Remove-Item -Recurse -Force x"]),
+        ("PowerShell", "rm -rf x"),
+    ],
+)
+def test_a_cel_rule_written_for_bash_also_judges_other_shells(tool: str, command: object) -> None:
+    from omnigent.policies.builtins.cel import cel_policy
+
+    evaluator = cel_policy(
+        expression=(
+            'event.type == "tool_call" && event.data.name == "Bash" '
+            '&& event.data.arguments.command.contains("rm -rf") '
+            '? {"result": "DENY", "reason": "no recursive deletes"} : null'
+        )
+    )
+
+    assert evaluator(_shell_event(tool, command))["result"] == "DENY"
+    assert evaluator(_shell_event(tool, "Get-ChildItem")) is None
+
+
+def test_risk_points_for_bash_count_powershell_once() -> None:
+    from omnigent.policies.builtins.risk_score import risk_score_policy
+
+    evaluator = risk_score_policy(threshold=100, tool_points={"Bash": 10})
+
+    verdict = evaluator(_shell_event("PowerShell", "Get-ChildItem"))
+
+    # One state update carrying the Bash points: the call is scored once, not twice.
+    assert verdict["result"] == "ALLOW"
+    assert len(verdict["state_updates"]) == 1
+    assert "10" in str(verdict["state_updates"][0])

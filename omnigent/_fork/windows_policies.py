@@ -37,6 +37,10 @@ def _ask_on_os_tools(original: Any, module: Any) -> Any:  # noqa: ARG001
     return _wrappers().wrap_ask_on_os_tools(original)
 
 
+def _shell_alias(original: Any, module: Any) -> Any:  # noqa: ARG001
+    return _wrappers().wrap_shell_alias(original)
+
+
 for _module, _attr, _factory, _fingerprint, _reason in (
     (
         "omnigent.policies.builtins.orchestration",
@@ -86,6 +90,20 @@ for _module, _attr, _factory, _fingerprint, _reason in (
         _ask_on_os_tools,
         "ca90aa42cd32a127",
         "ask for PowerShell-family shells and apply_patch",
+    ),
+    (
+        "omnigent.policies.builtins.cel",
+        "cel_policy",
+        _shell_alias,
+        "40ae68d88413c52b",
+        "judge PowerShell and Codex shell calls as Bash too",
+    ),
+    (
+        "omnigent.policies.builtins.risk_score",
+        "risk_score_policy",
+        _shell_alias,
+        "3c8cd2160e0c7b43",
+        "score PowerShell and Codex shell calls as Bash too",
     ),
 ):
     register(Patch(_module, _attr, _factory, _fingerprint, _reason))
