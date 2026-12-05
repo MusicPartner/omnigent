@@ -1,0 +1,335 @@
+"""Fork-owned wrappers that extend built-in policies to PowerShell, cmd and apply_patch.
+
+Each wrapper evaluates the upstream handler on the original event and on derived
+events, then returns the strictest verdict (DENY > ASK > ALLOW > abstain) with the
+upstream verdict shape. Registered in ``omnigent/_fork/windows_policies.py``.
+"""
+
+from __future__ import annotations
+
+import functools
+import inspect
+import logging
+import re
+from collections.abc import Callable, Collection, Mapping
+from typing import Any
+
+from omnigent.policies.builtins._shell import SHELL_TOOLS
+from omnigent.policies.windows_shell import WINDOWS_SHELL_TOOLS, ShellAnalysis, analyze_command
+
+logger = logging.getLogger(__name__)
+
+_Verdict = dict[str, Any] | None  # type: ignore[explicit-any]
+_Event = dict[str, Any]  # type: ignore[explicit-any]
+_Evaluator = Callable[..., Any]
+
+_RANK = {"DENY": 3, "ASK": 2, "ALLOW": 1}
+_PATCH_TOOL_NAMES = frozenset({"apply_patch", "applypatch"})
+_PATCH_PATH_LINE = re.compile(
+    r"^\*\*\*\s+(?:Add File|Update File|Delete File|Move to):\s*(?P<path>.+?)\s*$", re.M
+)
+_PATCH_TEXT_KEYS = ("command", "input", "patch", "diff")
+_PATH_KEYS = ("path", "file_path", "notebook_path")
+# Written to a derived write event when a patch names no path, so path guards fail closed.
+_UNKNOWN_PATCH_PATH = "/"
+
+
+def _rank(verdict: _Verdict) -> int:
+    return 0 if verdict is None else _RANK.get(str(verdict.get("result")), 1)
+
+
+def _strictest(current: _Verdict, candidate: _Verdict) -> _Verdict:
+    return candidate if _rank(candidate) > _rank(current) else current
+
+
+def _tool_call(event: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:  # type: ignore[explicit-any]
+    if event.get("type") != "tool_call":
+        return None
+    data = event.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str):
+        return None
+    arguments = data.get("arguments")
+    return data["name"], arguments if isinstance(arguments, dict) else {}
+
+
+def _derived_event(event: Mapping[str, Any], name: str, arguments: dict[str, Any]) -> _Event:  # type: ignore[explicit-any]
+    data = {**event["data"], "name": name, "arguments": arguments}
+    return {**event, "target": name, "data": data}
+
+
+def shell_command(arguments: Mapping[str, Any]) -> str | list[str] | None:  # type: ignore[explicit-any]
+    """Return the command text or argv of a shell tool call, or ``None``."""
+    for key in ("command", "cmd"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+        if isinstance(value, list) and value and all(isinstance(part, str) for part in value):
+            return value
+    return None
+
+
+def patch_paths(arguments: Mapping[str, Any]) -> list[str]:  # type: ignore[explicit-any]
+    """Return the file paths an ``apply_patch`` call touches."""
+    paths: list[str] = []
+    for key in _PATCH_TEXT_KEYS:
+        text = arguments.get(key)
+        if isinstance(text, str):
+            paths.extend(match.group("path") for match in _PATCH_PATH_LINE.finditer(text))
+    changes = arguments.get("changes")
+    entries = changes.items() if isinstance(changes, dict) else enumerate(changes or [])
+    for key, change in entries:
+        if isinstance(key, str):
+            paths.append(key)
+        if isinstance(change, dict):
+            kind = change.get("kind")
+            for candidate in (
+                change.get("path"),
+                kind.get("move_path") if isinstance(kind, dict) else None,
+            ):
+                if isinstance(candidate, str):
+                    paths.append(candidate)
+    paths.extend(
+        value for key in ("path", "file_path") if isinstance(value := arguments.get(key), str)
+    )
+    return list(dict.fromkeys(paths))
+
+
+def _is_patch_tool(name: str) -> bool:
+    return name.lower() in _PATCH_TOOL_NAMES
+
+
+def _patch_write_events(event: Mapping[str, Any]) -> list[_Event] | None:  # type: ignore[explicit-any]
+    """Derive one ``Write`` event per path of an ``apply_patch`` call."""
+    call = _tool_call(event)
+    if call is None or not _is_patch_tool(call[0]):
+        return None
+    paths = patch_paths(call[1]) or [_UNKNOWN_PATCH_PATH]
+    return [_derived_event(event, "Write", {"file_path": path}) for path in paths]
+
+
+def _annotated(verdict: _Verdict, command: str) -> _Verdict:
+    if verdict is None or not isinstance(verdict.get("reason"), str):
+        return verdict
+    return {**verdict, "reason": f"{verdict['reason']} (normalized from: {command[:200]!r})"}
+
+
+def _command_text(command: str | list[str]) -> str:
+    return command if isinstance(command, str) else " ".join(command)
+
+
+def _gated_tool_name(tool: str, gated_tools: Collection[str]) -> str | None:
+    """Pick the shell tool name a derived event uses, or ``None`` when the policy skips it."""
+    if "Bash" in gated_tools:
+        return "Bash"
+    return tool if tool in gated_tools else None
+
+
+def _shell_evaluator(
+    evaluator: _Evaluator,
+    gated_tools: Collection[str],
+    *,
+    disk_deny_reason: str | None,
+    defer_path_heads: bool = False,
+) -> _Evaluator:
+    """Wrap a shell-gating evaluator so Windows command forms get the POSIX verdict."""
+
+    @functools.wraps(evaluator)
+    def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+        verdict = evaluator(event, *rest)
+        call = _tool_call(event)
+        if call is None or call[0] not in SHELL_TOOLS | WINDOWS_SHELL_TOOLS:
+            return verdict
+        tool_name = _gated_tool_name(call[0], gated_tools)
+        command = shell_command(call[1])
+        if tool_name is None or command is None:
+            return verdict
+        powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS
+        try:
+            analysis = analyze_command(
+                command, powershell=powershell, skip_path_heads=defer_path_heads and not powershell
+            )
+        except Exception:  # an analysis bug must not let the command through unchecked
+            logger.exception("Windows shell analysis failed; asking instead")
+            return _strictest(
+                verdict,
+                {
+                    "result": "ASK",
+                    "reason": "Could not analyse the shell command. Approve to run it?",
+                },
+            )
+        return _fold_analysis(
+            verdict, evaluator, event, rest, tool_name, command, analysis, disk_deny_reason
+        )
+
+    return wrapped
+
+
+def _fold_analysis(
+    verdict: _Verdict,
+    evaluator: _Evaluator,
+    event: _Event,
+    rest: tuple[Any, ...],
+    tool_name: str,
+    command: str | list[str],
+    analysis: ShellAnalysis,
+    disk_deny_reason: str | None,
+) -> _Verdict:
+    text = _command_text(command)
+    if analysis.commands:
+        derived = _derived_event(event, tool_name, {"command": " ; ".join(analysis.commands)})
+        verdict = _strictest(verdict, _annotated(evaluator(derived, *rest), text))
+    if disk_deny_reason is not None and analysis.disk_destruction:
+        statement = analysis.disk_destruction[0]
+        verdict = _strictest(
+            verdict,
+            {"result": "DENY", "reason": f"{disk_deny_reason} (irreversible: {statement!r})"},
+        )
+    if analysis.unanalysable:
+        reasons = "; ".join(analysis.unanalysable)
+        verdict = _strictest(
+            verdict,
+            {
+                "result": "ASK",
+                "reason": f"Could not analyse the shell command ({reasons}). Approve to run it?",
+            },
+        )
+    return verdict
+
+
+def _wrap_factory(
+    factory: Callable[..., Any],
+    wrap_evaluator: Callable[[_Evaluator, dict[str, Any]], _Evaluator],  # type: ignore[explicit-any]
+) -> Callable[..., Any]:
+    """Wrap a policy factory: build the upstream evaluator, then wrap it with the bound options."""
+    signature = inspect.signature(factory)
+
+    @functools.wraps(factory)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:  # type: ignore[explicit-any]
+        evaluator = factory(*args, **kwargs)
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        return wrap_evaluator(evaluator, dict(bound.arguments))
+
+    return wrapped
+
+
+def _configured_shell_tools(options: Mapping[str, Any]) -> frozenset[str]:  # type: ignore[explicit-any]
+    configured = options.get("shell_tools")
+    return frozenset(SHELL_TOOLS if configured is None else configured)
+
+
+def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
+    """Make ``blast_radius`` classify Windows shell forms and DENY disk destruction."""
+    return _wrap_factory(
+        factory,
+        lambda evaluator, options: _shell_evaluator(
+            evaluator, SHELL_TOOLS, disk_deny_reason=str(options["deny_reason"])
+        ),
+    )
+
+
+def wrap_shell_gate(
+    factory: Callable[..., Any], *, defer_path_heads: bool = False
+) -> Callable[..., Any]:
+    """Make a ``shell_tools``-configured gate (git, gh, glab, cd) see Windows shell forms.
+
+    :param defer_path_heads: Leave Windows-path executables on POSIX tools to the
+        upstream policy (GitLab already asks about every backslash path).
+    """
+    return _wrap_factory(
+        factory,
+        lambda evaluator, options: _shell_evaluator(
+            evaluator,
+            _configured_shell_tools(options),
+            disk_deny_reason=None,
+            defer_path_heads=defer_path_heads,
+        ),
+    )
+
+
+def wrap_read_only_os(factory: Callable[..., Any]) -> Callable[..., Any]:
+    """Make ``read_only_os`` deny ``apply_patch`` like any native write."""
+
+    def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
+        del options
+
+        @functools.wraps(evaluator)
+        def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+            verdict = evaluator(event, *rest)
+            for derived in _patch_write_events(event) or []:
+                verdict = _strictest(verdict, evaluator(derived, *rest))
+            return verdict
+
+        return wrapped
+
+    return _wrap_factory(factory, wrap_evaluator)
+
+
+def _forward_slash_paths(arguments: dict[str, Any]) -> dict[str, Any]:  # type: ignore[explicit-any]
+    """Spell backslash paths with ``/`` unless they hold a ``..`` segment (kept for upstream)."""
+    converted = dict(arguments)
+    for key in _PATH_KEYS:
+        value = converted.get(key)
+        if isinstance(value, str) and "\\" in value:
+            slashed = value.replace("\\", "/")
+            if ".." not in slashed.split("/"):
+                converted[key] = slashed
+    return converted
+
+
+def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
+    """Make ``worktree_guard`` accept in-tree ``\\`` paths and gate ``apply_patch`` paths."""
+
+    def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
+        del options
+
+        @functools.wraps(evaluator)
+        def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+            patch_events = _patch_write_events(event)
+            if patch_events is not None:
+                verdict: _Verdict = evaluator(event, *rest)
+                for derived in patch_events:
+                    arguments = _forward_slash_paths(derived["data"]["arguments"])
+                    verdict = _strictest(
+                        verdict,
+                        evaluator(_derived_event(derived, "Write", arguments), *rest),
+                    )
+                return verdict
+            call = _tool_call(event)
+            if call is None:
+                return evaluator(event, *rest)
+            return evaluator(_derived_event(event, call[0], _forward_slash_paths(call[1])), *rest)
+
+        return wrapped
+
+    return _wrap_factory(factory, wrap_evaluator)
+
+
+def wrap_ask_on_os_tools(evaluator: _Evaluator) -> _Evaluator:
+    """Make ``ask_on_os_tools`` ASK for PowerShell-family shells and ``apply_patch``."""
+
+    @functools.wraps(evaluator)
+    def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+        call = _tool_call(event)
+        if call is None:
+            return evaluator(event, *rest)
+        name, arguments = call
+        if _is_patch_tool(name):
+            preview = ", ".join(patch_paths(arguments))
+            aliased = _derived_event(event, "Write", {"file_path": preview})
+        elif name in WINDOWS_SHELL_TOOLS - SHELL_TOOLS:
+            command = shell_command(arguments)
+            aliased = _derived_event(
+                event, "Bash", {"command": "" if command is None else _command_text(command)}
+            )
+        else:
+            return evaluator(event, *rest)
+        verdict = evaluator(aliased, *rest)
+        if verdict is not None and isinstance(verdict.get("reason"), str):
+            reason = verdict["reason"].replace(
+                f"call {aliased['data']['name']}(", f"call {name}(", 1
+            )
+            verdict = {**verdict, "reason": reason}
+        return verdict
+
+    return wrapped

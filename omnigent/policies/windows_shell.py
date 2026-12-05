@@ -1,0 +1,494 @@
+"""Fork-owned classifier that maps PowerShell, cmd and Windows wrapper commands to POSIX.
+
+The built-in shell policies parse bash only. This module turns a Windows-shaped
+command into POSIX-equivalent command strings the existing policy logic already
+classifies (``Remove-Item -Recurse C:\\x`` becomes ``rm -rf /x``), and reports what
+it cannot analyse. It is platform-neutral: policies run on the server, which may
+be Linux, so nothing here keys on the host OS.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import re
+import shlex
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+# Tools that run a shell command; a superset of the upstream SHELL_TOOLS on Windows.
+WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
+    {"PowerShell", "powershell", "pwsh", "shell", "shell_command", "exec_command", "local_shell"}
+)
+
+_MAX_NESTING = 4
+_POWERSHELL_ESCAPE = "`"
+_CMD_ESCAPE = "^"
+_UNQUOTED_BREAKS = ";|&\n(){}"
+
+_REMOVE_VERBS = frozenset({"remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"})
+_CMD_REMOVE_VERBS = frozenset({"del", "erase", "rd", "rmdir"})
+_CD_VERBS = frozenset({"cd", "chdir", "sl", "set-location", "push-location", "pushd"})
+_PUSH_VERBS = frozenset({"push-location", "pushd"})
+_POP_VERBS = frozenset({"pop-location", "popd"})
+_DISK_VERBS = frozenset(
+    {"format-volume", "clear-disk", "remove-partition", "initialize-disk", "diskpart"}
+)
+_OPAQUE_VERBS = frozenset(
+    {"iex", "invoke-expression", "start-process", "start", "saps", "invoke-command", "icm"}
+)
+_SHELL_INTERPRETERS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_POWERSHELL_HOSTS = frozenset({"powershell", "pwsh"})
+_EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
+_GIT_PATH_OPTIONS = frozenset({"-C", "--git-dir", "--work-tree"})
+
+# Parameters of Remove-Item / Set-Location that take a value.
+_POWERSHELL_VALUE_PARAMETERS = frozenset(
+    {
+        "-path",
+        "-literalpath",
+        "-include",
+        "-exclude",
+        "-filter",
+        "-credential",
+        "-stream",
+        "-erroraction",
+        "-ea",
+    }
+)
+_POWERSHELL_PATH_PARAMETERS = frozenset({"-path", "-literalpath"})
+_POWERSHELL_HOST_VALUE_FLAGS = (
+    "executionpolicy",
+    "windowstyle",
+    "version",
+    "outputformat",
+    "inputformat",
+    "configurationname",
+    "custompipename",
+    "settingsfile",
+)
+
+_TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"\[\s*(?:system\.)?environment\s*\]\s*::\s*currentdirectory", re.I),
+        "[Environment]::CurrentDirectory changes the working directory",
+    ),
+    (
+        re.compile(r"setcurrentdirectory", re.I),
+        "SetCurrentDirectory changes the working directory",
+    ),
+    (re.compile(r"-workingdirectory\b", re.I), "-WorkingDirectory changes the working directory"),
+    (
+        re.compile(r"\[\s*(?:system\.)?io\.(?:directory|file)\s*\]\s*::\s*delete", re.I),
+        "a direct .NET delete cannot be analysed",
+    ),
+)
+_ENVIRONMENT_REFERENCE = re.compile(
+    r"%(?P<percent>[^%\s]+)%|\$\{?env:(?P<powershell>[A-Za-z_][A-Za-z0-9_()]*)\}?",
+    re.I,
+)
+# Environment variables that name a critical location, mapped to a spelling
+# :func:`to_posix_path` understands.
+_ENVIRONMENT_PATHS: dict[str, str] = {
+    "userprofile": "~",
+    "home": "~",
+    "homepath": "~",
+    "systemroot": "C:\\Windows",
+    "windir": "C:\\Windows",
+    "programfiles": "C:\\Program Files",
+    "programfiles(x86)": "C:\\Program Files (x86)",
+    "programw6432": "C:\\Program Files",
+    "programdata": "C:\\ProgramData",
+    "systemdrive": "C:",
+    "homedrive": "C:",
+}
+_DRIVE_PATH = re.compile(r"^(?P<drive>[A-Za-z]):(?P<rest>[/\\].*)?$")
+# Git-bash / WSL / Cygwin spellings of a drive: ``/c``, ``/mnt/c/x``, ``/cygdrive/c``.
+_POSIX_DRIVE_PATH = re.compile(r"^/(?:(?:mnt|cygdrive)/)?(?P<drive>[A-Za-z])(?P<rest>/.*)?$")
+_CMD_FLAGS = re.compile(r"^(?:/[sqfpa](?::\w+)?)+$", re.I)
+_CMD_RUN_FLAG = re.compile(r"^/[ckr]", re.I)
+_CD_GLUED = re.compile(r"^(?P<verb>cd|chdir)(?=\.\.|[\\/])", re.I)
+_SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
+_DRIVE_ARGUMENT = re.compile(r"^[A-Za-z]:")
+
+
+@dataclass
+class ShellAnalysis:
+    """What the classifier found in one command.
+
+    :param commands: POSIX-equivalent statements, e.g. ``["rm -rf /x"]``.
+    :param unanalysable: Reasons the command hides behaviour that cannot be inspected.
+    :param disk_destruction: Statements that format, wipe or repartition a disk.
+    :param skip_path_heads: See :func:`analyze_command`.
+    """
+
+    commands: list[str] = field(default_factory=list)
+    unanalysable: list[str] = field(default_factory=list)
+    disk_destruction: list[str] = field(default_factory=list)
+    skip_path_heads: bool = False
+
+
+def analyze_command(
+    command: str | Sequence[str],
+    *,
+    powershell: bool = False,
+    skip_path_heads: bool = False,
+) -> ShellAnalysis:
+    """Normalise a PowerShell / cmd / wrapper command (string or argv) to POSIX statements.
+
+    Statements the POSIX parser already reads the same way are left out unless the
+    shell is PowerShell, whose quoting and separators differ from POSIX.
+
+    :param command: The command text, or an argv list such as
+        ``["pwsh", "-Command", "Remove-Item -Recurse x"]``.
+    :param powershell: ``True`` when the tool is a PowerShell-family shell: every
+        statement is emitted, not only the ones that needed translation.
+    :param skip_path_heads: Leave statements whose executable is a drive path
+        to the upstream policy, which asks about them itself.
+    :returns: The derived POSIX statements plus anything unanalysable.
+    """
+    analysis = ShellAnalysis(skip_path_heads=skip_path_heads)
+    if isinstance(command, str):
+        _analyze_text(command, _POWERSHELL_ESCAPE, analysis, 0, powershell)
+    elif len(command) == 1:
+        _analyze_text(str(command[0]), _POWERSHELL_ESCAPE, analysis, 0, powershell)
+    elif command:
+        _map_statement([str(part) for part in command], analysis, 0, powershell)
+    return analysis
+
+
+def to_posix_path(path: str) -> str:
+    """Map a Windows path to a form the POSIX path rules already judge correctly.
+
+    Drive roots and the Windows / Program Files trees map to ``/`` and ``/usr/...``
+    (catastrophic), ``C:\\Users`` to ``/home``, home-directory variables to ``~``,
+    and any other drive path to the same path without its drive.
+
+    :param path: A path token, e.g. ``C:\\work\\x`` or ``$env:USERPROFILE``.
+    :returns: The POSIX spelling, e.g. ``/work/x`` or ``~``.
+    """
+    text = _ENVIRONMENT_REFERENCE.sub(_expand_environment, path.strip())
+    if text.startswith("\\\\?\\"):
+        text = text[4:]
+    text = text.replace("\\", "/") if "\\" in text else text
+    drive_match = _DRIVE_PATH.match(text) or _POSIX_DRIVE_PATH.match(text)
+    if drive_match is None:
+        return text
+    rest = (drive_match.group("rest") or "").rstrip("/")
+    segments = [segment for segment in rest.split("/") if segment]
+    if not segments:
+        return "/"
+    first = segments[0].lower()
+    if first == "windows" or first.startswith(("program files", "programdata")):
+        return "/usr/" + "/".join(segments)
+    if first == "users":
+        return "/".join(["/home", *segments[1:]])
+    return "/" + "/".join(segments)
+
+
+def _expand_environment(match: re.Match[str]) -> str:
+    name = (match.group("percent") or match.group("powershell")).lower()
+    return _ENVIRONMENT_PATHS.get(name, match.group(0))
+
+
+def split_statements(text: str, *, escape: str) -> list[list[str]]:
+    """Split a PowerShell / cmd command line into statements of unquoted tokens.
+
+    A backslash is literal; *escape* (backtick for PowerShell, caret for cmd) is the
+    escape character. ``;`` ``&`` ``&&`` ``||`` ``|``, newlines and grouping
+    brackets all end a statement.
+
+    :param text: The command line.
+    :param escape: The dialect's escape character.
+    :returns: One token list per non-empty statement.
+    """
+    statements: list[list[str]] = []
+    tokens: list[str] = []
+    word: list[str] = []
+    in_word = False
+    in_braced_variable = False
+    quote: str | None = None
+    single_quotes = escape == _POWERSHELL_ESCAPE
+
+    def flush_word() -> None:
+        nonlocal in_word
+        if in_word:
+            tokens.append("".join(word))
+            word.clear()
+            in_word = False
+
+    def flush_statement() -> None:
+        flush_word()
+        if tokens:
+            statements.append(list(tokens))
+            tokens.clear()
+
+    index = 0
+    while index < len(text):
+        char = text[index]
+        following = text[index + 1] if index + 1 < len(text) else ""
+        if quote is not None:
+            if char == quote:
+                quote = None
+            elif char == escape and quote == '"' and following:
+                word.append(following)
+                index += 1
+            else:
+                word.append(char)
+        elif char == '"' or (char == "'" and single_quotes):
+            quote = char
+            in_word = True
+        elif char == escape and following:
+            if following != "\n":
+                word.append(following)
+                in_word = True
+            index += 1
+        elif char == "#" and not in_word and single_quotes:
+            newline = text.find("\n", index)
+            index = len(text) if newline < 0 else newline - 1
+        elif char == "{" and word and word[-1] == "$":
+            word.append(char)
+            in_braced_variable = True
+        elif char == "}" and in_braced_variable:
+            word.append(char)
+            in_braced_variable = False
+        elif char in _UNQUOTED_BREAKS:
+            if char == "(" and word == ["$"]:
+                word.clear()
+                in_word = False
+            flush_statement()
+        elif char.isspace():
+            flush_word()
+        else:
+            word.append(char)
+            in_word = True
+        index += 1
+    flush_statement()
+    return statements
+
+
+def _analyze_text(
+    text: str, escape: str, analysis: ShellAnalysis, depth: int, emit_all: bool = True
+) -> None:
+    if depth > _MAX_NESTING:
+        analysis.unanalysable.append("the command nests shells too deeply")
+        return
+    for pattern, reason in _TEXT_HAZARDS:
+        if pattern.search(text) and reason not in analysis.unanalysable:
+            analysis.unanalysable.append(reason)
+    for tokens in split_statements(text, escape=escape):
+        _map_statement(tokens, analysis, depth, emit_all)
+
+
+def _command_name(token: str) -> str:
+    """Return the casefolded basename of an executable token without its extension."""
+    name = re.split(r"[\\/]", token)[-1].lower()
+    for suffix in _EXECUTABLE_SUFFIXES:
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _map_statement(tokens: list[str], analysis: ShellAnalysis, depth: int, emit_all: bool) -> None:
+    glued = _CD_GLUED.match(tokens[0])
+    if glued is not None:
+        tokens = [glued.group("verb"), tokens[0][glued.end() :], *tokens[1:]]
+    name = _command_name(tokens[0])
+    arguments = tokens[1:]
+    if tokens[0] == "$" or not name:
+        return
+    if tokens[0].startswith("$") and "=" not in tokens[0]:
+        analysis.unanalysable.append(f"the dynamic command {tokens[0]!r} cannot be analysed")
+        return
+    if name in _OPAQUE_VERBS:
+        analysis.unanalysable.append(f"{name} runs code that cannot be analysed")
+    elif name in _DISK_VERBS or (name == "format" and any(map(_DRIVE_ARGUMENT.match, arguments))):
+        analysis.disk_destruction.append(" ".join(tokens))
+    elif name in _REMOVE_VERBS:
+        _map_remove(name, arguments, analysis)
+    elif name in _CD_VERBS:
+        _map_change_directory(name, arguments, analysis)
+    elif name in _POP_VERBS:
+        analysis.commands.append("popd")
+    elif name == "cmd":
+        _map_cmd(arguments, analysis, depth)
+    elif name in _POWERSHELL_HOSTS:
+        _map_powershell_host(arguments, analysis, depth)
+    elif name == "wsl":
+        _map_wsl(arguments, analysis, depth)
+    elif name in _SHELL_INTERPRETERS:
+        _map_shell_interpreter(name, arguments, analysis, depth)
+    else:
+        converted = _convert_git_paths(arguments) if name == "git" else arguments
+        translated = name != tokens[0] or converted != arguments
+        has_path_head = re.search(r"[\\/]", tokens[0]) is not None
+        if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
+            analysis.commands.append(shlex.join([name, *converted]))
+
+
+def _is_recursive_flag(token: str) -> bool:
+    lowered = token.lower()
+    if lowered.startswith("--"):
+        return lowered == "--recursive"
+    if not lowered.startswith("-") or len(lowered) < 2:
+        return False
+    body = lowered[1:]
+    if "recurse".startswith(body):
+        return True
+    return body.isalpha() and len(body) <= 4 and "r" in body
+
+
+def _map_remove(name: str, arguments: list[str], analysis: ShellAnalysis) -> None:
+    cmd_style = name in _CMD_REMOVE_VERBS
+    recursive = False
+    targets: list[str] = []
+    index = 0
+    while index < len(arguments):
+        token = arguments[index]
+        lowered = token.lower()
+        if token == "--":
+            targets.extend(arguments[index + 1 :])
+            break
+        if cmd_style and _CMD_FLAGS.fullmatch(token):
+            recursive = recursive or "/s" in lowered
+        elif lowered in _POWERSHELL_VALUE_PARAMETERS:
+            if lowered in _POWERSHELL_PATH_PARAMETERS and index + 1 < len(arguments):
+                targets.append(arguments[index + 1])
+            index += 1
+        elif token.startswith("-") and len(token) > 1:
+            recursive = recursive or _is_recursive_flag(token)
+        else:
+            targets.extend(part for part in token.split(",") if part)
+        index += 1
+    converted = [to_posix_path(target) for target in targets]
+    separator = ["--"] if any(target.startswith("-") for target in converted) else []
+    flags = ["-rf"] if recursive else []
+    analysis.commands.append(shlex.join(["rm", *flags, *separator, *converted]))
+
+
+def _map_change_directory(name: str, arguments: list[str], analysis: ShellAnalysis) -> None:
+    target: str | None = None
+    index = 0
+    while index < len(arguments):
+        lowered = arguments[index].lower()
+        if lowered in _POWERSHELL_PATH_PARAMETERS and index + 1 < len(arguments):
+            target = arguments[index + 1]
+            break
+        if lowered == "/d" or arguments[index].startswith("-"):
+            index += 1
+            continue
+        target = arguments[index]
+        break
+    verb = "pushd" if name in _PUSH_VERBS else "cd"
+    analysis.commands.append(shlex.join([verb, *([to_posix_path(target)] if target else [])]))
+
+
+def _convert_git_paths(arguments: list[str]) -> list[str]:
+    converted: list[str] = []
+    convert_next = False
+    for token in arguments:
+        if convert_next:
+            token = to_posix_path(token)
+        convert_next = token in _GIT_PATH_OPTIONS
+        converted.append(token)
+    return converted
+
+
+def _join_command_tokens(tokens: list[str]) -> str:
+    """Rebuild a command line from tokens; a single token is already a full command."""
+    return tokens[0] if len(tokens) == 1 else subprocess.list2cmdline(tokens)
+
+
+def _map_cmd(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
+    for index, token in enumerate(arguments):
+        if _CMD_RUN_FLAG.match(token):
+            glued = token[2:]
+            inner = ([glued] if glued else []) + arguments[index + 1 :]
+            if inner:
+                _analyze_text(_join_command_tokens(inner), _CMD_ESCAPE, analysis, depth + 1)
+            return
+
+
+def _powershell_flag(token: str) -> str | None:
+    """Return the lowercase body of a ``-flag`` / ``/flag`` token, or ``None``."""
+    if len(token) > 1 and token[0] in "-/" and token[1].isalpha():
+        return token[1:].lower()
+    return None
+
+
+def _map_powershell_host(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
+    index = 0
+    while index < len(arguments):
+        body = _powershell_flag(arguments[index])
+        index += 1
+        if body is None:
+            _analyze_text(
+                _join_command_tokens(arguments[index - 1 :]),
+                _POWERSHELL_ESCAPE,
+                analysis,
+                depth + 1,
+            )
+            return
+        if body in {"workingdirectory", "wd"}:
+            analysis.unanalysable.append("-WorkingDirectory changes the working directory")
+            index += 1
+        elif "file".startswith(body):
+            analysis.unanalysable.append("-File runs a script that cannot be analysed")
+            return
+        elif "command".startswith(body):
+            inner = arguments[index:]
+            if not inner or inner == ["-"]:
+                analysis.unanalysable.append("the command is read from stdin")
+            else:
+                _analyze_text(_join_command_tokens(inner), _POWERSHELL_ESCAPE, analysis, depth + 1)
+            return
+        elif body == "ec" or "encodedcommand".startswith(body):
+            _map_encoded_command(arguments[index : index + 1], analysis, depth)
+            return
+        elif body == "ep" or any(name.startswith(body) for name in _POWERSHELL_HOST_VALUE_FLAGS):
+            index += 1
+
+
+def _map_encoded_command(values: list[str], analysis: ShellAnalysis, depth: int) -> None:
+    try:
+        decoded = base64.b64decode(values[0], validate=True).decode("utf-16-le")
+    except (IndexError, ValueError, binascii.Error):
+        analysis.unanalysable.append("-EncodedCommand could not be decoded")
+        return
+    _analyze_text(decoded, _POWERSHELL_ESCAPE, analysis, depth + 1)
+
+
+def _map_wsl(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
+    index = 0
+    while index < len(arguments) and arguments[index].startswith("-"):
+        flag = arguments[index]
+        index += 1
+        if flag in {"--", "-e", "--exec"}:
+            break
+        if flag == "--cd":
+            analysis.unanalysable.append("wsl --cd changes the working directory")
+            index += 1
+        elif flag in {"-d", "--distribution", "-u", "--user", "--shell-type"}:
+            index += 1
+    inner = arguments[index:]
+    if inner:
+        _emit_posix_command(
+            inner[0] if len(inner) == 1 else shlex.join(inner), analysis, depth + 1
+        )
+
+
+def _map_shell_interpreter(
+    name: str, arguments: list[str], analysis: ShellAnalysis, depth: int
+) -> None:
+    for index, token in enumerate(arguments[:-1]):
+        if _SHELL_C_FLAG.fullmatch(token):
+            _emit_posix_command(arguments[index + 1], analysis, depth + 1)
+            return
+    analysis.commands.append(shlex.join([name, *arguments]))
+
+
+def _emit_posix_command(command: str, analysis: ShellAnalysis, depth: int) -> None:
+    """Keep a POSIX inner command verbatim and also scan it for Windows forms."""
+    analysis.commands.append(command)
+    _analyze_text(command, _POWERSHELL_ESCAPE, analysis, depth, emit_all=False)

@@ -37,6 +37,7 @@ _TOPICS = (
     "omnigent._fork.windows_harness_misc",
     "omnigent._fork.windows_misc",
     "omnigent._fork.windows_links",
+    "omnigent._fork.windows_policies",
     "omnigent._fork.picker_agents",
 )
 _ORIGINAL_ATTR = "__fork_original__"

@@ -1,0 +1,365 @@
+"""Built-in shell policies applied to PowerShell, cmd, Windows wrappers and apply_patch.
+
+Calls the real handlers, resolved through the fork patch registry, with events
+shaped like the policy engine delivers them. Platform-neutral on purpose: the
+server that evaluates policies may be Linux.
+"""
+
+from __future__ import annotations
+
+import base64
+import importlib
+from typing import Any
+
+import pytest
+
+from omnigent._fork import patches
+from omnigent.policies.builtins.github import github_policy
+from omnigent.policies.builtins.gitlab import gitlab_policy
+from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
+from omnigent.policies.builtins.safety import ask_on_os_tools
+from omnigent.policies.builtins.working_dir import block_working_dir_changes
+from omnigent.policies.windows_shell import analyze_command, to_posix_path
+
+patches.install()
+
+_POLICY_PATCHES = [
+    patch for patch in patches.PATCHES if patch.module.startswith("omnigent.policies.builtins.")
+]
+
+
+def _event(tool: str, **arguments: Any) -> dict[str, Any]:  # type: ignore[explicit-any]
+    return {"type": "tool_call", "data": {"name": tool, "arguments": arguments}}
+
+
+def _result(verdict: dict[str, Any] | None) -> str:  # type: ignore[explicit-any]
+    return "ALLOW" if verdict is None else verdict["result"]
+
+
+def _encoded(command: str) -> str:
+    return base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+
+
+def _patch(*lines: str) -> str:
+    return "\n".join(["*** Begin Patch", *lines, "*** End Patch"])
+
+
+_BLAST_DENY = blast_radius(risky_action="DENY")
+_BLAST_ASK = blast_radius()
+
+
+def _blast(evaluate: Any, tool: str, command: Any) -> str:  # type: ignore[explicit-any]
+    return _result(evaluate(_event(tool, command=command), {}))
+
+
+def test_policy_patches_are_registered_and_installed() -> None:
+    assert {patch.attr for patch in _POLICY_PATCHES} == {
+        "blast_radius",
+        "worktree_guard",
+        "read_only_os",
+        "block_working_dir_changes",
+        "github_policy",
+        "gitlab_policy",
+        "ask_on_os_tools",
+    }
+    for patch in _POLICY_PATCHES:
+        assert patch.fingerprint == patches.fingerprint(patches.original_of(patch))
+        current = getattr(importlib.import_module(patch.module), patch.attr)
+        assert hasattr(current, patches._ORIGINAL_ATTR)
+
+
+@pytest.mark.parametrize(
+    ("tool", "command", "deny_config", "ask_config"),
+    [
+        ("PowerShell", "rm -rf /etc", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item -Recurse -Force C:\\Windows", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item -Recurse -Force C:\\Windows\\System32", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item -Recurse -Force 'C:\\Program Files\\x'", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item -Recurse -Force C:\\", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item -Recurse -Force $env:USERPROFILE", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item -Recurse -Force %USERPROFILE%", "DENY", "DENY"),
+        ("PowerShell", "rm -r -fo /mnt/c", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item -Recurse -Force C:\\work\\x", "DENY", "ASK"),
+        ("PowerShell", "Remove-Item -Path C:\\work\\x -Recurse", "DENY", "ASK"),
+        ("PowerShell", "ri x -r", "DENY", "ASK"),
+        ("PowerShell", "rd /s /q x", "DENY", "ASK"),
+        ("PowerShell", "del /s /q x", "DENY", "ASK"),
+        ("PowerShell", "rd /s /q C:\\", "DENY", "DENY"),
+        ("PowerShell", "Format-Volume -DriveLetter D", "DENY", "DENY"),
+        ("PowerShell", "format C: /q", "DENY", "DENY"),
+        ("PowerShell", "Clear-Disk -Number 1 -RemoveData", "DENY", "DENY"),
+        ("PowerShell", 'cmd /c "rd /s /q x"', "DENY", "ASK"),
+        ("PowerShell", 'cmd.exe /c "rd /s /q C:\\"', "DENY", "DENY"),
+        ("PowerShell", 'powershell -c "Remove-Item -Recurse x"', "DENY", "ASK"),
+        (
+            "PowerShell",
+            f"pwsh -EncodedCommand {_encoded('Remove-Item -Recurse x')}",
+            "DENY",
+            "ASK",
+        ),
+        ("PowerShell", "wsl -e rm -rf x", "DENY", "ASK"),
+        ("PowerShell", "bash.exe -c 'rm -rf /etc'", "DENY", "DENY"),
+        ("PowerShell", "iex 'x'", "ASK", "ASK"),
+        ("PowerShell", "pwsh -EncodedCommand !!notbase64", "ASK", "ASK"),
+        ("PowerShell", "[Environment]::CurrentDirectory = 'D:\\'", "ASK", "ASK"),
+        ("PowerShell", "echo hi & git push --force", "DENY", "DENY"),
+        ("PowerShell", "git.exe push --force", "DENY", "DENY"),
+        ("PowerShell", "Remove-Item x", "ALLOW", "ALLOW"),
+        ("PowerShell", "Get-ChildItem C:\\Windows", "ALLOW", "ALLOW"),
+        ("PowerShell", "git status", "ALLOW", "ALLOW"),
+        ("Bash", "rm -rf /work/x", "DENY", "ASK"),
+        ("Bash", "rm -rf /etc", "DENY", "DENY"),
+        ("Bash", "git push origin main", "DENY", "ASK"),
+        ("Bash", "echo hi", "ALLOW", "ALLOW"),
+    ],
+)
+def test_blast_radius_windows_forms(
+    tool: str, command: str, deny_config: str, ask_config: str
+) -> None:
+    assert _blast(_BLAST_DENY, tool, command) == deny_config
+    assert _blast(_BLAST_ASK, tool, command) == ask_config
+
+
+def test_blast_radius_matches_the_posix_verdict_for_windows_spellings() -> None:
+    posix = _blast(_BLAST_ASK, "Bash", "rm -rf /work/x")
+    assert posix == "ASK"
+    for command in (
+        "Remove-Item -Recurse -Force C:\\work\\x",
+        "ri C:\\work\\x -r",
+        "rd /s /q C:\\work\\x",
+    ):
+        assert _blast(_BLAST_ASK, "PowerShell", command) == posix
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["pwsh", "-Command", "Remove-Item -Recurse -Force x"],
+        ["powershell.exe", "-NoProfile", "-Command", "Remove-Item -Recurse -Force x"],
+        ["cmd.exe", "/c", "rd /s /q x"],
+        "Remove-Item -Recurse -Force x",
+    ],
+)
+@pytest.mark.parametrize("tool", ["shell", "shell_command", "exec_command", "local_shell"])
+def test_blast_radius_codex_shell_shapes_match_rm_rf(tool: str, command: Any) -> None:  # type: ignore[explicit-any]
+    assert _blast(_BLAST_ASK, tool, command) == _blast(_BLAST_ASK, "Bash", "rm -rf x") == "ASK"
+    assert _blast(_BLAST_DENY, tool, command) == "DENY"
+
+
+def test_blast_radius_codex_exec_command_uses_the_cmd_key() -> None:
+    event = _event("exec_command", cmd="Remove-Item -Recurse -Force x")
+    assert _result(_BLAST_ASK(event, {})) == "ASK"
+
+
+def test_blast_radius_disk_deny_uses_the_configured_reason() -> None:
+    evaluate = blast_radius(deny_reason="no disks")
+    verdict = evaluate(_event("PowerShell", command="Clear-Disk -Number 1"), {})
+    assert verdict["result"] == "DENY"
+    assert verdict["reason"].startswith("no disks")
+
+
+_GITHUB = github_policy(write_repos=[])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git.exe push -f",
+        "GIT push -f",
+        '& "C:\\Program Files\\Git\\cmd\\git.exe" push -f',
+        '"C:\\Program Files\\Git\\cmd\\git.exe" push -f',
+        "cmd /c git push -f",
+        'powershell -c "git push -f"',
+        "&{git push -f}",
+        'echo "C:\\a\\" ; git push -f ; echo "C:\\b\\"',
+        "echo hi & git push -f",
+        "gh.exe repo delete o/r --yes",
+        f"pwsh -EncodedCommand {_encoded('git push -f')}",
+        "wsl git push -f",
+    ],
+)
+def test_github_policy_denies_windows_forms(command: str) -> None:
+    assert _result(_GITHUB(_event("PowerShell", command=command))) == "DENY"
+
+
+def test_github_policy_asks_for_unanalysable_commands_and_allows_reads() -> None:
+    assert _result(_GITHUB(_event("PowerShell", command="iex $payload"))) == "ASK"
+    assert _result(_GITHUB(_event("PowerShell", command="git.exe status"))) == "ALLOW"
+    assert _result(_GITHUB(_event("PowerShell", command="Get-Date"))) == "ALLOW"
+
+
+def test_github_policy_honours_a_configured_shell_tool_list() -> None:
+    evaluate = github_policy(write_repos=[], shell_tools=["terminal"])
+    assert _result(evaluate(_event("PowerShell", command="git.exe push -f"))) == "ALLOW"
+    assert _result(evaluate(_event("terminal", command="git push -f"))) == "DENY"
+
+
+def test_gitlab_policy_denies_windows_git_forms() -> None:
+    evaluate = gitlab_policy()
+    assert _result(evaluate(_event("PowerShell", command="git.exe push -f"))) == "DENY"
+    assert _result(evaluate(_event("PowerShell", command="iex $payload"))) == "ASK"
+
+
+_CD = block_working_dir_changes()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Set-Location D:\\",
+        "sl D:\\",
+        "Push-Location D:\\",
+        "CD D:\\",
+        "PUSHD D:\\",
+        "chdir D:\\x",
+        "cd..",
+        "cd\\",
+        "git.exe -C D:\\o status",
+        'cmd /c "cd /d D:\\ && dir"',
+        "Set-Location -LiteralPath 'D:\\x'",
+        "echo hi & cd ..",
+    ],
+)
+def test_working_dir_policy_denies_windows_directory_changes(command: str) -> None:
+    assert _result(_CD(_event("PowerShell", command=command))) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pwsh -WorkingDirectory D:\\ -Command ls",
+        "[System.IO.Directory]::SetCurrentDirectory('D:\\')",
+        "wsl --cd /etc ls",
+    ],
+)
+def test_working_dir_policy_asks_when_the_directory_change_is_opaque(command: str) -> None:
+    assert _result(_CD(_event("PowerShell", command=command))) == "ASK"
+
+
+def test_working_dir_policy_keeps_allowed_dirs_and_posix_verdicts() -> None:
+    evaluate = block_working_dir_changes(allowed_dirs=["/workspace"])
+    quoted = _event("PowerShell", command='Set-Location "/workspace/src"')
+    assert _result(evaluate(quoted)) == "ALLOW"
+    assert _result(evaluate(_event("PowerShell", command="Set-Location D:\\"))) == "DENY"
+    assert _result(evaluate(_event("Bash", command="cd /workspace/src"))) == "ALLOW"
+    assert _result(evaluate(_event("Bash", command="cd /etc"))) == "DENY"
+    assert _result(_CD(_event("PowerShell", command="Get-ChildItem"))) == "ALLOW"
+
+
+def test_ask_on_os_tools_covers_powershell_shells_and_apply_patch() -> None:
+    for tool in (
+        "PowerShell",
+        "powershell",
+        "pwsh",
+        "shell_command",
+        "exec_command",
+        "local_shell",
+    ):
+        verdict = ask_on_os_tools(_event(tool, command="ls"))
+        assert verdict["result"] == "ASK"
+        assert f"call {tool}('ls')" in verdict["reason"]
+    for tool in ("apply_patch", "ApplyPatch"):
+        patch = _patch("*** Update File: src/a.py", "@@", "-a", "+b")
+        verdict = ask_on_os_tools(_event(tool, command=patch))
+        assert verdict["result"] == "ASK"
+        assert f"call {tool}('src/a.py')" in verdict["reason"]
+    assert ask_on_os_tools(_event("Bash", command="ls"))["result"] == "ASK"
+    assert ask_on_os_tools(_event("not_a_tool"))["result"] == "ALLOW"
+
+
+def test_read_only_os_denies_apply_patch() -> None:
+    evaluate = read_only_os()
+    patch = _patch("*** Add File: new.py", "+x")
+    assert evaluate(_event("apply_patch", command=patch), {})["result"] == "DENY"
+    assert evaluate(_event("ApplyPatch", changes=[{"path": "a.py"}]), {})["result"] == "DENY"
+    assert evaluate(_event("Write", file_path="a.py"), {})["result"] == "DENY"
+    assert evaluate(_event("Bash", command="ls"), {})["result"] == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src\\a.py", "ALLOW"),
+        ("src/sub\\a.py", "ALLOW"),
+        ("..\\x", "DENY"),
+        ("src\\..\\..\\x", "DENY"),
+        ("subdir/..\\escape", "DENY"),
+        ("C:\\x", "DENY"),
+        ("\\\\server\\share\\x", "DENY"),
+        ("\\\\?\\C:\\x", "DENY"),
+        ("\\x", "DENY"),
+        ("src/a.py", "ALLOW"),
+        ("/etc/passwd", "DENY"),
+    ],
+)
+def test_worktree_guard_backslash_paths(path: str, expected: str) -> None:
+    evaluate = worktree_guard()
+    for tool, key in (("Write", "file_path"), ("sys_os_write", "path")):
+        assert evaluate(_event(tool, **{key: path}), {})["result"] == expected
+
+
+def test_worktree_guard_gates_every_apply_patch_path() -> None:
+    evaluate = worktree_guard()
+    inside = _patch("*** Update File: src\\a.py", "*** Add File: b.py")
+    assert evaluate(_event("apply_patch", command=inside), {})["result"] == "ALLOW"
+    outside = _patch("*** Update File: src/a.py", "*** Move to: ..\\escape.py")
+    assert evaluate(_event("apply_patch", command=outside), {})["result"] == "DENY"
+    absolute = _patch("*** Delete File: C:\\Windows\\x")
+    assert evaluate(_event("apply_patch", command=absolute), {})["result"] == "DENY"
+    assert evaluate(_event("apply_patch", command="*** Begin Patch"), {})["result"] == "DENY"
+    changes = [{"path": "ok.py"}, {"path": "/etc/x", "kind": {"type": "update"}}]
+    assert evaluate(_event("apply_patch", changes=changes), {})["result"] == "DENY"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("C:\\", "/"),
+        ("C:", "/"),
+        ("C:/", "/"),
+        ("c:\\windows\\system32", "/usr/windows/system32"),
+        ("C:\\Program Files (x86)\\x", "/usr/Program Files (x86)/x"),
+        ("C:\\Users", "/home"),
+        ("C:\\work\\x", "/work/x"),
+        ("%USERPROFILE%", "~"),
+        ("$env:USERPROFILE\\x", "~/x"),
+        ("${env:SystemRoot}", "/usr/Windows"),
+        ("/c", "/"),
+        ("/mnt/c/Windows", "/usr/Windows"),
+        ("/cygdrive/d", "/"),
+        ("src\\a", "src/a"),
+    ],
+)
+def test_to_posix_path(path: str, expected: str) -> None:
+    assert to_posix_path(path) == expected
+
+
+def test_analyze_command_reports_hazards_and_normalised_statements() -> None:
+    analysis = analyze_command("Start-Process notepad; git.exe status")
+    assert analysis.unanalysable
+    assert "git status" in analysis.commands
+    assert analyze_command(["git.exe", "push", "-f"]).commands == ["git push -f"]
+    assert analyze_command("Format-Volume -DriveLetter D").disk_destruction
+
+
+@pytest.mark.parametrize(
+    "command", ["git.exe push -f", "GIT push -f", r"C:\tools\git.exe push -f"]
+)
+def test_github_policy_denies_windows_git_on_posix_shell_tools(command: str) -> None:
+    for tool in ("Bash", "sys_os_shell"):
+        assert _result(_GITHUB(_event(tool, command=command))) == "DENY"
+
+
+def test_an_analysis_error_asks_instead_of_allowing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent.policies import windows_wrappers
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("parser bug")
+
+    monkeypatch.setattr(windows_wrappers, "analyze_command", broken)
+    evaluator = windows_wrappers._shell_evaluator(
+        lambda _event: None, {"Bash", "PowerShell"}, disk_deny_reason=None
+    )
+    event = {"type": "tool_call", "data": {"name": "PowerShell", "arguments": {"command": "x"}}}
+
+    assert evaluator(event)["result"] == "ASK"
