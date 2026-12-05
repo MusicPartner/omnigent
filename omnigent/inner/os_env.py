@@ -2703,5 +2703,10 @@ def main(argv: list[str] | None = None) -> int:
     raise SystemExit(f"unknown os_env subcommand: {command}")
 
 
+from omnigent._fork import patches as _fork_patches  # noqa: E402
+
+_fork_patches.apply_main(sys.modules[__name__], "omnigent.inner.os_env")
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

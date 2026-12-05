@@ -1,0 +1,145 @@
+"""Wrappers that keep UTF-8, cp1252 and OEM-code-page text intact."""
+
+# ruff: noqa: ARG001
+
+from __future__ import annotations
+
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+_OS_ENV = "omnigent.inner.os_env"
+_PROC = "omnigent.inner._proc"
+_WORKSPACE_FS = "omnigent.workspace_fs"
+_REGISTRY = "omnigent.runtime.filesystem_registry"
+_WORKING_COPY = "omnigent.host.workspace_git.working_copy"
+_CODING = "omnigent.client_tools.coding"
+
+
+def _os_text_replacement(maker_name: str) -> Any:
+    def factory(original: Any, module: Any) -> Any:
+        from omnigent.inner import windows_os_text
+
+        return getattr(windows_os_text, maker_name)(module)
+
+    return factory
+
+
+def _console_run_isolated(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_text
+
+    return windows_os_text.wrap_run_isolated(original)
+
+
+def _cap_file_bytes(original: Any, module: Any) -> Any:
+    from omnigent import windows_workspace_text
+
+    return windows_workspace_text.wrap_cap_file_bytes(original)
+
+
+def _reader_diff(original: Any, module: Any) -> Any:
+    from omnigent import windows_workspace_text
+
+    return windows_workspace_text.wrap_diff(original, module)
+
+
+def _git_baseline(original: Any, module: Any) -> Any:
+    from omnigent import windows_workspace_text
+
+    return windows_workspace_text.wrap_get_baseline(original, module)
+
+
+def _read_base_file(original: Any, module: Any) -> Any:
+    from omnigent import windows_workspace_text
+
+    return windows_workspace_text.wrap_read_base_file(original, module)
+
+
+def _coding_path(original: Any, module: Any) -> Any:
+    from omnigent.client_tools import windows_text_path
+
+    return windows_text_path.text_path_class(original)
+
+
+_OS_TEXT_PATCHES = (
+    (
+        "_is_binary_file",
+        "32bd2aecd56bf363",
+        "make_is_binary_file",
+        "classify cp1252 text as text, not binary",
+    ),
+    (
+        "_read_impl",
+        "c898856e9fc3a0ee",
+        "make_read_impl",
+        "return cp1252 files as text and strip a UTF-8 BOM",
+    ),
+    (
+        "_write_impl",
+        "bf4bf6dd53178972",
+        "make_write_impl",
+        "keep the file's encoding, BOM and line endings; write LF as LF",
+    ),
+    (
+        "_edit_impl",
+        "7735981986eee0fe",
+        "make_edit_impl",
+        "edit without turning cp1252 bytes into U+FFFD or changing line endings",
+    ),
+)
+for _attr, _fingerprint, _maker, _reason in _OS_TEXT_PATCHES:
+    register(Patch(_OS_ENV, _attr, _os_text_replacement(_maker), _fingerprint, _reason))
+register(
+    Patch(
+        _PROC,
+        "run_isolated",
+        _console_run_isolated,
+        "16a5162473daa173",
+        "decode shell output as UTF-8, then the console OEM code page, then cp1252",
+    )
+)
+register(
+    Patch(
+        _WORKSPACE_FS,
+        "_cap_file_bytes",
+        _cap_file_bytes,
+        "1f7a2fb851a4582f",
+        "show cp1252 files as text and drop a UTF-8 BOM in the file viewer",
+    )
+)
+register(
+    Patch(
+        _WORKSPACE_FS,
+        "WorkspaceReader.diff",
+        _reader_diff,
+        "c698a5932f5a5ddc",
+        "decode the changed file's after-text as cp1252 instead of U+FFFD",
+    )
+)
+register(
+    Patch(
+        _REGISTRY,
+        "GitFilesystemRegistry.get_baseline",
+        _git_baseline,
+        "0960c12984b06eb5",
+        "decode a cp1252 file's committed baseline instead of U+FFFD",
+    )
+)
+register(
+    Patch(
+        _WORKING_COPY,
+        "read_base_file",
+        _read_base_file,
+        "6a9ac8035a08b0d0",
+        "serve cp1252 and BOM-prefixed base blobs as UTF-8 text",
+    )
+)
+register(
+    Patch(
+        _CODING,
+        "Path",
+        _coding_path,
+        None,
+        "let the Read/Write/Edit tools read cp1252 and keep a file's encoding and newlines",
+    )
+)

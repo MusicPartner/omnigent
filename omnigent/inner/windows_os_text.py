@@ -1,0 +1,183 @@
+"""Encoding-preserving file tools and console-aware command output for ``os_env``.
+
+Replaces the UTF-8-only file operations so cp1252 files stay text, and edits keep a
+file's encoding, BOM and line endings. Command output is decoded as UTF-8, the
+console OEM code page, then cp1252 instead of the helper's locale.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from omnigent.windows_text import (
+    DecodedText,
+    decode_console_output,
+    decode_text,
+    encode_new_text,
+    encode_text,
+)
+
+
+def make_is_binary_file(module: ModuleType) -> Callable[[Path], bool]:
+    """Return ``_is_binary_file`` that treats UTF-8 and cp1252 prefixes as text."""
+
+    def _is_binary_file(path: Path) -> bool:
+        with path.open("rb") as handle:
+            prefix = handle.read(module._BINARY_SNIFF_BYTES)
+        return decode_text(prefix, partial=True) is None
+
+    return _is_binary_file
+
+
+def make_read_impl(module: ModuleType) -> Callable[..., Any]:
+    """Return ``_read_impl`` that decodes UTF-8 (BOM stripped) or cp1252 text."""
+
+    def _read_impl(path: Path, offset: int, limit: Any, max_bytes: int | None = None) -> Any:
+        if offset < 1:
+            return {"error": "offset must be >= 1"}
+        if limit is not None and (not isinstance(limit, int) or limit < 1):
+            return {"error": "limit must be >= 1"}
+        if max_bytes is not None and max_bytes < 1:
+            return {"error": "max_bytes must be >= 1"}
+        if module._is_binary_file(path):
+            return module._read_binary_impl(path, max_bytes)
+
+        truncated = False
+        with path.open("rb") as handle:
+            raw = handle.read() if max_bytes is None else handle.read(max_bytes + 1)
+        if max_bytes is not None:
+            truncated = len(raw) > max_bytes
+            raw = raw[:max_bytes]
+        decoded = decode_text(raw, partial=truncated, normalize_newlines=False)
+        if decoded is None:
+            # Text up front but binary further in: never return garbled text.
+            return module._read_binary_impl(path, max_bytes)
+
+        lines = decoded.text.splitlines(keepends=True)
+        start = offset - 1
+        effective_limit = len(lines) if limit is None else limit
+        resolved_limit = min(len(lines), start + effective_limit)
+        return {
+            "path": str(path),
+            "content": "".join(lines[start:resolved_limit]),
+            "encoding": "utf-8",
+            "offset": offset,
+            "limit": effective_limit,
+            "returned_lines": max(0, resolved_limit - start),
+            "total_lines": None if truncated else len(lines),
+            "truncated": truncated,
+        }
+
+    return _read_impl
+
+
+def _existing_style(path: Path) -> DecodedText | None:
+    """Return how ``path`` is encoded now, or ``None`` when absent or not text."""
+    try:
+        existing = path.read_bytes()
+    except OSError:
+        return None
+    return decode_text(existing)
+
+
+def make_write_impl(module: ModuleType) -> Callable[..., Any]:
+    """Return ``_write_impl`` that keeps an existing file's encoding, BOM and newline."""
+    del module
+
+    def _write_impl(path: Path, content: str) -> Any:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existed = path.exists()
+        style = _existing_style(path) if existed else None
+        try:
+            data = encode_text(content, style) if style is not None else encode_new_text(content)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        path.write_bytes(data)
+        return {"path": str(path), "bytes_written": len(data), "created": not existed}
+
+    return _write_impl
+
+
+def make_edit_impl(module: ModuleType) -> Callable[..., Any]:
+    """Return ``_edit_impl`` that edits text without changing the file's encoding."""
+
+    def _edit_impl(path: Path, old_text: Any, new_text: Any, edits: Any) -> Any:
+        decoded = decode_text(path.read_bytes())
+        if decoded is None:
+            return {"error": f"Cannot edit '{path}': it is not a text file"}
+        try:
+            replacements = module._normalize_edits(
+                old_text if isinstance(old_text, str) else None,
+                new_text if isinstance(new_text, str) else None,
+                edits,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+
+        updated = decoded.text
+        for edit in replacements:
+            before = edit["oldText"]
+            count = updated.count(before)
+            if count == 0:
+                return {"error": f"Could not find oldText in '{path}': {before[:80]!r}"}
+            if count > 1:
+                return {
+                    "error": (
+                        f"oldText matched {count} locations in '{path}'; "
+                        "provide a more specific edit."
+                    )
+                }
+            updated = updated.replace(before, edit["newText"], 1)
+        try:
+            data = encode_text(updated, decoded)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        path.write_bytes(data)
+        return {"path": str(path), "replacements": len(replacements), "bytes_written": len(data)}
+
+    return _edit_impl
+
+
+def wrap_run_isolated(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Return ``run_isolated`` whose text-mode output is decoded as console output.
+
+    A ``text=True`` call without an explicit encoding runs in bytes mode and decodes
+    each stream with :func:`decode_console_output`, applying universal newlines.
+    """
+
+    def run_isolated(*args: Any, **kwargs: Any) -> Any:
+        if not kwargs.get("text") or any(
+            kwargs.get(name) for name in ("encoding", "errors", "universal_newlines")
+        ):
+            return original(*args, **kwargs)
+        kwargs["text"] = False
+        try:
+            completed = original(*args, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            exc.stdout = _decode_stream(exc.stdout)
+            exc.stderr = _decode_stream(exc.stderr)
+            raise
+        completed.stdout = _decode_stream(completed.stdout)
+        completed.stderr = _decode_stream(completed.stderr)
+        return completed
+
+    return run_isolated
+
+
+def _decode_stream(data: Any) -> Any:
+    if not isinstance(data, bytes):
+        return data
+    return decode_console_output(data).replace("\r\n", "\n").replace("\r", "\n")
+
+
+__all__ = [
+    "make_edit_impl",
+    "make_is_binary_file",
+    "make_read_impl",
+    "make_write_impl",
+    "wrap_run_isolated",
+]

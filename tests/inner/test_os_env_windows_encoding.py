@@ -1,0 +1,119 @@
+"""Agent file tools and shell output keep UTF-8, cp1252 and OEM text intact."""
+
+from __future__ import annotations
+
+import asyncio
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from omnigent import windows_text
+from omnigent.inner import os_env
+from omnigent.inner.windows_os_text import wrap_run_isolated
+from tests.inner.test_os_env import _helper_env
+
+SWEDISH = "Räksmörgås åäö"
+REPLACEMENT = chr(0xFFFD)
+
+
+def test_cp1252_edit_keeps_bytes_and_encoding(tmp_path: Path) -> None:
+    target = tmp_path / "ansi.txt"
+    target.write_bytes(f"{SWEDISH}\nline2 foo\n".encode("cp1252"))
+    result = os_env._edit_impl(target, "foo", "bar", None)
+    assert result.get("replacements") == 1, result
+    assert target.read_bytes() == f"{SWEDISH}\nline2 bar\n".encode("cp1252")
+
+
+def test_lf_file_stays_lf_after_edit_and_write(tmp_path: Path) -> None:
+    target = tmp_path / "lf.txt"
+    target.write_bytes(b"one\ntwo foo\n")
+    os_env._edit_impl(target, "foo", "bar", None)
+    assert target.read_bytes() == b"one\ntwo bar\n"
+    os_env._write_impl(target, "a\nb\n")
+    assert target.read_bytes() == b"a\nb\n"
+
+
+def test_crlf_and_bom_are_preserved(tmp_path: Path) -> None:
+    target = tmp_path / "bom.txt"
+    target.write_bytes(b"\xef\xbb\xbf" + f"{SWEDISH}\r\nfoo\r\n".encode())
+    os_env._edit_impl(target, "foo", "bar", None)
+    assert target.read_bytes() == b"\xef\xbb\xbf" + f"{SWEDISH}\r\nbar\r\n".encode()
+    os_env._write_impl(target, "x\ny\n")
+    assert target.read_bytes() == b"\xef\xbb\xbfx\r\ny\r\n"
+
+
+def test_new_file_is_utf8_lf_unless_content_has_crlf(tmp_path: Path) -> None:
+    os_env._write_impl(tmp_path / "new.txt", f"{SWEDISH}\nx\n")
+    assert (tmp_path / "new.txt").read_bytes() == f"{SWEDISH}\nx\n".encode()
+    os_env._write_impl(tmp_path / "crlf.txt", "a\r\nb\r\n")
+    assert (tmp_path / "crlf.txt").read_bytes() == b"a\r\nb\r\n"
+
+
+def test_unencodable_edit_is_an_error_and_leaves_the_file(tmp_path: Path) -> None:
+    target = tmp_path / "ansi.txt"
+    original = f"{SWEDISH} foo\n".encode("cp1252")
+    target.write_bytes(original)
+    result = os_env._edit_impl(target, "foo", chr(0x4E2D), None)
+    assert "cp1252" in result["error"]
+    assert target.read_bytes() == original
+
+
+def test_cp1252_file_reads_as_text_and_binary_stays_binary(tmp_path: Path) -> None:
+    text = tmp_path / "ansi.txt"
+    text.write_bytes(f"{SWEDISH}\nrad2\n".encode("cp1252"))
+    result = os_env._read_impl(text, 1, None)
+    assert (result["encoding"], result["content"]) == ("utf-8", f"{SWEDISH}\nrad2\n")
+    assert os_env._read_impl(text, 1, None, max_bytes=5)["truncated"] is True
+    binary = tmp_path / "blob.bin"
+    binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
+    assert os_env._read_impl(binary, 1, None)["encoding"] == "base64"
+
+
+def test_utf8_bom_is_not_part_of_read_content(tmp_path: Path) -> None:
+    target = tmp_path / "bom.txt"
+    target.write_bytes(b"\xef\xbb\xbf" + SWEDISH.encode())
+    assert os_env._read_impl(target, 1, None)["content"] == SWEDISH
+
+
+def test_text_mode_run_decodes_oem_output_and_applies_universal_newlines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(windows_text, "console_oem_codec", lambda: "cp850")
+
+    def fake(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        assert kwargs["text"] is False
+        return subprocess.CompletedProcess([], 0, b"R\x84ksm\x94rg\x86s\r\n", b"")
+
+    assert wrap_run_isolated(fake)(["x"], text=True).stdout == "Räksmörgås\n"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses cmd.exe and the console OEM code page")
+def test_helper_shell_decodes_oem_file_names(tmp_path: Path) -> None:
+    (tmp_path / "Räksmörgås.txt").write_text("x")
+    (tmp_path / "Åsa.txt").write_text("x")
+    helper = _helper_env(tmp_path.resolve(), "none")
+    try:
+        result = asyncio.run(helper.shell("dir /b"))
+    finally:
+        helper.close()
+    assert result.get("exit_code") == 0, result
+    assert "Räksmörgås.txt" in result["stdout"]
+    assert "Åsa.txt" in result["stdout"]
+    assert REPLACEMENT not in result["stdout"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs the helper process on Windows")
+def test_helper_file_tools_roundtrip_cp1252(tmp_path: Path) -> None:
+    target = tmp_path / "ansi.txt"
+    target.write_bytes(f"{SWEDISH}\nfoo\n".encode("cp1252"))
+    helper = _helper_env(tmp_path.resolve(), "none")
+    try:
+        edited = asyncio.run(helper.edit("ansi.txt", old_text="foo", new_text="bar"))
+        read = asyncio.run(helper.read("ansi.txt"))
+    finally:
+        helper.close()
+    assert edited.get("replacements") == 1, edited
+    assert read["content"] == f"{SWEDISH}\nbar\n"
+    assert target.read_bytes() == f"{SWEDISH}\nbar\n".encode("cp1252")

@@ -51,7 +51,8 @@ def wrap_exec_launcher(create: Callable[..., str]) -> Callable[..., str]:
             inline = inline.replace(repr(path), repr(cmd_path))
         # A bare ``%`` in a batch file expands as a variable even inside quotes.
         escaped_inline = inline.replace("%", "%%")
-        script = f'@echo off\r\n"{interpreter}" -I -c "{escaped_inline}" %*\r\n'
+        # cmd.exe reads the file in the OEM code page; UTF-8 keeps non-ASCII paths intact.
+        script = f'@echo off\r\nchcp 65001 >nul\r\n"{interpreter}" -I -c "{escaped_inline}" %*\r\n'
         if snapshot:
             # The snapshot line is data for the launcher and never executed.
             script += f"exit /b %ERRORLEVEL%\r\n{snapshot}\r\n"
