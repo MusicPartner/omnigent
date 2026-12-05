@@ -39,6 +39,18 @@ _OPAQUE_VERBS = frozenset(
     {"iex", "invoke-expression", "start-process", "start", "saps", "invoke-command", "icm"}
 )
 _SHELL_INTERPRETERS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+# Commands that run another command; the policies judge the inner one.
+_PREFIX_COMMANDS = frozenset(
+    {"env", "sudo", "doas", "nohup", "nice", "time", "command", "exec", "stdbuf", "timeout"}
+)
+_PREFIX_VALUE_OPTIONS = {
+    "env": ("-u", "--unset", "-C", "--chdir"),
+    "sudo": ("-u", "--user", "-g", "--group", "-C", "-D", "--chdir", "-h", "--host"),
+    "doas": ("-u", "-C"),
+    "nice": ("-n", "--adjustment"),
+    "timeout": ("-s", "--signal", "-k", "--kill-after"),
+}
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _POWERSHELL_HOSTS = frozenset({"powershell", "pwsh"})
 _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
 _GIT_PATH_OPTIONS = frozenset({"-C", "--git-dir", "--work-tree"})
@@ -127,6 +139,7 @@ class ShellAnalysis:
     unanalysable: list[str] = field(default_factory=list)
     disk_destruction: list[str] = field(default_factory=list)
     skip_path_heads: bool = False
+    strip_prefixes: bool = False
 
 
 def analyze_command(
@@ -134,6 +147,7 @@ def analyze_command(
     *,
     powershell: bool = False,
     skip_path_heads: bool = False,
+    strip_prefixes: bool = False,
 ) -> ShellAnalysis:
     """Normalise a PowerShell / cmd / wrapper command (string or argv) to POSIX statements.
 
@@ -144,11 +158,13 @@ def analyze_command(
         ``["pwsh", "-Command", "Remove-Item -Recurse x"]``.
     :param powershell: ``True`` when the tool is a PowerShell-family shell: every
         statement is emitted, not only the ones that needed translation.
+    :param strip_prefixes: Also judge the command behind ``env``, ``sudo``, ``nohup`` and
+        similar wrappers, for policies whose own parser does not unwrap them.
     :param skip_path_heads: Leave statements whose executable is a drive path
         to the upstream policy, which asks about them itself.
     :returns: The derived POSIX statements plus anything unanalysable.
     """
-    analysis = ShellAnalysis(skip_path_heads=skip_path_heads)
+    analysis = ShellAnalysis(skip_path_heads=skip_path_heads, strip_prefixes=strip_prefixes)
     if isinstance(command, str):
         _analyze_text(command, _POWERSHELL_ESCAPE, analysis, 0, powershell)
     elif len(command) == 1:
@@ -290,7 +306,47 @@ def _command_name(token: str) -> str:
     return name
 
 
+def _env_split_string(tokens: list[str]) -> str | None:
+    """Return the command line ``env -S '...' [args]`` runs, or ``None``."""
+    if _command_name(tokens[0]) != "env":
+        return None
+    for index, token in enumerate(tokens[1:], start=1):
+        if token.startswith("--split-string="):
+            return " ".join([token.split("=", 1)[1], *tokens[index + 1 :]])
+        if token in ("-S", "--split-string") and index + 1 < len(tokens):
+            return " ".join(tokens[index + 1 :])
+    return None
+
+
+def _strip_command_prefix(tokens: list[str]) -> list[str] | None:
+    """Return the command a wrapper (``env``, ``sudo``, ...) runs, or ``None`` without one."""
+    stripped = list(tokens)
+    while stripped and _ASSIGNMENT.match(stripped[0]):
+        stripped = stripped[1:]
+    if stripped and _command_name(stripped[0]) in _PREFIX_COMMANDS:
+        name = _command_name(stripped[0])
+        rest = stripped[1:]
+        while rest and (rest[0].startswith("-") or _ASSIGNMENT.match(rest[0])):
+            option = rest.pop(0)
+            if option in _PREFIX_VALUE_OPTIONS.get(name, ()) and rest:
+                rest.pop(0)
+        if name == "timeout" and rest:
+            rest = rest[1:]  # the duration
+        stripped = rest
+    return stripped if stripped != tokens else None
+
+
 def _map_statement(tokens: list[str], analysis: ShellAnalysis, depth: int, emit_all: bool) -> None:
+    split_string = _env_split_string(tokens) if analysis.strip_prefixes else None
+    if split_string is not None:
+        if depth < _MAX_NESTING:
+            _emit_posix_command(split_string, analysis, depth + 1)
+        return
+    inner = _strip_command_prefix(tokens) if analysis.strip_prefixes else None
+    if inner is not None:
+        if inner and depth < _MAX_NESTING:
+            _map_statement(inner, analysis, depth + 1, True)
+        return
     glued = _CD_GLUED.match(tokens[0])
     if glued is not None:
         tokens = [glued.group("verb"), tokens[0][glued.end() :], *tokens[1:]]

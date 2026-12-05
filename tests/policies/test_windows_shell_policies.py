@@ -363,3 +363,34 @@ def test_an_analysis_error_asks_instead_of_allowing(monkeypatch: pytest.MonkeyPa
     event = {"type": "tool_call", "data": {"name": "PowerShell", "arguments": {"command": "x"}}}
 
     assert evaluator(event)["result"] == "ASK"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env rm -rf /etc",
+        "env -u HOME rm -rf /etc",
+        "FOO=1 rm -rf /etc",
+        "sudo -u root rm -rf /etc",
+        "nohup nice -n 5 rm -rf /etc",
+        "timeout -s KILL 10 rm -rf /etc",
+        "command rm -rf /etc",
+    ],
+)
+def test_blast_radius_judges_the_command_behind_a_prefix(command: str) -> None:
+    from omnigent.policies.builtins.orchestration import blast_radius
+
+    evaluator = blast_radius(risky_action="DENY")
+    event = {"type": "tool_call", "data": {"name": "Bash", "arguments": {"command": command}}}
+
+    assert evaluator(event, {})["result"] == "DENY"
+
+
+def test_env_split_string_runs_the_inner_command() -> None:
+    from omnigent.policies.builtins.orchestration import blast_radius
+
+    evaluator = blast_radius(risky_action="DENY")
+    command = "env -S 'rm -rf /etc'"
+    event = {"type": "tool_call", "data": {"name": "Bash", "arguments": {"command": command}}}
+
+    assert evaluator(event, {})["result"] == "DENY"

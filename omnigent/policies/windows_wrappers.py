@@ -130,6 +130,7 @@ def _shell_evaluator(
     *,
     disk_deny_reason: str | None,
     defer_path_heads: bool = False,
+    strip_prefixes: bool = False,
 ) -> _Evaluator:
     """Wrap a shell-gating evaluator so Windows command forms get the POSIX verdict."""
 
@@ -146,7 +147,10 @@ def _shell_evaluator(
         powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS
         try:
             analysis = analyze_command(
-                command, powershell=powershell, skip_path_heads=defer_path_heads and not powershell
+                command,
+                powershell=powershell,
+                skip_path_heads=defer_path_heads and not powershell,
+                strip_prefixes=strip_prefixes,
             )
         except Exception:  # an analysis bug must not let the command through unchecked
             logger.exception("Windows shell analysis failed; asking instead")
@@ -223,7 +227,11 @@ def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
     return _wrap_factory(
         factory,
         lambda evaluator, options: _shell_evaluator(
-            evaluator, SHELL_TOOLS, disk_deny_reason=str(options["deny_reason"])
+            evaluator,
+            SHELL_TOOLS,
+            disk_deny_reason=str(options["deny_reason"]),
+            # blast_radius's own regex split does not see through env, sudo or nohup.
+            strip_prefixes=True,
         ),
     )
 
