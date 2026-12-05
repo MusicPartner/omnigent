@@ -13,6 +13,10 @@ web/**/*.mts text eol=lf
 web/**/*.mjs text eol=lf
 web/**/*.css text eol=lf
 
+# Shell scripts run under bash (packaged ones too) and break on CRLF.
+*.sh text eol=lf
+deploy/docker/Dockerfile text eol=lf
+
 # Treat the AppIcon bundle's contents as binary and never merge them.
 web/electron/icons/AppIcon.icon/** binary -merge
 

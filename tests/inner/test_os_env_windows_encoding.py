@@ -136,3 +136,48 @@ def test_run_isolated_children_get_a_hidden_console(monkeypatch: pytest.MonkeyPa
     assert seen[0] & subprocess.CREATE_NEW_PROCESS_GROUP
     # Other spawns that use spawn_kwargs keep the caller's console.
     assert not _proc.spawn_kwargs()["creationflags"] & subprocess.CREATE_NO_WINDOW
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["C:\Windows\cmd.exe", "/c", 'echo "a b"'], '"C:\Windows\cmd.exe" /d /s /c "echo "a b""'),
+        (["cmd", "/C", "dir"], '"cmd" /d /s /c "dir"'),
+        (["pwsh", "-Command", 'echo "a"'], ["pwsh", "-Command", 'echo "a"']),
+        (["cmd.exe", "/c", "a", "b"], ["cmd.exe", "/c", "a", "b"]),
+        ('"cmd.exe" /c dir', '"cmd.exe" /c dir'),
+    ],
+)
+def test_cmd_argv_becomes_a_verbatim_command_line(
+    monkeypatch: pytest.MonkeyPatch, argv: object, expected: object
+) -> None:
+    from omnigent.inner import windows_os_text
+
+    monkeypatch.setattr(windows_os_text, "IS_WINDOWS", True)
+    assert windows_os_text.cmd_command_line(argv) == expected
+    monkeypatch.setattr(windows_os_text, "IS_WINDOWS", False)
+    assert windows_os_text.cmd_command_line(argv) == argv
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe quoting is Windows-only")
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('echo "hi there"', '"hi there"'),
+        (f'"{sys.executable}" -c "print(6 * 7)"', "42"),
+        ("echo a & echo b", "a \nb"),
+    ],
+)
+def test_shell_tool_passes_quoted_commands_to_cmd_unchanged(
+    tmp_path: Path, command: str, expected: str
+) -> None:
+    import os
+
+    result = os_env._shell_impl(
+        command=command,
+        timeout=30,
+        shell_path=os.environ.get("COMSPEC", "cmd.exe"),
+        cwd=tmp_path,
+    )
+    assert result["exit_code"] == 0, result
+    assert result["stdout"].strip() == expected

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from omnigent._platform import IS_WINDOWS
 from omnigent.windows_text import (
     DecodedText,
     decode_console_output,
@@ -178,11 +179,14 @@ def wrap_run_isolated(original: Callable[..., Any]) -> Callable[..., Any]:
 
     A ``text=True`` call without an explicit encoding runs in bytes mode and decodes
     each stream with :func:`decode_console_output`, applying universal newlines. The
-    child gets its own hidden console (see :func:`wrap_spawn_kwargs`).
+    child gets its own hidden console (see :func:`wrap_spawn_kwargs`), and a
+    ``[cmd.exe, "/c", command]`` argv reaches cmd verbatim (see :func:`cmd_command_line`).
     """
     decoding = _wrap_decoding(original)
 
     def run_isolated(*args: Any, **kwargs: Any) -> Any:
+        if args:
+            args = (cmd_command_line(args[0]), *args[1:])
         token = _NO_WINDOW.set(True)
         try:
             return decoding(*args, **kwargs)
@@ -190,6 +194,20 @@ def wrap_run_isolated(original: Callable[..., Any]) -> Callable[..., Any]:
             _NO_WINDOW.reset(token)
 
     return run_isolated
+
+
+def cmd_command_line(argv: Any) -> Any:
+    """Turn ``[cmd.exe, "/c", command]`` into a command line cmd reads verbatim on Windows.
+
+    ``subprocess`` would quote the list with backslash escapes, which cmd does not undo, so
+    ``echo "hi"`` printed ``\\"hi\\"``. ``/s /c "..."`` strips only the outer quotes.
+    """
+    if not IS_WINDOWS or isinstance(argv, str) or len(argv) != 3:
+        return argv
+    shell, flag, command = argv
+    if Path(str(shell)).name.lower() not in ("cmd.exe", "cmd") or str(flag).lower() != "/c":
+        return argv
+    return f'"{shell}" /d /s /c "{command}"'
 
 
 def _wrap_decoding(original: Callable[..., Any]) -> Callable[..., Any]:
