@@ -62,7 +62,7 @@ Records: [RELEASE-INTEGRATION-0.24.md](RELEASE-INTEGRATION-0.24.md) (merge, roun
 
 ## CI rounds and budget
 
-Budget: 50 rounds (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03, and to 25, 30 and 50 on 2026-12-04).
+Budget: 50 rounds (31 used by 2026-12-05) (10 set 2026-12-02, raised to 15 and then 20 on 2026-12-03, and to 25, 30 and 50 on 2026-12-04).
 A round is one push plus its manual dispatches. **17 used, 8 left** (counting round 17).
 
 | Round | SHA | Runs | Result |
@@ -96,6 +96,8 @@ A round is one push plus its manual dispatches. **17 used, 8 left** (counting ro
 | 27 | `fdbf300bf` | fork 47506659747, lint 47506662521 | W-134 stale Copilot login retries with the gh token; green |
 | 28 | `9425b5f8a` | fork 47513340029, lint 47513342968, integration 47513345914, e2e 47513348776, e2e-ui 47513351462, docker 47513354288 | Windows policy enforcement (W-144 to W-147), review fixes, marker move, chatStore seams; all green except the four upstream-baseline E2E UI tests and the fork marker audit (expected markers moved to the plugin) |
 | 29 | `68013e775` | fork 47516949814, lint 47516952379 | marker audit accepts plugin-owned markers; test/docs/CI-only on top of round 28 |
+| 30 | `650f73554` | fork 47525219349, lint 47525221997, integration 47525224562, e2e 47525227250, e2e-ui 47525229591, docker 47525232062 | W-148 hook fail-closed, Copilot SDK readiness, test-conftest /tmp; green except the four upstream-baseline E2E UI tests and Fork (panel diagnostics captured the pane once more on launcher dialogs; fixed in `3a9b43d7f`, Fork 47529948545 green) |
+| 31 | `5b7673407` | fork 47536058625, lint 47536061251, integration 47536064494, e2e 47536067469, e2e-ui 47536070664, docker 47536073342 | **release 0.24.0-win.20261205.3 candidate**: path, encoding (Swedish), shell and lock fixes from the 2026-12-05 audits; lint, integration, e2e and docker green; fork and e2e-ui pending at time of writing |
 
 ## Next steps (in order)
 
