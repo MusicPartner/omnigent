@@ -2,14 +2,58 @@
 
 from __future__ import annotations
 
+import functools
+import os
+from pathlib import Path
+
+from omnigent._platform import IS_WINDOWS
+
 
 def terminal_mux_program(*, windows: bool) -> str:
-    """Return the host's terminal multiplexer executable name.
+    """Return the host's terminal multiplexer executable.
 
     :param windows: Whether the terminal runs on native Windows.
-    :returns: ``"psmux"`` on native Windows, otherwise ``"tmux"``.
+    :returns: psmux's absolute path on native Windows (``"psmux"`` when it is not on
+        ``PATH``, so a spawn fails as before), otherwise ``"tmux"``.
     """
-    return "psmux" if windows else "tmux"
+    if not windows:
+        return "tmux"
+    found = psmux_on_path()
+    return found if found is not None else "psmux"
+
+
+def psmux_on_path() -> str | None:
+    """Return psmux from absolute ``PATH`` entries only, never the current directory.
+
+    A bare ``psmux`` lets Windows run a ``psmux.exe`` planted in the workspace.
+    """
+    try:
+        return _psmux_on_path_cached()
+    except FileNotFoundError:
+        return None
+
+
+@functools.cache
+def _psmux_on_path_cached() -> str:
+    found = _search_psmux_on_path()
+    if found is None:
+        raise FileNotFoundError("psmux was not found on PATH")
+    return found
+
+
+def _search_psmux_on_path() -> str | None:
+    extensions = (
+        os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if IS_WINDOWS else [""]
+    )
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        directory = directory.strip('"')
+        if not directory or not os.path.isabs(directory):
+            continue
+        for extension in extensions:
+            candidate = Path(directory) / f"psmux{extension}"
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
 
 def terminal_mux_command(socket_path: str, *, windows: bool) -> list[str]:

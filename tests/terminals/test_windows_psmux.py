@@ -402,7 +402,7 @@ def test_psmux_backend_missing_binary_error_is_actionable(monkeypatch: pytest.Mo
     import omnigent.terminals.psmux as psmux
 
     monkeypatch.setattr(psmux, "IS_WINDOWS", True)
-    monkeypatch.setattr(psmux.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(psmux, "psmux_on_path", lambda: None)
     with pytest.raises(RuntimeError, match="Install psmux"):
         backend.PsmuxTerminalMuxBackend().validate_available()
 

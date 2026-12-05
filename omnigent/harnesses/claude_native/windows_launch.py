@@ -11,7 +11,7 @@ import click
 
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
-from omnigent.native.mux import terminal_mux_program
+from omnigent.native.mux import psmux_on_path, terminal_mux_program
 
 
 def mux_program() -> str:
@@ -25,7 +25,8 @@ def preflight_mux() -> None:
     :raises click.ClickException: When the multiplexer cannot be found.
     """
     mux = mux_program()
-    if shutil.which(mux) is None:
+    found = psmux_on_path() if IS_WINDOWS else shutil.which(mux)
+    if found is None:
         raise click.ClickException(
             f"{mux} was not found on local PATH. The native Claude wrapper "
             f"launches Claude through the local runner's {mux} terminal."

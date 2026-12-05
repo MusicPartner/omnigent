@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omnigent.inner.datamodel import TerminalEnvSpec
+from omnigent.native import mux as native_mux
 from omnigent.terminals import psmux as psmux_module
 from omnigent.terminals.psmux import PsmuxTerminalInstance, PsmuxTerminalMuxBackend
 
@@ -92,7 +93,7 @@ def test_executable_resolves_from_absolute_path_entries_only(
     monkeypatch.undo()
     psmux_module._psmux_on_path_cached.cache_clear()
     try:
-        monkeypatch.setattr(psmux_module, "IS_WINDOWS", False)
+        monkeypatch.setattr(native_mux, "IS_WINDOWS", False)
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         tool = bin_dir / "psmux"
@@ -101,7 +102,7 @@ def test_executable_resolves_from_absolute_path_entries_only(
         (tmp_path / "psmux").write_text("planted")
         monkeypatch.setenv("PATH", f".{psmux_module.os.pathsep}{bin_dir}")
         assert psmux_module.psmux_executable() == str(tool)
-        monkeypatch.setattr(psmux_module.os, "pathsep", ";")
+        monkeypatch.setattr(native_mux.os, "pathsep", ";")
         psmux_module._psmux_on_path_cached.cache_clear()
         monkeypatch.setenv("PATH", ".")
         # Only the planted copy exists: never return it; the bare name fails as before.

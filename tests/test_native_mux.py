@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +14,7 @@ import click
 import pytest
 
 from omnigent.harnesses.claude_native import bridge, main, windows_launch
+from omnigent.native import mux as native_mux
 from omnigent.native import native_cost_popup
 from omnigent.native.mux import (
     terminal_mux_command,
@@ -22,9 +24,19 @@ from omnigent.native.mux import (
 )
 from omnigent.terminals import ws_common
 
+_REAL_PSMUX_ON_PATH = native_mux.psmux_on_path
+
+
+@pytest.fixture(autouse=True)
+def _psmux_not_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wiring tests compare argv with the bare name; the PATH tests restore the resolver."""
+    monkeypatch.setattr(native_mux, "psmux_on_path", lambda: None)
+
 
 @pytest.mark.parametrize("windows,binary", [(False, "tmux"), (True, "psmux")])
-def test_mux_program_and_command_prefix_select_host_binary(windows: bool, binary: str) -> None:
+def test_mux_program_and_command_prefix_select_host_binary(
+    windows: bool, binary: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert terminal_mux_program(windows=windows) == binary
     assert terminal_mux_command("private socket", windows=windows) == [
         binary,
@@ -134,8 +146,10 @@ def test_claude_preflight_requires_the_selected_mux(
 ) -> None:
     monkeypatch.setattr(windows_launch, "IS_WINDOWS", windows)
     _patch_which(monkeypatch, lambda name: name if name in {"claude", binary} else None)
+    monkeypatch.setattr(windows_launch, "psmux_on_path", lambda: "psmux")
     main._preflight_local_tools("claude")
     _patch_which(monkeypatch, lambda name: "claude" if name == "claude" else None)
+    monkeypatch.setattr(windows_launch, "psmux_on_path", lambda: None)
     with pytest.raises(click.ClickException, match=f"{binary} was not found"):
         main._preflight_local_tools("claude")
 
@@ -182,3 +196,39 @@ def test_claude_dead_pane_status_requires_mux_support(
     assert state.alive is False
     assert state.exited is True
     assert state.exit_status == (None if windows else "0")
+
+
+def test_windows_mux_program_is_the_absolute_psmux_from_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(native_mux, "psmux_on_path", _REAL_PSMUX_ON_PATH)
+    installed = tmp_path / "bin"
+    installed.mkdir()
+    executable = installed / ("psmux.exe" if os.name == "nt" else "psmux")
+    executable.write_bytes(b"")
+    planted = tmp_path / "workspace"
+    planted.mkdir()
+    (planted / executable.name).write_bytes(b"")
+    monkeypatch.chdir(planted)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "workspace", str(installed)]))
+    native_mux._psmux_on_path_cached.cache_clear()
+    try:
+        found = terminal_mux_program(windows=True)
+        assert os.path.normcase(found) == os.path.normcase(str(executable))
+    finally:
+        native_mux._psmux_on_path_cached.cache_clear()
+
+
+def test_relative_path_entries_never_resolve_psmux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(native_mux, "psmux_on_path", _REAL_PSMUX_ON_PATH)
+    (tmp_path / ("psmux.exe" if os.name == "nt" else "psmux")).write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", ".")
+    native_mux._psmux_on_path_cached.cache_clear()
+    try:
+        assert native_mux.psmux_on_path() is None
+        assert terminal_mux_program(windows=True) == "psmux"
+    finally:
+        native_mux._psmux_on_path_cached.cache_clear()

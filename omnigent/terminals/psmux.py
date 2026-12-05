@@ -32,6 +32,8 @@ from omnigent.inner.terminal import (
     terminal_pane_environment,
 )
 from omnigent.native import owner_claim
+from omnigent.native.mux import _psmux_on_path_cached as _psmux_on_path_cached
+from omnigent.native.mux import psmux_on_path
 
 logger = logging.getLogger(__name__)
 
@@ -44,43 +46,13 @@ def psmux_executable() -> str:
 
     Without psmux on ``PATH`` this returns the bare name, so a spawn fails as it always did.
     """
-    found = _psmux_on_path()
+    found = psmux_on_path()
     return found if found is not None else "psmux"
-
-
-@functools.cache
-def _psmux_on_path_cached() -> str:
-    found = _search_psmux_on_path()
-    if found is None:
-        raise FileNotFoundError("psmux was not found on PATH")
-    return found
-
-
-def _psmux_on_path() -> str | None:
-    try:
-        return _psmux_on_path_cached()
-    except FileNotFoundError:
-        return None
-
-
-def _search_psmux_on_path() -> str | None:
-    extensions = (
-        os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if IS_WINDOWS else [""]
-    )
-    for directory in os.environ.get("PATH", "").split(os.pathsep):
-        directory = directory.strip('"')
-        if not directory or not os.path.isabs(directory):
-            continue
-        for extension in extensions:
-            candidate = Path(directory) / f"psmux{extension}"
-            if candidate.is_file():
-                return str(candidate)
-    return None
 
 
 def native_terminal_supported() -> bool:
     """Whether the platform can run its native terminal multiplexer."""
-    return not IS_WINDOWS or shutil.which("psmux") is not None
+    return not IS_WINDOWS or psmux_on_path() is not None
 
 
 _PSMUX_CLEAN_ENV_SCRIPT = """\
@@ -363,7 +335,7 @@ class PsmuxTerminalMuxBackend:
         """Fail loudly when the psmux backend cannot run on this machine."""
         if not IS_WINDOWS:
             raise RuntimeError("psmux terminal backend is only supported on Windows")
-        if shutil.which("psmux") is None:
+        if psmux_on_path() is None:
             raise RuntimeError(
                 "psmux is required for Omnigent-managed terminals on native Windows "
                 "but was not found on PATH. Install psmux and restart the Omnigent "

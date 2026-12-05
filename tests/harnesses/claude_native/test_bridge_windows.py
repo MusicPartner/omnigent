@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from omnigent.harnesses.claude_native import windows_bridge
+from omnigent.native import mux as native_mux
 
 
 def _capture_run(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], dict[str, Any]]]:
@@ -26,6 +27,7 @@ def test_run_mux_selects_program_and_decodes_lossily(
     monkeypatch: pytest.MonkeyPatch, windows: bool, program: str
 ) -> None:
     calls = _capture_run(monkeypatch)
+    monkeypatch.setattr(native_mux, "psmux_on_path", lambda: None)
 
     windows_bridge.run_mux(windows, ["tmux", "-S", "sock", "list-panes"], check=False)
 
