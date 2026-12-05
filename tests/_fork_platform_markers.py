@@ -32,6 +32,11 @@ _PI_PLUGIN_COMMANDS = "upstream skips Claude plugin commands on Windows (':' in 
 _WINDOWS_EXPANDUSER = "Windows expanduser reads USERPROFILE and never rejects ~user"
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
+    MarkerEntry(
+        "tests/e2e/test_native_policy_allow_cache_e2e.py",
+        "posix_only",
+        "runs the hook through /bin/sh; Windows hooks skip the POSIX allow-cache guard (W-074)",
+    ),
     MarkerEntry("tests/inner/egress/test_relay.py", "posix_only", "POSIX-only relay behavior"),
     MarkerEntry("tests/inner/test_bwrap_sandbox.py", "posix_only", "bwrap is Linux-only"),
     MarkerEntry("tests/inner/test_seatbelt_sandbox.py", "posix_only", "seatbelt is macOS-only"),
