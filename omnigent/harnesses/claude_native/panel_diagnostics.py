@@ -14,6 +14,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+_COVERED_INPUT = "panel is covering"
 _MAX_LINES = 40
 _MAX_LINE_CHARS = 200
 
@@ -33,7 +34,10 @@ def wrap_wait_for_prompt_ready(original: Callable[..., None], module: Any) -> Ca
     ) -> None:
         try:
             return original(socket_path, tmux_target, *args, **kwargs)
-        except module.ClaudeTerminalDialog:
+        except module.ClaudeTerminalDialog as error:
+            # Other dialogs (launcher prompts, trust) already name themselves in the error.
+            if _COVERED_INPUT not in str(error):
+                raise
             pane = module._capture_pane(socket_path, tmux_target)
             logger.warning(
                 "claude-native: screen covering the input box:\n%s", screen_excerpt(pane)

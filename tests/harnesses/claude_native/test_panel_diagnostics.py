@@ -42,3 +42,20 @@ def test_the_excerpt_keeps_the_last_shortened_lines() -> None:
 
     assert len(excerpt) == 40 and excerpt[-1].startswith("line 59")
     assert all(len(line) <= 200 for line in excerpt)
+
+
+def test_other_dialogs_are_not_captured_again() -> None:
+    captures: list[str] = []
+
+    def original(socket_path: str, tmux_target: str, **_kwargs: object) -> None:
+        raise _Dialog("Claude Code is asking for a password")
+
+    module = SimpleNamespace(
+        ClaudeTerminalDialog=_Dialog,
+        _capture_pane=lambda _socket, _target: captures.append("x") or "",
+    )
+
+    with pytest.raises(_Dialog):
+        wrap_wait_for_prompt_ready(original, module)("sock", "target")
+
+    assert captures == []
