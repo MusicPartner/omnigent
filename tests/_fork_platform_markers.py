@@ -1388,9 +1388,26 @@ def _harness_tmp_in_temp_dir() -> None:
     shutil.rmtree(current, ignore_errors=True)
 
 
+def _sweep_stale_home_data_dirs(max_age_s: float = 12 * 3600) -> None:
+    """Remove ``omnigent-pytest-*`` data dirs that killed runs left in the home folder.
+
+    Only dirs untouched for ``max_age_s`` go, so a concurrent run keeps its own.
+    """
+    import time
+
+    cutoff = time.time() - max_age_s
+    for path in Path.home().glob("omnigent-pytest-*"):
+        try:
+            if path.is_dir() and not path.is_symlink() and path.stat().st_mtime < cutoff:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            continue
+
+
 if os.name == "nt":
     _isolate_windows_profile()
     _harness_tmp_in_temp_dir()
+    _sweep_stale_home_data_dirs()
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:

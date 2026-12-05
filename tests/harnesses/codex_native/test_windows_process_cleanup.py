@@ -28,7 +28,17 @@ def server(pid: int, home: str) -> Mock:
     """Build a candidate with stable birth identity and native server arguments."""
     process = Mock(pid=pid)
     process.name.return_value = "codex.exe"
-    process.cmdline.return_value = ["codex.exe", "app-server", "--listen", "ws://local"]
+    # The real argv puts the -c overrides before the subcommand.
+    process.cmdline.return_value = [
+        "codex.exe",
+        "-c",
+        "mcp_servers.omnigent.url=http://127.0.0.1:1",
+        "-c",
+        "windows.sandbox=unelevated",
+        "app-server",
+        "--listen",
+        "ws://local",
+    ]
     process.environ.return_value = {"CODEX_HOME": home}
     process.create_time.return_value = float(pid)
     process.children.return_value = []
@@ -127,3 +137,18 @@ def test_cleanup_requires_confirmed_exit(processes: dict[int, Mock], failure: st
         cleanup.psutil.wait_procs.return_value = ([], [root])
     with pytest.raises(RuntimeError, match="Codex resume writer"):
         cleanup.reap_windows_codex_processes_for_state_dir(state, grace_s=0.1)
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["codex.exe", "app-server", "--listen", "ws://x"], "app-server"),
+        (["codex.exe", "-c", "a=1", "--config", "b=2", "app-server"], "app-server"),
+        (["codex.exe", "exec", "app-server"], "exec"),
+        (["codex.exe", "-c", "a=1"], None),
+    ],
+)
+def test_codex_subcommand_skips_config_overrides(argv: list[str], expected: str | None) -> None:
+    from omnigent.harnesses.codex_native.windows_process_cleanup import _codex_subcommand
+
+    assert _codex_subcommand(argv) == expected

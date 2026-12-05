@@ -24,7 +24,7 @@ def reap_windows_codex_processes_for_state_dir(state_dir: Path, *, grace_s: floa
             identity = process.create_time()
             if process.pid in protected_pids or process.name().casefold() != "codex.exe":
                 continue
-            if process.cmdline()[1:2] != ["app-server"]:
+            if _codex_subcommand(process.cmdline()) != "app-server":
                 continue
             actual_home = process.environ().get("CODEX_HOME")
             if (
@@ -77,3 +77,17 @@ def reap_windows_codex_processes_for_state_dir(state_dir: Path, *, grace_s: floa
             state_dir.name,
         )
     return matched_servers
+
+
+def _codex_subcommand(argv: list[str]) -> str | None:
+    """Return Codex's subcommand, skipping the ``-c KEY=VALUE`` overrides placed before it."""
+    index = 1
+    while index < len(argv):
+        token = argv[index]
+        if token in ("-c", "--config"):
+            index += 2
+        elif token.startswith("-"):
+            index += 1
+        else:
+            return token
+    return None

@@ -181,3 +181,9 @@ def test_shell_tool_passes_quoted_commands_to_cmd_unchanged(
     )
     assert result["exit_code"] == 0, result
     assert result["stdout"].strip() == expected
+
+
+def test_invalid_bytes_after_a_utf8_prefix_still_read_as_binary(tmp_path: Path) -> None:
+    target = tmp_path / "mixed.bin"
+    target.write_bytes("Räksmörgås\n".encode() + b"a" * 9000 + b"\x81\x8d\x8f\x90\x9d")
+    assert os_env._read_impl(target, 1, None)["encoding"] == "base64"

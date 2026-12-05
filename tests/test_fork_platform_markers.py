@@ -116,3 +116,28 @@ def test_signal_timeouts_become_thread_timeouts_on_windows(
 
     assert own_markers[0].args == (420,)
     assert own_markers[0].kwargs == {"method": expected}
+
+
+def test_stale_home_data_dirs_are_swept_and_fresh_ones_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import time
+
+    from tests import _fork_platform_markers as markers
+
+    monkeypatch.setattr(markers.Path, "home", classmethod(lambda cls: tmp_path))
+    stale = tmp_path / "omnigent-pytest-stale"
+    fresh = tmp_path / "omnigent-pytest-fresh"
+    other = tmp_path / "keep-me"
+    for path in (stale, fresh, other):
+        path.mkdir()
+    old = time.time() - 2 * 24 * 3600
+    os.utime(stale, (old, old))
+    os.utime(other, (old, old))
+
+    markers._sweep_stale_home_data_dirs()
+
+    assert not stale.exists()
+    assert fresh.exists()
+    assert other.exists()
