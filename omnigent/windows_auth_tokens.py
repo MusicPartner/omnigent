@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.windows_file_locks import replace_with_retry
 
 
 def _owner_acl() -> Any:
@@ -47,7 +48,7 @@ def write_private_bytes_file(
             raise OSError(f"Could not store {what} with owner-only access: {path}") from exc
         with open(tmp_path, "rb+") as stream:
             os.fsync(stream.fileno())
-        os.replace(tmp_path, path)
+        replace_with_retry(str(tmp_path), path)
         replaced = True
     finally:
         if not replaced:

@@ -247,3 +247,13 @@ def test_readiness_needs_the_sdk_even_with_a_credential(
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: False)
 
     assert harness_readiness._harness_availability("copilot") == "binary-missing"
+
+
+async def test_start_failure_without_login_keeps_a_non_auth_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError("start timed out"))
+    events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
+    errors = [e for e in events if isinstance(e, ExecutorError)]
+    assert errors and "start timed out" in errors[0].message
+    assert COPILOT_LOGIN_HINT not in errors[0].message

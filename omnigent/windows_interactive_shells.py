@@ -64,7 +64,11 @@ def wrap_normalize_interactive_shells(
             return []
         normalized: list[str] = []
         for shell in shells:
-            if shell in _WINDOWS_SHELL_NAMES and shell not in normalized:
+            if (
+                isinstance(shell, str)
+                and shell in _WINDOWS_SHELL_NAMES
+                and shell not in normalized
+            ):
                 normalized.append(shell)
         return normalized
 

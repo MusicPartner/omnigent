@@ -35,7 +35,11 @@ def wrap_run_upgrade(
             except ValueError:
                 return original(command, *args, **kwargs)
             # Re-quoting makes the upstream POSIX split yield the same argv.
-            if shlex.split(command) != argv:
+            try:
+                posix_argv: list[str] | None = shlex.split(command)
+            except ValueError:
+                posix_argv = None
+            if posix_argv != argv:
                 command = shlex.join(argv)
         return original(command, *args, **kwargs)
 

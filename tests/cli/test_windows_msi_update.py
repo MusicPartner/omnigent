@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -309,3 +310,34 @@ def test_upgrade_keeps_upstream_path_without_msi_install(monkeypatch: pytest.Mon
         dry_run=False,
     )
     assert len(calls) == 1
+
+
+def test_download_turns_a_disk_error_into_an_update_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = msi.parse_manifest(json.dumps(_manifest()).encode())
+    routes = {_BASE + manifest.msi_path: (200, _PAYLOAD)}
+
+    def deny(self: Path, *args: Any, **kwargs: Any) -> Any:
+        raise PermissionError("disk full")
+
+    monkeypatch.setattr(Path, "open", deny)
+    with pytest.raises(msi.UpdateError, match="could not save the MSI"):
+        msi.download_msi(_BASE, manifest, tmp_path, transport=_transport(routes))
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (FileNotFoundError("powershell.exe"), "is missing"),
+        (subprocess.TimeoutExpired("powershell", 60), "timed out"),
+    ],
+)
+def test_signer_check_turns_launch_failures_into_update_errors(
+    error: Exception, message: str, tmp_path: Path
+) -> None:
+    def run(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    with pytest.raises(msi.UpdateError, match=message):
+        msi.verify_signer(tmp_path / "a.msi", "AB" * 20, run=run)

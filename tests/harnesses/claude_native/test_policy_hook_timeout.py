@@ -107,3 +107,9 @@ def test_unconvertible_gate_hook_fails_closed_but_observer_only_warns(
         result = windows_hook_settings(observer, python="python", bridge_dir=tmp_path)
     assert result["hooks"]["PostToolUse"][0]["hooks"][0] == posix_only
     assert "No Windows rewrite" in caplog.text
+
+
+def test_claude_side_timeout_outlasts_the_hook_client_wait() -> None:
+    from omnigent.harnesses.claude_native import hook
+
+    assert POLICY_HOOK_TIMEOUT_S > hook._EVALUATE_POLICY_TIMEOUT_S

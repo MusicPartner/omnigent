@@ -174,6 +174,8 @@ def wrap_ensure_session(
                 raise
             host = getattr(self, "_github_host", None)
             if not copilot_cli_login_present(host):
+                if not _AUTH_FAILURE.search(str(exc)):
+                    raise
                 raise RuntimeError(
                     f"GitHub Copilot is not signed in ({redact_token_text(exc)}). "
                     f"{COPILOT_LOGIN_HINT}"

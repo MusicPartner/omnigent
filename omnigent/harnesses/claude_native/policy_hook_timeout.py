@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-POLICY_HOOK_TIMEOUT_S = 86400
+# Above the hook's own HTTP wait (hook.py): the client gives up before Claude cancels it.
+POLICY_HOOK_TIMEOUT_S = 86400 + 300
 _POLICY_HOOK_EVENTS = ("PreToolUse", "UserPromptSubmit", "PostToolUse")
 _POLICY_HOOK_MARKER = "evaluate-policy"
 

@@ -114,7 +114,9 @@ def _probe_executor_class() -> type:
 
 async def _probe(config: Any) -> list[dict[str, object]]:
     """Start the agent, handshake, read the advertised models and always tear it down."""
-    with tempfile.TemporaryDirectory(prefix="omnigent-acp-models-") as scratch:
+    with tempfile.TemporaryDirectory(
+        prefix="omnigent-acp-models-", ignore_cleanup_errors=True
+    ) as scratch:
         executor = _probe_executor_class()(config, cwd=scratch)
         try:
             await executor._start_process()

@@ -33,3 +33,10 @@ def test_split_command_unbalanced_quote_raises_on_both_platforms() -> None:
 
 def test_split_command_windows_leaves_non_matching_token_untouched() -> None:
     assert split_command("a'", windows=True) == ["a'"]
+
+
+def test_powershell_join_doubles_typographic_single_quotes() -> None:
+    from omnigent.native.shell import shell_join
+
+    value = "it’s 'x' ‘y‚‛"
+    assert shell_join(["tool", value], consumer="powershell") == ("& 'tool' 'it’’s ''x'' ‘‘y‚‚‛‛'")

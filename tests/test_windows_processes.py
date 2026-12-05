@@ -202,3 +202,8 @@ def test_pi_auth_command_line_runs_under_cmd(tmp_path: Path) -> None:
 
 def test_pi_patch_is_registered() -> None:
     assert hasattr(pi_auth_command.wrap_auth_command, "__fork_original__")
+
+
+def test_unhashable_shell_entries_are_ignored(windows: None) -> None:
+    normalize = windows_shells.wrap_normalize_interactive_shells(lambda shells: ["upstream"])
+    assert normalize([["cmd"], {"cmd": 1}, "cmd"]) == ["cmd"]

@@ -70,3 +70,23 @@ def test_cli_auth_token_file_has_protected_owner_only_acl(tmp_path: Path) -> Non
 
     _WindowsOwnerAcl().verify(path, directory=False)
     assert json.loads(path.read_text(encoding="utf-8")) == {"http://a": {"token": "1"}}
+
+
+def test_private_writer_retries_while_a_reader_holds_the_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_replace = windows_auth_tokens.replace_with_retry.__globals__["os"].replace
+    attempts: list[int] = []
+
+    def flaky_replace(source: str, target: Path) -> None:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise PermissionError("held by a reader")
+        real_replace(source, target)
+
+    monkeypatch.setattr("omnigent.windows_file_locks.os.replace", flaky_replace)
+    monkeypatch.setattr("omnigent.windows_file_locks.time.sleep", lambda seconds: None)
+    path = tmp_path / "auth_tokens.json"
+    windows_auth_tokens.write_private_tokens_file(path, {"k": 1}, _RecordingAcl())
+    assert len(attempts) == 2
+    assert json.loads(path.read_text(encoding="utf-8")) == {"k": 1}

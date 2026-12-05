@@ -34,6 +34,14 @@ def split_command(command: str, *, windows: bool) -> list[str]:
     ]
 
 
+# PowerShell treats these typographic quotes as single-quote delimiters too.
+_POWERSHELL_SINGLE_QUOTES = "'‘’‚‛"
+
+
+def _ps_escape_quotes(text: str) -> str:
+    return "".join(char * 2 if char in _POWERSHELL_SINGLE_QUOTES else char for char in text)
+
+
 def shell_join(parts: list[str], *, consumer: str | None = None) -> str:
     """Format argv for an explicit POSIX or PowerShell shell consumer.
 
@@ -48,7 +56,7 @@ def shell_join(parts: list[str], *, consumer: str | None = None) -> str:
             return subprocess.list2cmdline([part.replace("\\", "/") for part in parts])
         consumer = "posix"
     if consumer == "powershell":
-        return "& " + " ".join("'" + part.replace("'", "''") + "'" for part in parts)
+        return "& " + " ".join("'" + _ps_escape_quotes(part) + "'" for part in parts)
     if consumer != "posix":
         raise ValueError(f"Unknown shell consumer: {consumer}")
     return shlex.join(parts)

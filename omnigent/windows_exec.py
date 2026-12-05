@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 
 NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
+_ENV_LOCK = threading.Lock()
 
 
 def resolve_on_path(name: str) -> str | None:
@@ -23,15 +25,16 @@ def resolve_on_path(name: str) -> str | None:
     if on_path:
         return found
     # Search PATH again without the current directory, so a real install is still found.
-    previous = os.environ.get(NO_CWD_SEARCH)
-    os.environ[NO_CWD_SEARCH] = "1"
-    try:
-        found = shutil.which(name)
-    finally:
-        if previous is None:
-            os.environ.pop(NO_CWD_SEARCH, None)
-        else:
-            os.environ[NO_CWD_SEARCH] = previous
+    with _ENV_LOCK:
+        previous = os.environ.get(NO_CWD_SEARCH)
+        os.environ[NO_CWD_SEARCH] = "1"
+        try:
+            found = shutil.which(name)
+        finally:
+            if previous is None:
+                os.environ.pop(NO_CWD_SEARCH, None)
+            else:
+                os.environ[NO_CWD_SEARCH] = previous
     if found and os.path.normcase(os.path.realpath(os.path.dirname(found))) == cwd:
         return None
     return found

@@ -192,6 +192,8 @@ def download_msi(
         partial.replace(target)
     except httpx.HTTPError as exc:
         raise UpdateError(f"could not download the MSI: {exc}") from exc
+    except OSError as exc:
+        raise UpdateError(f"could not save the MSI to {destination}: {exc}") from exc
     finally:
         partial.unlink(missing_ok=True)
     return target
@@ -213,14 +215,19 @@ def verify_signer(
     )
     system32 = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
     powershell = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    result = run(
-        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-        env={**os.environ, "OMNIGENT_UPDATE_MSI": str(path)},
-    )
+    try:
+        result = run(
+            [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env={**os.environ, "OMNIGENT_UPDATE_MSI": str(path)},
+        )
+    except FileNotFoundError as exc:
+        raise UpdateError(f"could not check the MSI signature: {powershell} is missing") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise UpdateError("checking the MSI signature timed out") from exc
     status, _, signer = (result.stdout or "").partition("|")
     if status != "Valid" or signer.strip().upper() != thumbprint:
         raise UpdateError("the MSI is not signed by the expected publisher")
