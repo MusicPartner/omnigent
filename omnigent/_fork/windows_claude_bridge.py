@@ -45,7 +45,12 @@ def _build_hook_settings(original: Callable[..., Any], module: Any) -> Any:
 
     @functools.wraps(original)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        settings = original(*args, **kwargs)
+        from omnigent.harnesses.claude_native.policy_hook_timeout import (
+            with_policy_hook_timeouts,
+        )
+
+        # Every platform: an unanswered policy ASK must not time out into an allow.
+        settings = with_policy_hook_timeouts(original(*args, **kwargs))
         if not module.IS_WINDOWS:
             return settings
         from omnigent.harnesses.claude_native import windows_bridge
@@ -148,7 +153,7 @@ register(
         "build_hook_settings",
         _build_hook_settings,
         "1caebf9327c013a4",
-        "rewrite POSIX hook commands for native Windows",
+        "policy hook timeouts; rewrite POSIX hook commands for native Windows",
     )
 )
 register(
