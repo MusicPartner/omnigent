@@ -197,6 +197,7 @@ instead of re-adapting them.
 | Copilot account login via `copilot login`; Copilot CLI credential order (W-121, W-127) | `omnigent/onboarding/copilot_cli_login.py` | `harness_readiness._harness_availability`, `copilot_executor.CopilotExecutor._ensure_session`, `copilot_executor._ambient_github_token` | counts a Copilot CLI login as a Copilot credential and prefers it to the `gh` token |
 | Copilot picker agent; host-advertised ACP agents in the picker (W-122) | `omnigent/server/fork_picker_agents.py`, `web/src/lib/pickerSdkHarnesses.ts` | `server.app._ensure_default_acp_agents`, `server.routes.host_tunnel.create_host_tunnel_router`; web: one condition in `agentGrouping.partitionPickerEntries` (lists Copilot under Harnesses) | seeds an SDK Copilot agent and surfaces `acp:<slug>` agents a host advertises |
 | Copilot model list in the picker (W-123) | `omnigent/inner/copilot_models.py` | `host.connect.HostProcess._handle_model_options` | serves model options for the `copilot` harness |
+| Runner relaunched for an archived session is stopped (W-152) | `omnigent/server/fork_archived_runner_stop.py` | `server.routes.sessions._launch_runner_on_host` | schedules the archive teardown after a launch for an archived session (or refuses messages to archived sessions) |
 
 #### Upstream proposals that would shrink the fork (review of 2026-12-04)
 
