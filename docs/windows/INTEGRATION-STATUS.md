@@ -15,6 +15,20 @@ upstream. Details live in [OPEN-WORK.md](OPEN-WORK.md) and [HANDOVER-CURRENT.md]
 - CI rounds used: 29 of 50. Round 26 (`c2c85d09b`) is the source of release `0.24.0-win.20261205`;
   rounds 28-29 (`9425b5f8a`, `68013e775`) validate the policy enforcement fixes in section 2a.
 
+## 1a. Measured merge cost (2026-12-05)
+
+A trial merge of upstream `main` (`e98e085b9`, 439 commits after `v0.24.0`) into the fork head
+(`0bf414f92`), not committed:
+
+| Measure | Result |
+| --- | --- |
+| Conflicted files | 8: 6 version or lock metadata (`pyproject.toml` x4, `uv.lock`, `version.py`), `tests/e2e_ui/chat/test_native_claude_login_slash_dead_end.py`, `web/src/hooks/SessionUpdatesProvider.tsx` |
+| Patch fingerprints | 155 patches: 113 unchanged, 3 changed (`claude_native.bridge._wait_for_claude_prompt_ready`, `codex_native.bridge.codex_mcp_config_overrides`, `routes.hosts.create_hosts_router`), the rest unguarded by design (constants, stdlib) |
+
+The isolation goal holds: a 439-commit upstream update needs two real conflict resolutions and three
+wrapper reviews. Upstream files the fork modifies: 205 (unchanged by the 2026-12-05 fixes, which all
+went into fork leaf modules).
+
 ## 2a. Done 2026-12-05: policy enforcement on Windows
 
 A live policy check (new `policies` group in the live-check script) found that session and server
