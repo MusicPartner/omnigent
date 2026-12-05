@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 FIXTURE_DIRECTORY = Path(__file__).with_name("fixtures")
+# The fork pytest plugin that applies markers by node id instead of editing upstream tests.
+PLUGIN_PATH = Path("tests/_fork_platform_markers.py")
 
 
 def fixture_path_for(baseline_sha: str) -> Path:
@@ -50,9 +52,24 @@ def _expression(source: str) -> str:
     return ast.dump(ast.parse(source, mode="eval").body)
 
 
-def _expected_additions(path: str, name: str, fixture: dict[str, Any]) -> set[str]:
+def plugin_posix_targets(plugin_source: str) -> frozenset[str]:
+    """Return the node ids the fork plugin marks ``posix_only`` (``MarkerEntry`` calls)."""
+    targets: set[str] = set()
+    for node in ast.walk(ast.parse(plugin_source)):
+        if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "MarkerEntry"):
+            continue
+        arguments = [arg.value for arg in node.args[:2] if isinstance(arg, ast.Constant)]
+        if len(arguments) == 2 and arguments[1] == "posix_only":
+            targets.add(str(arguments[0]))
+    return frozenset(targets)
+
+
+def _expected_additions(
+    path: str, name: str, fixture: dict[str, Any], plugin_targets: frozenset[str] = frozenset()
+) -> set[str]:
     expected: set[str] = set()
-    if name in fixture.get("expectedPosix", {}).get(path, []):
+    owned_by_plugin = f"{path}::{name}" in plugin_targets or path in plugin_targets
+    if name in fixture.get("expectedPosix", {}).get(path, []) and not owned_by_plugin:
         expected.add(_expression("pytest.mark.posix_only"))
     if name in fixture.get("expectedWindowsMatrix", {}).get(path, []):
         windows_matrix = 'pytest.mark.parametrize("windows", [False, True], ids=["tmux", "psmux"])'
@@ -65,6 +82,7 @@ def audit_source_pair(
     baseline_source: bytes | str,
     candidate_source: bytes | str,
     fixture: dict[str, Any],
+    plugin_targets: frozenset[str] = frozenset(),
 ) -> int:
     baseline = ast.parse(baseline_source, filename=f"{path} (pinned baseline)")
     candidate = ast.parse(candidate_source, filename=f"{path} (candidate)")
@@ -90,7 +108,7 @@ def audit_source_pair(
             baseline_marks = (baseline_marks - {target_gateway}) | {portable_gateway}
         if not baseline_marks <= result_marks:
             raise PlatformMarkerAuditError(f"{path}:{name}: lost decorator")
-        expected = _expected_additions(path, name, fixture)
+        expected = _expected_additions(path, name, fixture, plugin_targets)
         if result_marks - baseline_marks != expected:
             raise PlatformMarkerAuditError(f"{path}:{name}: unexpected or misplaced decorators")
     return len(before)
@@ -113,6 +131,12 @@ def audit_repository(
         raise PlatformMarkerAuditError(
             "The platform marker baseline SHA does not match the pinned fixture."
         )
+    plugin_file = repository_root / PLUGIN_PATH
+    plugin_targets = (
+        plugin_posix_targets(plugin_file.read_text(encoding="utf-8"))
+        if plugin_file.is_file()
+        else frozenset()
+    )
     results = []
     for path, expected in fixture["snapshots"].items():
         baseline_source = subprocess.check_output(
@@ -127,7 +151,7 @@ def audit_repository(
                 f"{path}: pinned baseline no longer matches the fixture."
             )
         candidate_source = (repository_root / path).read_text(encoding="utf-8")
-        count = audit_source_pair(path, baseline_source, candidate_source, fixture)
+        count = audit_source_pair(path, baseline_source, candidate_source, fixture, plugin_targets)
         results.append(f"{path}: {count} target tests retained; marker owners audited")
     return results
 

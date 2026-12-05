@@ -985,3 +985,20 @@ def test_bundle_assembly_requires_wheels_but_not_a_specific_wheel_count(tmp_path
             expected_version="0.20.0",
             source_sha="e1714c416d2608f7bfd5bf4ea93ee81b108d7311",
         )
+
+
+def test_a_posix_marker_may_live_in_the_fork_plugin_but_not_nowhere() -> None:
+    path = "tests/example_test.py"
+    source = "def test_needs_posix():\n    pass\n"
+    fixture = {"expectedPosix": {path: ["test_needs_posix"]}}
+
+    with pytest.raises(_audit.PlatformMarkerAuditError, match="unexpected or misplaced"):
+        _audit.audit_source_pair(path, source, source, fixture)
+    plugin = (
+        "MARKER_ENTRIES = (\n"
+        f'    MarkerEntry("{path}::test_needs_posix", "posix_only", "POSIX-only behavior"),\n'
+        ")\n"
+    )
+    targets = _audit.plugin_posix_targets(plugin)
+
+    assert _audit.audit_source_pair(path, source, source, fixture, targets) == 1
