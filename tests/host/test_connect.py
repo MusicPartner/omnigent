@@ -6070,7 +6070,6 @@ def test_handle_list_dir_skips_dangling_symlink_per_entry(
     assert "dangling" not in names
 
 
-@pytest.mark.windows_only
 @pytest.mark.skipif(
     not hasattr(os.path, "isjunction"),
     reason="requires os.path.isjunction support",

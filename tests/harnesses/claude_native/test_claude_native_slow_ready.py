@@ -93,7 +93,6 @@ while True:
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is required")
-@pytest.mark.posix_only
 @pytest.mark.parametrize(
     "startup",
     [
@@ -330,7 +329,6 @@ while True:
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is required")
-@pytest.mark.posix_only
 @pytest.mark.timeout(20)
 def test_slash_command_waits_for_a_silently_booting_terminal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

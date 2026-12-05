@@ -7128,7 +7128,6 @@ def test_run_turn_clears_stale_gateway_error_at_turn_start():
     _run(_t())
 
 
-@pytest.mark.windows_only
 def test_app_server_refuses_home_without_posix_privacy_before_worker_spawn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

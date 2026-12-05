@@ -1010,6 +1010,68 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "imports fcntl and drives a POSIX pty",
     ),
+    # tests/e2e_ui/chat/test_claude_native_slow_ready_first_prompt.py
+    MarkerEntry(
+        "tests/e2e_ui/chat/test_claude_native_slow_ready_first_prompt.py::test_slow_ready_wrapper_waits_for_delivery",
+        "posix_only",
+        "POSIX-only behavior",
+    ),
+    MarkerEntry(
+        "tests/e2e_ui/chat/test_claude_native_slow_ready_first_prompt.py::test_claude_native_first_prompt_survives_slow_terminal_boot",
+        "posix_only",
+        "POSIX-only behavior",
+    ),
+    # tests/harnesses/claude_native/test_claude_native_bridge.py
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_bridge.py::test_ensure_trusted_updates_claude_windows_key_only",
+        "windows_only",
+        "Windows project key spelling",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_bridge.py::test_ensure_trusted_preserves_posix_backslash_in_workspace_name",
+        "posix_only",
+        "Literal backslashes are POSIX filename characters",
+    ),
+    # tests/harnesses/claude_native/test_claude_native_slow_ready.py
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_slow_ready.py::test_first_message_survives_slow_terminal_startup",
+        "posix_only",
+        "POSIX-only behavior",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_slow_ready.py::test_slash_command_waits_for_a_silently_booting_terminal",
+        "posix_only",
+        "POSIX-only behavior",
+    ),
+    # tests/host/test_connect.py
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_list_dir_skips_unbrowsable_windows_junction",
+        "windows_only",
+        "Windows-only behavior",
+    ),
+    # tests/inner/test_codex_executor.py
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::test_app_server_refuses_home_without_posix_privacy_before_worker_spawn",
+        "windows_only",
+        "Windows-only behavior",
+    ),
+    # tests/inner/test_copy_on_write.py
+    MarkerEntry(
+        "tests/inner/test_copy_on_write.py::test_keeper_entrypoint_reports_ready_and_exits_on_owner_eof",
+        "posix_only",
+        "the keeper subprocess requires Linux tmpfs user xattrs",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copy_on_write.py::test_stale_namespace_closes_pinned_descriptors",
+        "posix_only",
+        "namespace pinning uses Linux /proc and O_DIRECTORY descriptors",
+    ),
+    # tests/inner/test_model_signer_lifecycle.py
+    MarkerEntry(
+        "tests/inner/test_model_signer_lifecycle.py::test_windows_signer_home_refuses_before_worker_spawn",
+        "windows_only",
+        "Windows private signer-home refusal",
+    ),
 )
 
 

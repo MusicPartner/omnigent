@@ -10913,7 +10913,6 @@ def test_ensure_trusted_refuses_malformed_config(
     assert config_path.read_text() == raw
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows project key spelling")
 def test_ensure_trusted_updates_claude_windows_key_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -10955,7 +10954,6 @@ def test_ensure_trusted_updates_claude_windows_key_only(
     assert config_path.read_bytes() == before
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Literal backslashes are POSIX filename characters")
 def test_ensure_trusted_preserves_posix_backslash_in_workspace_name(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

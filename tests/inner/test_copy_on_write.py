@@ -410,7 +410,6 @@ def test_keeper_rejects_missing_xattr_support(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.posix_only(reason="the keeper subprocess requires Linux tmpfs user xattrs")
 @pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="the keeper acceptance test requires Linux tmpfs"
 )
@@ -456,7 +455,6 @@ def test_working_kernel_backport_is_accepted(tmp_path, monkeypatch, mount_proces
         environment.close()
 
 
-@pytest.mark.posix_only(reason="namespace pinning uses Linux /proc and O_DIRECTORY descriptors")
 @pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="namespace pinning uses Linux /proc descriptors"
 )

@@ -691,7 +691,6 @@ async def test_worker_stdout_eof_invalidates_signer(tmp_path: Path) -> None:
     assert session._signer is None
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows private signer-home refusal")
 async def test_windows_signer_home_refuses_before_worker_spawn(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

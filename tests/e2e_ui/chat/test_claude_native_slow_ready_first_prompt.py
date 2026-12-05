@@ -270,7 +270,6 @@ def _rig_python(work: Path, gate_started: Path, *, ready_timeout_s: float | None
     return str(venv_dir / "bin" / "python")
 
 
-@pytest.mark.posix_only
 @pytest.mark.timeout(30)
 def test_slow_ready_wrapper_waits_for_delivery(tmp_path: Path) -> None:
     gate_started = tmp_path / "gate started"
@@ -485,7 +484,6 @@ def slow_ready_claude_session(
         runner_handle.close()
 
 
-@pytest.mark.posix_only
 @pytest.mark.timeout(400)
 def test_claude_native_first_prompt_survives_slow_terminal_boot(
     page: Page,
