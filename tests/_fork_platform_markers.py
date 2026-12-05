@@ -32,6 +32,11 @@ _PI_PLUGIN_COMMANDS = "upstream skips Claude plugin commands on Windows (':' in 
 _WINDOWS_EXPANDUSER = "Windows expanduser reads USERPROFILE and never rejects ~user"
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
+    MarkerEntry(
+        "tests/e2e/test_pi_native_fork_parallel_tool_results_e2e.py",
+        "posix_only",
+        "needs a short /tmp AF_UNIX path; hangs on Windows",
+    ),
     # tests/host/test_connect.py (W-151 triage)
     MarkerEntry(
         "tests/host/test_connect.py::test_handle_launch_spawns_subprocess",
@@ -1237,8 +1242,28 @@ def _isolate_windows_profile() -> None:
             module.isolated_process_env = isolated_process_env  # type: ignore[attr-defined]
 
 
+def _harness_tmp_in_temp_dir() -> None:
+    """Move the suite's harness root out of ``<drive>:\tmp``, which ``/tmp`` means on Windows.
+
+    ``tests/conftest.py`` creates it under ``/tmp`` for the POSIX socket-path limit; on
+    Windows that is a folder at the drive root, left behind whenever a run is killed.
+    """
+    import sys
+    import tempfile
+
+    conftest = sys.modules.get("tests.conftest") or sys.modules.get("conftest")
+    current = getattr(conftest, "_TEST_HARNESS_TMP_PARENT", None)
+    if current is None or Path(current).parent != Path(Path(current).anchor) / "tmp":
+        return
+    relocated = Path(tempfile.mkdtemp(prefix="omni-h-")).resolve()
+    os.environ["OMNIGENT_HARNESS_TMP_PARENT"] = str(relocated)
+    conftest._TEST_HARNESS_TMP_PARENT = relocated  # type: ignore[union-attr]
+    shutil.rmtree(current, ignore_errors=True)
+
+
 if os.name == "nt":
     _isolate_windows_profile()
+    _harness_tmp_in_temp_dir()
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
