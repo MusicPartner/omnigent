@@ -104,6 +104,15 @@ environment), each with its issue:
 | #16045 | #16044 | re-probe an empty model catalog after 60 s | `windows_catalog_store.py`, 1 patch |
 | #16049 | #16048 | lifecycle evidence reads without `O_NOFOLLOW` | `windows_lifecycle.py`, 1 patch |
 
+Opened as drafts on 2026-12-05 (public disclosure chosen by the maintainer), policy bugs that also
+affect Linux and macOS:
+
+| PR | Issue | Change |
+| --- | --- | --- |
+| #16130 | #16127 | Claude native evaluate-policy hooks get a 86400 s timeout, so an unanswered ASK no longer times out into an allow after 600 s |
+| #16131 | #16128 | `blast_radius` reuses the shared shell parser: `&`, `(...)`, `bash -c`, `env`, `FOO=1`, `/bin/rm`, `sudo`, `nohup` |
+| #16132 | #16129 | `github_policy` normalises path-qualified `git`/`gh` heads like `gitlab_policy` |
+
 Dropped as duplicates: the attach close-code fix (upstream #8930 and #8958 already address #8929).
 
 Series toward a complete Windows integration PR, in order (each step shrinks the fork and builds
