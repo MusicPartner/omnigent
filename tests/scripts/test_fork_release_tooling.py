@@ -412,6 +412,12 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             expected_value = baseline_job.get(key)
             if key == "timeout-minutes" and job_name in changed_timeouts:
                 expected_value = changed_timeouts[job_name]
+            if key == "if" and expected_value:
+                # The dead push disjunct went away with the push trigger.
+                expected_value = expected_value.replace(
+                    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+                    "github.event_name == 'workflow_dispatch'",
+                )
             assert expected_value == candidate_job.get(key), (job_name, key)
         baseline_env = dict(baseline_job.get("env", {}))
         candidate_env = dict(candidate_job.get("env", {}))

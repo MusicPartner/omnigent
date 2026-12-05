@@ -47,11 +47,20 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [[ ! "${REQUESTED_REF}" =~ ^[A-Za-z0-9._/-]+$ || "${REQUESTED_REF}" == -* ]]; then
+            echo "::error::Invalid upstream ref: only [A-Za-z0-9._/-] is allowed and it must not start with '-'."
+            exit 1
+          fi
+
           git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git" 2>/dev/null || true
           git fetch --prune origin "${TARGET_BRANCH}"
 
           if [[ "${REQUESTED_REF}" == "latest-release" ]]; then
             resolved_ref="$(gh api "repos/${UPSTREAM_REPOSITORY}/releases/latest" --jq .tag_name)"
+            if [[ ! "${resolved_ref}" =~ ^[A-Za-z0-9._/-]+$ || "${resolved_ref}" == -* ]]; then
+              echo "::error::Latest release tag has unsupported characters."
+              exit 1
+            fi
             git fetch --force --no-tags upstream "refs/tags/${resolved_ref}"
           else
             resolved_ref="${REQUESTED_REF}"
@@ -73,10 +82,13 @@ jobs:
         id: merge
         if: ${{ steps.upstream.outputs.needed == 'true' }}
         shell: bash
+        env:
+          UPSTREAM_REF: ${{ steps.upstream.outputs.ref }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
 
-          safe_ref="$(printf '%s' '${{ steps.upstream.outputs.ref }}' | sed -E 's/[^A-Za-z0-9._-]+/-/g')"
+          safe_ref="$(printf '%s' "${UPSTREAM_REF}" | sed -E 's/[^A-Za-z0-9._-]+/-/g')"
           sync_branch="upstream-sync/${safe_ref}"
           echo "branch=${sync_branch}" >> "${GITHUB_OUTPUT}"
 
@@ -85,7 +97,7 @@ jobs:
           git switch -C "${sync_branch}" "origin/${TARGET_BRANCH}"
 
           set +e
-          git merge --no-ff --no-edit "${{ steps.upstream.outputs.sha }}"
+          git merge --no-ff --no-edit "${UPSTREAM_SHA}"
           merge_status=$?
           set -e
 
@@ -93,8 +105,8 @@ jobs:
             {
               echo "## Upstream merge needs manual conflict resolution"
               echo
-              echo "Upstream ref: \`${{ steps.upstream.outputs.ref }}\`"
-              echo "Upstream SHA: \`${{ steps.upstream.outputs.sha }}\`"
+              echo "Upstream ref: \`${UPSTREAM_REF}\`"
+              echo "Upstream SHA: \`${UPSTREAM_SHA}\`"
               echo "Target branch: \`${TARGET_BRANCH}\`"
               echo
               echo "Conflicted files:"
@@ -109,10 +121,14 @@ jobs:
         id: pr
         if: ${{ steps.upstream.outputs.needed == 'true' }}
         shell: bash
+        env:
+          UPSTREAM_REF: ${{ steps.upstream.outputs.ref }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          SYNC_BRANCH: ${{ steps.merge.outputs.branch }}
         run: |
           set -euo pipefail
 
-          sync_branch="${{ steps.merge.outputs.branch }}"
+          sync_branch="${SYNC_BRANCH}"
           existing_pr="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base "${TARGET_BRANCH}" --head "${sync_branch}" --json number --jq '.[0].number // empty')"
 
           if [[ -n "${existing_pr}" ]]; then
@@ -122,13 +138,13 @@ jobs:
             cat > "${body_file}" <<EOF
           Automated upstream sync from \`${UPSTREAM_REPOSITORY}\`.
 
-          - Upstream ref: \`${{ steps.upstream.outputs.ref }}\`
-          - Upstream SHA: \`${{ steps.upstream.outputs.sha }}\`
+          - Upstream ref: \`${UPSTREAM_REF}\`
+          - Upstream SHA: \`${UPSTREAM_SHA}\`
           - Target branch: \`${TARGET_BRANCH}\`
 
           The fork release validation workflow is dispatched against this sync branch after the PR is created. Merge only after those checks pass and any upstream/custom Windows conflicts have been reviewed.
           EOF
-            pr_url="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${sync_branch}" --title "chore(upstream): sync ${{ steps.upstream.outputs.ref }}" --body-file "${body_file}")"
+            pr_url="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${sync_branch}" --title "chore(upstream): sync ${UPSTREAM_REF}" --body-file "${body_file}")"
           fi
 
           echo "url=${pr_url}" >> "${GITHUB_OUTPUT}"
@@ -137,7 +153,9 @@ jobs:
       - name: Dispatch fork release validation
         if: ${{ steps.upstream.outputs.needed == 'true' }}
         shell: bash
+        env:
+          SYNC_BRANCH: ${{ steps.merge.outputs.branch }}
         run: |
           set -euo pipefail
-          gh workflow run fork-release-ci.yml --repo "${GITHUB_REPOSITORY}" --ref "${{ steps.merge.outputs.branch }}"
-          echo "Dispatched Fork release validation for \`${{ steps.merge.outputs.branch }}\`." >> "${GITHUB_STEP_SUMMARY}"
+          gh workflow run fork-release-ci.yml --repo "${GITHUB_REPOSITORY}" --ref "${SYNC_BRANCH}"
+          echo "Dispatched Fork release validation for \`${SYNC_BRANCH}\`." >> "${GITHUB_STEP_SUMMARY}"

@@ -68,10 +68,6 @@ def assemble_bundle(
         _windows_text(template_directory / "UNINSTALL.cmd", encoding="ascii")
     )
     readme = _windows_text(template_directory / "README.txt", encoding="utf-8")
-    readme = readme.replace(
-        b"\r\n     .\\install.ps1 -NoSystemCertificates\r\n",
-        b"\r\n  .\\install.ps1 -NoSystemCertificates\r\n",
-    )
     (output_directory / "README.txt").write_bytes(readme)
 
     checksum_lines = [

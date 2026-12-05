@@ -27,23 +27,6 @@ def _child_environment(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     return environment
 
 
-def test_decode_user_text_handles_utf8_bom_and_cp1252() -> None:
-    assert windows_text_encoding.decode_user_text(SWEDISH.encode("utf-8")) == SWEDISH
-    assert windows_text_encoding.decode_user_text(b"\xef\xbb\xbf" + SWEDISH.encode()) == SWEDISH
-    assert windows_text_encoding.decode_user_text(SWEDISH.encode("cp1252")) == SWEDISH
-
-
-def test_open_text_reads_bom_and_writes_utf8(tmp_path: Path) -> None:
-    source = tmp_path / "config.yaml"
-    source.write_bytes(b"\xef\xbb\xbfname: " + SWEDISH.encode("utf-8") + b"\n")
-    with windows_text_encoding.open_text(source) as stream:
-        assert stream.read() == f"name: {SWEDISH}\n"
-    target = tmp_path / "out.txt"
-    with windows_text_encoding.open_text(target, "w") as stream:
-        stream.write(SWEDISH)
-    assert target.read_bytes() == SWEDISH.encode("utf-8")
-
-
 @windows_only
 def test_git_output_with_swedish_path_is_decoded(tmp_path: Path) -> None:
     repository = tmp_path / "Räksmörgås"

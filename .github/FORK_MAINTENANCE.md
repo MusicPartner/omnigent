@@ -49,7 +49,7 @@ Uploaded bundles are named `omnigent-windows-<commit-sha>` and are retained for 
 - Disable upstream-only automation that is not useful in this fork, such as publishing/release, benchmark, reviewer assignment, doc-sync, merge-monitoring, and mobile bundle workflows. Core CI, Lint, E2E, E2E UI, native Windows, security/Trivy, and the fork workflows remain enabled.
 - Delete same-repository branches matching `maintenance/*` or `upstream-sync/*` only after their PR has been merged and no Actions run is still active. Completed runs for those transient branches are also removed after the configured short retention window.
 
-`main`, `windows-parity/v0.14-integration`, `windows-parity/v0.17-integration`, and `windows-parity/v0.19-integration` are explicitly protected by the housekeeping policy.
+Only branches matching those two prefixes are ever deleted; every other branch, including `main` and the `windows-parity/*` integration branches, is left untouched.
 
 ## Workflow ownership
 

@@ -532,17 +532,6 @@ def _read_source(kernel, security, user: str, parent_handle, path: Path) -> byte
         kernel.CloseHandle(handle)
 
 
-def secure_alias(path: Path, alias_name: str) -> Path:
-    """Copy validated source bytes into an exclusive private sibling alias."""
-    _validate_name(alias_name)
-    with _locked_directory(path.parent) as (kernel, security, user, directory, parent_handle):
-        content = _read_source(kernel, security, user, parent_handle, directory / path.name)
-        alias = directory / alias_name
-        if _place(kernel, security, user, parent_handle, alias, content) != "placed":
-            raise OSError("Windows attachment alias contains different bytes")
-        return alias
-
-
 def resize_metadata_path(path: Path, *, width: int, height: int) -> Path:
     """Encode Codex resize metadata using the same private file-handle rules."""
     with _locked_directory(path.parent) as (kernel, security, user, directory, parent_handle):

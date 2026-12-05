@@ -62,7 +62,7 @@ Install without attempting psmux installation:
 
 Use uv's bundled certificate roots instead of Windows system roots:
 
-     .\install.ps1 -NoSystemCertificates
+  .\install.ps1 -NoSystemCertificates
 
 Install somewhere else:
 

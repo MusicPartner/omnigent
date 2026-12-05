@@ -251,37 +251,6 @@ def test_concurrent_identical_writes_leave_one_complete_file(tmp_path):
     )
 
 
-def test_secure_alias_preserves_source_and_reuses_identical_copy(tmp_path):
-    directory = tmp_path / "cache"
-    source = windows_attachments.materialize_attachment(directory, "photo.png", b"image bytes")
-    assert source is not None
-    alias = windows_attachments.secure_alias(source, "photo_6000x4000.png")
-    assert alias == directory / "photo_6000x4000.png"
-    assert alias.read_bytes() == source.read_bytes()
-    assert windows_attachments.secure_alias(source, alias.name) == alias
-    _assert_private(alias)
-
-
-def test_secure_alias_refuses_existing_other_content(tmp_path):
-    directory = tmp_path / "cache"
-    source = windows_attachments.materialize_attachment(directory, "photo.png", b"image bytes")
-    alias = windows_attachments.materialize_attachment(directory, "resized.png", b"other")
-    assert source is not None and alias is not None
-    with pytest.raises(OSError):
-        windows_attachments.secure_alias(source, alias.name)
-    assert alias.read_bytes() == b"other"
-
-
-def test_secure_alias_refuses_hardlinked_source(tmp_path):
-    directory = tmp_path / "cache"
-    source = windows_attachments.materialize_attachment(directory, "photo.png", b"image bytes")
-    assert source is not None
-    os.link(source, tmp_path / "outside.png")
-    with pytest.raises(OSError):
-        windows_attachments.secure_alias(source, "resized.png")
-    assert not (directory / "resized.png").exists()
-
-
 def test_existing_owned_cache_migrates_to_private_non_executable_files(tmp_path):
     directory = tmp_path / "cache"
     directory.mkdir()
@@ -387,18 +356,6 @@ def test_resize_dispatch_refuses_source_junction(tmp_path):
         alias.rmdir()
 
 
-def test_secure_alias_refuses_linked_destination(tmp_path):
-    directory = tmp_path / "cache"
-    source = windows_attachments.materialize_attachment(directory, "photo.png", b"image bytes")
-    assert source is not None
-    outside = tmp_path / "outside.png"
-    outside.write_bytes(b"image bytes")
-    os.link(outside, directory / "resized.png")
-    with pytest.raises(OSError):
-        windows_attachments.secure_alias(source, "resized.png")
-    assert outside.read_bytes() == b"image bytes"
-
-
 def test_post_create_validation_failure_removes_owned_leaf(tmp_path, monkeypatch):
     directory = tmp_path / "cache"
 
@@ -449,7 +406,7 @@ def test_resize_source_read_is_bounded(tmp_path, monkeypatch):
     assert source is not None
     monkeypatch.setattr(windows_attachments, "_MAX_BYTES", 4)
     with pytest.raises(OSError, match="bounded read"):
-        windows_attachments.secure_alias(source, "resized.png")
+        windows_attachments.resize_metadata_path(source, width=6000, height=4000)
     assert [path.name for path in source.parent.iterdir()] == [source.name]
 
 

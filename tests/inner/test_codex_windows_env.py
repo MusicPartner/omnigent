@@ -66,6 +66,9 @@ def test_the_hook_line_starts_a_program_in_a_folder_with_a_space(
         pytest.skip(f"{shell} is not installed")
     program_dir = tmp_path / "hook program"
     program_dir.mkdir()
+    short = codex_windows_env._short_path(str(program_dir))
+    if shell == "cmd" and (short is None or " " in short):
+        pytest.skip("without an 8.3 short path the hook line is PowerShell-only (Codex hooks)")
     marker = tmp_path / "marker.txt"
     program = program_dir / "hook.cmd"
     program.write_text(f'@echo %* > "{marker}"\r\n', encoding="ascii")

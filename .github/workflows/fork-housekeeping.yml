@@ -1,11 +1,6 @@
 name: Fork housekeeping
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/fork-housekeeping.yml
   workflow_dispatch:
     inputs:
       run_retention_days:
@@ -26,7 +21,7 @@ concurrency:
 jobs:
   cleanup:
     name: Keep fork workflows and history tidy
-    if: ${{ github.repository == 'MusicPartner/omnigent' && (github.event_name == 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.base_ref != 'main')) }}
+    if: ${{ github.repository == 'MusicPartner/omnigent' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -74,20 +69,13 @@ jobs:
 
       - name: Remove merged maintenance branches and stale runs
         shell: bash
+        env:
+          RETENTION_INPUT: ${{ github.event.inputs.run_retention_days }}
         run: |
           set -euo pipefail
 
           repo="${GITHUB_REPOSITORY}"
-          retention_days="${{ github.event.inputs.run_retention_days }}"
-          if [[ -z "${retention_days}" ]]; then
-            # A push of this workflow performs immediate transient cleanup.
-            # Scheduled runs keep one week of transient-branch CI history.
-            if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-              retention_days="0"
-            else
-              retention_days="7"
-            fi
-          fi
+          retention_days="${RETENTION_INPUT:-7}"
           if ! [[ "${retention_days}" =~ ^[0-9]+$ ]]; then
             echo "run_retention_days must be a non-negative integer" >&2
             exit 2
@@ -152,5 +140,5 @@ jobs:
             echo "- Deleted merged transient branches: ${deleted_branches}"
             echo "- Deleted completed transient-branch workflow runs: ${deleted_runs}"
             echo "- Branches skipped because Actions are still active: ${skipped_active}"
-            echo "- Protected by policy: main, windows-parity/v0.14-integration, windows-parity/v0.17-integration and windows-parity/v0.19-integration"
+            echo "- Only merged same-repository maintenance/* and upstream-sync/* branches are ever deleted; all other branches are left untouched."
           } >> "${GITHUB_STEP_SUMMARY}"

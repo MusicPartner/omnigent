@@ -1,4 +1,4 @@
-"""Cursor, ACP, Copilot, Kimi, Hermes, OpenClaw and Qwen harness wrappers."""
+"""Cursor native-harness patches for Windows."""
 
 # ruff: noqa: ARG001
 

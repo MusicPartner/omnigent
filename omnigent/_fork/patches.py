@@ -219,9 +219,8 @@ class _PostImportFinder:
             if spec is None:
                 continue
             loader = spec.loader
-            exec_module = getattr(loader, "exec_module", None)
-            if exec_module is not None:
-                spec.loader = _hook_loader(loader, exec_module, fullname)
+            if getattr(loader, "exec_module", None) is not None:
+                spec.loader = _PatchingLoader(loader, fullname)
             return spec
         return None
 
@@ -243,11 +242,6 @@ class _PatchingLoader:
     def exec_module(self, module: ModuleType) -> None:
         self._loader.exec_module(module)
         apply_to(module, self._fullname)
-
-
-def _hook_loader(loader: Any, exec_module: Callable[[ModuleType], None], fullname: str) -> Any:
-    del exec_module  # the proxy calls the loader's own exec_module
-    return _PatchingLoader(loader, fullname)
 
 
 _finder = _PostImportFinder()

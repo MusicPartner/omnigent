@@ -378,8 +378,9 @@ def terminate_tree(process: _ProcessLike | None, *, grace: float = 0.0) -> None:
     """
     Gracefully stop ``process`` and all of its descendants.
 
-    Sends ``SIGTERM`` (POSIX) / ``terminate()`` (Windows ``TerminateProcess``)
-    to the whole tree. On POSIX the process-group fast path is tried first;
+    Sends ``SIGTERM`` (POSIX) to the whole tree. On Windows a console-group leader
+    gets ``CTRL_BREAK`` first, then the tree is signaled via ``terminate()``
+    (``TerminateProcess``). On POSIX the process-group fast path is tried first;
     otherwise (and on Windows) the tree is walked with :mod:`psutil`. Already
     exited processes are no-ops. All "process gone / not permitted" errors are
     swallowed — teardown is best-effort.

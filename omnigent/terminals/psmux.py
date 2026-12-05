@@ -1,8 +1,7 @@
 """psmux-backed terminal multiplexer for native Windows.
 
-See ``designs/OMNIGENT_TERMINAL_BRIDGE.md`` for the design and the
-:class:`~omnigent.inner.terminal.TerminalInstance` documentation for the
-underlying tmux-compatible machinery psmux implements.
+See :class:`~omnigent.inner.terminal.TerminalInstance` for the underlying
+tmux-compatible machinery psmux implements.
 """
 
 from __future__ import annotations

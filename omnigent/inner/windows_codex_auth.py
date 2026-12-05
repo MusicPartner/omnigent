@@ -1,8 +1,8 @@
 """Windows-runnable auth commands for Codex provider overrides.
 
-Upstream builds POSIX shell text (``printf``, ``sh -c``, ``jq``) that Codex cannot
-run on Windows. These wrappers keep the upstream text on POSIX and, on Windows,
-emit a Python-based argv Codex starts directly.
+Upstream builds POSIX shell text (``printf``, ``sh -c``) that Codex cannot run on
+Windows. These wrappers keep the upstream text on POSIX and, on Windows, emit a
+Python-based argv Codex starts directly.
 """
 
 from __future__ import annotations

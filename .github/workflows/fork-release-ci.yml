@@ -706,7 +706,7 @@ jobs:
   build-windows-artifact:
     name: Build and install Windows artifact (omni.exe)
     needs: [focused-linux, windows-native]
-    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -902,7 +902,7 @@ jobs:
   build-windows-desktop-artifact:
     name: Build Windows desktop artifact (Electron ZIP)
     needs: [focused-linux, windows-native]
-    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2025
     timeout-minutes: 45
     env:

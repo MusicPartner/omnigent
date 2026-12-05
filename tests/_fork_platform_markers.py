@@ -1349,7 +1349,7 @@ def _isolate_windows_profile() -> None:
 
 
 def _harness_tmp_in_temp_dir() -> None:
-    """Move the suite's harness root out of ``<drive>:\tmp``, which ``/tmp`` means on Windows.
+    """Move the suite's harness root out of ``<drive>:\\tmp``, which ``/tmp`` means on Windows.
 
     ``tests/conftest.py`` creates it under ``/tmp`` for the POSIX socket-path limit; on
     Windows that is a folder at the drive root, left behind whenever a run is killed.

@@ -101,10 +101,9 @@ def wrap_router_hook_command(original: Callable[..., str]) -> Callable[..., str]
     return _codex_router_hook_command
 
 
-# Upstream symlinks auth.json into private Codex homes; without symlink rights (no Developer
-# Mode) it falls back to a copy. Codex follows only symlinks and replaces auth.json by rename on
-# every token refresh, which also severs a hard link. So each launch syncs the newer login, then
-# links the pair: a symlink when Windows allows one, otherwise a hard link.
+# Upstream symlinks auth.json into private Codex homes, falling back to a copy without symlink
+# rights. Codex replaces auth.json by rename on refresh, severing hard links, so each launch
+# syncs the newer login then links the pair (symlink if allowed, else hard link).
 _SYNCED_CREDENTIALS = ("auth.json",)
 _SOURCE_RECORD = ".omnigent-codex-source"
 
