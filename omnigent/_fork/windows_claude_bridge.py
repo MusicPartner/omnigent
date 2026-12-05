@@ -221,3 +221,20 @@ register(
         "read hook lifecycle evidence without O_NOFOLLOW or POSIX owners",
     )
 )
+
+
+def _wait_for_prompt_ready(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent.harnesses.claude_native.panel_diagnostics import wrap_wait_for_prompt_ready
+
+    return wrap_wait_for_prompt_ready(original, module)
+
+
+register(
+    Patch(
+        _BRIDGE,
+        "_wait_for_claude_prompt_ready",
+        _wait_for_prompt_ready,
+        "1d2d99489d5d28d0",
+        "log the screen when a panel keeps covering the input box",
+    )
+)
