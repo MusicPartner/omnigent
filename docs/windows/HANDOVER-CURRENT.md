@@ -93,6 +93,9 @@ A round is one push plus its manual dispatches. **17 used, 8 left** (counting ro
 | 24 | `687e41e05` | fork 47405002058, lint 47405008117, integration 47405013162, e2e 47405018328, e2e-ui 47405023282, docker 47405028088 | psmux fallback; server image pinned to uv.lock with a /health smoke (`2cc6b0879`, image 0.24.0-win.20261204.3 deployed) |
 | 25 | `1de04ed99` | fork 47420124689, lint 47420131508, integration 47420136889, e2e 47420142946, e2e-ui 47420148603 (cancelled), docker 47420155036 | Copilot/ACP picker model choice, test-run cleanup; fork failed only the `console-attach` gate test (expected the old pass) and a Pi gateway timing flake |
 | 26 | `c2c85d09b` | fork 47423711570, lint 47423717474, integration 47423722814, e2e 47423727769, e2e-ui 47423733173, docker 47423739098 | **release 0.24.0-win.20261205** clients; green except the four upstream-baseline E2E UI tests (two `test_claude_model_picker`, two `test_native_codex_side_chat`); the Pi flake did not repeat |
+| 27 | `fdbf300bf` | fork 47506659747, lint 47506662521 | W-134 stale Copilot login retries with the gh token; green |
+| 28 | `9425b5f8a` | fork 47513340029, lint 47513342968, integration 47513345914, e2e 47513348776, e2e-ui 47513351462, docker 47513354288 | Windows policy enforcement (W-144 to W-147), review fixes, marker move, chatStore seams; all green except the four upstream-baseline E2E UI tests and the fork marker audit (expected markers moved to the plugin) |
+| 29 | `68013e775` | fork 47516949814, lint 47516952379 | marker audit accepts plugin-owned markers; test/docs/CI-only on top of round 28 |
 
 ## Next steps (in order)
 

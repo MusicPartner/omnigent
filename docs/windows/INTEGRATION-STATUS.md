@@ -1,7 +1,7 @@
-# Windows integration status (2026-12-04)
+# Windows integration status (2026-12-05)
 
 Status of the Windows fork on `windows-parity/v0.24-integration` against upstream `v0.24.0`, after
-the 2026-12-04 review. Audience: the fork maintainer deciding what to fix next and what to propose
+the 2026-12-04 review and the 2026-12-05 policy audit. Audience: the fork maintainer deciding what to fix next and what to propose
 upstream. Details live in [OPEN-WORK.md](OPEN-WORK.md) and [HANDOVER-CURRENT.md](HANDOVER-CURRENT.md).
 
 ## 1. Where we are
@@ -12,8 +12,26 @@ upstream. Details live in [OPEN-WORK.md](OPEN-WORK.md) and [HANDOVER-CURRENT.md]
 - The integration goal (each upstream release merges easily) is largely met in production code:
   Windows behaviour sits in fork leaf modules attached through the patch registry, with fingerprints
   that fail loudly when upstream changes a wrapped function.
-- CI rounds used: 24 of 30. Round 22 (`19397ef4c`) is the validated source of release
-  `0.24.0-win.20261204.2`; rounds 23-24 validate the review fixes below.
+- CI rounds used: 29 of 50. Round 26 (`c2c85d09b`) is the source of release `0.24.0-win.20261205`;
+  rounds 28-29 (`9425b5f8a`, `68013e775`) validate the policy enforcement fixes in section 2a.
+
+## 2a. Done 2026-12-05: policy enforcement on Windows
+
+A live policy check (new `policies` group in the live-check script) found that session and server
+policies were only partly enforced for native agents on Windows. Fixed and verified live on the dev
+stack (8 of 8 cases pass for Claude and Codex; before: 5 failed):
+
+- Shell policies now understand Windows (W-144): Claude's `PowerShell` tool, cmd and PowerShell
+  verbs, `cmd /c` / `powershell -c` / `-EncodedCommand` wrappers, `git.exe`, and Codex `apply_patch`.
+  Fork wrappers on seven built-in handlers; upstream policy files unchanged; 121 tests.
+- Codex policy hooks start on installed hosts (W-145): the hook line was cmd-quoted and Codex runs
+  hooks in PowerShell, so with the MSI's `Omnigent CLI` path no Codex tool call was policy-checked.
+- An unanswered policy ASK no longer times out into an allow (W-146, every platform; upstream
+  security report pending the maintainer's choice of disclosure).
+- 34 upstream test files that crashed pytest on Windows (signal timeouts) now run (W-147).
+- Installer: upgrades rewrote ~7,000 `.pyc` files because bytecode embedded the build folder; the
+  packaging script now builds deterministic bytecode and drops Tcl/Tk and pythonwin (~1,500 files).
+- Merge cost: 11 platform markers moved out of upstream test files; `chatStore.ts` seams 13 to 9.
 
 | Measure (v0.24.0..HEAD) | Value |
 | --- | --- |
