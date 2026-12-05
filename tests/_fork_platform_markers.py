@@ -1090,6 +1090,31 @@ def _matches(nodeid: str, target: str) -> bool:
     return nodeid.split("[", 1)[0] == target or nodeid.startswith(target + "::")
 
 
+def _isolate_windows_profile() -> None:
+    """Give isolated test runtimes their own USERPROFILE; ``Path.home()`` reads it on Windows."""
+    import sys
+
+    from tests._helpers import live_server
+
+    original = live_server.isolated_process_env
+    if getattr(original, "_sets_userprofile", False):
+        return
+
+    def isolated_process_env(*args: object, **kwargs: object) -> dict[str, str]:
+        env = original(*args, **kwargs)  # type: ignore[arg-type]
+        env["USERPROFILE"] = env["HOME"]
+        return env
+
+    isolated_process_env._sets_userprofile = True  # type: ignore[attr-defined]
+    for module in list(sys.modules.values()):
+        if getattr(module, "isolated_process_env", None) is original:
+            module.isolated_process_env = isolated_process_env  # type: ignore[attr-defined]
+
+
+if os.name == "nt":
+    _isolate_windows_profile()
+
+
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Remove this process's Windows test data dir, which conftest puts in the home folder."""
     del config

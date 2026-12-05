@@ -159,3 +159,20 @@ register(
         "list the Copilot account's models in the launch picker instead of failing as unsupported",
     )
 )
+
+
+def _create_dir_under_file(original: Any, module: Any) -> Any:
+    from omnigent.host.windows_create_dir import wrap_handle_create_dir
+
+    return wrap_handle_create_dir(original)
+
+
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._handle_create_dir",
+        _create_dir_under_file,
+        "40550d1d8ed7b897",
+        "report a file in the parent path as on POSIX (Windows raises path-not-found)",
+    )
+)
