@@ -198,6 +198,10 @@ instead of re-adapting them.
 | Copilot picker agent; host-advertised ACP agents in the picker (W-122) | `omnigent/server/fork_picker_agents.py`, `web/src/lib/pickerSdkHarnesses.ts` | `server.app._ensure_default_acp_agents`, `server.routes.host_tunnel.create_host_tunnel_router`; web: one condition in `agentGrouping.partitionPickerEntries` (lists Copilot under Harnesses) | seeds an SDK Copilot agent and surfaces `acp:<slug>` agents a host advertises |
 | Copilot model list in the picker (W-123) | `omnigent/inner/copilot_models.py` | `host.connect.HostProcess._handle_model_options` | serves model options for the `copilot` harness |
 | Runner relaunched for an archived session is stopped (W-152) | `omnigent/server/fork_archived_runner_stop.py` | `server.routes.sessions._launch_runner_on_host` | schedules the archive teardown after a launch for an archived session (or refuses messages to archived sessions) |
+| Specs with `allow_network: false` are refused unless the sandbox enforces it (fail-closed) | `omnigent/inner/sandbox_capabilities.py` | `spec/parser.py`, `spec/validator.py` (`sandbox_network_deny_error`) | upstream refuses an unenforceable network deny itself |
+| Windows shell commands judged by the shell policies (blast_radius, worktree, read-only, working dir, git hosts, CEL, risk score) on every server, since the server is Linux | `omnigent/policies/windows_shell.py`, `windows_wrappers.py` | `omnigent.policies.builtins.*` evaluators | upstream policies parse PowerShell and cmd |
+| Encoding-preserving file tools (UTF-8/cp1252, BOM, line endings) and console-aware command output | `omnigent/inner/windows_os_text.py` | `os_env._read_impl`/`_write_impl`/`_edit_impl`/`_is_binary_file`, `_proc.run_isolated` | upstream keeps a file's encoding and line endings |
+| Codex app-server close failure is logged, not raised, outside the strict Windows Stop | `omnigent/runner/native/orchestration.py` (mid-body, with `windows_interrupt.STRICT_CODEX_TEARDOWN`) | `teardown_codex_native_app_server` | upstream closes after a cancelled forwarder wait |
 
 #### Upstream proposals that would shrink the fork (review of 2026-12-04)
 
