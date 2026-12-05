@@ -1,0 +1,149 @@
+"""Windows path fixes: workspace length, log file names, temp dir defaults, shell argv."""
+
+from __future__ import annotations
+
+import functools
+import os
+import re
+import subprocess
+import tempfile
+from collections.abc import Callable
+from typing import Any
+
+from omnigent._platform import IS_WINDOWS, default_shell_argv
+from omnigent.inner import windows_links
+
+# Longest directory CreateProcess accepts as a child's cwd (measured: 258 works, 259 fails).
+MAX_WORKSPACE_PATH_LENGTH = 258
+
+_WINDOWS_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*]')
+_DEFAULT_POSIX_TMPDIR = "/tmp"
+_EXTENDED_PATH_PREFIX = "\\\\?\\"
+
+
+def wrap_validate_workspace(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Reject a Windows workspace the runner could not spawn with as its cwd."""
+
+    @functools.wraps(original)
+    async def wrapper(*args: Any, **kwargs: Any) -> str:
+        canonical: str = await original(*args, **kwargs)
+        from omnigent.server.routes import _workspace_validation as validation
+
+        is_windows_path = validation._is_windows_absolute_path(
+            canonical
+        ) or validation._is_unc_path(canonical)
+        length = len(canonical.removeprefix(_EXTENDED_PATH_PREFIX).rstrip("\\/"))
+        if is_windows_path and length > MAX_WORKSPACE_PATH_LENGTH:
+            raise validation.WorkspaceValidationError(
+                f"Workspace path is {length} characters long; Windows can start a process "
+                f"in a directory of at most {MAX_WORKSPACE_PATH_LENGTH} characters. "
+                "Choose a shorter workspace path."
+            )
+        return canonical
+
+    return wrapper
+
+
+def safe_log_prefix(prefix: str | None) -> str | None:
+    """Replace characters Windows filenames cannot hold (``:`` would open a data stream)."""
+    return None if prefix is None else _WINDOWS_INVALID_FILENAME_CHARS.sub("_", prefix)
+
+
+def wrap_create_process_log_path(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Sanitize the log file prefix, e.g. ``acp:copilot-cli-`` -> ``acp_copilot-cli-``."""
+
+    @functools.wraps(original)
+    def wrapper(destination: str, **kwargs: Any) -> Any:
+        if "prefix" in kwargs:
+            kwargs["prefix"] = safe_log_prefix(kwargs["prefix"])
+        return original(destination, **kwargs)
+
+    return wrapper
+
+
+def _replace_posix_tmpdir(value: Any) -> None:
+    """Swap an env ``TMPDIR`` of ``/tmp`` for the Windows temp dir, in place."""
+    if isinstance(value, dict):
+        if value.get("TMPDIR") == _DEFAULT_POSIX_TMPDIR:
+            value["TMPDIR"] = tempfile.gettempdir()
+        for child in value.values():
+            _replace_posix_tmpdir(child)
+    elif isinstance(value, list):
+        for child in value:
+            _replace_posix_tmpdir(child)
+
+
+def wrap_windows_tmpdir(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap an MCP config builder so a relay child never gets ``TMPDIR=/tmp`` on Windows."""
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        result = original(*args, **kwargs)
+        if IS_WINDOWS:
+            _replace_posix_tmpdir(result)
+        return result
+
+    return wrapper
+
+
+class _ArgvRewritingSubprocess:
+    """A module-level ``subprocess`` stand-in whose ``run`` rewrites the argv first."""
+
+    def __init__(self, rewrite: Callable[[list[str]], list[str]]) -> None:
+        self._rewrite = rewrite
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(subprocess, name)
+
+    def run(self, args: Any, *popenargs: Any, **kwargs: Any) -> Any:
+        if isinstance(args, list | tuple):
+            args = self._rewrite(list(args))
+        return subprocess.run(args, *popenargs, **kwargs)
+
+
+def _windows_shell_argv(argv: list[str]) -> list[str]:
+    if IS_WINDOWS and len(argv) == 3 and argv[:2] == ["/bin/sh", "-c"]:
+        return default_shell_argv(argv[2])
+    return argv
+
+
+def _windows_git_hooks_path(argv: list[str]) -> list[str]:
+    return [_windows_hooks_path_setting(item) for item in argv]
+
+
+def _windows_hooks_path_setting(setting: str) -> str:
+    return f"core.hooksPath={os.devnull}" if setting == "core.hooksPath=/dev/null" else setting
+
+
+def _proxy_module_subprocess(
+    original: Callable[..., Any], module: Any, rewrite: Callable[[list[str]], list[str]]
+) -> Callable[..., Any]:
+    module.subprocess = _ArgvRewritingSubprocess(rewrite)
+    return functools.wraps(original)(lambda *args, **kwargs: original(*args, **kwargs))
+
+
+def wrap_bedrock_auth_shell(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Run a Bedrock ``auth_command`` through the Windows shell instead of ``/bin/sh``."""
+    return _proxy_module_subprocess(original, module, _windows_shell_argv)
+
+
+def wrap_git_clone_hooks_path(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Point the clone's ``core.hooksPath`` at the platform null device."""
+    return _proxy_module_subprocess(original, module, _windows_git_hooks_path)
+
+
+def git_fixed_configuration(configuration: tuple[str, ...]) -> tuple[str, ...]:
+    """Return git's fixed ``-c`` settings with ``core.hooksPath`` on the null device."""
+    return tuple(_windows_hooks_path_setting(setting) for setting in configuration)
+
+
+def wrap_update_latest_link(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Fall back to a hard link when ``latest-cli.log`` cannot be a symlink."""
+
+    @functools.wraps(original)
+    def wrapper(log_dir: Any, log_path: Any) -> None:
+        original(log_dir, log_path)
+        if IS_WINDOWS:
+            windows_links.link_entry(log_dir / "latest-cli.log", log_path)
+
+    return wrapper

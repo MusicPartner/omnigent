@@ -1,0 +1,129 @@
+"""Wrappers for Windows path handling in workspace validation, logs, temp dirs and shells."""
+
+# ruff: noqa: ARG001
+
+from __future__ import annotations
+
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+_BRIDGE_TMPDIR_REASON = "default the MCP relay TMPDIR to the Windows temp dir, not /tmp"
+
+
+def _fixes() -> Any:
+    from omnigent import windows_path_fixes
+
+    return windows_path_fixes
+
+
+def _validate_workspace(original: Any, module: Any) -> Any:
+    return _fixes().wrap_validate_workspace(original)
+
+
+def _process_log_path(original: Any, module: Any) -> Any:
+    return _fixes().wrap_create_process_log_path(original)
+
+
+def _bridge_tmpdir(original: Any, module: Any) -> Any:
+    return _fixes().wrap_windows_tmpdir(original)
+
+
+def _bedrock_shell(original: Any, module: Any) -> Any:
+    return _fixes().wrap_bedrock_auth_shell(original, module)
+
+
+def _latest_cli_link(original: Any, module: Any) -> Any:
+    return _fixes().wrap_update_latest_link(original)
+
+
+def _git_fixed_configuration(original: Any, module: Any) -> Any:
+    return _fixes().git_fixed_configuration(original)
+
+
+def _clone_hooks_path(original: Any, module: Any) -> Any:
+    return _fixes().wrap_git_clone_hooks_path(original, module)
+
+
+_PATCHES = [
+    (
+        "omnigent.server.routes._workspace_validation",
+        "validate_workspace",
+        _validate_workspace,
+        "a2ed715ad5bab646",
+        "reject a workspace path too long for CreateProcess before the session is created",
+    ),
+    (
+        "omnigent.process_logging",
+        "create_process_log_path",
+        _process_log_path,
+        "3deef00cc5fa3b97",
+        "keep ':' out of log file names, where it opens an NTFS data stream",
+    ),
+    (
+        "omnigent.harnesses.antigravity_native.bridge",
+        "build_mcp_config",
+        _bridge_tmpdir,
+        "a2f78641b3104e62",
+        _BRIDGE_TMPDIR_REASON,
+    ),
+    (
+        "omnigent.harnesses.cursor_native.bridge",
+        "build_mcp_config",
+        _bridge_tmpdir,
+        "fcc1ce016cd95bb4",
+        _BRIDGE_TMPDIR_REASON,
+    ),
+    (
+        "omnigent.harnesses.devin_native.bridge",
+        "build_devin_mcp_server",
+        _bridge_tmpdir,
+        "378451815e11c24e",
+        _BRIDGE_TMPDIR_REASON,
+    ),
+    (
+        "omnigent.harnesses.kiro_native.bridge",
+        "build_kiro_mcp_config",
+        _bridge_tmpdir,
+        "41ab4465a2dc3c28",
+        _BRIDGE_TMPDIR_REASON,
+    ),
+    (
+        "omnigent.harnesses.qwen_native.bridge",
+        "build_mcp_server_entry",
+        _bridge_tmpdir,
+        "f48b43d2160538e0",
+        _BRIDGE_TMPDIR_REASON,
+    ),
+    (
+        "omnigent.harnesses.claude_native.main",
+        "_bedrock_config_for_native_claude",
+        _bedrock_shell,
+        "bf060a279cec9eec",
+        "run a Bedrock auth_command through the Windows shell, not /bin/sh",
+    ),
+    (
+        "omnigent.cli_diagnostics",
+        "_update_latest_symlink",
+        _latest_cli_link,
+        "aab57bcbc78190d2",
+        "hard-link latest-cli.log when symlinks are not allowed",
+    ),
+    (
+        "omnigent.host.workspace_git.runner",
+        "_FIXED_CONFIGURATION",
+        _git_fixed_configuration,
+        None,
+        "use the platform null device for core.hooksPath, not a drive-relative dev/null",
+    ),
+    (
+        "omnigent.cli",
+        "_clone_github_source",
+        _clone_hooks_path,
+        "7f6d84effadfd43c",
+        "use the platform null device for the clone's core.hooksPath",
+    ),
+]
+
+for _module, _attr, _factory, _fingerprint, _reason in _PATCHES:
+    register(Patch(_module, _attr, _factory, _fingerprint, _reason))
