@@ -1096,12 +1096,23 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def _thread_timeout_on_windows(item: pytest.Item) -> None:
+    """Swap a ``timeout(method="signal")`` mark for a thread timeout; Windows has no SIGALRM."""
+    marker = item.get_closest_marker("timeout")
+    if os.name != "nt" or marker is None or marker.kwargs.get("method") != "signal":
+        return
+    thread_timeout = pytest.mark.timeout(*marker.args, **{**marker.kwargs, "method": "thread"})
+    # The item's own first mark is the closest one pytest-timeout reads.
+    item.own_markers.insert(0, thread_timeout.mark)
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         for entry in MARKER_ENTRIES:
             if _matches(item.nodeid, entry.target):
                 item.add_marker(getattr(pytest.mark, entry.marker)(reason=entry.reason))
+        _thread_timeout_on_windows(item)
 
 
 @pytest.fixture(autouse=True)

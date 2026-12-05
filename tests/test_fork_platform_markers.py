@@ -20,6 +20,9 @@ class _FakeItem:
     def add_marker(self, marker: pytest.MarkDecorator) -> None:
         self.markers.append(marker.mark)
 
+    def get_closest_marker(self, name: str) -> pytest.Mark | None:
+        return next((mark for mark in self.markers if mark.name == name), None)
+
     def names(self) -> list[str]:
         return [m.name for m in self.markers]
 
@@ -93,3 +96,23 @@ def test_class_entry_marks_every_method_and_nothing_else(
     ]
     registry.pytest_collection_modifyitems(items)  # type: ignore[arg-type]
     assert [i.names() for i in items] == [["posix_only"], ["posix_only"], [], []]
+
+
+@pytest.mark.parametrize(("os_name", "expected"), [("nt", "thread"), ("posix", "signal")])
+def test_signal_timeouts_become_thread_timeouts_on_windows(
+    monkeypatch: pytest.MonkeyPatch, os_name: str, expected: str
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import _fork_platform_markers
+
+    monkeypatch.setattr(_fork_platform_markers.os, "name", os_name)
+    own_markers = [pytest.mark.timeout(420, method="signal").mark]
+    item = SimpleNamespace(
+        own_markers=own_markers, get_closest_marker=lambda _name: own_markers[0]
+    )
+
+    _fork_platform_markers._thread_timeout_on_windows(item)  # type: ignore[arg-type]
+
+    assert own_markers[0].args == (420,)
+    assert own_markers[0].kwargs == {"method": expected}
