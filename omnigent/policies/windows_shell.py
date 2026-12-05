@@ -70,6 +70,9 @@ _POWERSHELL_VALUE_PARAMETERS = frozenset(
     }
 )
 _POWERSHELL_PATH_PARAMETERS = frozenset({"-path", "-literalpath"})
+# Listings whose output a piped Remove-Item deletes; their paths become its targets.
+_ENUMERATOR_VERBS = frozenset({"get-childitem", "gci", "ls", "dir", "get-item", "gi"})
+_ENUMERATOR_VALUE_PARAMETERS = _POWERSHELL_VALUE_PARAMETERS | {"-depth", "-attributes"}
 _POWERSHELL_HOST_VALUE_FLAGS = (
     "executionpolicy",
     "windowstyle",
@@ -234,7 +237,13 @@ def split_statements(text: str, *, escape: str) -> list[list[str]]:
     :param escape: The dialect's escape character.
     :returns: One token list per non-empty statement.
     """
-    statements: list[list[str]] = []
+    return [tokens for tokens, _piped in _split_with_pipes(text, escape=escape)]
+
+
+def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool]]:
+    """Like :func:`split_statements`, flagging statements that read a single ``|``'s output."""
+    statements: list[tuple[list[str], bool]] = []
+    receives_pipe = False
     tokens: list[str] = []
     word: list[str] = []
     in_word = False
@@ -250,10 +259,12 @@ def split_statements(text: str, *, escape: str) -> list[list[str]]:
             in_word = False
 
     def flush_statement() -> None:
+        nonlocal receives_pipe
         flush_word()
         if tokens:
-            statements.append(list(tokens))
+            statements.append((list(tokens), receives_pipe))
             tokens.clear()
+            receives_pipe = False
 
     index = 0
     while index < len(text):
@@ -289,6 +300,9 @@ def split_statements(text: str, *, escape: str) -> list[list[str]]:
                 word.clear()
                 in_word = False
             flush_statement()
+            previous = text[index - 1] if index else ""
+            if char == "|" and following != "|" and previous != "|":
+                receives_pipe = True
         elif char.isspace():
             flush_word()
         else:
@@ -308,8 +322,34 @@ def _analyze_text(
     for pattern, reason in _TEXT_HAZARDS:
         if pattern.search(text) and reason not in analysis.unanalysable:
             analysis.unanalysable.append(reason)
-    for tokens in split_statements(text, escape=escape):
+    source: list[str] | None = None
+    for tokens, piped in _split_with_pipes(text, escape=escape):
+        if piped and source is not None:
+            tokens = _with_pipeline_targets(tokens, source, analysis)
         _map_statement(tokens, analysis, depth, emit_all)
+        source = tokens
+
+
+def _with_pipeline_targets(
+    tokens: list[str], source: list[str], analysis: ShellAnalysis
+) -> list[str]:
+    """Give a target-less piped delete the paths its listing stage reads.
+
+    ``Get-ChildItem x -Recurse | Remove-Item`` deletes under ``x`` recursively, so it is
+    judged as ``Remove-Item -Recurse x``; input from any other stage is unanalysable.
+    """
+    name = _command_name(tokens[0])
+    if name not in _REMOVE_VERBS or _remove_arguments(name, tokens[1:])[1]:
+        return tokens
+    source_name = _command_name(source[0])
+    if source_name not in _ENUMERATOR_VERBS:
+        analysis.unanalysable.append(f"{tokens[0]} deletes what {source[0]} sends it")
+        return tokens
+    recursive, paths = _remove_arguments(
+        source_name, source[1:], value_parameters=_ENUMERATOR_VALUE_PARAMETERS
+    )
+    flags = ["-Recurse"] if recursive and not _remove_arguments(name, tokens[1:])[0] else []
+    return [*tokens, *flags, "--", *(paths or ["."])]
 
 
 def _command_name(token: str) -> str:
@@ -411,7 +451,21 @@ def _is_recursive_flag(token: str) -> bool:
 
 
 def _map_remove(name: str, arguments: list[str], analysis: ShellAnalysis) -> None:
-    cmd_style = name in _CMD_REMOVE_VERBS
+    recursive, targets = _remove_arguments(name, arguments)
+    converted = [to_posix_path(target) for target in targets]
+    separator = ["--"] if any(target.startswith("-") for target in converted) else []
+    flags = ["-rf"] if recursive else []
+    analysis.commands.append(shlex.join(["rm", *flags, *separator, *converted]))
+
+
+def _remove_arguments(
+    name: str,
+    arguments: list[str],
+    *,
+    value_parameters: frozenset[str] = _POWERSHELL_VALUE_PARAMETERS,
+) -> tuple[bool, list[str]]:
+    """Return whether a delete or listing recurses, and the paths it names."""
+    cmd_style = name in _CMD_REMOVE_VERBS or name == "dir"
     recursive = False
     targets: list[str] = []
     index = 0
@@ -423,7 +477,7 @@ def _map_remove(name: str, arguments: list[str], analysis: ShellAnalysis) -> Non
             break
         if cmd_style and _CMD_FLAGS.fullmatch(token):
             recursive = recursive or "/s" in lowered
-        elif lowered in _POWERSHELL_VALUE_PARAMETERS:
+        elif lowered in value_parameters:
             if lowered in _POWERSHELL_PATH_PARAMETERS and index + 1 < len(arguments):
                 targets.append(arguments[index + 1])
             index += 1
@@ -432,10 +486,7 @@ def _map_remove(name: str, arguments: list[str], analysis: ShellAnalysis) -> Non
         else:
             targets.extend(part for part in token.split(",") if part)
         index += 1
-    converted = [to_posix_path(target) for target in targets]
-    separator = ["--"] if any(target.startswith("-") for target in converted) else []
-    flags = ["-rf"] if recursive else []
-    analysis.commands.append(shlex.join(["rm", *flags, *separator, *converted]))
+    return recursive, targets
 
 
 def _map_change_directory(name: str, arguments: list[str], analysis: ShellAnalysis) -> None:
