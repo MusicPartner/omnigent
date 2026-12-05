@@ -147,3 +147,61 @@ async def test_start_failure_with_a_token_keeps_the_original_error(
     ]
     errors = [e for e in events if isinstance(e, ExecutorError)]
     assert errors and "copilot login" not in errors[0].message
+
+
+def _fail_start_without_token(monkeypatch: pytest.MonkeyPatch, message: str) -> None:
+    """Make the fake client's start fail only when no token is passed (a stale CLI login)."""
+    import sys
+
+    fake_client = sys.modules["copilot"].CopilotClient
+
+    class _StaleLoginClient(fake_client):  # type: ignore[misc, valid-type]
+        async def start(self) -> None:
+            await super().start()
+            if self._token is None:
+                raise RuntimeError(message)
+
+        def __init__(self, **kwargs: object) -> None:
+            super().__init__(**kwargs)
+            self._token = kwargs.get("github_token")
+
+    monkeypatch.setattr(sys.modules["copilot"], "CopilotClient", _StaleLoginClient)
+
+
+async def test_stale_login_retries_once_with_the_gh_cli_token(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path
+) -> None:
+    _write_login(_isolated_credentials)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: "gho_gh_cli")
+    state = _install_fake_copilot(monkeypatch, [[]])
+    _fail_start_without_token(monkeypatch, "HTTP 401 unauthorized")
+    ex = CopilotExecutor()
+    events = [e async for e in ex.run_turn([_user("hi")], tools=[], system_prompt="")]
+    assert not [e for e in events if isinstance(e, ExecutorError)]
+    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None, "gho_gh_cli"]
+    await ex.close()
+
+
+async def test_stale_login_and_failing_gh_token_report_both(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path
+) -> None:
+    _write_login(_isolated_credentials)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: "gho_gh_cli")
+    state = _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError("401 unauthorized"))
+    events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
+    errors = [e for e in events if isinstance(e, ExecutorError)]
+    assert errors and "gh CLI token" in errors[0].message
+    assert COPILOT_LOGIN_HINT in errors[0].message
+    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None, "gho_gh_cli"]
+
+
+async def test_stale_login_does_not_retry_a_non_auth_failure(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path
+) -> None:
+    _write_login(_isolated_credentials)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: "gho_gh_cli")
+    state = _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError("CLI version skew"))
+    events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
+    errors = [e for e in events if isinstance(e, ExecutorError)]
+    assert errors and "CLI version skew" in errors[0].message
+    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None]

@@ -1,10 +1,10 @@
 """Copilot CLI login as a credential for the ``copilot`` harness (fork feature).
 
 Upstream candidate: with no GitHub token, the SDK already signs in as the user
-who ran ``copilot login``; this module only teaches readiness and the launch
-error about that login. Detection reads key names and login/host labels from the
-CLI's ``config.json``; token values live in the OS credential store and are
-never read.
+who ran ``copilot login``; this module teaches readiness and the launch error
+about that login, and retries a stale login once with the ``gh`` token.
+Detection reads key names and login/host labels from the CLI's ``config.json``;
+token values live in the OS credential store and are never read.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -113,10 +114,24 @@ def wrap_ambient_github_token(
     return wrapper
 
 
+_AUTH_FAILURE = re.compile(
+    r"\b(?:401|403)\b|unauthori[sz]ed|not authori[sz]ed|authenticat|sign(?:ed)? in|"
+    r"log(?:ged)? ?in|credential|token",
+    re.IGNORECASE,
+)
+
+
+def _gh_cli_token(host: str | None) -> str | None:
+    from omnigent.inner.copilot_executor import _configured_github_host
+    from omnigent.onboarding.copilot_auth import gh_cli_github_token
+
+    return gh_cli_github_token(host if host is not None else _configured_github_host())
+
+
 def wrap_ensure_session(
     original: Callable[..., Awaitable[None]],
 ) -> Callable[..., Awaitable[None]]:
-    """Add the ``copilot login`` hint when a token-less session fails to start."""
+    """Explain a failed token-less start; retry once with ``gh`` when a stale login was used."""
 
     @functools.wraps(original)
     async def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
@@ -125,14 +140,25 @@ def wrap_ensure_session(
         except ImportError:
             raise
         except Exception as exc:
-            if (
-                IS_WINDOWS
-                and not getattr(self, "_github_token", None)
-                and not copilot_cli_login_present(getattr(self, "_github_host", None))
-            ):
+            if not IS_WINDOWS or getattr(self, "_github_token", None):
+                raise
+            host = getattr(self, "_github_host", None)
+            if not copilot_cli_login_present(host):
                 raise RuntimeError(
                     f"GitHub Copilot is not signed in ({exc}). {COPILOT_LOGIN_HINT}"
                 ) from exc
-            raise
+            # The ``copilot login`` entry may be expired or revoked; a ``gh`` token can still work.
+            fallback = _gh_cli_token(host) if _AUTH_FAILURE.search(str(exc)) else None
+            if not fallback:
+                raise
+            self._github_token = fallback
+            try:
+                await original(self, *args, **kwargs)
+            except Exception as retry_exc:
+                self._github_token = None
+                raise RuntimeError(
+                    f"GitHub Copilot sign-in failed with the `copilot login` session ({exc}) "
+                    f"and with the gh CLI token ({retry_exc}). {COPILOT_LOGIN_HINT}"
+                ) from retry_exc
 
     return wrapper
