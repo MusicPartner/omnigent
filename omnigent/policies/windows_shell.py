@@ -98,7 +98,21 @@ _TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"\[\s*(?:system\.)?io\.(?:directory|file)\s*\]\s*::\s*delete", re.I),
         "a direct .NET delete cannot be analysed",
     ),
+    (
+        # PowerShell method calls on a variable that delete, move, stop or run something.
+        re.compile(
+            r"\$[\w:]+(?:\.\w+)*\.(?:delete\w*|moveto|kill|start|invoke\w*|setaccesscontrol"
+            r"|encrypt|decrypt)\s*\(",
+            re.I,
+        ),
+        "{match}() cannot be checked",
+    ),
 )
+# PowerShell assignment operators: ``=``, ``+=``, ``??=`` and friends.
+_POWERSHELL_ASSIGNMENT = re.compile(r"^(?:[-+*/%]|\?\?)?=")
+# A literal value that a later statement may use as its command: no expansion or substitution.
+_LITERAL_VALUE = re.compile(r"^[^$`]*$")
+_VARIABLE_HEAD = re.compile(r"^\$(?:\{(?P<braced>[\w:]+)\}|(?P<plain>[\w:]+))")
 _ENVIRONMENT_REFERENCE = re.compile(
     r"%(?P<percent>[^%\s]+)%|\$\{?env:(?P<powershell>[A-Za-z_][A-Za-z0-9_()]*)\}?",
     re.I,
@@ -144,6 +158,8 @@ class ShellAnalysis:
     skip_path_heads: bool = False
     strip_prefixes: bool = False
     keep_drive: bool = False
+    # Variables the command itself set to a literal, e.g. ``R="D:/repo"`` then ``"$R/x.exe"``.
+    literals: dict[str, str] = field(default_factory=dict)
 
 
 def analyze_command(
@@ -237,13 +253,15 @@ def split_statements(text: str, *, escape: str) -> list[list[str]]:
     :param escape: The dialect's escape character.
     :returns: One token list per non-empty statement.
     """
-    return [tokens for tokens, _piped in _split_with_pipes(text, escape=escape)]
+    return [tokens for tokens, _piped, _called in _split_with_pipes(text, escape=escape)]
 
 
-def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool]]:
-    """Like :func:`split_statements`, flagging statements that read a single ``|``'s output."""
-    statements: list[tuple[list[str], bool]] = []
+def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool, bool]]:
+    """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
+    and statements that follow a single ``&`` (PowerShell's call operator)."""
+    statements: list[tuple[list[str], bool, bool]] = []
     receives_pipe = False
+    called = False
     tokens: list[str] = []
     word: list[str] = []
     in_word = False
@@ -259,12 +277,13 @@ def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool]]
             in_word = False
 
     def flush_statement() -> None:
-        nonlocal receives_pipe
+        nonlocal receives_pipe, called
         flush_word()
         if tokens:
-            statements.append((list(tokens), receives_pipe))
+            statements.append((list(tokens), receives_pipe, called))
             tokens.clear()
             receives_pipe = False
+            called = False
 
     index = 0
     while index < len(text):
@@ -306,6 +325,8 @@ def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool]]
             previous = text[index - 1] if index else ""
             if char == "|" and following != "|" and previous != "|":
                 receives_pipe = True
+            if char == "&" and following != "&" and previous != "&":
+                called = True
         elif char.isspace():
             flush_word()
         else:
@@ -323,14 +344,61 @@ def _analyze_text(
         analysis.unanalysable.append("the command nests shells too deeply")
         return
     for pattern, reason in _TEXT_HAZARDS:
-        if pattern.search(text) and reason not in analysis.unanalysable:
-            analysis.unanalysable.append(reason)
+        for match in pattern.finditer(text):
+            message = reason.format(match=match.group(0).rstrip("( \t"))
+            if message not in analysis.unanalysable:
+                analysis.unanalysable.append(message)
+    # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
+    powershell = emit_all and escape == _POWERSHELL_ESCAPE
     source: list[str] | None = None
-    for tokens, piped in _split_with_pipes(text, escape=escape):
+    for tokens, piped, called in _split_with_pipes(text, escape=escape):
         if piped and source is not None:
             tokens = _with_pipeline_targets(tokens, source, analysis)
-        _map_statement(tokens, analysis, depth, emit_all)
+        if called and powershell:
+            tokens = ["&", *tokens]  # the call operator runs what follows
+        if not _remember_literal(tokens, analysis, powershell=powershell):
+            _map_statement(tokens, analysis, depth, emit_all, powershell=powershell)
         source = tokens
+
+
+def _remember_literal(tokens: list[str], analysis: ShellAnalysis, *, powershell: bool) -> bool:
+    """Record a POSIX statement that only assigns literals, e.g. ``R=D:/repo``.
+
+    PowerShell is excluded: without quotes ``$x = tool.exe`` runs the tool, and the
+    tokens no longer show the quotes.
+    """
+    if powershell or not all(_ASSIGNMENT.match(token) for token in tokens):
+        return False
+    for token in tokens:
+        name, value = token.split("=", 1)
+        if _LITERAL_VALUE.match(value):
+            analysis.literals[name] = value
+        else:
+            analysis.literals.pop(name, None)
+    return True
+
+
+def _with_literal_head(tokens: list[str], analysis: ShellAnalysis) -> list[str]:
+    """Expand a leading ``$NAME`` / ``${NAME}`` the same command set to a literal."""
+    match = _VARIABLE_HEAD.match(tokens[0])
+    if match is None:
+        return tokens
+    value = analysis.literals.get(match.group("braced") or match.group("plain"))
+    if value is None:
+        return tokens
+    return [value + tokens[0][match.end() :], *tokens[1:]]
+
+
+def _powershell_assigned_value(tokens: list[str]) -> list[str] | None:
+    """Return the value tokens of a PowerShell ``$x = ...`` statement, or ``None``."""
+    head = tokens[0]
+    if "=" in head:
+        value = head.split("=", 1)[1]
+        return ([value] if value else []) + tokens[1:]
+    if len(tokens) > 1 and (operator := _POWERSHELL_ASSIGNMENT.match(tokens[1])):
+        value = tokens[1][operator.end() :]
+        return ([value] if value else []) + tokens[2:]
+    return None
 
 
 def _with_pipeline_targets(
@@ -394,7 +462,14 @@ def _strip_command_prefix(tokens: list[str]) -> list[str] | None:
     return stripped if stripped != tokens else None
 
 
-def _map_statement(tokens: list[str], analysis: ShellAnalysis, depth: int, emit_all: bool) -> None:
+def _map_statement(
+    tokens: list[str],
+    analysis: ShellAnalysis,
+    depth: int,
+    emit_all: bool,
+    *,
+    powershell: bool = False,
+) -> None:
     split_string = _env_split_string(tokens) if analysis.strip_prefixes else None
     if split_string is not None:
         if depth < _MAX_NESTING:
@@ -405,9 +480,18 @@ def _map_statement(tokens: list[str], analysis: ShellAnalysis, depth: int, emit_
         if inner and depth < _MAX_NESTING:
             _map_statement(inner, analysis, depth + 1, True)
         return
-    if tokens[0] in (".", "&") and len(tokens) > 1:
+    invoked = tokens[0] in (".", "&") and len(tokens) > 1
+    if invoked:
         # Dot-sourcing and the call operator run the command that follows.
         tokens = tokens[1:]
+    tokens = _with_literal_head(tokens, analysis)
+    if powershell and not invoked and tokens[0].startswith("$"):
+        # A PowerShell statement that starts with a variable is an expression, not a
+        # command; only an assignment's value can run one (``$x = Remove-Item ...``).
+        value = _powershell_assigned_value(tokens)
+        if value:  # strictly shorter than the statement, so this recursion ends
+            _map_statement(value, analysis, depth, emit_all, powershell=True)
+        return
     glued = _CD_GLUED.match(tokens[0])
     if glued is not None:
         tokens = [glued.group("verb"), tokens[0][glued.end() :], *tokens[1:]]
@@ -416,7 +500,7 @@ def _map_statement(tokens: list[str], analysis: ShellAnalysis, depth: int, emit_
     if tokens[0] == "$" or not name:
         return
     if tokens[0].startswith("$") and "=" not in tokens[0]:
-        analysis.unanalysable.append(f"the dynamic command {tokens[0]!r} cannot be analysed")
+        analysis.unanalysable.append(f"{tokens[0]} names a command that cannot be checked")
         return
     if name in _OPAQUE_VERBS:
         analysis.unanalysable.append(f"{name} runs code that cannot be analysed")

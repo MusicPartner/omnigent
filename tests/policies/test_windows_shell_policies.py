@@ -487,3 +487,59 @@ def test_working_dir_allowed_dirs_accept_windows_spellings(
     evaluate = block_working_dir_changes(allowed_dirs=[allowed.replace("@", _BS)])
     event = _event("PowerShell", command=command.replace("@", _BS))
     assert _result(evaluate(event)) == expected
+
+
+_EDGE_ANCESTRY = (
+    "$all = Get-CimInstance Win32_Process; $edge = $all | Where-Object Name -eq 'msedge.exe'; "
+    "foreach ($r in $edge) { $id = $r.ParentProcessId; "
+    "for ($i=0; $i -lt 6 -and $id; $i++) { $q = $all | Where-Object ProcessId -eq $id; "
+    '"{0} pid={1}" -f $q.Name, $q.ProcessId; $id = $q.ParentProcessId } }'
+)
+
+
+def _strictest_verdict(tool: str, command: str) -> tuple[str, list[str]]:
+    """The strictest verdict of the shell policies an agent's command usually meets."""
+    verdicts = [
+        _GITHUB(_event(tool, command=command)),
+        _CD(_event(tool, command=command)),
+        _BLAST_ASK(_event(tool, command=command), {}),
+    ]
+    order = ["ALLOW", "ASK", "DENY"]
+    results = [_result(verdict) for verdict in verdicts]
+    reasons = [verdict["reason"] for verdict in verdicts if verdict and verdict.get("reason")]
+    return max(results, key=order.index), reasons
+
+
+@pytest.mark.parametrize(
+    ("tool", "command", "expected"),
+    [
+        # Variables, assignments and loops are PowerShell expressions, not commands.
+        ("PowerShell", _EDGE_ANCESTRY, "ALLOW"),
+        ("PowerShell", "$items = Get-ChildItem C:\\work; $items.Count; $n++", "ALLOW"),
+        # An assignment's value still runs, and is judged like any command.
+        ("PowerShell", "$x = Remove-Item -Recurse -Force C:\\Windows", "DENY"),
+        ("PowerShell", "$x=Remove-Item -Recurse -Force C:\\Windows", "DENY"),
+        ("PowerShell", "$out = git push --force", "DENY"),
+        # Method calls that delete or run something, and commands named by a variable.
+        ("PowerShell", "$f = Get-Item x; $f.Delete()", "ASK"),
+        ("PowerShell", "$null = $dir.Delete($true)", "ASK"),
+        ("PowerShell", "& $tool --run", "ASK"),
+        # Bash: a variable set to a literal earlier in the same command is known.
+        ("Bash", 'R="D:/work/repo"; "$R/.venv/Scripts/python.exe" -m pytest -q', "ALLOW"),
+        ("Bash", '"$UNSET/tool.exe" run', "ASK"),
+    ],
+)
+def test_variables_ask_only_when_they_hide_what_runs(
+    tool: str, command: str, expected: str
+) -> None:
+    assert _strictest_verdict(tool, command)[0] == expected
+
+
+def test_unanalysable_reason_lists_each_problem_once() -> None:
+    command = "& $tool; & $tool; $a.Delete(); $b.Kill(); $c.Start(); $d.MoveTo('x')"
+    verdict, reasons = _strictest_verdict("PowerShell", command)
+    assert verdict == "ASK"
+    reason = next(text for text in reasons if text.startswith("Could not check"))
+    # Five distinct problems ($tool twice counts once): three shown, two summarised.
+    assert reason.count("cannot be checked") == 3
+    assert reason.endswith("(and 2 more). Approve to run it?")

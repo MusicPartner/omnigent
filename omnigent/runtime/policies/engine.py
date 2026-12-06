@@ -341,6 +341,7 @@ class PolicyEngine:
         accumulated: dict[str, str] = {}
         accumulated_state: list[StateUpdate] = []
         ask_reasons: list[str] = []
+        seen_ask_reasons: set[str] = set()
         deciding_ask_policies: list[str] = []
         # Owning workspace of the first ASKing policy, mirroring
         # ``deciding_ask_policies[0]`` (None for non-workspace-scoped specs).
@@ -389,9 +390,11 @@ class PolicyEngine:
                 # in the chain sees this policy's output, not the original.
                 ctx = replace(ctx, content=composed_data)
             if result.action == PolicyAction.ASK:
-                ask_reasons.append(
-                    f"{policy.spec.name}: {result.reason or 'approval required'}",
-                )
+                ask_reason = result.reason or "approval required"
+                # Policies wrapped by one shared check give the same reason; show it once.
+                shown = "(same reason)" if ask_reason in seen_ask_reasons else ask_reason
+                seen_ask_reasons.add(ask_reason)
+                ask_reasons.append(f"{policy.spec.name}: {shown}")
                 if not deciding_ask_policies:
                     first_ask_workspace_id = getattr(policy.spec, "workspace_id", None)
                 deciding_ask_policies.append(policy.spec.name)

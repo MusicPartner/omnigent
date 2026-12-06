@@ -166,7 +166,7 @@ def _shell_evaluator(
                 verdict,
                 {
                     "result": "ASK",
-                    "reason": "Could not analyse the shell command. Approve to run it?",
+                    "reason": "Could not check this shell command. Approve to run it?",
                 },
             )
         return _fold_analysis(
@@ -197,15 +197,23 @@ def _fold_analysis(
             {"result": "DENY", "reason": f"{disk_deny_reason} (irreversible: {statement!r})"},
         )
     if analysis.unanalysable:
-        reasons = "; ".join(analysis.unanalysable)
         verdict = _strictest(
             verdict,
-            {
-                "result": "ASK",
-                "reason": f"Could not analyse the shell command ({reasons}). Approve to run it?",
-            },
+            {"result": "ASK", "reason": _unanalysable_reason(analysis.unanalysable)},
         )
     return verdict
+
+
+_SHOWN_REASONS = 3
+
+
+def _unanalysable_reason(problems: list[str]) -> str:
+    """One readable approval reason: each problem once, the first few spelled out."""
+    unique = list(dict.fromkeys(problems))
+    shown = "; ".join(unique[:_SHOWN_REASONS])
+    more = len(unique) - _SHOWN_REASONS
+    suffix = f" (and {more} more)" if more > 0 else ""
+    return f"Could not check this shell command: {shown}{suffix}. Approve to run it?"
 
 
 def _wrap_factory(
