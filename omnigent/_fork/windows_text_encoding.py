@@ -115,6 +115,23 @@ register(
         "give run_isolated children a hidden console so a CLI cannot retitle the host's tab",
     )
 )
+
+
+def _runner_spawn_no_window(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_text
+
+    return windows_os_text.wrap_no_window(original)
+
+
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._spawn_runner_proc",
+        _runner_spawn_no_window,
+        "f0a9b369561c2bbf",
+        "give spawned runners a hidden console so their children cannot retitle the host's tab",
+    )
+)
 register(
     Patch(
         _WORKSPACE_FS,

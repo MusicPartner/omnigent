@@ -10,20 +10,36 @@ there after a short wait belongs to the removed session and is stopped.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
 import ntpath
 import time
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 
 import psutil
 
 from omnigent._platform import IS_WINDOWS
 
+if TYPE_CHECKING:
+    from omnigent.host.connect import HostProcess
+
 _RUNNER_MODULE = "omnigent.runner._entry"
 RELEASE_WAIT_SECONDS = 5.0
 STOP_WAIT_SECONDS = 5.0
 _POLL_SECONDS = 0.5
+
+# The host handling a remove request; worker threads inherit it through ``to_thread``.
+_removing_host: contextvars.ContextVar[HostProcess | None] = contextvars.ContextVar(
+    "removing_host", default=None
+)
+
+
+def _claim_as_stopping(host: HostProcess, pids: set[int]) -> None:
+    """Untrack the host's runners among ``pids`` so their watcher reads the exit as a stop."""
+    for runner_id, handle in list(host._runners.items()):
+        if handle.proc.pid in pids and host._runners.pop(runner_id, None) is handle:
+            handle.stop_requested = True
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -62,6 +78,8 @@ def stop_runners_in(folder: str) -> list[int]:
             processes += [runner, *runner.children(recursive=True)]
         except psutil.Error:
             continue
+    if (host := _removing_host.get()) is not None:
+        _claim_as_stopping(host, {process.pid for process in processes})
     for process in processes:
         with contextlib.suppress(psutil.Error):
             process.terminate()
@@ -82,3 +100,19 @@ def wrap_remove_worktree(original: Callable[..., None]) -> Callable[..., None]:
         original(worktree_path=worktree_path, **kwargs)
 
     return remove_worktree
+
+
+def wrap_handle_remove_worktree(
+    original: Callable[..., Awaitable[Any]],
+) -> Callable[..., Awaitable[Any]]:
+    """Return ``HostProcess._handle_remove_worktree`` that lets the cleanup mark runner stops."""
+
+    @functools.wraps(original)
+    async def handle_remove_worktree(self: HostProcess, *args: Any, **kwargs: Any) -> Any:
+        token = _removing_host.set(self)
+        try:
+            return await original(self, *args, **kwargs)
+        finally:
+            _removing_host.reset(token)
+
+    return handle_remove_worktree

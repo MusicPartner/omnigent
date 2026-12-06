@@ -1022,6 +1022,10 @@ def configure_process_logging(
             for handler in handlers:
                 _add_handler_once(logger, handler)
 
+    # httpx logs one INFO line per request; keep it out of the process log.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
     # Mirror the file handler's reach with the optional debug-log upload sink,
     # so it captures the same records this process writes to disk.
     from omnigent.debug_logging import attach_debug_log_sink, attach_sse_file_sink

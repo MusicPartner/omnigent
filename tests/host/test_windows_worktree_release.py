@@ -110,3 +110,35 @@ def test_remove_stops_leftover_runners_only_on_windows(
     remove = release.wrap_remove_worktree(lambda **kwargs: calls.append("remove"))
     remove(worktree_path="C:\w", branch="b", delete_branch=True)
     assert calls == expected
+
+
+def test_runner_stopped_for_cleanup_is_untracked_as_an_intentional_stop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from omnigent.host.connect import _RunnerHandle
+
+    class _Proc:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+    stopping = _RunnerHandle(proc=_Proc(11), log_path=tmp_path / "a.log")  # type: ignore[arg-type]
+    other = _RunnerHandle(proc=_Proc(22), log_path=tmp_path / "b.log")  # type: ignore[arg-type]
+    host = SimpleNamespace(_runners={"runner_a": stopping, "runner_b": other})
+    fake_process = SimpleNamespace(
+        pid=11, children=lambda recursive: [], terminate=lambda: None, kill=lambda: None
+    )
+    monkeypatch.setattr(release, "runners_in", lambda folder: [11])
+    monkeypatch.setattr(release.psutil, "Process", lambda pid: fake_process)
+    monkeypatch.setattr(release.psutil, "wait_procs", lambda procs, timeout: ([], []))
+    monkeypatch.setattr(release, "wait_for_runners_to_leave", lambda folder, timeout: [])
+
+    token = release._removing_host.set(host)  # type: ignore[arg-type]
+    try:
+        release.stop_runners_in(str(tmp_path))
+    finally:
+        release._removing_host.reset(token)
+
+    assert host._runners == {"runner_b": other}
+    assert stopping.stop_requested and not other.stop_requested

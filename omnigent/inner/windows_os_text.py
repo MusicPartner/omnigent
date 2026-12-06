@@ -8,6 +8,7 @@ console OEM code page, then cp1252 instead of the helper's locale.
 from __future__ import annotations
 
 import contextvars
+import functools
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -172,6 +173,25 @@ def wrap_spawn_kwargs(original: Callable[[], dict[str, Any]]) -> Callable[[], di
         return kwargs
 
     return spawn_kwargs
+
+
+def wrap_no_window(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Run ``original`` so children it spawns through ``spawn_kwargs()`` get a hidden console.
+
+    A runner spawned this way and its harness children no longer share the host's console, so
+    none of them can retitle the host's terminal tab. The host stops runners through a
+    console-independent shutdown event, and runners take no console input.
+    """
+
+    @functools.wraps(original)
+    def no_window(*args: Any, **kwargs: Any) -> Any:
+        token = _NO_WINDOW.set(True)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            _NO_WINDOW.reset(token)
+
+    return no_window
 
 
 def wrap_run_isolated(original: Callable[..., Any]) -> Callable[..., Any]:

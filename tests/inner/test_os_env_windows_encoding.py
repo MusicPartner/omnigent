@@ -138,6 +138,17 @@ def test_run_isolated_children_get_a_hidden_console(monkeypatch: pytest.MonkeyPa
     assert not _proc.spawn_kwargs()["creationflags"] & subprocess.CREATE_NO_WINDOW
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="CREATE_NO_WINDOW is a Windows flag")
+def test_wrap_no_window_gives_spawned_runner_a_hidden_console() -> None:
+    from omnigent.inner import _proc, windows_os_text
+
+    wrapped = windows_os_text.wrap_no_window(lambda: _proc.spawn_kwargs()["creationflags"])
+    flags = wrapped()
+    assert flags & subprocess.CREATE_NO_WINDOW
+    assert flags & subprocess.CREATE_NEW_PROCESS_GROUP
+    assert not _proc.spawn_kwargs()["creationflags"] & subprocess.CREATE_NO_WINDOW
+
+
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
