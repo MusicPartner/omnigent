@@ -15,6 +15,12 @@ _SEARCH_SOURCE = "omnigent.workspace_content_search"
 _LOCAL = "omnigent.tools.local"
 
 
+def _shell_tool_description(original: Any, module: Any) -> Any:
+    from omnigent.tools.builtins.windows_shell_tool import wrap_description
+
+    return wrap_description(original)
+
+
 def _platform_flag(original: Any, module: Any) -> Any:
     from omnigent._platform import IS_WINDOWS
 
@@ -187,5 +193,14 @@ register(
         _stdout_response,
         "f23a2302f11148fa",
         "enforce the logical response limit on the stdout protocol",
+    )
+)
+register(
+    Patch(
+        "omnigent.tools.builtins.os_env",
+        "SysOsShellTool.description",
+        _shell_tool_description,
+        "dfe6c1941add0e04",
+        "say that sys_os_shell runs cmd.exe on Windows",
     )
 )
