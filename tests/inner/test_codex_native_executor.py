@@ -1536,7 +1536,13 @@ def test_shell_input_runs_through_thread_shell_command(
     monkeypatch.setattr(
         "omnigent.harnesses.codex_native.app_server.CodexAppServerClient", _ShellClient
     )
-    monkeypatch.setattr(codex_native_executor, "_SHELL_TURN_WAIT_SECONDS", 0.01)
+    # The reconciliation wait is a wall-clock deadline. Cases that must clear the
+    # pending marker get a generous bound (the loop exits as soon as it clears);
+    # the idle case keeps it tiny because the marker is meant to stay.
+    marker_clears = active_turn_id is not None or completed
+    monkeypatch.setattr(
+        codex_native_executor, "_SHELL_TURN_WAIT_SECONDS", 10.0 if marker_clears else 0.01
+    )
     _seed_bridge(tmp_path, active_turn_id=active_turn_id)
     executor = CodexNativeExecutor(bridge_dir=tmp_path)
 
@@ -1556,7 +1562,7 @@ def test_shell_input_runs_through_thread_shell_command(
     state = read_bridge_state(tmp_path)
     assert state is not None
     assert state.active_turn_id == (None if completed else active_turn_id or "turn_shell")
-    assert (state.pending_shell_command_id is None) == (active_turn_id is not None or completed)
+    assert (state.pending_shell_command_id is None) == marker_clears
     assert state.active_shell_turn_id is None
     if active_turn_id is not None:
         assert asyncio.run(executor.enqueue_session_message("main", "follow up"))
