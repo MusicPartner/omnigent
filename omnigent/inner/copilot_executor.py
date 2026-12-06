@@ -69,6 +69,7 @@ from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
 
+from .copilot_tool_hook import EvaluatedToolCalls, build_pre_tool_use_hook
 from .datamodel import OSEnvSpec
 from .executor import (
     CompactionComplete,
@@ -362,6 +363,15 @@ class CopilotExecutor(Executor):
         self._elicitation_handler: Callable[[str, dict[str, object]], Awaitable[bool]] | None = (
             None
         )
+        # Built-in tool calls already policy-checked by the pre-tool hook or the
+        # permission request, so a call seen by both is counted once.
+        self._evaluated_tool_calls = EvaluatedToolCalls()
+        self._bridged_tool_names: frozenset[str] = frozenset()
+        self._pre_tool_use_hook = build_pre_tool_use_hook(
+            lambda: self._policy_evaluator,
+            lambda: self._bridged_tool_names,
+            self._evaluated_tool_calls,
+        )
 
     def supports_streaming(self) -> bool:
         return True
@@ -494,7 +504,10 @@ class CopilotExecutor(Executor):
 
         # Stage 1 — hard policy deny: block immediately, no elicitation.
         evaluator = self._policy_evaluator
-        if evaluator is not None:
+        already_evaluated = self._evaluated_tool_calls.claim(
+            getattr(request, "tool_call_id", None)
+        )
+        if evaluator is not None and not already_evaluated:
             verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": args})
             if getattr(verdict, "action", "") == "POLICY_ACTION_DENY":
                 reason = getattr(verdict, "reason", "") or "blocked by policy"
@@ -568,12 +581,16 @@ class CopilotExecutor(Executor):
             system_message = (
                 {"mode": "append", "content": system_prompt} if system_prompt else None
             )
+            self._bridged_tool_names = frozenset(
+                spec["name"] for spec in tools if isinstance(spec.get("name"), str)
+            )
             session = await client.create_session(
                 model=model,
                 streaming=True,
                 system_message=system_message,
                 tools=self._make_tools(tools) or None,
                 on_permission_request=self._on_permission_request,
+                hooks={"on_pre_tool_use": self._pre_tool_use_hook},
                 working_directory=cwd,
                 reasoning_effort=reasoning_effort or None,
             )
