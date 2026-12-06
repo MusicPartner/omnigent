@@ -1424,6 +1424,13 @@ describe("ForkSessionDialog", () => {
       expect(screen.queryByTestId("fork-session-branch-input")).not.toBeInTheDocument();
     });
 
+    it("treats a Windows source directory as unchanged, not as a mismatch", () => {
+      // The source path is compared normalized (lowercase, forward slashes).
+      renderDialog({ ...CODING, sourceWorkspace: "D:\\Work\\Repo" });
+      expect(screen.queryByTestId("fork-session-mismatch-warning")).not.toBeInTheDocument();
+      expect(screen.getByTestId("fork-session-reuse-dir-hint")).toBeInTheDocument();
+    });
+
     it("shows the host + reuse-dir hint up front, keeping the rest behind Advanced", async () => {
       renderDialog(CODING);
       // Host is top-level (offline host = nothing to run on, surfaced early).

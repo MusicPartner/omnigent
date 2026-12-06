@@ -1340,6 +1340,8 @@ function SupportedForkSessionForm({
   const resolvedWorkspace = resolveWorkspacePath(workspace, resolvedHome);
   const workspaceTrimmed = resolvedWorkspace ?? normalizeWorkspacePath(workspace) ?? "";
   const workspaceValid = resolvedWorkspace !== null;
+  // Comparable with the source paths, which are normalized (Windows drives lowercased).
+  const workspaceKey = normalizeWorkspacePath(workspaceTrimmed);
   // The prefilled repo + source-branch pair left untouched: that branch
   // already exists (with a live worktree), so instead of asking the server
   // to create it — which would fail — the clone binds straight to the
@@ -1349,7 +1351,7 @@ function SupportedForkSessionForm({
     onSourceHost &&
     sourceRepo !== null &&
     sourceBranch !== null &&
-    workspaceTrimmed === sourceRepo &&
+    workspaceKey === sourceRepo &&
     branchName.trim() === sourceBranch;
   // Directory the clone will actually start in — feeds the conflict check,
   // the reuse-dir tooltip, the pre-flight, and the launch itself.
@@ -1599,10 +1601,10 @@ function SupportedForkSessionForm({
     ((hostMismatch && workspaceTrimmed !== "") ||
       (sourceWorkspaceNorm !== null &&
         workspaceTrimmed !== "" &&
-        workspaceTrimmed !== sourceWorkspaceNorm &&
+        workspaceKey !== sourceWorkspaceNorm &&
         // The source's original repo (which worktree sources prefill) is
         // the same lineage as its worktree — not a mismatch.
-        (sourceRepo === null || workspaceTrimmed !== sourceRepo)));
+        (sourceRepo === null || workspaceKey !== sourceRepo)));
 
   // Default state: a coding clone on the source host still pointed at the
   // source's directory. Drives the "reuses the original's working directory"
@@ -1761,8 +1763,7 @@ function SupportedForkSessionForm({
         // picked directory is the source's own repo (on the source host);
         // elsewhere that ref can't be assumed to exist.
         const baseOnSource =
-          onSourceHost &&
-          (workspaceTrimmed === sourceRepo || workspaceTrimmed === sourceWorkspaceNorm);
+          onSourceHost && (workspaceKey === sourceRepo || workspaceKey === sourceWorkspaceNorm);
         void launchRunner(
           selectedHostId,
           fork.id,
