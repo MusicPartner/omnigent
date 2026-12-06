@@ -37,30 +37,6 @@ _WINDOWS_CODEX_STOP = (
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
-        "tests/inner/test_os_env.py::test_shell_command_does_not_see_omnigent_project_root",
-        "posix_only",
-        "echoes %PYTHONPATH% in cmd.exe; Windows runs the built-in shell in PowerShell "
-        "(covered by tests/inner/test_windows_os_shell.py)",
-    ),
-    MarkerEntry(
-        "tests/inner/test_copilot_executor.py::test_permission_policy_deny_rejects_native_tool",
-        "posix_only",
-        "Windows names a Copilot shell request PowerShell and adds its command "
-        "(covered by tests/inner/test_copilot_executor_windows.py)",
-    ),
-    MarkerEntry(
-        "tests/inner/test_acp_executor.py::test_extract_tool_call_prefers_title",
-        "posix_only",
-        "Windows names an ACP execute request PowerShell "
-        "(covered by tests/inner/test_acp_executor_windows.py)",
-    ),
-    MarkerEntry(
-        "tests/inner/test_copilot_executor.py::test_permission_policy_input_name_and_args",
-        "posix_only",
-        "Windows names a Copilot shell request PowerShell and adds its command "
-        "(covered by tests/inner/test_copilot_executor_windows.py)",
-    ),
-    MarkerEntry(
         "tests/runner/test_app_sessions_native_events_lifecycle.py::"
         "test_events_stop_session_on_codex_native_uses_turn_interrupt_without_marker",
         "posix_only",
@@ -1365,6 +1341,43 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "skip",
         "the fork bounds the Windows sharer check by real sharers, so unrelated sessions no "
         "longer keep a worktree (covered by tests/stores/test_windows_workspace_sharers.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::test_permission_policy_input_name_and_args",
+        "posix_only",
+        "Windows names a Copilot shell request PowerShell and adds its command "
+        "(covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_acp_executor.py::test_extract_tool_call_prefers_title",
+        "posix_only",
+        "Windows names an ACP execute request PowerShell "
+        "(covered by tests/inner/test_acp_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::test_permission_policy_deny_rejects_native_tool",
+        "posix_only",
+        "Windows names a Copilot shell request PowerShell and adds its command "
+        "(covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env.py::test_shell_command_does_not_see_omnigent_project_root",
+        "posix_only",
+        "echoes %PYTHONPATH% in cmd.exe; Windows runs the built-in shell in PowerShell "
+        "(covered by tests/inner/test_windows_os_shell.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_codex_executor.py::"
+        "test_app_server_refuses_home_without_posix_privacy_before_worker_spawn",
+        "posix_only",
+        "Windows makes the Codex SDK home private with an ACL instead of mode bits "
+        "(covered by tests/inner/test_codex_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_acp_executor.py::test_end_to_end_against_fake_acp_agent",
+        "posix_only",
+        "Windows names an ACP execute request PowerShell "
+        "(covered by tests/inner/test_acp_executor_windows.py)",
     ),
 )
 

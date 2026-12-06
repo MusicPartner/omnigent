@@ -186,29 +186,23 @@ def wrap_populate_codex_home_config(original: Callable[..., None]) -> Callable[.
 
 def wrap_stage_codex_home(module: Any, original: Callable[[Any], None]) -> Callable[[Any], None]:
     """
-    Stage a Codex SDK session's private ``CODEX_HOME`` without the POSIX mode check on Windows.
+    Stage a Codex SDK session's private ``CODEX_HOME`` with a private ACL on Windows.
 
-    Upstream chmods the new home to ``0o700`` and refuses any other mode, but Windows
-    reports ``0o777`` for every folder, so every Codex SDK session failed to start. A
-    ``mkdtemp`` folder in the per-user temp folder inherits a user-only ACL instead.
+    Upstream requires the home, which receives copied credentials, to report mode
+    ``0o700``; Windows reports ``0o777`` for every folder, so every Codex SDK session
+    was refused. See :mod:`omnigent.inner.windows_codex_home` for the Windows contract.
     """
 
     @functools.wraps(original)
     def _stage_codex_home(self: Any) -> None:
-        if not module.IS_WINDOWS:
+        # A signer-backed session keeps upstream's refusal on Windows.
+        if not module.IS_WINDOWS or self._signer is not None:
             original(self)
             return
-        import contextlib
-        import stat
-        import tempfile
+        from omnigent.inner.windows_codex_home import stage_private_home
 
-        root = Path(tempfile.gettempdir())
-        with contextlib.suppress(OSError):
-            root = module.codex_home_staging_root()
-        home = Path(tempfile.mkdtemp(prefix=module.CODEX_HOME_PREFIX, dir=str(root)))
+        home = stage_private_home(module.CODEX_HOME_PREFIX)
         home_stat = home.lstat()
-        if not stat.S_ISDIR(home_stat.st_mode) or home.is_symlink():
-            raise OSError("unsafe CODEX_HOME")
         self._codex_home_dir = home
         self._codex_home_identity = (home_stat.st_dev, home_stat.st_ino)
 

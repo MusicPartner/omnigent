@@ -212,21 +212,31 @@ def test_bridge_leaves_a_private_override_untouched(tmp_path: Path) -> None:
     assert (source / "auth.json").read_text(encoding="utf-8") == real_login
 
 
-def test_codex_sdk_session_home_stages_on_windows(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Windows reports 0o777 for every folder, so the upstream 0700 check refused every session."""
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL APIs")
+def test_codex_sdk_session_home_is_private_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows reports 0o777 for every folder, so the home's privacy comes from its ACL."""
+    import subprocess
     import types
 
-    from omnigent.inner import codex_executor
+    from omnigent.inner import codex_executor, windows_codex_home
     from omnigent.inner.codex_executor import _CodexAppServerSession
+    from tests.inner.windows_private_job_launcher import private_test_directory
 
-    monkeypatch.setattr(codex_executor, "IS_WINDOWS", True)
-    monkeypatch.setattr(codex_executor, "codex_home_staging_root", lambda: tmp_path)
-    session = types.SimpleNamespace(_signer=None, _codex_home_dir=None, _codex_home_identity=None)
+    for private_root in private_test_directory.__wrapped__():
+        monkeypatch.setenv("LOCALAPPDATA", str(private_root))
+        monkeypatch.setattr(codex_executor, "IS_WINDOWS", True)
+        session = types.SimpleNamespace(
+            _signer=None, _codex_home_dir=None, _codex_home_identity=None
+        )
 
-    _CodexAppServerSession._stage_codex_home(session)
+        _CodexAppServerSession._stage_codex_home(session)
 
-    assert session._codex_home_dir.parent == tmp_path
-    assert session._codex_home_dir.name.startswith(codex_executor.CODEX_HOME_PREFIX)
-    assert session._codex_home_identity is not None
+        home = session._codex_home_dir
+        assert home.parent == windows_codex_home.homes_root()
+        assert home.name.startswith(codex_executor.CODEX_HOME_PREFIX)
+        assert session._codex_home_identity is not None
+        listing = subprocess.run(["icacls", str(home)], capture_output=True, text=True).stdout
+        grants = [line.split(str(home))[-1].strip() for line in listing.splitlines()[:2]]
+        assert grants[1] == "NT AUTHORITY\SYSTEM:(OI)(CI)(F)"
+        assert grants[0].endswith(":(OI)(CI)(F)") and "SYSTEM" not in grants[0]
+        assert ":(" not in listing.splitlines()[2]
