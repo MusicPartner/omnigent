@@ -129,6 +129,17 @@ def _relative_open(
     return handle.value
 
 
+def default_cache_root() -> Path:
+    """Return a dedicated per-user attachment root created by Omnigent.
+
+    Codex's elevated Windows sandbox setup can grant its accounts Modify on existing
+    profile folders, including ``~/.omnigent``; a new folder inherits a clean ACL.
+    """
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    base = Path(local_app_data) if local_app_data else Path.home() / "AppData" / "Local"
+    return base / "OmnigentPrivate"
+
+
 def _windows():
     loader = getattr(ctypes, "WinDLL", None)
     if loader is None:

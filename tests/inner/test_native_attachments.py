@@ -478,9 +478,10 @@ def test_attachment_cache_defaults_to_omnigent_folder(
     """The default storage location is independent of the working directory."""
     monkeypatch.delenv("OMNIGENT_DATA_DIR")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    assert (
-        attachment_cache_dir(tmp_path / "bridge").parent == tmp_path / ".omnigent" / "attachments"
-    )
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    # Windows keeps the cache out of ~/.omnigent, which Codex's sandbox may make writable.
+    root = tmp_path / "local" / "OmnigentPrivate" if os.name == "nt" else tmp_path / ".omnigent"
+    assert attachment_cache_dir(tmp_path / "bridge").parent == root / "attachments"
 
 
 @pytest.mark.parametrize(

@@ -35,7 +35,7 @@ from typing import Any, Literal
 import httpx
 
 from omnigent.debug_logging import debug_event
-from omnigent.process_logging import data_dir
+from omnigent.process_logging import DATA_DIR_ENV_VAR, data_dir
 
 _logger = logging.getLogger(__name__)
 _ATTACHMENT_READ_ATTEMPTS = 3
@@ -281,10 +281,17 @@ def attachment_cache_dir(bridge_dir: Path) -> Path:
     """Return the local attachment cache for a native session's bridge.
 
     The bridge path identifies the session across live turns and resume rebuilds.
-    All harnesses share ``~/.omnigent/attachments/`` (or ``OMNIGENT_DATA_DIR``).
+    All harnesses share ``~/.omnigent/attachments/`` (or ``OMNIGENT_DATA_DIR``);
+    on Windows the default root is ``%LOCALAPPDATA%\\OmnigentPrivate\\attachments``.
     """
     key = hashlib.sha256(os.fsencode(bridge_dir.resolve())).hexdigest()[:32]
-    root = data_dir().absolute() if os.name == "nt" else data_dir().resolve()
+    if os.name == "nt":
+        from omnigent.inner.windows_attachments import default_cache_root
+
+        explicit = os.environ.get(DATA_DIR_ENV_VAR)
+        root = (data_dir() if explicit else default_cache_root()).absolute()
+    else:
+        root = data_dir().resolve()
     return root / "attachments" / key
 
 

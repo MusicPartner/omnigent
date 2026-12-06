@@ -278,6 +278,30 @@ def test_foreign_writable_cache_is_refused_without_acl_upgrade(tmp_path):
     assert not list(directory.iterdir())
 
 
+def test_default_cache_avoids_sandbox_writable_data_dir(tmp_path, monkeypatch):
+    # Codex's sandbox can grant its accounts Modify on ~/.omnigent.
+    data = tmp_path / "data"
+    data.mkdir()
+    result = subprocess.run(
+        ["icacls.exe", str(data), "/grant", "*S-1-1-0:(OI)(CI)(M)"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    local_app_data = tmp_path / "local"
+    local_app_data.mkdir()
+    monkeypatch.setattr(native_attachments, "data_dir", lambda: data)
+    monkeypatch.delenv("OMNIGENT_DATA_DIR", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app_data))
+    path = native_attachments.materialize_attachment(_block(b"pasted"), tmp_path / "bridge")
+    assert path is not None
+    assert path.read_bytes() == b"pasted"
+    assert path.parent.parent == local_app_data / "OmnigentPrivate" / "attachments"
+    assert not list(data.iterdir())
+    _assert_private(path)
+
+
 def test_partial_write_failure_deletes_only_owned_new_leaf(tmp_path, monkeypatch):
     directory = tmp_path / "cache"
     original = windows_attachments.materialize_attachment(directory, "keep.txt", b"keep")

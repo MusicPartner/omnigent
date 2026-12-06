@@ -50,6 +50,11 @@ pre-existing cache owners (current user, SYSTEM, or Administrators) are retained
 while their ACLs are tightened. A custom `OMNIGENT_DATA_DIR` must satisfy the
 same rules. This protects attachment storage and does not add a process sandbox.
 
+On Windows the default cache root is `%LOCALAPPDATA%\OmnigentPrivate`, not
+`~/.omnigent`: Codex's elevated sandbox setup can grant its accounts Modify on
+existing profile folders, which fails the ancestor check. A folder Omnigent
+creates inherits only the profile's ACL.
+
 Preserve spaces and Unicode filenames. Do not extract ZIP contents, mark
 uploaded files executable, or place them in the agent workspace. Keep
 attachment payloads and access tokens out of diagnostic logs. On expected
