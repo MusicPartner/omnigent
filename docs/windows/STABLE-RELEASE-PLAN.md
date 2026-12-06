@@ -54,9 +54,11 @@ product bug (W-173).
 | 5 | Remove the live-check leftovers on the second host's workspace (folders `fileio-*`, `lc wt repo *`) | maintainer |
 | 6 | Human acceptance (W-008): a normal working day on both hosts with Claude, Codex, Copilot sessions, worktrees, terminals and an update from `.4` to `.2` | maintainer |
 
-**Fix first (W-176):** the memory exhaustion seen during live checks: live-check cleanup on interruption, a host-side fallback that stops runners whose session is gone, and a measured per-session memory budget (psmux servers and `pwsh` shells per session, warm spares).
+**Fix first (W-176, fixed in code):** the memory exhaustion seen during live checks. The runner's parent-death watcher survives a failing probe, the Windows host stops runners whose session is gone (seen live), and live-check closes each group's sessions before the next group, so a full run holds one group's sessions (about 0.9 GB each). The full local live check passes on the dev stack.
 
-Apart from W-176 there is no open code blocker. If step 6 finds a problem, fix it with the loop in
+**Also fix first (W-177, fixed in code):** pasted images and file attachments never reached the agent on a host where Codex's Windows sandbox has run, because the sandbox's Modify grants on `~/.omnigent` made the attachment cache fail its ACL check. The Windows cache now defaults to `%LOCALAPPDATA%\OmnigentPrivate\attachments`; the live-check group `images` passes on the local dev stack.
+
+Apart from W-176 and W-177 there is no open code blocker. If step 6 finds a problem, fix it with the loop in
 [DEV-LOOP.md](DEV-LOOP.md) and ship `.3`.
 
 ## Backlog after the stable release (prioritised)
@@ -87,7 +89,7 @@ frees; watch #13813, #9441, #15314, #11483, #5852, #12453, #10727 (W-174); candi
 ## Rules a new session must keep
 
 - Work only on the integration branch; no PRs or changes to `main`. Commit with
-  `git commit -s` and the Claude co-author trailer; never `--no-verify` or `SKIP=`.
+  `git commit -s` with no AI attribution trailer (AGENTS.fork.md); never `--no-verify` or `SKIP=`.
 - Commit identity is the GitHub noreply address only; guard hooks in the fork checkout and
   the WSL upstream clone refuse anything else. Privacy-scan every upstream PR, issue and
   comment before posting, and chain the push on the scan.

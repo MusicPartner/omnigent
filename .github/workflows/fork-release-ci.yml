@@ -372,6 +372,8 @@ jobs:
           tests/cli/test_windows_prerequisites.py
           tests/host/test_local_server_windows_binds.py
           tests/host/test_connect_windows_env.py
+          tests/host/test_windows_gone_session_runners.py
+          tests/runner/test_native_psmux_gates.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
@@ -640,6 +642,8 @@ jobs:
           tests/terminals/test_windows_psmux_orphans.py
           tests/host/test_local_server_windows_binds.py
           tests/host/test_connect_windows_env.py
+          tests/host/test_windows_gone_session_runners.py
+          tests/runner/test_native_psmux_gates.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
