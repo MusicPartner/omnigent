@@ -168,8 +168,11 @@ async def test_successes_are_not_flagged(call: Any, result: dict[str, Any]) -> N
 @_CALLS
 @pytest.mark.parametrize(
     ("command", "exit_code", "flagged"),
-    # Windows runs the command through cmd.exe, so use its syntax there.
-    [("echo ok", 0, False), ("echo no such thing 1>&2 & exit /b 3", 3, True)]
+    # Windows runs the command through PowerShell, so use its syntax there.
+    [
+        ("Write-Output ok", 0, False),
+        ("[Console]::Error.WriteLine('no such thing'); exit 3", 3, True),
+    ]
     if IS_WINDOWS
     else [("printf ok", 0, False), ("printf 'no such thing' >&2; exit 3", 3, True)],
     ids=["exit-0", "exit-3"],

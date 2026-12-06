@@ -11,6 +11,14 @@ import pytest
 from tests.inner.test_os_env import _fail_next_request, _helper_env
 
 
+@pytest.fixture(autouse=True)
+def _cmd_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests use cmd.exe syntax; Windows otherwise runs PowerShell."""
+    from omnigent.inner import windows_os_shell
+
+    monkeypatch.setattr(windows_os_shell, "native_powershell", lambda: None)
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="uses cmd.exe syntax for the agent shell")
 def test_windows_mutation_send_failure_requires_an_explicit_retry(tmp_path: Path) -> None:
     """A failed send leaves delivery uncertain, so the mutation runs only when retried."""

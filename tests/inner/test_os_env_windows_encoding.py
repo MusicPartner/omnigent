@@ -18,6 +18,14 @@ SWEDISH = "Räksmörgås åäö"
 REPLACEMENT = chr(0xFFFD)
 
 
+@pytest.fixture(autouse=True)
+def _cmd_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests decode cmd.exe output; Windows otherwise runs PowerShell."""
+    from omnigent.inner import windows_os_shell
+
+    monkeypatch.setattr(windows_os_shell, "native_powershell", lambda: None)
+
+
 def test_cp1252_edit_keeps_bytes_and_encoding(tmp_path: Path) -> None:
     target = tmp_path / "ansi.txt"
     target.write_bytes(f"{SWEDISH}\nline2 foo\n".encode("cp1252"))

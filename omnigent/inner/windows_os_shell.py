@@ -24,6 +24,9 @@ POWERSHELL_NAMES = _PWSH_NAMES | _WINDOWS_POWERSHELL_NAMES
 _PWSH_FLAGS = ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command")
 # PowerShell 7 colours its error records even when its output is redirected.
 _PLAIN_ERRORS = "$PSStyle.OutputRendering = 'PlainText'; "
+# -Command exits 1 when its last statement failed; report a failed native command's own
+# exit code instead, as a POSIX shell does.
+_EXIT_CODE = "\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
 
 
 def native_powershell() -> str | None:
@@ -61,15 +64,15 @@ def wrap_post_init(original: Callable[[Any], None]) -> Callable[[Any], None]:
 
 
 def wrap_shell_argv(original: Callable[[str, str], list[str]]) -> Callable[[str, str], list[str]]:
-    """Run PowerShell without a profile, a banner or prompts, and with plain-text errors."""
+    """Run PowerShell without a profile, banner or prompts; keep errors plain and exit codes."""
 
     @functools.wraps(original)
     def _shell_argv(shell_path: str, command: str) -> list[str]:
         name = Path(shell_path).name.lower()
         if name in _PWSH_NAMES:
-            return [shell_path, *_PWSH_FLAGS, _PLAIN_ERRORS + command]
+            return [shell_path, *_PWSH_FLAGS, _PLAIN_ERRORS + command + _EXIT_CODE]
         if name in _WINDOWS_POWERSHELL_NAMES:
-            return [shell_path, *_PWSH_FLAGS, command]
+            return [shell_path, *_PWSH_FLAGS, command + _EXIT_CODE]
         return original(shell_path, command)
 
     return _shell_argv

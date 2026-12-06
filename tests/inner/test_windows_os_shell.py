@@ -49,7 +49,7 @@ def test_powershell_runs_without_profile_or_prompts(shell: str, expected_tail: l
     argv = _shell_argv(shell, "ls")
 
     assert argv[:4] == [shell, "-NoLogo", "-NoProfile", "-NonInteractive"]
-    assert argv[4:] == expected_tail
+    assert argv[4:] == [expected_tail[0], expected_tail[1] + windows_os_shell._EXIT_CODE]
 
 
 def test_cmd_argv_is_unchanged() -> None:
@@ -101,3 +101,20 @@ def test_powershell_command_does_not_see_omnigent_project_root(
     assert windows_os_shell.native_powershell() is None or result.get("exit_code") == 0
     assert project_entry in result.get("stdout", "")
     assert str(_project_root()) not in result.get("stdout", "")
+
+
+@pytest.mark.skipif(not _platform.IS_WINDOWS, reason="runs the real Windows PowerShell")
+@pytest.mark.parametrize(
+    ("command", "exit_code"),
+    [("cmd /c exit 7", 7), ("Get-Item does-not-exist", 1), ("cmd /c exit 3; Write-Output x", 0)],
+)
+def test_powershell_reports_the_exit_code_a_posix_shell_would(
+    command: str, exit_code: int
+) -> None:
+    import subprocess
+
+    shell = windows_os_shell.native_powershell()
+    if shell is None:
+        pytest.skip("no PowerShell installed")
+
+    assert subprocess.run(_shell_argv(shell, command), capture_output=True).returncode == exit_code
