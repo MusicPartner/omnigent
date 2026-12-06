@@ -987,3 +987,21 @@ def test_create_worktree_rollback_gets_remaining_budget_or_metadata_bound(
     assert not _branch_exists(git_repo, "feature/rollback")
     # Every git call, rollback included, is killed by the deadline at the latest.
     assert max(end for _, _, end in timed_git.windows) <= deadline
+
+
+@pytest.mark.parametrize(
+    ("os_name", "expected"),
+    [("nt", r"C:\repo-worktrees\feature"), ("posix", "C:/repo-worktrees/feature")],
+)
+def test_native_path_uses_windows_separators_only_on_windows(
+    monkeypatch: pytest.MonkeyPatch, os_name: str, expected: str
+) -> None:
+    """Git's forward slashes become backslashes on Windows only, matching create_worktree."""
+    import ntpath
+
+    from omnigent.host import git_worktree
+
+    monkeypatch.setattr(git_worktree.os, "name", os_name)
+    if os_name == "nt":
+        monkeypatch.setattr(git_worktree.os, "path", ntpath)
+    assert git_worktree._native_path("C:/repo-worktrees/feature") == expected

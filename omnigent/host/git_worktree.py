@@ -242,6 +242,18 @@ def _git_error(label: str, result: subprocess.CompletedProcess[str]) -> Worktree
     return WorktreeError(f"{label} (exit {result.returncode}){suffix}")
 
 
+def _native_path(path: str) -> str:
+    """Return a path from ``git worktree list`` in the platform's own spelling.
+
+    Git reports forward slashes on Windows while :func:`create_worktree` returns
+    backslashes; one spelling keeps both sides comparable. POSIX is unchanged.
+
+    :param path: Absolute path as git printed it, e.g. ``"C:/repo"``.
+    :returns: The path with the platform's separators.
+    """
+    return os.path.normpath(path) if os.name == "nt" else path
+
+
 def _main_work_tree(repo_path: str) -> str:
     """Resolve the MAIN work tree for any path inside a git repo.
 
@@ -276,7 +288,7 @@ def _main_work_tree(repo_path: str) -> str:
         # Porcelain format: the first record's ``worktree <path>`` line is
         # the main work tree; linked worktrees follow.
         if line.startswith("worktree "):
-            return line[len("worktree ") :].strip()
+            return _native_path(line[len("worktree ") :].strip())
     raise WorktreeError(f"could not resolve main work tree for {repo_path}")
 
 
@@ -366,7 +378,7 @@ def list_worktrees(*, repo_path: str, for_cleanup: bool = False) -> list[Worktre
     detached = False
     for line in result.stdout.splitlines():
         if line.startswith("worktree "):
-            path = line[len("worktree ") :].strip()
+            path = _native_path(line[len("worktree ") :].strip())
             branch = None
             head = None
             detached = False
