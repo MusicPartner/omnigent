@@ -500,6 +500,45 @@ def _evict_retry_recovery_task(
         completed_task.exception()
 
 
+async def _stop_runner_left_without_sessions(
+    runner_id: str | None,
+    host_id: str | None,
+    deleted_id: str,
+    *,
+    conversation_store: ConversationStore,
+    host_registry: Any,
+) -> None:
+    """
+    Stop a host runner once the delete removed the last session bound to it.
+
+    The runner-side delete only reaches a runner that is connected, and a
+    runner draining on its primary session misses a session it hosts for
+    others (a side chat or sub-agent), or one deleted while it was still
+    connecting. The host stop is best-effort; the runner's idle timeout
+    remains the backstop.
+
+    :param runner_id: Runner the deleted session was bound to, or ``None``.
+    :param host_id: Host that launched the runner, or ``None`` when unknown.
+    :param deleted_id: The session just deleted, e.g. ``"conv_abc123"``.
+    :param conversation_store: Store used to look for sessions still bound.
+    :param host_registry: Live host tunnels, or ``None`` when not wired.
+    """
+    if runner_id is None or host_id is None or host_registry is None:
+        return
+    try:
+        remaining = await asyncio.to_thread(
+            conversation_store.list_runner_session_statuses, runner_id, limit=1
+        )
+    except Exception:
+        _logger.warning("Cannot check sessions left on runner %s", runner_id, exc_info=True)
+        return
+    if remaining:
+        return
+    from omnigent.server.routes import sessions as _facade
+
+    await _facade._stop_session_host_runner(deleted_id, host_id, runner_id, host_registry)
+
+
 async def _raise_if_runner_on_another_replica(
     conv: Conversation,
     app_state: Any,
@@ -4543,9 +4582,17 @@ def register_events_routes(
             )
         _interrupt_fenced_sessions.discard(session_id)
         _intentional_stop_sessions.pop(session_id, None)
+        runner_host = await asyncio.to_thread(routing_host_id, conv, conversation_store)
         deleted = await conversation_store.delete_conversation(session_id)
         if not deleted:
             raise _session_not_found()
+        await _stop_runner_left_without_sessions(
+            conv.runner_id,
+            runner_host,
+            session_id,
+            conversation_store=conversation_store,
+            host_registry=getattr(request.app.state, "host_registry", None),
+        )
         # A relay still inside an offline runner's reconnect grace must not
         # fail the deleted turns when that grace expires.
         _cancel_runner_relays([session_id, *descendant_ids])
