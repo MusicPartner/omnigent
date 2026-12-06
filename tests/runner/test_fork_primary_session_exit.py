@@ -86,3 +86,48 @@ def test_a_runner_without_a_primary_session_is_left_alone(monkeypatch: pytest.Mo
     monkeypatch.delenv(PRIMARY_SESSION_ID_ENV_VAR)
     drained, _statuses = _serve([f"/v1/sessions/{_PRIMARY}"], wait=0.3)
     assert not drained
+
+
+def _serve_requests(requests: list[tuple[str, str]], wait: float) -> bool:
+    """Like :func:`_serve`, for ``(method, path)`` requests of any method."""
+
+    async def serve_tunnel(app: Any, *, shutdown_event: asyncio.Event) -> bool:
+        async def send(message: dict[str, Any]) -> None:
+            del message
+
+        for method, path in requests:
+            await app({"type": "http", "method": method, "path": path}, None, send)
+        try:
+            await asyncio.wait_for(shutdown_event.wait(), timeout=wait)
+        except TimeoutError:
+            return False
+        return True
+
+    wrapped = exit_patch.wrap_serve_tunnel(serve_tunnel, grace_seconds=0.05)
+
+    async def scenario() -> bool:
+        return await wrapped(_app, shutdown_event=asyncio.Event())
+
+    return asyncio.run(scenario())
+
+
+_FORK = "0" * 31 + "f"
+
+
+def test_a_runner_serving_a_fork_stays_up_after_the_primary_delete() -> None:
+    """The primary's forks keep using its runner; the server stops it after the last delete."""
+    assert not _serve_requests(
+        [("POST", f"/v1/sessions/{_FORK}/events"), ("DELETE", f"/v1/sessions/{_PRIMARY}")],
+        wait=0.3,
+    )
+
+
+def test_the_runner_drains_once_its_last_served_session_is_deleted() -> None:
+    assert _serve_requests(
+        [
+            ("POST", f"/v1/sessions/{_FORK}/events"),
+            ("DELETE", f"/v1/sessions/{_PRIMARY}"),
+            ("DELETE", f"/v1/sessions/{_FORK}"),
+        ],
+        wait=2,
+    )
