@@ -374,6 +374,8 @@ jobs:
           tests/host/test_connect_windows_env.py
           tests/host/test_windows_gone_session_runners.py
           tests/runner/test_native_psmux_gates.py
+          tests/policies/test_windows_shell_policies.py
+          tests/runtime/policies/test_ask_reason_repeats.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
@@ -556,14 +558,24 @@ jobs:
       - name: Install psmux
         shell: pwsh
         run: |
+          # Pinned release zip: independent of the runner's winget source.
+          $psmuxSha256 = 'A66B6BE7C13C6FA0DC3660A267B9E34EAA91A4EB7F07FBD55A0468018BD0F721'
+          $zip = Join-Path $env:RUNNER_TEMP "psmux-v$env:PSMUX_VERSION-windows-x64.zip"
+          $psmuxDir = Join-Path $env:RUNNER_TEMP 'psmux'
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            winget install --id marlocarlo.psmux --version $env:PSMUX_VERSION -e --accept-package-agreements --accept-source-agreements --disable-interactivity
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 3) { throw 'psmux installation failed' }
-            Start-Sleep -Seconds (10 * $attempt)
+            try {
+              Invoke-WebRequest "https://github.com/psmux/psmux/releases/download/v$env:PSMUX_VERSION/psmux-v$env:PSMUX_VERSION-windows-x64.zip" -OutFile $zip
+              break
+            } catch {
+              if ($attempt -eq 3) { throw }
+              Start-Sleep -Seconds (10 * $attempt)
+            }
           }
-          "$env:LOCALAPPDATA\Microsoft\WinGet\Links" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          $env:PATH = "$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:PATH"
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($actual -ne $psmuxSha256) { throw "psmux zip SHA-256 $actual does not match the pinned $psmuxSha256" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $psmuxDir -Force
+          $psmuxDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$psmuxDir;$env:PATH"
           $version = psmux --version
           if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch ('psmux ' + [regex]::Escape($env:PSMUX_VERSION) + '(?:\s|$)')) { throw "Unexpected psmux version: $version" }
           $version
@@ -644,6 +656,8 @@ jobs:
           tests/host/test_connect_windows_env.py
           tests/host/test_windows_gone_session_runners.py
           tests/runner/test_native_psmux_gates.py
+          tests/policies/test_windows_shell_policies.py
+          tests/runtime/policies/test_ask_reason_repeats.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
