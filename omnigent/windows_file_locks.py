@@ -16,8 +16,11 @@ from filelock import FileLock, Timeout
 
 from omnigent._platform import IS_WINDOWS
 
-_REPLACE_ATTEMPTS = 20
+# Claude Code keeps ``~/.claude.json`` open for long stretches while several sessions
+# start, so back off up to about 7 s in total before giving up.
+_REPLACE_ATTEMPTS = 32
 _REPLACE_RETRY_SECONDS = 0.05
+_REPLACE_MAX_SLEEP_SECONDS = 0.25
 _TRUST_LOCK_TIMEOUT_SECONDS = 30.0
 _Result = TypeVar("_Result")
 
@@ -47,7 +50,7 @@ def _retry_permission_error(call: Callable[[], _Result]) -> _Result:
         except PermissionError:
             if attempt == _REPLACE_ATTEMPTS - 1:
                 raise
-            time.sleep(_REPLACE_RETRY_SECONDS)
+            time.sleep(min(_REPLACE_RETRY_SECONDS * 2**attempt, _REPLACE_MAX_SLEEP_SECONDS))
     raise AssertionError("unreachable")
 
 

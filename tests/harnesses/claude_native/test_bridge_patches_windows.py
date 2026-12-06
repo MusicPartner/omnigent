@@ -205,3 +205,26 @@ def test_concurrent_trust_writes_keep_every_added_dir(
     projects = json.loads((config_dir / ".claude.json").read_text(encoding="utf-8"))["projects"]
     missing = [d.name for d in added if d.resolve().as_posix() not in projects]
     assert missing == []
+
+
+def test_claude_json_write_backs_off_for_seconds_before_giving_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Several Claude sessions starting at once can hold ``~/.claude.json`` for over a second."""
+    sleeps: list[float] = []
+    failures = iter([True] * 25)
+    real_replace = windows_file_locks.os.replace
+
+    def busy_replace(source: str, destination: Path) -> None:
+        if next(failures, False):
+            raise PermissionError(5, "Access is denied")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(windows_file_locks.os, "replace", busy_replace)
+    monkeypatch.setattr(windows_file_locks.time, "sleep", sleeps.append)
+    target = tmp_path / ".claude.json"
+
+    windows_file_locks.write_json_with_retry(target, {"ok": True})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"ok": True}
+    assert 4.0 < sum(sleeps) < 8.0
