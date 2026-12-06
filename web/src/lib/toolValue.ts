@@ -19,6 +19,7 @@ const ACRONYMS: Record<string, string> = {
   mcp: "MCP",
   os: "OS",
   pdf: "PDF",
+  powershell: "PowerShell",
   pr: "PR",
   prs: "PRs",
   sdk: "SDK",
@@ -33,6 +34,7 @@ const ACRONYMS: Record<string, string> = {
 /** Lowercased words of a snake_case, kebab-case, dotted, or camelCase identifier. */
 export function identifierWords(identifier: string): string[] {
   return identifier
+    .replace(/PowerShell/g, "Powershell") // a product name, not two words
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
     .split(/[\s_.-]+/)

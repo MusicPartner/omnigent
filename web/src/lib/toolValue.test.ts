@@ -20,6 +20,8 @@ describe("humanizeKey", () => {
     ["HTTPStatus", "HTTP status"],
     ["pr_ids", "PR IDs"],
     ["dry-run", "Dry run"],
+    ["PowerShell", "PowerShell"],
+    ["runPowerShellScript", "Run PowerShell script"],
   ])("%s -> %s", (key, label) => {
     expect(humanizeKey(key)).toBe(label);
   });
