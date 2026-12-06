@@ -20,6 +20,8 @@ from omnigent.inner.codex_windows_env import (
 from omnigent.native import shell as native_shell
 
 _SANDBOX_OVERRIDE_ATTR = "_windows_sandbox_override"
+# Imports the hook module normally so fork patches apply (see ``hook_windows``).
+WINDOWS_POLICY_HOOK_MODULE = "omnigent.harnesses.codex_native.hook_windows"
 __all__ = ["apply_windows_sandbox_override", "native_codex_windows_sandbox"]
 
 
@@ -60,7 +62,7 @@ def _wrap_policy_hook_command(module: Any, original: Callable[..., str]) -> Call
     ) -> str:
         windows_command = windows_hook_command(
             python_executable or module.sys.executable,
-            module._POLICY_HOOK_MODULE,
+            WINDOWS_POLICY_HOOK_MODULE,
             "evaluate-policy",
             bridge_dir,
         )

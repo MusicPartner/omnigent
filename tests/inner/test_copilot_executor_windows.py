@@ -39,3 +39,52 @@ async def test_windows_native_powershell_reaches_copilot_child(
     assert child_env["OMNIGENT_TEST_PARENT_VALUE"] == "preserved"
     assert os.environ["PATH"] == original_path
     await ex.close()
+
+
+@pytest.mark.parametrize(
+    ("is_windows", "expected"),
+    [
+        (
+            True,
+            ("PowerShell", {"kind": "shell", "fullCommandText": "$n = 3", "command": "$n = 3"}),
+        ),
+        (False, ("shell", {"kind": "shell", "fullCommandText": "$n = 3"})),
+    ],
+)
+def test_copilot_shell_request_reaches_policies_as_powershell(
+    monkeypatch: pytest.MonkeyPatch, is_windows: bool, expected: tuple[str, dict[str, str]]
+) -> None:
+    """Shell policies read ``command``; Copilot sends ``fullCommandText`` and runs PowerShell."""
+    from omnigent import _platform
+    from omnigent.inner.copilot_executor import _permission_policy_input
+    from tests.inner.test_copilot_executor import _perm_request
+
+    monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
+
+    assert _permission_policy_input(_perm_request("shell", fullCommandText="$n = 3")) == expected
+    assert _permission_policy_input(_perm_request("mcp", tool_name="fetch")) == (
+        "fetch",
+        {"kind": "mcp"},
+    )
+
+
+def test_copilot_shell_variables_are_not_asked_but_deletes_are_denied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The renamed request gets the Windows shell verdicts end to end."""
+    from omnigent import _platform
+    from omnigent.inner.copilot_executor import _permission_policy_input
+    from omnigent.policies.builtins.orchestration import blast_radius
+    from tests.inner.test_copilot_executor import _perm_request
+
+    monkeypatch.setattr(_platform, "IS_WINDOWS", True)
+    evaluate = blast_radius()
+
+    def verdict(command: str) -> dict[str, str] | None:
+        name, arguments = _permission_policy_input(_perm_request("shell", fullCommandText=command))
+        return evaluate({"type": "tool_call", "data": {"name": name, "arguments": arguments}}, {})
+
+    allowed = verdict('$n = 3; Write-Output "COUNT=$n"')
+    assert allowed is None or allowed["result"] == "ALLOW"
+    denied = verdict("Remove-Item -Recurse -Force C:\\")
+    assert isinstance(denied, dict) and denied["result"] == "DENY"

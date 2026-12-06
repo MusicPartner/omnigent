@@ -37,6 +37,18 @@ _WINDOWS_CODEX_STOP = (
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
+        "tests/inner/test_acp_executor.py::test_extract_tool_call_prefers_title",
+        "posix_only",
+        "Windows names an ACP execute request PowerShell "
+        "(covered by tests/inner/test_acp_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::test_permission_policy_input_name_and_args",
+        "posix_only",
+        "Windows names a Copilot shell request PowerShell and adds its command "
+        "(covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    MarkerEntry(
         "tests/runner/test_app_sessions_native_events_lifecycle.py::"
         "test_events_stop_session_on_codex_native_uses_turn_interrupt_without_marker",
         "posix_only",

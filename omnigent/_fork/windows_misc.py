@@ -37,6 +37,18 @@ def _private_tokens_file(original: Any, module: Any) -> Any:
     return windows_auth_tokens.wrap_write_tokens_file(original)
 
 
+def _copilot_policy_input(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_copilot_policy import wrap_permission_policy_input
+
+    return wrap_permission_policy_input(original)
+
+
+def _acp_tool_call(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_acp_policy import wrap_extract_tool_call
+
+    return wrap_extract_tool_call(original)
+
+
 def _catalog_is_stale(original: Any, module: Any) -> Any:
     from omnigent.models import windows_catalog_store
 
@@ -191,5 +203,23 @@ register(
         _runner_env_path_refresh,
         "f72b00d6ee672150",
         "give new runners the current User and Machine PATH (tools installed after host start)",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "_permission_policy_input",
+        _copilot_policy_input,
+        "a201ef65a8b7adf2",
+        "give shell policies a Copilot shell request's command text (PowerShell on Windows)",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.acp_executor",
+        "AcpExecutor._extract_tool_call",
+        _acp_tool_call,
+        "5a345ffeaa3987b7",
+        "name an ACP agent's command execution PowerShell so shell policies judge it",
     )
 )

@@ -210,3 +210,23 @@ def test_bridge_leaves_a_private_override_untouched(tmp_path: Path) -> None:
 
     assert (target / "auth.json").read_text(encoding="utf-8") == private_auth
     assert (source / "auth.json").read_text(encoding="utf-8") == real_login
+
+
+def test_codex_sdk_session_home_stages_on_windows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Windows reports 0o777 for every folder, so the upstream 0700 check refused every session."""
+    import types
+
+    from omnigent.inner import codex_executor
+    from omnigent.inner.codex_executor import _CodexAppServerSession
+
+    monkeypatch.setattr(codex_executor, "IS_WINDOWS", True)
+    monkeypatch.setattr(codex_executor, "codex_home_staging_root", lambda: tmp_path)
+    session = types.SimpleNamespace(_signer=None, _codex_home_dir=None, _codex_home_identity=None)
+
+    _CodexAppServerSession._stage_codex_home(session)
+
+    assert session._codex_home_dir.parent == tmp_path
+    assert session._codex_home_dir.name.startswith(codex_executor.CODEX_HOME_PREFIX)
+    assert session._codex_home_identity is not None

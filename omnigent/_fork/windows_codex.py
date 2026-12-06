@@ -32,6 +32,12 @@ def _policy_hook_command(original: Any, module: Any) -> Any:
     return _app_server_leaf()._wrap_policy_hook_command(module, original)
 
 
+def _evaluation_request(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.codex_native import windows_hook_dialect
+
+    return windows_hook_dialect.wrap_evaluation_request(original)
+
+
 def _route_turn_hook(original: Any, module: Any) -> Any:
     return _app_server_leaf()._wrap_route_turn_hook(original)
 
@@ -56,6 +62,12 @@ def _router_hook_command(original: Any, module: Any) -> Any:
     from omnigent.inner import codex_windows
 
     return codex_windows.wrap_router_hook_command(original)
+
+
+def _stage_codex_home(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_stage_codex_home(module, original)
 
 
 def _populate_codex_home(original: Any, module: Any) -> Any:
@@ -132,3 +144,21 @@ for _attr, _factory, _fp, _why in (
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))
+register(
+    Patch(
+        "omnigent.harnesses.codex_native.hook",
+        "hook_payload_to_evaluation_request",
+        _evaluation_request,
+        "6d81bc0744824058",
+        "report Codex shell calls on Windows as PowerShell",
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "_CodexAppServerSession._stage_codex_home",
+        _stage_codex_home,
+        "7f077c7469ceab58",
+        "stage the Codex SDK home without the POSIX 0700 check Windows cannot pass",
+    )
+)
