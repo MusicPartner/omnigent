@@ -2,12 +2,14 @@
 
 ``omnigent.runner._entry`` keeps the upstream definitions and rebinds them through
 these wrappers at the end of the module, so POSIX behavior is the upstream function
-unchanged and Windows adds the child-process census and the shutdown listener.
+unchanged and Windows adds the child-process census, a parent probe that survives
+transient errors and the shutdown listener.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import inspect
 import logging
@@ -92,6 +94,45 @@ def with_windows_parent_death_cleanup(
         return upstream(*bound.args, **bound.kwargs)
 
     return killer
+
+
+def with_resilient_parent_probe(
+    upstream: Callable[[int], bool], *, is_windows: Callable[[], bool]
+) -> Callable[[int], bool]:
+    """Keep the parent-death watcher alive when its liveness probe fails.
+
+    The watcher thread polls ``_parent_is_orphaned``; an exception there (psutil raised
+    ``MemoryError`` on a host near memory exhaustion) ended the thread silently and left
+    the runner without a parent-death watch. On Windows a failed probe counts as "parent
+    alive" and the next poll retries. Elsewhere *upstream* runs unchanged.
+
+    :param upstream: The upstream ``_parent_is_orphaned``.
+    :param is_windows: Reports whether the Windows behavior applies at call time.
+    :returns: A probe with *upstream*'s signature.
+    """
+    failing = False
+
+    @functools.wraps(upstream)
+    def probe(parent_pid: int) -> bool:
+        nonlocal failing
+        if not is_windows():
+            return upstream(parent_pid)
+        try:
+            orphaned = upstream(parent_pid)
+        except Exception:
+            if not failing:
+                failing = True
+                # Logging itself can fail under the memory pressure that caused this.
+                with contextlib.suppress(Exception):
+                    _logger.warning("Parent liveness probe failed; retrying", exc_info=True)
+            return False
+        if failing:
+            failing = False
+            with contextlib.suppress(Exception):
+                _logger.info("Parent liveness probe recovered")
+        return orphaned
+
+    return probe
 
 
 def with_windows_shutdown_listener(

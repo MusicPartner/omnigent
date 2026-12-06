@@ -46,6 +46,16 @@ def _run_host_with_shutdown(original: Any, module: Any) -> Any:
     return windows_daemon.run_host_with_windows_shutdown
 
 
+def _sweep_gone_session_runners(original: Any, module: Any) -> Any:
+    import sys
+
+    from omnigent.host import windows_gone_session_runners
+
+    return windows_gone_session_runners.wrap_session_recovery_loop(
+        original, is_windows=lambda: sys.platform == "win32"
+    )
+
+
 def _record_harness_group_leader(original: Any, module: Any) -> Any:
     from omnigent.inner import _windows_shutdown
 
@@ -105,6 +115,15 @@ register(
         None,
         "export the Windows host shutdown runner",
         create=True,
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._session_recovery_loop",
+        _sweep_gone_session_runners,
+        "89f9ebfe5f5c10aa",
+        "stop runners whose session the server no longer has",
     )
 )
 register(

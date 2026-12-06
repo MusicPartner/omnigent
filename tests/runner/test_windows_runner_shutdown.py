@@ -121,6 +121,39 @@ def test_parent_death_reaps_children_started_during_shutdown_grace(
     ]
 
 
+def test_parent_death_watch_survives_a_failing_liveness_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.runner import _entry, windows_entry
+
+    probes = iter([MemoryError(), MemoryError(), True, False])
+    events: list[object] = []
+
+    def parent_alive(_pid: int) -> bool:
+        result = next(probes)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    monkeypatch.setattr(_entry, "_parent_process_is_alive", parent_alive)
+    monkeypatch.setattr(windows_entry, "_snapshot_children", lambda _failure: None)
+    monkeypatch.setattr(_entry.time, "sleep", lambda duration: events.append(("sleep", duration)))
+    _entry._run_parent_death_killer(
+        123456,
+        lambda: events.append("shutdown"),
+        poll_interval_s=0.5,
+        exit_fn=lambda code: events.append(("exit", code)),
+    )
+    assert events == [
+        ("sleep", 0.5),
+        ("sleep", 0.5),
+        ("sleep", 0.5),
+        "shutdown",
+        ("sleep", 30.0),
+        ("exit", 0),
+    ]
+
+
 def test_owned_native_codex_stops_with_runner_and_preserves_neighbor(tmp_path: Path) -> None:
     """Opt in with OMNIGENT_TEST_CODEX_EXE to exercise an installed native binary."""
     import psutil

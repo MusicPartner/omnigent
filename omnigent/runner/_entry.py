@@ -2696,10 +2696,14 @@ def main() -> None:
 
 # Append-only fork layer: Windows shutdown behavior wraps the upstream definitions above.
 from omnigent.runner.windows_entry import (  # noqa: E402
+    with_resilient_parent_probe,
     with_windows_parent_death_cleanup,
     with_windows_shutdown_listener,
 )
 
+_parent_is_orphaned = with_resilient_parent_probe(
+    _parent_is_orphaned, is_windows=lambda: IS_WINDOWS
+)
 _run_parent_death_killer = with_windows_parent_death_cleanup(
     _run_parent_death_killer, is_windows=lambda: IS_WINDOWS
 )

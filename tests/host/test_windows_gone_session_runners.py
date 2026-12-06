@@ -1,0 +1,134 @@
+"""The host stops runners whose session the server no longer has."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from omnigent.host import windows_gone_session_runners as sweep
+from omnigent.host.connect import _RunnerHandle
+from omnigent.host.identity import HOST_TOKEN_ENV_VAR
+
+_SERVER = "https://omnigent.example.com"
+
+
+class _Host:
+    """The ``HostProcess`` surface the sweep uses."""
+
+    def __init__(self, runners: dict[str, _RunnerHandle]) -> None:
+        self._runners = runners
+        self._runner_lifecycle_lock = asyncio.Lock()
+        self._runner_stop_tasks: set[asyncio.Task[None]] = set()
+        self._server_url = _SERVER
+        self.stopped: list[tuple[object, str]] = []
+
+    def _build_connect_headers(self) -> dict[str, str]:
+        return {"Authorization": "Bearer host-token"}
+
+    async def _stop_runner_and_trigger(self, proc: object, reason: str) -> None:
+        self.stopped.append((proc, reason))
+
+
+def _handle(session_id: str, tmp_path: Path) -> _RunnerHandle:
+    return _RunnerHandle(proc=object(), log_path=tmp_path / "runner.log", session_id=session_id)  # type: ignore[arg-type]
+
+
+async def test_runner_stops_after_two_sweeps_find_its_session_gone(tmp_path: Path) -> None:
+    gone, live = _handle("conv_gone", tmp_path), _handle("conv_live", tmp_path)
+    host: Any = _Host({"runner_gone": gone, "runner_live": live})
+    probed: list[list[str]] = []
+
+    def probe(server_url: str, headers: dict[str, str], session_ids: list[str]) -> set[str]:
+        assert (server_url, headers) == (_SERVER, {"Authorization": "Bearer host-token"})
+        probed.append(session_ids)
+        return {"conv_gone"}
+
+    suspects = await sweep.sweep_once(host, frozenset(), probe=probe)
+    assert suspects == {"runner_gone"}
+    assert set(host._runners) == {"runner_gone", "runner_live"}
+
+    suspects = await sweep.sweep_once(host, suspects, probe=probe)
+    await asyncio.gather(*list(host._runner_stop_tasks))
+    assert suspects == frozenset()
+    assert set(host._runners) == {"runner_live"}
+    assert gone.stop_requested
+    assert host.stopped == [(gone.proc, "runner_stopped")]
+    assert probed == [["conv_gone", "conv_live"], ["conv_gone", "conv_live"]]
+
+
+async def test_unhealthy_server_never_stops_a_runner(tmp_path: Path) -> None:
+    handle = _handle("conv_a", tmp_path)
+    host: Any = _Host({"runner_a": handle})
+    suspects = await sweep.sweep_once(host, frozenset({"runner_a"}), probe=lambda *_: None)
+    assert suspects == frozenset()
+    assert host._runners == {"runner_a": handle}
+    assert host.stopped == []
+
+
+def test_probe_reports_missing_sessions_only_from_a_healthy_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[httpx.Request] = []
+    health = {"status": 200}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/health":
+            return httpx.Response(health["status"])
+        return httpx.Response(404 if request.url.path.endswith("/conv_gone") else 200)
+
+    real_client = httpx.Client
+
+    def client(**kwargs: Any) -> httpx.Client:
+        kwargs.pop("verify")
+        return real_client(transport=httpx.MockTransport(answer), **kwargs)
+
+    monkeypatch.setattr(sweep.httpx, "Client", client)
+    headers = {"Authorization": "Bearer host-token"}
+    assert sweep.probe_gone_sessions(_SERVER, headers, ["conv_gone", "conv_live"]) == {"conv_gone"}
+    assert requests[1].url.path == "/v1/sessions/conv_gone"
+    assert requests[1].url.params["include_items"] == "false"
+    assert requests[1].headers["Authorization"] == "Bearer host-token"
+
+    health["status"] = 502
+    assert sweep.probe_gone_sessions(_SERVER, headers, ["conv_gone"]) is None
+
+
+async def test_sweep_runs_beside_the_recovery_loop_until_the_connection_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sweeping = asyncio.Event()
+
+    async def run_sweeps(_host: object) -> None:
+        sweeping.set()
+        await asyncio.Event().wait()
+
+    async def recovery_disabled(_self: object, _ws: object) -> None:
+        return None
+
+    monkeypatch.delenv(HOST_TOKEN_ENV_VAR, raising=False)
+    monkeypatch.setattr(sweep, "run_sweeps", run_sweeps)
+    loop = sweep.wrap_session_recovery_loop(recovery_disabled, is_windows=lambda: True)
+    task = asyncio.create_task(loop(object(), object()))
+    await asyncio.wait_for(sweeping.wait(), timeout=2)
+    assert not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_managed_host_does_not_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run_sweeps(_host: object) -> None:
+        raise AssertionError("a managed host must not sweep")
+
+    async def recovery_disabled(_self: object, _ws: object) -> None:
+        return None
+
+    monkeypatch.setenv(HOST_TOKEN_ENV_VAR, "managed-token")
+    monkeypatch.setattr(sweep, "run_sweeps", run_sweeps)
+    loop = sweep.wrap_session_recovery_loop(recovery_disabled, is_windows=lambda: True)
+    await asyncio.wait_for(loop(object(), object()), timeout=2)
