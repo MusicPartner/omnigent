@@ -86,7 +86,7 @@ PARTLY DONE, SUPERSEDED-IN-PART. Closed as obsolete and omitted: G8, I15, I18, I
 
 | ID | Was | Item | Source | Relevance | Status |
 | --- | --- | --- | --- | --- | --- |
-| W-059 | D1 | Attachment live acceptance on Claude and Codex native (png, zip, resume, resize) | [ATTACHMENT-DELIVERY-PLAN](ATTACHMENT-DELIVERY-PLAN.md) | MEDIUM | OPEN |
+| W-059 | D1 | Attachment live acceptance on Claude and Codex native (png, zip, resume, resize) Done 2026-12-06 on the local dev stack with Claude and Codex native: a pasted PNG, a ZIP read back, a 14 MB PNG resized by the server, and an image after a dev-stack restart (live-check `images` and `resume` groups). | [ATTACHMENT-DELIVERY-PLAN](ATTACHMENT-DELIVERY-PLAN.md) | MEDIUM | DONE |
 | W-060 | D2 | Codex sandbox read of the private attachment cache; approval-policy decision | ATTACHMENT-DELIVERY-PLAN | MEDIUM | DECISION |
 | W-061 | D3 | Copilot filesystem and image attachments | ATTACHMENT-DELIVERY-PLAN | LOW | DEFERRED |
 | W-062 | D4 | Claude debug capture on Windows: secure diagnostic file operations | PRD L57 | LOW | DEFERRED |
