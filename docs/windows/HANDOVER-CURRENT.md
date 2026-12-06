@@ -1,4 +1,6 @@
-# Current handover: Windows fork, v0.24 integration (2026-12-03, v0.24 validated; awaiting human acceptance)
+# Current handover: Windows fork, v0.24 integration (2026-12-06, release candidate `.2` deployed)
+
+**Start with [STABLE-RELEASE-PLAN.md](STABLE-RELEASE-PLAN.md)** (state, verified goals, what is left, prioritised backlog) and [DEV-LOOP.md](DEV-LOOP.md). The sections below are the longer-running working notes.
 
 Opening prompt for the next session. The v0.23 handovers are archived in
 [archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md](archive/HANDOVER-v0.23-ISOLATION-2026-12-02.md)
