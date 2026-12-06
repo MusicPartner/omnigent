@@ -1,0 +1,89 @@
+"""Fork tests: sys_os_shell is analysed in the dialect its host runs."""
+
+from __future__ import annotations
+
+import types
+
+import pytest
+
+from omnigent.policies import windows_host_dialect
+from omnigent.policies.builtins.orchestration import blast_radius
+from omnigent.server import windows_host_shell
+
+_VARIABLES = '$n = 3; foreach ($i in 1..$n) { $i }; Write-Output "COUNT=$n"'
+
+
+def _verdict(command: str, conversation_id: str) -> dict[str, str] | None:
+    event = {
+        "type": "tool_call",
+        "data": {"name": "sys_os_shell", "arguments": {"command": command}},
+        "context": {"conversation_id": conversation_id},
+    }
+    return blast_radius()(event, {})
+
+
+@pytest.fixture
+def server_side(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(windows_host_dialect, "_sessions", {})
+
+
+@pytest.mark.usefixtures("server_side")
+def test_a_powershell_host_session_reads_variables_as_powershell() -> None:
+    windows_host_dialect.record("conv_ps", True)
+
+    allowed = _verdict(_VARIABLES, "conv_ps")
+    denied = _verdict("Remove-Item -Recurse -Force C:\\", "conv_ps")
+
+    assert allowed is None or allowed["result"] == "ALLOW"
+    assert denied is not None and denied["result"] == "DENY"
+
+
+@pytest.mark.usefixtures("server_side")
+@pytest.mark.parametrize("conversation_id", ["conv_bash", "conv_unknown"])
+def test_other_sessions_keep_the_bash_analysis(conversation_id: str) -> None:
+    windows_host_dialect.record("conv_bash", False)
+
+    verdict = _verdict(_VARIABLES, conversation_id)
+
+    assert verdict is not None and verdict["result"] == "ASK"
+
+
+class _Registry:
+    def __init__(self, capabilities: list[str]) -> None:
+        self._connection = types.SimpleNamespace(
+            hello=types.SimpleNamespace(capabilities=capabilities)
+        )
+
+    def get(self, host_id: str) -> object:
+        return self._connection if host_id == "host_1" else None
+
+
+@pytest.mark.parametrize(
+    ("os_env_type", "capabilities", "expected"),
+    [
+        ("caller_process", [windows_host_dialect.CAP_OS_SHELL_POWERSHELL], True),
+        ("caller_process", [], False),
+        ("e2b", [windows_host_dialect.CAP_OS_SHELL_POWERSHELL], False),
+    ],
+)
+def test_server_records_powershell_only_for_a_local_shell_on_an_advertising_host(
+    monkeypatch: pytest.MonkeyPatch, os_env_type: str, capabilities: list[str], expected: bool
+) -> None:
+    monkeypatch.setattr(windows_host_dialect, "_sessions", {})
+    registry = _Registry(capabilities)
+    monkeypatch.setattr(windows_host_shell, "_registry", lambda: registry)
+    monkeypatch.setattr(
+        "omnigent.runner.routing.routing_host_id", lambda conversation, store: "host_1"
+    )
+    build = windows_host_shell.wrap_build_policy_engine(lambda **kwargs: "engine")
+    spec = types.SimpleNamespace(os_env=types.SimpleNamespace(type=os_env_type))
+
+    engine = build(
+        spec=spec,
+        conversation_id="conv_1",
+        conversation_store=object(),
+        conversation=object(),
+    )
+
+    assert engine == "engine"
+    assert windows_host_dialect._sessions == {"conv_1": expected}

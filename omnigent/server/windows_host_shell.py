@@ -1,0 +1,69 @@
+"""Record, per session, whether its host runs the built-in OS shell in PowerShell.
+
+Feeds :mod:`omnigent.policies.windows_host_dialect`: a session's ``sys_os_shell`` runs
+PowerShell when its agent uses a local OS environment and the session's host advertised
+``CAP_OS_SHELL_POWERSHELL``. A remote sandbox, an older host or an offline host keeps
+the bash/cmd analysis.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import weakref
+from collections.abc import Callable
+from typing import Any
+
+from omnigent.policies import windows_host_dialect
+
+_logger = logging.getLogger(__name__)
+_LOCAL_OS_ENV = "caller_process"
+_registry: weakref.ReferenceType[Any] | None = None  # type: ignore[explicit-any]
+
+
+def wrap_registry_init(original: Callable[..., None]) -> Callable[..., None]:
+    """Keep a reference to the server's live host registry."""
+
+    @functools.wraps(original)
+    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:  # type: ignore[explicit-any]
+        global _registry
+        original(self, *args, **kwargs)
+        _registry = weakref.ref(self)
+
+    return __init__
+
+
+def _session_runs_powershell(kwargs: dict[str, Any]) -> bool:  # type: ignore[explicit-any]
+    spec = kwargs.get("spec")
+    os_env = getattr(spec, "os_env", None)
+    if os_env is None or getattr(os_env, "type", None) != _LOCAL_OS_ENV:
+        return False
+    registry = _registry() if _registry is not None else None
+    if registry is None:
+        return False
+    from omnigent.runner.routing import routing_host_id
+
+    store = kwargs["conversation_store"]
+    conversation = kwargs.get("conversation") or store.get_conversation(kwargs["conversation_id"])
+    host_id = routing_host_id(conversation, store) if conversation is not None else None
+    connection = registry.get(host_id) if host_id else None
+    if connection is None:
+        return False
+    return windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
+
+
+def wrap_build_policy_engine(original: Callable[..., Any]) -> Callable[..., Any]:  # type: ignore[explicit-any]
+    """Record the session's shell dialect whenever its policy engine is built."""
+
+    @functools.wraps(original)
+    def build_policy_engine(**kwargs: Any) -> Any:  # type: ignore[explicit-any]
+        engine = original(**kwargs)
+        try:
+            runs_powershell = _session_runs_powershell(kwargs)
+        except Exception:  # a lookup failure keeps the bash/cmd analysis
+            _logger.warning("Could not tell the session's shell dialect", exc_info=True)
+            runs_powershell = False
+        windows_host_dialect.record(kwargs["conversation_id"], runs_powershell)
+        return engine
+
+    return build_policy_engine

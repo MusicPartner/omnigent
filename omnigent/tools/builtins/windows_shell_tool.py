@@ -8,22 +8,31 @@ from typing import Any
 
 from omnigent import _platform
 
-WINDOWS_SHELL_NOTE = (
+POWERSHELL_NOTE = " On this Windows host the command runs in PowerShell."
+CMD_NOTE = (
     " On this Windows host the command runs in cmd.exe; for PowerShell, run "
     '`powershell -NoProfile -Command "..."`.'
 )
 
 
-def wrap_description(original: Callable[[Any], str]) -> Callable[[Any], str]:  # type: ignore[explicit-any]
-    """Append :data:`WINDOWS_SHELL_NOTE` to ``SysOsShellTool.description`` on Windows.
+def windows_shell_note() -> str:
+    """The note for this host's built-in shell, empty off Windows."""
+    if not _platform.IS_WINDOWS:
+        return ""
+    from omnigent.inner.windows_os_shell import runs_powershell
 
-    Models write PowerShell on Windows by default, which fails in cmd.exe and costs
-    a turn (and an approval when a policy cannot read it as cmd).
+    return POWERSHELL_NOTE if runs_powershell() else CMD_NOTE
+
+
+def wrap_description(original: Callable[[Any], str]) -> Callable[[Any], str]:  # type: ignore[explicit-any]
+    """Append :func:`windows_shell_note` to ``SysOsShellTool.description``.
+
+    Without it models guess the shell, and a command in the wrong dialect fails and
+    costs a turn.
     """
 
     @functools.wraps(original)
     def description(cls: Any) -> str:  # type: ignore[explicit-any]
-        text = original(cls)
-        return text + WINDOWS_SHELL_NOTE if _platform.IS_WINDOWS else text
+        return original(cls) + windows_shell_note()
 
     return description

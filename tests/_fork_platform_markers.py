@@ -37,6 +37,18 @@ _WINDOWS_CODEX_STOP = (
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
+        "tests/inner/test_os_env.py::test_shell_command_does_not_see_omnigent_project_root",
+        "posix_only",
+        "echoes %PYTHONPATH% in cmd.exe; Windows runs the built-in shell in PowerShell "
+        "(covered by tests/inner/test_windows_os_shell.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::test_permission_policy_deny_rejects_native_tool",
+        "posix_only",
+        "Windows names a Copilot shell request PowerShell and adds its command "
+        "(covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    MarkerEntry(
         "tests/inner/test_acp_executor.py::test_extract_tool_call_prefers_title",
         "posix_only",
         "Windows names an ACP execute request PowerShell "

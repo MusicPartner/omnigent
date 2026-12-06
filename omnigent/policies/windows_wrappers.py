@@ -15,6 +15,7 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from omnigent.policies.builtins._shell import SHELL_TOOLS
+from omnigent.policies.windows_host_dialect import OS_SHELL_TOOL, os_shell_runs_powershell
 from omnigent.policies.windows_shell import (
     WINDOWS_SHELL_TOOLS,
     ShellAnalysis,
@@ -151,7 +152,9 @@ def _shell_evaluator(
         command = shell_command(call[1])
         if tool_name is None or command is None:
             return verdict
-        powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS
+        powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or (
+            call[0] == OS_SHELL_TOOL and os_shell_runs_powershell(event)
+        )
         try:
             analysis = analyze_command(
                 command,
@@ -412,7 +415,10 @@ def wrap_shell_alias(factory: Callable[..., Any]) -> Callable[..., Any]:
         def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
             verdict = evaluator(event, *rest)
             call = _tool_call(event)
-            if call is None or call[0] not in WINDOWS_SHELL_TOOLS:
+            if call is None or not (
+                call[0] in WINDOWS_SHELL_TOOLS
+                or (call[0] == OS_SHELL_TOOL and os_shell_runs_powershell(event))
+            ):
                 return verdict
             command = shell_command(call[1])
             if command is None:

@@ -56,3 +56,53 @@ register(
         "drain a runner whose primary session was deleted instead of idling for an hour",
     )
 )
+
+
+def _record_host_registry(original: Any, module: Any) -> Any:
+    from omnigent.server import windows_host_shell
+
+    return windows_host_shell.wrap_registry_init(original)
+
+
+def _record_shell_dialect(original: Any, module: Any) -> Any:
+    from omnigent.server import windows_host_shell
+
+    return windows_host_shell.wrap_build_policy_engine(original)
+
+
+def _advertise_powershell_shell(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_os_shell import runs_powershell
+    from omnigent.policies.windows_host_dialect import CAP_OS_SHELL_POWERSHELL
+
+    if runs_powershell() and CAP_OS_SHELL_POWERSHELL not in original:
+        original.append(CAP_OS_SHELL_POWERSHELL)
+    return original
+
+
+register(
+    Patch(
+        "omnigent.server.host_registry",
+        "HostRegistry.__init__",
+        _record_host_registry,
+        "1870843409f3013d",
+        "let policies find a session's host to tell its shell dialect",
+    )
+)
+register(
+    Patch(
+        "omnigent.runtime.policies.builder",
+        "build_policy_engine",
+        _record_shell_dialect,
+        "a2bf009bdf2bf256",
+        "record whether a session's built-in OS shell runs PowerShell",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.frames",
+        "HOST_CAPABILITIES",
+        _advertise_powershell_shell,
+        None,
+        "advertise that this Windows host's built-in OS shell runs PowerShell",
+    )
+)

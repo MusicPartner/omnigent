@@ -21,6 +21,18 @@ def _shell_tool_description(original: Any, module: Any) -> Any:
     return wrap_description(original)
 
 
+def _powershell_post_init(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_os_shell import wrap_post_init
+
+    return wrap_post_init(original)
+
+
+def _powershell_argv(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_os_shell import wrap_shell_argv
+
+    return wrap_shell_argv(original)
+
+
 def _platform_flag(original: Any, module: Any) -> Any:
     from omnigent._platform import IS_WINDOWS
 
@@ -202,5 +214,23 @@ register(
         _shell_tool_description,
         "dfe6c1941add0e04",
         "say that sys_os_shell runs cmd.exe on Windows",
+    )
+)
+register(
+    Patch(
+        _OS_ENV,
+        "CallerProcessOSEnvironment.__post_init__",
+        _powershell_post_init,
+        "a2dfb570a4b78cc4",
+        "run the built-in OS shell in PowerShell on Windows",
+    )
+)
+register(
+    Patch(
+        _OS_ENV,
+        "_shell_argv",
+        _powershell_argv,
+        "9fb7cd720a298277",
+        "run PowerShell without a profile or prompts, with plain-text errors",
     )
 )
