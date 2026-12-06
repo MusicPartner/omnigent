@@ -376,6 +376,11 @@ jobs:
           tests/runner/test_native_psmux_gates.py
           tests/policies/test_windows_shell_policies.py
           tests/runtime/policies/test_ask_reason_repeats.py
+          tests/harnesses/codex_native/test_hook_windows_dialect.py
+          tests/inner/test_acp_executor_windows.py
+          tests/server/routes/test_session_delete_stops_runner.py
+          tests/tools/test_windows_shell_tool.py
+          tests/host/test_windows_worktree_release.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
@@ -658,6 +663,11 @@ jobs:
           tests/runner/test_native_psmux_gates.py
           tests/policies/test_windows_shell_policies.py
           tests/runtime/policies/test_ask_reason_repeats.py
+          tests/harnesses/codex_native/test_hook_windows_dialect.py
+          tests/inner/test_acp_executor_windows.py
+          tests/server/routes/test_session_delete_stops_runner.py
+          tests/tools/test_windows_shell_tool.py
+          tests/host/test_windows_worktree_release.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
