@@ -12005,8 +12005,8 @@ _OUTPUT_TOKEN_LIMIT_REPLACEMENT = (
 _LOGIN_COMMAND_RE = re.compile(r"(?<![\w/])/login\b")
 
 _LOGIN_GUIDANCE = (
-    "`/login` is not available from the Omnigent web chat — run "
-    "`omni setup` on the host to sign in again."
+    "`/login` is not available from the Omnigent web chat — run `claude` on the "
+    "host and use `/login` there (or run `omni setup`) to sign in again."
 )
 # Shared with the executor's /login short-circuit so the two surfaces cannot
 # drift apart; a new session is the only self-service step on a managed sandbox.
