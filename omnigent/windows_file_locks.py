@@ -10,7 +10,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from filelock import FileLock, Timeout
 
@@ -19,6 +19,7 @@ from omnigent._platform import IS_WINDOWS
 _REPLACE_ATTEMPTS = 20
 _REPLACE_RETRY_SECONDS = 0.05
 _TRUST_LOCK_TIMEOUT_SECONDS = 30.0
+_Result = TypeVar("_Result")
 
 
 def wrap_token_file_lock(module: Any, original: Callable[[], Any]) -> Callable[[], Any]:
@@ -38,16 +39,37 @@ def wrap_token_file_lock(module: Any, original: Callable[[], Any]) -> Callable[[
     return select_lock
 
 
-def replace_with_retry(source: str, target: Path) -> None:
-    """``os.replace`` that waits out a reader briefly holding the target open on Windows."""
+def _retry_permission_error(call: Callable[[], _Result]) -> _Result:
+    """Run ``call``, waiting out the brief sharing violation of a file being replaced."""
     for attempt in range(_REPLACE_ATTEMPTS):
         try:
-            os.replace(source, target)
-            return
+            return call()
         except PermissionError:
             if attempt == _REPLACE_ATTEMPTS - 1:
                 raise
             time.sleep(_REPLACE_RETRY_SECONDS)
+    raise AssertionError("unreachable")
+
+
+def replace_with_retry(source: str, target: Path) -> None:
+    """``os.replace`` that waits out a reader briefly holding the target open on Windows."""
+    _retry_permission_error(lambda: os.replace(source, target))
+
+
+def wrap_retry_on_sharing_violation(original: Callable[..., _Result]) -> Callable[..., _Result]:
+    """Retry a state-file read or atomic write that collides with another process on Windows.
+
+    A reader opening the file mid-replace, or a replace while a reader holds it, gets
+    ``PermissionError`` there; POSIX allows both.
+    """
+
+    @functools.wraps(original)
+    def call(*args: Any, **kwargs: Any) -> _Result:
+        if not IS_WINDOWS:
+            return original(*args, **kwargs)
+        return _retry_permission_error(lambda: original(*args, **kwargs))
+
+    return call
 
 
 def write_json_with_retry(path: Path, payload: Any) -> None:

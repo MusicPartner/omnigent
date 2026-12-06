@@ -37,6 +37,14 @@ def _latest_cli_link(original: Any, module: Any) -> Any:
     return _fixes().wrap_update_latest_link(original)
 
 
+def _native_worktree_root(original: Any, module: Any) -> Any:
+    return _fixes().wrap_native_worktree_root(original)
+
+
+def _native_worktree_list(original: Any, module: Any) -> Any:
+    return _fixes().wrap_native_worktree_list(original)
+
+
 def _git_fixed_configuration(original: Any, module: Any) -> Any:
     return _fixes().git_fixed_configuration(original)
 
@@ -122,6 +130,20 @@ _PATCHES = [
         _clone_hooks_path,
         "7f6d84effadfd43c",
         "use the platform null device for the clone's core.hooksPath",
+    ),
+    (
+        "omnigent.host.git_worktree",
+        "_main_work_tree",
+        _native_worktree_root,
+        "49af18f203ca8a9b",
+        "report the main work tree with native separators like created worktrees",
+    ),
+    (
+        "omnigent.host.git_worktree",
+        "list_worktrees",
+        _native_worktree_list,
+        "48b1681801e52d70",
+        "list worktree paths with native separators like created worktrees",
     ),
 ]
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 import re
@@ -145,5 +146,32 @@ def wrap_update_latest_link(original: Callable[..., Any]) -> Callable[..., Any]:
         original(log_dir, log_path)
         if IS_WINDOWS:
             windows_links.link_entry(log_dir / "latest-cli.log", log_path)
+
+    return wrapper
+
+
+def wrap_native_worktree_root(original: Callable[..., str]) -> Callable[..., str]:
+    """Return the main work tree with native separators; git reports ``C:/...``."""
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> str:
+        root = original(*args, **kwargs)
+        return os.path.normpath(root) if IS_WINDOWS else root
+
+    return wrapper
+
+
+def wrap_native_worktree_list(original: Callable[..., list[Any]]) -> Callable[..., list[Any]]:
+    """List worktrees with native paths, matching what ``create_worktree`` returns."""
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> list[Any]:
+        worktrees = original(*args, **kwargs)
+        if not IS_WINDOWS:
+            return worktrees
+        return [
+            dataclasses.replace(worktree, path=os.path.normpath(worktree.path))
+            for worktree in worktrees
+        ]
 
     return wrapper

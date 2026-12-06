@@ -127,6 +127,58 @@ def test_claude_json_write_waits_for_a_reader_to_close_the_file(tmp_path: Path) 
     assert json.loads(target.read_text(encoding="utf-8")) == {"hasCompletedOnboarding": True}
 
 
+def test_bridge_state_read_retries_a_sharing_violation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state.json"
+    state.write_text('{"seen": ["a"]}', encoding="utf-8")
+    real_read_text = Path.read_text
+    failures = iter([True, True])
+
+    def flaky_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if self == state and next(failures, False):
+            raise PermissionError(13, "Permission denied")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(windows_file_locks, "IS_WINDOWS", True)
+    monkeypatch.setattr(windows_file_locks, "_REPLACE_RETRY_SECONDS", 0)
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    assert bridge._read_json_file(state) == {"seen": ["a"]}
+
+
+def test_bridge_state_read_gives_up_after_the_retry_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(self: Path, *args: object, **kwargs: object) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(windows_file_locks, "IS_WINDOWS", True)
+    monkeypatch.setattr(windows_file_locks, "_REPLACE_RETRY_SECONDS", 0)
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(PermissionError):
+        bridge._read_json_file(tmp_path / "state.json")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to replace an open file.")
+def test_bridge_state_write_waits_for_a_reader_to_close_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridge, "_TRUSTED_PARENT", tmp_path)
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
+    state = tmp_path / "state.json"
+    state.write_text("{}", encoding="utf-8")
+    handle = state.open("rb")
+    release = threading.Timer(0.2, handle.close)
+    release.start()
+    try:
+        bridge._write_json_file(state, {"seen": ["a"]})
+    finally:
+        release.join()
+        handle.close()
+    assert json.loads(state.read_text(encoding="utf-8")) == {"seen": ["a"]}
+    assert [path.name for path in tmp_path.iterdir()] == ["state.json"]
+
+
 def test_concurrent_trust_writes_keep_every_added_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

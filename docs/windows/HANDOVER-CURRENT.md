@@ -202,6 +202,9 @@ instead of re-adapting them.
 | Windows shell commands judged by the shell policies (blast_radius, worktree, read-only, working dir, git hosts, CEL, risk score) on every server, since the server is Linux | `omnigent/policies/windows_shell.py`, `windows_wrappers.py` | `omnigent.policies.builtins.*` evaluators | upstream policies parse PowerShell and cmd |
 | Encoding-preserving file tools (UTF-8/cp1252, BOM, line endings) and console-aware command output | `omnigent/inner/windows_os_text.py` | `os_env._read_impl`/`_write_impl`/`_edit_impl`/`_is_binary_file`, `_proc.run_isolated` | upstream keeps a file's encoding and line endings |
 | Codex app-server close failure is logged, not raised, outside the strict Windows Stop | `omnigent/runner/native/orchestration.py` (mid-body, with `windows_interrupt.STRICT_CODEX_TEARDOWN`) | `teardown_codex_native_app_server` | upstream closes after a cancelled forwarder wait |
+| Worktree paths use native separators; removal waits for exiting runners (W-168) | `omnigent/windows_path_fixes.py`, `omnigent/host/windows_worktree_release.py` | `git_worktree._main_work_tree`, `list_worktrees`, `remove_worktree` | upstream returns git's `C:/` spelling and removes immediately |
+| Shared-worktree check bounded by real sharers on Windows paths (W-169) | `omnigent/stores/windows_workspace_sharers.py` | `SqlAlchemyConversationStore.has_other_live_session_in_workspace` | upstream bounds by every session on the host |
+| Runner drains after its primary session is deleted (W-170) | `omnigent/runner/fork_primary_session_exit.py` | `runner.transports.ws_tunnel.serve.serve_tunnel` (wraps the ASGI app; `_entry` itself is `__main__` and unpatchable) | upstream idles until the idle timeout |
 
 #### Upstream proposals that would shrink the fork (review of 2026-12-04)
 

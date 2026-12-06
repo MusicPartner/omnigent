@@ -1335,6 +1335,13 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "asserts the POSIX sh -c / printf auth command; Windows runs a Python command",
     ),
+    MarkerEntry(
+        "tests/server/integration/test_session_worktree_delete.py::"
+        "test_windows_sharing_limit_preserves_worktree",
+        "skip",
+        "the fork bounds the Windows sharer check by real sharers, so unrelated sessions no "
+        "longer keep a worktree (covered by tests/stores/test_windows_workspace_sharers.py)",
+    ),
 )
 
 

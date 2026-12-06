@@ -240,6 +240,32 @@ register(
 )
 
 
+def _retry_sharing_violation(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent import windows_file_locks
+
+    return windows_file_locks.wrap_retry_on_sharing_violation(original)
+
+
+register(
+    Patch(
+        _BRIDGE,
+        "_read_json_file",
+        _retry_sharing_violation,
+        "2202aab64a4d0f50",
+        "retry a bridge state read that lands while another process replaces the file",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_write_private_file",
+        _retry_sharing_violation,
+        "99eb418693ba05ff",
+        "retry a bridge state replace while another process holds the file open",
+    )
+)
+
+
 def _ensure_workspace_trusted(original: Callable[..., Any], module: Any) -> Any:
     from omnigent import windows_file_locks
 

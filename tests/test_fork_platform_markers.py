@@ -55,7 +55,8 @@ def test_every_entry_resolves_to_a_real_test(entry: registry.MarkerEntry) -> Non
 def test_entries_are_unique_and_use_known_markers() -> None:
     targets = [(e.target, e.marker) for e in registry.MARKER_ENTRIES]
     assert len(targets) == len(set(targets))
-    assert {e.marker for e in registry.MARKER_ENTRIES} <= {"posix_only", "windows_only"}
+    # "skip": an upstream test pinning behaviour the fork deliberately replaces everywhere.
+    assert {e.marker for e in registry.MARKER_ENTRIES} <= {"posix_only", "windows_only", "skip"}
 
 
 def test_hook_marks_matching_items_only() -> None:
