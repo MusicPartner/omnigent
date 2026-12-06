@@ -1,0 +1,251 @@
+"""The Codex SDK harness gates Codex's own tools through the executor's policy evaluator."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from omnigent.inner import codex_sdk_policy_hook as policy_hook
+from omnigent.inner.codex_sdk_policy_hook import (
+    ENDPOINT_FILE,
+    HOOK_MODULE,
+    CodexPolicyGate,
+    ask_gate,
+    attach_policy_owner,
+    trust_policy_hooks,
+)
+from omnigent.native import shell as native_shell
+
+_FORCE_PUSH = {"command": "git push --force origin HEAD:main"}
+_REACHABLE_WORKER = SimpleNamespace(sandboxed=False, allow_network=True, close=lambda: None)
+
+
+class _Owner:
+    """Stands in for the executor: the adapter-injected evaluator and approval handler."""
+
+    def __init__(self, action: str, reason: str | None = None, approve: bool | None = None):
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.approvals: list[str] = []
+        self._action = action
+        self._reason = reason
+        self._approve = approve
+        self._elicitation_handler = self._elicit if approve is not None else None
+
+    async def _policy_evaluator(self, phase: str, data: dict[str, object]) -> SimpleNamespace:
+        self.calls.append((phase, data))
+        return SimpleNamespace(action=self._action, reason=self._reason)
+
+    async def _elicit(self, name: str, arguments: object) -> bool:
+        self.approvals.append(name)
+        return bool(self._approve)
+
+
+def _pre_tool_use(name: str, tool_input: dict[str, object]) -> dict[str, object]:
+    return {"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": tool_input}
+
+
+def _decision(output: dict[str, object] | None) -> tuple[str, str] | None:
+    if output is None:
+        return None
+    specific = output["hookSpecificOutput"]
+    assert isinstance(specific, dict)
+    return specific["permissionDecision"], specific.get("permissionDecisionReason", "")
+
+
+@pytest.mark.parametrize(("windows", "policy_name"), [(False, "Bash"), (True, "PowerShell")])
+def test_a_denied_shell_call_is_blocked_under_the_host_shell_name(
+    monkeypatch: pytest.MonkeyPatch, windows: bool, policy_name: str
+) -> None:
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", windows)
+    owner = _Owner("POLICY_ACTION_DENY", "force push is catastrophic")
+
+    output = asyncio.run(CodexPolicyGate(owner).decide(_pre_tool_use("Bash", _FORCE_PUSH)))
+
+    assert _decision(output) == ("deny", "force push is catastrophic")
+    assert owner.calls == [("PHASE_TOOL_CALL", {"name": policy_name, "arguments": _FORCE_PUSH})]
+
+
+def test_an_allowed_call_is_left_to_codex() -> None:
+    owner = _Owner("POLICY_ACTION_ALLOW")
+    payload = _pre_tool_use("apply_patch", {"input": "*** Begin Patch"})
+
+    assert asyncio.run(CodexPolicyGate(owner).decide(payload)) is None
+    assert [data["name"] for _phase, data in owner.calls] == ["apply_patch"]
+
+
+@pytest.mark.parametrize(("approve", "expected"), [(True, None), (False, "deny"), (None, "deny")])
+def test_an_ask_verdict_waits_for_the_user_and_never_silently_allows(
+    approve: bool | None, expected: str | None
+) -> None:
+    owner = _Owner("POLICY_ACTION_ASK", "needs review", approve=approve)
+
+    payload = _pre_tool_use("apply_patch", {"input": "*** Begin Patch"})
+    output = asyncio.run(CodexPolicyGate(owner).decide(payload))
+
+    decision = _decision(output)
+    assert (decision[0] if decision else None) == expected
+    assert owner.approvals == ([] if approve is None else ["apply_patch"])
+
+
+@pytest.mark.parametrize("name", ["sys_os_shell", "mcp__omnigent__sys_session_create"])
+def test_omnigent_tools_are_not_evaluated_twice(name: str) -> None:
+    owner = _Owner("POLICY_ACTION_DENY")
+
+    assert asyncio.run(CodexPolicyGate(owner).decide(_pre_tool_use(name, {}))) is None
+    assert owner.calls == []
+
+
+def test_a_failed_evaluation_denies() -> None:
+    class _Failing(_Owner):
+        async def _policy_evaluator(self, phase: str, data: dict[str, object]) -> SimpleNamespace:
+            raise RuntimeError("server down")
+
+    output = asyncio.run(CodexPolicyGate(_Failing("x")).decide(_pre_tool_use("Bash", {})))
+
+    assert _decision(output) is not None and _decision(output)[0] == "deny"  # type: ignore[index]
+
+
+def test_the_hook_reaches_the_gate_over_loopback_and_needs_its_token(tmp_path: Path) -> None:
+    owner = _Owner("POLICY_ACTION_DENY", "blocked")
+    payload = _pre_tool_use("Bash", _FORCE_PUSH)
+
+    async def scenario() -> tuple[object, object]:
+        gate = CodexPolicyGate(owner)
+        await gate.start()
+        try:
+            gate.register(tmp_path, _REACHABLE_WORKER)  # type: ignore[arg-type]
+            answered = await asyncio.to_thread(ask_gate, tmp_path, payload)
+            endpoint = json.loads((tmp_path / ENDPOINT_FILE).read_text(encoding="utf-8"))
+            endpoint["token"] = "forged"
+            (tmp_path / ENDPOINT_FILE).write_text(json.dumps(endpoint), encoding="utf-8")
+            forged = await asyncio.to_thread(ask_gate, tmp_path, payload)
+        finally:
+            gate.close()
+        return answered, forged
+
+    answered, forged = asyncio.run(scenario())
+
+    assert _decision(answered) == ("deny", "blocked")  # type: ignore[arg-type]
+    forged_decision = _decision(forged)  # type: ignore[arg-type]
+    assert forged_decision is not None and forged_decision[0] == "deny"
+    assert "unreachable" in forged_decision[1]
+    assert len(owner.calls) == 1
+
+
+def test_the_hook_denies_when_no_gate_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_pre_tool_use("Bash", _FORCE_PUSH))))
+
+    assert policy_hook.main(["evaluate-policy", "--bridge-dir", str(tmp_path)]) == 0
+
+    decision = _decision(json.loads(capsys.readouterr().out))
+    assert decision is not None and decision[0] == "deny"
+    assert "unreachable" in decision[1]
+
+
+def test_a_network_isolated_worker_gets_no_hook(tmp_path: Path) -> None:
+    gate = CodexPolicyGate(_Owner("POLICY_ACTION_DENY"))
+    isolated = SimpleNamespace(sandboxed=True, allow_network=False)
+
+    gate.register(tmp_path, isolated)  # type: ignore[arg-type]
+
+    assert not gate.registered
+    assert not (tmp_path / "hooks.json").exists()
+
+
+def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
+    hooks = (
+        []
+        if status is None
+        else [
+            {
+                "key": "k1",
+                "command": f"py -I -m {HOOK_MODULE} evaluate-policy",
+                "currentHash": "h1",
+                "trustStatus": status,
+            }
+        ]
+    )
+    return {"result": {"data": [{"cwd": cwd, "hooks": hooks}]}}
+
+
+@pytest.mark.parametrize(
+    ("statuses", "error"),
+    [
+        (["untrusted", "trusted"], None),
+        (["untrusted", "untrusted"], "still untrusted"),
+        ([None], "not discovered"),
+    ],
+)
+def test_the_policy_hook_must_end_up_trusted(
+    statuses: list[str | None], error: str | None
+) -> None:
+    listings = iter(statuses)
+    writes: list[object] = []
+
+    async def request(method: str, params: dict[str, object]) -> dict[str, object]:
+        if method == "hooks/list":
+            return _hooks_list("/work", next(listings))
+        writes.append(params)
+        return {}
+
+    if error is None:
+        asyncio.run(trust_policy_hooks(request, cwd="/work"))
+        assert writes and "k1" in json.dumps(writes[0])
+    else:
+        with pytest.raises(RuntimeError, match=error):
+            asyncio.run(trust_policy_hooks(request, cwd="/work"))
+
+
+def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:
+    owner = _Owner("POLICY_ACTION_DENY", "blocked")
+    payload = _pre_tool_use("Bash", _FORCE_PUSH)
+
+    async def version(_path: str) -> tuple[int, int, int]:
+        return (0, 150, 0)
+
+    executor_module = SimpleNamespace(
+        _codex_binary_identity=lambda _path: None, _codex_cli_version=version
+    )
+    trusted = _hooks_list(str(tmp_path), "trusted")
+
+    async def scenario() -> tuple[object, object, list[str]]:
+        methods: list[str] = []
+
+        async def request(method: str, params: dict[str, object]) -> dict[str, object]:
+            methods.append(method)
+            return trusted
+
+        reader = asyncio.get_running_loop().create_future()
+        session = SimpleNamespace(
+            _started=False,
+            _codex_path="codex",
+            _cwd=str(tmp_path),
+            _request=request,
+            _reader_task=None,
+        )
+        attach_policy_owner(session, owner)
+
+        async def start(self: SimpleNamespace) -> None:
+            prepare = policy_hook.wrap_prepare_codex_worker(lambda **_kw: _REACHABLE_WORKER)
+            prepare(codex_home=str(tmp_path))
+            self._started, self._reader_task = True, reader
+
+        await policy_hook.wrap_start_unchecked(executor_module, start)(session)
+        while_running = await asyncio.to_thread(ask_gate, tmp_path, payload)
+        reader.set_result(None)
+        await asyncio.sleep(0)
+        after_exit = await asyncio.to_thread(ask_gate, tmp_path, payload)
+        return while_running, after_exit, methods
+
+    while_running, after_exit, methods = asyncio.run(scenario())
+
+    assert methods == ["hooks/list"]
+    assert _decision(while_running) == ("deny", "blocked")  # type: ignore[arg-type]
+    assert "unreachable" in _decision(after_exit)[1]  # type: ignore[arg-type, index]
