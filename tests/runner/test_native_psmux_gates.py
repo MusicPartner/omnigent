@@ -9,7 +9,7 @@ from omnigent import cli_common
 from omnigent.inner import terminal
 from omnigent.inner.datamodel import OSEnvSpec, TerminalEnvSpec
 from omnigent.runner.native import orchestration
-from omnigent.terminals import backend, psmux
+from omnigent.terminals import backend, psmux, windows_registry
 from omnigent.terminals.registry import TerminalRegistry
 
 
@@ -42,10 +42,30 @@ def test_cli_guard_depends_on_psmux(harness, supported, monkeypatch):
         with pytest.raises(click.ClickException, match="load-buffer"):
             cli_common.reject_native_on_windows(harness)
     elif supported:
-        cli_common.reject_native_on_windows(harness)
+        # psmux can host the terminal, but the CLI cannot attach this console on Windows.
+        with pytest.raises(click.ClickException, match="cannot attach this console"):
+            cli_common.reject_native_on_windows(harness)
     else:
         with pytest.raises(click.ClickException, match="not supported on Windows"):
             cli_common.reject_native_on_windows(harness)
+
+
+@pytest.mark.parametrize(
+    "backend_class", [psmux.PsmuxTerminalMuxBackend, backend.TmuxTerminalMuxBackend]
+)
+def test_model_access_launch_is_refused_only_on_psmux(backend_class):
+    upstream = Mock(return_value="upstream-result")
+    create = windows_registry.wrap_create_terminal_instance(upstream)
+    token = windows_registry._ACTIVE_BACKEND.set(Mock(spec=backend_class))
+    try:
+        if backend_class is psmux.PsmuxTerminalMuxBackend:
+            with pytest.raises(RuntimeError, match="model-access terminals need a sandbox"):
+                create("shell", model_access=object())
+            upstream.assert_not_called()
+        else:
+            assert create("shell", model_access=object()) == "upstream-result"
+    finally:
+        windows_registry._ACTIVE_BACKEND.reset(token)
 
 
 async def test_windows_registry_uses_psmux_without_entering_tmux_factory(tmp_path, monkeypatch):
