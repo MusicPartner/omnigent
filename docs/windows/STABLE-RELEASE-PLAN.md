@@ -12,7 +12,7 @@ registry, artifact folders) are in the maintainer's internal notes outside the r
 | Release candidate | `0.24.0+win.20261206.2`: container, MSI (`0.24.0.1206`) and setup.exe built from CI round 37 |
 | CI round 37 | Fork release validation, Lint, Integration, E2E, Docker build green; E2E UI only the 4 known upstream-baseline failures (one flaky case passed on re-run) |
 | Deployed | Server runs the `.2` container; both Windows hosts run the `.2` client |
-| Live check | Full check with every group (`--include approvals,policies,extra`) on both hosts against the `.2` server; see the release notes |
+| Live check | Against the `.2` server every group passed on both hosts in per-group runs (host A 106 checks with only the since-fixed Codex-credit and test-design failures; extra groups 27 + 36 checks, no failures); the consolidated final run was stopped by memory exhaustion (W-176) |
 
 ## Main goals and their verified state
 
@@ -47,14 +47,16 @@ product bug (W-173).
 
 | # | Step | Owner |
 |---|---|---|
-| 1 | Final full live check on both hosts recorded in the release notes, then `SHA256SUMS.txt` written | agent |
+| 1 | Final full live check on both hosts with every group, at lower concurrency (`--concurrency 2`) after the leak work in W-176; the consolidated run on 2026-12-06 was stopped by memory exhaustion (the per-group runs had passed) | agent |
 | 2 | Upload the staged update folder: release folder first, check the MSI SHA-256 from the URL, then `latest.json` | maintainer |
 | 3 | Confirm `omni --version` on both hosts shows the `.2` build (11:18Z, 2026-12-06) | maintainer |
 | 4 | Decide whether `.2` becomes `latest` for the container (not changed so far) | maintainer |
 | 5 | Remove the live-check leftovers on the second host's workspace (folders `fileio-*`, `lc wt repo *`) | maintainer |
 | 6 | Human acceptance (W-008): a normal working day on both hosts with Claude, Codex, Copilot sessions, worktrees, terminals and an update from `.4` to `.2` | maintainer |
 
-There is no open code blocker. If step 6 finds a problem, fix it with the loop in
+**Fix first (W-176):** the memory exhaustion seen during live checks: live-check cleanup on interruption, a host-side fallback that stops runners whose session is gone, and a measured per-session memory budget (psmux servers and `pwsh` shells per session, warm spares).
+
+Apart from W-176 there is no open code blocker. If step 6 finds a problem, fix it with the loop in
 [DEV-LOOP.md](DEV-LOOP.md) and ship `.3`.
 
 ## Backlog after the stable release (prioritised)
