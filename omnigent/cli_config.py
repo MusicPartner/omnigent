@@ -3016,8 +3016,8 @@ def _manage_copilot_harness() -> None:
         copilot_github_token_ref,
         copilot_sdk_installed,
         copilot_token_removal_settings,
-        gh_cli_github_token,
     )
+    from omnigent.onboarding.copilot_cli_login import copilot_login_credential
     from omnigent.onboarding.interactive import select
 
     # Offer the install once on entry (not per loop iteration) when the SDK is
@@ -3055,9 +3055,9 @@ def _manage_copilot_harness() -> None:
 
         if token_set:
             header = "Copilot — GitHub token configured"
-        elif gh_cli_github_token(host) is not None:
-            # No stored token, but a ``gh auth login`` session works as one.
-            header = "Copilot — using your GitHub CLI login"
+        elif login_credential := copilot_login_credential(host):
+            # No stored token, but a ``gh`` or ``copilot login`` session works as one.
+            header = f"Copilot — using your {login_credential}"
         else:
             header = "Copilot — no GitHub token yet"
         idx = select(header, [r.label for r in rows], clear_on_exit=True, status=status)
@@ -3819,9 +3819,11 @@ def _run_configure_harnesses_interactive() -> None:
     from omnigent.onboarding.copilot_auth import (
         COPILOT_EXTRA,
         COPILOT_TOKEN_ENV_VARS,
+        copilot_github_host,
         copilot_github_token_configured,
         copilot_sdk_installed,
     )
+    from omnigent.onboarding.copilot_cli_login import copilot_login_credential
     from omnigent.onboarding.cursor_auth import cursor_api_key_configured
     from omnigent.onboarding.extra_install import extra_install_display
     from omnigent.onboarding.goose_auth import goose_config_summary
@@ -4291,6 +4293,8 @@ def _run_configure_harnesses_interactive() -> None:
                     _install_hint(extra_install_display(COPILOT_EXTRA)),
                 ),
             )
+        elif login_credential := copilot_login_credential(copilot_github_host(config)):
+            rows.append((COPILOT_KEY, "Copilot", login_credential, "ready", ""))
         else:
             rows.append(
                 (

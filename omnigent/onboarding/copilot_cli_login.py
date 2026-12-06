@@ -65,6 +65,21 @@ def copilot_cli_login_present(host: str | None = None) -> bool:
     return False
 
 
+def copilot_login_credential(host: str | None = None) -> str | None:
+    """Name the login that makes Copilot usable without a token, or ``None``.
+
+    Mirrors runtime readiness: a ``gh auth login`` token or, on Windows, a
+    ``copilot login`` session. Used by ``omnigent setup`` for the Copilot row.
+    """
+    from omnigent.onboarding.copilot_auth import gh_cli_github_token
+
+    if IS_WINDOWS and copilot_cli_login_present(host):
+        return "Copilot CLI login"
+    if gh_cli_github_token(host) is not None:
+        return "GitHub CLI login"
+    return None
+
+
 def _configured_host() -> str | None:
     from omnigent.onboarding.copilot_auth import copilot_github_host
 
