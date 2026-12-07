@@ -100,6 +100,10 @@ from omnigent.policies.types import (
     EvaluationContext,
     PolicyResult,
 )
+from omnigent.project_connections import (
+    apply_connection_to_launch_args,
+    require_project_if_configured,
+)
 from omnigent.runner.launch_failure import RUNNER_PROCESS_CRASH
 from omnigent.runner.mcp_execution_registry import (
     MCP_OPERATION_ID_PARAM,
@@ -13823,6 +13827,37 @@ async def _create_session_from_existing_agent(
             _, reasoning_effort = validate_session_model_metadata(
                 model_override=None,
                 reasoning_effort=spec_effort,
+            )
+
+    # Project connection: the agent's own executor.auth wins, then the project's
+    # connection; enforce refuses a harness that cannot apply it.
+    require_project_if_configured(project_id, is_child=body.parent_session_id is not None)
+    if project_id is not None and project_store is not None:
+        connection_project = await asyncio.to_thread(
+            project_store.get, project_id, user_id=user_id
+        )
+        if connection_project is not None and connection_project.config.get("connections"):
+            connection_spec = sub_spec if sub_spec is not None else own_spec
+            if connection_spec is None and agent_cache is not None and agent.bundle_location:
+                try:
+                    connection_spec = (
+                        await asyncio.to_thread(
+                            agent_cache.load,
+                            agent.id,
+                            agent.bundle_location,
+                            expand_env=agent.operator_authored,
+                        )
+                    ).spec
+                except (OSError, ValueError, RuntimeError, KeyError, AttributeError, ImportError):
+                    # An unreadable spec cannot declare executor.auth; the connection applies.
+                    _logger.warning(
+                        "create: spec load for project connection failed", exc_info=True
+                    )
+            validated_launch_args = apply_connection_to_launch_args(
+                project_config=connection_project.config,
+                harness=selected_harness,
+                executor_auth=connection_spec.executor.auth if connection_spec else None,
+                launch_args=validated_launch_args,
             )
 
     native_agent = native_coding_agent_for_agent_name(agent.name)

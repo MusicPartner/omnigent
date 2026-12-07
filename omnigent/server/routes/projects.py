@@ -22,6 +22,11 @@ from fastapi import APIRouter, Query, Request
 
 from omnigent.entities import Project
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.project_connections import (
+    connections_from_config,
+    with_connection,
+    without_connection,
+)
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.server.routes.sessions import announce_projects_changed
@@ -99,6 +104,7 @@ def create_projects_router(
         """
         user_id = require_user(request, auth_provider)
         await _require_private_source(request, user_id)
+        connections_from_config(body.config)
         project = await asyncio.to_thread(
             project_store.create,
             uuid.uuid4().hex,
@@ -217,6 +223,7 @@ def create_projects_router(
         """
         user_id = require_user(request, auth_provider)
         await _require_private_source(request, user_id)
+        connections_from_config(body.config)
         project = await asyncio.to_thread(
             project_store.update,
             project_id,
@@ -231,6 +238,50 @@ def create_projects_router(
         # their projects cache until a full reload.
         announce_projects_changed(user_id)
         return _to_response(project)
+
+    async def _change_connection(
+        request: Request, project_id: str, family: str, raw: object | None
+    ) -> dict[str, Any]:
+        """Set (*raw*) or clear (``None``) one harness family's connection."""
+        user_id = require_user(request, auth_provider)
+        await _require_private_source(request, user_id)
+        current = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        if current is None:
+            raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+        config = (
+            without_connection(current.config, family)
+            if raw is None
+            else with_connection(current.config, family, raw)
+        )
+        project = await asyncio.to_thread(
+            project_store.update, project_id, user_id=user_id, config=config
+        )
+        if project is None:
+            raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+        announce_projects_changed(user_id)
+        return _to_response(project)
+
+    @router.put("/projects/{project_id}/connections/{family}")
+    async def set_project_connection(
+        request: Request, project_id: str, family: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Bind the project to a harness-native connection for one harness family.
+
+        :param family: ``claude`` or ``codex``.
+        :param body: ``{"codex_profile": "team-a"}`` or
+            ``{"claude_settings": "/path/settings.json"}``, plus optional
+            ``enforce`` (default true). Keys are never accepted.
+        :returns: The updated project.
+        :raises OmnigentError: 404 for an unknown project, 400 for a malformed connection.
+        """
+        return await _change_connection(request, project_id, family, body)
+
+    @router.delete("/projects/{project_id}/connections/{family}")
+    async def clear_project_connection(
+        request: Request, project_id: str, family: str
+    ) -> dict[str, Any]:
+        """Remove the project's connection for one harness family (idempotent)."""
+        return await _change_connection(request, project_id, family, None)
 
     @router.delete("/projects/{project_id}")
     async def delete_project(request: Request, project_id: str) -> dict[str, Any]:

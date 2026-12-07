@@ -1,0 +1,271 @@
+"""Project connections: a project names the harness's own model access for its sessions.
+
+A connection is stored in the project's config under ``connections``, one per
+harness family (``claude`` or ``codex``). This phase supports the
+harness-native source only: a Codex ``--profile`` from the host's
+``config.toml`` or a Claude Code ``--settings`` file on the host. Omnigent
+stores the reference, never a key.
+
+Precedence at session start, highest first: the agent's explicit
+``executor.auth``, the project's connection, the host default. Under
+``enforce`` a session whose harness cannot apply the connection refuses to
+start instead of running on another credential.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from omnigent.errors import ErrorCode, OmnigentError
+
+CONNECTIONS_KEY = "connections"
+SOURCE_HARNESS_NATIVE = "harness-native"
+PROJECT_REQUIRED_ENV = "OMNIGENT_PROJECT_REQUIRED"
+
+HarnessFamily = Literal["claude", "codex"]
+FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex")
+
+# Harnesses whose native CLI takes the connection's launch flag. The SDK
+# harnesses of both families have no equivalent yet, so enforce refuses them.
+_NATIVE_HARNESSES: dict[str, HarnessFamily] = {"claude-native": "claude", "codex-native": "codex"}
+_SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
+
+_CONNECTION_FIELDS = {"source", "codex_profile", "claude_settings", "enforce"}
+_PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_MAX_SETTINGS_PATH = 1024
+
+
+class ProjectConnectionError(OmnigentError):
+    """A project connection is invalid, or cannot be applied to a session."""
+
+    def __init__(self, message: str) -> None:
+        """
+        :param message: The reason, shown to the user as is.
+        """
+        super().__init__(message, code=ErrorCode.INVALID_INPUT)
+
+
+@dataclass(frozen=True)
+class ProjectConnection:
+    """One harness family's model access for a project.
+
+    :param family: ``"claude"`` or ``"codex"``.
+    :param codex_profile: Codex profile name from the host's ``config.toml``.
+    :param claude_settings: Path of a Claude Code settings file on the host.
+    :param enforce: Refuse to start rather than fall back to another credential.
+    """
+
+    family: HarnessFamily
+    codex_profile: str | None = None
+    claude_settings: str | None = None
+    enforce: bool = True
+
+    def as_config(self) -> dict[str, Any]:
+        """The stored form, as kept under the project's ``connections``."""
+        stored: dict[str, Any] = {
+            "source": SOURCE_HARNESS_NATIVE,
+            "enforce": self.enforce,
+        }
+        if self.codex_profile is not None:
+            stored["codex_profile"] = self.codex_profile
+        if self.claude_settings is not None:
+            stored["claude_settings"] = self.claude_settings
+        return stored
+
+    def launch_args(self) -> list[str]:
+        """The harness CLI flag that selects this connection."""
+        if self.family == "codex":
+            return ["--profile", str(self.codex_profile)]
+        return ["--settings", str(self.claude_settings)]
+
+
+def harness_family(harness: str | None) -> HarnessFamily | None:
+    """The connection family of a harness name, or ``None`` when it has none.
+
+    :param harness: A harness name, e.g. ``"claude-native"`` or ``"codex"``.
+    """
+    if harness is None:
+        return None
+    return _NATIVE_HARNESSES.get(harness) or _SDK_HARNESSES.get(harness)
+
+
+def parse_connection(family: str, raw: object) -> ProjectConnection:
+    """Validate one stored or submitted connection.
+
+    :param family: ``"claude"`` or ``"codex"``.
+    :param raw: The connection mapping, e.g.
+        ``{"source": "harness-native", "codex_profile": "team-a"}``.
+    :raises ProjectConnectionError: On an unknown family or field, a source
+        other than ``harness-native``, a missing or malformed reference, or a
+        reference for the other family.
+    """
+    if family not in FAMILIES:
+        raise ProjectConnectionError(f"Unknown harness family {family!r}; use claude or codex")
+    if not isinstance(raw, Mapping):
+        raise ProjectConnectionError(f"The {family} connection must be an object")
+    unknown = set(raw) - _CONNECTION_FIELDS
+    if unknown:
+        raise ProjectConnectionError(
+            f"Unknown {family} connection field {sorted(unknown)[0]!r}. Omnigent stores "
+            "references to the harness's own configuration, never keys."
+        )
+    source = raw.get("source", SOURCE_HARNESS_NATIVE)
+    if source != SOURCE_HARNESS_NATIVE:
+        raise ProjectConnectionError(
+            f"Unsupported {family} connection source {source!r}; only harness-native is available"
+        )
+    profile = raw.get("codex_profile")
+    settings = raw.get("claude_settings")
+    other = settings if family == "codex" else profile
+    if other is not None:
+        wrong = "claude_settings" if family == "codex" else "codex_profile"
+        raise ProjectConnectionError(f"The {family} connection cannot set {wrong}")
+    enforce = raw.get("enforce", True)
+    if not isinstance(enforce, bool):
+        raise ProjectConnectionError("enforce must be true or false")
+    if family == "codex":
+        if not isinstance(profile, str) or not _PROFILE_NAME.match(profile):
+            raise ProjectConnectionError(
+                "codex_profile must name a profile from the host's Codex config.toml "
+                "(letters, digits, '.', '_' and '-')"
+            )
+        return ProjectConnection("codex", codex_profile=profile, enforce=enforce)
+    if (
+        not isinstance(settings, str)
+        or not settings.strip()
+        or len(settings) > _MAX_SETTINGS_PATH
+        or any(ord(char) < 32 for char in settings)
+        # An inline JSON document would put credentials into the project config.
+        or settings.lstrip().startswith("{")
+    ):
+        raise ProjectConnectionError(
+            "claude_settings must be the path of a Claude Code settings file on the host"
+        )
+    return ProjectConnection("claude", claude_settings=settings.strip(), enforce=enforce)
+
+
+def connections_from_config(config: Mapping[str, Any] | None) -> dict[str, ProjectConnection]:
+    """Parse the connections of a project config; an absent block is empty.
+
+    :param config: The project's ``config`` object.
+    :raises ProjectConnectionError: When the block is malformed.
+    """
+    raw = (config or {}).get(CONNECTIONS_KEY)
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ProjectConnectionError("connections must be an object keyed by harness family")
+    return {family: parse_connection(family, value) for family, value in raw.items()}
+
+
+def with_connection(config: Mapping[str, Any] | None, family: str, raw: object) -> dict[str, Any]:
+    """A copy of *config* with the *family* connection set (validated).
+
+    :param config: The project's current config.
+    :param family: ``"claude"`` or ``"codex"``.
+    :param raw: The connection mapping to store.
+    """
+    connection = parse_connection(family, raw)
+    updated = dict(config or {})
+    updated[CONNECTIONS_KEY] = {
+        **dict(updated.get(CONNECTIONS_KEY) or {}),
+        family: connection.as_config(),
+    }
+    return updated
+
+
+def without_connection(config: Mapping[str, Any] | None, family: str) -> dict[str, Any]:
+    """A copy of *config* with the *family* connection removed.
+
+    :param config: The project's current config.
+    :param family: ``"claude"`` or ``"codex"``.
+    """
+    if family not in FAMILIES:
+        raise ProjectConnectionError(f"Unknown harness family {family!r}; use claude or codex")
+    updated = dict(config or {})
+    remaining = {k: v for k, v in dict(updated.get(CONNECTIONS_KEY) or {}).items() if k != family}
+    if remaining:
+        updated[CONNECTIONS_KEY] = remaining
+    else:
+        updated.pop(CONNECTIONS_KEY, None)
+    return updated
+
+
+def project_required() -> bool:
+    """Whether the server requires every new top-level session to name a project."""
+    return os.environ.get(PROJECT_REQUIRED_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def require_project_if_configured(project_id: str | None, *, is_child: bool) -> None:
+    """Refuse a new top-level session without a project when the server requires one.
+
+    :param project_id: The project the session is filed in, or ``None``.
+    :param is_child: A sub-agent or worker session, which inherits its parent's project.
+    :raises ProjectConnectionError: When a project is required and none was named.
+    """
+    if project_id is None and not is_child and project_required():
+        raise ProjectConnectionError(
+            "This server requires a project for every new session; choose a project."
+        )
+
+
+def _has_flag(args: Sequence[str], flags: Sequence[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in flags or any(
+            arg.startswith(f"{flag}=") for flag in flags if flag.startswith("--")
+        ):
+            return True
+    return False
+
+
+def apply_connection_to_launch_args(
+    *,
+    project_config: Mapping[str, Any] | None,
+    harness: str | None,
+    executor_auth: object | None,
+    launch_args: Sequence[str] | None,
+) -> list[str] | None:
+    """Resolve the project's connection into the session's native launch args.
+
+    The agent's explicit ``executor.auth`` wins over the connection, and a
+    harness with no connection of its own family is left alone. Under
+    ``enforce`` the session refuses to start when the harness cannot apply the
+    connection, or when the caller's launch args already select another
+    profile or settings file.
+
+    :param project_config: The project's ``config`` object.
+    :param harness: The session's harness, e.g. ``"codex-native"``.
+    :param executor_auth: The agent's ``executor.auth``, or ``None``.
+    :param launch_args: The session's launch args so far.
+    :returns: The launch args to persist (a new list when changed).
+    :raises ProjectConnectionError: When enforce cannot be satisfied.
+    """
+    family = harness_family(harness)
+    connection = connections_from_config(project_config).get(family) if family else None
+    args = list(launch_args) if launch_args is not None else None
+    if connection is None or executor_auth is not None:
+        return args
+    if harness not in _NATIVE_HARNESSES:
+        if connection.enforce:
+            raise ProjectConnectionError(
+                f"The project's {family} connection cannot be applied to the {harness} "
+                "harness yet, and the project enforces it. Use the native harness or "
+                "turn enforcement off for this connection."
+            )
+        return args
+    selector = ("--profile", "-p") if family == "codex" else ("--settings",)
+    current = args or []
+    if _has_flag(current, selector):
+        if connection.enforce:
+            raise ProjectConnectionError(
+                f"The session's launch arguments select their own {selector[0]}, which "
+                f"conflicts with the project's enforced {family} connection."
+            )
+        return args
+    return [*current, *connection.launch_args()]

@@ -12813,6 +12813,10 @@ if _sandbox_providers():
     if "lakebox" in _sandbox_providers():
         cli.add_command(_lakebox_alias_group)
 
+from omnigent.cli_project import project_group as _project_group  # noqa: E402
+
+cli.add_command(_project_group)
+
 # ─── debug group ──────────────────────────────────────────────────
 #
 # Operator-only maintenance commands, grouped under ``omnigent debug``
