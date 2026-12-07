@@ -46,6 +46,7 @@ _TOPICS = (
     "omnigent._fork.server_sessions",
     "omnigent._fork.codex_sdk_policy",
     "omnigent._fork.acp_copilot_policy",
+    "omnigent._fork.windows_atomic_writes",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 

@@ -393,6 +393,7 @@ jobs:
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
           tests/harnesses/claude_native/test_bridge_patches_windows.py
+          tests/harnesses/test_windows_atomic_writes.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
           tests/test_harness_misc_windows.py
@@ -694,6 +695,7 @@ jobs:
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
           tests/harnesses/claude_native/test_bridge_patches_windows.py
+          tests/harnesses/test_windows_atomic_writes.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
           tests/test_harness_misc_windows.py

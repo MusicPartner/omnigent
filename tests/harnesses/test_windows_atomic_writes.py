@@ -1,0 +1,79 @@
+"""Native-harness state replaces survive another process briefly holding the target open."""
+
+from __future__ import annotations
+
+import importlib
+import json
+from pathlib import Path
+
+import pytest
+
+from omnigent import windows_file_locks
+from omnigent._fork import patches, windows_atomic_writes
+from omnigent.harnesses.claude_native import forwarder, status
+
+patches.install()
+
+
+@pytest.fixture
+def windows_replace(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Treat the host as Windows and record the retry sleeps instead of waiting."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(windows_file_locks, "IS_WINDOWS", True)
+    monkeypatch.setattr(windows_file_locks.time, "sleep", sleeps.append)
+    return sleeps
+
+
+@pytest.mark.parametrize(("module_name", "attribute"), windows_atomic_writes._ATOMIC_WRITERS)
+def test_every_listed_writer_is_wrapped(module_name: str, attribute: str) -> None:
+    writer = getattr(importlib.import_module(module_name), attribute)
+    assert hasattr(writer, patches._ORIGINAL_ATTR)
+
+
+def test_forwarder_state_write_retries_a_blocked_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_replace: list[float]
+) -> None:
+    real_replace = forwarder.os.replace
+    failures = iter([True, True, True])
+
+    def flaky_replace(source: object, destination: object) -> None:
+        if next(failures, False):
+            raise PermissionError(5, "Access is denied")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(forwarder.os, "replace", flaky_replace)
+    target = tmp_path / ".hook_forwarder.json"
+    forwarder._write_json_atomic(target, {"offset": 7})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"offset": 7}
+    assert len(windows_replace) == 3
+    assert [path.name for path in tmp_path.iterdir()] == [".hook_forwarder.json"]
+
+
+def test_forwarder_state_write_surfaces_a_replace_that_never_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_replace: list[float]
+) -> None:
+    def always_denied(source: object, destination: object) -> None:
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(forwarder.os, "replace", always_denied)
+    with pytest.raises(PermissionError):
+        forwarder._write_json_atomic(tmp_path / ".hook_forwarder.json", {"offset": 7})
+    assert len(windows_replace) == windows_file_locks._REPLACE_ATTEMPTS - 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_status_record_write_retries_a_blocked_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_replace: list[float]
+) -> None:
+    real_replace = status.os.replace
+    failures = iter([True])
+
+    def flaky_replace(source: object, destination: object) -> None:
+        if next(failures, False):
+            raise PermissionError(5, "Access is denied")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(status.os, "replace", flaky_replace)
+    status._write_record_atomic(tmp_path, {"used": 1})
+    assert json.loads((tmp_path / status._CONTEXT_FILE).read_text(encoding="utf-8")) == {"used": 1}
+    assert len(windows_replace) == 1
