@@ -36,6 +36,7 @@ from omnigent.spec.skill_sources import (
     _trusted_plugin_roots,
     skill_source_context_from_env,
 )
+from omnigent.windows_reparse import is_link_or_reparse
 
 _logger = logging.getLogger(__name__)
 
@@ -275,7 +276,7 @@ def _walk(root: Path, wanted: Callable[[str], bool], limit: int) -> list[_Walked
             _logger.warning("Skipping unreadable Claude plugin dir %s: %s", directory, exc)
             continue
         for entry in listed:
-            if entry.is_symlink():
+            if is_link_or_reparse(entry):
                 continue
             if entry.is_dir():
                 if len(relative) < _MAX_WALK_DEPTH:
@@ -289,7 +290,7 @@ def _walk(root: Path, wanted: Callable[[str], bool], limit: int) -> list[_Walked
 
 def _skill_dirs(skills_dir: Path, listed: set[Path]) -> list[str]:
     """Skill directories under *skills_dir* the user does not list; a listed root claims all."""
-    if skills_dir.is_symlink() or not skills_dir.is_dir() or _resolve(skills_dir) in listed:
+    if is_link_or_reparse(skills_dir) or not skills_dir.is_dir() or _resolve(skills_dir) in listed:
         return []
     directories: list[str] = []
     for _, skill_md in _walk(skills_dir, lambda n: n == "SKILL.md", MAX_PLUGIN_FILES):
@@ -353,7 +354,11 @@ def _write_commands(name: str, root: Path, prompts_dir: Path, listed: set[Path])
     :returns: ``True`` when at least one prompt was written.
     """
     commands_dir = root / "commands"
-    if commands_dir.is_symlink() or not commands_dir.is_dir() or _resolve(commands_dir) in listed:
+    if (
+        is_link_or_reparse(commands_dir)
+        or not commands_dir.is_dir()
+        or _resolve(commands_dir) in listed
+    ):
         return False
     written = False
     for relative, source in _walk(commands_dir, lambda n: n.endswith(".md"), MAX_PLUGIN_FILES):

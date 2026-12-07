@@ -38,6 +38,7 @@ from omnigent.spec.parser import (
 )
 from omnigent.spec.repo_scope import repo_scope_dirs
 from omnigent.spec.types import AgentSpec, SkillSpec
+from omnigent.windows_reparse import is_link_or_reparse
 
 _log = logging.getLogger(__name__)
 
@@ -703,7 +704,11 @@ def _discover_plugin_commands(
     bounded = False
 
     def _is_markdown(entry: Path) -> bool:
-        return not entry.is_symlink() and entry.is_file() and entry.name.lower().endswith(".md")
+        return (
+            not is_link_or_reparse(entry)
+            and entry.is_file()
+            and entry.name.lower().endswith(".md")
+        )
 
     def _stem(entry: Path) -> str:
         # Any-case ``.md`` loads, but only the lowercase spelling is stripped.
@@ -737,7 +742,7 @@ def _discover_plugin_commands(
             _add(skill_md, own)
             return
         for entry in entries:
-            if entry.is_symlink():
+            if is_link_or_reparse(entry):
                 continue
             if entry.is_dir():
                 _walk(entry, (*prefix, entry.name), (*prefix, entry.name))
@@ -749,7 +754,7 @@ def _discover_plugin_commands(
         commands_dir = install_path / "commands"
         if not commands_dir.is_dir():
             return out
-        if commands_dir.is_symlink() and not commands_dir.resolve().is_relative_to(
+        if is_link_or_reparse(commands_dir) and not commands_dir.resolve().is_relative_to(
             install_path.resolve()
         ):
             _log.warning("Plugin %r: commands/ links outside the plugin; skipped", key)

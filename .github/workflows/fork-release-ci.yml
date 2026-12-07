@@ -428,6 +428,7 @@ jobs:
           tests/test_acp_cli_harnesses_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
+          tests/test_windows_reparse_fork.py
           tests/inner/test_claude_sdk_windows.py
           tests/inner/test_sandbox_exec_launcher_windows.py
           tests/runner/test_windows_interrupt_windows.py
@@ -726,6 +727,7 @@ jobs:
           tests/test_acp_cli_harnesses_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
+          tests/test_windows_reparse_fork.py
           tests/inner/test_claude_sdk_windows.py
           tests/inner/test_sandbox_exec_launcher_windows.py
           tests/runner/test_windows_interrupt_windows.py
