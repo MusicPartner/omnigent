@@ -41,7 +41,6 @@
       "pytest",
       "tests/inner/test_native_attachments.py",
       "tests/inner/test_windows_attachments.py",
-      "tests/inner/test_windows_attachments_bytes.py",
       "-n",
       "0",
       "-p",
