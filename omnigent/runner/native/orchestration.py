@@ -6130,7 +6130,9 @@ async def _auto_create_codex_terminal(
     # provider block names that env var instead of holding the key.
     managed_codex = (
         await fetch_managed_connection(
-            launch_config.managed_connection, server_url=launch_config.policy_server_url
+            launch_config.managed_connection,
+            session_id=session_id,
+            server_url=launch_config.policy_server_url,
         )
         if launch_config.managed_connection
         else None
@@ -10458,7 +10460,7 @@ async def _auto_create_claude_terminal(
     if launch_metadata.managed_connection:
         managed_claude_env = claude_env(
             await fetch_managed_connection(
-                launch_metadata.managed_connection, server_url=server_url
+                launch_metadata.managed_connection, session_id=session_id, server_url=server_url
             )
         )
     claude_terminal_env_unset = [

@@ -68,6 +68,7 @@ def _unavailable(reason: str) -> ProjectConnectionError:
 async def fetch_managed_connection(
     connection_id: str,
     *,
+    session_id: str,
     server_url: str,
     client: httpx.AsyncClient | None = None,
     environ: Mapping[str, str] | None = None,
@@ -75,6 +76,7 @@ async def fetch_managed_connection(
     """Fetch a managed connection's key from the credential broker.
 
     :param connection_id: The connection id from the session's label.
+    :param session_id: The session starting; the server vends only if its project binds it.
     :param server_url: The Omnigent server URL.
     :param client: Optional HTTP client (tests inject a transport).
     :param environ: The runner environment holding the host id and launch token.
@@ -94,7 +96,9 @@ async def fetch_managed_connection(
     http = client or httpx.AsyncClient(timeout=_TIMEOUT_S)
     try:
         response = await http.get(
-            url, params={"connection": connection_id}, headers={_HOST_TOKEN_HEADER: token}
+            url,
+            params={"connection": connection_id, "session": session_id},
+            headers={_HOST_TOKEN_HEADER: token},
         )
     except httpx.HTTPError as exc:
         raise _unavailable(

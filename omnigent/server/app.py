@@ -2751,6 +2751,7 @@ def create_app(
     app.state.managed_connections_client = None
     if managed_connections is not None:
         managed_connections.project_store = project_store
+        managed_connections.session_store = conversation_store
     app.state.runner_tunnel_tokens = runner_tunnel_tokens
 
     def _admit_host_launch(

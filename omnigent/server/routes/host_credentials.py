@@ -68,6 +68,7 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
         response: Response,
         x_omnigent_host_token: str | None = Header(default=None),
         connection: str | None = Query(default=None, max_length=64),
+        session: str | None = Query(default=None, max_length=128),
     ) -> dict[str, object]:
         """Return the session owner's *provider* credential for *host_id*.
 
@@ -96,7 +97,9 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
             raise HTTPException(status_code=404, detail="unknown credential provider")
         try:
             extra = (
-                {"connection_id": connection} if provider == MANAGED_CONNECTIONS_PROVIDER else {}
+                {"connection_id": connection, "session_id": session, "host_id": host_id}
+                if provider == MANAGED_CONNECTIONS_PROVIDER
+                else {}
             )
             payload = await resolver(managed.user_id, store=store, client=client, **extra)
         except Exception:  # a provider resolver fault must degrade, not 500

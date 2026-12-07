@@ -20,6 +20,7 @@ from omnigent.runner.managed_connection_delivery import (
 
 KEY = "sk-live-1234567890abcdef"
 CID = "c" * 32
+SID = "conv_1"
 ENV = {"OMNIGENT_HOST_ID": "host1", "OMNIGENT_HOST_TOKEN": "launch-token"}
 MODELS = (
     {"id": "fast", "context_window": 128000},
@@ -53,13 +54,18 @@ async def test_fetch_uses_the_broker_with_the_launch_token_and_connection_id() -
 
     async with _client(handler) as client:
         fetched = await fetch_managed_connection(
-            CID, server_url="https://omnigent.example.com/", client=client, environ=ENV
+            CID,
+            session_id=SID,
+            server_url="https://omnigent.example.com/",
+            client=client,
+            environ=ENV,
         )
     assert fetched.api_key == KEY and fetched.models == ({"id": "m"},)
     assert KEY not in repr(fetched)
     request = seen[0]
     assert request.url.path == "/v1/hosts/host1/credentials/managed_connections"
     assert request.url.params["connection"] == CID
+    assert request.url.params["session"] == SID
     assert request.headers["x-omnigent-host-token"] == "launch-token"
     assert KEY not in str(request.url)
 
@@ -67,7 +73,9 @@ async def test_fetch_uses_the_broker_with_the_launch_token_and_connection_id() -
 @pytest.mark.parametrize("environ", [{}, {"OMNIGENT_HOST_ID": "h"}, {"OMNIGENT_HOST_TOKEN": "t"}])
 async def test_a_host_without_a_launch_token_refuses(environ: dict[str, str]) -> None:
     with pytest.raises(ProjectConnectionError, match="no launch token"):
-        await fetch_managed_connection(CID, server_url="https://x.example.com", environ=environ)
+        await fetch_managed_connection(
+            CID, session_id=SID, server_url="https://x.example.com", environ=environ
+        )
 
 
 @pytest.mark.parametrize(
@@ -89,7 +97,7 @@ async def test_unusable_answers_refuse_without_leaking(
     async with _client(lambda request: response) as client:
         with pytest.raises(ProjectConnectionError, match=message) as refused:
             await fetch_managed_connection(
-                CID, server_url="https://x.example.com", client=client, environ=ENV
+                CID, session_id=SID, server_url="https://x.example.com", client=client, environ=ENV
             )
     assert "enforces it" in str(refused.value)
 
@@ -101,7 +109,7 @@ async def test_an_unreachable_broker_refuses() -> None:
     async with _client(handler) as client:
         with pytest.raises(ProjectConnectionError, match="unreachable"):
             await fetch_managed_connection(
-                CID, server_url="https://x.example.com", client=client, environ=ENV
+                CID, session_id=SID, server_url="https://x.example.com", client=client, environ=ENV
             )
 
 

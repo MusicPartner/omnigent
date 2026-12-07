@@ -158,21 +158,8 @@ def test_single_user_mode_uses_the_local_owner(service: ManagedConnections) -> N
     assert created.owner == "local"
 
 
-class _Projects:
-    def __init__(self, *configs: dict[str, object]) -> None:
-        self._configs = configs
-
-    def list(self, *, user_id: str | None):
-        return [type("P", (), {"config": c})() for c in self._configs]
-
-
-def test_is_bound_looks_at_the_users_projects(service: ManagedConnections) -> None:
-    assert not service.is_bound("a" * 32, user_id="alice")
-    service.project_store = _Projects(
-        {"connections": {"claude": {"source": "managed", "connection_id": "a" * 32}}}, {}
-    )
-    assert service.is_bound("a" * 32, user_id="alice")
-    assert not service.is_bound("b" * 32, user_id="alice")
+def test_session_binds_needs_both_stores(service: ManagedConnections) -> None:
+    assert not service.session_binds("a" * 32, session_id="s", host_id="h", user_id="alice")
 
 
 CID = "c" * 32

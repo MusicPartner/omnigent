@@ -268,18 +268,34 @@ class ManagedConnections:
 
     def __init__(self, store: CredentialStore) -> None:
         self._store = store
-        #: Set by the app; lets the broker check that a project binds a connection.
+        #: Set by the app; lets the broker check a session's project binds a connection.
         self.project_store: Any | None = None
+        #: Set by the app; the conversation store, to find a session's host and project.
+        self.session_store: Any | None = None
 
-    def is_bound(self, connection_id: str, *, user_id: str | None) -> bool:
-        """Whether one of the user's projects binds *connection_id*."""
-        if self.project_store is None:
+    def session_binds(
+        self, connection_id: str, *, session_id: str, host_id: str, user_id: str | None
+    ) -> bool:
+        """Whether *session_id*'s own project binds *connection_id*.
+
+        True only when the session runs on *host_id*, is owned by *user_id*, and
+        its project (not another project of the owner) binds the connection. A
+        session with no project binds nothing.
+        """
+        if self.project_store is None or self.session_store is None:
             return False
         from omnigent.project_connections import connections_from_config
 
+        conversation = self.session_store.get_conversation(session_id)
+        if conversation is None or conversation.host_id != host_id or not conversation.project_id:
+            return False
+        if self.session_store.get_session_owner(session_id, owner_only=True) != user_id:
+            return False
+        project = self.project_store.get(conversation.project_id, user_id=user_id)
+        if project is None:
+            return False
         return any(
             connection.connection_id == connection_id
-            for project in self.project_store.list(user_id=user_id)
             for connection in connections_from_config(project.config).values()
         )
 

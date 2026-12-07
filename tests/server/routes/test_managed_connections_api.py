@@ -117,6 +117,26 @@ async def test_personal_is_private_and_shared_is_admin_only(
         assert (await alice.get(f"/v1/managed-connections/{shared['id']}")).status_code == 404
 
 
+async def test_only_admins_create_shared_connections_by_any_route(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+) -> None:
+    app, _ = app_and_service
+    async with _as(app, "alice") as alice, _as(app, "root") as root:
+        # Not by creating one shared, nor by flipping a personal one, nor with a lookalike value.
+        assert (
+            await alice.post("/v1/managed-connections", json={**BODY, "shared": True})
+        ).status_code == 403
+        mine = (await alice.post("/v1/managed-connections", json=BODY)).json()["id"]
+        flipped = await alice.patch(f"/v1/managed-connections/{mine}", json={"shared": True})
+        assert flipped.status_code == 400
+        assert (
+            await root.post("/v1/managed-connections", json={**BODY, "shared": "true"})
+        ).status_code == 400
+        assert (await alice.get(f"/v1/managed-connections/{mine}")).json()["scope"] == "personal"
+        listed = (await alice.get("/v1/managed-connections")).json()["data"]
+        assert [c["scope"] for c in listed] == ["personal"]
+
+
 async def test_invalid_input_is_a_400_and_unauthenticated_a_401(
     app_and_service: tuple[FastAPI, ManagedConnections],
 ) -> None:
@@ -133,7 +153,7 @@ async def test_invalid_input_is_a_400_and_unauthenticated_a_401(
 async def test_a_project_binds_a_shared_connection_of_another_user(
     app_and_service: tuple[FastAPI, ManagedConnections],
 ) -> None:
-    app, service = app_and_service
+    app, _ = app_and_service
     async with _as(app, "root") as root, _as(app, "bob") as bob, _as(app, "alice") as alice:
         shared = (
             await root.post("/v1/managed-connections", json={**BODY, "shared": True})
@@ -150,7 +170,6 @@ async def test_a_project_binds_a_shared_connection_of_another_user(
         assert bound.status_code == 200
         assert bound.json()["config"]["connections"]["claude"]["connection_id"] == shared
         assert KEY not in bound.text
-        assert service.is_bound(shared, user_id="bob")
 
         # Another user's personal connection is invisible; a family it excludes is refused.
         other = await bob.put(
