@@ -77,6 +77,7 @@ import { useProactiveInbox } from "@/hooks/useProactiveInbox";
 import { useProactiveAgentSettings } from "@/hooks/useProactiveAgentSettings";
 import { FilePathAwareMessageResponse } from "@/components/blocks/ChatMarkdown";
 import { ElicitationMessage } from "@/components/blocks/ElicitationMessage";
+import { approvalActionSummary } from "@/lib/approvalSubject";
 import { PageScroll } from "@/components/PageScroll";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -888,9 +889,10 @@ export function InboxPage() {
           kindLabel={item.elicitation.askUserQuestion ? "Question" : "Approval needed"}
           title={title}
           preview={
-            item.elicitation.message ? (
+            approvalActionSummary(item.elicitation) ??
+            (item.elicitation.message ? (
               <ElicitationMessage message={item.elicitation.message} />
-            ) : undefined
+            ) : undefined)
           }
           at={entry.at}
           unread={false}
@@ -920,6 +922,7 @@ export function InboxPage() {
             askUserQuestion={item.elicitation.askUserQuestion}
             exitPlanMode={item.elicitation.exitPlanMode}
             fileEdit={item.elicitation.fileEdit}
+            cwd={item.elicitation.cwd}
             codexCommand={item.elicitation.codexCommand}
             allowAllEdits={item.elicitation.allowAllEdits}
             allowAutoMode={item.elicitation.allowAutoMode}
