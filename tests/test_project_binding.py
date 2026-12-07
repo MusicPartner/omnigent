@@ -1,0 +1,159 @@
+"""A project change on an existing session and its model connection."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from omnigent.project_binding import (
+    PROJECT_CONNECTION_NOTE_LABEL_KEY,
+    rebind_connection,
+    rebind_session_project,
+)
+from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY
+
+
+def _codex(profile: str, **extra: object) -> dict[str, object]:
+    return {"connections": {"codex": {"codex_profile": profile, **extra}}}
+
+
+ARGS = ["--model", "m", "--profile", "team-a"]
+
+
+def test_compatible_connection_swaps_the_profile_for_the_next_start() -> None:
+    result = rebind_connection(
+        routing_label_value="codex+isolated",
+        launch_args=ARGS,
+        old_config=_codex("team-a"),
+        new_config=_codex("team-b"),
+    )
+    assert result.launch_args == ["--model", "m", "--profile", "team-b"]
+    assert result.note is None
+
+
+def test_the_equals_form_of_the_selector_is_swapped_too() -> None:
+    result = rebind_connection(
+        routing_label_value="codex+isolated",
+        launch_args=["--profile=team-a"],
+        old_config=_codex("team-a"),
+        new_config=_codex("team-b"),
+    )
+    assert result.launch_args == ["--profile=team-b"]
+
+
+def test_same_connection_changes_nothing() -> None:
+    result = rebind_connection(
+        routing_label_value="codex+isolated",
+        launch_args=ARGS,
+        old_config=_codex("team-a"),
+        new_config=_codex("team-a"),
+    )
+    assert result.launch_args is None and result.note is None
+
+
+def test_project_without_a_connection_of_the_family_keeps_the_connection() -> None:
+    other_family = {"connections": {"claude": {"claude_settings": "s.json"}}}
+    for new_config in (None, {"workspace": "/w"}, other_family):
+        result = rebind_connection(
+            routing_label_value="codex+isolated",
+            launch_args=ARGS,
+            old_config=_codex("team-a"),
+            new_config=new_config,
+        )
+        assert result.launch_args is None
+        assert "keeps its codex connection" in (result.note or "")
+
+
+def test_different_isolation_keeps_the_connection() -> None:
+    result = rebind_connection(
+        routing_label_value="codex+isolated",
+        launch_args=ARGS,
+        old_config=_codex("team-a"),
+        new_config=_codex("team-b", isolate_config=False),
+    )
+    assert result.launch_args is None
+    assert "isolates its config directory differently" in (result.note or "")
+
+
+def test_unrouted_session_is_not_routed_by_a_move() -> None:
+    result = rebind_connection(
+        routing_label_value=None,
+        launch_args=["--model", "m"],
+        old_config=None,
+        new_config=_codex("team-b"),
+    )
+    assert result.launch_args is None
+    assert "keeps its own credentials" in (result.note or "")
+    quiet = rebind_connection(
+        routing_label_value=None, launch_args=None, old_config=None, new_config={"workspace": "/w"}
+    )
+    assert quiet.launch_args is None and quiet.note is None
+
+
+def test_launch_args_that_lost_the_selector_are_left_alone() -> None:
+    result = rebind_connection(
+        routing_label_value="codex+isolated",
+        launch_args=["--model", "m"],
+        old_config=_codex("team-a"),
+        new_config=_codex("team-b"),
+    )
+    assert result.launch_args is None
+    assert "no longer name its connection" in (result.note or "")
+
+
+class _Conversations:
+    def __init__(self, labels: dict[str, str], args: list[str]) -> None:
+        self.session = SimpleNamespace(labels=labels, terminal_launch_args=args)
+        self.updated: list[str] | None = None
+        self.set: dict[str, str] = {}
+        self.deleted: list[str] = []
+
+    def get_conversation(self, _id: str) -> SimpleNamespace:
+        return self.session
+
+    def update_conversation(self, _id: str, *, terminal_launch_args: list[str]) -> None:
+        self.updated = terminal_launch_args
+
+    def set_labels(self, _id: str, labels: dict[str, str]) -> None:
+        self.set.update(labels)
+
+    def delete_label(self, _id: str, key: str) -> None:
+        self.deleted.append(key)
+
+
+class _Projects:
+    def __init__(self, configs: dict[str, dict[str, object]]) -> None:
+        self._configs = configs
+
+    def get(self, project_id: str, *, user_id: str | None) -> SimpleNamespace | None:
+        config = self._configs.get(project_id)
+        return SimpleNamespace(config=config) if config is not None else None
+
+
+def _move(store: _Conversations, new: str | None) -> None:
+    projects = _Projects({"a": _codex("team-a"), "b": _codex("team-b"), "plain": {}})
+    rebind_session_project(
+        store,
+        projects,
+        session_id="s",
+        user_id="u",
+        previous_project_id="a",
+        new_project_id=new,
+    )
+
+
+def test_session_move_persists_new_args_and_clears_an_old_note() -> None:
+    labels = {
+        PROJECT_CONNECTION_LABEL_KEY: "codex+isolated",
+        PROJECT_CONNECTION_NOTE_LABEL_KEY: "x",
+    }
+    store = _Conversations(labels, list(ARGS))
+    _move(store, "b")
+    assert store.updated == ["--model", "m", "--profile", "team-b"]
+    assert store.deleted == [PROJECT_CONNECTION_NOTE_LABEL_KEY]
+
+
+def test_session_move_to_an_incompatible_project_records_why() -> None:
+    store = _Conversations({PROJECT_CONNECTION_LABEL_KEY: "codex+isolated"}, list(ARGS))
+    _move(store, "plain")
+    assert store.updated is None
+    assert "keeps its codex connection" in store.set[PROJECT_CONNECTION_NOTE_LABEL_KEY]
