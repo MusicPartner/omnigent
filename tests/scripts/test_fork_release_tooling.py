@@ -345,8 +345,10 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Verify inspected Windows bundle provenance before upload",
         "Verify inspected Windows desktop provenance before upload",
         "Upstream-compatibility seam regressions",
+        "Broader Windows sweep summary",
     }
     changed_commands = {
+        "Broader Windows unit sweep",
         "Audit reconciled test symbols and platform marker owners",
         "Build optional native launcher candidate",
         "Assert bundled web UI, native asset and console entry points",
@@ -378,6 +380,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             "Audit executed Windows startup contract identities",
             "Upload real Windows status fallback evidence",
             "Upstream-compatibility seam regressions",
+            "Broader Windows sweep summary",
         ],
         "build-windows-artifact": [
             "Stage candidate release inputs",

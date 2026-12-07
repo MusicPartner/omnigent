@@ -762,17 +762,25 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_launch_windows.py
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
+          tests/scripts/test_junit_summary.py
           -n 0 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
       # Exercise the full selection with native memory diagnostics.
       - name: Broader Windows unit sweep
         env:
           PYTHONMALLOC: debug
+        # -u: piped stdout is block-buffered; flush so the log shows progress during the sweep.
         run: >-
-          uv run python -X dev -m pytest tests/inner tests/runtime/harnesses
+          uv run python -X dev -u -m pytest tests/inner tests/runtime/harnesses
           -m "not posix_only"
           -p no:cacheprovider -vv --tb=short -ra
+          -o console_output_style=classic
           --junitxml=broader-windows.xml
+
+      # Print the result and every failure in the log, even when the sweep step failed or hung.
+      - name: Broader Windows sweep summary
+        if: always()
+        run: uv run --no-sync python .github/scripts/ci/junit-summary.py broader-windows.xml
 
       - name: Upload broader Windows test evidence
         if: always()
