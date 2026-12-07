@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
@@ -26,6 +28,8 @@ _MAX_TAIL_BYTES = 4 * 1024 * 1024
 SETTLE_SECONDS = 3.0
 # Longest an idle report is held; Claude cannot stay silent this long mid-turn.
 MAX_HOLD_SECONDS = 60.0
+# Longest an idle report is held for a submitted message the transcript does not show.
+SUBMIT_PENDING_SECONDS = 15.0
 # Assistant stop reasons that end a turn.
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 
@@ -106,13 +110,102 @@ def transcript_turn_state(path: Path) -> TurnState:
         size *= 4
 
 
-def should_hold_idle(path: Path | None, *, now: float | None = None) -> bool:
+@dataclass(frozen=True)
+class _Submit:
+    """A message the runner typed into Claude whose prompt the transcript lacks."""
+
+    at: float
+    path: Path | None
+    offset: int
+
+
+_submits: dict[str, _Submit] = {}
+_submits_lock = threading.Lock()
+
+
+def _size(path: Path | None) -> int:
+    try:
+        return 0 if path is None else path.stat().st_size
+    except OSError:
+        return 0
+
+
+def note_prompt_submitted(key: str, path: Path | None, *, now: float | None = None) -> None:
+    """Record that a message is being submitted, before the transcript shows it.
+
+    :param key: Session key, e.g. the bridge directory path.
+    :param path: Transcript path when known; its current size marks "before the prompt".
+    :param now: Monotonic clock override (tests).
+    """
+    mark = _Submit(time.monotonic() if now is None else now, path, _size(path))
+    with _submits_lock:
+        _submits[key] = mark
+
+
+def clear_prompt_submitted(key: str) -> None:
+    """Forget a submit, e.g. when delivery failed and nothing was typed."""
+    with _submits_lock:
+        _submits.pop(key, None)
+
+
+def _conversation_after(path: Path, offset: int) -> bool:
+    """Whether a main-conversation record was written after byte *offset*."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            data = handle.read()
+    except OSError:
+        return False
+    for line in data.decode("utf-8", errors="replace").split("\n"):
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict) and _classify(record) is not None:
+            return True
+    return False
+
+
+def prompt_submit_pending(key: str, path: Path | None, *, now: float | None = None) -> bool:
+    """Whether a submitted message has not reached the transcript yet.
+
+    Covers the first seconds of a turn: Claude reports ``idle`` before its transcript
+    holds the new prompt, so the transcript still looks ended. The mark ends when the
+    transcript shows a conversation record after the submit, or after
+    :data:`SUBMIT_PENDING_SECONDS` so a lost delivery cannot pin ``running``.
+
+    :param key: Session key given to :func:`note_prompt_submitted`.
+    :param path: Transcript path from the bridge state, or ``None`` when unknown.
+    :param now: Monotonic clock override (tests).
+    """
+    with _submits_lock:
+        mark = _submits.get(key)
+    if mark is None:
+        return False
+    expired = (time.monotonic() if now is None else now) - mark.at >= SUBMIT_PENDING_SECONDS
+    shown = path is not None and _conversation_after(path, mark.offset if path == mark.path else 0)
+    if expired or shown:
+        with _submits_lock:
+            if _submits.get(key) is mark:
+                del _submits[key]
+        return False
+    return True
+
+
+def should_hold_idle(
+    path: Path | None, *, now: float | None = None, submit_key: str | None = None
+) -> bool:
     """Whether an ``idle`` report should wait because the turn is still open.
 
     :param path: Transcript path from the bridge state, or ``None`` when unknown.
     :param now: Wall clock override (tests); :func:`time.time` when ``None``.
+    :param submit_key: Session key of a message submitted by the runner; an idle
+        report is held until the transcript shows its prompt (see
+        :func:`prompt_submit_pending`).
     :returns: ``True`` to hold the idle edge; unknown evidence never holds it.
     """
+    if submit_key is not None and prompt_submit_pending(submit_key, path):
+        return True
     if path is None:
         return False
     state = transcript_turn_state(path)

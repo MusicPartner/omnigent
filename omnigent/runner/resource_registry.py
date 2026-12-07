@@ -1964,8 +1964,10 @@ class SessionResourceRegistry:
                 idle_hold["since"] = None
                 return False
             try:
-                transcript = read_transcript_path(bridge_dir_for_conversation_id(session_id))
-                holding = should_hold_idle(transcript)
+                bridge_dir = bridge_dir_for_conversation_id(session_id)
+                holding = should_hold_idle(
+                    read_transcript_path(bridge_dir), submit_key=str(bridge_dir)
+                )
             except Exception:  # noqa: BLE001 - unreadable evidence never holds the status
                 holding = False
             if not holding:

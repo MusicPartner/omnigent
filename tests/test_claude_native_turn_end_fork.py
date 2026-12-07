@@ -9,7 +9,11 @@ from pathlib import Path
 from omnigent._fork.claude_native_turn_end import (
     MAX_HOLD_SECONDS,
     SETTLE_SECONDS,
+    SUBMIT_PENDING_SECONDS,
     TurnState,
+    clear_prompt_submitted,
+    note_prompt_submitted,
+    prompt_submit_pending,
     should_hold_idle,
     transcript_turn_state,
 )
@@ -112,3 +116,68 @@ def test_missing_or_empty_transcript_never_holds(tmp_path: Path) -> None:
     assert transcript_turn_state(empty) is TurnState.UNKNOWN
     assert should_hold_idle(empty) is False
     os.remove(empty)
+
+
+def _append(path: Path, *records: object) -> None:
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write("".join(json.dumps(r) + "\n" for r in records))
+
+
+def test_submitted_prompt_holds_idle_until_the_transcript_shows_it(tmp_path: Path) -> None:
+    """Recorded sequence: submit, early idle reports, transcript update, tool call, end."""
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])  # previous turn ended
+    assert should_hold_idle(path, submit_key=key) is False
+
+    note_prompt_submitted(key, path, now=100.0)
+    assert prompt_submit_pending(key, path, now=100.5) is True  # idle before transcript update
+    assert prompt_submit_pending(key, path, now=102.0) is True
+    _append(path, {"type": "file-history-snapshot"})  # bookkeeping is not the prompt
+    assert prompt_submit_pending(key, path, now=103.0) is True
+
+    _append(path, _PROMPT)  # transcript update: the existing hold logic takes over
+    assert prompt_submit_pending(key, path, now=104.0) is False
+    _append(path, _TOOL_CALL)
+    assert should_hold_idle(path, submit_key=key) is True
+    _append(path, _TOOL_RESULT, _FINAL)
+    assert should_hold_idle(path, submit_key=key) is False
+
+
+def test_fast_reply_between_polls_does_not_pin_the_status(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    note_prompt_submitted(key, path, now=0.0)
+    _append(path, _PROMPT, _FINAL)  # whole turn written before the next poll
+    assert prompt_submit_pending(key, path, now=1.0) is False
+
+
+def test_lost_delivery_stops_holding_after_the_cap(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    note_prompt_submitted(key, path, now=0.0)
+    assert prompt_submit_pending(key, path, now=SUBMIT_PENDING_SECONDS - 0.1) is True
+    assert prompt_submit_pending(key, path, now=SUBMIT_PENDING_SECONDS) is False
+    assert prompt_submit_pending(key, path, now=1.0) is False  # mark is gone
+
+
+def test_failed_delivery_clears_the_mark(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    note_prompt_submitted(key, path)
+    clear_prompt_submitted(key)
+    assert should_hold_idle(path, submit_key=key) is False
+
+
+def test_first_message_before_the_transcript_exists(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    note_prompt_submitted(key, None, now=0.0)
+    assert prompt_submit_pending(key, None, now=1.0) is True
+    path = _write(tmp_path / "t.jsonl", [_PROMPT])
+    assert prompt_submit_pending(key, path, now=2.0) is False
+
+
+def test_other_sessions_are_not_held(tmp_path: Path) -> None:
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    note_prompt_submitted("a", path)
+    assert should_hold_idle(path, submit_key="b") is False
+    clear_prompt_submitted("a")

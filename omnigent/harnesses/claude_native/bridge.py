@@ -5171,7 +5171,7 @@ def inject_user_message(
         rejection_baseline = _count_unknown_command_rejections(
             _capture_pane(socket_path, tmux_target), rejection_needle
         )
-    _paste_and_submit(bridge_dir, socket_path, tmux_target, text=injected_text, needle=needle)
+    _submit_with_turn_mark(bridge_dir, socket_path, tmux_target, text=injected_text, needle=needle)
     if rejection_needle is None:
         return
     if not _unknown_command_rejection_appeared(
@@ -5197,6 +5197,21 @@ def inject_user_message(
         text=_escape_slash_command_text(content),
         needle=needle,
     )
+
+
+def _submit_with_turn_mark(
+    bridge_dir: Path, socket_path: str, tmux_target: str, *, text: str, needle: str
+) -> None:
+    """Deliver *text* and mark the turn open until the transcript shows the prompt (W-203)."""
+    from omnigent._fork import claude_native_turn_end as turn_end
+
+    key = str(bridge_dir)
+    turn_end.note_prompt_submitted(key, read_transcript_path(bridge_dir))
+    try:
+        _paste_and_submit(bridge_dir, socket_path, tmux_target, text=text, needle=needle)
+    except BaseException:
+        turn_end.clear_prompt_submitted(key)
+        raise
 
 
 def _paste_and_submit(
