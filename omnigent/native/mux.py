@@ -8,6 +8,9 @@ from pathlib import Path
 
 from omnigent._platform import IS_WINDOWS
 
+# Read only by mux_program(), so tests can pin the argv head without touching PATH lookup.
+_HOST_MUX_IS_WINDOWS = IS_WINDOWS
+
 
 def terminal_mux_program(*, windows: bool) -> str:
     """Return the host's terminal multiplexer executable.
@@ -20,6 +23,14 @@ def terminal_mux_program(*, windows: bool) -> str:
         return "tmux"
     found = psmux_on_path()
     return found if found is not None else "psmux"
+
+
+def mux_program() -> str:
+    """Return the multiplexer executable for this host: psmux on Windows, else ``tmux``.
+
+    Every argv that drives a terminal multiplexer starts with this, never a literal.
+    """
+    return terminal_mux_program(windows=_HOST_MUX_IS_WINDOWS)
 
 
 def psmux_on_path() -> str | None:

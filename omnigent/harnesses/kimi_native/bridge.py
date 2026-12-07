@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from omnigent._platform import stable_user_id
+from omnigent.native.mux import mux_program
 from omnigent.util.json_types import JsonObject as _JsonObject
 
 if TYPE_CHECKING:
@@ -275,7 +276,7 @@ def _run_tmux(socket_path: str, *args: str) -> None:
     """Invoke ``tmux -S <socket> <args...>`` and raise on failure."""
     try:
         proc = subprocess.run(
-            ["tmux", "-S", socket_path, *args],
+            [mux_program(), "-S", socket_path, *args],
             check=False,
             capture_output=True,
             text=True,
@@ -293,7 +294,7 @@ def _capture_pane(socket_path: str, tmux_target: str) -> str:
     try:
         proc = subprocess.run(
             [
-                "tmux",
+                mux_program(),
                 "-S",
                 socket_path,
                 "capture-pane",
@@ -333,7 +334,7 @@ def _session_alive(socket_path: str, tmux_target: str) -> bool:
     """Return whether the tmux session/pane still exists (the TUI is running)."""
     try:
         proc = subprocess.run(
-            ["tmux", "-S", socket_path, "has-session", "-t", tmux_target],
+            [mux_program(), "-S", socket_path, "has-session", "-t", tmux_target],
             check=False,
             capture_output=True,
             text=True,

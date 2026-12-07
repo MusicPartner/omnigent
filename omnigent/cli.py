@@ -121,6 +121,7 @@ from omnigent.host.local_server import (
 )
 from omnigent.inner import _proc, ui
 from omnigent.integration_daemon import IntegrationDaemon
+from omnigent.native.mux import mux_program
 from omnigent.onboarding.sandboxes import available_providers as _sandbox_providers
 from omnigent.process_logging import (
     LOG_LEVEL_ENV_VAR,
@@ -14967,19 +14968,19 @@ def pane_split(direction: str | None, parent_pane: str) -> None:
     # the new pane and the spawned REPL exits with "agent path
     # not found" within seconds.
     parent_cwd = subprocess.run(
-        ["tmux", "display-message", "-p", "-t", parent_pane, "-F", "#{pane_current_path}"],
+        [mux_program(), "display-message", "-p", "-t", parent_pane, "-F", "#{pane_current_path}"],
         capture_output=True,
         text=True,
         check=False,
     ).stdout.strip()
     cwd_args = ["-c", parent_cwd] if parent_cwd else []
     if direction == "v":
-        argv = ["tmux", "split-window", "-v", "-t", parent_pane, *cwd_args, picker_cmd]
+        argv = [mux_program(), "split-window", "-v", "-t", parent_pane, *cwd_args, picker_cmd]
     elif direction == "h":
-        argv = ["tmux", "split-window", "-h", "-t", parent_pane, *cwd_args, picker_cmd]
+        argv = [mux_program(), "split-window", "-h", "-t", parent_pane, *cwd_args, picker_cmd]
     else:  # "w"
-        argv = ["tmux", "new-window", *cwd_args, picker_cmd]
-    os.execvp("tmux", argv)
+        argv = [mux_program(), "new-window", *cwd_args, picker_cmd]
+    os.execvp(mux_program(), argv)
 
 
 @cli.command("pane-picker", hidden=True)

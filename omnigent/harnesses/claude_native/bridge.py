@@ -119,6 +119,7 @@ from omnigent.inner.terminal_lifecycle import (
     TERMINAL_LAUNCH_SESSION_ID_ENV,
 )
 from omnigent.native import native_bridge_common, policy_allow_cache
+from omnigent.native.mux import mux_program
 from omnigent.util.reasoning_effort import CLAUDE_EFFORTS
 
 CLAUDE_FRAMEWORK_CONTEXT_FILE = "pending_framework_context.txt"
@@ -6650,7 +6651,7 @@ def _run_tmux(socket_path: str, *args: str, allow_missing_target: bool = False) 
     if operation == "send-keys" and "-t" in args:
         target = args[args.index("-t") + 1]
         args = ("copy-mode", "-q", "-t", target, ";", *args)
-    cmd = ["tmux", "-S", socket_path, *args]
+    cmd = [mux_program(), "-S", socket_path, *args]
     try:
         proc = windows_bridge.run_mux(
             IS_WINDOWS,
@@ -6691,7 +6692,7 @@ def _usable_composer_height(socket_path: str, tmux_target: str) -> Iterator[bool
         proc = windows_bridge.run_mux(
             IS_WINDOWS,
             [
-                "tmux",
+                mux_program(),
                 "-S",
                 socket_path,
                 "display-message",
@@ -6773,7 +6774,7 @@ def _capture_pane(socket_path: str, tmux_target: str, *, join_wrapped: bool = Fa
     import subprocess
 
     _check_injection_cancelled()
-    args = ["tmux", "-S", socket_path, "capture-pane", "-t", tmux_target, "-p"]
+    args = [mux_program(), "-S", socket_path, "capture-pane", "-t", tmux_target, "-p"]
     if join_wrapped:
         args.append("-J")
     try:
@@ -6832,7 +6833,7 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
         proc = windows_bridge.run_mux(
             IS_WINDOWS,
             [
-                "tmux",
+                mux_program(),
                 "-S",
                 socket_path,
                 "display-message",
@@ -6914,7 +6915,16 @@ def _request_claude_repaint(
     _check_injection_cancelled()
     try:
         proc = subprocess.run(
-            ["tmux", "-S", socket_path, "display-message", "-p", "-t", tmux_target, "#{pane_pid}"],
+            [
+                mux_program(),
+                "-S",
+                socket_path,
+                "display-message",
+                "-p",
+                "-t",
+                tmux_target,
+                "#{pane_pid}",
+            ],
             check=False,
             capture_output=True,
             text=True,

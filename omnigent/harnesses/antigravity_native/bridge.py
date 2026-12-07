@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, cast
 
 from omnigent.install_ledger import atomic_write_json
 from omnigent.native import native_bridge_common
+from omnigent.native.mux import mux_program
 from omnigent.process_logging import DATA_DIR_ENV_VAR
 
 if TYPE_CHECKING:
@@ -1476,7 +1477,7 @@ def _run_tmux(socket_path: str, *args: str) -> None:
     """
     try:
         proc = subprocess.run(
-            ["tmux", "-S", socket_path, *args],
+            [mux_program(), "-S", socket_path, *args],
             check=False,
             capture_output=True,
             text=True,
@@ -1501,7 +1502,7 @@ def _capture_pane(socket_path: str, tmux_target: str) -> str:
     """
     try:
         proc = subprocess.run(
-            ["tmux", "-S", socket_path, "capture-pane", "-p", "-t", tmux_target],
+            [mux_program(), "-S", socket_path, "capture-pane", "-p", "-t", tmux_target],
             check=False,
             capture_output=True,
             text=True,
@@ -1522,7 +1523,7 @@ def _session_alive(socket_path: str, tmux_target: str) -> bool:
     """
     try:
         proc = subprocess.run(
-            ["tmux", "-S", socket_path, "has-session", "-t", tmux_target],
+            [mux_program(), "-S", socket_path, "has-session", "-t", tmux_target],
             check=False,
             capture_output=True,
             text=True,

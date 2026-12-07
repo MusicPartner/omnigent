@@ -1574,3 +1574,18 @@ def _hide_host_copilot_cli_login(
 ) -> None:
     """Keep a developer's real `copilot login` from changing Copilot readiness verdicts."""
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path_factory.mktemp("copilot-home")))
+
+
+_MUX_AWARE_TESTS = ("windows", "psmux", "native_mux", "mux_program")
+
+
+@pytest.fixture(autouse=True)
+def _posix_mux_program_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream tests expect a literal ``tmux`` argv head; only mux-aware tests see psmux."""
+    if any(part in request.node.nodeid.lower() for part in _MUX_AWARE_TESTS):
+        return
+    from omnigent.native import mux as native_mux
+
+    monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", False)

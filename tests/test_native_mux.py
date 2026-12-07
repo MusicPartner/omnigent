@@ -89,6 +89,7 @@ async def test_websocket_liveness_selects_host_mux(
     process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"0", b"")))
     spawn = AsyncMock(return_value=process)
     monkeypatch.setattr(ws_common, "IS_WINDOWS", windows)
+    monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", windows)
     # ws_common spawns through a proxy that forwards to the real ``asyncio``.
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     assert await ws_common._tmux_session_alive("private socket", "main") is True

@@ -144,6 +144,7 @@ from omnigent.models.claude_model_vocabulary import (
     served_canonical_overrides,
 )
 from omnigent.native._native_resume_hint import echo_native_resume_hint
+from omnigent.native.mux import mux_program
 from omnigent.native.native_coding_agents import native_shell_terminal_spec
 from omnigent.native.native_terminal import (
     DAEMON_HOST_ONLINE_TIMEOUT_S as _DAEMON_HOST_ONLINE_TIMEOUT_S,
@@ -4216,7 +4217,7 @@ async def _attach_direct_tmux(
     env.pop("TMUX", None)
     startup_profiler.mark("starting tmux attach subprocess", detail=f"target={tmux_target}")
     process = await asyncio.create_subprocess_exec(
-        "tmux",
+        mux_program(),
         "-S",
         str(socket_path),
         "-f",

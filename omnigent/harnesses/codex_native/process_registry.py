@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from omnigent.harnesses.codex_native.state import _codex_native_state_root
+from omnigent.native.mux import mux_program
 
 try:
     import fcntl
@@ -468,7 +469,7 @@ def _reap_tmux_session(tmux_session_name: str | None) -> None:
 def _tmux_session_exists(tmux_session_name: str) -> bool:
     try:
         proc = subprocess.run(
-            ["tmux", "has-session", "-t", tmux_session_name],
+            [mux_program(), "has-session", "-t", tmux_session_name],
             check=False,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -482,7 +483,7 @@ def _tmux_session_exists(tmux_session_name: str) -> bool:
 def _kill_tmux_session(tmux_session_name: str) -> None:
     with contextlib.suppress(OSError, subprocess.TimeoutExpired):
         subprocess.run(
-            ["tmux", "kill-session", "-t", tmux_session_name],
+            [mux_program(), "kill-session", "-t", tmux_session_name],
             check=False,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

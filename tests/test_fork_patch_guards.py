@@ -280,13 +280,13 @@ def _count_calls(module_name: str, pattern: str) -> int:
         (
             "omnigent.terminals.ws_common",
             r'asyncio\.create_subprocess_exec\(\s*"tmux"',
-            2,
+            0,
             "asyncio",
         ),
         (
             "omnigent.harnesses.claude_native.main",
             r'asyncio\.create_subprocess_exec\(\s*"tmux"',
-            1,
+            0,
             "asyncio",
         ),
         ("omnigent.harnesses.claude_native.main", r'shutil\.which\("tmux"\)', 2, "shutil"),

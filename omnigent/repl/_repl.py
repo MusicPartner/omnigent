@@ -76,6 +76,7 @@ from rich.text import Text
 from omnigent.cli_diagnostics import printable
 from omnigent.cli_invocation import cli_invocation
 from omnigent.harness_aliases import canonicalize_harness
+from omnigent.native.mux import mux_program
 from omnigent.remote_launch import (
     REMOTE_LAUNCH_MESSAGE,
     no_online_runner_message,
@@ -7549,7 +7550,7 @@ async def _open_terminal_in_tmux(
     )
     try:
         _subprocess.run(
-            ["tmux", "new-window", inner],
+            [mux_program(), "new-window", inner],
             check=True,
             timeout=5,
         )
@@ -7790,7 +7791,7 @@ def _tmux_session_alive(socket: str, target: str) -> bool:
 
     try:
         result = _subprocess.run(
-            ["tmux", "-S", socket, "has-session", "-t", target],
+            [mux_program(), "-S", socket, "has-session", "-t", target],
             capture_output=True,
             timeout=5,
         )
@@ -7822,7 +7823,7 @@ def _tmux_pane_snapshot(socket: str, target: str) -> str | None:
 
     try:
         result = _subprocess.run(
-            ["tmux", "-S", socket, "capture-pane", "-t", target, "-p"],
+            [mux_program(), "-S", socket, "capture-pane", "-t", target, "-p"],
             capture_output=True,
             timeout=5,
         )

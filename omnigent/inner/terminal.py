@@ -35,6 +35,7 @@ from omnigent.cli_invocation import cli_invocation
 from omnigent.debug_logging import debug_event
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.native import owner_claim
+from omnigent.native.mux import mux_program
 from omnigent.process_logging import redact_log_text
 from omnigent.runner.identity import strip_runner_auth_secrets
 from omnigent.util.tmux_compat import tmux_unavailable_reason
@@ -954,7 +955,7 @@ def _tmux_executable_for_path(path_env: str) -> str:
     falls back to the default search path. ``_require_supported_tmux`` still
     does a live ``shutil.which`` at setup.
     """
-    return shutil.which("tmux", path=path_env or None) or "tmux"
+    return shutil.which("tmux", path=path_env or None) or mux_program()
 
 
 def _tmux_executable() -> str:
@@ -1045,7 +1046,7 @@ def reap_orphaned_terminals() -> int:
         if had_socket:
             try:
                 result = subprocess.run(
-                    ["tmux", "-S", str(socket_path), "kill-server"],
+                    [mux_program(), "-S", str(socket_path), "kill-server"],
                     check=False,
                     capture_output=True,
                     timeout=_REAP_KILL_TIMEOUT_S,
@@ -1764,7 +1765,7 @@ class TerminalInstance:
         else:
             # An empty launch PATH must stay bare so the spawn fails like it
             # would without the cache, instead of finding the runner's tmux.
-            executable = _tmux_executable_for_path(path_env) if path_env else "tmux"
+            executable = _tmux_executable_for_path(path_env) if path_env else mux_program()
         return [executable, "-S", str(self.socket_path), "-f", _TMUX_CONFIG_PATH]
 
     async def set_conversation_link(self, conversation_link: str | None) -> None:
