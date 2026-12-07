@@ -67,6 +67,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_acp_copilot_policy_hook.py',
     'tests/inner/test_windows_os_shell.py',
     'tests/policies/test_windows_host_dialect.py',
+    'tests/policies/builtins/test_shell_heredocs_fork.py',
     'tests/inner/test_copilot_executor_hook.py',
     'tests/harnesses/claude_native/test_bridge_patches_windows.py',
     'tests/harnesses/codex_native/test_hook_windows_dialect.py',

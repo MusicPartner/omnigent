@@ -1382,6 +1382,90 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
 )
 
 
+# Here-documents are now classified instead of refused (W-202).
+_W202_HEREDOC_CASES = (
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_unsupported_shell_syntax_requires_approval[-cat "
+        "<<DATA\\ntoday's status\\nDATA\\necho done-completed5]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_unsupported_shell_syntax_requires_approval[-cat "
+        "<<'DATA'\\nplain text\\nDATA-completed6]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_unsupported_shell_syntax_requires_approval[-cat "
+        "<<-DATA\\n\\tplain text\\n\\tDATA-completed7]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_unsupported_shell_syntax_requires_approval[echo first; -cat "
+        "<<DATA\\ntoday's status\\nDATA\\necho done-completed5]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_unsupported_shell_syntax_requires_approval[echo first; -cat "
+        "<<'DATA'\\nplain text\\nDATA-completed6]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_unsupported_shell_syntax_requires_approval[echo first; -cat "
+        "<<-DATA\\n\\tplain text\\n\\tDATA-completed7]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_opaque_regions_preserve_only_completed_segments[cat <<'DATA'; "
+        "echo same\\nquoted ) body\\nDATA\\necho next-completed10]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_opaque_regions_preserve_only_completed_segments[cat "
+        "<<-DATA\\n\\tplain text\\n\\tDATA\\necho next-completed11]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_opaque_regions_preserve_only_completed_segments[cat <<ONE "
+        "<<TWO\\nfirst\\nONE\\nsecond\\nTWO\\necho next-completed12]"
+    ),
+    (
+        "tests/policies/builtins/test_shell_segments.py"
+        "::test_opaque_regions_preserve_only_completed_segments[cat "
+        "<<DATA\\nunterminated body-completed15]"
+    ),
+    (
+        "tests/policies/builtins/test_github.py"
+        "::test_unsupported_shell_syntax_asks_even_for_benign_commands[cat "
+        "<<DATA\\ntoday's status\\nDATA\\necho done]"
+    ),
+    (
+        "tests/policies/builtins/test_github.py"
+        "::test_completed_segments_are_classified_across_unsupported_regions"
+        "[cat <<DATA\\nplain text\\nDATA\\n{read}-True-ASK]"
+    ),
+    (
+        "tests/policies/builtins/test_working_dir.py"
+        "::test_unsupported_shell_syntax_takes_configured_action[deny-DENY-cat "
+        "<<DATA\\ntoday's status\\nDATA\\necho done]"
+    ),
+    (
+        "tests/policies/builtins/test_working_dir.py"
+        "::test_unsupported_shell_syntax_takes_configured_action[ask-ASK-cat "
+        "<<DATA\\ntoday's status\\nDATA\\necho done]"
+    ),
+)
+MARKER_ENTRIES = MARKER_ENTRIES + tuple(
+    MarkerEntry(
+        case,
+        "skip",
+        "upstream pins the old refusal of every here-document "
+        "(covered by tests/policies/builtins/test_shell_heredocs_fork.py)",
+    )
+    for case in _W202_HEREDOC_CASES
+)
+
+
 def _matches(nodeid: str, target: str) -> bool:
     if "::" not in target:
         return nodeid.startswith(target + "::")
