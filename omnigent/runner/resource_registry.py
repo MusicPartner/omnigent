@@ -1963,8 +1963,17 @@ class SessionResourceRegistry:
         # is held until the transcript shows the turn ended (OPEN-WORK W-203).
         idle_hold: dict[str, float | int | None] = {"token": 0, "since": None}
 
-        def _hold_idle(blocked_on: str | None, observation: tuple[object, ...] | None) -> bool:
-            from omnigent._fork.claude_native_turn_end import MAX_HOLD_SECONDS, should_hold_idle
+        def _hold_idle(
+            blocked_on: str | None,
+            observation: tuple[object, ...] | None,
+            *,
+            submit_only: bool = False,
+        ) -> bool:
+            from omnigent._fork.claude_native_turn_end import (
+                MAX_HOLD_SECONDS,
+                prompt_submit_pending,
+                should_hold_idle,
+            )
             from omnigent.harnesses.claude_native.bridge import (
                 bridge_dir_for_conversation_id,
                 read_transcript_path,
@@ -1979,8 +1988,11 @@ class SessionResourceRegistry:
                 return False
             try:
                 bridge_dir = bridge_dir_for_conversation_id(session_id)
-                holding = should_hold_idle(
-                    read_transcript_path(bridge_dir), submit_key=str(bridge_dir)
+                transcript = read_transcript_path(bridge_dir)
+                holding = (
+                    prompt_submit_pending(str(bridge_dir), transcript)
+                    if submit_only
+                    else should_hold_idle(transcript, submit_key=str(bridge_dir))
                 )
             except Exception:  # noqa: BLE001 - unreadable evidence never holds the status
                 holding = False
@@ -2016,10 +2028,10 @@ class SessionResourceRegistry:
                 idle_hold["token"] = int(idle_hold["token"] or 0) + 1
                 idle_hold["since"] = None
             elif (
-                record_activity
-                and replay_activity_epoch is None
+                replay_activity_epoch is None
                 and resource_role == CLAUDE_NATIVE_TERMINAL_ROLE
-                and _hold_idle(blocked_on, observation)
+                # A quiet pane before the first message is pasted is not an end of turn.
+                and _hold_idle(blocked_on, observation, submit_only=not record_activity)
             ):
                 return
             if record_activity and observation is None:
