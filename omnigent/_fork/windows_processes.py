@@ -67,6 +67,22 @@ def _pi_auth_command(original: Any, module: Any) -> Any:
     return windows_auth_command.wrap_auth_command(original)
 
 
+def _codex_bridge_state_lock(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.codex_native import windows_bridge_lock
+
+    return windows_bridge_lock.wrap_bridge_state_lock(original, module._STATE_LOCK_FILE)
+
+
+register(
+    Patch(
+        "omnigent.harnesses.codex_native.bridge",
+        "_bridge_state_lock",
+        _codex_bridge_state_lock,
+        None,  # decorated upstream; pinned in tests/test_attachment_text_decoding.py
+        "serialise native Codex bridge-state writes across processes with a file lock",
+    )
+)
+
 for _module, _attr, _factory, _fingerprint, _why in (
     (
         _PLATFORM,

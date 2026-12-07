@@ -373,6 +373,7 @@ jobs:
           tests/terminals/test_windows_psmux_orphans.py
           tests/cli/test_windows_prerequisites.py
           tests/host/test_local_server_windows_binds.py
+          tests/test_attachment_text_decoding.py
           tests/host/test_connect_windows_env.py
           tests/host/test_windows_gone_session_runners.py
           tests/host/test_windows_stale_temp_dirs.py

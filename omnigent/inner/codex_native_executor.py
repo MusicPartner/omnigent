@@ -105,6 +105,7 @@ from omnigent.util.reasoning_effort import (
     effort_for_model_switch,
     validate_effort,
 )
+from omnigent.windows_text import decode_attachment_text
 
 _logger = logging.getLogger(__name__)
 
@@ -1799,7 +1800,7 @@ def _file_block_to_input_item(
         try:
             parsed = parse_data_uri(file_data)
             if parsed.mime_type.startswith("text/"):
-                text = base64.b64decode(parsed.base64_payload).decode("utf-8", errors="replace")
+                text = decode_attachment_text(base64.b64decode(parsed.base64_payload))
                 return {"type": "text", "text": text} if text else None
         except (ValueError, binascii.Error):
             _logger.warning("Failed to decode input_file data URI", exc_info=True)

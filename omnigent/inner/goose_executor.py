@@ -168,11 +168,13 @@ def _inline_text_file_data(file_data: object) -> str:
     try:
         import base64
 
+        from omnigent.windows_text import decode_attachment_text
+
         meta, b64 = file_data.split(",", 1)
         mime = meta.split(";")[0].replace("data:", "")
         if not mime.startswith("text/"):
             return ""
-        return base64.b64decode(b64).decode("utf-8", errors="replace")
+        return decode_attachment_text(base64.b64decode(b64))
     except Exception:  # noqa: BLE001 — best-effort; never break a turn on a bad URI
         return ""
 

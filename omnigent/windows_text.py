@@ -89,6 +89,23 @@ def decode_text(
     return DecodedText(text=text, encoding=encoding, had_bom=had_bom, newline=newline)
 
 
+def decode_attachment_text(data: bytes) -> str:
+    """Decode a text attachment: UTF-16 with a BOM, UTF-8, then cp1252.
+
+    Line endings are kept. Bytes that are none of these (binary under a ``text/``
+    type) fall back to UTF-8 with replacement characters, as before.
+    """
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            return data.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    decoded = decode_text(data, normalize_newlines=False)
+    if decoded is not None:
+        return decoded.text
+    return data.decode(_UTF8, errors="replace")
+
+
 def encode_text(text: str, like: DecodedText) -> bytes:
     """Encode ``text`` with the encoding, BOM and newline style of ``like``.
 

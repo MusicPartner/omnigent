@@ -39,6 +39,7 @@ from omnigent.process_logging import redact_log_text
 from omnigent.spec.types import RetryPolicy
 from omnigent.util.json_types import JsonObject as _JsonObject
 from omnigent.util.reasoning_effort import OPENAI_AGENTS_EFFORTS, validate_effort
+from omnigent.windows_text import decode_attachment_text
 
 from .async_utils import run_sync_on_thread
 from .executor import (
@@ -203,7 +204,7 @@ def _normalize_content_blocks_for_chat(
                     mime = meta.split(";")[0].replace("data:", "")
                     if not mime.startswith("text/"):
                         continue  # binary files (PDF, etc.) can't be inlined as text
-                    text = base64.b64decode(b64).decode("utf-8", errors="replace")
+                    text = decode_attachment_text(base64.b64decode(b64))
                 except Exception:  # noqa: BLE001
                     text = ""
             else:
