@@ -147,14 +147,21 @@ def test_build_extension_without_records_is_none(tmp_path: Path) -> None:
 
 
 def test_wrappers_apply_only_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """POSIX keeps upstream's prompt files: the patch factories return the original."""
+    """POSIX keeps upstream's prompt files: the installed wrapper calls the original there."""
     by_attr = {patch.attr: patch for patch in patches.patches_for(module.__name__)}
+    calls: list[tuple[object, ...]] = []
+
+    def original(*args: object) -> str:
+        calls.append(args)
+        return "original"
+
     for attr in ("_write_command", "add_claude_plugin_resources"):
-        original = object()
+        calls.clear()
+        wrapper = by_attr[attr].factory(original, module)
+        assert wrapper is not original
         monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
-        assert by_attr[attr].factory(original, module) is original
-        monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
-        assert by_attr[attr].factory(original, module) is not original
+        assert wrapper("a", "b") == "original"
+        assert calls == [("a", "b")]
 
 
 _NODE_DRIVER = """\

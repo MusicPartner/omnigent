@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -9,24 +11,39 @@ from omnigent._fork.patches import Patch, register
 _MODULE = "omnigent.inner.pi_claude_plugins"
 
 
+def _dispatch(original: Any, windows_wrapper: Callable[[], Any]) -> Any:
+    """Install a wrapper on every platform; only Windows calls the replacement."""
+    replacement: list[Any] = []
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        from omnigent._platform import IS_WINDOWS
+
+        if not IS_WINDOWS:
+            return original(*args, **kwargs)
+        if not replacement:
+            replacement.append(windows_wrapper())
+        return replacement[0](*args, **kwargs)
+
+    return wrapper
+
+
 def _write_command(original: Any, module: Any) -> Any:
-    from omnigent._platform import IS_WINDOWS
+    def windows() -> Any:
+        from omnigent.inner import pi_plugin_commands_windows
 
-    if not IS_WINDOWS:
-        return original
-    from omnigent.inner import pi_plugin_commands_windows
+        return pi_plugin_commands_windows.wrap_write_command(module, original)
 
-    return pi_plugin_commands_windows.wrap_write_command(module, original)
+    return _dispatch(original, windows)
 
 
 def _add_resources(original: Any, module: Any) -> Any:
-    from omnigent._platform import IS_WINDOWS
+    def windows() -> Any:
+        from omnigent.inner import pi_plugin_commands_windows
 
-    if not IS_WINDOWS:
-        return original
-    from omnigent.inner import pi_plugin_commands_windows
+        return pi_plugin_commands_windows.wrap_add_claude_plugin_resources(module, original)
 
-    return pi_plugin_commands_windows.wrap_add_claude_plugin_resources(module, original)
+    return _dispatch(original, windows)
 
 
 register(
