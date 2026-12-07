@@ -8159,6 +8159,7 @@ def session_create(
     """
     import httpx
 
+    from omnigent._fork.host_workspace_path import is_host_absolute_path
     from omnigent.chat import _remote_headers
     from omnigent.session_create_cli import (
         ScriptedSession,
@@ -8177,7 +8178,7 @@ def session_create(
     resolved_agent_id = resolve_agent_id(agent=agent, agent_id=agent_id, project_id=project_id)
     if host_id is not None and workspace is None:
         raise click.UsageError("--host-id needs --workspace, an absolute path on that host.")
-    if host_id is not None and workspace is not None and not workspace.startswith("/"):
+    if host_id is not None and workspace is not None and not is_host_absolute_path(workspace):
         raise click.UsageError("--workspace must be an absolute path on the --host-id host.")
     if host_id is None and workspace is not None:
         workspace = str(Path(workspace).expanduser().resolve())
