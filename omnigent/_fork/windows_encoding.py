@@ -11,9 +11,12 @@ from omnigent._fork.patches import Patch, register
 
 def _exec_git(original: Any, module: Any) -> Any:
     from omnigent import windows_text_encoding
+    from omnigent.host import windows_worktree_create
 
     def exec_git(args: list[str], *, cwd: str, timeout: float) -> Any:
-        return windows_text_encoding.git_text_run(args, cwd, timeout)
+        return windows_text_encoding.git_text_run(
+            windows_worktree_create.checkout_args(args), cwd, timeout
+        )
 
     return exec_git
 
@@ -48,7 +51,8 @@ register(
         "_exec_git",
         _exec_git,
         "57c65922ddf8e79e",
-        "decode git output as UTF-8 so non-ASCII paths survive a cp1252 locale",
+        "decode git output as UTF-8 so non-ASCII paths survive a cp1252 locale, and "
+        "create worktrees with core.longpaths and without git's progress output",
     )
 )
 register(

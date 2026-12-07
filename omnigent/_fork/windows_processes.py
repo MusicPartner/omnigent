@@ -25,6 +25,12 @@ def _handle_remove_worktree(original: Any, module: Any) -> Any:
     return windows_worktree_release.wrap_handle_remove_worktree(original)
 
 
+def _create_worktree(original: Any, module: Any) -> Any:
+    from omnigent.host import windows_worktree_create
+
+    return windows_worktree_create.wrap_create_worktree(original, module)
+
+
 def _normalize_shells(original: Any, module: Any) -> Any:
     from omnigent import windows_interactive_shells as windows_shells
 
@@ -110,6 +116,13 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _remove_worktree,
         "a3db0f7b45da7f8f",
         "let exiting runners leave a worktree before Windows removes it",
+    ),
+    (
+        "omnigent.host.git_worktree",
+        "_create_worktree",
+        _create_worktree,
+        "9b2a497c2b49e000",
+        "delete the branch a failed worktree create left behind",
     ),
     (
         "omnigent.host.connect",
