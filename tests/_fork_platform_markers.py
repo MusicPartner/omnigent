@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1679,3 +1680,24 @@ def _posix_mux_program_for_upstream_tests(
     from omnigent.native import mux as native_mux
 
     monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", False)
+
+
+# Upstream tests of the exec launcher's own mechanics (env pruning, markers, hardlink and
+# workspace rules). Without the native asset (W-066/W-067) the launcher fails closed (W-106),
+# so these opt into the .cmd launcher; tests of the default selection are not listed.
+_CMD_LAUNCHER_MECHANICS_TESTS = (
+    "tests/inner/test_launcher_integrity.py::",
+    "tests/inner/test_sandbox.py::test_exec_launcher_",
+)
+
+
+@pytest.fixture(autouse=True)
+def _cmd_launcher_for_upstream_mechanics_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Let upstream launcher-mechanics tests use the .cmd launcher on Windows."""
+    if sys.platform != "win32":
+        return
+    nodeid = request.node.nodeid.replace("\\", "/")
+    if any(nodeid.startswith(prefix) for prefix in _CMD_LAUNCHER_MECHANICS_TESTS):
+        monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "cmd")
