@@ -58,6 +58,23 @@ register(
 )
 
 
+def _spec_resolve_error_detail(original: Any, module: Any) -> Any:
+    from omnigent.runner import fork_missing_agent_log
+
+    return fork_missing_agent_log.wrap_spec_resolve_error_detail(module, original)
+
+
+register(
+    Patch(
+        "omnigent.runner.app",
+        "_spec_resolve_error_detail",
+        _spec_resolve_error_detail,
+        "3cd0a8b4a9669ae4",
+        "log a deleted session's missing agent as one line instead of a traceback",
+    )
+)
+
+
 def _record_host_registry(original: Any, module: Any) -> Any:
     from omnigent.server import windows_host_shell
 
