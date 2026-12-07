@@ -8163,8 +8163,10 @@ def session_create(
     from omnigent._fork.host_workspace_path import is_host_absolute_path
     from omnigent.chat import _remote_headers
     from omnigent.session_create_cli import (
+        MessageDenied,
         ScriptedSession,
         create_session,
+        delete_session,
         project_has_saved_workspace,
         queue_message,
         resolve_agent_id,
@@ -8244,6 +8246,12 @@ def session_create(
         try:
             if text is not None:
                 queue_message(client, session_id, text)
+        except MessageDenied as denied:
+            # The session holds nothing but the refused message, so leave no orphan.
+            if delete_session(client, session_id):
+                raise click.ClickException(denied.removed_message()) from denied
+            _report(False)
+            raise
         except click.ClickException:
             # Name the half-created session on stdout so a script can clean it up.
             _report(False)

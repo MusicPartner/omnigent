@@ -1531,6 +1531,17 @@ _W163_ENTRIES = (
 MARKER_ENTRIES = MARKER_ENTRIES + tuple(
     MarkerEntry(target, "posix_only", reason) for target, reason in _W163_ENTRIES
 )
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/cli/test_session_create.py::"
+        "test_a_session_whose_task_was_not_queued_is_still_named"
+        "[202-ack0-a policy denied its message]",
+        "skip",
+        "a denied first message now deletes the new session instead of naming it "
+        "(covered by tests/cli/test_session_create_fork.py, W-196)",
+    ),
+)
 
 
 def _matches(nodeid: str, target: str) -> bool:
