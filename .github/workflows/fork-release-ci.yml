@@ -412,6 +412,7 @@ jobs:
           tests/cli/test_windows_auth_tokens.py
           tests/test_native_resume_hint_windows.py
           tests/test_native_cost_popup_fork.py
+          tests/test_claude_native_turn_end_fork.py
           tests/test_native_cost_popup_windows.py
           tests/inner/test_codex_model_catalog_fork.py
           tests/cli/test_session_create_fork.py
@@ -714,6 +715,7 @@ jobs:
           tests/cli/test_windows_auth_tokens.py
           tests/test_native_resume_hint_windows.py
           tests/test_native_cost_popup_fork.py
+          tests/test_claude_native_turn_end_fork.py
           tests/test_native_cost_popup_windows.py
           tests/inner/test_codex_model_catalog_fork.py
           tests/cli/test_session_create_fork.py

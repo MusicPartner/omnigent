@@ -104,6 +104,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/cli/test_windows_auth_tokens.py',
     'tests/test_native_cost_popup.py',
     'tests/test_native_cost_popup_fork.py',
+    'tests/test_claude_native_turn_end_fork.py',
     'tests/test_native_cost_popup_windows.py',
     'tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity',
     '-m', 'not posix_only',

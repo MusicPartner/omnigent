@@ -1945,6 +1945,45 @@ class SessionResourceRegistry:
                         extra={"session_id": session_id},
                     )
 
+        # An ``idle`` report between a tool result and the model's next request
+        # is held until the transcript shows the turn ended (OPEN-WORK W-203).
+        idle_hold: dict[str, float | int | None] = {"token": 0, "since": None}
+
+        def _hold_idle(blocked_on: str | None, observation: tuple[object, ...] | None) -> bool:
+            from omnigent._fork.claude_native_turn_end import MAX_HOLD_SECONDS, should_hold_idle
+            from omnigent.harnesses.claude_native.bridge import (
+                bridge_dir_for_conversation_id,
+                read_transcript_path,
+            )
+
+            now = time.monotonic()
+            since = idle_hold["since"]
+            if not self.session_turn_is_active(session_id) or (
+                since is not None and now - since >= MAX_HOLD_SECONDS
+            ):
+                idle_hold["since"] = None
+                return False
+            try:
+                transcript = read_transcript_path(bridge_dir_for_conversation_id(session_id))
+                holding = should_hold_idle(transcript)
+            except Exception:  # noqa: BLE001 - unreadable evidence never holds the status
+                holding = False
+            if not holding:
+                idle_hold["since"] = None
+                return False
+            if since is None:
+                idle_hold["since"] = now
+            token = idle_hold["token"]
+
+            def recheck() -> None:
+                if idle_hold["token"] == token:
+                    _publish_status(
+                        "idle", blocked_on, record_activity=True, observation=observation
+                    )
+
+            loop.call_soon_threadsafe(loop.call_later, 0.5, recheck)
+            return True
+
         def _publish_status(
             status: str,
             blocked_on: str | None = None,
@@ -1956,6 +1995,16 @@ class SessionResourceRegistry:
             observation: tuple[object, ...] | None = None,
         ) -> None:
             if status_publisher is None:
+                return
+            if status != "idle":
+                idle_hold["token"] = int(idle_hold["token"] or 0) + 1
+                idle_hold["since"] = None
+            elif (
+                record_activity
+                and replay_activity_epoch is None
+                and resource_role == CLAUDE_NATIVE_TERMINAL_ROLE
+                and _hold_idle(blocked_on, observation)
+            ):
                 return
             if record_activity and observation is None:
                 observation = _status_observation()
