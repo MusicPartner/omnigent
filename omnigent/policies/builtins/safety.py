@@ -967,14 +967,9 @@ _PII_CATEGORY_LABELS: dict[str, str] = {
     "phone": "Phone Number",
 }
 
-# Domains whose addresses are never personal: reserved example domains and
-# GitHub's privacy-preserving commit address.
-_PII_ALLOWED_EMAIL_DOMAINS = (
-    "example.com",
-    "example.org",
-    "example.net",
-    "users.noreply.github.com",
-)
+# Domains whose addresses are never personal by default: GitHub's
+# privacy-preserving commit address. Policies extend it via ``allowed_email_domains``.
+_PII_ALLOWED_EMAIL_DOMAINS = ("users.noreply.github.com",)
 
 
 def _digits_pass_luhn(digits: str) -> bool:
@@ -1004,13 +999,30 @@ def _is_card_number(match: _re.Match[str]) -> bool:
     return 13 <= len(digits) <= 19 and _digits_pass_luhn(digits)
 
 
-def _is_personal_email(match: _re.Match[str]) -> bool:
-    """Return True unless the address is in an allow-listed domain."""
-    domain = match.group().rsplit("@", 1)[-1].lower()
-    return not any(
-        domain == allowed or domain.endswith("." + allowed)
-        for allowed in _PII_ALLOWED_EMAIL_DOMAINS
-    )
+def _normalize_email_domains(domains: object) -> tuple[str, ...]:
+    """Validate and normalize ``allowed_email_domains`` (``@``/``*.`` prefixes are dropped)."""
+    if domains is None:
+        return ()
+    if not isinstance(domains, (list, tuple)) or not all(
+        isinstance(domain, str) and domain.strip() for domain in domains
+    ):
+        raise ValueError("allowed_email_domains must be a list of non-empty domain strings")
+    return tuple(domain.strip().lower().removeprefix("*.").lstrip("@") for domain in domains)
+
+
+def _make_personal_email_validator(
+    extra_domains: tuple[str, ...],
+) -> Callable[[_re.Match[str]], bool]:
+    """Return a filter that accepts an address unless its domain is allow-listed."""
+    allowed_domains = (*_PII_ALLOWED_EMAIL_DOMAINS, *extra_domains)
+
+    def is_personal_email(match: _re.Match[str]) -> bool:
+        domain = match.group().rsplit("@", 1)[-1].lower()
+        return not any(
+            domain == allowed or domain.endswith("." + allowed) for allowed in allowed_domains
+        )
+
+    return is_personal_email
 
 
 def _is_personnummer(match: _re.Match[str]) -> bool:
@@ -1050,7 +1062,6 @@ def _is_se_phone(match: _re.Match[str]) -> bool:
 # Per-category match filters: a regex hit counts as PII only when this returns True.
 _PII_MATCH_VALIDATORS: dict[str, Callable[[_re.Match[str]], bool]] = {
     "credit_card": _is_card_number,
-    "email": _is_personal_email,
     "se_personnummer": _is_personnummer,
     "se_orgnr": _is_orgnr,
     "se_phone": _is_se_phone,
@@ -1060,6 +1071,7 @@ _PII_MATCH_VALIDATORS: dict[str, Callable[[_re.Match[str]], bool]] = {
 def deny_pii_in_llm_request(
     pii_types: list[str] | None = None,
     action: str = "DENY",
+    allowed_email_domains: list[str] | None = None,
 ) -> PolicyCallable:
     """Factory: scan the system prompt preview in ``llm_request`` for PII.
 
@@ -1076,9 +1088,16 @@ def deny_pii_in_llm_request(
         when ``None`` or empty. Unknown keys are silently ignored.
     :param action: The verdict to emit on match — ``"DENY"`` or
         ``"ASK"``. Defaults to ``"DENY"``.
+    :param allowed_email_domains: Extra email domains (and subdomains)
+        that are never flagged, on top of ``users.noreply.github.com``.
     :returns: A policy callable that scans LLM request prompts
         for PII patterns.
+    :raises ValueError: If *allowed_email_domains* is not a list of strings.
     """
+    validators = {
+        **_PII_MATCH_VALIDATORS,
+        "email": _make_personal_email_validator(_normalize_email_domains(allowed_email_domains)),
+    }
     if pii_types:
         selected = {k: v for k, v in _PII_CATEGORY_PATTERNS.items() if k in pii_types}
     else:
@@ -1141,7 +1160,7 @@ def deny_pii_in_llm_request(
         :returns: DENY/ASK if PII found, ALLOW otherwise.
         """
         for category, regex in selected.items():
-            validator = _PII_MATCH_VALIDATORS.get(category)
+            validator = validators.get(category)
             match = next(
                 (m for m in regex.finditer(text) if validator is None or validator(m)),
                 None,
@@ -1307,6 +1326,14 @@ POLICY_REGISTRY: list[dict[str, object]] = [
                     "uniqueItems": True,
                     "description": "PII categories to scan for. Leave empty to enable all.",
                     "default": list(_PII_CATEGORY_LABELS),
+                },
+                "allowed_email_domains": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "uniqueItems": True,
+                    "description": "Email domains (and subdomains) never flagged, in addition "
+                    "to users.noreply.github.com.",
+                    "default": [],
                 },
                 "action": {
                     "type": "string",

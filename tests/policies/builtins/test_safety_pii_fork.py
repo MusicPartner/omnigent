@@ -10,6 +10,7 @@ import pytest
 
 from omnigent.policies.builtins.safety import (
     _PII_CATEGORY_LABELS,
+    POLICY_REGISTRY,
     _digits_pass_luhn,
     deny_pii_in_llm_request,
 )
@@ -60,20 +61,59 @@ def test_credit_card_with_bad_checksum_is_allowed(number: str) -> None:
 
 @pytest.mark.parametrize(
     "address",
-    [
-        "12345+someone@users.noreply.github.com",
-        "dev@example.com",
-        "dev@mail.example.org",
-        "dev@example.net",
-    ],
+    ["12345+someone@users.noreply.github.com", "dev@mail.users.noreply.github.com"],
 )
-def test_email_allow_list(address: str) -> None:
+def test_email_default_allow_list(address: str) -> None:
     assert _verdict(f"identity {address}", ["email"]) == "ALLOW"
 
 
-@pytest.mark.parametrize("address", ["dev@example.com.evil.test", "dev@notexample.com", "a@b.se"])
-def test_email_outside_allow_list_is_denied(address: str) -> None:
+@pytest.mark.parametrize(
+    "address",
+    ["dev@example.com", "dev@users.noreply.github.com.evil.test", "dev@notgithub.com", "a@b.se"],
+)
+def test_email_outside_default_allow_list_is_denied(address: str) -> None:
     assert _verdict(f"identity {address}", ["email"]) == "DENY"
+
+
+def _email_verdict(address: str, allowed: object) -> str:
+    policy = deny_pii_in_llm_request(pii_types=["email"], allowed_email_domains=allowed)  # type: ignore[arg-type]
+    return policy(llm_request_event(last_user_message=f"identity {address}"))["result"]
+
+
+@pytest.mark.parametrize(
+    ("address", "allowed", "expected"),
+    [
+        ("dev@example.com", ["example.com"], "ALLOW"),
+        ("dev@mail.example.org", ["Example.org", "example.net"], "ALLOW"),
+        ("dev@corp.test", ["@corp.test"], "ALLOW"),
+        ("dev@corp.test", ["*.corp.test"], "ALLOW"),
+        ("dev@other.test", ["corp.test"], "DENY"),
+        ("dev@notcorp.test", ["corp.test"], "DENY"),
+        ("dev@users.noreply.github.com", ["corp.test"], "ALLOW"),
+        ("dev@example.com", [], "DENY"),
+        ("dev@example.com", None, "DENY"),
+    ],
+)
+def test_allowed_email_domains_extends_allow_list(
+    address: str, allowed: list[str] | None, expected: str
+) -> None:
+    assert _email_verdict(address, allowed) == expected
+
+
+@pytest.mark.parametrize("bad", ["example.com", [1], [""], {"a": 1}])
+def test_allowed_email_domains_rejects_invalid_values(bad: object) -> None:
+    with pytest.raises(ValueError, match="allowed_email_domains"):
+        deny_pii_in_llm_request(allowed_email_domains=bad)  # type: ignore[arg-type]
+
+
+def test_registry_schema_exposes_allowed_email_domains() -> None:
+    entry = next(
+        item
+        for item in POLICY_REGISTRY
+        if str(item["handler"]).endswith("deny_pii_in_llm_request")
+    )
+    properties = entry["params_schema"]["properties"]  # type: ignore[index]
+    assert properties["allowed_email_domains"]["default"] == []
 
 
 # ── Swedish personnummer / samordningsnummer ────────────────────────────────
