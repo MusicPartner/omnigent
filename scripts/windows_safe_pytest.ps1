@@ -60,6 +60,8 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_cli_project_connection.py',
     'tests/server/routes/test_project_connections_api.py',
     'tests/server/test_local_cipher.py',
+    'tests/test_managed_connections.py',
+    'tests/server/routes/test_managed_connections_api.py',
     'tests/inner/test_windows_jobobject_fail_closed_fork.py',
     'tests/inner/test_windows_private_path_fork.py',
     'tests/inner/test_pi_plugin_commands_windows.py',

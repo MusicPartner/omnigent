@@ -1,0 +1,166 @@
+"""``/v1/managed-connections`` and binding them to projects, with real users and admins."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from starlette.requests import HTTPConnection
+
+from omnigent.managed_connections import ManagedConnections
+from omnigent.runtime.agent_cache import AgentCache
+from omnigent.server.app import create_app
+from omnigent.server.auth import AuthProvider
+from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
+from omnigent.stores.artifact_store.local import LocalArtifactStore
+from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
+from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
+from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
+from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
+
+KEY = "sk-live-1234567890abcdef"
+BODY = {"name": "Team A", "gateway_url": "https://gateway.example.com", "api_key": KEY}
+
+
+class _HeaderAuth(AuthProvider):
+    def get_user_id(self, request: HTTPConnection) -> str | None:
+        return request.headers.get("x-test-user")
+
+
+@pytest_asyncio.fixture()
+async def app_and_service(
+    runtime_init: None, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[tuple[FastAPI, ManagedConnections]]:
+    monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
+    artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
+    permissions = SqlAlchemyPermissionStore(db_uri)
+    permissions.ensure_user("root", is_admin=True)
+    permissions.ensure_user("alice")
+    permissions.ensure_user("bob")
+    service = ManagedConnections(CredentialStore(db_uri, LocalSecretCipher(b"k" * 32)))
+    app = create_app(
+        agent_store=SqlAlchemyAgentStore(db_uri),
+        file_store=SqlAlchemyFileStore(db_uri),
+        conversation_store=SqlAlchemyConversationStore(db_uri),
+        artifact_store=artifact_store,
+        agent_cache=AgentCache(artifact_store=artifact_store, cache_dir=tmp_path / "cache"),
+        project_store=SqlAlchemyProjectStore(db_uri),
+        permission_store=permissions,
+        auth_provider=_HeaderAuth(),
+        managed_connections=service,
+    )
+    yield app, service
+
+
+def _as(app: FastAPI, user: str) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"x-test-user": user},
+    )
+
+
+async def test_keys_are_write_only_in_every_response(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+) -> None:
+    app, _ = app_and_service
+    async with _as(app, "alice") as alice:
+        created = await alice.post(
+            "/v1/managed-connections", json={**BODY, "budget_key": "bk-0987654321fedcba"}
+        )
+        assert created.status_code == 200
+        connection_id = created.json()["id"]
+        responses = [
+            created,
+            await alice.get(f"/v1/managed-connections/{connection_id}"),
+            await alice.get("/v1/managed-connections"),
+            await alice.patch(f"/v1/managed-connections/{connection_id}", json={"name": "B"}),
+        ]
+    for response in responses:
+        assert response.status_code == 200
+        assert KEY not in response.text and "bk-0987654321fedcba" not in response.text
+        assert response.headers["cache-control"] == "no-store"
+    assert created.json()["api_key"] == "****cdef"
+    assert created.json()["scope"] == "personal"
+
+
+async def test_personal_is_private_and_shared_is_admin_only(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+) -> None:
+    app, _ = app_and_service
+    async with _as(app, "alice") as alice, _as(app, "bob") as bob, _as(app, "root") as root:
+        mine = (await alice.post("/v1/managed-connections", json=BODY)).json()["id"]
+        assert (await bob.get(f"/v1/managed-connections/{mine}")).status_code == 404
+        assert (await bob.delete(f"/v1/managed-connections/{mine}")).status_code == 404
+
+        refused = await alice.post("/v1/managed-connections", json={**BODY, "shared": True})
+        assert refused.status_code == 403
+        shared = (await root.post("/v1/managed-connections", json={**BODY, "shared": True})).json()
+        assert shared["scope"] == "shared"
+
+        listed = (await bob.get("/v1/managed-connections")).json()["data"]
+        assert [c["id"] for c in listed] == [shared["id"]]
+        assert (
+            await alice.patch(f"/v1/managed-connections/{shared['id']}", json={"name": "x"})
+        ).status_code == 403
+        assert (await alice.delete(f"/v1/managed-connections/{shared['id']}")).status_code == 403
+        assert (
+            await root.patch(f"/v1/managed-connections/{shared['id']}", json={"name": "x"})
+        ).status_code == 200
+        assert (await root.delete(f"/v1/managed-connections/{shared['id']}")).status_code == 200
+        assert (await alice.get(f"/v1/managed-connections/{shared['id']}")).status_code == 404
+
+
+async def test_invalid_input_is_a_400_and_unauthenticated_a_401(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+) -> None:
+    app, _ = app_and_service
+    async with _as(app, "alice") as alice:
+        bad = await alice.post("/v1/managed-connections", json={**BODY, "gateway_url": "ftp://x"})
+        assert bad.status_code == 400 and KEY not in bad.text
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as anon:
+        assert (await anon.get("/v1/managed-connections")).status_code == 401
+
+
+async def test_a_project_binds_a_shared_connection_of_another_user(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+) -> None:
+    app, service = app_and_service
+    async with _as(app, "root") as root, _as(app, "bob") as bob, _as(app, "alice") as alice:
+        shared = (
+            await root.post("/v1/managed-connections", json={**BODY, "shared": True})
+        ).json()["id"]
+        personal = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["codex"]})
+        ).json()["id"]
+        project = (await bob.post("/v1/projects", json={"name": "p"})).json()["id"]
+
+        bound = await bob.put(
+            f"/v1/projects/{project}/connections/claude",
+            json={"source": "managed", "connection_id": shared},
+        )
+        assert bound.status_code == 200
+        assert bound.json()["config"]["connections"]["claude"]["connection_id"] == shared
+        assert KEY not in bound.text
+        assert service.is_bound(shared, user_id="bob")
+
+        # Another user's personal connection is invisible; a family it excludes is refused.
+        other = await bob.put(
+            f"/v1/projects/{project}/connections/codex",
+            json={"source": "managed", "connection_id": personal},
+        )
+        assert other.status_code == 400
+        own_project = (await alice.post("/v1/projects", json={"name": "q"})).json()["id"]
+        wrong_family = await alice.put(
+            f"/v1/projects/{own_project}/connections/claude",
+            json={"source": "managed", "connection_id": personal},
+        )
+        assert wrong_family.status_code == 400

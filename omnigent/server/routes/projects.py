@@ -23,6 +23,7 @@ from fastapi import APIRouter, Query, Request
 from omnigent.entities import Project
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_connections import (
+    ProjectConnectionError,
     connections_from_config,
     with_connection,
     without_connection,
@@ -43,6 +44,18 @@ from omnigent.stores.project_store import ProjectOrderPreference, ProjectStore, 
 
 _DEFAULT_PROJECT_PAGE = 50
 _MAX_PROJECT_PAGE = 200
+
+
+def _require_bindable(
+    request: Request, connection_id: str, family: str, user_id: str | None
+) -> None:
+    """Refuse a binding to a managed connection the caller cannot see or the family cannot use."""
+    service = getattr(request.app.state, "managed_connections_store", None)
+    connection = service.get(connection_id, user_id=user_id) if service is not None else None
+    if connection is None:
+        raise ProjectConnectionError("Managed connection not found")
+    if family not in connection.harnesses:
+        raise ProjectConnectionError(f"The managed connection does not allow {family} sessions")
 
 
 def _to_response(project: Project) -> dict[str, Any]:
@@ -253,6 +266,11 @@ def create_projects_router(
             if raw is None
             else with_connection(current.config, family, raw)
         )
+        bound = connections_from_config(config).get(family) if raw is not None else None
+        if bound is not None and bound.managed:
+            await asyncio.to_thread(
+                _require_bindable, request, str(bound.connection_id), family, user_id
+            )
         project = await asyncio.to_thread(
             project_store.update, project_id, user_id=user_id, config=config
         )

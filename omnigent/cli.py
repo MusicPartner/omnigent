@@ -5206,6 +5206,10 @@ def server(
 
     mcp_registry = build_mcp_registry_from_env(db_uri)
 
+    from omnigent.managed_connections import build_managed_connections
+
+    managed_connections = build_managed_connections(db_uri)
+
     # Accounts mode ergonomics: when accounts mode is selected
     # (OMNIGENT_AUTH_ENABLED=1 without OIDC config, or an explicit
     # OMNIGENT_AUTH_PROVIDER=accounts), supply sensible defaults
@@ -5288,6 +5292,7 @@ def server(
         github_config=github_config,
         github_store=github_store,
         mcp_registry=mcp_registry,
+        managed_connections=managed_connections,
         databricks_config=databricks_config,
         databricks_store=databricks_store,
         server_config=server_config,

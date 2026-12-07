@@ -1959,6 +1959,7 @@ def create_app(
     databricks_config: Any | None = None,  # DatabricksConfig — Databricks Connect
     databricks_store: Any | None = None,  # DatabricksConnectionStore — Databricks Connect
     mcp_registry: Any | None = None,
+    managed_connections: Any | None = None,  # ManagedConnections — server-managed gateway keys
     mcp_gateway_backend: McpGatewayBackend | None = None,
     sharing_mode: SharingMode | Callable[[], SharingMode] | None = None,
     public_sharing: bool | Callable[[], bool] | None = None,
@@ -2745,6 +2746,11 @@ def create_app(
     app.state.mcp_gateway_backend = mcp_gateway_backend
     app.state.mcp_registry = mcp_registry
     app.state.mcp_registry_auth = auth_provider
+    # The host credential broker looks stores up as ``<provider>_store``.
+    app.state.managed_connections_store = managed_connections
+    app.state.managed_connections_client = None
+    if managed_connections is not None:
+        managed_connections.project_store = project_store
     app.state.runner_tunnel_tokens = runner_tunnel_tokens
 
     def _admit_host_launch(
@@ -5918,6 +5924,17 @@ def create_app(
             create_host_credentials_router(host_store),
             prefix="/v1",
             tags=["hosts"],
+        )
+
+    if managed_connections is not None:
+        from omnigent.server.routes.managed_connections import create_managed_connections_router
+
+        app.include_router(
+            create_managed_connections_router(
+                managed_connections, auth_provider, permission_store
+            ),
+            prefix="/v1",
+            tags=["managed_connections"],
         )
 
     if mcp_registry is not None:

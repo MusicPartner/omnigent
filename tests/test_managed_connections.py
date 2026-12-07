@@ -1,0 +1,230 @@
+"""Server-managed connections: validation, masking, scopes and the stored form."""
+
+from __future__ import annotations
+
+import pytest
+
+from omnigent.errors import ErrorCode
+from omnigent.managed_connections import (
+    ManagedConnectionError,
+    ManagedConnections,
+    mask_secret,
+)
+from omnigent.project_connections import (
+    ProjectConnectionError,
+    apply_connection_to_launch_args,
+    managed_connection_id,
+    parse_connection,
+    routed_family,
+    with_connection,
+)
+from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
+from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
+
+KEY = "sk-live-1234567890abcdef"
+BODY = {"name": "Team A", "gateway_url": "https://gateway.example.com/", "api_key": KEY}
+
+
+@pytest.fixture
+def service(db_uri: str) -> ManagedConnections:
+    return ManagedConnections(CredentialStore(db_uri, LocalSecretCipher(b"k" * 32)))
+
+
+def test_mask_never_reveals_a_short_key() -> None:
+    assert mask_secret(None) is None
+    assert mask_secret("short-key") == "****"
+    assert mask_secret(KEY) == "****cdef"
+
+
+def test_create_returns_only_masked_keys(service: ManagedConnections) -> None:
+    created = service.create(
+        {**BODY, "budget_key": "bk-0987654321fedcba", "route": "/v1/router/", "models": ["m1"]},
+        user_id="alice",
+        allow_shared=False,
+    )
+    shown = created.to_response()
+    assert shown["api_key"] == "****cdef" and shown["budget_key"] == "****dcba"
+    assert KEY not in repr(shown) and "bk-0987" not in repr(shown)
+    assert shown["gateway_url"] == "https://gateway.example.com"
+    assert created.base_url == "https://gateway.example.com/v1/router"
+    assert shown["models"] == [{"id": "m1"}] and shown["scope"] == "personal"
+
+
+def test_secret_is_encrypted_at_rest_and_readable_through_secrets(
+    service: ManagedConnections, db_uri: str
+) -> None:
+    created = service.create(BODY, user_id="alice", allow_shared=False)
+    from sqlalchemy import text
+
+    from omnigent.db.utils import get_or_create_engine
+
+    with get_or_create_engine(db_uri).connect() as conn:
+        stored = conn.execute(text("SELECT secret_enc, metadata_json FROM connections")).one()
+    assert KEY not in stored[0] and KEY not in stored[1]
+    secrets = service.secrets(created.id, user_id="alice")
+    assert secrets is not None and secrets.api_key == KEY and secrets.budget_key is None
+    assert KEY not in repr(secrets)
+    assert service.secrets(created.id, user_id="bob") is None
+
+
+def test_personal_connections_are_private_and_shared_ones_visible(
+    service: ManagedConnections,
+) -> None:
+    mine = service.create(BODY, user_id="alice", allow_shared=False)
+    shared = service.create(
+        {**BODY, "name": "Team", "shared": True}, user_id="root", allow_shared=True
+    )
+    assert [c.id for c in service.list(user_id="alice")] == sorted(
+        [mine.id, shared.id], key=lambda i: {mine.id: "Team A", shared.id: "Team"}[i].lower()
+    )
+    assert [c.id for c in service.list(user_id="bob")] == [shared.id]
+    assert service.get(mine.id, user_id="bob") is None
+    assert service.get(shared.id, user_id="bob") is not None
+    assert service.secrets(shared.id, user_id="bob").api_key == KEY
+
+
+def test_only_admins_create_or_change_shared(service: ManagedConnections) -> None:
+    with pytest.raises(ManagedConnectionError) as refused:
+        service.create({**BODY, "shared": True}, user_id="alice", allow_shared=False)
+    assert refused.value.code == ErrorCode.FORBIDDEN
+    shared = service.create({**BODY, "shared": True}, user_id="root", allow_shared=True)
+    with pytest.raises(ManagedConnectionError, match="administrators"):
+        service.update(shared.id, {"name": "x"}, user_id="alice", is_admin=False)
+    with pytest.raises(ManagedConnectionError, match="administrators"):
+        service.delete(shared.id, user_id="alice", is_admin=False)
+    assert service.update(shared.id, {"name": "x"}, user_id="root", is_admin=True).name == "x"
+    assert service.delete(shared.id, user_id="root", is_admin=True)
+    assert service.get(shared.id, user_id="alice") is None
+
+
+def test_update_keeps_omitted_keys_and_clears_budget_key(service: ManagedConnections) -> None:
+    created = service.create(
+        {**BODY, "budget_key": "bk-0987654321fedcba"}, user_id="a", allow_shared=False
+    )
+    renamed = service.update(created.id, {"name": "Renamed"}, user_id="a", is_admin=False)
+    assert renamed.name == "Renamed" and renamed.api_key_masked == "****cdef"
+    assert renamed.budget_key_masked == "****dcba"
+    rotated = service.update(
+        created.id,
+        {"api_key": "sk-new-0000000000zzzz", "budget_key": None},
+        user_id="a",
+        is_admin=False,
+    )
+    assert rotated.api_key_masked == "****zzzz" and rotated.budget_key_masked is None
+    assert service.secrets(created.id, user_id="a").api_key == "sk-new-0000000000zzzz"
+    assert service.update("0" * 32, {"name": "x"}, user_id="a", is_admin=False) is None
+    with pytest.raises(ManagedConnectionError, match="scope"):
+        service.update(created.id, {"shared": True}, user_id="a", is_admin=True)
+
+
+@pytest.mark.parametrize(
+    ("patch", "message"),
+    [
+        ({"gateway_url": "ftp://x"}, "http"),
+        ({"gateway_url": "https://user:pw@gateway.example.com"}, "credentials"),
+        ({"gateway_url": "https://gateway.example.com?k=1"}, "query"),
+        ({"api_key": "has space"}, "single-line"),
+        ({"api_key": ""}, "single-line"),
+        ({"backend": "other"}, "backend"),
+        ({"route": "no-slash"}, "route"),
+        ({"route": "/a?b"}, "route"),
+        ({"harnesses": ["pi"]}, "harnesses"),
+        ({"models": [{"id": "ok", "extra": 1}]}, "Unknown model field"),
+        ({"models": [{"id": "a", "default": True}, {"id": "b", "default": True}]}, "default"),
+        ({"models": [{"id": "bad id"}]}, "model needs an id"),
+        ({"unknown": 1}, "Unknown connection field"),
+    ],
+)
+def test_invalid_input_is_refused_without_echoing_the_key(
+    service: ManagedConnections, patch: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ManagedConnectionError, match=message) as refused:
+        service.create({**BODY, **patch}, user_id="a", allow_shared=False)
+    assert KEY not in str(refused.value)
+
+
+def test_missing_key_is_refused(service: ManagedConnections) -> None:
+    with pytest.raises(ManagedConnectionError, match="api_key"):
+        service.create(
+            {"name": "n", "gateway_url": "https://gateway.example.com"},
+            user_id="a",
+            allow_shared=False,
+        )
+
+
+def test_single_user_mode_uses_the_local_owner(service: ManagedConnections) -> None:
+    created = service.create(BODY, user_id=None, allow_shared=True)
+    assert service.get(created.id, user_id=None) is not None
+    assert created.owner == "local"
+
+
+class _Projects:
+    def __init__(self, *configs: dict[str, object]) -> None:
+        self._configs = configs
+
+    def list(self, *, user_id: str | None):
+        return [type("P", (), {"config": c})() for c in self._configs]
+
+
+def test_is_bound_looks_at_the_users_projects(service: ManagedConnections) -> None:
+    assert not service.is_bound("a" * 32, user_id="alice")
+    service.project_store = _Projects(
+        {"connections": {"claude": {"source": "managed", "connection_id": "a" * 32}}}, {}
+    )
+    assert service.is_bound("a" * 32, user_id="alice")
+    assert not service.is_bound("b" * 32, user_id="alice")
+
+
+CID = "c" * 32
+
+
+def test_project_binding_stores_the_reference_only() -> None:
+    config = with_connection({}, "claude", {"source": "managed", "connection_id": CID})
+    assert config["connections"]["claude"] == {
+        "source": "managed",
+        "enforce": True,
+        "connection_id": CID,
+    }
+    assert managed_connection_id(config, "claude") == CID
+    assert managed_connection_id(config, "codex") is None
+    connection = parse_connection("codex", {"source": "managed", "connection_id": CID})
+    assert connection.managed and connection.launch_args() == []
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"source": "managed"},
+        {"source": "managed", "connection_id": "not-an-id"},
+        {"source": "managed", "connection_id": CID, "codex_profile": "p"},
+        {"source": "managed", "connection_id": CID, "api_key": "sk"},
+        {"source": "harness-native", "connection_id": CID, "codex_profile": "p"},
+    ],
+)
+def test_bad_managed_bindings_are_refused(raw: dict[str, object]) -> None:
+    with pytest.raises(ProjectConnectionError):
+        parse_connection("codex", raw)
+
+
+def test_managed_binding_adds_no_launch_flag_and_routes_native_sessions() -> None:
+    config = with_connection({}, "codex", {"source": "managed", "connection_id": CID})
+    args = apply_connection_to_launch_args(
+        project_config=config, harness="codex-native", executor_auth=None, launch_args=["--x"]
+    )
+    assert args == ["--x"]
+    assert (
+        routed_family(
+            project_config=config, harness="codex-native", executor_auth=None, launch_args=args
+        )
+        == "codex"
+    )
+    assert (
+        routed_family(
+            project_config=config, harness="claude-native", executor_auth=None, launch_args=args
+        )
+        is None
+    )
+    with pytest.raises(ProjectConnectionError, match="cannot be applied"):
+        apply_connection_to_launch_args(
+            project_config=config, harness="codex", executor_auth=None, launch_args=None
+        )

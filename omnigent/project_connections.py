@@ -26,6 +26,7 @@ from omnigent.errors import ErrorCode, OmnigentError
 
 CONNECTIONS_KEY = "connections"
 SOURCE_HARNESS_NATIVE = "harness-native"
+SOURCE_MANAGED = "managed"
 PROJECT_REQUIRED_ENV = "OMNIGENT_PROJECT_REQUIRED"
 
 HarnessFamily = Literal["claude", "codex"]
@@ -43,9 +44,11 @@ _CONNECTION_FIELDS = {
     "enforce",
     "models",
     "isolate_config",
+    "connection_id",
 }
 _MAX_MODELS = 64
 _MAX_MODEL_ID = 200
+_CONNECTION_ID = re.compile(r"^[0-9a-f]{32}$")
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _MAX_SETTINGS_PATH = 1024
 
@@ -72,6 +75,8 @@ class ProjectConnection:
         them from the profile or settings file.
     :param isolate_config: Give each routed session its own harness config
         directory, without the user's credential files.
+    :param connection_id: Id of a server-managed connection; its key reaches the
+        harness through the credential broker, never through the project.
     """
 
     family: HarnessFamily
@@ -80,14 +85,22 @@ class ProjectConnection:
     enforce: bool = True
     models: tuple[str, ...] = ()
     isolate_config: bool = True
+    connection_id: str | None = None
+
+    @property
+    def managed(self) -> bool:
+        """Whether this binds a server-managed connection."""
+        return self.connection_id is not None
 
     def as_config(self) -> dict[str, Any]:
         """The stored form, as kept under the project's ``connections``."""
         stored: dict[str, Any] = {
-            "source": SOURCE_HARNESS_NATIVE,
+            "source": SOURCE_MANAGED if self.managed else SOURCE_HARNESS_NATIVE,
             "enforce": self.enforce,
             "isolate_config": self.isolate_config,
         }
+        if self.connection_id is not None:
+            stored["connection_id"] = self.connection_id
         if self.codex_profile is not None:
             stored["codex_profile"] = self.codex_profile
         if self.claude_settings is not None:
@@ -97,7 +110,9 @@ class ProjectConnection:
         return stored
 
     def launch_args(self) -> list[str]:
-        """The harness CLI flag that selects this connection."""
+        """The harness CLI flag that selects this connection; none for a managed one."""
+        if self.managed:
+            return []
         if self.family == "codex":
             return ["--profile", str(self.codex_profile)]
         return ["--settings", str(self.claude_settings)]
@@ -152,9 +167,21 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
             "references to the harness's own configuration, never keys."
         )
     source = raw.get("source", SOURCE_HARNESS_NATIVE)
-    if source != SOURCE_HARNESS_NATIVE:
+    if source == SOURCE_MANAGED:
+        connection_id = raw.get("connection_id")
+        enforce = raw.get("enforce", True)
+        if not isinstance(connection_id, str) or not _CONNECTION_ID.match(connection_id):
+            raise ProjectConnectionError("connection_id must be the id of a managed connection")
+        if raw.get("codex_profile") is not None or raw.get("claude_settings") is not None:
+            raise ProjectConnectionError(
+                f"A managed {family} connection cannot also name a profile or settings file"
+            )
+        if not isinstance(enforce, bool):
+            raise ProjectConnectionError("enforce must be true or false")
+        return ProjectConnection(family, enforce=enforce, connection_id=connection_id)
+    if source != SOURCE_HARNESS_NATIVE or raw.get("connection_id") is not None:
         raise ProjectConnectionError(
-            f"Unsupported {family} connection source {source!r}; only harness-native is available"
+            f"Unsupported {family} connection source {source!r}; use harness-native or managed"
         )
     profile = raw.get("codex_profile")
     settings = raw.get("claude_settings")
@@ -384,6 +411,9 @@ def routed_family(
     connection = connections_from_config(project_config).get(family)
     if connection is None:
         return None
+    if connection.managed:
+        # Delivered through the environment; no launch flag to look for.
+        return family
     selector = "--profile" if family == "codex" else "--settings"
     flags = ("--profile", "-p") if family == "codex" else ("--settings",)
     chosen = connection.launch_args()[1]
@@ -396,6 +426,22 @@ def routed_family(
         if arg == f"{selector}={chosen}":
             return family
     return None
+
+
+#: Session label naming the managed connection whose key the runner fetches at start.
+MANAGED_CONNECTION_LABEL_KEY = "omnigent.managed_connection"
+
+
+def managed_connection_id(
+    project_config: Mapping[str, Any] | None, family: HarnessFamily | None
+) -> str | None:
+    """The managed connection a project binds for *family*, or ``None``.
+
+    :param project_config: The project's ``config`` object.
+    :param family: ``"claude"`` or ``"codex"``.
+    """
+    connection = connections_from_config(project_config).get(family) if family else None
+    return connection.connection_id if connection is not None else None
 
 
 def ambient_credentials_to_strip(label_value: str | None) -> tuple[str, ...]:
@@ -477,4 +523,4 @@ def apply_connection_to_launch_args(
                 f"conflicts with the project's enforced {family} connection."
             )
         return args
-    return [*current, *connection.launch_args()]
+    return [*current, *connection.launch_args()] if not connection.managed else args
