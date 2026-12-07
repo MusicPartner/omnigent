@@ -1568,6 +1568,33 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         _thread_timeout_on_windows(item)
 
 
+# Captured at import, before any test points HOME at a fake home.
+_REAL_HOME = Path.home().resolve()
+_REAL_HOME_SKILL_DIRS = frozenset(
+    _REAL_HOME / dotdir / "skills" for dotdir in (".agents", ".claude")
+)
+
+
+@pytest.fixture(autouse=True)
+def _hide_real_user_skills(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's own skills out of discovery.
+
+    Pytest's temp folders sit under the user profile on Windows, so the ancestor walk from
+    a test workspace reaches the real ``~/.agents/skills``. Tests that set a fake home
+    still see that fake home's skills.
+    """
+    from omnigent.spec import skill_sources
+
+    discover = skill_sources._discover_skills
+
+    def discover_skipping_real_home(skills_dir: Path, *args: object, **kwargs: object) -> list:
+        if skills_dir.resolve() in _REAL_HOME_SKILL_DIRS:
+            return []
+        return discover(skills_dir, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(skill_sources, "_discover_skills", discover_skipping_real_home)
+
+
 @pytest.fixture(autouse=True)
 def _hide_host_copilot_cli_login(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory

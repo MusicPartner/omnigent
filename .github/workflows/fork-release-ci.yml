@@ -763,6 +763,7 @@ jobs:
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
           tests/scripts/test_junit_summary.py
+          tests/test_fork_test_isolation.py
           -n 0 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
       # Exercise the full selection with native memory diagnostics.

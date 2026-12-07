@@ -118,6 +118,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/routes/test_runner_boot_extension_fork.py',
     'tests/test_native_cost_popup_windows.py',
     'tests/scripts/test_junit_summary.py',
+    'tests/test_fork_test_isolation.py',
     'tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity',
     '-m', 'not posix_only',
     '-p', 'no:cacheprovider', '-q'
