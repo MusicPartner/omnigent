@@ -8,9 +8,11 @@ Python. Each callable follows the :class:`PolicyEvent` →
 
 from __future__ import annotations
 
+import datetime as _datetime
 import hashlib as _hashlib
 import json as _json
 import re as _re
+from collections.abc import Callable
 from typing import Literal
 
 from omnigent.native.permission_modes import (
@@ -935,14 +937,22 @@ def enforce_sandbox(
 # these as a multi-select checklist; authors never write raw regex.
 _PII_CATEGORY_PATTERNS: dict[str, _re.Pattern[str]] = {
     "ssn": _re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
-    "credit_card": _re.compile(r"\b(?:\d[ -]*?){13,19}\b"),
+    "credit_card": _re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?!\d)"),
     "email": _re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b"),
-    # Phone: international (+cc ...) and common local formats
-    # (US, UK, JP, DE, etc.) in a single pattern.
+    # Swedish personnummer / samordningsnummer: YYMMDD[-+]NNNN or YYYYMMDD[-+]?NNNN.
+    "se_personnummer": _re.compile(r"(?<![\w+-])(?:\d{6}[-+]\d{4}|\d{8}[-+]?\d{4})(?!\w)"),
+    # Swedish organisationsnummer: NNNNNN-NNNN.
+    "se_orgnr": _re.compile(r"(?<![\w+-])\d{6}-\d{4}(?!\w)"),
+    # Swedish phone: +46 / 0046 international, or national 0-prefixed with separators.
+    "se_phone": _re.compile(
+        r"(?<![\w+-])(?:(?:\+|00)46[\s-]?\(?0?\)?[\s-]?|0)[1-9]\d?(?:[\s-]?\d){6,8}(?!\w)"
+    ),
+    # Phone: international (+cc ...) and common local formats (US, UK, JP, DE, etc.).
+    # Local formats need separators and must not sit inside a longer token.
     "phone": _re.compile(
-        r"\+\d{1,3}[-.\s]?\(?\d{1,4}\)?[-.\s]?\d{1,4}[-.\s]?\d{1,9}\b"
-        r"|\b\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b"
-        r"|\b0\d{1,4}[-.\s]?\d{2,4}[-.\s]?\d{3,4}\b"
+        r"(?<![\w+])\+\d{1,3}[-.\s]?\(?\d{1,4}\)?[-.\s]?\d{1,4}[-.\s]?\d{1,9}(?!\w)"
+        r"|(?<![\w-])(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}(?!\w)"
+        r"|(?<![\w-])0\d{1,4}[-.\s]\d{2,4}(?:[-.\s]?\d{2,4}){1,2}(?!\w)"
     ),
 }
 
@@ -951,7 +961,99 @@ _PII_CATEGORY_LABELS: dict[str, str] = {
     "ssn": "Social Security Number (US)",
     "credit_card": "Credit Card Number",
     "email": "Email Address",
+    "se_personnummer": "Personnummer / Samordningsnummer (SE)",
+    "se_orgnr": "Organisationsnummer (SE)",
+    "se_phone": "Phone Number (SE)",
     "phone": "Phone Number",
+}
+
+# Domains whose addresses are never personal: reserved example domains and
+# GitHub's privacy-preserving commit address.
+_PII_ALLOWED_EMAIL_DOMAINS = (
+    "example.com",
+    "example.org",
+    "example.net",
+    "users.noreply.github.com",
+)
+
+
+def _digits_pass_luhn(digits: str) -> bool:
+    """Return whether *digits* satisfy the Luhn checksum (last digit is the check digit)."""
+    total = 0
+    for position, char in enumerate(reversed(digits)):
+        value = int(char)
+        if position % 2 == 1:
+            value *= 2
+            if value > 9:
+                value -= 9
+        total += value
+    return total % 10 == 0
+
+
+def _is_real_date(year: int, month: int, day: int) -> bool:
+    """Return whether the calendar date exists."""
+    try:
+        _datetime.date(year, month, day)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_card_number(match: _re.Match[str]) -> bool:
+    digits = _re.sub(r"\D", "", match.group())
+    return 13 <= len(digits) <= 19 and _digits_pass_luhn(digits)
+
+
+def _is_personal_email(match: _re.Match[str]) -> bool:
+    """Return True unless the address is in an allow-listed domain."""
+    domain = match.group().rsplit("@", 1)[-1].lower()
+    return not any(
+        domain == allowed or domain.endswith("." + allowed)
+        for allowed in _PII_ALLOWED_EMAIL_DOMAINS
+    )
+
+
+def _is_personnummer(match: _re.Match[str]) -> bool:
+    """Validate date (samordningsnummer adds 60 to the day) and Luhn check digit."""
+    digits = _re.sub(r"\D", "", match.group())
+    if len(digits) == 12:
+        if digits[:2] not in ("18", "19", "20"):
+            return False
+        years = [int(digits[:4])]
+        digits = digits[2:]
+    else:
+        if "-" not in match.group() and "+" not in match.group():
+            return False
+        years = [1900 + int(digits[:2]), 2000 + int(digits[:2])]
+    month, day = int(digits[2:4]), int(digits[4:6])
+    if day > 60:
+        day -= 60
+    return any(_is_real_date(year, month, day) for year in years) and _digits_pass_luhn(digits)
+
+
+def _is_orgnr(match: _re.Match[str]) -> bool:
+    """Third digit >= 2 (cannot be a date) and a valid Luhn check digit."""
+    digits = _re.sub(r"\D", "", match.group())
+    return int(digits[2]) >= 2 and _digits_pass_luhn(digits)
+
+
+def _is_se_phone(match: _re.Match[str]) -> bool:
+    """Require a ``+46``/``0046`` prefix or separators, and a plausible length."""
+    text = match.group()
+    digits = _re.sub(r"\D", "", text)
+    if text.startswith(("+46", "0046")):
+        national = digits[4:] if text.startswith("0046") else digits[2:]
+        return 7 <= len(national.lstrip("0")) <= 9
+    return bool(_re.search(r"[\s-]", text)) and 8 <= len(digits) <= 10
+
+
+# Per-category match filters: a regex hit counts as PII only when this returns True.
+_PII_MATCH_VALIDATORS: dict[str, Callable[[_re.Match[str]], bool]] = {
+    "credit_card": _is_card_number,
+    "email": _is_personal_email,
+    "se_personnummer": _is_personnummer,
+    "se_orgnr": _is_orgnr,
+    "se_phone": _is_se_phone,
 }
 
 
@@ -1039,7 +1141,11 @@ def deny_pii_in_llm_request(
         :returns: DENY/ASK if PII found, ALLOW otherwise.
         """
         for category, regex in selected.items():
-            match = regex.search(text)
+            validator = _PII_MATCH_VALIDATORS.get(category)
+            match = next(
+                (m for m in regex.finditer(text) if validator is None or validator(m)),
+                None,
+            )
             if match:
                 label = _PII_CATEGORY_LABELS.get(category, category)
                 return {
@@ -1187,7 +1293,8 @@ POLICY_REGISTRY: list[dict[str, object]] = [
         "kind": "factory",
         "name": "Deny PII in LLM Requests",
         "description": "Scans user messages and LLM request prompts for PII "
-        "(SSN, credit card, email, phone). Works with all harnesses.",
+        "(SSN, credit card, email, phone, Swedish personnummer, organisationsnummer "
+        "and phone). Works with all harnesses.",
         "params_schema": {
             "type": "object",
             "properties": {
@@ -1195,11 +1302,11 @@ POLICY_REGISTRY: list[dict[str, object]] = [
                     "type": "array",
                     "items": {
                         "type": "string",
-                        "enum": ["ssn", "credit_card", "email", "phone"],
+                        "enum": list(_PII_CATEGORY_LABELS),
                     },
                     "uniqueItems": True,
                     "description": "PII categories to scan for. Leave empty to enable all.",
-                    "default": ["ssn", "credit_card", "email", "phone"],
+                    "default": list(_PII_CATEGORY_LABELS),
                 },
                 "action": {
                     "type": "string",

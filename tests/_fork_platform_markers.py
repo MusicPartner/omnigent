@@ -1464,6 +1464,15 @@ MARKER_ENTRIES = MARKER_ENTRIES + tuple(
     )
     for case in _W202_HEREDOC_CASES
 )
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/policies/builtins/test_safety_pii.py::test_denies_email_in_system_prompt",
+        "skip",
+        "upstream expects a reserved example.com address to be refused; the fork allow-lists it "
+        "(covered by tests/policies/builtins/test_safety_pii_fork.py)",
+    ),
+)
 
 
 def _matches(nodeid: str, target: str) -> bool:

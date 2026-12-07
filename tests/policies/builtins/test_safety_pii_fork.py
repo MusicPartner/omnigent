@@ -1,0 +1,162 @@
+"""PII policy accuracy (false positives) and Swedish PII categories.
+
+Numbers are public test values or generated to pass the check digit; none
+belongs to a real person.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from omnigent.policies.builtins.safety import (
+    _PII_CATEGORY_LABELS,
+    _digits_pass_luhn,
+    deny_pii_in_llm_request,
+)
+from tests.policies.builtins.helpers import llm_request_event
+
+
+def _verdict(text: str, pii_types: list[str] | None = None) -> str:
+    policy = deny_pii_in_llm_request(pii_types=pii_types)
+    return policy(llm_request_event(last_user_message=text))["result"]
+
+
+def test_luhn_checksum() -> None:
+    """The documented test card number passes; a one-digit change fails."""
+    assert _digits_pass_luhn("4242424242424242")
+    assert not _digits_pass_luhn("4242424242424241")
+
+
+# ── False positives ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "session 03949572 started",
+        "ids 03949572 and 0123456789",
+        "commit ab03-1234-5678 merged",
+        "uuid 0f3a-4b21-0123456789ab",
+    ],
+    ids=["id-prefix", "bare-digits", "hex-token", "alnum-token"],
+)
+def test_phone_ignores_digit_fragments_and_tokens(text: str) -> None:
+    assert _verdict(text, ["phone"]) == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    "card", ["4111 1111 1111 1111", "4242-4242-4242-4242", "5555555555554444"]
+)
+def test_credit_card_with_valid_checksum_is_denied(card: str) -> None:
+    assert _verdict(f"card {card}", ["credit_card"]) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "number", ["4111 1111 1111 1112", "1234567890123456", "20261207123456789"]
+)
+def test_credit_card_with_bad_checksum_is_allowed(number: str) -> None:
+    assert _verdict(f"ref {number}", ["credit_card"]) == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "12345+someone@users.noreply.github.com",
+        "dev@example.com",
+        "dev@mail.example.org",
+        "dev@example.net",
+    ],
+)
+def test_email_allow_list(address: str) -> None:
+    assert _verdict(f"identity {address}", ["email"]) == "ALLOW"
+
+
+@pytest.mark.parametrize("address", ["dev@example.com.evil.test", "dev@notexample.com", "a@b.se"])
+def test_email_outside_allow_list_is_denied(address: str) -> None:
+    assert _verdict(f"identity {address}", ["email"]) == "DENY"
+
+
+# ── Swedish personnummer / samordningsnummer ────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "number",
+    ["811218-9876", "19811218-9876", "198112189876", "811218+9876", "701063-2391"],
+    ids=["short", "long-dash", "long-bare", "century-plus", "samordning"],
+)
+def test_personnummer_valid_is_denied(number: str) -> None:
+    assert _verdict(f"id {number}", ["se_personnummer"]) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "811218-9877",  # wrong check digit
+        "811318-9876",  # month 13
+        "810230-9876",  # 30 February
+        "8112189876",  # bare 10 digits: no separator
+        "21811218-9876",  # century outside 18-20
+        "a811218-9876",  # part of a token
+    ],
+)
+def test_personnummer_invalid_is_allowed(number: str) -> None:
+    assert _verdict(f"id {number}", ["se_personnummer"]) == "ALLOW"
+
+
+# ── Swedish organisationsnummer ─────────────────────────────────────────────
+
+
+def test_orgnr_valid_is_denied() -> None:
+    assert _verdict("company 556000-4615", ["se_orgnr"]) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "number",
+    ["556000-4616", "5560004615", "811218-9876"],
+    ids=["bad-check-digit", "no-separator", "personnummer-third-digit-low"],
+)
+def test_orgnr_invalid_is_allowed(number: str) -> None:
+    assert _verdict(f"company {number}", ["se_orgnr"]) == "ALLOW"
+
+
+def test_personnummer_is_not_reported_as_orgnr() -> None:
+    """The two categories are disjoint on the third digit."""
+    assert _verdict("id 811218-9876", ["se_orgnr"]) == "ALLOW"
+
+
+# ── Swedish phone numbers ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "+46 70 123 45 67",
+        "+46701234567",
+        "0046 70-123 45 67",
+        "+46 (0)8 123 456 78",
+        "070-123 45 67",
+        "08-123 456 78",
+        "031 123 45 67",
+    ],
+)
+def test_swedish_phone_is_denied(number: str) -> None:
+    assert _verdict(f"call {number}", ["se_phone"]) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["0701234567", "03949572", "+46 12", "ab070-123 45 67", "+4670123"],
+    ids=["bare-national", "id-prefix", "too-short", "token", "short-intl"],
+)
+def test_swedish_phone_fragments_are_allowed(text: str) -> None:
+    assert _verdict(f"ref {text}", ["se_phone"]) == "ALLOW"
+
+
+# ── Category registration ───────────────────────────────────────────────────
+
+
+def test_new_categories_are_in_the_default_set() -> None:
+    """Default (no ``pii_types``) scans the Swedish categories, and old keys still work."""
+    assert {"se_personnummer", "se_orgnr", "se_phone"} <= set(_PII_CATEGORY_LABELS)
+    assert _verdict("id 811218-9876") == "DENY"
+    assert _verdict("SSN 123-45-6789", ["ssn"]) == "DENY"
