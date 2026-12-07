@@ -80,6 +80,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/host/test_windows_worktree_create.py',
     'tests/inner/test_copilot_executor_hook.py',
     'tests/harnesses/claude_native/test_bridge_patches_windows.py',
+    'tests/harnesses/claude_native/test_windows_diagnostics.py',
     'tests/harnesses/test_windows_atomic_writes.py',
     'tests/harnesses/codex_native/test_hook_windows_dialect.py',
     'tests/inner/test_acp_executor_windows.py',
