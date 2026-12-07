@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -52,7 +53,13 @@ def _executor(
     ("command", "expected"),
     [
         ("copilot --acp", True),
-        ("C:\\Tools\\copilot.exe --acp", True),
+        pytest.param(
+            "C:\\Tools\\copilot.exe --acp",
+            True,
+            marks=pytest.mark.skipif(
+                os.name != "nt", reason="a Windows path splits only on Windows"
+            ),
+        ),
         ('"C:/Program Files/gh/copilot.cmd" --acp', True),
         ("goose acp", False),
         ("copilot-helper --acp", False),

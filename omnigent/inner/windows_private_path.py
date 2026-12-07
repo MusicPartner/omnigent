@@ -17,6 +17,7 @@ from pathlib import Path
 from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 
 _FILE_OBJECT = 1
+_OWNER_SECURITY_INFORMATION = 0x1
 _DACL_SECURITY_INFORMATION = 0x4
 _PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
 _SECURITY_DESCRIPTOR_REVISION = 1
@@ -51,6 +52,14 @@ def protect_private_path(path: Path, *, directory: bool) -> None:
                 descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
             )
         )
+        # An elevated process creates files owned by Administrators; take ownership so the
+        # owner check below passes for the current user.
+        owner_sid, owner_defaulted = pointer(), wintypes.BOOL()
+        owner._check(
+            owner.security.GetSecurityDescriptorOwner(
+                descriptor, ctypes.byref(owner_sid), ctypes.byref(owner_defaulted)
+            )
+        )
         owner.security.SetNamedSecurityInfoW.argtypes = [
             wintypes.LPWSTR,
             ctypes.c_int,
@@ -64,8 +73,10 @@ def protect_private_path(path: Path, *, directory: bool) -> None:
         result = owner.security.SetNamedSecurityInfoW(
             str(path),
             _FILE_OBJECT,
-            _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION,
-            None,
+            _OWNER_SECURITY_INFORMATION
+            | _DACL_SECURITY_INFORMATION
+            | _PROTECTED_DACL_SECURITY_INFORMATION,
+            owner_sid,
             None,
             dacl,
             None,
