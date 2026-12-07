@@ -428,6 +428,7 @@ jobs:
           tests/test_acp_cli_harnesses_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
+          tests/inner/test_windows_jobobject_fail_closed_fork.py
           tests/inner/test_windows_private_path_fork.py
           tests/test_windows_reparse_fork.py
           tests/inner/test_claude_sdk_windows.py
@@ -728,6 +729,7 @@ jobs:
           tests/test_acp_cli_harnesses_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
+          tests/inner/test_windows_jobobject_fail_closed_fork.py
           tests/inner/test_windows_private_path_fork.py
           tests/test_windows_reparse_fork.py
           tests/inner/test_claude_sdk_windows.py

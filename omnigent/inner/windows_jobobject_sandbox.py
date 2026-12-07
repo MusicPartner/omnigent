@@ -6,7 +6,7 @@ The Windows platform default. Unlike the Linux (``bwrap``) and macOS
 mount namespaces / SBPL filesystem isolation *before* exec, Windows has no
 equivalent OS primitive for filesystem or network isolation. What Windows
 *does* provide is the **Job Object**: a kernel container that owns a set of
-processes, enforces resource limits, and — with
+processes, can enforce resource limits, and — with
 ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` — guarantees the whole process tree is
 terminated when the last handle to the job closes.
 
@@ -14,8 +14,9 @@ So this backend trades a different set of guarantees than its POSIX siblings:
 
 - **Provided**: process-tree containment (the helper and every descendant are
   killed together when Omnigent closes the job handle, including on an
-  unexpected Omnigent crash, since the OS closes handles of dead processes) and
-  optional CPU/memory ceilings.
+  unexpected Omnigent crash, since the OS closes handles of dead processes).
+  No CPU or memory limits are set; only kill-on-close is. If the helper cannot
+  be assigned to the job, the launch fails.
 - **NOT provided**: filesystem isolation (read/write roots), network isolation,
   or syscall filtering. ``read_paths`` / ``write_paths`` / ``allow_network`` in
   the spec are therefore *advisory* here and not enforced — see the one-time
@@ -62,8 +63,8 @@ def _warn_no_fs_isolation_once() -> None:
     warning a single time rather than once per spawned helper.
     """
     _LOGGER.warning(
-        "windows_jobobject provides process-tree containment + resource "
-        "limits only; it does NOT isolate the filesystem or network. "
+        "windows_jobobject provides process-tree containment only; "
+        "it does NOT isolate the filesystem or network. "
         "read_paths/write_paths/allow_network in os_env.sandbox are not "
         "enforced on Windows. Run on Linux/macOS for full sandboxing."
     )
@@ -252,31 +253,28 @@ class WindowsJobObjectSandboxBackend(SandboxBackend):
         Assign the just-spawned helper ``pid`` to a kill-on-close Job Object.
 
         Creates an anonymous Job Object with
-        ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` (plus any configured memory
-        ceiling), then assigns ``pid``. Returns a handle the caller holds for
-        the helper's lifetime; closing it terminates the whole tree.
+        ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``, then assigns ``pid``. Returns a
+        handle the caller holds for the helper's lifetime; closing it
+        terminates the whole tree.
 
-        Degrades gracefully (returns ``None`` after logging) if the Win32
-        calls fail — e.g. the process is already in a job that forbids
-        nesting/breakaway, which can happen inside some CI containers.
+        Fails closed: if any Win32 call fails (for example the process is
+        already in a job that forbids nesting) this raises, and the caller
+        stops the helper instead of leaving it uncontained. The process exists
+        before it is assigned, so a descendant it spawns in that short window
+        is not covered; creating the process suspended would close the window
+        but needs a spawn path of our own.
 
-        :param policy: The resolved policy (read for resource ceilings).
+        :param policy: The resolved policy (unused: only kill-on-close is set).
         :param pid: OS process id of the just-spawned helper.
-        :returns: A :class:`_JobHandle`, or ``None`` if containment could
-            not be established.
+        :returns: A :class:`_JobHandle`.
+        :raises OSError: If containment could not be established.
         """
         del policy
         kernel32 = _kernel32()
 
         job = kernel32.CreateJobObjectW(None, None)
         if not job:
-            _LOGGER.warning(
-                "windows_jobobject: CreateJobObject failed (err=%d); helper pid "
-                "%d runs without Job Object containment.",
-                _get_last_error(),
-                pid,
-            )
-            return None
+            raise _containment_error("CreateJobObjectW", pid)
 
         info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
         info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -286,44 +284,40 @@ class WindowsJobObjectSandboxBackend(SandboxBackend):
             ctypes.byref(info),
             ctypes.sizeof(info),
         ):
-            _LOGGER.warning(
-                "windows_jobobject: SetInformationJobObject failed (err=%d); "
-                "closing job and continuing uncontained.",
-                _get_last_error(),
-            )
+            error = _containment_error("SetInformationJobObject", pid)
             kernel32.CloseHandle(wintypes.HANDLE(job))
-            return None
+            raise error
 
         proc_handle = kernel32.OpenProcess(
             _PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, wintypes.DWORD(pid)
         )
         if not proc_handle:
-            _LOGGER.warning(
-                "windows_jobobject: OpenProcess(pid=%d) failed (err=%d); continuing uncontained.",
-                pid,
-                _get_last_error(),
-            )
+            error = _containment_error("OpenProcess", pid)
             kernel32.CloseHandle(wintypes.HANDLE(job))
-            return None
+            raise error
 
         try:
             if not kernel32.AssignProcessToJobObject(
                 wintypes.HANDLE(job), wintypes.HANDLE(proc_handle)
             ):
-                _LOGGER.warning(
-                    "windows_jobobject: AssignProcessToJobObject(pid=%d) failed "
-                    "(err=%d) — process may already be in a non-nestable job. "
-                    "Continuing without Job Object containment.",
-                    pid,
-                    _get_last_error(),
-                )
+                error = _containment_error("AssignProcessToJobObject", pid)
                 kernel32.CloseHandle(wintypes.HANDLE(job))
-                return None
+                raise error
         finally:
             kernel32.CloseHandle(wintypes.HANDLE(proc_handle))
 
         _LOGGER.debug("windows_jobobject: assigned helper pid %d to job", pid)
         return _JobHandle(job)
+
+
+def _containment_error(call: str, pid: int) -> OSError:
+    """Build the fail-closed error for a failed Job Object call."""
+    code = _get_last_error()
+    return OSError(
+        code,
+        f"windows_jobobject: {call} failed for helper pid {pid} (err={code}); "
+        "refusing to run the helper without Job Object containment",
+    )
 
 
 def os_name() -> str:
