@@ -112,6 +112,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_native_cost_popup.py',
     'tests/test_native_cost_popup_fork.py',
     'tests/test_claude_native_turn_end_fork.py',
+    'tests/harnesses/claude_native/test_claude_native_unverified_submit.py',
     'tests/test_native_cost_popup_windows.py',
     'tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity',
     '-m', 'not posix_only',

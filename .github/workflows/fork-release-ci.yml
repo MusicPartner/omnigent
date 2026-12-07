@@ -417,6 +417,7 @@ jobs:
           tests/test_native_cost_popup_fork.py
           tests/test_claude_native_turn_end_fork.py
           tests/test_mux_program_fork.py
+          tests/harnesses/claude_native/test_claude_native_unverified_submit.py
           tests/test_native_cost_popup_windows.py
           tests/inner/test_codex_model_catalog_fork.py
           tests/cli/test_session_create_fork.py
@@ -725,6 +726,7 @@ jobs:
           tests/test_native_cost_popup_fork.py
           tests/test_claude_native_turn_end_fork.py
           tests/test_mux_program_fork.py
+          tests/harnesses/claude_native/test_claude_native_unverified_submit.py
           tests/test_native_cost_popup_windows.py
           tests/inner/test_codex_model_catalog_fork.py
           tests/cli/test_session_create_fork.py

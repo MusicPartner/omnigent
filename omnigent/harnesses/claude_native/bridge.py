@@ -85,6 +85,7 @@ from omnigent.harnesses.claude_native.status import CONTEXT_RAW_FILE
 from omnigent.harnesses.claude_native.submit_verification import (
     SubmitBoundary,
     capture_submit_boundary,
+    has_fresh_user_prompt,
     has_matching_hook_refusal,
     hook_blocked_prompt,
 )
@@ -410,6 +411,8 @@ _SCROLLED_DRAFT_MAX_FOOTER_ROWS = 4
 # submitting — the draft then sits unsent. Polling for the draft makes
 # the handoff deterministic where the old fixed sleep raced it.
 _PASTE_COMMIT_TIMEOUT_S = 5.0
+# Rows below which a pane is grown before delivery (see _usable_composer_height).
+_MIN_COMPOSER_PANE_ROWS = 24
 # After the submit Enter, how long to keep checking that the draft
 # actually left the input box (re-sending Enter while it hasn't)
 # before failing loud. Sized to out-wait a transiently unresponsive
@@ -5284,6 +5287,12 @@ def _paste_and_submit(
             needle=needle,
             tail_needle=tail_needle,
         )
+    if not draft_seen and needle and len(pane.splitlines()) < _MIN_COMPOSER_PANE_ROWS:
+        # An API-created session has no browser to size its terminal, and a
+        # pane of a few rows hides the draft; grow it and look again.
+        draft_seen, pane = _recheck_draft_in_tall_pane(
+            socket_path, tmux_target, needle=needle, tail_needle=tail_needle, fallback_pane=pane
+        )
     delivery_diagnostics.record_draft(
         pane=pane,
         needle=needle,
@@ -5312,8 +5321,18 @@ def _paste_and_submit(
     delivery_diagnostics.record_details(submit_sent=True)
     if not draft_seen:
         delivery_diagnostics.record_details(verification="unverified")
-        # The draft was never observed, so its absence proves nothing —
-        # verification would trivially "pass". Submit blind as before.
+        # The draft was never observed, so its absence proves nothing; look for
+        # the turn in the transcript or the draft in the pane instead.
+        _confirm_unverified_submit(
+            socket_path,
+            tmux_target,
+            needle=needle,
+            tail_needle=tail_needle,
+            bridge_dir=bridge_dir,
+            submit_boundary=submit_boundary,
+            submitted_text=text,
+            echoes_before=transcript_before_paste.count(needle) if needle else 0,
+        )
         return
     # Verify the submit took: a successful Enter clears the input box.
     # If the draft is still sitting there the Enter was swallowed into
@@ -5344,6 +5363,100 @@ def _paste_and_submit(
     raise ClaudeMessageNotAccepted(
         f"Claude Code did not accept the submitted message within {_SUBMIT_VERIFY_TIMEOUT_S}s "
         "(the draft is still in the input box). The message was not delivered."
+    )
+
+
+def _recheck_draft_in_tall_pane(
+    socket_path: str,
+    tmux_target: str,
+    *,
+    needle: str,
+    tail_needle: str,
+    fallback_pane: str,
+) -> tuple[bool, str]:
+    """
+    Grow a short pane to 24 rows, then look for the draft again.
+
+    :returns: ``(draft_seen, pane)``; the fallback pane when the pane cannot grow.
+    """
+    with _usable_composer_height(socket_path, tmux_target) as grew:
+        if not grew:
+            return False, fallback_pane
+        deadline = time.monotonic() + _PASTE_COMMIT_TIMEOUT_S
+        pane = fallback_pane
+        while time.monotonic() < deadline:
+            time.sleep(_CLAUDE_READY_POLL_INTERVAL_S)
+            pane = _capture_pane(socket_path, tmux_target)
+            if _draft_in_input_box(pane, needle, tail_needle=tail_needle):
+                return True, pane
+        return False, pane
+
+
+def _confirm_unverified_submit(
+    socket_path: str,
+    tmux_target: str,
+    *,
+    needle: str,
+    tail_needle: str,
+    bridge_dir: Path,
+    submit_boundary: SubmitBoundary | None,
+    submitted_text: str,
+    echoes_before: int,
+) -> None:
+    """
+    Confirm a submit whose draft was never seen, or fail instead of finishing silently.
+
+    Accepts a fresh transcript user record, a new echo of the message above the
+    composer, or a draft that appears and then clears. A draft that shows up late
+    gets the normal Enter retries. Without a needle or transcript boundary the
+    submit cannot be checked and stays blind.
+
+    :param needle: Draft marker from :func:`_submit_needle`; empty skips the check.
+    :param submit_boundary: Transcript boundary captured before the Enter.
+    :param submitted_text: Full submitted text, for the transcript match.
+    :param echoes_before: Needle count in the pane before the paste.
+    :raises ClaudeMessageNotAccepted: The draft stayed in the input box.
+    :raises RuntimeError: Nothing showed the message arriving within the window.
+    """
+    if not needle or submit_boundary is None:
+        return
+    deadline = time.monotonic() + _SUBMIT_VERIFY_TIMEOUT_S
+    while time.monotonic() < deadline:
+        time.sleep(_CLAUDE_READY_POLL_INTERVAL_S)
+        if has_fresh_user_prompt(submit_boundary, needle):
+            delivery_diagnostics.record_details(verification="turn_recorded")
+            return
+        pane = _capture_pane(socket_path, tmux_target)
+        if not pane.strip():
+            continue
+        if _draft_in_input_box(pane, needle, tail_needle=tail_needle):
+            _logger.info(
+                "claude-native: draft appeared after the unverified submit; retrying Enter"
+            )
+            if _verify_submit_accepted(
+                socket_path,
+                tmux_target,
+                needle=needle,
+                tail_needle=tail_needle,
+                what="submitted message",
+                bridge_dir=bridge_dir,
+                submit_boundary=submit_boundary,
+                submitted_text=submitted_text,
+            ):
+                delivery_diagnostics.record_details(verification="draft_absent")
+                return
+            raise ClaudeMessageNotAccepted(
+                f"Claude Code did not accept the submitted message within "
+                f"{_SUBMIT_VERIFY_TIMEOUT_S}s (the draft is still in the input box). "
+                "The message was not delivered."
+            )
+        if pane.count(needle) > echoes_before:
+            delivery_diagnostics.record_details(verification="draft_absent")
+            return
+    raise RuntimeError(
+        f"Claude Code did not show the submitted message within {_SUBMIT_VERIFY_TIMEOUT_S}s, "
+        "so delivery could not be confirmed. Inspect the terminal before resending; "
+        "the message may still be delivered."
     )
 
 

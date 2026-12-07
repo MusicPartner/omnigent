@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Any, Literal, ParamSpec, TypedDict, TypeVar, cast
 
 _logger = logging.getLogger(__name__)
+
+# Verification results that prove delivery, mapped to the logged delivery_outcome.
+CONFIRMED_VERIFICATIONS = {"draft_absent": "draft_cleared", "turn_recorded": "turn_started"}
 _InjectionFunction = TypeVar("_InjectionFunction", bound=Callable[..., Any])
 
 _Parameters = ParamSpec("_Parameters")
@@ -233,7 +236,8 @@ def trace_delivery(
                     last_attempt = trace.attempts[-1] if trace.attempts else {}
                     verification = last_attempt.get("verification", "not_started")
                     uncertain = any(
-                        attempt.get("verification") != "draft_absent" for attempt in trace.attempts
+                        attempt.get("verification") not in CONFIRMED_VERIFICATIONS
+                        for attempt in trace.attempts
                     )
                     level = logging.WARNING if outcome != "returned" or uncertain else logging.INFO
                     if _logger.isEnabledFor(level):
@@ -253,8 +257,9 @@ def trace_delivery(
                             "outcome": outcome,
                             "verification": verification,
                             "delivery_outcome": (
-                                "draft_cleared"
-                                if outcome == "returned" and verification == "draft_absent"
+                                CONFIRMED_VERIFICATIONS[verification]
+                                if outcome == "returned"
+                                and verification in CONFIRMED_VERIFICATIONS
                                 else "unknown"
                             ),
                             **last_attempt,

@@ -111,6 +111,34 @@ def has_matching_hook_refusal(
     return False
 
 
+def has_fresh_user_prompt(boundary: SubmitBoundary, marker: str) -> bool:
+    """
+    Whether Claude recorded a user prompt containing *marker* after the boundary.
+
+    Proves a submit started a turn when the pane never showed the draft. The
+    marker and the recorded text are compared without whitespace.
+
+    :param boundary: Transcript boundary captured before the submit Enter.
+    :param marker: Draft marker, e.g. the first line of the prompt.
+    :returns: ``True`` when a fresh main-thread user record contains the marker.
+    """
+    target = "".join(marker.split())
+    if not target:
+        return False
+    for entry in read_fresh_submit_records(boundary):
+        if entry.get("type") != "user" or entry.get("isSidechain") is True:
+            continue
+        if entry.get("sessionId") != boundary.native_session_id:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list):
+            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        if isinstance(content, str) and target in "".join(content.split()):
+            return True
+    return False
+
+
 def hook_blocked_prompt(entry: JsonObject) -> tuple[str, str] | None:
     """
     Split Claude's record of a prompt a ``UserPromptSubmit`` hook blocked.
