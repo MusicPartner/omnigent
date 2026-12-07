@@ -1465,6 +1465,69 @@ MARKER_ENTRIES = MARKER_ENTRIES + tuple(
     for case in _W202_HEREDOC_CASES
 )
 
+# Local Windows failures triaged under W-163: each asserts a POSIX literal or mechanism.
+_W163_POSIX_PATH = (
+    "asserts the POSIX literal /Users/dev/..., which resolves to a drive path on Windows"
+)
+_W163_HOOK_COMMAND = (
+    "asserts the POSIX /bin/sh hook command; Windows registers a Python command "
+    "(covered by tests/harnesses/claude_native/test_claude_native_windows_hooks.py)"
+)
+_W163_TMUX_PANE = (
+    "needs real tmux pane and raw PTY semantics; the psmux shim has no OSC status reader "
+    "(Windows launch is covered by tests/terminals/test_windows_psmux.py)"
+)
+_W163_SESSION_RESOURCES = "tests/server/routes/test_session_resources.py::"
+_W163_HOOK_FILE = "tests/harnesses/claude_native/test_claude_native_hook.py::"
+_W163_REGISTRY_FILE = "tests/runner/test_resource_registry.py::"
+_W163_ENTRIES = (
+    *(
+        (f"{_W163_SESSION_RESOURCES}{name}", _W163_POSIX_PATH)
+        for name in (
+            "test_offline_environment_advertises_the_same_reach_as_the_runner",
+            "test_offline_environment_reach_does_not_require_server_sandbox",
+            "test_offline_confined_browsing_preserves_declared_grants",
+        )
+    ),
+    (
+        "tests/server/integration/test_session_host_launch.py"
+        "::test_offline_runner_serves_file_content_and_changes_from_host",
+        "writes its file with write_text (CRLF on Windows) and expects LF",
+    ),
+    (
+        "tests/cli/test_cli_auth.py::test_file_permissions",
+        "needs POSIX file modes; Windows protects the token file with an ACL "
+        "(covered by tests/cli/test_windows_auth_tokens.py)",
+    ),
+    (
+        "tests/cli/test_cli_auth.py::test_token_file_path_defaults_to_home_state_dir",
+        "sets only HOME; Windows expanduser reads USERPROFILE",
+    ),
+    *(
+        (f"{_W163_HOOK_FILE}{name}", _W163_HOOK_COMMAND)
+        for name in (
+            "test_build_hook_settings_registers_policy_hooks_when_omnigent_server_url_set",
+            "test_build_hook_settings_captures_observer_stderr",
+            "test_build_hook_settings_registers_message_display_hook",
+            "test_evaluate_policy_no_policy_allow_lets_installed_command_answer_in_shell",
+            "test_generated_policy_command_delivers_its_verdict_through_the_fast_exit",
+            "test_build_hook_settings_registers_the_route_turn_hook",
+            "test_build_hook_settings_omits_the_route_turn_hook_when_routing_is_off",
+        )
+    ),
+    *(
+        (f"{_W163_REGISTRY_FILE}{name}", _W163_TMUX_PANE)
+        for name in (
+            "test_claude_program_status_real_launch_and_fallback",
+            "test_claude_osc_error_without_a_hook_fails_the_turn_once",
+            "test_claude_osc_error_is_not_failed_again_once_the_hook_lands",
+        )
+    ),
+)
+MARKER_ENTRIES = MARKER_ENTRIES + tuple(
+    MarkerEntry(target, "posix_only", reason) for target, reason in _W163_ENTRIES
+)
+
 
 def _matches(nodeid: str, target: str) -> bool:
     if "::" not in target:
