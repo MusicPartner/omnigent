@@ -95,11 +95,18 @@ from omnigent.pi_prompt import pi_prompt_args
 from omnigent.process_logging import process_log_reference
 from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ambient_credentials_to_strip,
     split_routing_label,
 )
 from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
+from omnigent.runner.managed_connection_delivery import (
+    claude_env,
+    codex_config_overrides,
+    codex_env,
+    fetch_managed_connection,
+)
 from omnigent.runner.memory_guidance import (
     claude_memory_import_note,
     codex_memory_import_note,
@@ -856,6 +863,8 @@ class _CodexNativeLaunchConfig:
     #: Family of the project connection that routes the session; its ambient
     #: model credentials are removed from the launch.
     project_connection: str | None = None
+    #: Managed connection whose key the runner fetches through the credential broker.
+    managed_connection: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1679,6 +1688,9 @@ async def _codex_native_launch_config(
         has_parent=bool(snapshot.get("parent_session_id")),
         project_connection=(
             labels.get(PROJECT_CONNECTION_LABEL_KEY) if isinstance(labels, dict) else None
+        ),
+        managed_connection=(
+            labels.get(MANAGED_CONNECTION_LABEL_KEY) if isinstance(labels, dict) else None
         ),
     )
 
@@ -6114,6 +6126,15 @@ async def _auto_create_codex_terminal(
         _codex_memory_import,
         workspace=workspace,
     )
+    # A managed connection: the key reaches only the app-server env; the generated
+    # provider block names that env var instead of holding the key.
+    managed_codex = (
+        await fetch_managed_connection(
+            launch_config.managed_connection, server_url=launch_config.policy_server_url
+        )
+        if launch_config.managed_connection
+        else None
+    )
     # SDK initialization can block on DNS/auth before model discovery times out.
     # Keep it off the runner loop so heartbeats and other sessions can progress.
     app_server = await asyncio.to_thread(
@@ -6129,6 +6150,7 @@ async def _auto_create_codex_terminal(
             *_codex_launch.config_overrides,
             *mcp_overrides,
             *_codex_memory_overrides,
+            *(codex_config_overrides(managed_codex) if managed_codex else []),
         ],
         bridge_dir=bridge_dir,
         ap_server_url=launch_config.policy_server_url,
@@ -6183,6 +6205,8 @@ async def _auto_create_codex_terminal(
         "codex",
         True,
     )
+    if managed_codex is not None:
+        app_server.env.update(codex_env(managed_codex))
     # First-message model routing. Advertised in the same bridge dir the
     # ``UserPromptSubmit`` hook is pointed at (so the hook needs no env of
     # its own), and live before the app-server starts because the hook can
@@ -9438,6 +9462,8 @@ class _ClaudeSessionLaunchMetadata:
     #: Family of the project connection that routes the session; its ambient
     #: model credentials are removed from the launch.
     project_connection: str | None = None
+    #: Managed connection whose key the runner fetches through the credential broker.
+    managed_connection: str | None = None
 
 
 def _claude_launch_metadata_from_envelope(
@@ -9472,6 +9498,7 @@ def _claude_launch_metadata_from_envelope(
         resume_cost_usd=snapshot.own_cost_usd,
         has_parent=bool(snapshot.parent_session_id),
         project_connection=snapshot.labels.get(PROJECT_CONNECTION_LABEL_KEY),
+        managed_connection=snapshot.labels.get(MANAGED_CONNECTION_LABEL_KEY),
     )
 
 
@@ -9542,6 +9569,7 @@ async def _load_legacy_claude_launch_metadata(
         resume_cost_usd=_claude_resume_cost_from_snapshot(snapshot),
         has_parent=bool(snapshot.get("parent_session_id")),
         project_connection=labels.get(PROJECT_CONNECTION_LABEL_KEY),
+        managed_connection=labels.get(MANAGED_CONNECTION_LABEL_KEY),
     )
     from omnigent.harnesses.claude_native.bridge import claude_launch_permission_mode
 
@@ -10425,9 +10453,21 @@ async def _auto_create_claude_terminal(
 
     _harness_cfg = load_effective_config(workspace=workspace)
     launch_command = resolve_harness_command("claude-native", default="claude", cfg=_harness_cfg)
+    # A managed connection's key is fetched here and reaches only this terminal's env.
+    managed_claude_env: dict[str, str] = {}
+    if launch_metadata.managed_connection:
+        managed_claude_env = claude_env(
+            await fetch_managed_connection(
+                launch_metadata.managed_connection, server_url=server_url
+            )
+        )
     claude_terminal_env_unset = [
         *_claude_terminal_env_unset(claude_config),
-        *ambient_credentials_to_strip(launch_metadata.project_connection),
+        *(
+            name
+            for name in ambient_credentials_to_strip(launch_metadata.project_connection)
+            if name not in managed_claude_env
+        ),
     ]
 
     def claude_terminal_spec(
@@ -10549,6 +10589,7 @@ async def _auto_create_claude_terminal(
                 if split_routing_label(launch_metadata.project_connection) == ("claude", True)
                 else {}
             ),
+            **managed_claude_env,
         },
         scrollback=50000,
         # Keep the private tmux server alive if the `claude` CLI exits (e.g. a

@@ -1,0 +1,49 @@
+"""Credential-broker resolver for server-managed connections.
+
+Plugged into :mod:`omnigent.server.routes.host_credentials` under the provider
+name ``managed_connections``. It vends a connection's key to the host of the
+session owner, and only when the connection is visible to that owner (their own
+or a shared one) and one of their projects binds it. A host therefore cannot ask
+for an arbitrary connection by id.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from omnigent.managed_connections import ManagedConnections
+
+
+async def resolve_managed_connection(
+    user_id: str,
+    *,
+    store: ManagedConnections,
+    client: object | None = None,  # noqa: ARG001 - broker resolver signature
+    connection_id: str | None = None,
+) -> dict[str, Any] | None:
+    """The connection's base URL, models and key for *user_id*, or ``None``.
+
+    :param user_id: The session owner the launch token resolved to.
+    :param store: The connection service.
+    :param connection_id: The connection the session's project binds.
+    """
+    if not connection_id:
+        return None
+
+    def read() -> dict[str, Any] | None:
+        if not store.is_bound(connection_id, user_id=user_id):
+            return None
+        secrets = store.secrets(connection_id, user_id=user_id)
+        if secrets is None:
+            return None
+        connection = secrets.connection
+        return {
+            "connection": connection.id,
+            "base_url": connection.base_url,
+            "models": [dict(m) for m in connection.models],
+            "harnesses": list(connection.harnesses),
+            "api_key": secrets.api_key,
+        }
+
+    return await asyncio.to_thread(read)

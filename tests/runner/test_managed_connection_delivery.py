@@ -1,0 +1,149 @@
+"""Runner-side delivery of a managed connection: fetch, environment and Codex provider block."""
+
+from __future__ import annotations
+
+import tomllib
+
+import httpx
+import pytest
+
+from omnigent.project_connections import ProjectConnectionError
+from omnigent.runner.managed_connection_delivery import (
+    CODEX_KEY_ENV,
+    CODEX_PROVIDER_ID,
+    DeliveredConnection,
+    claude_env,
+    codex_config_overrides,
+    codex_env,
+    fetch_managed_connection,
+)
+
+KEY = "sk-live-1234567890abcdef"
+CID = "c" * 32
+ENV = {"OMNIGENT_HOST_ID": "host1", "OMNIGENT_HOST_TOKEN": "launch-token"}
+MODELS = (
+    {"id": "fast", "context_window": 128000},
+    {"id": "main", "default": True, "context_window": 200000},
+)
+
+
+def _connection(models: tuple[dict, ...] = MODELS) -> DeliveredConnection:
+    return DeliveredConnection(CID, "https://gateway.example.com/v1/router", KEY, models)
+
+
+def _client(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+async def test_fetch_uses_the_broker_with_the_launch_token_and_connection_id() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "connected": True,
+                "owner": "alice",
+                "base_url": "https://gateway.example.com",
+                "api_key": KEY,
+                "models": [{"id": "m"}, "ignored"],
+            },
+        )
+
+    async with _client(handler) as client:
+        fetched = await fetch_managed_connection(
+            CID, server_url="https://omnigent.example.com/", client=client, environ=ENV
+        )
+    assert fetched.api_key == KEY and fetched.models == ({"id": "m"},)
+    assert KEY not in repr(fetched)
+    request = seen[0]
+    assert request.url.path == "/v1/hosts/host1/credentials/managed_connections"
+    assert request.url.params["connection"] == CID
+    assert request.headers["x-omnigent-host-token"] == "launch-token"
+    assert KEY not in str(request.url)
+
+
+@pytest.mark.parametrize("environ", [{}, {"OMNIGENT_HOST_ID": "h"}, {"OMNIGENT_HOST_TOKEN": "t"}])
+async def test_a_host_without_a_launch_token_refuses(environ: dict[str, str]) -> None:
+    with pytest.raises(ProjectConnectionError, match="no launch token"):
+        await fetch_managed_connection(CID, server_url="https://x.example.com", environ=environ)
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (httpx.Response(401, json={"detail": "unauthenticated"}), "answered 401"),
+        (httpx.Response(404), "answered 404"),
+        (httpx.Response(200, json={"connected": False}), "not visible"),
+        (httpx.Response(200, text="not json"), "unreadable"),
+        (
+            httpx.Response(200, json={"connected": True, "base_url": "u", "api_key": ""}),
+            "not visible",
+        ),
+    ],
+)
+async def test_unusable_answers_refuse_without_leaking(
+    response: httpx.Response, message: str
+) -> None:
+    async with _client(lambda request: response) as client:
+        with pytest.raises(ProjectConnectionError, match=message) as refused:
+            await fetch_managed_connection(
+                CID, server_url="https://x.example.com", client=client, environ=ENV
+            )
+    assert "enforces it" in str(refused.value)
+
+
+async def test_an_unreachable_broker_refuses() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    async with _client(handler) as client:
+        with pytest.raises(ProjectConnectionError, match="unreachable"):
+            await fetch_managed_connection(
+                CID, server_url="https://x.example.com", client=client, environ=ENV
+            )
+
+
+def test_default_model_is_the_marked_one_else_the_first() -> None:
+    assert _connection().default_model == MODELS[1]
+    assert _connection(({"id": "a"}, {"id": "b"})).default_model == {"id": "a"}
+    assert _connection(()).default_model is None
+
+
+def test_claude_env_routes_every_tier_through_the_default_model_with_an_empty_api_key() -> None:
+    env = claude_env(_connection())
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/router"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == KEY
+    assert env["ANTHROPIC_API_KEY"] == ""
+    assert {
+        env[name]
+        for name in (
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_SMALL_FAST_MODEL",
+        )
+    } == {"main"}
+    assert "ANTHROPIC_MODEL" not in claude_env(_connection(()))
+
+
+def test_codex_provider_block_names_the_env_var_and_never_holds_the_key() -> None:
+    overrides = codex_config_overrides(_connection())
+    assert KEY not in "".join(overrides)
+    parsed = {}
+    for override in overrides:
+        key, _, value = override.partition("=")
+        parsed[key] = tomllib.loads(f"v = {value}")["v"]
+    assert parsed["model_provider"] == CODEX_PROVIDER_ID
+    assert parsed["model"] == "main" and parsed["model_context_window"] == 200000
+    provider = parsed[f"model_providers.{CODEX_PROVIDER_ID}"]
+    assert provider["base_url"] == "https://gateway.example.com/v1/router"
+    assert provider["env_key"] == CODEX_KEY_ENV and provider["wire_api"] == "responses"
+    assert codex_env(_connection()) == {CODEX_KEY_ENV: KEY}
+
+
+def test_codex_overrides_without_models_omit_the_model() -> None:
+    keys = [o.partition("=")[0] for o in codex_config_overrides(_connection(()))]
+    assert keys == ["model_provider", f"model_providers.{CODEX_PROVIDER_ID}"]

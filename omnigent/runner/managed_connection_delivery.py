@@ -1,0 +1,176 @@
+"""Deliver a server-managed connection to a harness process at start.
+
+The runner fetches the connection's key from the server's host credential
+broker (``GET /hosts/{host_id}/credentials/managed_connections``, the same
+launch-token channel the git credential helper uses) and puts it only in the
+harness process environment. The key is never written to a file, a launch
+argument or a log. Claude Code reads it as ``ANTHROPIC_AUTH_TOKEN``; Codex gets
+a generated provider block that names an env var (``env_key``), so the key
+stays out of the TOML.
+
+When the key cannot be fetched the session refuses to start rather than run on
+another credential.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
+from omnigent.project_connections import ProjectConnectionError
+
+BROKER_PROVIDER = "managed_connections"
+#: Env var Codex's generated provider block reads the key from.
+CODEX_KEY_ENV = "OMNIGENT_MANAGED_CONNECTION_KEY"
+CODEX_PROVIDER_ID = "omnigent_managed"
+
+_TIMEOUT_S = 15.0
+_HOST_TOKEN_HEADER = "X-Omnigent-Host-Token"
+
+
+@dataclass(frozen=True)
+class DeliveredConnection:
+    """A fetched connection. The key is excluded from ``repr``.
+
+    :param connection_id: The managed connection's id.
+    :param base_url: Gateway URL plus route, the URL the harness calls.
+    :param api_key: The project's key.
+    :param models: Model entries as configured on the connection.
+    """
+
+    connection_id: str
+    base_url: str
+    api_key: str = field(repr=False)
+    models: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def default_model(self) -> dict[str, Any] | None:
+        """The model marked default, else the first, else ``None``."""
+        for model in self.models:
+            if model.get("default"):
+                return model
+        return self.models[0] if self.models else None
+
+
+def _unavailable(reason: str) -> ProjectConnectionError:
+    return ProjectConnectionError(
+        f"The project's managed connection cannot be used: {reason}. The project enforces it, "
+        "so the session was not started on another credential."
+    )
+
+
+async def fetch_managed_connection(
+    connection_id: str,
+    *,
+    server_url: str,
+    client: httpx.AsyncClient | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> DeliveredConnection:
+    """Fetch a managed connection's key from the credential broker.
+
+    :param connection_id: The connection id from the session's label.
+    :param server_url: The Omnigent server URL.
+    :param client: Optional HTTP client (tests inject a transport).
+    :param environ: The runner environment holding the host id and launch token.
+    :raises ProjectConnectionError: When the host has no launch token, the broker
+        declines, or the connection is unusable. The message never contains a key.
+    """
+    env = os.environ if environ is None else environ
+    host_id = (env.get(HOST_ID_ENV_VAR) or "").strip()
+    token = (env.get(HOST_TOKEN_ENV_VAR) or "").strip()
+    if not host_id or not token:
+        raise _unavailable(
+            "this host has no launch token for the credential broker (managed connections "
+            "are delivered to managed hosts)"
+        )
+    url = f"{server_url.rstrip('/')}/v1/hosts/{host_id}/credentials/{BROKER_PROVIDER}"
+    owned = client is None
+    http = client or httpx.AsyncClient(timeout=_TIMEOUT_S)
+    try:
+        response = await http.get(
+            url, params={"connection": connection_id}, headers={_HOST_TOKEN_HEADER: token}
+        )
+    except httpx.HTTPError as exc:
+        raise _unavailable(
+            f"the credential broker is unreachable ({type(exc).__name__})"
+        ) from None
+    finally:
+        if owned:
+            await http.aclose()
+    if response.status_code != 200:
+        raise _unavailable(f"the credential broker answered {response.status_code}")
+    try:
+        data = response.json()
+    except ValueError:
+        raise _unavailable("the credential broker returned an unreadable answer") from None
+    if (
+        not isinstance(data, dict)
+        or not data.get("connected")
+        or not isinstance(data.get("api_key"), str)
+        or not data["api_key"]
+        or not isinstance(data.get("base_url"), str)
+    ):
+        raise _unavailable("it is deleted, not visible to the session owner, or not bound")
+    models = tuple(m for m in data.get("models") or () if isinstance(m, dict))
+    return DeliveredConnection(connection_id, data["base_url"], data["api_key"], models)
+
+
+def _model_id(connection: DeliveredConnection) -> str | None:
+    model = connection.default_model
+    return str(model["id"]) if model else None
+
+
+def claude_env(connection: DeliveredConnection) -> dict[str, str]:
+    """Environment that points Claude Code at the gateway with the project's key.
+
+    ``ANTHROPIC_API_KEY`` is set empty so no other key wins; every model tier maps
+    to the connection's default model, the one the gateway is known to serve.
+
+    :param connection: The fetched connection.
+    """
+    env = {
+        "ANTHROPIC_BASE_URL": connection.base_url,
+        "ANTHROPIC_AUTH_TOKEN": connection.api_key,
+        "ANTHROPIC_API_KEY": "",
+    }
+    model = _model_id(connection)
+    if model:
+        env["ANTHROPIC_MODEL"] = model
+        for tier in ("OPUS", "SONNET", "HAIKU"):
+            env[f"ANTHROPIC_DEFAULT_{tier}_MODEL"] = model
+        env["ANTHROPIC_SMALL_FAST_MODEL"] = model
+    return env
+
+
+def codex_env(connection: DeliveredConnection) -> dict[str, str]:
+    """Environment variable the generated Codex provider block reads the key from."""
+    return {CODEX_KEY_ENV: connection.api_key}
+
+
+def codex_config_overrides(connection: DeliveredConnection) -> list[str]:
+    """Codex ``-c`` overrides selecting a generated provider that reads its key from the env.
+
+    :param connection: The fetched connection.
+    """
+    model = connection.default_model
+    wire_api = "responses"  # codex no longer accepts any other wire protocol
+    overrides = [f'model_provider="{CODEX_PROVIDER_ID}"']
+    if model:
+        overrides.append(f"model={json.dumps(str(model['id']))}")
+        window = model.get("context_window")
+        if isinstance(window, int) and not isinstance(window, bool) and window > 0:
+            overrides.append(f"model_context_window={window}")
+    overrides.append(
+        f"model_providers.{CODEX_PROVIDER_ID}="
+        '{name="Omnigent managed connection",'
+        f"base_url={json.dumps(connection.base_url)},"
+        f"env_key={json.dumps(CODEX_KEY_ENV)},"
+        f'wire_api="{wire_api}"}}'
+    )
+    return overrides

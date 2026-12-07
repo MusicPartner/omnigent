@@ -33,9 +33,11 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
+from omnigent.managed_connections import STORE_PROVIDER as MANAGED_CONNECTIONS_PROVIDER
 from omnigent.server.connections_registry import connection_providers
+from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.stores.host_store import HostStore
 
 _logger = logging.getLogger(__name__)
@@ -53,6 +55,9 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
         if provider.credential_resolver is not None
     }
 
+    # Server-managed gateway connections: the resolver reads ``?connection=<id>``.
+    resolvers.setdefault(MANAGED_CONNECTIONS_PROVIDER, resolve_managed_connection)
+
     router = APIRouter()
 
     @router.get("/hosts/{host_id}/credentials/{provider}")
@@ -62,6 +67,7 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
         request: Request,
         response: Response,
         x_omnigent_host_token: str | None = Header(default=None),
+        connection: str | None = Query(default=None, max_length=64),
     ) -> dict[str, object]:
         """Return the session owner's *provider* credential for *host_id*.
 
@@ -89,7 +95,10 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
         if resolver is None or store is None:
             raise HTTPException(status_code=404, detail="unknown credential provider")
         try:
-            payload = await resolver(managed.user_id, store=store, client=client)
+            extra = (
+                {"connection_id": connection} if provider == MANAGED_CONNECTIONS_PROVIDER else {}
+            )
+            payload = await resolver(managed.user_id, store=store, client=client, **extra)
         except Exception:  # a provider resolver fault must degrade, not 500
             _logger.warning("credential resolve failed for provider %r", provider, exc_info=True)
             return {"connected": False}

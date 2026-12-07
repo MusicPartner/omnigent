@@ -102,9 +102,11 @@ from omnigent.policies.types import (
 )
 from omnigent.project_connection_models import project_model_options_for_session
 from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     apply_connection_to_launch_args,
     connections_from_config,
+    managed_connection_id,
     require_project_if_configured,
     routed_family,
     routing_label,
@@ -13894,6 +13896,9 @@ async def _create_session_from_existing_agent(
                         routed
                     ].isolate_config,
                 )
+                managed_id = managed_connection_id(connection_project.config, routed)
+                if managed_id is not None:
+                    project_connection_labels[MANAGED_CONNECTION_LABEL_KEY] = managed_id
 
     native_agent = native_coding_agent_for_agent_name(agent.name)
     initial_labels = dict(body.labels) if body.labels else {}
