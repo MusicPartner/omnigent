@@ -410,6 +410,7 @@ jobs:
           tests/test_native_cost_popup_windows.py
           tests/inner/test_codex_model_catalog_fork.py
           tests/cli/test_session_create_fork.py
+          tests/onboarding/test_acp_auth_fork.py
           tests/cli/test_cli_auth_expiry_fork.py
           tests/inner/test_copilot_executor_fork.py
           tests/inner/test_copilot_executor_windows.py
@@ -703,6 +704,7 @@ jobs:
           tests/test_native_cost_popup_windows.py
           tests/inner/test_codex_model_catalog_fork.py
           tests/cli/test_session_create_fork.py
+          tests/onboarding/test_acp_auth_fork.py
           tests/cli/test_cli_auth_expiry_fork.py
           tests/inner/test_copilot_executor_fork.py
           tests/inner/test_copilot_executor_windows.py

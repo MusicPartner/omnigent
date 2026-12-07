@@ -257,10 +257,11 @@ def command_binary_on_path(command: str) -> bool:
     :param command: The configured command, e.g. ``"gemini --experimental-acp"``.
     :returns: ``True`` when the first token is runnable.
     """
-    import shlex
+    from omnigent._platform import IS_WINDOWS
+    from omnigent.native.shell import split_command
 
     try:
-        parts = shlex.split(command)
+        parts = split_command(command, windows=IS_WINDOWS)
     except ValueError:
         return False
     if not parts:
