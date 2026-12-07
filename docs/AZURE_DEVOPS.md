@@ -92,8 +92,62 @@ or `az repos`.
 - **Slow local diffs.** Local Git commands have separate 30-second timeouts.
   Large or slow checkouts can exceed the runner proxy's request limit even
   when REST calls and background-fetch waits stay within their budget.
-- **Azure DevOps Services only.** Azure DevOps Server (on premises) is not
-  supported.
+- **Azure DevOps Server needs configuration.** See the next section.
+
+## Azure DevOps Server (on premises)
+
+Servers are recognized only when you list them. Set
+`OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS` on the host to a comma-separated list
+of entries in the form `host[:port][/prefix][@api-version]`:
+
+```text
+OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS=devops.example.com/tfs,tools.example.org:8443@7.0
+```
+
+- `/prefix` is the virtual directory before the collection, usually `tfs`
+  (leave it out when the server has none).
+- `@api-version` sets the REST version for that host. The default is `7.1`,
+  which Azure DevOps Server 2022 and the current yearless release accept. Use
+  `5.0` (2019), `6.0` (2020) or `7.0` (2022) for older servers.
+
+Accepted remotes, with or without `.git`:
+
+- `https://{server}[:port]/[tfs/]{collection}/{project}/_git/{repo}`
+- `https://{server}[:port]/[tfs/]{collection}/_git/{project}` (default repository)
+- `ssh://{user}@{server}:22/[tfs/]{collection}/{project}/_git/{repo}`
+
+The session stores a PR as host `{server}[:port]`, repository
+`{collection}/{project}/{repo}` and the URL
+`https://{server}[:port]/[tfs/]{collection}/{project}/_git/{repo}/pullrequest/{id}`,
+all lower case. Azure DevOps Services identities are unchanged.
+
+The panel calls `https://{server}[:port]/[tfs/]{collection}/{project}/_apis/git/...`
+and sends only a personal access token (`AZURE_DEVOPS_EXT_PAT`, **Code (Read)**
+scope) as Basic authentication. Entra tokens and `az login` are never used for a
+Server, and the client refuses requests to any other host or port. Internal
+certificate authorities work through the system trust store or `SSL_CERT_FILE`.
+Domain (NTLM/Kerberos) sign-in is not supported; create a PAT.
+
+This path is built from Microsoft's public documentation and has not been
+checked against a live server.
+
+### What agents run instead of `gh`
+
+Omnigent does not create pull requests itself, so the agent needs a command
+for the server:
+
+- `az repos pr create|list|show|update` after `az devops login --organization
+  https://{server}/[tfs/]{collection}` with a PAT. Microsoft documents the
+  Azure DevOps CLI for Services only, so verify it against your server first.
+- Otherwise call REST with the PAT, for example
+  `curl -u ":$AZURE_DEVOPS_EXT_PAT" -H "Content-Type: application/json" -d @pr.json
+  "https://{server}/[tfs/]{collection}/{project}/_apis/git/repositories/{repo}/pullrequests?api-version=7.1"`
+  or `Invoke-RestMethod` with a Basic `Authorization` header on Windows. The
+  JSON needs `sourceRefName`, `targetRefName` and `title`.
+
+The observer tracks a PR from the JSON `az repos pr create` prints and from PR
+URLs in tool output, including `--org https://{server}/[tfs/]{collection}`.
+It does not parse `curl` responses; paste the PR URL to link one by hand.
 
 ## Observer limits
 

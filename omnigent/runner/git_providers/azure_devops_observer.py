@@ -11,11 +11,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePath
 from urllib.parse import quote, urlsplit
 
+from omnigent.git_providers import EnvInstances
 from omnigent.git_providers.azure_devops import (
     AzureRepo,
-    canonical_pr_url,
     parse_azure_devops_remote,
+    repo_pr_url,
 )
+from omnigent.git_providers.azure_devops_server import find_server, server_hosts
 from omnigent.runner.git_providers import ShellPrOp, ShellSegment
 from omnigent.runner.session_prs import PullRequestRef
 
@@ -73,7 +75,7 @@ def _option(arguments: Sequence[str], *names: str) -> str | None:
 def _reference(repo: AzureRepo, number: int) -> PullRequestRef | None:
     """Return the canonical reference of PR ``number`` in ``repo``, or ``None``."""
     try:
-        return PullRequestRef.from_url(canonical_pr_url(repo.org, repo.project, repo.repo, number))
+        return PullRequestRef.from_url(repo_pr_url(repo, number))
     except ValueError:
         return None
 
@@ -81,7 +83,8 @@ def _reference(repo: AzureRepo, number: int) -> PullRequestRef | None:
 def _repo_in(org_url: str, project: str, repository: str) -> AzureRepo | None:
     """Return a repository under an organization URL in either host form, or ``None``."""
     return parse_azure_devops_remote(
-        f"{org_url.rstrip('/')}/{quote(project, safe='')}/_git/{quote(repository, safe='')}"
+        f"{org_url.rstrip('/')}/{quote(project, safe='')}/_git/{quote(repository, safe='')}",
+        EnvInstances(),
     )
 
 
@@ -141,6 +144,11 @@ def _org_url(api_url: str) -> str | None:
     segments = parts.path.split("/")[1:]
     if parts.scheme != "https" or "_apis" not in segments:
         return None
+    server = find_server(server_hosts(EnvInstances()), parts.netloc)
+    if server is not None:
+        # On Server, everything before ``_apis`` is the prefix and the collection.
+        before = segments[: segments.index("_apis")]
+        return f"https://{server.authority}/{'/'.join(before)}" if before else None
     if host == "dev.azure.com":
         # The organization is the first path segment, before ``_apis``.
         if not segments[0] or segments.index("_apis") == 0:
@@ -157,7 +165,10 @@ def _object_repo(repository: Mapping[str, object]) -> AzureRepo | None:
     """
     for key in ("webUrl", "remoteUrl"):
         url = repository.get(key)
-        if isinstance(url, str) and (repo := parse_azure_devops_remote(url)) is not None:
+        if (
+            isinstance(url, str)
+            and (repo := parse_azure_devops_remote(url, EnvInstances())) is not None
+        ):
             return repo
     name = repository.get("name")
     project = repository.get("project")

@@ -14,6 +14,13 @@ from omnigent.git_providers import (
     ParsedRemote,
     host_of,
 )
+from omnigent.git_providers.azure_devops_server import (
+    ServerHost,
+    find_server,
+    pr_url,
+    repo_from_segments,
+    server_hosts,
+)
 
 _PROVIDER_ID = "azure_devops"
 _CANONICAL_HOST = "dev.azure.com"
@@ -26,11 +33,21 @@ _PR_NUMBER = re.compile(r"[1-9][0-9]*")
 
 @dataclass(frozen=True)
 class AzureRepo:
-    """An Azure DevOps repository. Names are percent-decoded and keep their case."""
+    """An Azure DevOps repository. Names are percent-decoded and keep their case.
+
+    On Azure DevOps Server, ``org`` is the collection and ``base_url`` is the server URL
+    (``https://host[:port][/prefix]``); Services repositories leave ``base_url`` unset.
+    """
 
     org: str
     project: str
     repo: str
+    base_url: str | None = None
+
+    @property
+    def collection(self) -> str | None:
+        """The collection name on Azure DevOps Server, or ``None`` on Services."""
+        return self.org if self.base_url else None
 
 
 def _decode(segment: str) -> str | None:
@@ -103,14 +120,50 @@ def _repo_from_ssh_path(path: str) -> AzureRepo | None:
     return AzureRepo(org, project, repo) if version.lower() == "v3" else None
 
 
-def parse_azure_devops_remote(url: str) -> AzureRepo | None:
+def _server_remote(url: str, servers: tuple[ServerHost, ...]) -> AzureRepo | None:
+    """Parse an HTTPS, ``ssh://``, or scp-style remote of a configured Server, or ``None``."""
+    candidate = url.strip()
+    scp = _SCP_REMOTE.match(candidate)
+    try:
+        if scp is not None:
+            host, path, scheme = scp["host"], scp["path"], "ssh"
+        else:
+            parts = urlsplit(candidate)
+            host = parts.hostname or ""
+            path, scheme = parts.path, parts.scheme
+            if parts.query or parts.fragment or scheme not in {"https", "ssh"}:
+                return None
+            if scheme == "https":
+                host = parts.netloc.rpartition("@")[2]
+    except ValueError:
+        return None
+    server = find_server(servers, host)
+    segments = _segments(_remote_path(path))
+    if server is None or segments is None:
+        return None
+    located = repo_from_segments(server, segments)
+    return None if located is None else AzureRepo(*located, base_url=server.base_url)
+
+
+def parse_azure_devops_remote(url: str, instances: Instances | None = None) -> AzureRepo | None:
     """Parse an HTTPS, ``ssh://``, or scp-style SSH remote of an Azure DevOps repository.
 
     :param url: e.g. ``"https://dev.azure.com/org/project/_git/repo"``,
         ``"ssh://git@ssh.dev.azure.com/v3/org/project/repo"``, or
         ``"git@ssh.dev.azure.com:v3/org/project/repo"``. The ``.git`` suffix is optional.
+    :param instances: When given, also parse remotes of its configured Server hosts, e.g.
+        ``"https://devops.example.com:8443/tfs/collection/project/_git/repo"`` or
+        ``"ssh://devops.example.com:22/collection/project/_git/repo"``.
     :returns: The repository, or ``None`` when *url* is not an Azure DevOps remote.
     """
+    repo = _services_remote(url)
+    if repo is None and instances is not None:
+        return _server_remote(url, server_hosts(instances))
+    return repo
+
+
+def _services_remote(url: str) -> AzureRepo | None:
+    """Parse a remote of Azure DevOps Services."""
     candidate = url.strip()
     scp = _SCP_REMOTE.match(candidate)
     if scp is not None:
@@ -133,6 +186,13 @@ def parse_azure_devops_remote(url: str) -> AzureRepo | None:
     return None if segments is None else _repo_from_path(host, segments)
 
 
+def repo_pr_url(repo: AzureRepo, pr_id: int) -> str:
+    """Return the canonical PR URL of *repo*, on its Server when it has one."""
+    if repo.base_url is None:
+        return canonical_pr_url(repo.org, repo.project, repo.repo, pr_id)
+    return pr_url(repo.base_url, repo.org, repo.project, repo.repo, pr_id)
+
+
 def canonical_pr_url(org: str, project: str, repo: str, pr_id: int) -> str:
     """Return the stable URL of a pull request, the identity the session registry dedupes on.
 
@@ -142,24 +202,38 @@ def canonical_pr_url(org: str, project: str, repo: str, pr_id: int) -> str:
     return f"https://{_CANONICAL_HOST}/{org}/{project}/_git/{repo}/pullrequest/{pr_id}"
 
 
-def parse_azure_devops_pr_url(url: str) -> ParsedPullRequest | None:
+def parse_azure_devops_pr_url(
+    url: str, instances: Instances | None = None
+) -> ParsedPullRequest | None:
     """Normalize an HTTPS Azure DevOps pull request URL to its ``dev.azure.com`` form.
 
-    Query strings and fragments are dropped. URLs with credentials or a port are rejected.
+    Query strings and fragments are dropped. URLs with credentials or a port are rejected,
+    except on a Server host configured in *instances*, which keeps its own authority.
     """
     try:
         parts = urlsplit(url.strip())
         host = parts.hostname or ""
     except ValueError:
         return None
-    if parts.scheme != "https" or parts.netloc.lower() != host:
+    if parts.scheme != "https":
         return None
+    server = None
+    if parts.netloc.lower() != host:
+        server = (
+            find_server(server_hosts(instances), parts.netloc) if instances is not None else None
+        )
+        if server is None or "@" in parts.netloc:
+            return None
+    elif instances is not None:
+        server = find_server(server_hosts(instances), host)
     segments = _segments(parts.path.removeprefix("/").removesuffix("/"))
     if segments is None or len(segments) < 2:
         return None
     *repo_path, marker, number = segments
     if marker.lower() != "pullrequest" or _PR_NUMBER.fullmatch(number) is None:
         return None
+    if server is not None:
+        return _server_pull_request(server, repo_path, number)
     repo = _repo_from_path(host, repo_path)
     if repo is None:
         return None
@@ -177,8 +251,28 @@ def parse_azure_devops_pr_url(url: str) -> ParsedPullRequest | None:
     )
 
 
+def _server_pull_request(
+    server: ServerHost, repo_path: list[str], number: str
+) -> ParsedPullRequest | None:
+    """Normalize a PR on a configured Server; the identity is ``collection/project/repo``."""
+    located = repo_from_segments(server, repo_path)
+    try:
+        pr_id = int(number)
+    except ValueError:
+        return None
+    if located is None:
+        return None
+    return ParsedPullRequest(
+        provider=_PROVIDER_ID,
+        host=server.authority,
+        repository="/".join(located).lower(),
+        number=pr_id,
+        url=pr_url(server.base_url, *located, pr_id),
+    )
+
+
 class AzureDevOpsProvider:
-    """Azure DevOps Services: dev.azure.com and the legacy visualstudio.com hosts."""
+    """Azure DevOps Services, plus configured Azure DevOps Server hosts."""
 
     id = _PROVIDER_ID
     display_name = "Azure DevOps"
@@ -189,23 +283,26 @@ class AzureDevOpsProvider:
         pull_requests="omnigent.runner.git_providers.azure_devops",
     )
 
-    def matches_host(self, host: str, instances: Instances) -> bool:  # noqa: ARG002
-        """Claim the default hosts and any ``*.visualstudio.com`` host."""
-        # Configured hosts stay unclaimed: the URL parsers read only Azure DevOps Services hosts.
+    def matches_host(self, host: str, instances: Instances) -> bool:
+        """Claim the default hosts, any ``*.visualstudio.com`` host, and configured Servers."""
         host = host.lower()
-        return bool(host) and (host in self.default_hosts or host.endswith(_LEGACY_SUFFIX))
+        if not host:
+            return False
+        if host in self.default_hosts or host.endswith(_LEGACY_SUFFIX):
+            return True
+        return find_server(server_hosts(instances), host) is not None
 
     def parse_remote_url(self, url: str, instances: Instances) -> ParsedRemote | None:
         """Parse an HTTPS or SSH remote to ``org/project/repo`` on ``dev.azure.com``."""
         host = host_of(url)
         if host is None or not self.matches_host(host, instances):
             return None
-        repo = parse_azure_devops_remote(url)
+        repo = parse_azure_devops_remote(url, instances)
         if repo is None:
             return None
         return ParsedRemote(
             provider=self.id,
-            host=_CANONICAL_HOST,
+            host=_CANONICAL_HOST if repo.base_url is None else urlsplit(repo.base_url).netloc,
             repository=f"{repo.org}/{repo.project}/{repo.repo}",
         )
 
@@ -214,7 +311,7 @@ class AzureDevOpsProvider:
         host = host_of(url)
         if host is None or not self.matches_host(host, instances):
             return None
-        return parse_azure_devops_pr_url(url)
+        return parse_azure_devops_pr_url(url, instances)
 
 
 PROVIDER: GitProvider = AzureDevOpsProvider()

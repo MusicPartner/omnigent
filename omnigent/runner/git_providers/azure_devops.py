@@ -20,13 +20,15 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
+from omnigent.git_providers import EnvInstances
 from omnigent.git_providers.azure_devops import (
     AzureRepo,
-    canonical_pr_url,
     parse_azure_devops_remote,
+    repo_pr_url,
 )
+from omnigent.git_providers.azure_devops_server import find_server, server_hosts
 from omnigent.runner.git_providers import (
     CHANGED_FILE_OBJECT,
     FILE_DIFF_OBJECT,
@@ -164,7 +166,7 @@ def _remotes(root: str) -> list[tuple[str, AzureRepo]]:
     return [
         (name, repo)
         for name, url in local_git.remote_urls(_text_run(root))
-        if (repo := parse_azure_devops_remote(url)) is not None
+        if (repo := parse_azure_devops_remote(url, EnvInstances())) is not None
     ]
 
 
@@ -338,11 +340,11 @@ def _optional(
         return None
 
 
-def _token() -> AzureToken | None:
-    """Return the host's Azure DevOps credential, or ``None``."""
-    from omnigent.runner.azure_devops_client import resolve_token
+def _token(repo: AzureRepo | None = None) -> AzureToken | None:
+    """Return the host's credential for *repo* (a PAT only on Server), or ``None``."""
+    from omnigent.runner.azure_devops_client import resolve_server_token, resolve_token
 
-    return resolve_token()
+    return resolve_server_token() if repo is not None and repo.base_url else resolve_token()
 
 
 def _auth(authenticated: bool) -> PullRequestAuth:
@@ -415,7 +417,10 @@ def _reference_repo(reference: PullRequestRef) -> AzureRepo | None:
     if len(parts) != 3 or not all(parts):
         return None
     org, project, repo = parts
-    return AzureRepo(org, project, repo)
+    if reference.host == "dev.azure.com":
+        return AzureRepo(org, project, repo)
+    server = find_server(server_hosts(EnvInstances()), reference.host)
+    return None if server is None else AzureRepo(org, project, repo, server.base_url)
 
 
 def _target_repo(root: str, reference: PullRequestRef | None) -> AzureRepo | None:
@@ -518,7 +523,8 @@ def _evaluation_runs(evaluations: list[dict[str, Any]], repo: AzureRepo) -> list
         url = None
         if build_id is not None:
             org, project = (quote(name, safe="") for name in (repo.org, repo.project))
-            url = f"https://dev.azure.com/{org}/{project}/_build/results?buildId={build_id}"
+            base = repo.base_url or "https://dev.azure.com"
+            url = f"{base}/{org}/{project}/_build/results?buildId={build_id}"
         runs.append(
             {
                 "name": _text(_nested(evaluation, "configuration", "settings", "displayName"))
@@ -733,11 +739,22 @@ class AzureDevOpsPullRequests:
         return _CAPABILITIES
 
     def _client(
-        self, org: str, token: AzureToken, *, deadline: float | None = None
+        self, repo: AzureRepo, token: AzureToken, *, deadline: float | None = None
     ) -> AzureDevOpsClient:
         from omnigent.runner.azure_devops_client import AzureDevOpsClient
 
-        return AzureDevOpsClient(org, token, deadline=deadline, transport=self._transport)
+        api_version = None
+        if repo.base_url:
+            server = find_server(server_hosts(EnvInstances()), urlsplit(repo.base_url).netloc)
+            api_version = server.api_version if server else None
+        return AzureDevOpsClient(
+            repo.org,
+            token,
+            base_url=repo.base_url,
+            api_version=api_version,
+            deadline=deadline,
+            transport=self._transport,
+        )
 
     def workspace_info(self, root: str) -> dict[str, Any]:
         """Return the checked-out branch, the workspace's Azure DevOps repository, and its PR."""
@@ -754,7 +771,7 @@ class AzureDevOpsPullRequests:
             }
         remotes = _remotes(root)
         repo = remotes[0][1] if remotes else None
-        token = _token()
+        token = _token(repo)
         info = _info(
             authenticated=token is not None,
             branch=branch,
@@ -765,12 +782,12 @@ class AzureDevOpsPullRequests:
         if repo is None or token is None:
             return info
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 listed = _branch_pr(client, repo, branch)
                 if listed is None:
                     return info
                 number = listed["pullRequestId"]
-                url = canonical_pr_url(repo.org, repo.project, repo.repo, number)
+                url = repo_pr_url(repo, number)
                 info["pr"], details_partial = _pr_payload(client, repo, number, url, listed)
                 if details_partial:
                     info["warnings"] = [
@@ -799,11 +816,11 @@ class AzureDevOpsPullRequests:
             selected_pr_url=reference.url,
         )
         repo = _reference_repo(reference)
-        token = _token() if repo is not None else None
+        token = _token(repo) if repo is not None else None
         if repo is None or token is None:
             return info
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 payload, _ = _pr_payload(client, repo, reference.number, reference.url)
         except _RestFailure as failure:
             # Only a denied request means signed out; a timeout or server error does not.
@@ -814,9 +831,9 @@ class AzureDevOpsPullRequests:
         info.update(branch=payload["head_ref"], base_ref=payload["base_ref"], pr=payload)
         return info
 
-    def titles_available(self, root: str) -> bool:  # noqa: ARG002 - credentials are per host
-        """Return whether the host has an Azure DevOps credential."""
-        return _token() is not None
+    def titles_available(self, root: str) -> bool:
+        """Return whether the host has an Azure DevOps credential for the workspace remote."""
+        return _token(_target_repo(root, None)) is not None
 
     def pr_title(
         self,
@@ -830,11 +847,11 @@ class AzureDevOpsPullRequests:
             return None, False
         if time.monotonic() >= deadline:
             return None, True
-        token = _token()
+        token = _token(repo)
         if token is None:
             return None, False
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 pr = _call(client.get_pull_request, repo.project, repo.repo, reference.number)
         except _RestFailure as failure:
             # The request timeout is the time left, so a timeout means the deadline passed.
@@ -854,11 +871,11 @@ class AzureDevOpsPullRequests:
             return None, False
         if time.monotonic() >= deadline:
             return None, True
-        token = _token()
+        token = _token(repo)
         if token is None:
             return None, False
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 pr = _call(client.get_pull_request, repo.project, repo.repo, reference.number)
         except _RestFailure as failure:
             return None, failure.timed_out
@@ -882,11 +899,11 @@ class AzureDevOpsPullRequests:
         :raises ValueError: When there is no credential or the PR cannot be read.
         """
         repo = _reference_repo(reference)
-        token = _token() if repo is not None else None
+        token = _token(repo) if repo is not None else None
         if repo is None or token is None:
             raise ValueError(_INACCESSIBLE)
         try:
-            with self._client(repo.org, token) as client:
+            with self._client(repo, token) as client:
                 _call(client.get_pull_request, repo.project, repo.repo, reference.number)
         except _RestFailure as exc:
             raise ValueError(_INACCESSIBLE) from exc
@@ -912,7 +929,7 @@ class AzureDevOpsPullRequests:
         """List the latest iteration's changes; ``listed_heads`` collects its source commit."""
         empty: dict[str, Any] = {"object": "list", "data": [], "has_more": False}
         repo = _target_repo(root, reference)
-        token = _token() if repo is not None else None
+        token = _token(repo) if repo is not None else None
         if repo is None or token is None:
             return {
                 **empty,
@@ -922,7 +939,7 @@ class AzureDevOpsPullRequests:
         changes: list[dict[str, Any]] = []
         complete = True
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 number = _pr_number(client, root, repo, reference)
                 if number is None:
                     return empty
@@ -973,11 +990,11 @@ class AzureDevOpsPullRequests:
     def _pr_revisions(self, reference: PullRequestRef, deadline: float) -> tuple[str, str] | None:
         """Return the PR's merge ``(head, base)``, or ``None`` when they cannot be read."""
         repo = _reference_repo(reference)
-        token = _token() if repo is not None else None
+        token = _token(repo) if repo is not None else None
         if repo is None or token is None:
             return None
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 pr = _call(client.get_pull_request, repo.project, repo.repo, reference.number)
         except _RestFailure:
             return None
@@ -1025,11 +1042,11 @@ class AzureDevOpsPullRequests:
             if match is None:
                 return {**empty, "unavailable_reason": PR_OUTSIDE_WORKSPACE}
             remote, repo = match
-        token = _token()
+        token = _token(repo)
         if token is None:
             return _unavailable_diff("authentication_required", _AUTH_HINT)
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 number = _pr_number(client, root, repo, reference)
                 if number is None:
                     return empty
@@ -1132,10 +1149,10 @@ class AzureDevOpsPullRequests:
             ):
                 raise ValueError("Invalid repository-relative path")
         repo = _reference_repo(reference)
-        token = _token() if repo is not None else None
+        token = _token(repo) if repo is not None else None
         if repo is None or token is None:
             raise ValueError(_PR_LOAD_FAILED)
-        with self._client(repo.org, token, deadline=deadline) as client:
+        with self._client(repo, token, deadline=deadline) as client:
             try:
                 pr = _call(client.get_pull_request, repo.project, repo.repo, reference.number)
             except _RestFailure as exc:
@@ -1202,11 +1219,11 @@ class AzureDevOpsPullRequests:
     def _branch_base(self, root: str, deadline: float) -> str | None:
         """Return the target branch of the checked-out branch's PR, or ``None``."""
         repo = _target_repo(root, None)
-        token = _token() if repo is not None else None
+        token = _token(repo) if repo is not None else None
         if repo is None or token is None:
             return None
         try:
-            with self._client(repo.org, token, deadline=deadline) as client:
+            with self._client(repo, token, deadline=deadline) as client:
                 listed = _branch_pr(client, repo, _branch(root))
         except _RestFailure:
             return None
