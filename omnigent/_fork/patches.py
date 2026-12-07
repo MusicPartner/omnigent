@@ -50,6 +50,7 @@ _TOPICS = (
     "omnigent._fork.codex_sdk_question",
     "omnigent._fork.windows_claude_diagnostics",
     "omnigent._fork.windows_pi_plugin_commands",
+    "omnigent._fork.windows_runner_pool",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 

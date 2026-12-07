@@ -377,6 +377,7 @@ jobs:
           tests/test_attachment_text_decoding.py
           tests/host/test_connect_windows_env.py
           tests/host/test_windows_gone_session_runners.py
+          tests/host/test_windows_runner_pool.py
           tests/host/test_windows_stale_temp_dirs.py
           tests/runner/test_native_psmux_gates.py
           tests/policies/test_windows_shell_policies.py
@@ -695,6 +696,7 @@ jobs:
           tests/host/test_local_server_windows_binds.py
           tests/host/test_connect_windows_env.py
           tests/host/test_windows_gone_session_runners.py
+          tests/host/test_windows_runner_pool.py
           tests/host/test_windows_stale_temp_dirs.py
           tests/runner/test_native_psmux_gates.py
           tests/policies/test_windows_shell_policies.py

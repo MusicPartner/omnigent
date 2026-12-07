@@ -118,9 +118,10 @@ register(
 
 
 def _runner_spawn_no_window(original: Any, module: Any) -> Any:
+    from omnigent._fork import windows_runner_pool
     from omnigent.inner import windows_os_text
 
-    return windows_os_text.wrap_no_window(original)
+    return windows_os_text.wrap_no_window(windows_runner_pool.wrap_spawn(original, module))
 
 
 register(

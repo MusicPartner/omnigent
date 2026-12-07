@@ -1,0 +1,36 @@
+"""Opt-in pool of pre-started runner processes (OMNIGENT_RUNNER_POOL=1).
+
+``HostProcess._spawn_runner_proc`` is wrapped in ``windows_text_encoding``, which
+composes :func:`wrap_spawn` with its own wrapper (one patch per key).
+"""
+
+# ruff: noqa: ARG001
+
+from __future__ import annotations
+
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
+
+
+def wrap_spawn(original: Any, module: Any) -> Any:
+    from omnigent.host import windows_runner_pool
+
+    return windows_runner_pool.wrap_spawn_runner_proc(original, module)
+
+
+def _run(original: Any, module: Any) -> Any:
+    from omnigent.host import windows_runner_pool
+
+    return windows_runner_pool.wrap_run(original)
+
+
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess.run",
+        _run,
+        "f5fdc6a16abbe11a",
+        "keep a pool of idle runner processes for the life of the host loop",
+    )
+)
