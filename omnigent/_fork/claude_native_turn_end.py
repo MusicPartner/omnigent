@@ -30,6 +30,9 @@ SETTLE_SECONDS = 3.0
 MAX_HOLD_SECONDS = 60.0
 # Longest an idle report is held for a submitted message the transcript does not show.
 SUBMIT_PENDING_SECONDS = 15.0
+# Same, counted from the runner accepting the message: a cold start can take 10-20 s
+# before the message is pasted.
+ACCEPTED_PENDING_SECONDS = 60.0
 # Assistant stop reasons that end a turn.
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 
@@ -117,6 +120,7 @@ class _Submit:
     at: float
     path: Path | None
     offset: int
+    cap: float
 
 
 _submits: dict[str, _Submit] = {}
@@ -130,16 +134,29 @@ def _size(path: Path | None) -> int:
         return 0
 
 
-def note_prompt_submitted(key: str, path: Path | None, *, now: float | None = None) -> None:
-    """Record that a message is being submitted, before the transcript shows it.
+def note_prompt_submitted(
+    key: str,
+    path: Path | None,
+    *,
+    now: float | None = None,
+    cap: float = SUBMIT_PENDING_SECONDS,
+) -> None:
+    """Record that a message was accepted or is being submitted, before the transcript shows it.
+
+    A later call for the same session (the paste, after the acceptance) restarts the
+    cap but keeps the earlier "before the prompt" offset while that mark is still live.
 
     :param key: Session key, e.g. the bridge directory path.
     :param path: Transcript path when known; its current size marks "before the prompt".
     :param now: Monotonic clock override (tests).
+    :param cap: Seconds the mark may hold idle reports, e.g. ``15.0``.
     """
-    mark = _Submit(time.monotonic() if now is None else now, path, _size(path))
+    at = time.monotonic() if now is None else now
     with _submits_lock:
-        _submits[key] = mark
+        old = _submits.get(key)
+        live = old is not None and old.path == path and at - old.at < old.cap
+        offset = old.offset if old is not None and live else _size(path)
+        _submits[key] = _Submit(at, path, offset, cap)
 
 
 def clear_prompt_submitted(key: str) -> None:
@@ -182,7 +199,7 @@ def prompt_submit_pending(key: str, path: Path | None, *, now: float | None = No
         mark = _submits.get(key)
     if mark is None:
         return False
-    expired = (time.monotonic() if now is None else now) - mark.at >= SUBMIT_PENDING_SECONDS
+    expired = (time.monotonic() if now is None else now) - mark.at >= mark.cap
     shown = path is not None and _conversation_after(path, mark.offset if path == mark.path else 0)
     if expired or shown:
         with _submits_lock:

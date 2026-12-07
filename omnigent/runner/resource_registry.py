@@ -1026,6 +1026,20 @@ class SessionResourceRegistry:
         """
         self._set_session_status_memo(session_id, "running")
         self._note_terminal_status(session_id, "running", "runner_turn_start")
+        # A cold-started TUI reports idle before the message is pasted (W-203).
+        with contextlib.suppress(Exception):
+            from omnigent._fork import claude_native_turn_end as turn_end
+            from omnigent.harnesses.claude_native.bridge import (
+                bridge_dir_for_conversation_id,
+                read_transcript_path,
+            )
+
+            bridge_dir = bridge_dir_for_conversation_id(session_id)
+            turn_end.note_prompt_submitted(
+                str(bridge_dir),
+                read_transcript_path(bridge_dir),
+                cap=turn_end.ACCEPTED_PENDING_SECONDS,
+            )
 
     def note_external_session_status(self, session_id: str, status: str) -> None:
         """Record a terminal-observed external status for exit classification.

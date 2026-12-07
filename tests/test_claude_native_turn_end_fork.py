@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from omnigent._fork.claude_native_turn_end import (
+    ACCEPTED_PENDING_SECONDS,
     MAX_HOLD_SECONDS,
     SETTLE_SECONDS,
     SUBMIT_PENDING_SECONDS,
@@ -174,6 +175,40 @@ def test_first_message_before_the_transcript_exists(tmp_path: Path) -> None:
     assert prompt_submit_pending(key, None, now=1.0) is True
     path = _write(tmp_path / "t.jsonl", [_PROMPT])
     assert prompt_submit_pending(key, path, now=2.0) is False
+
+
+def test_cold_start_idle_before_the_queued_message_is_pasted(tmp_path: Path) -> None:
+    """Recorded sequence: accept, TUI idle, busy, paste, UserPromptSubmit, transcript."""
+    key = str(tmp_path)
+    note_prompt_submitted(key, None, now=0.0, cap=ACCEPTED_PENDING_SECONDS)  # accepted
+    assert prompt_submit_pending(key, None, now=0.01) is True  # TUI started: status idle
+    assert prompt_submit_pending(key, None, now=0.6) is True  # status busy, not pasted yet
+    # The cold start takes longer than the paste cap; acceptance keeps holding.
+    assert prompt_submit_pending(key, None, now=SUBMIT_PENDING_SECONDS + 5) is True
+
+    path = tmp_path / "t.jsonl"  # transcript path reported with the first hook
+    note_prompt_submitted(key, None, now=20.0)  # paste: cap restarts, offset is kept
+    assert prompt_submit_pending(key, path, now=20.5) is True  # no transcript file yet
+    _write(path, [_PROMPT])
+    assert prompt_submit_pending(key, path, now=21.0) is False
+    _append(path, _TOOL_CALL)
+    assert should_hold_idle(path, submit_key=key) is True
+
+
+def test_accepted_message_that_never_arrives_stops_holding(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    note_prompt_submitted(key, None, now=0.0, cap=ACCEPTED_PENDING_SECONDS)
+    assert prompt_submit_pending(key, None, now=ACCEPTED_PENDING_SECONDS - 0.1) is True
+    assert prompt_submit_pending(key, None, now=ACCEPTED_PENDING_SECONDS) is False
+
+
+def test_paste_keeps_the_offset_of_a_live_acceptance(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    note_prompt_submitted(key, path, now=0.0, cap=ACCEPTED_PENDING_SECONDS)
+    _append(path, _PROMPT)  # the prompt lands between acceptance and the paste mark
+    note_prompt_submitted(key, path, now=1.0)
+    assert prompt_submit_pending(key, path, now=1.5) is False
 
 
 def test_other_sessions_are_not_held(tmp_path: Path) -> None:
