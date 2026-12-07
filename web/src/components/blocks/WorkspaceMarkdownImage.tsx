@@ -4,6 +4,7 @@ import { ZoomableImage } from "@/components/ImageLightbox";
 import { ConversationScopeContext } from "@/components/chat/conversationScope";
 import { fetchFileContent, fileContentToBlob } from "@/hooks/useFileContent";
 import { resolveChatFilePath, useWorkspaceEnvironment } from "@/hooks/useWorkspaceChangedFiles";
+import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 import { cn } from "@/lib/utils";
 import {
   useFileViewer,
@@ -42,7 +43,7 @@ export function WorkspaceMarkdownImage({ path, alt }: { path: string; alt: strin
   // A path outside the workspace may sit in a nested worker's workspace (e.g. its sibling
   // worktree); the server serves it only from a family session's workspace.
   const previewPath = resolved?.path ?? null;
-  const previewScope = previewPath?.startsWith("/") ? "family" : "workspace";
+  const previewScope = previewPath && isAbsoluteHostLocation(previewPath) ? "family" : "workspace";
   const openFile = useFileViewer();
   // The viewer opens paths in its own session, so another session's image stays inert.
   const openInViewer =

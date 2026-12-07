@@ -3,6 +3,7 @@ import { createMathPlugin } from "@streamdown/math";
 import { mermaid } from "./mermaidPlugin";
 import { defaultRehypePlugins, type LinkSafetyConfig, type StreamdownProps } from "streamdown";
 import { lazyCodePlugin } from "./lazyCodePlugin";
+import { isWindowsAbsolutePath } from "@/lib/windowsPathLinks";
 
 type StreamdownRehypePlugins = NonNullable<StreamdownProps["rehypePlugins"]>;
 type StreamdownRehypePlugin = StreamdownRehypePlugins[number];
@@ -107,7 +108,9 @@ export function splitWorkspaceFileCitation(text: string): WorkspaceFileCitation 
 /** File name plus cited position, or null when the text has no directory. */
 export function shortFileCitationLabel(text: string): string | null {
   const { path } = splitWorkspaceFileCitation(text);
-  const slash = path.lastIndexOf("/");
+  const slash = isWindowsAbsolutePath(path)
+    ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+    : path.lastIndexOf("/");
   if (slash < 0 || slash === path.length - 1) return null;
   return text.slice(slash + 1);
 }
@@ -239,6 +242,14 @@ function fileUriToLocalPath(href: string): string | null {
   } catch {
     return null;
   }
+  // `file:///C:/x` names the drive path `C:/x`.
+  if (path.startsWith("/") && isWindowsAbsolutePath(path.slice(1)) && !/[?#]/.test(path)) {
+    const drive = url.pathname.slice(1);
+    if (!url.hash) return drive;
+    return splitWorkspaceFileCitation(`${path.slice(1)}${url.hash}`).hasPosition
+      ? `${drive}${url.hash}`
+      : null;
+  }
   // Keep the rewritten href absolute without introducing URL delimiters.
   if (!path.startsWith("/") || path.startsWith("//") || path === "/" || /[?#]/.test(path)) {
     return null;
@@ -278,7 +289,7 @@ export function markWorkspaceFileLinks() {
       if (node.tagName !== "a") return;
       const href = node.properties?.href;
       if (typeof href !== "string" || !href) return;
-      if (NON_FILE_HREF.test(href) || href.includes("?")) return;
+      if ((NON_FILE_HREF.test(href) && !isWindowsAbsolutePath(href)) || href.includes("?")) return;
       // Continuation notices link to another chat, not a workspace file.
       if (/^\/c\/[A-Za-z0-9_-]+\/?$/.test(href)) return;
       const cited = splitWorkspaceFileCitation(href);

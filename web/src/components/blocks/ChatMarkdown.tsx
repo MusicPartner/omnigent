@@ -57,6 +57,7 @@ import { useThrottledValue } from "@/hooks/useThrottledValue";
 import { withBasePath } from "@/lib/basePath";
 import { copyText } from "@/lib/clipboard";
 import { absoluteWorkspacePath } from "@/lib/composerContext";
+import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 import { followLinkWithPopupFallback } from "@/lib/openLinkInApp";
 import { cn } from "@/lib/utils";
 import { parseMentionPillTitle } from "@/lib/mentionPills";
@@ -133,7 +134,7 @@ function useWorkspaceFileOpener(text: string, explicitLink = false): WorkspaceFi
 
   // Only relative paths can be in the changed-files list (it speaks
   // workspace-relative); an outside-workspace absolute is never a change.
-  const isChanged = !!linkPath && !linkPath.startsWith("/") && isChangedPath(linkPath);
+  const isChanged = !!linkPath && !isAbsoluteHostLocation(linkPath) && isChangedPath(linkPath);
   // Explicit links also verify basenames; inline code keeps its path heuristic.
   const { exists, isDirectory, settled } = useWorkspaceFileExists(
     conversationId,
@@ -142,7 +143,7 @@ function useWorkspaceFileOpener(text: string, explicitLink = false): WorkspaceFi
   );
 
   // Only explicit links open folders; the Files tree navigates by host-absolute path.
-  if (openFolder && explicitLink && isDirectory && linkPath && copyPath.startsWith("/")) {
+  if (openFolder && explicitLink && isDirectory && linkPath && isAbsoluteHostLocation(copyPath)) {
     return {
       open: () => openFolder(copyPath),
       unopenable: false,
@@ -156,7 +157,7 @@ function useWorkspaceFileOpener(text: string, explicitLink = false): WorkspaceFi
     // An absolute / "~"-relative citation is unjudgeable until the workspace
     // root is known — resolution returning null then means "not yet", not
     // "never"; it self-resolves once the environment metadata loads.
-    const rootPending = root === null && (cited.startsWith("/") || cited.startsWith("~"));
+    const rootPending = root === null && (isAbsoluteHostLocation(cited) || cited.startsWith("~"));
     return {
       open: null,
       // Without a FileViewer nothing could ever open, so "unopenable" would

@@ -21,6 +21,7 @@ import { parseHttpUrl } from "@/lib/openLinkInApp";
 import { terminalSurfaceColors } from "@/lib/terminalPalette";
 import { splitWorkspaceFileCitation } from "@/components/ai-elements/streamdown-security";
 import { resolveChatFilePath } from "@/hooks/useWorkspaceChangedFiles";
+import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 import { CodexTerminalPalette, codexTerminalTheme } from "./CodexTerminalPalette";
 import { TerminalLinkProvider } from "./TerminalLinkProvider";
 import { parseTmuxRepliesMessage, suppressRepliesTmuxSends } from "./TerminalQueryReplies";
@@ -122,7 +123,7 @@ export function resolveTerminalWorkspaceFileLink(
   const citation = splitWorkspaceFileCitation(`${decodedPath}${url.hash}`);
   if (url.hash && !citation.hasPosition) return null;
   const path = resolveChatFilePath(citation.path, root, home)?.path ?? null;
-  if (path === null || path.startsWith("/")) return null;
+  if (path === null || isAbsoluteHostLocation(path)) return null;
   return { path, line: citation.line, ...(citation.endLine ? { endLine: citation.endLine } : {}) };
 }
 

@@ -31,6 +31,12 @@ import { livenessRowFromSession, useSessionLiveness } from "@/hooks/useSessionLi
 import { authenticatedFetch } from "@/lib/identity";
 import { listDirectoryViaWorkspaceApi, searchFilesViaWorkspaceApi } from "@/lib/workspaceApi";
 import { isTempConvId } from "@/lib/tempConversationId";
+import {
+  isAbsoluteHostLocation,
+  isWindowsAbsolutePath,
+  resolveWindowsChatPath,
+  windowsParentLocation,
+} from "@/lib/windowsPathLinks";
 import { useChatStore } from "@/store/chatStore";
 
 /** True while this session’s agent loop is live, including visible grid panes. */
@@ -734,7 +740,7 @@ export function browseLocationSegment(location: string): string {
  * @returns ``"host"`` when absolute, else ``null``.
  */
 export function browseLocationBase(location: string): "host" | null {
-  return location.startsWith("/") ? "host" : null;
+  return isAbsoluteHostLocation(location) ? "host" : null;
 }
 
 /**
@@ -757,7 +763,9 @@ export function finderQueryPrefix(location: string): string {
 export function joinBrowseLocation(location: string, relative: string): string {
   if (!relative) return location;
   if (!location) return relative;
-  return location === "/" ? `/${relative}` : `${location}/${relative}`;
+  return location === "/" || /^[A-Za-z]:\/$/.test(location)
+    ? `${location}${relative}`
+    : `${location}/${relative}`;
 }
 
 /**
@@ -995,7 +1003,7 @@ async function fetchWorkspaceDirectory(
  */
 export function looksLikeWorkspaceFilePath(text: string): boolean {
   if (!text) return false;
-  if (text.startsWith("/")) return false; // absolute forms go through resolveChatFilePath
+  if (text.startsWith("/") || isWindowsAbsolutePath(text)) return false; // absolute forms go through resolveChatFilePath
   if (text.includes("://")) return false; // URLs (http://, file://, …)
   if (text.includes("?") || text.includes("#")) return false; // query/fragment → not a plain path
   const slash = text.indexOf("/");
@@ -1073,7 +1081,8 @@ export function resolveChatFilePath(
   // any stripping so a "trusted" absolute path doesn't carry these markers
   // past the existence-check heuristic and trigger a fetch that can't match.
   if (text.includes("://") || text.includes("?") || text.includes("#")) return null;
-  // Windows paths (`C:\x`, `\\host\x`) would otherwise pass as one relative segment.
+  if (isWindowsAbsolutePath(text)) return resolveWindowsChatPath(text, root);
+  // Other Windows shapes (`C:x`, `a\b`) would otherwise pass as one relative segment.
   if (/^[A-Za-z]:/.test(text) || text.includes("\\")) return null;
   let p = text;
   if (home && (p === "~" || p.startsWith("~/"))) {
@@ -1231,11 +1240,13 @@ export function useWorkspaceFileExists(
   // listing. For an absolute candidate the parent keeps its leading slash
   // ("/etc/hosts" → "/etc", "/foo" → "/") so the fetch routes via base=host.
   const parentDir = candidate
-    ? candidate.startsWith("/")
-      ? candidate.slice(0, candidate.lastIndexOf("/")) || "/"
-      : candidate.includes("/")
-        ? candidate.slice(0, candidate.lastIndexOf("/"))
-        : ""
+    ? isWindowsAbsolutePath(candidate)
+      ? windowsParentLocation(candidate)
+      : candidate.startsWith("/")
+        ? candidate.slice(0, candidate.lastIndexOf("/")) || "/"
+        : candidate.includes("/")
+          ? candidate.slice(0, candidate.lastIndexOf("/"))
+          : ""
     : null;
   const query = useQuery({
     // Distinct prefix from `useWorkspaceDirectory` ("workspace-dir") because
