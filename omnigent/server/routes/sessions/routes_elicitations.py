@@ -10,6 +10,7 @@ from fastapi import (
     Request,
 )
 
+from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.runner.routing import RunnerRouter
 from omnigent.runtime import (
     pending_elicitations,
@@ -23,6 +24,7 @@ from omnigent.server._elicitation_registry import (
     _ParkedHarnessElicitation,
     _PreResolvedHarnessElicitation,
 )
+from omnigent.server.ask_user_question import unanswered_questions
 from omnigent.server.auth import (
     LEVEL_EDIT,
     AuthProvider,
@@ -131,6 +133,17 @@ def register_elicitations_routes(
             conv = await asyncio.to_thread(conversation_store.get_conversation, session_id)
             if conv is None:
                 raise _session_not_found()
+        pending = pending_elicitations.lookup(elicitation_id, conversation_id=session_id)
+        unanswered = unanswered_questions(
+            pending[1].get("params") if pending is not None else None, body.action, body.content
+        )
+        if unanswered:
+            raise OmnigentError(
+                "Accepting a question needs an answer for every question; missing: "
+                + ", ".join(repr(text) for text in unanswered)
+                + ". Send content like {'<question>': '<option label>'}, or decline.",
+                code=ErrorCode.INVALID_INPUT,
+            )
         _resolve_data = {"elicitation_id": elicitation_id, **body.model_dump(exclude_none=True)}
         await _resolve_elicitation(session_id, _resolve_data, runner_router, conversation_store)
         # Apply any policy writes deferred by the relay tool-call ASK gate

@@ -74,3 +74,38 @@ def structured_ask_user_question(tool_input: Any) -> dict[str, Any] | None:
     if not questions:
         return None
     return {"questions": questions}
+
+
+def unanswered_questions(params: Any, action: str, content: Any) -> list[str]:
+    """List the questions an ``accept`` verdict leaves unanswered.
+
+    An ``accept`` without answers clears the card but leaves Claude waiting for
+    input that never comes, so the resolve route rejects it.
+
+    :param params: Stored elicitation params, e.g.
+        ``{"ask_user_question": {"questions": [{"question": "Which fix?",
+        "multiSelect": False, "options": [...]}]}}``.
+    :param action: The verdict's action: ``"accept"``, ``"decline"`` or ``"cancel"``.
+    :param content: The verdict's ``content``, keyed by question text, e.g.
+        ``{"Which fix?": "A"}``. A multi-select answer may be a list of labels.
+    :returns: Question texts without a non-empty string answer. Empty for a
+        decline or cancel, and for an elicitation with no question form.
+    """
+    ask = params.get("ask_user_question") if isinstance(params, dict) else None
+    questions = ask.get("questions") if isinstance(ask, dict) else None
+    if action != "accept" or not isinstance(questions, list):
+        return []
+    answers = content if isinstance(content, dict) else {}
+    missing: list[str] = []
+    for entry in questions:
+        if not isinstance(entry, dict) or not isinstance(entry.get("question"), str):
+            continue
+        text = entry["question"]
+        answer = answers.get(text)
+        if isinstance(answer, str) and answer.strip():
+            continue
+        labels = answer if entry.get("multiSelect") is True and isinstance(answer, list) else []
+        if labels and all(isinstance(label, str) for label in labels):
+            continue
+        missing.append(text)
+    return missing

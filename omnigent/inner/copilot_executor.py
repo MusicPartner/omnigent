@@ -60,7 +60,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, TypeAlias
@@ -369,6 +369,12 @@ class CopilotExecutor(Executor):
         self._elicitation_handler: Callable[[str, dict[str, object]], Awaitable[bool]] | None = (
             None
         )
+        # Installed by the runtime adapter; shows Copilot's ``ask_user`` question as
+        # a web question form and returns the tool input with ``answers``, or the
+        # reason the question went unanswered. ``None`` leaves ``ask_user`` off.
+        self._ask_question_handler: (
+            Callable[[dict[str, Any]], Awaitable[dict[str, Any] | str]] | None
+        ) = None
         # Built-in tool calls already policy-checked by the pre-tool hook or the
         # permission request, so a call seen by both is counted once.
         self._evaluated_tool_calls = EvaluatedToolCalls()
@@ -529,6 +535,47 @@ class CopilotExecutor(Executor):
 
         return PermissionDecisionApproveOnce()
 
+    async def _on_user_input_request(
+        self,
+        request: Mapping[str, Any],
+        _invocation: dict[str, str],
+    ) -> dict[str, object]:
+        """Answer Copilot's ``ask_user`` tool through the web question form.
+
+        Installed as ``create_session(on_user_input_request=...)``; the SDK awaits
+        it in its own loop. A question with choices becomes one single-select
+        question; one without cannot be shown as a form, so the model is told to
+        ask in chat text.
+
+        :param request: SDK ``UserInputRequest``, e.g. ``{"question": "Which fix?",
+            "choices": ["A", "B"], "allowFreeform": True}``.
+        :returns: SDK ``UserInputResponse``: the chosen label, or the reason the
+            question went unanswered.
+        """
+        question = str(request.get("question") or "")
+        choices = [str(choice) for choice in request.get("choices") or []]
+        handler = self._ask_question_handler
+        if handler is None or not question or not choices:
+            return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+        outcome = await handler(
+            {
+                "questions": [
+                    {
+                        "question": question,
+                        "options": [{"label": choice} for choice in choices],
+                        "multiSelect": False,
+                    }
+                ]
+            }
+        )
+        answers = outcome.get("answers") if isinstance(outcome, dict) else None
+        answer = answers.get(question) if isinstance(answers, dict) else None
+        if isinstance(answer, str) and answer:
+            return _user_input_answer(answer, freeform=answer not in choices)
+        return _user_input_answer(
+            outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE, freeform=True
+        )
+
     async def _ensure_session(
         self,
         state: _CopilotSessionState,
@@ -597,6 +644,9 @@ class CopilotExecutor(Executor):
                 system_message=system_message,
                 tools=self._make_tools(tools) or None,
                 on_permission_request=self._on_permission_request,
+                on_user_input_request=(
+                    self._on_user_input_request if self._ask_question_handler else None
+                ),
                 hooks={"on_pre_tool_use": self._pre_tool_use_hook},
                 working_directory=cwd,
                 reasoning_effort=reasoning_effort or None,
@@ -960,6 +1010,17 @@ def _coerce_args(raw: Any) -> dict[str, Any]:  # type: ignore[explicit-any]
             return {}
         return parsed if isinstance(parsed, dict) else {}
     return {}
+
+
+_ASK_USER_UNAVAILABLE = (
+    "The user could not be asked this question in the web UI. "
+    "Ask it, with its options, in a normal chat message instead."
+)
+
+
+def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
+    """Build the SDK ``UserInputResponse`` for *answer*."""
+    return {"answer": answer, "wasFreeform": freeform}
 
 
 def _permission_policy_input(request: Any) -> tuple[str, dict[str, Any]]:  # type: ignore[explicit-any]
