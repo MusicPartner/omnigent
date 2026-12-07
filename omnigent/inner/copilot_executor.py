@@ -303,6 +303,9 @@ class _CopilotSessionState:
     # call_id -> tool name, populated on TOOL_EXECUTION_START so the matching
     # TOOL_EXECUTION_COMPLETE (which carries only the id) can name its tool.
     call_names: dict[str, str] = field(default_factory=dict)
+    # Set when the user interrupted the turn, so the SDK's "Session aborted"
+    # error that follows is not logged as a failure.
+    user_stopped: bool = False
 
 
 class CopilotExecutor(Executor):
@@ -350,6 +353,9 @@ class CopilotExecutor(Executor):
         self._agent_name = agent_name
         self._skills_filter = skills_filter
         self._session_states: dict[str, _CopilotSessionState] = {}
+        # The permission callback carries no session key, so a refusal is tracked
+        # per executor and reset at the start of each turn.
+        self._approval_refused = False
         # Installed by the runtime adapter; routes a bridged-tool call back into
         # Omnigent's session (policy gating, sub-agent dispatch, logging).
         self._tool_executor: ToolExecutor | None = None
@@ -518,6 +524,7 @@ class CopilotExecutor(Executor):
         if handler is not None:
             approved = await handler(name, args)
             if not approved:
+                self._approval_refused = True
                 return PermissionDecisionReject(feedback="Denied via Omnigent approval UI")
 
         return PermissionDecisionApproveOnce()
@@ -612,6 +619,8 @@ class CopilotExecutor(Executor):
         reasoning_effort = _resolve_reasoning_effort(config)
         tools_fp = _tools_fingerprint(tools)
         state = self._session_states.setdefault(session_key, _CopilotSessionState())
+        state.user_stopped = False
+        self._approval_refused = False
 
         # System prompt, model, reasoning effort, and tool set are all fixed at
         # session creation, so a change to any of them means a fresh session
@@ -797,7 +806,14 @@ class CopilotExecutor(Executor):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.exception("copilot-sdk turn failed mid-stream")
+            if (
+                isinstance(exc, RuntimeError)
+                and "aborted" in str(exc).lower()
+                and (state.user_stopped or self._approval_refused)
+            ):
+                logger.info("copilot-sdk turn stopped by the user: %s", exc)
+            else:
+                logger.exception("copilot-sdk turn failed mid-stream")
             await self.close_session(session_key)
             yield ExecutorError(message=f"copilot-sdk turn failed: {exc}", retryable=True)
             return
@@ -861,6 +877,7 @@ class CopilotExecutor(Executor):
         state = self._session_states.get(session_key)
         if state is None:
             return False
+        state.user_stopped = True
         # Best-effort SDK abort first, to cleanly cancel the in-flight turn on
         # the bundled CLI *before* teardown. ``session.abort()`` is the SDK's
         # blessed cancel (it keeps the session valid), so it stops the next
