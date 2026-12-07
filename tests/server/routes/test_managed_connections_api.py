@@ -15,6 +15,7 @@ from omnigent.managed_connections import ManagedConnections
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.auth import AuthProvider
+from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -54,8 +55,30 @@ async def app_and_service(
         permission_store=permissions,
         auth_provider=_HeaderAuth(),
         managed_connections=service,
+        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
     )
     yield app, service
+
+
+async def test_routes_are_absent_while_the_release_flag_is_off(
+    runtime_init: None, db_uri: str, tmp_path: Path
+) -> None:
+    artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
+    app = create_app(
+        agent_store=SqlAlchemyAgentStore(db_uri),
+        file_store=SqlAlchemyFileStore(db_uri),
+        conversation_store=SqlAlchemyConversationStore(db_uri),
+        artifact_store=artifact_store,
+        agent_cache=AgentCache(artifact_store=artifact_store, cache_dir=tmp_path / "cache"),
+        project_store=SqlAlchemyProjectStore(db_uri),
+        managed_connections=ManagedConnections(
+            CredentialStore(db_uri, LocalSecretCipher(b"k" * 32))
+        ),
+        feature_flags=resolve_feature_flags({}),
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        assert (await c.get("/v1/managed-connections")).status_code == 404
+        assert (await c.post("/v1/managed-connections", json=BODY)).status_code == 404
 
 
 def _as(app: FastAPI, user: str) -> httpx.AsyncClient:

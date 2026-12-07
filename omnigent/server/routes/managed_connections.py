@@ -12,10 +12,11 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.managed_connections import ManagedConnections
+from omnigent.project_connections import connections_enabled
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.stores.permission_store import PermissionStore
@@ -37,7 +38,13 @@ def create_managed_connections_router(
     :param permission_store: Answers admin checks; ``None`` makes every caller an admin,
         as in a single-user deployment.
     """
-    router = APIRouter()
+
+    def _require_enabled(request: Request) -> None:
+        # The routes exist only while the ``project_connections`` release flag is on.
+        if not connections_enabled(request):
+            raise _not_found()
+
+    router = APIRouter(dependencies=[Depends(_require_enabled)])
 
     async def _is_admin(user_id: str | None) -> bool:
         if permission_store is None or local_single_user_enabled() or user_id is None:

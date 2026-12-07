@@ -36,6 +36,7 @@ import logging
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
 from omnigent.managed_connections import STORE_PROVIDER as MANAGED_CONNECTIONS_PROVIDER
+from omnigent.project_connections import connections_enabled
 from omnigent.server.connections_registry import connection_providers
 from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.stores.host_store import HostStore
@@ -94,6 +95,8 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
         store = getattr(request.app.state, f"{provider}_store", None)
         client = getattr(request.app.state, f"{provider}_client", None)
         if resolver is None or store is None:
+            raise HTTPException(status_code=404, detail="unknown credential provider")
+        if provider == MANAGED_CONNECTIONS_PROVIDER and not connections_enabled(request):
             raise HTTPException(status_code=404, detail="unknown credential provider")
         try:
             extra = (
