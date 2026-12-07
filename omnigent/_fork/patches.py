@@ -49,6 +49,7 @@ _TOPICS = (
     "omnigent._fork.windows_atomic_writes",
     "omnigent._fork.codex_sdk_question",
     "omnigent._fork.windows_claude_diagnostics",
+    "omnigent._fork.windows_pi_plugin_commands",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 

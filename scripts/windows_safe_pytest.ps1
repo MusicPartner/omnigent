@@ -58,6 +58,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/routes/test_project_connections_api.py',
     'tests/inner/test_windows_jobobject_fail_closed_fork.py',
     'tests/inner/test_windows_private_path_fork.py',
+    'tests/inner/test_pi_plugin_commands_windows.py',
     'tests/spec/test_parser_windows.py::test_parse_windows_jobobject_rejects_network_deny',
     'tests/spec/test_parser_windows.py::test_parse_windows_jobobject_rejects_egress_rules',
     'tests/spec/test_validator_windows.py::test_os_env_windows_jobobject_rejects_network_deny',

@@ -29,7 +29,10 @@ _W082_MODEL_ACCESS = "Claude model access has no Windows design yet (W-082)"
 _JOBOBJECT_POLICY = "upstream refuses Claude SDK filesystem/network policy with windows_jobobject"
 _POSIX_LAUNCHER_RUNTIME = "validates the linux_bwrap/darwin_seatbelt launcher runtime"
 _CONTAINED_SKILLS = "contained bundle skills need O_NOFOLLOW and directory-relative opens"
-_PI_PLUGIN_COMMANDS = "upstream skips Claude plugin commands on Windows (':' in file names)"
+_PI_PLUGIN_COMMANDS = (
+    "Windows registers plugin commands through a generated Pi extension, "
+    "not prompt files (tests/inner/test_pi_plugin_commands_windows.py)"
+)
 _WINDOWS_EXPANDUSER = "Windows expanduser reads USERPROFILE and never rejects ~user"
 _WINDOWS_CODEX_STOP = (
     "Windows Codex stop tears the app server down instead of sending turn/interrupt "
