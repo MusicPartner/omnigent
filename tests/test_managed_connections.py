@@ -170,6 +170,8 @@ def test_project_binding_stores_the_reference_only() -> None:
     assert config["connections"]["claude"] == {
         "source": "managed",
         "enforce": True,
+        # A managed session also gets its own config directory, without the user's sign-in.
+        "isolate_config": True,
         "connection_id": CID,
     }
     assert managed_connection_id(config, "claude") == CID
