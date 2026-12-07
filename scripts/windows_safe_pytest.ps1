@@ -72,6 +72,8 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/runtime/policies/test_ask_reason_repeats.py',
     'tests/inner/test_codex_sdk_policy_hook.py',
     'tests/inner/test_codex_sdk_question.py',
+    'tests/inner/test_codex_sdk_thread_question_config.py',
+    'tests/runner/test_turn_cancel_log.py',
     'tests/inner/test_acp_copilot_policy_hook.py',
     'tests/inner/test_windows_os_shell.py',
     'tests/policies/test_windows_host_dialect.py',

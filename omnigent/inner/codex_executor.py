@@ -4057,16 +4057,17 @@ class _CodexAppServerSession:
                 params["developerInstructions"] = system_prompt
             if tools:
                 params["dynamicTools"] = _dynamic_tool_specs(tools)
+            # Default-mode threads do not expose request_user_input unless the
+            # feature is on; without it the model prints questions as text.
+            tool_config: CodexParams = {"features.default_mode_request_user_input": True}
             if tools or self._disable_native_tools:
-                tool_config: CodexParams = {
-                    "features.unified_exec": False,
-                }
+                tool_config["features.unified_exec"] = False
                 if self._supports_direct_tool_namespaces:
                     # Code Mode flattens dynamic image results into strings.
                     tool_config["features.code_mode.direct_only_tool_namespaces"] = ["functions"]
                 if self._disable_native_tools:
                     tool_config["features.shell_tool"] = False
-                params["config"] = tool_config
+            params["config"] = tool_config
             response = await self._request("thread/start", params)
             thread = response.get("result", {}).get("thread", {})
             raw_thread_id = thread.get("id")
