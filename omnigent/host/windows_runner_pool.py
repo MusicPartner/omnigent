@@ -3,10 +3,10 @@
 A new session's runner otherwise starts a fresh interpreter and imports the
 runner graph before it can connect. The host keeps up to ``size`` idle
 :mod:`omnigent.runner.windows_pool_worker` processes that already did that work
-and hands a session to one of them. Opt in with ``OMNIGENT_RUNNER_POOL=1``;
-``OMNIGENT_RUNNER_POOL_SIZE`` (default 1, at most 4) and
-``OMNIGENT_RUNNER_POOL_IDLE_S`` (default 600) tune it. Unclaimed workers exit by
-themselves after the idle timeout and when the host dies.
+and hands a session to one of them. Turn on the ``runner_pool`` feature
+(``OMNIGENT_FEATURES=runner_pool``) on the host; ``OMNIGENT_RUNNER_POOL_SIZE``
+(default 1, at most 4) and ``OMNIGENT_RUNNER_POOL_IDLE_S`` (default 600) tune it.
+Unclaimed workers exit by themselves after the idle timeout and when the host dies.
 """
 
 from __future__ import annotations
@@ -25,11 +25,10 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from omnigent.process_logging import env_truthy
+from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 _logger = logging.getLogger(__name__)
 
-POOL_ENV_VAR = "OMNIGENT_RUNNER_POOL"
 POOL_SIZE_ENV_VAR = "OMNIGENT_RUNNER_POOL_SIZE"
 POOL_IDLE_ENV_VAR = "OMNIGENT_RUNNER_POOL_IDLE_S"
 
@@ -282,12 +281,12 @@ def pool_from_env(env: Mapping[str, str] | None = None) -> RunnerPool | None:
     """Build the pool the environment asks for.
 
     :param env: Environment to read; defaults to ``os.environ``.
-    :returns: A pool on Windows when ``OMNIGENT_RUNNER_POOL`` is truthy, else ``None``.
+    :returns: A pool on Windows when the ``runner_pool`` feature is on, else ``None``.
     """
     from omnigent._platform import IS_WINDOWS
 
     values = os.environ if env is None else env
-    if not IS_WINDOWS or not env_truthy(values.get(POOL_ENV_VAR)):
+    if not IS_WINDOWS or not resolve_feature_flags(values).enabled(Feature.RUNNER_POOL):
         return None
 
     def number(name: str, default: float) -> float:

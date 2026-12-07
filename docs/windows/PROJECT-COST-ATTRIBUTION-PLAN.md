@@ -243,7 +243,8 @@ Every phase ships behind the `project_connections` release flag (default off, `d
    (UI, CLI, API); external tools are API clients.
 2. **Harness-native first.** Use each harness's own configuration mechanism and extend it.
 3. **Upstream design issue:** not at this stage; later.
-4. **Project required:** a server setting.
+4. **Project required:** the server config key `project_required: true` (replaces the former
+   `OMNIGENT_PROJECT_REQUIRED` variable).
 5. **Subscription-backed sessions:** Omnigent-side estimates are acceptable.
 6. **Budgets:** read from the gateway; the gateway blocks; Omnigent shows and warns.
 7. **Usage for external tools:** from the gateway only.

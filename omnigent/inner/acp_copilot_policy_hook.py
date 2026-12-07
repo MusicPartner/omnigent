@@ -6,8 +6,9 @@ policies such as ``max_tool_calls_per_session`` miss it. ACP has no pre-tool hoo
 but the CLI runs ``preToolUse`` hooks from ``<copilot home>/hooks`` and an ``ask``
 decision turns the call into a permission request. This module installs one hook
 file that answers ``ask`` only when ``OMNIGENT_ACP_ASK_ALL=1``, which the ACP spawn
-env sets for a Copilot agent when the host opted in with
-``OMNIGENT_ACP_POLICY_ALL_TOOLS=1``. Every other Copilot run ignores the file.
+env sets for a Copilot agent when the host turned on the ``acp_policy_all_tools``
+feature (``OMNIGENT_FEATURES=acp_policy_all_tools``). Every other Copilot run
+ignores the file.
 
 The request then carries the hook's reason in its title (``"view: <reason>"``); the
 wrappers below strip it so policies see the plain tool name, and a read-only call
@@ -21,13 +22,14 @@ import json
 import logging
 import os
 import shlex
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from omnigent.server.feature_flags import Feature, resolve_feature_flags
+
 logger = logging.getLogger(__name__)
 
-OPT_IN_ENV = "OMNIGENT_ACP_POLICY_ALL_TOOLS"
 ASK_ALL_ENV = "OMNIGENT_ACP_ASK_ALL"
 HOOK_FILE_NAME = "omnigent-ask-all.json"
 HOOK_REASON = "omnigent policy check"
@@ -69,10 +71,9 @@ def is_copilot_command(command: str) -> bool:
     return name in ("copilot", "copilot.exe", "copilot.cmd", "copilot.bat")
 
 
-def opted_in(environ: dict[str, str] | None = None) -> bool:
-    """Whether the host asked for every Copilot tool call to reach policies."""
-    value = (os.environ if environ is None else environ).get(OPT_IN_ENV, "")
-    return value.strip().lower() in ("1", "true", "yes", "on")
+def opted_in(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the ``acp_policy_all_tools`` feature is on, as the host runner reads it."""
+    return resolve_feature_flags(environ).enabled(Feature.ACP_POLICY_ALL_TOOLS)
 
 
 def copilot_home(environ: dict[str, str] | None = None) -> Path:

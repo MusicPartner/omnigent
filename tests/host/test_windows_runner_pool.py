@@ -81,14 +81,16 @@ def test_wait_for_handoff_gives_up_after_the_idle_timeout() -> None:
 def test_pool_is_off_unless_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     assert pool_module.pool_from_env({}) is None
-    assert pool_module.pool_from_env({pool_module.POOL_ENV_VAR: "0"}) is None
+    assert pool_module.pool_from_env({"OMNIGENT_FEATURES": "runner_pool,-runner_pool"}) is None
+    # The removed on/off variable no longer starts a pool.
+    assert pool_module.pool_from_env({"OMNIGENT_RUNNER_POOL": "1"}) is None
 
 
 def test_pool_from_env_reads_and_clamps_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     pool = pool_module.pool_from_env(
         {
-            pool_module.POOL_ENV_VAR: "1",
+            "OMNIGENT_FEATURES": "runner_pool",
             pool_module.POOL_SIZE_ENV_VAR: "99",
             pool_module.POOL_IDLE_ENV_VAR: "not a number",
         }
@@ -100,7 +102,7 @@ def test_pool_from_env_reads_and_clamps_settings(monkeypatch: pytest.MonkeyPatch
 
 def test_pool_is_never_built_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
-    assert pool_module.pool_from_env({pool_module.POOL_ENV_VAR: "1"}) is None
+    assert pool_module.pool_from_env({"OMNIGENT_FEATURES": "runner_pool"}) is None
 
 
 def test_take_hands_the_session_to_a_pooled_worker(make_pool: Any, tmp_path: Path) -> None:

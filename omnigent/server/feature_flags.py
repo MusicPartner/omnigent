@@ -68,6 +68,9 @@ class Feature(StrEnum):
     GADGETS = "gadgets"
     SHARED_SESSION_UPDATES_SOCKET = "shared_session_updates_socket"
     PULL_REQUESTS_V2 = "pull_requests_v2"
+    PROJECT_CONNECTIONS = "project_connections"
+    ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
+    RUNNER_POOL = "runner_pool"
 
 
 class FeatureIntent(StrEnum):
@@ -400,6 +403,30 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         description="Show pull requests on the new page and list in the tabs sidebar",
         owner="web",
         review_by_release="0.29.0",
+    ),
+    FeatureDefinition(
+        feature=Feature.PROJECT_CONNECTIONS,
+        description=(
+            "Project connections: a project names its harness's own model access for its "
+            "sessions, with the connection routes, launch routing, model narrowing, "
+            "config isolation and project rebinding"
+        ),
+        owner="server",
+        review_by_release="0.27.0",
+    ),
+    FeatureDefinition(
+        feature=Feature.ACP_POLICY_ALL_TOOLS,
+        description="Send every Copilot CLI (ACP) tool call to TOOL_CALL policies",
+        owner="runner",
+        review_by_release="0.27.0",
+        frontend_visible=False,
+    ),
+    FeatureDefinition(
+        feature=Feature.RUNNER_POOL,
+        description="Keep pre-started idle runner processes on a Windows host",
+        owner="runner",
+        review_by_release="0.27.0",
+        frontend_visible=False,
     ),
 )
 

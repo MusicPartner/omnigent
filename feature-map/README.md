@@ -260,7 +260,14 @@ map an area, remove it here in the same change.
 - Bundled agents and the Copilot harness: `omnigent polly`, `omnigent debby`,
   `omnigent copilot`
 - Installing reusable agents: `omnigent agent`
-- Project connections (Windows fork): `omnigent project`
+- Project connections (Windows fork): `omnigent project`, behind the
+  `project_connections` release flag (default off; `OMNIGENT_FEATURES=project_connections`).
+  The server config key `project_required: true` applies only while it is on. Off, the
+  connection routes answer 404 and sessions launch as upstream.
+- Windows fork host features behind runner release flags, default off:
+  `runner_pool` (a pool of pre-started runner processes on a Windows host) and
+  `acp_policy_all_tools` (every Copilot CLI tool call reaches TOOL_CALL policies).
+  Set them in the host's `OMNIGENT_FEATURES`; neither is in `/v1/info`.
 - Integrations, extensions, and remote sandboxes: `omnigent integration`,
   `omnigent extensions`, `omnigent sandbox`
 

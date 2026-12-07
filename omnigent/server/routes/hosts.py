@@ -70,6 +70,7 @@ from omnigent.onboarding.harness_install import (
     ui_install_key,
     ui_installable_harnesses,
 )
+from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import token_bound_runner_id
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.auth import AuthProvider
@@ -1188,7 +1189,7 @@ def create_hosts_router(
             if isinstance(models, list)
             else []
         )
-        if project_id is not None:
+        if project_id is not None and connections_enabled(request):
             from omnigent.project_connection_models import project_model_options_for_session
 
             model_rows = await asyncio.to_thread(

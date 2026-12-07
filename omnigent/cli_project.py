@@ -57,6 +57,20 @@ def _call(server: str | None, method: str, path: str, body: dict[str, Any] | Non
     return response.json()
 
 
+def _require_connections(server: str | None) -> None:
+    """Stop with a clear message when the server has project connections off.
+
+    :param server: Explicit server URL, or ``None`` for the configured or local one.
+    :raises click.ClickException: When ``features.project_connections`` is not true.
+    """
+    info = _call(server, "GET", "/v1/info")
+    if not (info.get("features") or {}).get("project_connections"):
+        raise click.ClickException(
+            "Project connections are not enabled on this server. "
+            "Start it with OMNIGENT_FEATURES=project_connections."
+        )
+
+
 def _show(project: dict[str, Any]) -> None:
     connections = (project.get("config") or {}).get("connections") or {}
     if not connections:
@@ -89,6 +103,7 @@ def connection_show(project_id: str, server: str | None, as_json: bool) -> None:
     Example:
       omnigent project connection show proj_123
     """
+    _require_connections(server)
     project = _call(server, "GET", f"/v1/projects/{project_id}")
     if as_json:
         click.echo(json.dumps((project.get("config") or {}).get("connections") or {}, indent=2))
@@ -136,6 +151,7 @@ def connection_set(
     """
     if (profile is None) == (settings is None):
         raise click.UsageError("Pass exactly one of --profile (codex) or --settings (claude).")
+    _require_connections(server)
     body: dict[str, Any] = {"enforce": enforce}
     if profile is not None:
         body["codex_profile"] = profile
@@ -156,4 +172,5 @@ def connection_set(
 @click.option("--server", default=None, help=_SERVER_HELP)
 def connection_clear(project_id: str, family: str, server: str | None) -> None:
     """Remove a project's connection for one harness family."""
+    _require_connections(server)
     _show(_call(server, "DELETE", f"/v1/projects/{project_id}/connections/{family}"))

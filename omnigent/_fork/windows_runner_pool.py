@@ -1,4 +1,4 @@
-"""Opt-in pool of pre-started runner processes (OMNIGENT_RUNNER_POOL=1).
+"""Opt-in pool of pre-started runner processes (the ``runner_pool`` release feature).
 
 ``HostProcess._spawn_runner_proc`` is wrapped in ``windows_text_encoding``, which
 composes :func:`wrap_spawn` with its own wrapper (one patch per key).

@@ -30,6 +30,9 @@ the two conflict. The upstream integration process lives in the
   and existing tests first. The explicit task, constraints and scope still win.
 - Propose bold ideas when they would meaningfully help. Propose them; do not
   implement them unasked.
+- A major fork feature ships behind a release flag in the upstream framework
+  (`omnigent/server/feature_flags.py`, `designs/FEATURE_FLAGS.md`), default off
+  until it is verified.
 - Use the type system to enforce meaningful invariants. Avoid escape hatches
   such as TypeScript `any` or Python `Any` and `cast` when a sound type is
   practical, and prefer inferred types over redundant annotations.

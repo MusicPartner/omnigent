@@ -4,23 +4,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from fastapi import Request
 
 from omnigent.project_connections import (
     ProjectConnectionError,
     ambient_credentials_to_strip,
     apply_connection_to_launch_args,
+    connections_enabled,
     connections_from_config,
     harness_family,
     merge_claude_settings,
     parse_connection,
+    project_required,
+    project_required_from_config,
     require_project_if_configured,
     routed_family,
     split_settings_args,
     with_connection,
     without_connection,
 )
+from omnigent.server.feature_flags import resolve_feature_flags
 
 CODEX = {"connections": {"codex": {"source": "harness-native", "codex_profile": "team-a"}}}
 CLAUDE = {"connections": {"claude": {"claude_settings": "/home/u/team-a.json"}}}
@@ -181,14 +188,60 @@ def test_a_flag_after_the_prompt_separator_is_not_a_selection() -> None:
     assert args == ["--", "--profile", "text", "--profile", "team-a"]
 
 
-def test_project_required_is_a_server_setting(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("OMNIGENT_PROJECT_REQUIRED", raising=False)
-    require_project_if_configured(None, is_child=False)
-    monkeypatch.setenv("OMNIGENT_PROJECT_REQUIRED", "true")
+def test_project_required_refuses_only_a_top_level_session_without_a_project() -> None:
+    require_project_if_configured(None, is_child=False, required=False)
     with pytest.raises(ProjectConnectionError, match="requires a project"):
-        require_project_if_configured(None, is_child=False)
-    require_project_if_configured("p1", is_child=False)
-    require_project_if_configured(None, is_child=True)
+        require_project_if_configured(None, is_child=False, required=True)
+    require_project_if_configured("p1", is_child=False, required=True)
+    require_project_if_configured(None, is_child=True, required=True)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [({}, False), ({"project_required": False}, False), ({"project_required": True}, True)],
+)
+def test_project_required_config_key(config: dict[str, object], expected: bool) -> None:
+    assert project_required_from_config(config) is expected
+
+
+@pytest.mark.parametrize("value", ["true", 1, None])
+def test_project_required_config_key_must_be_a_boolean(value: object) -> None:
+    with pytest.raises(ValueError, match="project_required must be true or false"):
+        project_required_from_config({"project_required": value})
+
+
+def _request(features: str, *, required: bool) -> Request:
+    app = SimpleNamespace(
+        state=SimpleNamespace(
+            feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
+            project_required=required,
+        )
+    )
+    return cast(Request, SimpleNamespace(app=app))
+
+
+@pytest.mark.parametrize(
+    ("features", "required", "connections", "needed"),
+    [
+        ("project_connections", True, True, True),
+        ("project_connections", False, True, False),
+        # The key applies only while the feature is on.
+        ("", True, False, False),
+        ("-project_connections", True, False, False),
+    ],
+)
+def test_project_connections_gate_and_project_required(
+    features: str, required: bool, connections: bool, needed: bool
+) -> None:
+    request = _request(features, required=required)
+    assert connections_enabled(request) is connections
+    assert project_required(request) is needed
+
+
+def test_gate_is_off_for_an_app_without_feature_flags() -> None:
+    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
+    assert connections_enabled(request) is False
+    assert project_required(request) is False
 
 
 @pytest.mark.parametrize(

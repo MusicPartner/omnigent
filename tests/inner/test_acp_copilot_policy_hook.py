@@ -72,10 +72,21 @@ def test_is_copilot_command(command: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"), [("1", True), (" TRUE ", True), ("0", False), ("", False)]
+    ("value", "expected"),
+    [
+        ("acp_policy_all_tools", True),
+        (" usage_page , acp_policy_all_tools ", True),
+        ("acp_policy_all_tools,-acp_policy_all_tools", False),
+        ("usage_page", False),
+        ("", False),
+    ],
 )
-def test_opted_in(value: str, expected: bool) -> None:
-    assert hook.opted_in({hook.OPT_IN_ENV: value}) is expected
+def test_opted_in_reads_the_release_feature(value: str, expected: bool) -> None:
+    assert hook.opted_in({"OMNIGENT_FEATURES": value}) is expected
+
+
+def test_opted_in_ignores_the_removed_variable() -> None:
+    assert hook.opted_in({"OMNIGENT_ACP_POLICY_ALL_TOOLS": "1"}) is False
 
 
 def test_copilot_home_prefers_override(tmp_path: Path) -> None:
@@ -127,10 +138,10 @@ def test_strip_hook_reason_falls_back_to_the_kind() -> None:
 @pytest.mark.parametrize(
     ("opt_in", "command", "evaluator", "expected"),
     [
-        ("1", "copilot --acp", True, "1"),
+        ("acp_policy_all_tools", "copilot --acp", True, "1"),
         ("", "copilot --acp", True, None),
-        ("1", "goose acp", True, None),
-        ("1", "copilot --acp", False, None),
+        ("acp_policy_all_tools", "goose acp", True, None),
+        ("acp_policy_all_tools", "copilot --acp", False, None),
     ],
 )
 def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
@@ -142,7 +153,7 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
     expected: str | None,
 ) -> None:
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    monkeypatch.setenv(hook.OPT_IN_ENV, opt_in)
+    monkeypatch.setenv("OMNIGENT_FEATURES", opt_in)
     ex = AcpExecutor(AcpAgentConfig(command=command))
     if evaluator:
         ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]

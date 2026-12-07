@@ -10,24 +10,31 @@ Precedence at session start, highest first: the agent's explicit
 ``executor.auth``, the project's connection, the host default. Under
 ``enforce`` a session whose harness cannot apply the connection refuses to
 start instead of running on another credential.
+
+The whole feature sits behind the ``project_connections`` release feature
+(``OMNIGENT_FEATURES=project_connections``); the server answers as upstream
+while it is off.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from fastapi import Request
+
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.server.feature_flags import Feature
 
 CONNECTIONS_KEY = "connections"
 SOURCE_HARNESS_NATIVE = "harness-native"
 SOURCE_MANAGED = "managed"
-PROJECT_REQUIRED_ENV = "OMNIGENT_PROJECT_REQUIRED"
+#: Server config key: every new top-level session must name a project.
+PROJECT_REQUIRED_KEY = "project_required"
 
 HarnessFamily = Literal["claude", "codex"]
 FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex")
@@ -272,19 +279,42 @@ def without_connection(config: Mapping[str, Any] | None, family: str) -> dict[st
     return updated
 
 
-def project_required() -> bool:
-    """Whether the server requires every new top-level session to name a project."""
-    return os.environ.get(PROJECT_REQUIRED_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+def connections_enabled(request: Request) -> bool:
+    """Whether the ``project_connections`` release feature is on for this server."""
+    flags = getattr(request.app.state, "feature_flags", None)
+    return flags is not None and flags.enabled(Feature.PROJECT_CONNECTIONS)
 
 
-def require_project_if_configured(project_id: str | None, *, is_child: bool) -> None:
+def project_required_from_config(config: Mapping[str, Any]) -> bool:
+    """Read ``project_required`` from the server config; absent means not required.
+
+    :param config: The resolved server config, e.g. ``{"project_required": True}``.
+    :raises ValueError: When the value is not a boolean.
+    """
+    value = config.get(PROJECT_REQUIRED_KEY, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{PROJECT_REQUIRED_KEY} must be true or false")
+    return value
+
+
+def project_required(request: Request) -> bool:
+    """Whether new sessions must name a project: the config key, while connections are on."""
+    return connections_enabled(request) and bool(
+        getattr(request.app.state, "project_required", False)
+    )
+
+
+def require_project_if_configured(
+    project_id: str | None, *, is_child: bool, required: bool
+) -> None:
     """Refuse a new top-level session without a project when the server requires one.
 
     :param project_id: The project the session is filed in, or ``None``.
     :param is_child: A sub-agent or worker session, which inherits its parent's project.
+    :param required: Whether the server requires a project, from :func:`project_required`.
     :raises ProjectConnectionError: When a project is required and none was named.
     """
-    if project_id is None and not is_child and project_required():
+    if project_id is None and not is_child and required:
         raise ProjectConnectionError(
             "This server requires a project for every new session; choose a project."
         )

@@ -105,8 +105,10 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     apply_connection_to_launch_args,
+    connections_enabled,
     connections_from_config,
     managed_connection_id,
+    project_required,
     require_project_if_configured,
     routed_family,
     routing_label,
@@ -13853,9 +13855,15 @@ async def _create_session_from_existing_agent(
 
     # Project connection: the agent's own executor.auth wins, then the project's
     # connection; enforce refuses a harness that cannot apply it.
-    require_project_if_configured(project_id, is_child=body.parent_session_id is not None)
+    connections_on = connections_enabled(request)
+    if connections_on:
+        require_project_if_configured(
+            project_id,
+            is_child=body.parent_session_id is not None,
+            required=project_required(request),
+        )
     project_connection_labels: dict[str, str] = {}
-    if project_id is not None and project_store is not None:
+    if connections_on and project_id is not None and project_store is not None:
         connection_project = await asyncio.to_thread(
             project_store.get, project_id, user_id=user_id
         )
@@ -15699,7 +15707,7 @@ async def _get_session_snapshot(
             harness=harness,
             agent_cache=agent_cache,
         )
-        if conv.project_id is not None and request is not None:
+        if conv.project_id is not None and request is not None and connections_enabled(request):
             # A project's connection limits the models its sessions offer.
             model_options = await asyncio.to_thread(
                 project_model_options_for_session,

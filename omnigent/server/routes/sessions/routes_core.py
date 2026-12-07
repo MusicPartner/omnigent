@@ -73,6 +73,7 @@ from omnigent.models.model_override import validate_model_override
 from omnigent.native._native_supersession import supersession_notice_text
 from omnigent.native.native_coding_agents import native_coding_agent_for_wrapper_label
 from omnigent.project_binding import rebind_session_project
+from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import (
     ORCHESTRATION_SOURCE_HEADER,
     RUNNER_TUNNEL_TOKEN_HEADER,
@@ -4886,15 +4887,16 @@ def register_core_routes(
                 raise _session_not_found()
             # The session's model connection follows the move only at its next
             # harness start, and only to a compatible one.
-            await asyncio.to_thread(
-                rebind_session_project,
-                conversation_store,
-                project_store,
-                session_id=session_id,
-                user_id=user_id,
-                previous_project_id=before_move.project_id if before_move else None,
-                new_project_id=body.project_id or None,
-            )
+            if connections_enabled(request):
+                await asyncio.to_thread(
+                    rebind_session_project,
+                    conversation_store,
+                    project_store,
+                    session_id=session_id,
+                    user_id=user_id,
+                    previous_project_id=before_move.project_id if before_move else None,
+                    new_project_id=body.project_id or None,
+                )
         if body.archived is not None:
             await asyncio.to_thread(
                 conversation_store.update_conversation, session_id, archived=body.archived
