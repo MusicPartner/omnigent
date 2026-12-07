@@ -9,6 +9,29 @@ Relevance is to the primary goal: cheap, predictable upstream integrations with
 native Windows support. Status values: OPEN, DECISION, DEFERRED, DONE,
 PARTLY DONE, SUPERSEDED-IN-PART. Closed as obsolete and omitted: G8, I15, I18, I43.
 
+## Roadmap (2026-12-07)
+
+Order: keep the deployed 0.24 stable, then harden, then shrink the fork before v0.25, then features.
+Each step follows the dev loop (fix, local dev-stack live check, CI, maintainer deploy).
+
+| Track | Items | Why |
+| --- | --- | --- |
+| A. Finish and stabilise 0.24 (now) | Resume check on the installed host; W-176 runner/psmux leak; W-189 Copilot CLI permission mode; Copilot SDK refused-approval traceback; W-124, W-119, W-125 small UX; W-139/W-159 update speed | `0.24.0-win.20261207` is in daily use |
+| B. Hardening (next) | W-106, W-107, W-108, W-056, W-109, W-132/W-062; W-113, W-114; W-154, W-044, W-061; test reliability W-099, W-088, W-149, W-151, W-161, W-163, W-173, W-013 | Matters once more users, shared machines or untrusted repos are involved |
+| C. Shrink the fork before v0.25 | W-101, W-087, W-018, W-023, W-090, W-091, W-074 to W-081; W-021 single tmux helper; W-174 watch; v0.25 integration | Every fork edit in an upstream file is a future merge conflict |
+| D. Features | W-194 project cost attribution (phase 1 after Track A); W-185 Azure DevOps Server (initial version from public documentation); later W-097, W-133 | Maintainer requests |
+| E. Tidy this register | Close, merge or archive stale v0.19 to v0.23 rows | Keeps priorities visible |
+
+Decisions (maintainer, 2026-12-07):
+
+- Upstream PRs stay deferred (W-028).
+- W-022: route tmux calls through a single helper in the code (unblocks W-021).
+- W-063/W-064: no code-signing certificate yet; signing stays open.
+- W-185: build an initial version from public documentation; no live tests against a server yet.
+- W-118: undecided; keep the clearer message only and revisit.
+- W-060: the Codex sandbox may read the private attachment cache (needed to handle attachments).
+- W-194: shared connections are created by server admins.
+
 ## Governance and records
 
 | ID | Was | Item | Source | Relevance | Status |
