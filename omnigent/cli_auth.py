@@ -364,9 +364,10 @@ def _warn_expired_once(server_url: str, expires_at: float, *, has_refresh: bool)
     _warned_expired_servers.add(normalized)
     expired_on = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(expires_at))
     if has_refresh:
-        _logger.warning(
-            "Stored login session for %s expired on %s; refresh will be "
-            "attempted on the next command if possible",
+        # The refresh normally succeeds right after this; a failed refresh
+        # logs its own warning, so the expiry alone is only a debug note.
+        _logger.debug(
+            "Stored login session for %s expired on %s; a refresh will be attempted",
             normalized,
             expired_on,
         )
