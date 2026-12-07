@@ -35,16 +35,40 @@ export interface StageEdit {
   moves: Record<string, string>;
 }
 
+/** Stored profiles describe configuration, not the resolved sign-off policy for a ticket. */
+export interface FactoryWorkRules {
+  format: number;
+  kinds: {
+    id: string;
+    name: string;
+    file_by?: string;
+    start?: { instructions?: string };
+    land?: { owner?: FactoryLandingProfile | null; non_owner?: FactoryLandingProfile | null };
+  }[];
+}
+
+export interface FactoryLandingProfile {
+  allowed: boolean;
+  requires: string[];
+}
+
 /** `GET /v1/projects/{id}/factory`: the settings, as the caller's level sees them. */
 export interface FactorySettings {
+  /** Completion identity from the same normalized stage settings as the final-result read. */
+  stage_settings_fingerprint?: string;
   enabled: boolean;
   /** Older servers omit this: beta views must wait for explicit availability. */
   beta_available?: boolean;
+  /** Explicit deployment opt-in after all ticket writers preserve independent owners. */
+  ticket_owner_handoffs?: boolean;
   mandate: string;
   stages: { stages: FactoryStage[] };
   /** The stage whose tickets go to the project's Reviewer, the owner's choice or a default. */
   review_stage?: string | null;
   permission_level: number;
+  work_rules?: FactoryWorkRules;
+  /** Returned only to the project owner; absence does not mean no readers. */
+  board_readers?: string[];
   /** Whether this server filters tickets by owner; older servers omit it. */
   ticket_filters?: boolean;
   /**
@@ -245,6 +269,32 @@ export interface TicketAsk {
   raised_by_session_id?: string | null;
 }
 
+/** Viewer-specific, recorded facts returned with a Factory ticket list row. */
+export interface TicketCardStatus {
+  observed_at: number;
+  /** Client receipt time in milliseconds, renewed only by a successful list read. */
+  receivedAt?: number;
+  wait: {
+    kind: "person" | "sign_off" | "until" | "unknown";
+    reason: string | null;
+    responders: string[];
+    raised_at: number | null;
+    until: number | null;
+  } | null;
+  agents:
+    | {
+        session_id: string;
+        name: string | null;
+        state: string;
+        last_update: number | null;
+        raised_ask: boolean;
+        /** Session state, not permission to submit an answer. */ can_respond: boolean;
+      }[]
+    | null;
+  agents_total: number | null;
+  agents_total_capped: boolean | null;
+}
+
 export interface Ticket {
   id: string;
   /** Optional display number; older servers omit it. */
@@ -255,13 +305,17 @@ export interface Ticket {
   labels: TicketLabel[];
   latest_update: string | null;
   requested_by: string | null;
+  /** Recorded responsibility, independent of requester; older servers omit it. */
+  owner_id?: string | null;
   comment_count: number;
   last_position: number;
   updated_at: number;
   /** The tickets this one lists as related, by id. */
   related_ids?: string[];
-  /** Present on single-ticket reads and writes. */
+  /** Present on current list responses and single-ticket reads and writes. */
   ask?: TicketAsk | null;
+  /** Omitted by older servers. */
+  card_status?: TicketCardStatus | null;
   /** Single-ticket reads and writes: when it entered its end stages, or null if unrecorded. */
   completed_at?: number | null;
 }
@@ -382,6 +436,7 @@ export const factoryKeys = {
   identities: (projectId: string) => ["factory", projectId, "identities"] as const,
   optIn: (projectId: string) => ["factory", projectId, "opt-in"] as const,
   settings: (projectId: string) => ["factory", projectId, "settings"] as const,
+  highlightsRefusal: (projectId: string) => ["factory", projectId, "highlights-refused"] as const,
   spend: (projectId: string, days: number) => ["factory", projectId, "spend", days] as const,
   ticketSpend: (projectId: string, ticketId: string, days: number) =>
     ["factory", projectId, "ticket-spend", ticketId, days] as const,
@@ -400,6 +455,8 @@ export const factoryKeys = {
   slackLinks: (projectId: string) => ["factory", projectId, "slack-links"] as const,
   ticket: (projectId: string, ticketId: string) =>
     ["factory", projectId, "ticket", ticketId] as const,
+  ticketOwnerReload: (projectId: string, ticketId: string) =>
+    ["factory", projectId, "ticket-owner-reload", ticketId] as const,
   /** The ticket's linked pull requests, under its `ticket` key. */
   ticketPullRequests: (projectId: string, ticketId: string) =>
     ["factory", projectId, "ticket", ticketId, "pull-requests"] as const,
@@ -476,6 +533,8 @@ function query(
   return text ? `?${text}` : "";
 }
 
+export { request as factoryRequest };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await authenticatedFetch(path, init);
   if (!res.ok) throw await apiErrorFromResponse(res);
@@ -488,6 +547,30 @@ function send<T>(path: string, method: string, body: unknown): Promise<T> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+export interface TicketOwnerChange {
+  owner_id: string;
+  expected_owner_id: string | null;
+}
+
+export function reassignTicketOwner(
+  projectId: string,
+  ticketId: string,
+  change: TicketOwnerChange,
+): Promise<Ticket> {
+  return send(
+    projectPath(projectId, `/tickets/${encodeURIComponent(ticketId)}/owner`),
+    "POST",
+    change,
+  );
+}
+
+export function listTicketOwnerCandidates(
+  projectId: string,
+  after: string | null,
+): Promise<Page<{ user_id: string }>> {
+  return request(projectPath(projectId, `/tickets/owner-candidates${query({ after, limit: 50 })}`));
 }
 
 export function getFactorySettings(projectId: string): Promise<FactorySettings> {
@@ -648,13 +731,27 @@ export function editStages(projectId: string, edit: StageEdit): Promise<FactoryS
   return send(projectPath(projectId, "/factory/stages"), "PUT", edit);
 }
 
+/** Renew live-state freshness only after a successful page read. */
+async function ticketPage(path: string, signal?: AbortSignal): Promise<Page<Ticket>> {
+  const page = await request<Page<Ticket>>(path, { signal });
+  const receivedAt = Date.now();
+  return {
+    ...page,
+    data: page.data.map((ticket) =>
+      ticket.card_status
+        ? { ...ticket, card_status: { ...ticket.card_status, receivedAt } }
+        : ticket,
+    ),
+  };
+}
+
 /** One page of a stage's tickets, newest first. */
 export function listTickets(
   projectId: string,
   stageId: string,
   after: string | null,
 ): Promise<Page<Ticket>> {
-  return request(
+  return ticketPage(
     projectPath(projectId, `/tickets${query({ stage_id: stageId, after, limit: PAGE })}`),
   );
 }
@@ -674,7 +771,7 @@ export function listCellTickets(
   signal?: AbortSignal,
 ): Promise<Page<Ticket>> {
   const params = { stage_id: stageId, [filter.group]: filter.value, after, limit: CELL_PAGE };
-  return request(projectPath(projectId, `/tickets${query(params)}`), { signal });
+  return ticketPage(projectPath(projectId, `/tickets${query(params)}`), signal);
 }
 
 /** One page of the lanes the board splits into when grouped by *group*. */
@@ -938,10 +1035,14 @@ function identityPath(projectId: string, identityId: string, rest = ""): string 
   return projectPath(projectId, `/identities/${encodeURIComponent(identityId)}${rest}`);
 }
 
-/** The project's identities, oldest first; one page holds them all. */
-export async function listIdentities(projectId: string): Promise<IdentityPage> {
+/** One bounded page of project identities, oldest first, with optional cancellation. */
+export async function listIdentities(
+  projectId: string,
+  { after = null, signal }: { after?: string | null; signal?: AbortSignal } = {},
+): Promise<IdentityPage> {
   const page = await request<IdentityPage>(
-    projectPath(projectId, `/identities${query({ limit: IDENTITY_PAGE })}`),
+    projectPath(projectId, `/identities${query({ after, limit: IDENTITY_PAGE })}`),
+    { signal },
   );
   return { ...page, data: page.data.map(normalizeIdentity) };
 }
