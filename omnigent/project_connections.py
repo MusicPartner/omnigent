@@ -301,6 +301,64 @@ def _has_flag(args: Sequence[str], flags: Sequence[str]) -> bool:
     return False
 
 
+#: Session label naming the harness family whose project connection routes the session.
+PROJECT_CONNECTION_LABEL_KEY = "omnigent.project_connection"
+
+# Model credentials the harness would otherwise pick up from its environment.
+# A routed session carries its credential in the connection, so these are removed.
+_AMBIENT_CREDENTIALS: dict[str, tuple[str, ...]] = {
+    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"),
+    "codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
+}
+
+
+def routed_family(
+    *,
+    project_config: Mapping[str, Any] | None,
+    harness: str | None,
+    executor_auth: object | None,
+    launch_args: Sequence[str] | None,
+) -> HarnessFamily | None:
+    """The family of the connection that routes this native session, or ``None``.
+
+    Call with the launch args returned by :func:`apply_connection_to_launch_args`:
+    a session is routed when its native harness has a connection and the
+    connection's selector reached the launch args.
+
+    :param project_config: The project's ``config`` object.
+    :param harness: The session's harness, e.g. ``"claude-native"``.
+    :param executor_auth: The agent's ``executor.auth``, or ``None``.
+    :param launch_args: The session's final launch args.
+    """
+    family = _NATIVE_HARNESSES.get(harness or "")
+    if family is None or executor_auth is not None:
+        return None
+    connection = connections_from_config(project_config).get(family)
+    if connection is None:
+        return None
+    selector = "--profile" if family == "codex" else "--settings"
+    flags = ("--profile", "-p") if family == "codex" else ("--settings",)
+    chosen = connection.launch_args()[1]
+    args = list(launch_args or [])
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in flags and index + 1 < len(args) and args[index + 1] == chosen:
+            return family
+        if arg == f"{selector}={chosen}":
+            return family
+    return None
+
+
+def ambient_credentials_to_strip(label_value: str | None) -> tuple[str, ...]:
+    """Environment variable names to remove from a routed session's harness.
+
+    :param label_value: The session's :data:`PROJECT_CONNECTION_LABEL_KEY` label,
+        e.g. ``"claude"``; ``None`` or an unknown value strips nothing.
+    """
+    return _AMBIENT_CREDENTIALS.get(label_value, ()) if isinstance(label_value, str) else ()
+
+
 def apply_connection_to_launch_args(
     *,
     project_config: Mapping[str, Any] | None,

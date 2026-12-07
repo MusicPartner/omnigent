@@ -93,6 +93,7 @@ from omnigent.native.native_coding_agents import (
 from omnigent.native.native_dispatch import resolve_hook
 from omnigent.pi_prompt import pi_prompt_args
 from omnigent.process_logging import process_log_reference
+from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY, ambient_credentials_to_strip
 from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
 from omnigent.runner.memory_guidance import (
     claude_memory_import_note,
@@ -847,6 +848,9 @@ class _CodexNativeLaunchConfig:
     #: The session is a child whose replies its parent receives, so one-time user
     #: offers are left to top-level sessions.
     has_parent: bool = False
+    #: Family of the project connection that routes the session; its ambient
+    #: model credentials are removed from the launch.
+    project_connection: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1668,6 +1672,9 @@ async def _codex_native_launch_config(
         reasoning_effort=reasoning_effort,
         bridge_id=bridge_id,
         has_parent=bool(snapshot.get("parent_session_id")),
+        project_connection=(
+            labels.get(PROJECT_CONNECTION_LABEL_KEY) if isinstance(labels, dict) else None
+        ),
     )
 
 
@@ -6165,6 +6172,8 @@ async def _auto_create_codex_terminal(
     # session keeps codex's bundled catalog and never pays the probe.
     app_server.env.update(codex_extended_catalog_env(launch_config.routing_enabled))
     app_server.env.update(resource_registry.client_surface_env(session_id))
+    for name in ambient_credentials_to_strip(launch_config.project_connection):
+        app_server.env.pop(name, None)
     # First-message model routing. Advertised in the same bridge dir the
     # ``UserPromptSubmit`` hook is pointed at (so the hook needs no env of
     # its own), and live before the app-server starts because the hook can
@@ -9417,6 +9426,9 @@ class _ClaudeSessionLaunchMetadata:
     #: The session is a child (sub-agent, worker or side chat) whose replies its
     #: parent receives, so one-time user offers are left to top-level sessions.
     has_parent: bool = False
+    #: Family of the project connection that routes the session; its ambient
+    #: model credentials are removed from the launch.
+    project_connection: str | None = None
 
 
 def _claude_launch_metadata_from_envelope(
@@ -9450,6 +9462,7 @@ def _claude_launch_metadata_from_envelope(
         fork_carry_history=snapshot.labels.get(FORK_CARRY_HISTORY_LABEL_KEY) == "1",
         resume_cost_usd=snapshot.own_cost_usd,
         has_parent=bool(snapshot.parent_session_id),
+        project_connection=snapshot.labels.get(PROJECT_CONNECTION_LABEL_KEY),
     )
 
 
@@ -9519,6 +9532,7 @@ async def _load_legacy_claude_launch_metadata(
         fork_carry_history=labels.get(FORK_CARRY_HISTORY_LABEL_KEY) == "1",
         resume_cost_usd=_claude_resume_cost_from_snapshot(snapshot),
         has_parent=bool(snapshot.get("parent_session_id")),
+        project_connection=labels.get(PROJECT_CONNECTION_LABEL_KEY),
     )
     from omnigent.harnesses.claude_native.bridge import claude_launch_permission_mode
 
@@ -10402,7 +10416,10 @@ async def _auto_create_claude_terminal(
 
     _harness_cfg = load_effective_config(workspace=workspace)
     launch_command = resolve_harness_command("claude-native", default="claude", cfg=_harness_cfg)
-    claude_terminal_env_unset = _claude_terminal_env_unset(claude_config)
+    claude_terminal_env_unset = [
+        *_claude_terminal_env_unset(claude_config),
+        *ambient_credentials_to_strip(launch_metadata.project_connection),
+    ]
 
     def claude_terminal_spec(
         args: Sequence[str], env: dict[str, str], **extra: Any

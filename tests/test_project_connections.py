@@ -9,12 +9,14 @@ import pytest
 
 from omnigent.project_connections import (
     ProjectConnectionError,
+    ambient_credentials_to_strip,
     apply_connection_to_launch_args,
     connections_from_config,
     harness_family,
     merge_claude_settings,
     parse_connection,
     require_project_if_configured,
+    routed_family,
     split_settings_args,
     with_connection,
     without_connection,
@@ -187,6 +189,40 @@ def test_project_required_is_a_server_setting(monkeypatch: pytest.MonkeyPatch) -
         require_project_if_configured(None, is_child=False)
     require_project_if_configured("p1", is_child=False)
     require_project_if_configured(None, is_child=True)
+
+
+@pytest.mark.parametrize(
+    ("config", "harness", "auth", "args", "expected"),
+    [
+        (CODEX, "codex-native", None, ["--profile", "team-a"], "codex"),
+        (CODEX, "codex-native", None, ["--profile=team-a"], "codex"),
+        (CLAUDE, "claude-native", None, ["--settings", "/home/u/team-a.json"], "claude"),
+        # Another profile, no selector, the agent's own auth, a prompt after "--",
+        # an SDK harness and an unbound project are not routed.
+        (CODEX, "codex-native", None, ["--profile", "other"], None),
+        (CODEX, "codex-native", None, [], None),
+        (CODEX, "codex-native", object(), ["--profile", "team-a"], None),
+        (CODEX, "codex-native", None, ["--", "--profile", "team-a"], None),
+        (CODEX, "codex", None, ["--profile", "team-a"], None),
+        (None, "codex-native", None, ["--profile", "team-a"], None),
+    ],
+)
+def test_routed_family_needs_the_connection_selector_in_the_launch_args(
+    config: dict | None, harness: str, auth: object, args: list[str], expected: str | None
+) -> None:
+    assert (
+        routed_family(project_config=config, harness=harness, executor_auth=auth, launch_args=args)
+        == expected
+    )
+
+
+def test_ambient_credentials_are_stripped_per_family_only() -> None:
+    assert "ANTHROPIC_API_KEY" in ambient_credentials_to_strip("claude")
+    assert "OPENAI_API_KEY" in ambient_credentials_to_strip("codex")
+    assert "ANTHROPIC_API_KEY" not in ambient_credentials_to_strip("codex")
+    assert ambient_credentials_to_strip(None) == ()
+    assert ambient_credentials_to_strip("other") == ()
+    assert ambient_credentials_to_strip(["claude"]) == ()  # type: ignore[arg-type]
 
 
 def test_split_settings_args_takes_every_settings_value() -> None:

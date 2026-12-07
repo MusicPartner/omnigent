@@ -101,8 +101,10 @@ from omnigent.policies.types import (
     PolicyResult,
 )
 from omnigent.project_connections import (
+    PROJECT_CONNECTION_LABEL_KEY,
     apply_connection_to_launch_args,
     require_project_if_configured,
+    routed_family,
 )
 from omnigent.runner.launch_failure import RUNNER_PROCESS_CRASH
 from omnigent.runner.mcp_execution_registry import (
@@ -13847,6 +13849,7 @@ async def _create_session_from_existing_agent(
     # Project connection: the agent's own executor.auth wins, then the project's
     # connection; enforce refuses a harness that cannot apply it.
     require_project_if_configured(project_id, is_child=body.parent_session_id is not None)
+    project_connection_labels: dict[str, str] = {}
     if project_id is not None and project_store is not None:
         connection_project = await asyncio.to_thread(
             project_store.get, project_id, user_id=user_id
@@ -13874,6 +13877,15 @@ async def _create_session_from_existing_agent(
                 executor_auth=connection_spec.executor.auth if connection_spec else None,
                 launch_args=validated_launch_args,
             )
+            # A routed session's harness drops ambient model credentials at launch.
+            routed = routed_family(
+                project_config=connection_project.config,
+                harness=selected_harness,
+                executor_auth=connection_spec.executor.auth if connection_spec else None,
+                launch_args=validated_launch_args,
+            )
+            if routed is not None:
+                project_connection_labels[PROJECT_CONNECTION_LABEL_KEY] = routed
 
     native_agent = native_coding_agent_for_agent_name(agent.name)
     initial_labels = dict(body.labels) if body.labels else {}
@@ -13892,6 +13904,7 @@ async def _create_session_from_existing_agent(
     initial_labels.update(automation_permission_labels)
     initial_labels.update(creator_permission_labels)
     initial_labels.update(inherited_mcp_labels)
+    initial_labels.update(project_connection_labels)
     if created_worktree_path is not None:
         from omnigent.server.routes._host_worktree import (
             WORKTREE_ROOT_LABEL_KEY,
