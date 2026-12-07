@@ -1,0 +1,143 @@
+"""A private harness config directory for a project-routed native session.
+
+A routed session must not see the user's own sign-in, so it gets its own
+config directory: Claude's ``CLAUDE_CONFIG_DIR``, or the Codex session home the
+harness already stages. The user's non-secret settings (permissions, plugins,
+user MCP servers, instructions) are carried over; credential files never are.
+The directories are owner-only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from omnigent.inner.windows_private_path import protect_private_path
+
+CLAUDE_CONFIG_DIR_NAME = "claude-config"
+
+# Credential stores a routed session must not inherit.
+_CODEX_CREDENTIAL_FILES = ("auth.json", ".credentials.json", "memories_1.sqlite")
+_CLAUDE_CREDENTIAL_FILES = (".credentials.json", "credentials.json")
+
+# User instructions, commands, agents, skills and plugins, carried over as they are.
+_CLAUDE_CARRIED_ENTRIES = (
+    "CLAUDE.md",
+    "commands",
+    "agents",
+    "skills",
+    "plugins",
+    "keybindings.json",
+)
+# Settings that run a program to obtain a credential, or pin the login.
+_CLAUDE_SETTINGS_CREDENTIAL_KEYS = (
+    "apiKeyHelper",
+    "awsAuthRefresh",
+    "awsCredentialExport",
+    "otelHeadersHelper",
+    "forceLoginMethod",
+    "forceLoginOrgUUID",
+)
+_SECRET_ENV_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
+# The user-level ``.claude.json`` also holds the account; carry only these.
+_CLAUDE_GLOBAL_KEYS = ("mcpServers", "projects", "hasCompletedOnboarding", "theme")
+
+
+def drop_codex_credential_files(codex_home: Path) -> None:
+    """Remove the credential stores a session home links to the user's own.
+
+    Only the links in the session home go; the user's files stay.
+
+    :param codex_home: The session's private ``CODEX_HOME``.
+    """
+    for name in _CODEX_CREDENTIAL_FILES:
+        (codex_home / name).unlink(missing_ok=True)
+
+
+def _read_json_object(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _without_credentials(settings: Mapping[str, Any]) -> dict[str, Any]:
+    kept = {k: v for k, v in settings.items() if k not in _CLAUDE_SETTINGS_CREDENTIAL_KEYS}
+    env = kept.get("env")
+    if isinstance(env, dict):
+        kept["env"] = {
+            name: value
+            for name, value in env.items()
+            if not any(marker in str(name).upper() for marker in _SECRET_ENV_MARKERS)
+        }
+    return kept
+
+
+def _write_private_json(path: Path, value: Mapping[str, Any]) -> None:
+    path.write_text(json.dumps(value, indent=2), encoding="utf-8")
+
+
+def default_claude_config_source() -> Path:
+    """The user's Claude config directory: ``CLAUDE_CONFIG_DIR``, else ``~/.claude``."""
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(configured).expanduser() if configured else Path.home() / ".claude"
+
+
+def prepare_claude_config_dir(target: Path, source: Path) -> Path:
+    """Create or refresh a private Claude config directory from the user's own.
+
+    Carries instructions, commands, agents, skills, plugins, the settings file
+    (minus credential helpers and secret ``env`` entries) and the user-level MCP
+    servers. Never copies ``.credentials.json`` or the account in ``.claude.json``.
+    State Claude wrote into *target* (trust, onboarding) is kept.
+
+    :param target: The private directory, e.g. ``<bridge_dir>/claude-config``.
+    :param source: The user's Claude config directory.
+    :returns: *target*.
+    """
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    protect_private_path(target, directory=True)
+    for name in _CLAUDE_CARRIED_ENTRIES:
+        entry = source / name
+        if entry.is_dir():
+            shutil.copytree(
+                entry,
+                target / name,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(*_CLAUDE_CREDENTIAL_FILES),
+            )
+        elif entry.is_file():
+            shutil.copy2(entry, target / name)
+    settings = _read_json_object(source / "settings.json")
+    if settings:
+        _write_private_json(target / "settings.json", _without_credentials(settings))
+    # Claude keeps the user-level state beside the config dir, or in the home directory.
+    global_source = source / ".claude.json"
+    if os.environ.get("CLAUDE_CONFIG_DIR") is None and source == Path.home() / ".claude":
+        global_source = Path.home() / ".claude.json"
+    carried = {
+        key: value
+        for key, value in _read_json_object(global_source).items()
+        if key in _CLAUDE_GLOBAL_KEYS
+    }
+    existing = _read_json_object(target / ".claude.json")
+    if carried or existing:
+        _write_private_json(target / ".claude.json", {**carried, **existing})
+    return target
+
+
+def claude_config_dir_env(bridge_dir: Path, source: Path | None = None) -> dict[str, str]:
+    """The environment that points a routed Claude session at its private config directory.
+
+    :param bridge_dir: The session's bridge directory.
+    :param source: The user's Claude config directory; the default one when ``None``.
+    """
+    target = prepare_claude_config_dir(
+        bridge_dir / CLAUDE_CONFIG_DIR_NAME, source or default_claude_config_source()
+    )
+    return {"CLAUDE_CONFIG_DIR": str(target)}

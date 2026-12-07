@@ -2739,6 +2739,7 @@ def create_app(
     )
     app.state.startup_inputs = startup_inputs
     app.state.permission_store = permission_store
+    app.state.project_store = project_store
     app.state.host_store = host_store
     app.state.scheduled_task_store = scheduled_task_store
     app.state.mcp_gateway_backend = mcp_gateway_backend

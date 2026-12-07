@@ -30,7 +30,7 @@ register(
         "omnigent.server.routes.hosts",
         "create_hosts_router",
         _hosts_router,
-        "76a8270427bea2b6",
+        "d5bf3eff48dbff69",
         "add an ACP model-options route that keeps the acp:<slug> agent key",
     )
 )

@@ -1144,8 +1144,12 @@ def create_hosts_router(
         request: Request,
         host_id: str,
         harness: str,
+        project_id: str | None = None,
     ) -> HostModelOptionsResponse:
         """Return pre-launch model choices resolved by the selected host.
+
+        With ``project_id``, the project's connection models for this harness
+        replace the catalog, default first.
 
         A preview of the host's ambient default catalog, not a binding
         snapshot: launch re-resolves with the session's agent spec, and the
@@ -1179,12 +1183,24 @@ def create_hosts_router(
         models = result.get("models")
         routable = result.get("routable_models")
         error = result.get("error")
+        model_rows = (
+            [model for model in models if isinstance(model, dict)]
+            if isinstance(models, list)
+            else []
+        )
+        if project_id is not None:
+            from omnigent.project_connection_models import project_model_options_for_session
+
+            model_rows = await asyncio.to_thread(
+                project_model_options_for_session,
+                getattr(request.app.state, "project_store", None),
+                project_id=project_id,
+                user_id=user_id,
+                harness=canonicalize_harness(harness) or harness,
+                options=model_rows,
+            )
         return HostModelOptionsResponse(
-            models=(
-                [model for model in models if isinstance(model, dict)]
-                if isinstance(models, list)
-                else []
-            ),
+            models=model_rows,
             # Every id the harness's endpoint routes: the picker names one
             # row per model, while a launch takes an exact id.
             routable_models=(

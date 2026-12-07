@@ -2611,6 +2611,8 @@ class CodexNativeAppServer:
     router_hooks_registered: bool = False
     reconcile_process_registry: bool = True
     config_profile: str | None = None
+    # A project-routed session: its home holds no link to the user's Codex login.
+    drop_credential_files: bool = False
     session_id: str | None = None
     writable_roots: tuple[str, ...] = ()
     app_server_command: tuple[str, ...] = ()
@@ -2815,6 +2817,10 @@ class CodexNativeAppServer:
             supported_efforts=CODEX_NATIVE_EFFORTS,
             minimal_config=minimal_config,
         )
+        if self.drop_credential_files:
+            from omnigent.project_config_isolation import drop_codex_credential_files
+
+            drop_codex_credential_files(self.codex_home)
         compose_profile_instructions = _materialize_codex_profile_for_start(
             self.codex_home,
             config_source,

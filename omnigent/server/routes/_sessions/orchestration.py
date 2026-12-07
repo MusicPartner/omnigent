@@ -100,11 +100,14 @@ from omnigent.policies.types import (
     EvaluationContext,
     PolicyResult,
 )
+from omnigent.project_connection_models import project_model_options_for_session
 from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     apply_connection_to_launch_args,
+    connections_from_config,
     require_project_if_configured,
     routed_family,
+    routing_label,
 )
 from omnigent.runner.launch_failure import RUNNER_PROCESS_CRASH
 from omnigent.runner.mcp_execution_registry import (
@@ -13885,7 +13888,12 @@ async def _create_session_from_existing_agent(
                 launch_args=validated_launch_args,
             )
             if routed is not None:
-                project_connection_labels[PROJECT_CONNECTION_LABEL_KEY] = routed
+                project_connection_labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(
+                    routed,
+                    isolate_config=connections_from_config(connection_project.config)[
+                        routed
+                    ].isolate_config,
+                )
 
     native_agent = native_coding_agent_for_agent_name(agent.name)
     initial_labels = dict(body.labels) if body.labels else {}
@@ -15686,6 +15694,16 @@ async def _get_session_snapshot(
             harness=harness,
             agent_cache=agent_cache,
         )
+        if conv.project_id is not None and request is not None:
+            # A project's connection limits the models its sessions offer.
+            model_options = await asyncio.to_thread(
+                project_model_options_for_session,
+                getattr(request.app.state, "project_store", None),
+                project_id=conv.project_id,
+                user_id=viewer_id,
+                harness=harness,
+                options=model_options,
+            )
     # Dynamic override from the forwarder (real Claude Code window).
     # Only present after the first statusLine tick; before that the
     # spec default applies.

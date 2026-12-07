@@ -93,7 +93,12 @@ from omnigent.native.native_coding_agents import (
 from omnigent.native.native_dispatch import resolve_hook
 from omnigent.pi_prompt import pi_prompt_args
 from omnigent.process_logging import process_log_reference
-from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY, ambient_credentials_to_strip
+from omnigent.project_config_isolation import claude_config_dir_env
+from omnigent.project_connections import (
+    PROJECT_CONNECTION_LABEL_KEY,
+    ambient_credentials_to_strip,
+    split_routing_label,
+)
 from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
 from omnigent.runner.memory_guidance import (
     claude_memory_import_note,
@@ -6174,6 +6179,10 @@ async def _auto_create_codex_terminal(
     app_server.env.update(resource_registry.client_surface_env(session_id))
     for name in ambient_credentials_to_strip(launch_config.project_connection):
         app_server.env.pop(name, None)
+    app_server.drop_credential_files = split_routing_label(launch_config.project_connection) == (
+        "codex",
+        True,
+    )
     # First-message model routing. Advertised in the same bridge dir the
     # ``UserPromptSubmit`` hook is pointed at (so the hook needs no env of
     # its own), and live before the app-server starts because the hook can
@@ -10533,6 +10542,13 @@ async def _auto_create_claude_terminal(
             ),
             **claude_terminal_relay_env(bridge_dir),
             **claude_auto_memory_env,
+            # A project-routed session gets its own config directory without
+            # the user's sign-in; their settings and MCP servers carry over.
+            **(
+                await asyncio.to_thread(claude_config_dir_env, bridge_dir)
+                if split_routing_label(launch_metadata.project_connection) == ("claude", True)
+                else {}
+            ),
         },
         scrollback=50000,
         # Keep the private tmux server alive if the `claude` CLI exits (e.g. a

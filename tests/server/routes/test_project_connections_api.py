@@ -48,7 +48,12 @@ async def test_set_and_clear_a_connection_keeps_other_config(client: httpx.Async
     assert resp.json()["config"] == {
         "workspace": "/w",
         "connections": {
-            "codex": {"source": "harness-native", "enforce": True, "codex_profile": "team-a"}
+            "codex": {
+                "source": "harness-native",
+                "enforce": True,
+                "isolate_config": True,
+                "codex_profile": "team-a",
+            }
         },
     }
     fetched = await client.get(f"/v1/projects/{project_id}")

@@ -1,0 +1,124 @@
+"""Private config directories for project-routed native sessions."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from omnigent.project_config_isolation import (
+    claude_config_dir_env,
+    drop_codex_credential_files,
+    prepare_claude_config_dir,
+)
+from omnigent.project_connections import (
+    ambient_credentials_to_strip,
+    parse_connection,
+    routing_label,
+    split_routing_label,
+)
+
+
+def _user_claude_dir(root: Path) -> Path:
+    source = root / "user-claude"
+    (source / "commands").mkdir(parents=True)
+    (source / "commands" / "review.md").write_text("review", encoding="utf-8")
+    (source / "plugins").mkdir()
+    (source / "plugins" / "installed.json").write_text("{}", encoding="utf-8")
+    (source / "CLAUDE.md").write_text("be brief", encoding="utf-8")
+    (source / ".credentials.json").write_text('{"token": "user-login"}', encoding="utf-8")
+    (source / "settings.json").write_text(
+        json.dumps(
+            {
+                "permissions": {"allow": ["Bash(git status)"]},
+                "apiKeyHelper": "print-key",
+                "env": {"ANTHROPIC_AUTH_TOKEN": "t", "FEATURE": "on"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (source / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"docs": {"command": "x"}}, "oauthAccount": {"email": "a"}}),
+        encoding="utf-8",
+    )
+    return source
+
+
+def test_isolated_claude_dir_carries_settings_and_never_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _user_claude_dir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(source))
+    target = prepare_claude_config_dir(tmp_path / "private", source)
+
+    assert (target / "CLAUDE.md").read_text(encoding="utf-8") == "be brief"
+    assert (target / "commands" / "review.md").is_file()
+    assert (target / "plugins" / "installed.json").is_file()
+    settings = json.loads((target / "settings.json").read_text(encoding="utf-8"))
+    assert settings == {"permissions": {"allow": ["Bash(git status)"]}, "env": {"FEATURE": "on"}}
+    assert json.loads((target / ".claude.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"docs": {"command": "x"}}
+    }
+    assert not (target / ".credentials.json").exists()
+
+
+def test_refreshing_keeps_the_state_claude_wrote_in_the_private_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _user_claude_dir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(source))
+    target = prepare_claude_config_dir(tmp_path / "private", source)
+    state = {"mcpServers": {"docs": {"command": "x"}}, "hasCompletedOnboarding": True}
+    (target / ".claude.json").write_text(json.dumps(state), encoding="utf-8")
+
+    prepare_claude_config_dir(target, source)
+
+    assert json.loads((target / ".claude.json").read_text(encoding="utf-8")) == state
+
+
+def test_missing_user_config_gives_an_empty_private_dir(tmp_path: Path) -> None:
+    target = prepare_claude_config_dir(tmp_path / "private", tmp_path / "absent")
+    assert target.is_dir()
+    assert list(target.iterdir()) == []
+
+
+def test_env_points_claude_at_a_dir_under_the_bridge(tmp_path: Path) -> None:
+    env = claude_config_dir_env(tmp_path / "bridge", tmp_path / "absent")
+    assert Path(env["CLAUDE_CONFIG_DIR"]) == tmp_path / "bridge" / "claude-config"
+    assert Path(env["CLAUDE_CONFIG_DIR"]).is_dir()
+
+
+def test_codex_credential_links_are_dropped_without_touching_the_source(tmp_path: Path) -> None:
+    source = tmp_path / "user-codex"
+    source.mkdir()
+    (source / "auth.json").write_text("{}", encoding="utf-8")
+    home = tmp_path / "session-home"
+    home.mkdir()
+    (home / "config.toml").write_text("model = 'm'", encoding="utf-8")
+    (home / "auth.json").hardlink_to(source / "auth.json")
+
+    drop_codex_credential_files(home)
+
+    assert not (home / "auth.json").exists()
+    assert (home / "config.toml").is_file()
+    assert (source / "auth.json").is_file()
+    drop_codex_credential_files(home)  # a second start finds nothing to drop
+
+
+def test_isolate_config_defaults_on_and_is_validated() -> None:
+    assert parse_connection("codex", {"codex_profile": "t"}).isolate_config is True
+    off = parse_connection("codex", {"codex_profile": "t", "isolate_config": False})
+    assert off.as_config()["isolate_config"] is False
+    with pytest.raises(Exception, match="isolate_config"):
+        parse_connection("codex", {"codex_profile": "t", "isolate_config": "no"})
+
+
+def test_routing_label_round_trips_and_still_strips_credentials() -> None:
+    assert split_routing_label(routing_label("claude", isolate_config=True)) == ("claude", True)
+    assert split_routing_label(routing_label("codex", isolate_config=False)) == ("codex", False)
+    assert split_routing_label("gemini+isolated") == (None, False)
+    assert split_routing_label(None) == (None, False)
+    assert "ANTHROPIC_API_KEY" in ambient_credentials_to_strip("claude+isolated")
+    assert "OPENAI_API_KEY" in ambient_credentials_to_strip("codex")
+    assert ambient_credentials_to_strip("unknown") == ()

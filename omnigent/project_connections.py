@@ -36,7 +36,16 @@ FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex")
 _NATIVE_HARNESSES: dict[str, HarnessFamily] = {"claude-native": "claude", "codex-native": "codex"}
 _SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
 
-_CONNECTION_FIELDS = {"source", "codex_profile", "claude_settings", "enforce"}
+_CONNECTION_FIELDS = {
+    "source",
+    "codex_profile",
+    "claude_settings",
+    "enforce",
+    "models",
+    "isolate_config",
+}
+_MAX_MODELS = 64
+_MAX_MODEL_ID = 200
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _MAX_SETTINGS_PATH = 1024
 
@@ -59,23 +68,32 @@ class ProjectConnection:
     :param codex_profile: Codex profile name from the host's ``config.toml``.
     :param claude_settings: Path of a Claude Code settings file on the host.
     :param enforce: Refuse to start rather than fall back to another credential.
+    :param models: Model ids the project offers, default first; empty to take
+        them from the profile or settings file.
+    :param isolate_config: Give each routed session its own harness config
+        directory, without the user's credential files.
     """
 
     family: HarnessFamily
     codex_profile: str | None = None
     claude_settings: str | None = None
     enforce: bool = True
+    models: tuple[str, ...] = ()
+    isolate_config: bool = True
 
     def as_config(self) -> dict[str, Any]:
         """The stored form, as kept under the project's ``connections``."""
         stored: dict[str, Any] = {
             "source": SOURCE_HARNESS_NATIVE,
             "enforce": self.enforce,
+            "isolate_config": self.isolate_config,
         }
         if self.codex_profile is not None:
             stored["codex_profile"] = self.codex_profile
         if self.claude_settings is not None:
             stored["claude_settings"] = self.claude_settings
+        if self.models:
+            stored["models"] = list(self.models)
         return stored
 
     def launch_args(self) -> list[str]:
@@ -93,6 +111,24 @@ def harness_family(harness: str | None) -> HarnessFamily | None:
     if harness is None:
         return None
     return _NATIVE_HARNESSES.get(harness) or _SDK_HARNESSES.get(harness)
+
+
+def _parse_models(raw: object) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if (
+        not isinstance(raw, list)
+        or len(raw) > _MAX_MODELS
+        or not all(
+            isinstance(model, str)
+            and model.strip()
+            and len(model) <= _MAX_MODEL_ID
+            and all(ord(char) >= 32 for char in model)
+            for model in raw
+        )
+    ):
+        raise ProjectConnectionError("models must be a list of model ids, the default first")
+    return tuple(dict.fromkeys(model.strip() for model in raw))
 
 
 def parse_connection(family: str, raw: object) -> ProjectConnection:
@@ -129,13 +165,19 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
     enforce = raw.get("enforce", True)
     if not isinstance(enforce, bool):
         raise ProjectConnectionError("enforce must be true or false")
+    isolate = raw.get("isolate_config", True)
+    if not isinstance(isolate, bool):
+        raise ProjectConnectionError("isolate_config must be true or false")
+    models = _parse_models(raw.get("models"))
     if family == "codex":
         if not isinstance(profile, str) or not _PROFILE_NAME.match(profile):
             raise ProjectConnectionError(
                 "codex_profile must name a profile from the host's Codex config.toml "
                 "(letters, digits, '.', '_' and '-')"
             )
-        return ProjectConnection("codex", codex_profile=profile, enforce=enforce)
+        return ProjectConnection(
+            "codex", codex_profile=profile, enforce=enforce, models=models, isolate_config=isolate
+        )
     if (
         not isinstance(settings, str)
         or not settings.strip()
@@ -147,7 +189,13 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
         raise ProjectConnectionError(
             "claude_settings must be the path of a Claude Code settings file on the host"
         )
-    return ProjectConnection("claude", claude_settings=settings.strip(), enforce=enforce)
+    return ProjectConnection(
+        "claude",
+        claude_settings=settings.strip(),
+        enforce=enforce,
+        models=models,
+        isolate_config=isolate,
+    )
 
 
 def connections_from_config(config: Mapping[str, Any] | None) -> dict[str, ProjectConnection]:
@@ -356,7 +404,33 @@ def ambient_credentials_to_strip(label_value: str | None) -> tuple[str, ...]:
     :param label_value: The session's :data:`PROJECT_CONNECTION_LABEL_KEY` label,
         e.g. ``"claude"``; ``None`` or an unknown value strips nothing.
     """
-    return _AMBIENT_CREDENTIALS.get(label_value, ()) if isinstance(label_value, str) else ()
+    family, _ = split_routing_label(label_value)
+    return _AMBIENT_CREDENTIALS.get(family or "", ())
+
+
+_ISOLATED_SUFFIX = "+isolated"
+
+
+def routing_label(family: HarnessFamily, *, isolate_config: bool) -> str:
+    """The :data:`PROJECT_CONNECTION_LABEL_KEY` value of a routed session.
+
+    :param family: The routing connection's family.
+    :param isolate_config: Whether the session gets its own config directory.
+    """
+    return f"{family}{_ISOLATED_SUFFIX}" if isolate_config else family
+
+
+def split_routing_label(label_value: str | None) -> tuple[str | None, bool]:
+    """Read a routing label as ``(family, isolate_config)``; ``(None, False)`` when unrouted.
+
+    :param label_value: The session's label value, e.g. ``"claude+isolated"``.
+    """
+    if not isinstance(label_value, str):
+        return None, False
+    family, _, suffix = label_value.partition("+")
+    if family not in FAMILIES:
+        return None, False
+    return family, suffix == _ISOLATED_SUFFIX.lstrip("+")
 
 
 def apply_connection_to_launch_args(
