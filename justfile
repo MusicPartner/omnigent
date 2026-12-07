@@ -46,6 +46,12 @@ _ensure-omnidev:
 [group('setup')]
 check: _check-uv _check-ios _check-omnidev
 
+# One-time setup of a fresh clone or git worktree: Windows git settings, this
+# checkout's own .venv and node_modules, and the git hooks. See dev/prepare_checkout.py.
+[group('setup')]
+prepare-checkout:
+    uv run --no-project --no-sync python dev/prepare_checkout.py
+
 [group('setup')]
 ensure: _ensure-uv _ensure-hooks _ensure-ios _ensure-omnidev
 

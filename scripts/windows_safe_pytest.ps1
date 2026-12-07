@@ -86,6 +86,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/routes/test_session_delete_stops_runner.py',
     'tests/tools/test_windows_shell_tool.py',
     'tests/host/test_windows_worktree_release.py',
+    'tests/dev/test_prepare_checkout.py',
     'tests/inner/test_codex_windows.py',
     'tests/inner/test_codex_windows_mcp_login.py',
     'tests/test_windows_paths.py',

@@ -7,6 +7,21 @@ Measured on the v0.24 integration branch (2026-12-06): Docker build 12 min, Lint
 Integration 3 min, E2E 16 min, E2E UI 35 min, Fork release validation 43 min (Windows tests
 35 min, then the client bundles).
 
+## 0. Prepare a clone or worktree (once)
+
+Run `just prepare-checkout` once in every fresh clone and every new git worktree, before the
+first commit. A worktree must not reuse another checkout's `.venv` or `node_modules`: the
+`pyrefly` hook then resolves `sdks/` to the other checkout and the lint hook breaks.
+
+It does the following, and is safe to run again:
+
+- On Windows: sets `core.autocrlf=false` and `core.longpaths=true` locally. With a clean tree it
+  re-checks out the files so they are LF; with changes it only warns and rewrites nothing.
+- `uv sync --extra all --group dev` into this checkout's own `.venv`.
+- `pnpm install --frozen-lockfile` (through corepack when `pnpm` is not on PATH).
+- Installs the git hooks when they are missing.
+- Prints a short summary and exits non-zero if a step failed.
+
 ## 1. Fix (minutes)
 
 - Change the code, add or extend the unit test next to it.
