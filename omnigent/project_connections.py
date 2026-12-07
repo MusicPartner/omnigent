@@ -14,10 +14,12 @@ start instead of running on another credential.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from omnigent.errors import ErrorCode, OmnigentError
@@ -211,6 +213,81 @@ def require_project_if_configured(project_id: str | None, *, is_child: bool) -> 
         raise ProjectConnectionError(
             "This server requires a project for every new session; choose a project."
         )
+
+
+def split_settings_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Separate the ``--settings`` values from the other Claude args.
+
+    Claude Code keeps only the last ``--settings``, so the caller merges these
+    values into the settings Omnigent generates instead of passing both.
+
+    :param args: Claude CLI args, e.g. ``["--model", "opus", "--settings", "/p/s.json"]``.
+    :returns: ``(remaining_args, settings_values)``, values in the order given.
+    """
+    remaining: list[str] = []
+    values: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            remaining.extend(args[index:])
+            break
+        if arg == "--settings" and index + 1 < len(args):
+            values.append(args[index + 1])
+            index += 2
+            continue
+        if arg.startswith("--settings="):
+            values.append(arg.partition("=")[2])
+        else:
+            remaining.append(arg)
+        index += 1
+    return remaining, values
+
+
+def _load_settings_value(value: str) -> dict[str, Any]:
+    text = value.strip()
+    try:
+        if text.startswith("{"):
+            parsed = json.loads(text)
+        else:
+            parsed = json.loads(Path(text).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise ProjectConnectionError(
+            f"The Claude settings file {value!r} cannot be read as JSON: {exc}"
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise ProjectConnectionError(f"The Claude settings {value!r} must be a JSON object")
+    return parsed
+
+
+def merge_claude_settings(
+    omnigent_settings: Mapping[str, Any], settings_values: Sequence[str]
+) -> dict[str, Any]:
+    """Merge settings files or JSON given with ``--settings`` into Omnigent's settings.
+
+    The given settings supply their own values (``env``, ``model``, gateway keys);
+    where both set a key, Omnigent's wins. Hook lists are combined per event
+    (the given hooks first) so both run; ``permissions`` merge key by key.
+
+    :param omnigent_settings: The settings Omnigent generates for the session.
+    :param settings_values: ``--settings`` values: a file path or an inline JSON object.
+    :raises ProjectConnectionError: When a value cannot be read as a JSON object.
+    """
+    merged: dict[str, Any] = {}
+    for value in settings_values:
+        merged.update(_load_settings_value(value))
+    result = {**merged, **omnigent_settings}
+    for key in ("hooks", "permissions"):
+        theirs, ours = merged.get(key), omnigent_settings.get(key)
+        if not isinstance(theirs, dict) or not isinstance(ours, dict):
+            continue
+        combined = {**theirs, **ours}
+        if key == "hooks":
+            for event, entries in theirs.items():
+                if isinstance(entries, list) and isinstance(ours.get(event), list):
+                    combined[event] = [*entries, *ours[event]]
+        result[key] = combined
+    return result
 
 
 def _has_flag(args: Sequence[str], flags: Sequence[str]) -> bool:

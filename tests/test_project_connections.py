@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from omnigent.project_connections import (
@@ -9,8 +12,10 @@ from omnigent.project_connections import (
     apply_connection_to_launch_args,
     connections_from_config,
     harness_family,
+    merge_claude_settings,
     parse_connection,
     require_project_if_configured,
+    split_settings_args,
     with_connection,
     without_connection,
 )
@@ -182,3 +187,65 @@ def test_project_required_is_a_server_setting(monkeypatch: pytest.MonkeyPatch) -
         require_project_if_configured(None, is_child=False)
     require_project_if_configured("p1", is_child=False)
     require_project_if_configured(None, is_child=True)
+
+
+def test_split_settings_args_takes_every_settings_value() -> None:
+    remaining, values = split_settings_args(
+        [
+            "--model",
+            "opus",
+            "--settings",
+            "/p/a.json",
+            "--settings=/p/b.json",
+            "--",
+            "--settings",
+            "x",
+        ]
+    )
+    assert remaining == ["--model", "opus", "--", "--settings", "x"]
+    assert values == ["/p/a.json", "/p/b.json"]
+
+
+def test_project_settings_merge_keeps_omnigent_hooks_and_permissions(tmp_path: Path) -> None:
+    project = tmp_path / "project.json"
+    project.write_text(
+        json.dumps(
+            {
+                "env": {"ANTHROPIC_BASE_URL": "https://gateway.example.test"},
+                "model": "project-model",
+                "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "project"}]}]},
+                "permissions": {"allow": ["Read"], "defaultMode": "default"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    ours = {
+        "model": "launch-model",
+        "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "omnigent"}]}],
+            "SessionEnd": [],
+        },
+        "permissions": {"defaultMode": "plan"},
+    }
+    merged = merge_claude_settings(ours, [str(project)])
+    assert merged["env"] == {"ANTHROPIC_BASE_URL": "https://gateway.example.test"}
+    assert merged["model"] == "launch-model"
+    stop = [entry["hooks"][0]["command"] for entry in merged["hooks"]["Stop"]]
+    assert stop == ["project", "omnigent"]
+    assert "SessionEnd" in merged["hooks"]
+    assert merged["permissions"] == {"allow": ["Read"], "defaultMode": "plan"}
+
+
+def test_project_model_applies_when_omnigent_sets_none(tmp_path: Path) -> None:
+    merged = merge_claude_settings({"hooks": {}}, ['{"model": "project-model"}'])
+    assert merged["model"] == "project-model"
+
+
+@pytest.mark.parametrize("content", ["{not json", "[1]"])
+def test_unreadable_project_settings_refuse_the_launch(tmp_path: Path, content: str) -> None:
+    broken = tmp_path / "broken.json"
+    broken.write_text(content, encoding="utf-8")
+    with pytest.raises(ProjectConnectionError, match="settings"):
+        merge_claude_settings({}, [str(broken)])
+    with pytest.raises(ProjectConnectionError, match="cannot be read"):
+        merge_claude_settings({}, [str(tmp_path / "missing.json")])
