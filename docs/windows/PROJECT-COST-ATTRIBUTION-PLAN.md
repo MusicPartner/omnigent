@@ -1,33 +1,47 @@
 # Project cost attribution: plan
 
-Status: drafted 2026-12-07, revised the same day after the maintainer's answers. Not started. Tracked
-as W-194 in `OPEN-WORK.md`. Generic by design, so every phase is an upstream candidate; nothing here
-is Windows-specific.
+Status: drafted 2026-12-07; revised the same day after the maintainer's answers and a design review.
+Not started. Tracked as W-194 in `OPEN-WORK.md`. Generic by design, so every phase is an upstream
+candidate; nothing here is Windows-specific. An upstream design issue comes later, not at this stage.
 
 ## Goal
 
 Pick a project for a session, and Omnigent makes sure the agent uses that project's keys and models,
-so the spend lands on the project. Two ways to supply the keys must work:
+so the spend lands on the project.
 
-- **Harness BYOM already configured on the host.** Each harness already has per-project BYOK/BYOM
-  setups (gateway URL, key, models). The project only says which one to use.
-- **An external LLM manager uses the Omnigent API.** It creates projects and their keys and models
-  through the API. At session start Omnigent applies them to whichever harness runs the session.
+- **Universal.** It works with Omnigent alone: connections can be managed in the Omnigent UI, the CLI
+  or the REST API. An external tool (for example an LLM connection manager) is just another API
+  client. Nothing depends on a particular tool.
+- **Extend each harness, don't replace it.** Each harness's own configuration mechanism stays the
+  source of truth where it has one (Codex profiles, Claude Code settings files). Omnigent selects and
+  fills it in; it does not invent a parallel configuration.
+- **The gateway does the accounting.** It issues one virtual key per project, records spend against
+  it and enforces budgets. Supported gateways: LiteLLM and Archestra, both on their latest versions;
+  any OpenAI- or Anthropic-compatible gateway works for routing.
 
-Accounting stays where it is today: the gateway issues one virtual key per project and records spend
-against it. All gateways run their latest versions.
+## Why the failure modes matter more than the mapping
+
+Translating a connection into each harness's format is routine. Attribution goes wrong in quieter
+ways, and the design is built around preventing them:
+
+- **A stray credential wins.** If a harness can still see the user's own sign-in or an ambient
+  `OPENAI_API_KEY`, it may use it, and the spend lands on the wrong bill with no error.
+- **A silent fallback.** A harness that cannot apply the project's connection runs on its default.
+- **A provider switch under a running thread.** Codex threads and Claude sessions carry provider
+  state; switching mid-thread breaks resume and splits one conversation across two bills.
 
 ## How it is done today, outside Omnigent
 
 An IDE-side gateway connection manager stores connection profiles (gateway URL, one virtual key per
 project, models) and activates one per new chat in GitHub Copilot. Requests carry only the project's
 key; the gateway does the accounting and the manager reads usage back. Claude Code, Codex and Copilot
-CLI are not covered, and the manager has no API to manage profiles in other tools.
+CLI are not covered.
 
 ## What Omnigent already has
 
-- **Projects** (`SqlProject`, `/v1/projects`, `conversation_metadata.project_id`, New Chat dialog,
-  `session create --project-id`). They organise sessions; `config` holds launch hints, not enforced.
+- **Projects** (`SqlProject`, `/v1/projects`, `conversation_metadata.project_id`, the New Chat
+  project picker, `session create --project-id`). They organise sessions; `config` holds launch hints,
+  not enforced. Projects belong to one user.
 - **Host providers**: the `providers:` config (kinds `key`, `gateway`, `subscription`, ...) per model
   family, plus a per-agent override `executor.auth: {type: provider, name}`. Claude (native, SDK) and
   Codex (native, SDK) already turn a provider into `ANTHROPIC_BASE_URL`/headers or a Codex
@@ -43,147 +57,179 @@ CLI are not covered, and the manager has no API to manage profiles in other tool
 
 ## Prior art: T3 Code
 
-T3 Code (open source) models a **provider instance**: one harness plus its credentials, environment,
-config directory and model list. Sessions bind to an instance, never to a harness kind. Points worth
-copying:
+T3 Code (open source) binds sessions to a **provider instance**: one harness plus its credentials,
+environment, config directory and models.
 
 - Gateway keys go into the instance environment (`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, with
-  `ANTHROPIC_API_KEY` set empty), marked sensitive and masked in the UI.
-- An instance gets its own config directory (`CLAUDE_CONFIG_DIR`, a separate `CODEX_HOME`), so the
-  CLI's own login cannot leak into a gateway-routed session or the reverse.
-- Credentials the instance did not configure are stripped from the child environment.
-- Project overrides live on the server that owns them; there is no silent fallback to another
-  configuration, and clients never substitute their own credentials.
-- A thread may only move between instances that share a config directory.
+  `ANTHROPIC_API_KEY` empty), marked sensitive.
+- An instance can have its own config directory (`CLAUDE_CONFIG_DIR`, a separate `CODEX_HOME`).
+- Credentials the instance did not configure are stripped.
+- There is no silent fallback to another configuration.
+- A thread moves only between instances that share a config directory.
 
-T3 Code does not let outside tools manage keys through its API, and it does no cost attribution.
-Omnigent would go further on both.
+T3 Code has no API to manage keys and no cost attribution; Omnigent goes further on both.
 
 ## Design
 
-### Model access profile
+### 1. Connection (model access profile)
 
-A **model access profile** is the unit that owns a harness's model access for a project. Its fields
-mirror a saved connection in the external LLM manager (checked against its connection and catalog
-model classes), so the manager can push a connection as-is.
+A **connection** owns one harness family's model access for a project. Its fields match a typical
+gateway connection, so any manager can push one as-is.
 
 Connection-level fields:
 
-| Field | Manager connection field | Used for |
-|---|---|---|
-| `name` | connection name (often the project name) | display; the profile's stable key is a separate `id` |
-| `gateway_url`, `inference_url` | gateway URL, inference URL override | base URL every harness calls |
-| `backend` | LiteLLM / Archestra / auto | building the inference route and reading budgets |
-| `route`, `agent_id` | Archestra route (model router, OpenAI, Azure, ...) and agent id | e.g. `/v1/model-router/<agent_id>` |
-| `api_key` | the connection's inference key (the project's virtual key) | auth on every request; write-only |
-| `budget_key` (optional) | the separate reporting/management key | reading spend and budget from the gateway; write-only |
-| `harness` families | which harnesses may use it | binding validation |
-| `isolate_config` | none (Omnigent setting) | private config directory per harness, default on |
+| Field | Used for |
+|---|---|
+| `id`, `name` | stable key; display name (often the project name) |
+| `gateway_url`, `inference_url` | the base URL every harness calls |
+| `backend` | LiteLLM / Archestra / generic: building routes and reading budgets |
+| `route`, `agent_id` | gateway-specific routes, e.g. Archestra's `/v1/model-router/<agent_id>` |
+| `api_key` | the project's virtual key; write-only |
+| `budget_key` (optional) | a separate reporting key for reading spend and limits; write-only |
+| `harness` families | which harnesses may use it |
+| `isolate_config` | own config directory per harness (default on for gateway connections) |
 
-Per model, from the connection's model list:
+Per model:
 
-| Field | Manager field | Used for |
-|---|---|---|
-| `id` | model ID | the name sent to the gateway |
-| `display_name` | picker label | Omnigent's model picker |
-| `default` | none (Omnigent setting) | the session's starting model |
-| `wire_api` | verified or overridden wire API, "responses only" | Codex `wire_api`, chat vs responses for Copilot |
-| `max_input_tokens`, `max_output_tokens`, `context_window` | limits | Codex `model_context_window`, Copilot limits, compaction |
-| `supports_tools`, `supports_vision` | capabilities | refusing image attachments or tool use the model cannot take |
-| `reasoning_efforts` | reasoning efforts | Omnigent's effort picker |
-| `input_cost`, `output_cost` per token | prices | Omnigent's cost estimates |
+| Field | Used for |
+|---|---|
+| `id`, `display_name`, `default` | the name sent to the gateway; Omnigent's picker; the starting model |
+| `wire_api` | Codex `wire_api`; chat vs responses for Copilot |
+| `max_input_tokens`, `max_output_tokens`, `context_window` | Codex `model_context_window`, Copilot limits, compaction |
+| `supports_tools`, `supports_vision` | refusing tool use or images the model cannot take |
+| `reasoning_efforts` | Omnigent's effort picker |
+| `input_cost`, `output_cost` per token | Omnigent's cost estimates |
 
-The extension's Copilot-only settings (context tier workaround, "include in activation") have no
-Omnigent equivalent and are ignored.
+The model picker of a project session shows only the connection's models.
 
-A project binds at most one profile per harness family. Precedence, highest first:
+### 2. Where connections come from
+
+Two sources, both available without any external tool:
+
+1. **Harness-native (host).** The connection names the harness's own configuration:
+   - Codex: a `[profiles.<name>]` entry in the host's `config.toml`, selected with `--profile`;
+   - Claude Code: a settings file passed with `--settings`;
+   - otherwise, an Omnigent host provider entry.
+
+   The key never leaves the host. The server stores only the reference and checks through host
+   readiness that the host has it.
+2. **Server-managed (UI, CLI or API).** The connection, including its key, lives on the server.
+   - Keys are write-only: accepted on create or update, never returned, shown masked.
+   - They are stored in the existing `connections` credential store. A new local cipher (an AES-GCM
+     key from an env var or a file) makes this usable on self-hosted servers without KMS or Vault.
+   - At harness start the runner fetches the key through the existing host credential broker. The key
+     lives only in that harness process's environment and is never written to disk.
+   - Any external tool uses the same REST API with a narrowly scoped token that can manage connections
+     and bindings but cannot run sessions.
+
+### 3. Sharing without shared projects
+
+Projects stay per user. **Connections can be shared**: a server-scoped connection, created by an
+admin, can be bound by any allowed user's project. Several users' projects bound to the same shared
+connection all spend on the same gateway key, so a team project works without adding project
+sharing. A personal connection is visible only to its owner.
+
+### 4. Binding and precedence
+
+A project binds at most one connection per harness family. Precedence, highest first:
 1. explicit agent `executor.auth`;
-2. the project's profile;
+2. the project's connection;
 3. the host default.
 
-### Profile sources
+A server setting **project required** makes new sessions choose a project.
 
-1. **Host-configured BYOM.** The profile points at an existing host provider entry by name. The key
-   never leaves the host. The server stores only the name and checks, via host readiness, that the
-   host knows it.
-2. **API-managed (for the LLM manager).**
-   - The manager calls a scoped REST API to create profiles and bind them to projects. Write-only
-     secrets: a key is accepted on create or update, never returned, and shown masked.
-   - Keys are stored in the existing `connections` credential store, with `provider` set to the profile
-     and `account_id` set to the project.
-   - A new local cipher (an AES-GCM key from an env var or file) makes this usable on self-hosted
-     servers without KMS or Vault.
-   - At harness spawn, the runner fetches the key through the existing host credential broker. The key
-     lives only in that harness process's environment and is never written to disk.
-   - The manager authenticates with a narrowly scoped token. The token can manage profiles and project
-     bindings but cannot run sessions.
+### 5. Applying a connection at harness start (runner, every harness)
 
-### Applying a profile at spawn (runner, every harness)
-
-| Harness | How the profile is applied |
+| Harness | How the connection is applied |
 |---|---|
-| Claude (native, SDK) | `ANTHROPIC_BASE_URL`; key in `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_API_KEY` empty; default model in `ANTHROPIC_MODEL` and the profile's models for the picker and tier variables; private config directory when isolated |
-| Codex (native, SDK) | a generated `model_providers.<profile>` block with `base_url`, `env_key` and `wire_api`; `model` and `model_context_window` from the profile; the key in that env var; private `CODEX_HOME` (the Windows fork already stages one) |
-| Copilot SDK | the SDK's BYOK provider settings, if the SDK supports them (research first) |
-| Copilot CLI (ACP) | its BYOK env through the ACP passthrough, if supported; otherwise refuse under enforce |
+| Codex (native, SDK) | Harness-native: `--profile <name>`. Server-managed: a generated `model_providers.<connection>` block (`base_url`, `env_key`, `wire_api`) plus `model` and `model_context_window`, with the key in that env var |
+| Claude (native, SDK) | Harness-native: `--settings <file>`. Server-managed: `ANTHROPIC_BASE_URL`, key in `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_API_KEY` empty, `ANTHROPIC_MODEL` and the tier model variables |
+| Copilot SDK | The SDK's BYOK provider settings, if it supports them (research first) |
+| Copilot CLI (ACP) | Its BYOK settings through the ACP environment, if supported; otherwise refused under enforce |
 
-Rules:
-- **Strip** model credentials the profile did not set: no ambient `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`
-  or CLI login leaks into a profile-routed session.
-- **Enforce** (project setting): if the session's harness cannot apply the project's profile, the
-  session refuses to start with a clear reason instead of charging the wrong key.
-- **Binding**: a session keeps its profile. A project change applies at the next harness spawn, and
-  only to a compatible profile (same harness family and config isolation).
+Rules, all in the runner so they hold for every harness:
+- **Strip** every model credential the connection did not set: ambient API keys and the user's own
+  sign-in. When `isolate_config` is on, the harness gets its own config directory (Claude
+  `CLAUDE_CONFIG_DIR`, Codex `CODEX_HOME`; the Windows fork already stages a private Codex home).
+- **Carry settings, not credentials, into an isolated directory.** Copy or reference the user's
+  non-secret harness settings (permissions, plugins, user MCP servers, instructions) so an isolated
+  session still behaves like the user's normal one. Credential files are never copied.
+- **Enforce** (on by default for project sessions): if the harness cannot apply the connection, the
+  session refuses to start with the reason, instead of running on another key.
+- **Session binding**: a session keeps its connection. A project change takes effect at the next
+  harness start, and only to a compatible connection (same harness family and isolation).
 - **Policy context** gains `project` (id, name), so policies can scope by project.
 
-### Accounting and budgets
+### 6. Budgets
 
-- The gateway stays the bill of record (one virtual key per project) and **enforces** budgets. The
-  LLM manager reads usage only from the gateway.
-- Omnigent **shows** the budget and **warns**, it does not block. When a profile has a gateway
-  configured, Omnigent reads the key's spend and limit from it:
-  - LiteLLM `GET /key/info`;
-  - Archestra's virtual-key endpoint.
-  
-  The UI shows spend against the limit on the project and in the session, and warns at configurable
-  thresholds (for example 80% and 95%). When the gateway refuses a request over budget, the error is
-  shown as a budget message, not a generic failure.
-- Omnigent also keeps its own per-project usage for its UI: `project_id` on the daily rollup,
-  `GET /v1/usage?group_by=project`. Subscription-backed sessions appear there as estimates, using the
-  profile's model prices where it has them.
+- The gateway enforces budgets. Omnigent **shows** them and **warns**; it never blocks on budget.
+- With a `budget_key` (or the `api_key` where the gateway allows it), Omnigent reads spend and limit
+  from the gateway: LiteLLM `GET /key/info`; Archestra's virtual-key endpoint.
+- The project and the session show spend against the limit and warn at configurable thresholds (for
+  example 80% and 95%).
+- A gateway refusal over budget is shown as a budget message, not a generic model error.
 
-## Phases (each a separate upstream PR)
+### 7. Omnigent's own usage per project
 
-1. **Per-project usage** (server and UI only): `project_id` on the daily rollup with backfill,
-   `group_by=project`, and `omnigent usage --project`. About 400 lines plus tests.
-2. **Profiles from host BYOM**: the profile model, project binding (API and UI), runner resolution,
-   credential stripping, config isolation, enforce, and the "project required" server setting.
-   Claude and Codex first. About 800–1,100 lines.
-3. **API-managed profiles**: the local cipher, the profile CRUD API with write-only secrets, the scoped
-   token for the LLM manager, and fetching the key at spawn. About 700–1,000 lines.
-4. **Copilot SDK and Copilot CLI**, after checking their BYOK support.
-5. **Gateway budgets in the UI**: read spend and limits from LiteLLM and Archestra, show them, warn
-   at thresholds, and turn over-budget refusals into clear messages. Request tags on a shared key
-   only if a gateway ever needs them.
+Omnigent's UI also shows usage per project: `project_id` on the daily cost rollup and
+`GET /v1/usage?group_by=project`. Subscription-backed sessions appear there as estimates, priced from
+the connection's model prices where it has them. External tools read usage from the gateway, not
+from Omnigent.
+
+## Phases (each a separate upstream-sized PR)
+
+1. **Harness-native connections for Claude and Codex.**
+   - The connection model with the harness-native source; binding to projects (API, UI, CLI).
+   - Runner resolution, credential stripping, isolated config directories with settings carried
+     over, enforce, session binding, and the project-required setting.
+   - The model picker limited to the connection's models; policy context `project`.
+   - About 1,000–1,300 lines plus tests.
+2. **Server-managed connections.**
+   - Write-only key storage with the local cipher; connection CRUD in API, UI and CLI.
+   - Shared (server-scoped) connections and their permissions; the scoped API token.
+   - Fetching the key at harness start through the credential broker.
+   - About 900–1,200 lines plus tests.
+3. **Copilot SDK and Copilot CLI**, after checking their BYOK support.
+4. **Gateway budgets**: read spend and limits from LiteLLM and Archestra, show them, warn at
+   thresholds, and turn over-budget refusals into clear messages.
+5. **Per-project usage in Omnigent**: `project_id` on the daily rollup with backfill,
+   `group_by=project`, `omnigent usage --project`, and estimates for subscription sessions.
+
+## Verification
+
+- **Fake gateway.** A small local OpenAI- and Anthropic-compatible endpoint records the key and model
+  of every request. The live check starts one session per harness under two projects and asserts that
+  each request carried that project's key and model, never the user's own sign-in or a stray
+  environment key. This proves attribution without a real gateway or real spend.
+- **Unit tests** for each harness's translation, credential stripping, settings carry-over, enforce,
+  session binding, write-only keys and the cipher.
+- **Budget readers** tested against recorded LiteLLM and Archestra responses.
 
 ## Risks
 
-- **Credential exposure.** API-managed keys reach only the harness process's environment. The agent
-  can still read its own environment, as it can today with BYOK; the sandbox credential proxy
+- **Credential exposure.** Keys reach only the harness process's environment. The agent can still read
+  its own environment, as it can today with BYOK. The sandbox credential proxy
   (`designs/SANDBOX_CREDENTIAL_PROXY.md`) is the later hardening path.
-- **Wrong-key spend.** Leaked ambient credentials or a silent fallback would charge the wrong project.
-  Stripping and enforce mode exist for this.
-- **Config isolation versus logins.** A private config directory means the harness's own sign-in is
-  not reused. That is intended for gateway-routed profiles, but must be explained in the UI.
+- **Isolated directories lose behaviour** if settings carry-over misses something. Mitigated by
+  carrying settings explicitly and testing that an isolated session sees the user's permissions and
+  MCP servers.
 - **Copilot BYOK support** may be limited or vary between versions.
+- **Upstream fit.** The change is large for an outside contribution. A design issue upstream should
+  come before the first PR.
 
 ## Decisions (maintainer, 2026-12-07)
 
-1. **Mandatory project:** a server setting, so new sessions can be required to have a project.
-2. **Subscription-backed sessions:** Omnigent-side estimates are acceptable.
-3. **Budgets:** read from the upstream gateway when configured. The gateway blocks; Omnigent shows the
-   budget and warns as it gets close.
-4. **Usage for the LLM manager:** only from the gateway, not from Omnigent.
-5. **Gateways:** LiteLLM and Archestra, both on their latest versions.
-6. **Keys:** either the BYOM already configured for each harness on the host, or managed by the LLM
-   manager through the Omnigent API.
+1. **Universal.** No dependency on any particular external tool. Connections are managed in Omnigent
+   (UI, CLI, API); external tools are API clients.
+2. **Harness-native first.** Use each harness's own configuration mechanism and extend it.
+3. **Upstream design issue:** not at this stage; later.
+4. **Project required:** a server setting.
+5. **Subscription-backed sessions:** Omnigent-side estimates are acceptable.
+6. **Budgets:** read from the gateway; the gateway blocks; Omnigent shows and warns.
+7. **Usage for external tools:** from the gateway only.
+8. **Gateways:** LiteLLM and Archestra, latest versions.
+
+## Open question
+
+- Who may create shared (server-scoped) connections: server admins only, or also project owners for
+  their own users?
