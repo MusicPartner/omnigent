@@ -18,6 +18,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
+from omnigent.inner.windows_private_path import protect_private_path
+
 if TYPE_CHECKING:
     from omnigent.host.mcp_inventory import ConfiguredMcpServer
 
@@ -301,6 +303,8 @@ def _write_private_file(path: Path, content: bytes) -> None:
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(content)
+        # Windows ignores the 0600 mode of mkstemp and inherits the parent's ACL.
+        protect_private_path(Path(temporary), directory=False)
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)

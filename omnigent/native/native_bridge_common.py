@@ -35,6 +35,7 @@ from pathlib import Path
 from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 
+from omnigent.inner.windows_private_path import protect_private_path_if_present
 from omnigent.process_logging import data_dir
 
 _logger = logging.getLogger(__name__)
@@ -70,6 +71,8 @@ def bridge_dir_preparation_lock(bridge_dir: Path) -> Iterator[None]:
     """Prevent orphan cleanup while a runner prepares a bridge directory."""
     with _bridge_dir_lock(bridge_dir):
         yield
+        # Windows ignores the 0o700 mode and inherits the parent's ACL.
+        protect_private_path_if_present(bridge_dir)
 
 
 @contextmanager
