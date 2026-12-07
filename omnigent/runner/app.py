@@ -42,6 +42,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
+from omnigent._fork.turn_cancel_log import turn_cancel_log_level
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.debug_logging import (
     debug_event,
@@ -6295,11 +6296,16 @@ def create_runner_app(
                 raise
             except asyncio.CancelledError as exc:
                 owns_active_turn = owns_turn()
-                _logger.error(
+                _cancel_level = turn_cancel_log_level(
+                    interrupt_marked=conv in _interrupted_sessions,
+                    desync_marked=conv in _desynced_sessions,
+                )
+                _logger.log(
+                    _cancel_level,
                     "turn cancelled for %s: %s",
                     conv,
                     exc,
-                    exc_info=True,
+                    exc_info=_cancel_level >= logging.ERROR,
                     extra=debug_event(
                         "runner_turn_cancelled",
                         session_id=conv,
