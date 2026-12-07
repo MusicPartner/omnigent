@@ -139,7 +139,7 @@ def register_elicitations_routes(
         )
         if unanswered:
             raise OmnigentError(
-                "Accepting a question needs an answer for every question; missing: "
+                "Accepting a question needs an answer; got none for: "
                 + ", ".join(repr(text) for text in unanswered)
                 + ". Send content like {'<question>': '<option label>'}, or decline.",
                 code=ErrorCode.INVALID_INPUT,

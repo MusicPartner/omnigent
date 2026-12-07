@@ -77,35 +77,29 @@ def structured_ask_user_question(tool_input: Any) -> dict[str, Any] | None:
 
 
 def unanswered_questions(params: Any, action: str, content: Any) -> list[str]:
-    """List the questions an ``accept`` verdict leaves unanswered.
+    """List the questions of an ``accept`` verdict that carries no answers at all.
 
-    An ``accept`` without answers clears the card but leaves Claude waiting for
-    input that never comes, so the resolve route rejects it.
+    An ``accept`` without any answer content clears the card but leaves the agent
+    waiting for input that never comes, so the resolve route rejects it. Any
+    non-empty content passes: harnesses answer in their own shapes (free text,
+    multi-select lists, option ids), so per-question validation is theirs.
 
     :param params: Stored elicitation params, e.g.
         ``{"ask_user_question": {"questions": [{"question": "Which fix?",
         "multiSelect": False, "options": [...]}]}}``.
     :param action: The verdict's action: ``"accept"``, ``"decline"`` or ``"cancel"``.
-    :param content: The verdict's ``content``, keyed by question text, e.g.
-        ``{"Which fix?": "A"}``. A multi-select answer may be a list of labels.
-    :returns: Question texts without a non-empty string answer. Empty for a
-        decline or cancel, and for an elicitation with no question form.
+    :param content: The verdict's ``content``, e.g. ``{"Which fix?": "A"}``.
+    :returns: Every question text when the accept has no answer content; empty
+        otherwise, for a decline or cancel, and for an elicitation with no question form.
     """
     ask = params.get("ask_user_question") if isinstance(params, dict) else None
     questions = ask.get("questions") if isinstance(ask, dict) else None
     if action != "accept" or not isinstance(questions, list):
         return []
-    answers = content if isinstance(content, dict) else {}
-    missing: list[str] = []
-    for entry in questions:
-        if not isinstance(entry, dict) or not isinstance(entry.get("question"), str):
-            continue
-        text = entry["question"]
-        answer = answers.get(text)
-        if isinstance(answer, str) and answer.strip():
-            continue
-        labels = answer if entry.get("multiSelect") is True and isinstance(answer, list) else []
-        if labels and all(isinstance(label, str) for label in labels):
-            continue
-        missing.append(text)
-    return missing
+    if content:
+        return []
+    return [
+        entry["question"]
+        for entry in questions
+        if isinstance(entry, dict) and isinstance(entry.get("question"), str)
+    ]

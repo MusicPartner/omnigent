@@ -91,15 +91,14 @@ def test_accept_without_content_is_rejected_and_not_resolved(
     assert resolved == []
 
 
-def test_accept_missing_one_answer_names_only_that_question(
+def test_accept_with_partial_or_free_form_content_resolves(
     client: TestClient, resolved: list[dict[str, Any]]
 ) -> None:
-    response = _resolve(client, {"action": "accept", "content": {"Which fix?": "A"}})
+    """Harnesses answer in their own shapes (free text, option ids); only empty is refused."""
+    response = _resolve(client, {"action": "accept", "content": {"answer": "typed text"}})
 
-    assert response.status_code == 400
-    assert "Which files?" in response.json()["error"]
-    assert "Which fix?" not in response.json()["error"]
-    assert resolved == []
+    assert response.status_code == 202
+    assert resolved[0]["content"] == {"answer": "typed text"}
 
 
 def test_accept_with_every_answer_resolves(
@@ -122,20 +121,17 @@ def test_decline_and_cancel_need_no_answers(
 
 
 @pytest.mark.parametrize(
-    ("answer", "multi", "expected"),
+    ("content", "expected"),
     [
-        ("A", False, True),
-        ("  ", False, False),
-        (None, False, False),
-        (["A"], False, False),
-        (["A"], True, True),
-        ([], True, False),
-        ([1], True, False),
+        ({"Q?": "A"}, True),
+        ({"Q?": ["A", "B"]}, True),
+        ({"other-key": "free text"}, True),
+        ({}, False),
+        (None, False),
     ],
 )
-def test_unanswered_questions_answer_shapes(answer: object, multi: bool, expected: bool) -> None:
-    params = {"ask_user_question": {"questions": [{"question": "Q?", "multiSelect": multi}]}}
-    content = {} if answer is None else {"Q?": answer}
+def test_unanswered_questions_only_refuses_empty_content(content: object, expected: bool) -> None:
+    params = {"ask_user_question": {"questions": [{"question": "Q?", "multiSelect": False}]}}
 
     missing = ask_user_question.unanswered_questions(params, "accept", content)
 
