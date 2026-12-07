@@ -219,8 +219,10 @@ def queue_message(client: httpx.Client, session_id: str, text: str) -> None:
         )
     ack = _json_object(resp)
     if ack.get("denied") is True:
+        reason = ack.get("reason")
         raise click.ClickException(
-            f"Session {session_id} was created, but a policy denied its message."
+            f"Session {session_id} was created, but a policy denied its message"
+            + (f": {reason}" if isinstance(reason, str) and reason else ".")
         )
     if ack.get("queued") is not True:
         raise click.ClickException(
