@@ -120,6 +120,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/scripts/test_junit_summary.py',
     'tests/test_fork_test_isolation.py',
     'tests/test_attachment_text_decoding.py',
+    'tests/inner/test_windows_attachments_bytes.py',
     'tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity',
     '-m', 'not posix_only',
     '-p', 'no:cacheprovider', '-q'
