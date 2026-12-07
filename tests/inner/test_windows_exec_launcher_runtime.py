@@ -58,8 +58,19 @@ def _asset_manifest(tmp_path, monkeypatch, executable, **overrides):
     return resource
 
 
-def test_runtime_default_preserves_legacy_filename(monkeypatch):
+def test_runtime_default_never_falls_back_to_cmd(monkeypatch):
     monkeypatch.delenv(launcher.SELECTOR, raising=False)
+    monkeypatch.setattr(
+        launcher,
+        "create_native_exec_launcher",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("x")),
+    )
+    with pytest.raises(OSError, match="metacharacters"):
+        sandbox.create_exec_launcher(sys.executable, _inactive_policy())
+
+
+def test_runtime_cmd_selector_keeps_legacy_filename(monkeypatch):
+    monkeypatch.setenv(launcher.SELECTOR, "cmd")
     path = sandbox.create_exec_launcher(sys.executable, _inactive_policy())
     try:
         assert path.endswith(".cmd")
