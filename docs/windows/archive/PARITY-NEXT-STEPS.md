@@ -740,8 +740,8 @@ Original diagnostic reference:
 
 ```text
 Native Codex terminal failed to start (ClickException errno 13 EACCES)
-Error ID: err_d0d8196fd12a47f49b0928074382ae0d
-Runner log: ~/.omnigent\logs\runner\runner-ae876cf7f60945969835a6ab8269db3b-20261009-145314-078926.log
+Error ID: err_<id>
+Runner log: ~/.omnigent\logs\runner\runner-<session-id>-20261009-145314-078926.log
 ```
 
 ### Claude Stop raises invalid WebSocket status code — implemented; UI acceptance pending
@@ -785,7 +785,7 @@ The installed-version source explains both parts:
   multi-home provisioning conflict. No applicable released fix was identified.
 
 Following the user's previously authorized fallback, only the reported private
-home `9346488ae2608d749c35528ccb05247e/codex-home/config.toml` was changed from
+home `<session-id>/codex-home/config.toml` was changed from
 `[windows] sandbox = "elevated"` to `"unelevated"`. Its rollback copy is
 `config.before-unelevated-20261009.toml` beside that config. The global Codex
 config, other sessions, and new-session defaults are unchanged. Existing
@@ -811,7 +811,7 @@ ACLs as a workaround.
 ### Subsequent sessions: invocation-only native sandbox opt-in and Store PowerShell failure
 
 The next report used a different private home,
-`772f079e9e84ef36b0b8ddad30cc74a1`, so the earlier single-session config repair
+`<earlier-session-id>`, so the earlier single-session config repair
 did not cover it. The opt-in `OMNIGENT_CODEX_WINDOWS_SANDBOX` now selects native
 Codex's Windows sandbox for every app-server started by that Omnigent host,
 including new and resumed private homes. Accepted values are exactly `elevated`
@@ -847,7 +847,7 @@ variable above still applies to this host process and its descendants. Removing
 it and restarting the host/affected sessions restores their existing
 saved/default sandbox selection.
 It does not undo earlier manual or formerly persisted settings: the previously
-edited `9346488ae2608d749c35528ccb05247e` session still has its saved unelevated
+edited `<session-id>` session still has its saved unelevated
 setting and rollback copy described above. This change makes no further edits
 to personal session configs. A still-running app-server retains its launch
 configuration until restarted.

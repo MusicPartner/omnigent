@@ -106,7 +106,7 @@ baseline:
 - [Isolation plan](../../../../docs/windows/archive/ISOLATION-PLAN-0.19.md):
   historical mapping, contract tests/primitives first, terminal preparation
   second. This is not runtime implementation authorization.
-- Local Copilot session `f0e7a504-24b0-4fe3-b2c0-d48eb50d59fa`,
+- Local Copilot session `<session-id>`,
   `files/v019-integration/FINAL-RESULT.md`: completed result and human steps;
   the same directory holds raw logs and module comparison evidence.
 
@@ -150,18 +150,18 @@ Codex: `%USERPROFILE%\.codex\session_index.jsonl` and matching
 `sessions\YYYY\MM\DD\rollout-*.jsonl`. Distinguish root/worker cwd and inspect
 only relevant user turns and results. Early recovered prompts in
 `%LOCALAPPDATA%\Temp\session-history-investigation-2026-10-08` are partial.
-Relevant root IDs include `01a11b2a-e159-7e22-9f35-3951429d18da`,
-`01a11c8e-4ebc-73b2-bfc2-9111410b8d8a`,
-`01a11cb5-b555-7823-9053-a720537ae293`,
-`01a1200d-82bd-7c20-bbec-7286a7cf9f9a` and
-`01a1220a-66bf-7ca0-b29f-c954cd4a6a4d`.
+Relevant root IDs include `<session-id>`,
+`<session-id>`,
+`<session-id>`,
+`<session-id>` and
+`<session-id>`.
 
 Copilot: discover the relevant `%APPDATA%\Code\User\workspaceStorage`
 workspace/profile and its chat logs read-only. Observed source workspace key
-`ee4d992436f7ec12c60b4f31f2321b55`; relevant session IDs include
-`2d5db604-1b85-48bf-a373-e0ca4e495cb6`,
-`1afb1610-b9f3-4ef8-971c-fc8399a74126` and
-`8f0e80bc-d383-4559-a050-800e30e83acb`.
+`<workspace-key>`; relevant session IDs include
+`<session-id>`,
+`<session-id>` and
+`<session-id>`.
 The Code globalStorage Copilot session store contained related turns; the
 separate user-level CLI store did not provide equivalent history when inspected.
 
