@@ -93,7 +93,7 @@ register(
         "omnigent.runtime.policies.builder",
         "build_policy_engine",
         _record_shell_dialect,
-        "a2bf009bdf2bf256",
+        "024565131b7b2092",
         "record whether a session's built-in OS shell runs PowerShell",
     )
 )
