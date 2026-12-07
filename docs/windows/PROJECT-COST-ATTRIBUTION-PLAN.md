@@ -171,10 +171,11 @@ Rules, all in the runner so they hold for every harness:
 
 ### 7. Omnigent's own usage per project
 
-Omnigent's UI also shows usage per project: `project_id` on the daily cost rollup and
-`GET /v1/usage?group_by=project`. Subscription-backed sessions appear there as estimates, priced from
-the connection's model prices where it has them. External tools read usage from the gateway, not
-from Omnigent.
+Not built here. Upstream's Factory projects (`omnigent/factory/beta/cost.py`, flag `factory`) keep
+approximate daily spend per project, per UTC day and root session, counting members' sessions. A
+connection-routed project links to its Factory project id, and Omnigent's per-project spend comes
+from Factory once the fork takes it (v0.25 or later). Subscription-backed sessions appear there as
+estimates. External tools read usage from the gateway, not from Omnigent.
 
 ## Phases (each a separate upstream-sized PR)
 
@@ -192,8 +193,10 @@ from Omnigent.
 3. **Copilot SDK and Copilot CLI**, after checking their BYOK support.
 4. **Gateway budgets**: read spend and limits from LiteLLM and Archestra, show them, warn at
    thresholds, and turn over-budget refusals into clear messages.
-5. **Per-project usage in Omnigent**: `project_id` on the daily rollup with backfill,
-   `group_by=project`, `omnigent usage --project`, and estimates for subscription sessions.
+5. **Per-project usage in Omnigent**: dropped; taken from upstream Factory (section 7). What remains
+   is linking a project to its Factory project id.
+
+Every phase ships behind the `project_connections` release flag (default off, `designs/FEATURE_FLAGS.md`).
 
 ## Verification
 
@@ -228,8 +231,9 @@ from Omnigent.
 6. **Budgets:** read from the gateway; the gateway blocks; Omnigent shows and warns.
 7. **Usage for external tools:** from the gateway only.
 8. **Gateways:** LiteLLM and Archestra, latest versions.
-
-## Open question
-
-- Who may create shared (server-scoped) connections: server admins only, or also project owners for
-  their own users?
+9. **Shared connections:** created by server admins.
+10. **Release flag:** the feature is behind `project_connections`; "project required" is a server
+    config setting that applies only while the flag is on.
+11. **Per-project spend:** no fork store; use upstream Factory's (section 7).
+12. **Key delivery:** a host's runner may fetch a managed connection's key only for a session whose
+    own project binds that connection; the key is never written to the host.
