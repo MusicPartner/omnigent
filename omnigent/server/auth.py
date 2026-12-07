@@ -41,6 +41,8 @@ from typing import TYPE_CHECKING
 
 from starlette.requests import HTTPConnection
 
+from omnigent.server.token_scopes import CONNECTIONS_SCOPE, connections_scope_allows
+
 logger = logging.getLogger(__name__)
 
 # Opt-in multi-user switch.
@@ -747,7 +749,13 @@ class UnifiedAuthProvider(AuthProvider):
             # first-party login grant carries no scope: its bearer is the
             # user's own CLI/host and the token renews the session JWT it
             # replaced, so it keeps that authority (revocable via ``grant_id``).
-            if scope is not None and not delegated_path_allowed(request.url.path):
+            if scope == CONNECTIONS_SCOPE:
+                # Connection management only: no sessions, agents or hosts.
+                if not connections_scope_allows(
+                    getattr(request, "method", "GET"), request.url.path
+                ):
+                    return None
+            elif scope is not None and not delegated_path_allowed(request.url.path):
                 return None
             return user_id
 

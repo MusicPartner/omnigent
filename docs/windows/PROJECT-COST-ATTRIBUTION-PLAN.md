@@ -198,6 +198,23 @@ estimates. External tools read usage from the gateway, not from Omnigent.
 
 Every phase ships behind the `project_connections` release flag (default off, `designs/FEATURE_FLAGS.md`).
 
+## Phase 2 as built
+
+- **Cipher.** `OMNIGENT_CREDENTIAL_CIPHER=local` (or auto-detected) with `OMNIGENT_CREDENTIAL_LOCAL_KEY`
+  (base64, 32 bytes) or `OMNIGENT_CREDENTIAL_LOCAL_KEY_FILE` (created owner-only when missing). A
+  ciphertext written under another key refuses with a re-enter-the-secrets message; there is no in-place
+  rotation.
+- **API.** `/v1/managed-connections` (create, list, get, patch, delete); keys are write-only and shown
+  masked. Personal connections are private; shared ones (`"shared": true`) are admin-only. A project binds
+  one with `PUT /v1/projects/{id}/connections/{family}` and `{"source": "managed", "connection_id": ...}`.
+- **Delivery.** Native Claude and Codex sessions fetch the key from
+  `GET /hosts/{host_id}/credentials/managed_connections?connection=<id>` with the host launch token, so
+  delivery needs a host that holds one (managed hosts). The key lives only in the harness process
+  environment. SDK harnesses are still refused under enforce.
+- **Token.** `OMNIGENT_MACHINE_SCOPE=connections` makes the machine client's tokens manage connections and
+  project bindings only (no sessions, agents, hosts or runners). The machine principal stays non-admin, so
+  it manages its own personal connections and projects; creating shared connections needs an admin session.
+
 ## Verification
 
 - **Fake gateway.** A small local OpenAI- and Anthropic-compatible endpoint records the key and model

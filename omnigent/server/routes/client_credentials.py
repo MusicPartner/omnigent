@@ -110,6 +110,7 @@ from omnigent.server.routes._oauth import (
     oauth_error,
 )
 from omnigent.server.routes.device_auth import DELEGATED_SCOPE, mint_delegated_token
+from omnigent.server.token_scopes import CONNECTIONS_SCOPE
 from omnigent.stores.permission_store import PermissionStore
 
 _logger = logging.getLogger(__name__)
@@ -145,6 +146,7 @@ _CLIENT_ID_ENV = "OMNIGENT_MACHINE_CLIENT_ID"
 _CLIENT_SECRET_HASH_ENV = "OMNIGENT_MACHINE_CLIENT_SECRET_HASH"
 _SUB_ENV = "OMNIGENT_MACHINE_SUB"
 _TOKEN_TTL_ENV = "OMNIGENT_MACHINE_TOKEN_TTL"
+_SCOPE_ENV = "OMNIGENT_MACHINE_SCOPE"
 
 
 def _token_ttl_from_env() -> int:
@@ -177,6 +179,21 @@ def _token_ttl_from_env() -> int:
     return token_ttl
 
 
+def _scope_from_env() -> str:
+    """Read the authority of the minted tokens.
+
+    :returns: ``sessions`` when unset, else the configured scope.
+    :raises RuntimeError: If the value is neither ``sessions`` nor ``connections``.
+    """
+    scope = os.environ.get(_SCOPE_ENV, "").strip().lower() or DELEGATED_SCOPE
+    if scope not in (DELEGATED_SCOPE, CONNECTIONS_SCOPE):
+        raise RuntimeError(
+            f"client-credentials: {_SCOPE_ENV}={scope!r} must be {DELEGATED_SCOPE!r} or "
+            f"{CONNECTIONS_SCOPE!r}"
+        )
+    return scope
+
+
 @dataclass(frozen=True)
 class MachineClientConfig:
     """The single confidential machine client, read from the environment.
@@ -186,12 +203,16 @@ class MachineClientConfig:
         stored form, never the raw secret.
     :param sub: The machine principal the minted token acts as (``sub``).
     :param token_ttl_seconds: Minted access-token lifetime in seconds.
+    :param scope: Authority of the minted tokens: ``sessions`` (the delegated
+        allowlist) or ``connections`` (manage connections and project bindings
+        only; cannot run sessions).
     """
 
     client_id: str
     secret_hash: str
     sub: str
     token_ttl_seconds: int
+    scope: str = DELEGATED_SCOPE
 
     @staticmethod
     def from_env() -> MachineClientConfig | None:
@@ -242,6 +263,7 @@ class MachineClientConfig:
             secret_hash=secret_hash.lower(),
             sub=sub,
             token_ttl_seconds=_token_ttl_from_env(),
+            scope=_scope_from_env(),
         )
 
 
@@ -541,7 +563,7 @@ def create_client_credentials_handler(
             grant_id=None,
             client_id=config.client_id,
             jti=secrets.token_urlsafe(16),
-            scope=DELEGATED_SCOPE,
+            scope=config.scope,
         )
         _logger.info(
             "oauth/token: issued client-credentials token for client_id=%s (sub=%s)",
@@ -556,9 +578,9 @@ def create_client_credentials_handler(
                 "expires_in": config.token_ttl_seconds,
                 # RFC 6749 §5.1: REQUIRED when the granted scope differs from
                 # any the client asked for. A client-sent ``scope`` is ignored
-                # — this grant always issues DELEGATED_SCOPE — so it always
+                # — this grant always issues its configured scope — so it always
                 # differs and is always sent.
-                "scope": DELEGATED_SCOPE,
+                "scope": config.scope,
             },
             headers=NO_STORE_HEADERS,
         )
