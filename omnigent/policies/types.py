@@ -204,6 +204,10 @@ class EvaluationContext:
         label state via ``event["context"]["labels"]``. ``None`` means
         "not populated" (runner-local gate, test contexts) — policies
         must treat that the same as an empty mapping.
+    :param project: The project the session is filed in, e.g.
+        ``{"id": "…", "name": "Team A"}``. Surfaced as
+        ``event["context"]["project"]``; ``None`` when the session has no
+        project or the caller could not resolve it.
     :param llm_client: An :class:`~omnigent.policies.types.PolicyLLMClient`
         instance configured with the server-level LLM credentials.
         Available to function policy callables via
@@ -239,6 +243,7 @@ class EvaluationContext:
     model: str | None = None
     harness: str | None = None
     labels: dict[str, str] | None = None
+    project: dict[str, str] | None = None
     llm_client: PolicyLLMClient | None = None
     conversation_id: str | None = None
     conversation_title: str | None = None

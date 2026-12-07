@@ -238,6 +238,8 @@ def _build_event(ctx: EvaluationContext) -> PolicyEvent:
             "harness": ctx.harness,
             # Conversation labels (engine hot cache), empty when unpopulated.
             "labels": dict(ctx.labels) if ctx.labels is not None else {},
+            # The session's project ({"id", "name"}); None when unfiled.
+            "project": dict(ctx.project) if ctx.project is not None else None,
             # Subtree-scoped cumulative cost (this conversation + its
             # descendants only), injected by the engine only when a
             # subagent_cost_budget policy is present; empty dict otherwise.

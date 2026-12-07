@@ -125,8 +125,11 @@ class PolicyEngine:
         conversation_store: ConversationStore,
         root_conversation_id: str | None = None,
         llm_client: Any = None,
+        project: dict[str, str] | None = None,
     ) -> None:
         self.policies = policies
+        # The session's project ({"id", "name"}) for ``event["context"]["project"]``.
+        self._project = project
         self.label_defs = label_defs
         self.ask_timeout = ask_timeout
         self._conversation_id = conversation_id
@@ -359,6 +362,7 @@ class PolicyEngine:
         ctx = self._inject_user_daily_cost(ctx)
         ctx = self._inject_model(ctx)
         ctx = self._inject_labels(ctx)
+        ctx = replace(ctx, project=dict(self._project) if self._project is not None else None)
         ctx = self._inject_llm_client(ctx)
         ctx = self._inject_conversation_id(ctx)
         ctx = self._inject_conversation_title(ctx)
