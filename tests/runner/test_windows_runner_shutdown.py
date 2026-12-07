@@ -144,8 +144,11 @@ def test_parent_death_watch_survives_a_failing_liveness_probe(
         poll_interval_s=0.5,
         exit_fn=lambda code: events.append(("exit", code)),
     )
+    # Each failed probe pauses longer (0.5 s, then 1 s) before the regular poll sleep.
     assert events == [
         ("sleep", 0.5),
+        ("sleep", 0.5),
+        ("sleep", 1.0),
         ("sleep", 0.5),
         ("sleep", 0.5),
         "shutdown",

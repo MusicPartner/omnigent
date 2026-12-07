@@ -373,6 +373,7 @@ jobs:
           tests/host/test_local_server_windows_binds.py
           tests/host/test_connect_windows_env.py
           tests/host/test_windows_gone_session_runners.py
+          tests/host/test_windows_stale_temp_dirs.py
           tests/runner/test_native_psmux_gates.py
           tests/policies/test_windows_shell_policies.py
           tests/runtime/policies/test_ask_reason_repeats.py
@@ -667,6 +668,7 @@ jobs:
           tests/host/test_local_server_windows_binds.py
           tests/host/test_connect_windows_env.py
           tests/host/test_windows_gone_session_runners.py
+          tests/host/test_windows_stale_temp_dirs.py
           tests/runner/test_native_psmux_gates.py
           tests/policies/test_windows_shell_policies.py
           tests/runtime/policies/test_ask_reason_repeats.py

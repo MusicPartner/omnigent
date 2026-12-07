@@ -60,6 +60,29 @@ async def test_runner_stops_after_two_sweeps_find_its_session_gone(tmp_path: Pat
     assert probed == [["conv_gone", "conv_live"], ["conv_gone", "conv_live"]]
 
 
+async def test_sweeps_start_at_once_and_survive_a_failed_sweep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[frozenset[str]] = []
+    done = asyncio.Event()
+
+    async def sweep_once(_host: object, suspects: frozenset[str]) -> frozenset[str]:
+        seen.append(suspects)
+        if len(seen) == 1:
+            raise RuntimeError("probe failed")
+        if len(seen) == 2:
+            return frozenset({"runner_a"})
+        done.set()
+        return frozenset()
+
+    monkeypatch.setattr(sweep, "sweep_once", sweep_once)
+    # A failed sweep clears the suspects; the next one starts from nothing.
+    task = asyncio.create_task(sweep.run_sweeps(object(), interval_s=0))  # type: ignore[arg-type]
+    await asyncio.wait_for(done.wait(), timeout=2)
+    task.cancel()
+    assert seen[:3] == [frozenset(), frozenset(), frozenset({"runner_a"})]
+
+
 async def test_unhealthy_server_never_stops_a_runner(tmp_path: Path) -> None:
     handle = _handle("conv_a", tmp_path)
     host: Any = _Host({"runner_a": handle})
@@ -110,8 +133,14 @@ async def test_sweep_runs_beside_the_recovery_loop_until_the_connection_ends(
     async def recovery_disabled(_self: object, _ws: object) -> None:
         return None
 
+    async def run_stale_temp_sweeps() -> None:
+        await asyncio.Event().wait()
+
     monkeypatch.delenv(HOST_TOKEN_ENV_VAR, raising=False)
     monkeypatch.setattr(sweep, "run_sweeps", run_sweeps)
+    monkeypatch.setattr(
+        "omnigent.host.windows_stale_temp_dirs.run_stale_temp_sweeps", run_stale_temp_sweeps
+    )
     loop = sweep.wrap_session_recovery_loop(recovery_disabled, is_windows=lambda: True)
     task = asyncio.create_task(loop(object(), object()))
     await asyncio.wait_for(sweeping.wait(), timeout=2)

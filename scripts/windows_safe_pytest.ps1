@@ -59,6 +59,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/scripts/test_install_windows_bundle_ps1.py',
     'tests/host/test_host_listing.py',
     'tests/host/test_windows_gone_session_runners.py',
+    'tests/host/test_windows_stale_temp_dirs.py',
     'tests/runner/test_native_psmux_gates.py',
     'tests/policies/test_windows_shell_policies.py',
     'tests/runtime/policies/test_ask_reason_repeats.py',

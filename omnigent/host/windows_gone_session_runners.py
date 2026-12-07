@@ -130,15 +130,19 @@ def _spawn_stop(host: HostProcess, runner_id: str, handle: Any) -> None:
 
 
 async def run_sweeps(host: HostProcess, *, interval_s: float = SWEEP_INTERVAL_S) -> None:
-    """Sweep every *interval_s* until cancelled with the host's connection."""
+    """Sweep at once, then every *interval_s*, until cancelled with the host's connection.
+
+    The first sweep runs on connect so runners that outlived a server restart or a host
+    reconnect are checked without waiting a full interval.
+    """
     suspects: frozenset[str] = frozenset()
     while True:
-        await asyncio.sleep(interval_s)
         try:
             suspects = await sweep_once(host, suspects)
         except Exception:
             _logger.warning("Runner session sweep failed", exc_info=True)
             suspects = frozenset()
+        await asyncio.sleep(interval_s)
 
 
 def wrap_session_recovery_loop(
@@ -147,9 +151,10 @@ def wrap_session_recovery_loop(
     """Run the gone-session sweep beside ``HostProcess._session_recovery_loop``.
 
     The recovery loop runs once per tunnel connection and is cancelled on disconnect, so
-    the sweep shares its lifetime. Managed hosts are skipped: they authenticate with a
-    host token, and a session lookup that answers 404 there does not prove the session
-    is gone.
+    the sweeps share its lifetime. The stale temp-dir sweep
+    (``windows_stale_temp_dirs``) runs beside it. Managed hosts are skipped: they
+    authenticate with a host token, and a session lookup that answers 404 there does not
+    prove the session is gone.
     """
     from omnigent.host.identity import HOST_TOKEN_ENV_VAR
 
@@ -158,8 +163,11 @@ def wrap_session_recovery_loop(
         if not is_windows() or os.environ.get(HOST_TOKEN_ENV_VAR):
             await original(self, ws)
             return
+        from omnigent.host.windows_stale_temp_dirs import run_stale_temp_sweeps
+
         async with asyncio.TaskGroup() as group:
             group.create_task(original(self, ws))
             group.create_task(run_sweeps(self))
+            group.create_task(run_stale_temp_sweeps())
 
     return recovery_loop

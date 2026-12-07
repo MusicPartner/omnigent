@@ -14,6 +14,7 @@ import functools
 import inspect
 import logging
 import signal
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 _WINDOWS_PARENT_DEATH_GRACE_S = 30.0
+_PROBE_BACKOFF_START_S = 0.5
+_PROBE_BACKOFF_MAX_S = 5.0
 
 
 def _snapshot_children(failure: str) -> Any:
@@ -104,30 +107,33 @@ def with_resilient_parent_probe(
     The watcher thread polls ``_parent_is_orphaned``; an exception there (psutil raised
     ``MemoryError`` on a host near memory exhaustion) ended the thread silently and left
     the runner without a parent-death watch. On Windows a failed probe counts as "parent
-    alive" and the next poll retries. Elsewhere *upstream* runs unchanged.
+    alive" and the next poll retries after a growing pause (0.5 s doubling to 5 s), so a
+    starved host is not hammered. The first failure and the recovery are each logged
+    once. Elsewhere *upstream* runs unchanged.
 
     :param upstream: The upstream ``_parent_is_orphaned``.
     :param is_windows: Reports whether the Windows behavior applies at call time.
     :returns: A probe with *upstream*'s signature.
     """
-    failing = False
+    failures = 0
 
     @functools.wraps(upstream)
     def probe(parent_pid: int) -> bool:
-        nonlocal failing
+        nonlocal failures
         if not is_windows():
             return upstream(parent_pid)
         try:
             orphaned = upstream(parent_pid)
         except Exception:
-            if not failing:
-                failing = True
+            if failures == 0:
                 # Logging itself can fail under the memory pressure that caused this.
                 with contextlib.suppress(Exception):
                     _logger.warning("Parent liveness probe failed; retrying", exc_info=True)
+            time.sleep(min(_PROBE_BACKOFF_START_S * 2**failures, _PROBE_BACKOFF_MAX_S))
+            failures = min(failures + 1, 8)
             return False
-        if failing:
-            failing = False
+        if failures:
+            failures = 0
             with contextlib.suppress(Exception):
                 _logger.info("Parent liveness probe recovered")
         return orphaned
