@@ -2887,6 +2887,9 @@ def build_hook_settings(
                 "evaluate-policy",
                 "--bridge-dir",
                 str(bridge_dir),
+                # The hook subprocess derives its deadline from the timeout these settings set.
+                "--hook-timeout-s",
+                str(int(_CLAUDE_POLICY_HOOK_TIMEOUT_S)),
             ]
         )
         from omnigent.native.native_policy_hook import POLICY_HOOK_DEADLINE_MARGIN_S

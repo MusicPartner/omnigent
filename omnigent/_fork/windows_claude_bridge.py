@@ -152,7 +152,7 @@ register(
         _BRIDGE,
         "build_hook_settings",
         _build_hook_settings,
-        "9fbac37a49eb28d2",
+        "094fc348ca973e9f",
         "policy hook timeouts; rewrite POSIX hook commands for native Windows",
     )
 )

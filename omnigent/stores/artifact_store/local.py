@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -65,24 +66,29 @@ class LocalArtifactStore(ArtifactStore):
         ):
             raise ValueError(f"invalid artifact key: {key!r}")
 
-        # Resolve the parent directory and only a leaf that is a symlink: resolving a
-        # regular leaf fails on Windows while a concurrent writer replaces that file.
+        # Check containment lexically and resolve only when a component is a link: on
+        # Windows, resolving a path while other writers replace files in it can fall back
+        # to an unexpanded (8.3) spelling and look like an escape.
         path = Path(os.path.normpath(self._resolved_root / Path(*parts)))
-        contained = path.is_relative_to(self._resolved_root) and (
-            path.parent.resolve().is_relative_to(self._resolved_root)
-        )
-        if contained and self._is_symlink(path):
+        contained = path.is_relative_to(self._resolved_root)
+        if contained and self._has_link(parts):
             contained = path.resolve().is_relative_to(self._resolved_root)
         if not contained:
             raise ValueError(f"artifact key escapes root directory: {key!r}")
         return path
 
-    @staticmethod
-    def _is_symlink(path: Path) -> bool:
-        try:
-            return path.is_symlink()
-        except OSError:
-            return False
+    def _has_link(self, parts: tuple[str, ...]) -> bool:
+        """Whether any existing component below the root is a symlink or junction."""
+        current = self._resolved_root
+        for part in parts:
+            current = current / part
+            try:
+                info = os.lstat(current)
+            except OSError:
+                return False  # a missing component cannot redirect what follows
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                return True  # 0x400: FILE_ATTRIBUTE_REPARSE_POINT (junctions on Windows)
+        return False
 
     # ── ArtifactStore interface ──────────────────────────────
 
