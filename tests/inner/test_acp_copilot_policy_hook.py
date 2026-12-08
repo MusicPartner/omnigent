@@ -185,6 +185,22 @@ async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied() -> Non
     assert await ex._decide_permission(_request("read", "view", {"path": "a"})) == (False, None)
 
 
+@pytest.mark.parametrize(
+    ("kind", "title"),
+    [
+        ("read", "omnigent-sys_session_get_info"),  # an MCP tool the CLI asks about itself
+        ("read", "sys_session_get_info"),
+        ("fetch", "web_fetch"),
+        ("read", "some_future_tool"),
+    ],
+)
+async def test_only_builtin_read_only_tools_skip_the_card(kind: str, title: str) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", ask=False)
+    allowed, _ = await ex._decide_permission(_request(kind, title, {}))
+    assert allowed is False  # policy allowed, so the user is asked and here declines
+    assert len(calls) == 1 and calls[0][0] == title
+
+
 async def test_shell_call_keeps_the_normal_flow_with_one_evaluation() -> None:
     ex, calls = _executor("POLICY_ACTION_ALLOW", ask=False)
     allowed, _ = await ex._decide_permission(

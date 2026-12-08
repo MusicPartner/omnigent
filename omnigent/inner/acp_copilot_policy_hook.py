@@ -11,8 +11,9 @@ feature (``OMNIGENT_FEATURES=acp_policy_all_tools``). Every other Copilot run
 ignores the file.
 
 The request then carries the hook's reason in its title (``"view: <reason>"``); the
-wrappers below strip it so policies see the plain tool name, and a read-only call
-that policies allow is approved without a human card.
+wrappers below strip it so policies see the plain tool name. Only the CLI's own
+read-only tools, which it never asks about by itself, are approved without a card
+when policies allow them; MCP tools, fetches and unknown tools keep their card.
 """
 
 from __future__ import annotations
@@ -35,8 +36,10 @@ HOOK_FILE_NAME = "omnigent-ask-all.json"
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
 _HOOK_TIMEOUT_SECONDS = 10
-# Kinds the CLI treats as read-only; a policy ALLOW approves them without a card.
-_READ_ONLY_KINDS = frozenset({"read", "search", "think", "fetch"})
+# The CLI's built-in tools it runs without asking; a policy ALLOW approves them without a card.
+# Anything else (MCP tools of any kind, web fetches, unknown tools) still asks the user.
+_READ_ONLY_KINDS = frozenset({"read", "search", "think"})
+_BUILTIN_READ_ONLY_TOOLS = frozenset({"view", "glob", "grep", "think", "report_intent"})
 
 _Params = dict[str, Any]  # type: ignore[explicit-any]
 _Decision = tuple[bool, str | None]
@@ -149,7 +152,11 @@ def wrap_decide_permission(
             return await original(self, params)
         request = plain["toolCall"]
         evaluator = getattr(self, "_policy_evaluator", None)
-        if request.get("kind") not in _READ_ONLY_KINDS or evaluator is None:
+        if (
+            request.get("kind") not in _READ_ONLY_KINDS
+            or request.get("title") not in _BUILTIN_READ_ONLY_TOOLS
+            or evaluator is None
+        ):
             return await original(self, plain)
         name, arguments = self._extract_tool_call(plain)
         try:
