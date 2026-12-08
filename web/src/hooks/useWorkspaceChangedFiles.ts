@@ -35,6 +35,7 @@ import {
   isAbsoluteHostLocation,
   isWindowsAbsolutePath,
   resolveWindowsChatPath,
+  uncBrowseSegment,
   windowsParentLocation,
 } from "@/lib/windowsPathLinks";
 import { useChatStore } from "@/store/chatStore";
@@ -719,6 +720,8 @@ export function useWorkspaceAllFiles(
  */
 export function browseLocationSegment(location: string): string {
   if (location === "" || location === "/") return "";
+  const uncSegment = uncBrowseSegment(location);
+  if (uncSegment !== null) return uncSegment;
   // A per-segment-encoded path with LITERAL slash separators and NO leading
   // "%2F" — for BOTH workspace-relative and host-absolute locations. An
   // absolute location's leading slash is stripped here and re-added by the

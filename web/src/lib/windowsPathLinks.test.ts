@@ -14,8 +14,29 @@ import {
   normalizeWindowsPath,
   relativeToWindowsRoot,
   resolveWindowsChatPath,
+  uncBrowseSegment,
   windowsParentLocation,
 } from "./windowsPathLinks";
+
+describe("uncBrowseSegment", () => {
+  it("sends a UNC location as encoded backslashes", () => {
+    expect(uncBrowseSegment("//server/share/my dir/a.txt")).toBe(
+      "%5C%5Cserver/share/my%20dir/a.txt",
+    );
+  });
+
+  it.each(["/etc/hosts", "C:/repo", "src/a.ts", "//server", "///x/y", ""])(
+    "leaves %j to the POSIX and drive encoding",
+    (location) => {
+      expect(uncBrowseSegment(location)).toBeNull();
+    },
+  );
+
+  it("is what the chat link of a UNC path browses", () => {
+    const link = resolveWindowsChatPath("\\\\server\\share\\a.txt", "C:/repo");
+    expect(uncBrowseSegment(link?.path ?? "")).toBe("%5C%5Cserver/share/a.txt");
+  });
+});
 
 describe("isWindowsAbsolutePath", () => {
   it.each([

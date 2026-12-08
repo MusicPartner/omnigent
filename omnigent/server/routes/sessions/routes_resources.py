@@ -32,6 +32,10 @@ from fastapi import (
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from omnigent._fork.windows_browse_path import (
+    normalize_windows_browse_path,
+    runner_segment_prefix,
+)
 from omnigent.debug_logging import StageTimings, debug_event
 from omnigent.entities import (
     Conversation,
@@ -882,6 +886,9 @@ def register_resources_routes(
                 "Parent path segments are not permitted",
                 code=ErrorCode.INVALID_INPUT,
             )
+        windows_prefix = runner_segment_prefix(relative_path) if absolute else None
+        if windows_prefix is not None:
+            return windows_prefix + urllib.parse.quote(relative_path.lstrip("/"))
         quoted = urllib.parse.quote(relative_path.lstrip("/"))
         return "%2F" + quoted if absolute else quoted
 
@@ -1094,7 +1101,9 @@ def register_resources_routes(
         """
         absolute = request.query_params.get("base") == "host" or client_path.startswith("/")
         if absolute:
-            return True, "/" + client_path.lstrip("/")
+            # A Windows drive or UNC path keeps its own root instead of gaining a slash.
+            windows_path = normalize_windows_browse_path(client_path)
+            return True, windows_path or "/" + client_path.lstrip("/")
         return False, client_path
 
     def _family_workspace_match(

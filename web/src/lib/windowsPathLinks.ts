@@ -30,6 +30,17 @@ export function normalizeWindowsPath(text: string): string {
 }
 
 /**
+ * The filesystem-route path segment for a UNC location (`//server/share/f`), or
+ * null for any other location. The leading slashes travel as encoded
+ * backslashes: a literal `//` is merged by proxies, and dropping the first slash
+ * would read as a POSIX path.
+ */
+export function uncBrowseSegment(location: string): string | null {
+  if (!/^\/\/[^/]+\/[^/]/.test(location)) return null;
+  return `%5C%5C${location.slice(2).split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/**
  * `path` relative to `root` when it lies under it (drive letters and case
  * ignored as Windows does), `""` for the root itself, or null when outside.
  */
