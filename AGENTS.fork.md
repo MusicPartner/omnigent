@@ -33,6 +33,9 @@ the two conflict. The upstream integration process lives in the
 - A major fork feature ships behind a release flag in the upstream framework
   (`omnigent/server/feature_flags.py`, `designs/FEATURE_FLAGS.md`), default off
   until it is verified.
+- Take upstream fixes as whole commits with `git cherry-pick -x`, or wait for the
+  release that contains them. Do not adapt or partially apply an upstream commit:
+  each partial pick becomes a merge conflict at the next integration.
 - Use the type system to enforce meaningful invariants. Avoid escape hatches
   such as TypeScript `any` or Python `Any` and `cast` when a sound type is
   practical, and prefer inferred types over redundant annotations.
