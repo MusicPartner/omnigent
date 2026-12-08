@@ -150,13 +150,49 @@ describe("ManagedConnectionsSettings", () => {
     expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
   });
 
-  it("asks twice before deleting", async () => {
+  it("confirms in a dialog that names the connection before deleting", async () => {
     api.deleteManagedConnection.mockResolvedValue(undefined);
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     expect(api.deleteManagedConnection).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Delete Team gateway?");
+    fireEvent.click(screen.getByRole("button", { name: "Delete connection" }));
     await waitFor(() => expect(api.deleteManagedConnection).toHaveBeenCalledWith("c1"));
+  });
+
+  it("does not delete when the dialog is cancelled", async () => {
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.deleteManagedConnection).not.toHaveBeenCalled();
+  });
+
+  it("titles the page and badges each connection's scope", async () => {
+    api.listManagedConnections.mockResolvedValue([CONNECTION, SHARED]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Model gateway connections that projects can bind/),
+    ).toBeInTheDocument();
+    await screen.findByText("Org gateway");
+    expect(screen.getByText("Personal")).toBeInTheDocument();
+    expect(screen.getByText("Shared")).toBeInTheDocument();
+  });
+
+  it("marks the default model in the form's model list", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...CONNECTION,
+        models: [{ id: "model-a" }, { id: "model-b", default: true }],
+      },
+    ]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const list = screen.getByTestId("mc-model-list");
+    expect(list).toHaveTextContent("model-a");
+    expect(list.querySelectorAll("[data-slot=badge]")).toHaveLength(1);
+    expect(list.querySelector("[data-slot=badge]")?.closest("li")).toHaveTextContent("model-b");
   });
 });
 

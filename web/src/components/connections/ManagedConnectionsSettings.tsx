@@ -2,11 +2,20 @@
 // create, edit and delete. Keys are write-only: the stored key shows masked and is only
 // ever replaced, never read back.
 
-import { PlusIcon } from "lucide-react";
+import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -192,7 +201,11 @@ function ManagedConnectionForm({
         submit();
       }}
     >
-      <Row label="Name" htmlFor="mc-name">
+      <Row
+        label="Name"
+        hint="How this connection is listed when you bind it to a project."
+        htmlFor="mc-name"
+      >
         <Input id="mc-name" value={draft.name} onChange={(e) => set("name", e.target.value)} />
       </Row>
       <Row
@@ -207,7 +220,11 @@ function ManagedConnectionForm({
         />
       </Row>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Row label="Backend" htmlFor="mc-backend">
+        <Row
+          label="Backend"
+          hint="generic fits any gateway that speaks the harness's API; pick litellm or archestra for those products."
+          htmlFor="mc-backend"
+        >
           <Select
             value={draft.backend}
             onValueChange={(v) => set("backend", v as ConnectionBackend)}
@@ -278,6 +295,16 @@ function ManagedConnectionForm({
           </Select>
         </Row>
       )}
+      {modelIds.length > 0 && (
+        <ul className="flex flex-wrap gap-2" aria-label="Models" data-testid="mc-model-list">
+          {modelIds.map((id) => (
+            <li key={id} className="flex items-center gap-1.5 text-ui">
+              <code className="rounded bg-muted px-2 py-1 text-sm">{id}</code>
+              {id === draft.defaultModel && <Badge variant="secondary">default</Badge>}
+            </li>
+          ))}
+        </ul>
+      )}
       <Row label="Harnesses" hint="Which harnesses a project may use this connection with.">
         <div className="flex gap-4">
           {CONNECTION_FAMILIES.map((family) => (
@@ -314,7 +341,7 @@ function ManagedConnectionForm({
         </label>
       )}
       {problem && <p className="text-muted-foreground text-sm">{problem}</p>}
-      <div className="flex justify-end gap-2">
+      <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex justify-end gap-2 rounded-b-xl border-t border-border bg-card px-4 py-4">
         <Button type="button" variant="ghost" onClick={onDone} disabled={pending}>
           Cancel
         </Button>
@@ -343,9 +370,11 @@ function ConnectionRow({
       data-testid={`managed-connection-${connection.id}`}
     >
       <div className="flex min-w-0 flex-col">
-        <span className="font-medium text-ui">
-          {connection.name}{" "}
-          <span className="font-normal text-muted-foreground text-sm">({connection.scope})</span>
+        <span className="flex items-center gap-2 font-medium text-ui">
+          {connection.name}
+          <Badge variant={connection.scope === "shared" ? "secondary" : "outline"}>
+            {connection.scope === "shared" ? "Shared" : "Personal"}
+          </Badge>
         </span>
         <span className="truncate text-muted-foreground text-sm">
           {connection.gateway_url}
@@ -363,32 +392,56 @@ function ConnectionRow({
         </span>
       </div>
       {canChange && (
-        <div className="flex shrink-0 gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onEdit}>
-            Edit
+        <div className="flex shrink-0 gap-1">
+          <Button type="button" variant="ghost" size="xs" onClick={onEdit}>
+            <PencilIcon /> Edit
           </Button>
-          {confirming ? (
+          <Button type="button" variant="ghost" size="xs" onClick={() => setConfirming(true)}>
+            <Trash2Icon /> Delete
+          </Button>
+        </div>
+      )}
+      <Dialog
+        open={confirming}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) setConfirming(false);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {connection.name}?</DialogTitle>
+            <DialogDescription>
+              Projects bound to this connection lose their model access. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setConfirming(false)}
+              disabled={remove.isPending}
+            >
+              Cancel
+            </Button>
             <Button
               type="button"
               variant="destructive"
-              size="sm"
               loading={remove.isPending}
               onClick={() =>
                 remove.mutate(connection.id, {
-                  onSuccess: () => toast.success("Connection deleted"),
+                  onSuccess: () => {
+                    setConfirming(false);
+                    toast.success("Connection deleted");
+                  },
                   onError: (error) => toast.error(errorMessage(error)),
                 })
               }
             >
-              Confirm delete
+              Delete connection
             </Button>
-          ) : (
-            <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(true)}>
-              Delete
-            </Button>
-          )}
-        </div>
-      )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </li>
   );
 }
@@ -449,24 +502,35 @@ export function ManagedConnectionsSettings() {
   }
 
   return (
-    <div className="flex flex-col gap-6 py-6" data-testid="settings-connections">
-      <SettingsGroup title="Connections">
-        <div className="flex flex-col gap-4">
-          <p className="text-muted-foreground text-sm">
-            A managed connection holds a gateway URL and API key on the server. A project binds one
-            for a harness, and its sessions use that key without ever seeing it.
-          </p>
-          {body}
-          {data && editing === null && (
-            <div>
-              <Button type="button" size="sm" onClick={() => setEditing("new")}>
-                <PlusIcon className="ui-icon" />
-                New connection
-              </Button>
-            </div>
-          )}
-        </div>
-      </SettingsGroup>
+    <div data-testid="settings-connections">
+      <h1 className="text-2xl font-medium">Connections</h1>
+      <p className="mt-1 text-sm text-muted-foreground max-md:hidden">
+        Model gateway connections that projects can bind. Sessions use the stored key without ever
+        seeing it.
+      </p>
+      <div className="mt-6">
+        <SettingsGroup
+          title={
+            editing === null
+              ? "Gateway connections"
+              : editing === "new"
+                ? "New connection"
+                : "Edit connection"
+          }
+        >
+          <div className="flex flex-col gap-4">
+            {body}
+            {data && editing === null && (
+              <div>
+                <Button type="button" size="sm" onClick={() => setEditing("new")}>
+                  <PlusIcon className="ui-icon" />
+                  New connection
+                </Button>
+              </div>
+            )}
+          </div>
+        </SettingsGroup>
+      </div>
     </div>
   );
 }
