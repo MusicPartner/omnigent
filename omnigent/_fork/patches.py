@@ -52,6 +52,7 @@ _TOPICS = (
     "omnigent._fork.windows_pi_plugin_commands",
     "omnigent._fork.windows_runner_pool",
     "omnigent._fork.windows_harness_cli",
+    "omnigent._fork.features_command",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 
