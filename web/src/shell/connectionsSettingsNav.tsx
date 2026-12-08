@@ -19,8 +19,8 @@ export function useIsConnectionsRoute(): boolean {
   return enabled && idx !== -1 && segments[idx + 1] === "connections";
 }
 
-/** The sidebar link to the Connections page; nothing while the release flag is off. */
-export function ConnectionsNavGroup({
+/** The sidebar row for the Connections page; nothing while the release flag is off. */
+export function ConnectionsNavLink({
   onNavClick,
 }: {
   onNavClick: (e: React.MouseEvent<HTMLAnchorElement>) => void;
@@ -29,33 +29,26 @@ export function ConnectionsNavGroup({
   const selected = useIsConnectionsRoute();
   if (!enabled) return null;
   return (
-    <div className="flex flex-col">
-      <h2 className="flex h-7 items-center px-2 text-sm font-normal text-muted-foreground">
-        Models
-      </h2>
-      <div className="mt-1 flex flex-col gap-px">
-        <Button
-          asChild
-          variant="ghost"
-          className={cn(
-            SIDEBAR_ROW,
-            "w-full justify-start border-0 font-normal",
-            selected &&
-              "bg-[var(--sidebar-active)] text-[var(--sidebar-active-foreground)] hover:bg-[var(--sidebar-active)] hover:text-[var(--sidebar-active-foreground)] dark:hover:bg-[var(--sidebar-active)] dark:hover:text-[var(--sidebar-active-foreground)]",
-          )}
-        >
-          <Link
-            to={CONNECTIONS_PATH}
-            onClick={onNavClick}
-            data-testid="settings-nav-connections"
-            componentId="settings.nav.connections"
-            aria-current={selected ? "page" : undefined}
-          >
-            <PlugZapIcon className="ui-icon" />
-            Connections
-          </Link>
-        </Button>
-      </div>
-    </div>
+    <Button
+      asChild
+      variant="ghost"
+      className={cn(
+        SIDEBAR_ROW,
+        "w-full justify-start border-0 font-normal",
+        selected &&
+          "bg-[var(--sidebar-active)] text-[var(--sidebar-active-foreground)] hover:bg-[var(--sidebar-active)] hover:text-[var(--sidebar-active-foreground)] dark:hover:bg-[var(--sidebar-active)] dark:hover:text-[var(--sidebar-active-foreground)]",
+      )}
+    >
+      <Link
+        to={CONNECTIONS_PATH}
+        onClick={onNavClick}
+        data-testid="settings-nav-connections"
+        componentId="settings.nav.connections"
+        aria-current={selected ? "page" : undefined}
+      >
+        <PlugZapIcon className="ui-icon text-muted-foreground" />
+        Connections
+      </Link>
+    </Button>
   );
 }

@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ConnectionsNavGroup, useIsConnectionsRoute } from "./connectionsSettingsNav";
+import { ConnectionsNavLink, useIsConnectionsRoute } from "./connectionsSettingsNav";
 
 const state = vi.hoisted(() => ({ features: {} as Record<string, boolean> }));
 vi.mock("@/lib/CapabilitiesContext", () => ({
@@ -16,7 +16,7 @@ function Probe() {
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <ConnectionsNavGroup onNavClick={() => {}} />
+      <ConnectionsNavLink onNavClick={() => {}} />
       <Probe />
     </MemoryRouter>,
   );

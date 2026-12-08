@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   agentInstall: false,
   enabledConnections: [] as string[],
   nestedAgents: false,
+  features: {} as Record<string, boolean>,
   advisor: false,
 }));
 
@@ -36,6 +37,7 @@ vi.mock("@/lib/CapabilitiesContext", () => ({
     agent_install: mocks.agentInstall,
     enabled_connections: mocks.enabledConnections,
     sibling_sessions: mocks.nestedAgents,
+    features: mocks.features,
     proactive_agent_available: mocks.advisor,
   }),
 }));
@@ -73,6 +75,7 @@ beforeEach(() => {
   mocks.agentInstall = false;
   mocks.enabledConnections = [];
   mocks.nestedAgents = false;
+  mocks.features = {};
   mocks.advisor = false;
 });
 afterEach(cleanup);
@@ -176,6 +179,34 @@ describe("settingsNavGroups", () => {
 });
 
 describe("SettingsSidebarBody", () => {
+  it("places Connections directly after Harnesses, in the Customize group", () => {
+    mocks.features = { project_connections: true };
+    mocks.agentInstall = true;
+    renderBody();
+    const harnesses = screen.getByTestId("settings-nav-harnesses");
+    const connections = screen.getByTestId("settings-nav-connections");
+    const rows = harnesses.parentElement as HTMLElement;
+    expect(connections.parentElement).toBe(rows);
+    expect(rows.previousElementSibling).toHaveTextContent("Customize");
+    expect(Array.from(rows.children).indexOf(connections)).toBe(
+      Array.from(rows.children).indexOf(harnesses) + 1,
+    );
+    expect(screen.queryByText("Models")).toBeNull();
+  });
+
+  it("falls back to the first group when no Harnesses row is offered", () => {
+    mocks.features = { project_connections: true };
+    renderBody({ harnessesOffered: false });
+    expect(
+      screen.getByTestId("settings-nav-connections").parentElement?.previousElementSibling,
+    ).toHaveTextContent("General");
+  });
+
+  it("hides Connections while the release flag is off", () => {
+    renderBody();
+    expect(screen.queryByTestId("settings-nav-connections")).toBeNull();
+  });
+
   it.each([
     { customAgents: false, harnessesOffered: true },
     { customAgents: false, harnessesOffered: false },

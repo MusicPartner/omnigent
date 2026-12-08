@@ -6,7 +6,7 @@
 // selection is URL-driven (/settings/<section>) so the nav (in the sidebar)
 // and the content (in the outlet) stay in sync without shared state.
 
-import { type ReactNode, useEffect } from "react";
+import { Fragment, type ReactNode, useEffect } from "react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -37,7 +37,7 @@ import {
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { isElectronShell } from "@/lib/nativeBridge";
 import { cn } from "@/lib/utils";
-import { ConnectionsNavGroup, useIsConnectionsRoute } from "./connectionsSettingsNav";
+import { ConnectionsNavLink, useIsConnectionsRoute } from "./connectionsSettingsNav";
 import { SIDEBAR_ROW } from "./sidebarStyles";
 
 export type SettingsSectionId =
@@ -304,6 +304,8 @@ export function SettingsSidebarBody({
   const groups = useSettingsNavGroups(harnessesOffered);
   // /settings/connections falls back to General in `section`; keep General from lighting up.
   const onConnections = useIsConnectionsRoute();
+  // Connections follows Harnesses; without Harnesses it closes the first group.
+  const hasHarnessesItem = groups.some((group) => group.items.some((i) => i.id === "harnesses"));
 
   return (
     <>
@@ -358,42 +360,46 @@ export function SettingsSidebarBody({
                   const Icon = item.icon;
                   const selected = section === item.id && !onConnections;
                   return (
-                    <Button
-                      key={item.id}
-                      asChild
-                      variant="ghost"
-                      className={cn(
-                        SIDEBAR_ROW,
-                        "w-full justify-start border-0 font-normal",
-                        selected &&
-                          "bg-[var(--sidebar-active)] text-[var(--sidebar-active-foreground)] hover:bg-[var(--sidebar-active)] hover:text-[var(--sidebar-active-foreground)] dark:hover:bg-[var(--sidebar-active)] dark:hover:text-[var(--sidebar-active-foreground)]",
-                        item.hideOnMobile && "max-md:hidden",
-                      )}
-                    >
-                      <Link
-                        to={settingsSectionPath(item.id)}
-                        onClick={onNavClick}
-                        data-testid={`settings-nav-${item.id}`}
-                        componentId={`settings.nav.${item.id}`}
-                        aria-current={selected ? "page" : undefined}
+                    <Fragment key={item.id}>
+                      <Button
+                        asChild
+                        variant="ghost"
+                        className={cn(
+                          SIDEBAR_ROW,
+                          "w-full justify-start border-0 font-normal",
+                          selected &&
+                            "bg-[var(--sidebar-active)] text-[var(--sidebar-active-foreground)] hover:bg-[var(--sidebar-active)] hover:text-[var(--sidebar-active-foreground)] dark:hover:bg-[var(--sidebar-active)] dark:hover:text-[var(--sidebar-active-foreground)]",
+                          item.hideOnMobile && "max-md:hidden",
+                        )}
                       >
-                        <Icon
-                          className={cn(
-                            "ui-icon",
-                            selected
-                              ? "text-[var(--sidebar-active-foreground)]"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                        {item.label}
-                      </Link>
-                    </Button>
+                        <Link
+                          to={settingsSectionPath(item.id)}
+                          onClick={onNavClick}
+                          data-testid={`settings-nav-${item.id}`}
+                          componentId={`settings.nav.${item.id}`}
+                          aria-current={selected ? "page" : undefined}
+                        >
+                          <Icon
+                            className={cn(
+                              "ui-icon",
+                              selected
+                                ? "text-[var(--sidebar-active-foreground)]"
+                                : "text-muted-foreground",
+                            )}
+                          />
+                          {item.label}
+                        </Link>
+                      </Button>
+                      {item.id === "harnesses" && <ConnectionsNavLink onNavClick={onNavClick} />}
+                    </Fragment>
                   );
                 })}
+                {!hasHarnessesItem && group === groups[0] && (
+                  <ConnectionsNavLink onNavClick={onNavClick} />
+                )}
               </div>
             </div>
           ))}
-          <ConnectionsNavGroup onNavClick={onNavClick} />
         </nav>
       )}
     </>
