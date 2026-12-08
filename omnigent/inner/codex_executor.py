@@ -5016,6 +5016,10 @@ def _default_app_session_factory(
 
 
 class CodexExecutor(Executor):
+    # Threads enable request_user_input (see thread/start); the adapter adds the
+    # instruction to use it.
+    exposes_question_tool = True
+
     def __init__(
         self,
         *,

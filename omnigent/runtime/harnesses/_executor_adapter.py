@@ -59,7 +59,11 @@ from omnigent.native.input_diagnostics import (
 )
 from omnigent.policies.types import FAIL_CLOSED_PHASES
 from omnigent.runtime.harnesses._scaffold import HarnessApp, PolicyVerdictPayload, TurnContext
-from omnigent.runtime.prompt import dedupe_tool_output_images
+from omnigent.runtime.prompt import (
+    USER_QUESTION_TOOL_INSTRUCTION,
+    append_framework_instructions,
+    dedupe_tool_output_images,
+)
 from omnigent.runtime.tool_output import cap_tool_output
 from omnigent.server.ask_user_question import structured_ask_user_question
 from omnigent.server.schemas import (
@@ -158,6 +162,13 @@ _HOST_TOOL_PREFIX = "sys_os_"
 def _is_host_tool(tool_name: str) -> bool:
     """Return ``True`` for ``sys_os_*`` host-tool-bridge calls (bare or MCP-prefixed)."""
     return _strip_mcp_tool_prefix(tool_name).startswith(_HOST_TOOL_PREFIX)
+
+
+def with_question_tool_instruction(executor: object, system_prompt: str) -> str:
+    """Append the question-tool instruction when *executor* exposes a question tool."""
+    if not getattr(executor, "exposes_question_tool", False):
+        return system_prompt
+    return append_framework_instructions(system_prompt, (USER_QUESTION_TOOL_INSTRUCTION,)) or ""
 
 
 def _keep_turn_usage(event: ExecutorEvent, ctx: TurnContext) -> None:
@@ -295,6 +306,7 @@ class ExecutorAdapter(HarnessApp):
         config = ExecutorConfig(model=request.model_override, extra=extra)
         tools = _normalize_tool_schemas(request.tools or [])
         system_prompt = request.instructions or ""
+        system_prompt = with_question_tool_instruction(executor, system_prompt)
         # Install stable bridges once on first use — the SDK closure-captures them from the first
         # turn; per-turn rebinding would leave later tool calls dispatching into a dead ctx.
         if getattr(executor, "_tool_executor", None) is None:
