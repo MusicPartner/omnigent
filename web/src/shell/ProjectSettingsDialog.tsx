@@ -4,6 +4,7 @@
 
 import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -46,6 +47,7 @@ import {
 } from "@/lib/projectLaunchPreferences";
 import { shouldGuardDialogDismiss } from "@/lib/dialogDismissGuard";
 import { ProjectConnectionsSection } from "@/components/connections/ProjectConnectionsSection";
+import { useProjectConnectionDrafts } from "@/components/connections/useProjectConnectionDrafts";
 import { AgentHarnessPicker } from "./NewChatDialog";
 import { WorkspacePickerDialog } from "./WorkspacePickerDialog";
 
@@ -114,6 +116,7 @@ export function ProjectSettingsDialog({
     [open, projectId, stored],
   );
   const updateConfig = useUpdateProjectConfig();
+  const connections = useProjectConnectionDrafts(projectId, stored, open);
   const hosts = useHosts();
   // Pin the stored default agent into discovery so an already-configured
   // session-scoped agent (archived / paginated out of the scan) still
@@ -260,7 +263,12 @@ export function ProjectSettingsDialog({
           // The saved settings replace the last start, even when they match the
           // settings it was recorded against.
           if (projectId !== null) clearProjectLaunchDefaults(projectId);
-          onOpenChange(false);
+          // Connections write after the config so its copy of them is never stale.
+          connections.saveAll().then(
+            () => onOpenChange(false),
+            (error: unknown) =>
+              toast.error(error instanceof Error ? error.message : "Couldn't save connections."),
+          );
         },
       },
     );
@@ -664,7 +672,7 @@ export function ProjectSettingsDialog({
             </Field>
           )}
 
-          <ProjectConnectionsSection projectId={projectId} config={stored} />
+          <ProjectConnectionsSection projectId={projectId} config={stored} state={connections} />
 
           {loadFailed && (
             <p
@@ -695,7 +703,7 @@ export function ProjectSettingsDialog({
               type="submit"
               data-testid="project-settings-save"
               loading={updateConfig.isPending}
-              disabled={isLoading || loadFailed}
+              disabled={isLoading || loadFailed || connections.problem !== null}
             >
               Save
             </Button>

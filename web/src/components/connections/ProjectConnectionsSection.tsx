@@ -1,10 +1,7 @@
 // Project settings › Connections: one block per harness family (Claude, Codex) showing the
-// project's binding and letting its owner change or clear it. Each block saves on its own
-// through the project connection routes, not through the dialog's Save.
+// project's binding and letting its owner change or clear it (choose None). The drafts live
+// in `useProjectConnectionDrafts`; the dialog's one Save writes them.
 
-import { useEffect, useState } from "react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -15,11 +12,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  useChangeProjectConnection,
-  useConnectionsEnabled,
-  useManagedConnections,
-} from "@/hooks/useConnections";
+import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
 import {
   CONNECTION_FAMILIES,
   FAMILY_LABELS,
@@ -29,12 +22,10 @@ import {
 import {
   type ProjectConnectionChoice,
   type ProjectConnectionDraft,
-  buildProjectConnectionBody,
-  draftFromProjectConnection,
   parseModelIds,
-  projectConnectionProblem,
   readProjectConnection,
 } from "@/lib/connectionsForm";
+import type { ProjectConnectionDrafts } from "./useProjectConnectionDrafts";
 
 const NO_DEFAULT = "__none__";
 
@@ -53,10 +44,6 @@ const REFERENCE_COPY: Record<
     placeholder: "/path/to/settings.json",
   },
 };
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Something went wrong.";
-}
 
 function ToggleRow({
   label,
@@ -81,53 +68,25 @@ function ToggleRow({
 }
 
 function FamilyConnection({
-  projectId,
   family,
   config,
   managed,
+  draft,
+  problem,
+  set,
 }: {
-  projectId: string;
   family: ConnectionFamily;
   config: object | undefined;
   /** Managed connections the viewer can bind; `null` when the server offers none. */
   managed: ManagedConnection[] | null;
+  draft: ProjectConnectionDraft;
+  problem: string | null;
+  set: (patch: Partial<ProjectConnectionDraft>) => void;
 }) {
   const stored = readProjectConnection(config, family);
-  const [draft, setDraft] = useState<ProjectConnectionDraft>(() =>
-    draftFromProjectConnection(stored, family),
-  );
-  const change = useChangeProjectConnection();
   const label = FAMILY_LABELS[family];
   const copy = REFERENCE_COPY[family];
   const options = (managed ?? []).filter((c) => c.harnesses.includes(family));
-  const problem = projectConnectionProblem(draft);
-  const set = (patch: Partial<ProjectConnectionDraft>) =>
-    setDraft((prev) => ({ ...prev, ...patch }));
-
-  // Follow the stored binding after a save or a change from elsewhere.
-  const storedKey = JSON.stringify(stored);
-  useEffect(() => {
-    setDraft(draftFromProjectConnection(readProjectConnection(config, family), family));
-    // `storedKey` is the config's binding for this family; `config` itself changes too often.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storedKey, family]);
-
-  const onError = (error: unknown) => toast.error(errorMessage(error));
-  const save = () => {
-    if (draft.choice === "none") {
-      if (stored === null) return;
-      change.mutate(
-        { projectId, family, body: null },
-        { onSuccess: () => toast.success(`${label} connection cleared`), onError },
-      );
-      return;
-    }
-    if (problem) return;
-    change.mutate(
-      { projectId, family, body: buildProjectConnectionBody(draft, family) },
-      { onSuccess: () => toast.success(`${label} connection saved`), onError },
-    );
-  };
 
   const modelIds = parseModelIds(draft.modelsText);
   const boundMissing =
@@ -264,36 +223,7 @@ function FamilyConnection({
         />
       )}
 
-      <div className="flex justify-end gap-2">
-        {stored !== null && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={change.isPending}
-            onClick={() =>
-              change.mutate(
-                { projectId, family, body: null },
-                { onSuccess: () => toast.success(`${label} connection cleared`), onError },
-              )
-            }
-          >
-            Clear
-          </Button>
-        )}
-        <Button
-          type="button"
-          size="sm"
-          loading={change.isPending}
-          disabled={draft.choice === "none" ? stored === null : problem !== null}
-          onClick={save}
-        >
-          Save {label}
-        </Button>
-      </div>
-      {draft.choice !== "none" && problem && (
-        <p className="text-muted-foreground text-sm">{problem}</p>
-      )}
+      {problem && <p className="text-muted-foreground text-sm">{problem}</p>}
     </div>
   );
 }
@@ -305,9 +235,12 @@ function FamilyConnection({
 export function ProjectConnectionsSection({
   projectId,
   config,
+  state,
 }: {
   projectId: string | null;
   config: object | undefined;
+  /** The drafts from `useProjectConnectionDrafts`; the dialog's Save writes them. */
+  state: ProjectConnectionDrafts;
 }) {
   const enabled = useConnectionsEnabled();
   const { data: managed } = useManagedConnections(enabled && projectId !== null);
@@ -317,17 +250,19 @@ export function ProjectConnectionsSection({
       <div className="flex flex-col">
         <h3 className="font-medium text-ui">Connections</h3>
         <span className="text-muted-foreground text-sm">
-          Where this project's sessions get their model access, per harness. Changes here save
-          immediately.
+          Where this project's sessions get their model access, per harness. Saved with the dialog's
+          Save.
         </span>
       </div>
       {CONNECTION_FAMILIES.map((family) => (
         <FamilyConnection
           key={family}
-          projectId={projectId}
           family={family}
           config={config}
           managed={managed === undefined ? null : managed}
+          draft={state.drafts[family]}
+          problem={state.problems[family]}
+          set={(patch) => state.setDraft(family, patch)}
         />
       ))}
     </section>
