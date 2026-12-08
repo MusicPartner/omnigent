@@ -201,7 +201,7 @@ register(
         "omnigent.host.connect",
         "_build_runner_env",
         _runner_env_path_refresh,
-        "d4a197f35d60a006",
+        "cedae3758c276a06",
         "give new runners the current User and Machine PATH (tools installed after host start)",
     )
 )

@@ -170,6 +170,10 @@ from omnigent.host.maintenance import HostMaintenanceJanitor
 from omnigent.host.runner_zygote import ZygoteManager, ZygoteRunnerProc, ZygoteUnavailable
 from omnigent.host.session_env import consume_session_env_handoff
 from omnigent.inner import _proc
+from omnigent.inner.acp_policy_server_setting import (
+    STAMP_ENV_VAR as ACP_POLICY_ALL_TOOLS_STAMP_ENV_VAR,
+)
+from omnigent.inner.acp_policy_server_setting import stamp_value as acp_policy_stamp_value
 from omnigent.onboarding.harness_accounts import (
     HARNESS_ACCOUNT_KEYS,
     probe_harness_account,
@@ -999,6 +1003,7 @@ def _build_runner_env(
     harness: str | None = None,
     mcp_disabled_servers_active_harnesses: list[str] | None = None,
     azure_devops_server: dict[str, object] | None = None,
+    acp_policy_all_tools: bool | None = None,
     interactive_shells: list[str] | None = None,
     host_owns_global_cleanup: bool = False,
     harness_tmp_parent: Path | None = None,
@@ -1111,6 +1116,8 @@ def _build_runner_env(
         )
     if azure_devops_server is not None:
         env[AZURE_DEVOPS_SERVER_STAMP_ENV_VAR] = json.dumps(azure_devops_server)
+    if acp_policy_all_tools is not None:
+        env[ACP_POLICY_ALL_TOOLS_STAMP_ENV_VAR] = acp_policy_stamp_value(acp_policy_all_tools)
     if interactive_shells is not None:
         env[RUNNER_INTERACTIVE_SHELLS_ENV_VAR] = json.dumps(interactive_shells)
     return env
@@ -2246,6 +2253,7 @@ class HostProcess:
             harness=frame.harness,
             mcp_disabled_servers_active_harnesses=frame.mcp_disabled_servers_active_harnesses,
             azure_devops_server=frame.azure_devops_server,
+            acp_policy_all_tools=frame.acp_policy_all_tools,
             interactive_shells=self._interactive_shells,
             host_owns_global_cleanup=self._maintenance_janitor is not None,
             harness_tmp_parent=self._harness_tmp_parent,

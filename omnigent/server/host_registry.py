@@ -697,6 +697,12 @@ class HostRegistry:
 
         return launch_stamp(self._feature_flags.enabled(Feature.AZURE_DEVOPS_SERVER))
 
+    def acp_policy_all_tools_launch_value(self) -> bool | None:
+        """The server's choice on sending every Copilot CLI tool call to policies."""
+        from omnigent.inner.acp_policy_server_setting import server_value
+
+        return server_value()
+
     def live_newer_duplicate(
         self,
         host_id: str,

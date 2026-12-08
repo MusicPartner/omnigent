@@ -478,6 +478,9 @@ class HostLaunchRunnerFrame:
     :param azure_devops_server: The server's Azure DevOps Server settings, ``{"enabled": bool,
         "hosts": [entry, ...]}``, stamped into the runner's environment. ``None`` when the
         server has nothing to send or is an older one.
+    :param acp_policy_all_tools: Whether the server sends every Copilot CLI tool call to
+        policies, stamped into the runner's environment where it wins over the host's own
+        flag. ``None`` from an older server.
     """
 
     request_id: str
@@ -492,6 +495,7 @@ class HostLaunchRunnerFrame:
     session_env_handoff_id: str | None = None
     recovery: bool = False
     azure_devops_server: dict[str, Any] | None = None
+    acp_policy_all_tools: bool | None = None
 
 
 @dataclass
@@ -1947,6 +1951,8 @@ def encode_host_frame(frame: HostFrame) -> str:
             )
         if frame.azure_devops_server is not None:
             payload["azure_devops_server"] = frame.azure_devops_server
+        if frame.acp_policy_all_tools is not None:
+            payload["acp_policy_all_tools"] = frame.acp_policy_all_tools
         if frame.scheduled_run is not None:
             payload["scheduled_run"] = frame.scheduled_run.model_dump()
         if frame.recovery:
@@ -3217,6 +3223,9 @@ def _decode_launch_runner(msg: _JsonObject) -> HostLaunchRunnerFrame:
         session_env_handoff_id=_optional_nullable_str(msg, "session_env_handoff_id"),
         azure_devops_server=(
             stamp if isinstance(stamp := msg.get("azure_devops_server"), dict) else None
+        ),
+        acp_policy_all_tools=(
+            value if isinstance(value := msg.get("acp_policy_all_tools"), bool) else None
         ),
     )
 

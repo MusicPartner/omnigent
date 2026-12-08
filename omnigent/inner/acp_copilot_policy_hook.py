@@ -6,9 +6,10 @@ policies such as ``max_tool_calls_per_session`` miss it. ACP has no pre-tool hoo
 but the CLI runs ``preToolUse`` hooks from ``<copilot home>/hooks`` and an ``ask``
 decision turns the call into a permission request. This module installs one hook
 file that answers ``ask`` only when ``OMNIGENT_ACP_ASK_ALL=1``, which the ACP spawn
-env sets for a Copilot agent when the host turned on the ``acp_policy_all_tools``
-feature (``OMNIGENT_FEATURES=acp_policy_all_tools``). Every other Copilot run
-ignores the file.
+env sets for a Copilot agent when the server enabled ``policies.acp_all_tools`` (see
+:mod:`omnigent.inner.acp_policy_server_setting`); a runner started by an older server
+falls back to the host's ``OMNIGENT_FEATURES=acp_policy_all_tools``. Every other
+Copilot run ignores the file.
 
 The request then carries the hook's reason in its title (``"view: <reason>"``); the
 wrappers below strip it so policies see the plain tool name. Only the CLI's own
@@ -27,6 +28,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 logger = logging.getLogger(__name__)
@@ -75,8 +77,9 @@ def is_copilot_command(command: str) -> bool:
 
 
 def opted_in(environ: Mapping[str, str] | None = None) -> bool:
-    """Whether the ``acp_policy_all_tools`` feature is on, as the host runner reads it."""
-    return resolve_feature_flags(environ).enabled(Feature.ACP_POLICY_ALL_TOOLS)
+    """Whether every tool call goes to policies: the server's value, else the host's flag."""
+    host_flag_on = resolve_feature_flags(environ).enabled(Feature.ACP_POLICY_ALL_TOOLS)
+    return server_setting.resolve(host_flag_on, environ)
 
 
 def copilot_home(environ: dict[str, str] | None = None) -> Path:

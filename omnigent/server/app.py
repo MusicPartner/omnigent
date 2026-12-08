@@ -140,6 +140,7 @@ from omnigent.server.performance_metrics import (
 from omnigent.server.preference_requests import DEFAULT_PREFERENCE_POLICY, PreferencePolicy
 from omnigent.server.proactive_agent import PROACTIVE_AGENT_NAME, ProactiveProvisioner
 from omnigent.server.routes._host_launch import routed_slice_key
+from omnigent.server.routes.acp_policy_settings import create_acp_policy_settings_router
 from omnigent.server.routes.azure_devops_server_settings import (
     create_azure_devops_server_settings_router,
 )
@@ -2227,6 +2228,13 @@ def create_app(
         )
         if ado_server_entries
         else None
+    )
+    # Every Copilot CLI tool call to policies: the release feature AND ``policies.acp_all_tools``.
+    from omnigent.inner import acp_policy_server_setting
+
+    acp_policy_server_setting.configure_server(
+        resolved_feature_flags.enabled(Feature.ACP_POLICY_ALL_TOOLS)
+        and acp_policy_server_setting.config_enabled(resolved_server_config)
     )
     if harness_install is None:
         app_harness_install: bool | Callable[[], bool] = resolved_feature_flags.enabled(
@@ -4774,6 +4782,13 @@ def create_app(
         ),
         prefix="/v1",
         tags=["azure devops server"],
+    )
+    app.include_router(
+        create_acp_policy_settings_router(
+            auth_provider=auth_provider, permission_store=permission_store
+        ),
+        prefix="/v1",
+        tags=["acp policy"],
     )
     app.include_router(
         create_sharing_router(
