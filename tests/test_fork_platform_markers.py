@@ -115,6 +115,29 @@ def test_class_entry_marks_every_method_and_nothing_else(
     assert [i.names() for i in items] == [["posix_only"], ["posix_only"], [], []]
 
 
+@pytest.mark.parametrize(
+    ("platform", "relative", "expected"),
+    [
+        ("win32", registry._POSIX_ONLY_MODULES[0], True),
+        ("linux", registry._POSIX_ONLY_MODULES[0], None),
+        ("win32", "tests/e2e/omnigent/test_unlisted.py", None),
+    ],
+    ids=["listed-on-windows", "listed-elsewhere", "unlisted-on-windows"],
+)
+def test_ignore_collect_skips_only_listed_posix_modules_on_windows(
+    monkeypatch: pytest.MonkeyPatch, platform: str, relative: str, expected: bool | None
+) -> None:
+    monkeypatch.setattr(registry.sys, "platform", platform)
+    config = SimpleNamespace(rootpath=REPO_ROOT)
+
+    assert registry.pytest_ignore_collect(REPO_ROOT / relative, config) is expected  # type: ignore[arg-type]
+
+
+def test_every_posix_only_module_is_marked_off_windows() -> None:
+    marked = {e.target for e in registry.MARKER_ENTRIES if e.marker == "posix_only"}
+    assert set(registry._POSIX_ONLY_MODULES) <= marked
+
+
 @pytest.mark.parametrize(("os_name", "expected"), [("nt", "thread"), ("posix", "signal")])
 def test_signal_timeouts_become_thread_timeouts_on_windows(
     monkeypatch: pytest.MonkeyPatch, os_name: str, expected: str

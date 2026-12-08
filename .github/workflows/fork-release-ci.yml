@@ -496,6 +496,11 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_launch_windows.py
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
+          tests/harnesses/codex_native/test_codex_native_fork.py
+          tests/server/integration/test_mock_anthropic_messages_fork.py
+          tests/server/routes/test_terminal_attach_fork.py
+          tests/test_model_catalog_store_fork.py
+          tests/cli/test_configure_models_fork.py
           tests/terminals/test_windows_psmux.py
           tests/harnesses/claude_native/test_claude_native_windows_hooks.py
           tests/test_native_shell.py
@@ -850,6 +855,11 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_launch_windows.py
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
+          tests/harnesses/codex_native/test_codex_native_fork.py
+          tests/server/integration/test_mock_anthropic_messages_fork.py
+          tests/server/routes/test_terminal_attach_fork.py
+          tests/test_model_catalog_store_fork.py
+          tests/cli/test_configure_models_fork.py
           tests/scripts/test_junit_summary.py
           tests/test_fork_test_isolation.py
           -n 0 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra

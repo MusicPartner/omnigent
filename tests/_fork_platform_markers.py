@@ -1829,6 +1829,13 @@ _DATABRICKS_SDK_TESTS = frozenset(
         "test_resolve_auth_for_host_selects_user_token_over_sp_token",
         "test_resolve_auth_for_host_warns_when_stale_user_falls_through_to_sp",
     )
+) | frozenset(
+    f"tests/inner/test_databricks_auth_command.py::{name}"
+    for name in (
+        "test_the_sdk_entrypoint_prints_the_resolved_bearer",
+        "test_profile_pinning_scrubs_the_ambient_credential_env_vars",
+        "test_the_sdk_path_bounds_and_restores_the_network_timeout",
+    )
 )
 
 
@@ -1872,3 +1879,45 @@ def _databricks_sdk_for_upstream_tests(request: pytest.FixtureRequest) -> None:
         import databricks.sdk.config  # noqa: F401
     except ImportError:
         pytest.skip("databricks-sdk not installed")
+
+
+_PTY_TMUX_PEXPECT = "requires PTY/tmux/pexpect"
+
+# Upstream test files that need a PTY, tmux or pexpect; Windows does not collect them.
+_POSIX_ONLY_MODULES = (
+    "tests/e2e/omnigent/test_host_ctrl_c_stop_server.py",
+    "tests/e2e/omnigent/test_repl_overview_subagent_visibility.py",
+    "tests/e2e/omnigent/test_repl_overview_terminal_visibility.py",
+    "tests/e2e/omnigent/test_repl_session_lifecycle.py",
+    "tests/e2e/omnigent/test_run_omnigent_coding_supervisor.py",
+    "tests/e2e/omnigent/test_run_omnigent_sessions_default.py",
+    "tests/frontends/sdk/test_ctrl_c.py",
+    "tests/frontends/sdk/test_double_render.py",
+    "tests/frontends/sdk/test_overflow_render.py",
+    "tests/frontends/sdk/test_overlay_refresh.py",
+    "tests/frontends/sdk/test_overlay_search.py",
+    "tests/frontends/sdk/test_overlay_tab_refresh.py",
+    "tests/frontends/sdk/test_prompt_expansion.py",
+    # These import test_host_ctrl_c_stop_server, so they skipped with it before.
+    "tests/e2e/omnigent/test_host_daemon_gcloud_adc_env_e2e.py",
+    "tests/e2e/omnigent/test_host_daemon_lifecycle_lock_e2e.py",
+    "tests/e2e/omnigent/test_host_daemon_telemetry_env_e2e.py",
+    "tests/e2e/omnigent/test_host_no_open.py",
+    "tests/e2e/omnigent/test_host_stop_dead_server.py",
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(MarkerEntry(path, "posix_only", _PTY_TMUX_PEXPECT) for path in _POSIX_ONLY_MODULES),
+)
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Skip collecting the PTY-only test files on Windows, where they cannot import."""
+    if sys.platform != "win32":
+        return None
+    try:
+        relative = collection_path.relative_to(config.rootpath).as_posix()
+    except ValueError:
+        return None
+    return True if relative in _POSIX_ONLY_MODULES else None
