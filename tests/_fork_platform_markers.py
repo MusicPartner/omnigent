@@ -1765,3 +1765,18 @@ def _default_claude_hook_timeout_for_upstream_deadline_tests(
 
     monkeypatch.setattr(bridge, "_CLAUDE_POLICY_HOOK_TIMEOUT_S", 600.0)
     monkeypatch.setattr(hook, "_CLAUDE_POLICY_HOOK_TIMEOUT_S", 600.0)
+
+
+# The peer-send outage grid fakes an unreachable network by patching socket.socket.connect;
+# the Windows proactor loop connects through ConnectEx and never calls it.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/runner/test_session_orchestration.py::test_peer_send_outage_grid[unreachable-{persistent}-None-{outcome}]",
+            "posix_only",
+            "the test patches socket.socket.connect, which the Windows proactor loop bypasses",
+        )
+        for persistent, outcome in (("False", "queued"), ("True", "refused"))
+    ),
+)
