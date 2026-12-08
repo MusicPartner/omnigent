@@ -21,10 +21,6 @@
       ]
     },
     {
-      "path": "omnigent/runner/native/windows_env.py",
-      "forbidden_imports": ["omnigent.runner.app"]
-    },
-    {
       "path": "omnigent/inner/windows_attachments.py",
       "forbidden_imports": ["omnigent.inner.native_attachments"]
     }

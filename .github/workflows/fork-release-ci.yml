@@ -307,7 +307,6 @@ jobs:
           omnigent/native/mux.py
           omnigent/inner/sandbox_capabilities.py
           omnigent/native/shell.py
-          omnigent/runner/native/windows_env.py
           omnigent/runner/python_probe.py
           omnigent/runner/routing.py
           omnigent/runner/transport_locator.py
@@ -323,7 +322,6 @@ jobs:
           tests/inner/test_claude_windows.py
           tests/test_native_mux.py
           tests/inner/test_windows_shutdown.py
-          tests/runner/test_native_windows_env.py
           tests/runner/test_python_probe.py
           tests/terminals/test_windows_psmux.py
           tests/harnesses/claude_native/test_claude_native_windows_hooks.py
@@ -362,7 +360,6 @@ jobs:
           tests/test_native_mux.py
           tests/inner/test_sandbox_capabilities.py
           tests/inner/test_windows_shutdown.py
-          tests/runner/test_native_windows_env.py
           tests/runner/test_python_probe.py
           tests/runner/test_routing.py
           tests/runner/test_routing_fork.py

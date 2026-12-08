@@ -136,7 +136,6 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_native_mux.py',
     'tests/test_mux_program_fork.py',
     'tests/inner/test_windows_shutdown.py',
-    'tests/runner/test_native_windows_env.py',
     'tests/runner/test_python_probe.py',
     'tests/harnesses/claude_native/test_claude_native_windows_hooks.py',
     'tests/server/routes/test_question_resolve_validation.py',

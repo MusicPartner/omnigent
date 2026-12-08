@@ -542,6 +542,67 @@ async def test_psmux_launch_uses_isolated_absolute_python_wrapper(
     assert wrapper == tuple(expected)
 
 
+@pytest.mark.parametrize(
+    ("env_unset", "pane_env", "expected"),
+    [
+        (["CLAUDECODE"], {}, ["CLAUDECODE", "CLAUDE_CONFIG_DIR"]),
+        (["CLAUDECODE"], {"CLAUDE_CONFIG_DIR": ""}, ["CLAUDECODE", "CLAUDE_CONFIG_DIR"]),
+        (["CLAUDECODE"], {"CLAUDE_CONFIG_DIR": "C:/bridge/claude-config"}, ["CLAUDECODE"]),
+        (["CLAUDE_CONFIG_DIR"], {}, ["CLAUDE_CONFIG_DIR"]),
+        ([], {}, []),
+    ],
+    ids=["absent", "empty", "own-value", "already-listed", "no-wrapper"],
+)
+def test_psmux_launch_env_unset_pops_config_dir_only_without_a_pane_value(
+    env_unset: list[str], pane_env: dict[str, str], expected: list[str]
+) -> None:
+    assert psmux_module.psmux_launch_env_unset(env_unset, pane_env) == expected
+
+
+@pytest.mark.parametrize("routed", [True, False], ids=["routed", "own-login"])
+async def test_psmux_claude_launch_keeps_a_routed_config_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routed: bool
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from omnigent.runner.native.orchestration import _claude_terminal_env_unset
+
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    config_dir = str(tmp_path / "claude-config")
+    instance = PsmuxTerminalInstance(
+        name="claude",
+        session_key="s1",
+        socket_path=tmp_path / "psmux.sock",
+        private_dir=tmp_path,
+        command=sys.executable,
+        args=[],
+        env={"CLAUDE_CONFIG_DIR": config_dir} if routed else {},
+        env_unset=_claude_terminal_env_unset(None),
+    )
+    proc = AsyncMock()
+    proc.returncode = 0
+    proc.communicate.return_value = (b"", b"")
+    spawn = AsyncMock(return_value=proc)
+    monkeypatch.setattr(
+        psmux_module,
+        "asyncio",
+        SimpleNamespace(create_subprocess_exec=spawn, subprocess=asyncio.subprocess),
+    )
+    await instance.launch(cwd=tmp_path)
+
+    argv = spawn.call_args.args
+    launch_path = str((tmp_path / "launch.py").resolve())
+    wrapper = argv[argv.index(launch_path) + 1 :]
+    popped = wrapper[1 : int(wrapper[0]) + 1]
+    if routed:
+        assert spawn.call_args.kwargs["env"]["CLAUDE_CONFIG_DIR"] == config_dir
+        assert "CLAUDE_CONFIG_DIR" not in popped
+    else:
+        assert "CLAUDE_CONFIG_DIR" not in spawn.call_args.kwargs["env"]
+        assert "CLAUDE_CONFIG_DIR" in popped
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
 @pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
 async def test_windows_psmux_preserves_json_argv_and_clears_existing_server_env(

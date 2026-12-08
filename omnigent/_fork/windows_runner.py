@@ -62,12 +62,6 @@ def _claude_shutil(original: Any, module: Any) -> Any:
     return windows_mux_shim.proxy_shutil(original, lambda: bool(windows_launch.IS_WINDOWS))
 
 
-def _claude_env_unset(original: Any, module: Any) -> Any:
-    from omnigent.runner.native import windows_env
-
-    return windows_env.wrap_claude_env_unset(original, module)
-
-
 def _stop(original: Any, module: Any) -> Any:
     from omnigent.runner.native import windows_interrupt
 
@@ -185,15 +179,6 @@ register(
         _run_claude_native,
         "fa56998bf35a3326",
         "fall back to the default Claude command when it is blank",
-    )
-)
-register(
-    Patch(
-        _ORCHESTRATION,
-        "_claude_terminal_env_unset",
-        _claude_env_unset,
-        "140e5fd97ded8d8a",
-        "unset the variables psmux turns into empty strings",
     )
 )
 register(

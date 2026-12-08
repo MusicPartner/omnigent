@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from asyncio import wait_for
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from omnigent._platform import IS_WINDOWS
@@ -64,6 +65,23 @@ for name in sys.argv[2:unset_count + 2]:
     os.environ.pop(name, None)
 raise SystemExit(subprocess.call(sys.argv[unset_count + 2:]))
 """
+
+
+def psmux_launch_env_unset(env_unset: Sequence[str], pane_env: Mapping[str, str]) -> list[str]:
+    """Names the clean-env wrapper pops before starting the pane's program.
+
+    psmux turns an absent ``CLAUDE_CONFIG_DIR`` into an empty string in panes, and
+    Claude treats empty as an override and stops finding ``~/.claude``. The wrapper
+    pops it unless the pane sets its own value, as a project-routed session does.
+    Panes that unset nothing (no wrapper) are left alone.
+
+    :param env_unset: The terminal's own names to unset, e.g. ``["CLAUDECODE"]``.
+    :param pane_env: The environment the pane is spawned with.
+    """
+    names = list(env_unset)
+    if names and not pane_env.get("CLAUDE_CONFIG_DIR") and "CLAUDE_CONFIG_DIR" not in names:
+        names.append("CLAUDE_CONFIG_DIR")
+    return names
 
 
 PSMUX_OWNER_FILENAME = "psmux-owner.pid"
@@ -257,15 +275,16 @@ class PsmuxTerminalInstance(TerminalInstance):
 
         executable = prefer_native_claude_exe(shutil.which(self.command) or self.command)
         command_args = self._wrap_program_status([executable, *self.args])
-        if self.env_unset:
+        wrapper_unset = psmux_launch_env_unset(self.env_unset, env)
+        if wrapper_unset:
             wrapper_path = (self.private_dir / "launch.py").resolve()
             wrapper_path.write_text(_PSMUX_CLEAN_ENV_SCRIPT, encoding="utf-8")
             command_args = [
                 sys.executable,
                 "-I",
                 str(wrapper_path),
-                str(len(self.env_unset)),
-                *self.env_unset,
+                str(len(wrapper_unset)),
+                *wrapper_unset,
                 *command_args,
             ]
         launch = [

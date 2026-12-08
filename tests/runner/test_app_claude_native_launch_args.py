@@ -18,7 +18,6 @@ import logging
 import os
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -439,8 +438,6 @@ def test_claude_terminal_env_unset_masks_credentials_with_api_key_helper() -> No
 def test_claude_terminal_env_unset_without_helper_keeps_credentials() -> None:
     """Native login, Bedrock, and token-only gateways keep their credentials."""
     expected = ["DATABRICKS_CONFIG_PROFILE", "CLAUDECODE"]
-    if sys.platform == "win32" and not os.environ.get("CLAUDE_CONFIG_DIR"):
-        expected.append("CLAUDE_CONFIG_DIR")
     own_login_env_unset = _claude_terminal_env_unset(None)
     assert own_login_env_unset == expected
     assert "ANTHROPIC_API_KEY" not in own_login_env_unset

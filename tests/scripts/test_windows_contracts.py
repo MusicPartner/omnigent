@@ -69,7 +69,6 @@ def test_manifest_is_versioned_and_uses_exact_leaf_import_rules() -> None:
         "omnigent/native/windows_cost_popup.py",
         "omnigent/inner/_windows_shutdown.py",
         "omnigent/harnesses/claude_native/windows_hooks.py",
-        "omnigent/runner/native/windows_env.py",
         "omnigent/inner/windows_attachments.py",
     }
     assert "omnigent.inner.pi_executor" in manifest["python_leaves"][0]["forbidden_imports"]
@@ -82,7 +81,7 @@ def test_boundaries_pass_on_synthetic_leaf_and_facade_sources(tmp_path: Path) ->
     report = AUDITOR.audit_boundaries(tmp_path, manifest)
 
     assert report["ok"]
-    assert report["checks"] == {"python_leaves": 6, "facade_symbols": 2, "frontend_modules": 3}
+    assert report["checks"] == {"python_leaves": 5, "facade_symbols": 2, "frontend_modules": 3}
     assert report["findings"] == []
 
 

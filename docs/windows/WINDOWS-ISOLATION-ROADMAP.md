@@ -841,7 +841,7 @@ rank by leaf count or speculative time saved. Apply these decision rules:
 | Seed / IDs | Verified current anchors and next decision |
 | --- | --- |
 | Launch/shutdown chains / #18–20/#26 | `_proc.spawn_kwargs`, `_windows_shutdown.send_ctrl_break`, shutdown scopes and CLI callers: trace ownership first; retain distinct signaling/creation-time contracts. |
-| Vendor shell/environment preparation / #9/#19 | `runner/native/windows_env.py::psmux_claude_env_unset`, Claude/Codex executable preferences and `windows_powershell.py::prepare_native_powershell_env`: enumerate actual callers and consumer shells before considering consolidation. |
+| Vendor shell/environment preparation / #9/#19 | `terminals/psmux.py::psmux_launch_env_unset`, Claude/Codex executable preferences and `windows_powershell.py::prepare_native_powershell_env`: enumerate actual callers and consumer shells before considering consolidation. |
 | Data/config/log ownership / #13/#16/#23 | `process_logging.data_dir`/`logs_root`, CLI migration, host/server path resolvers and REPL logs: compare precedence and lifetime; do not merge daemon/cache/config locations by assumption. |
 | Lock families / #20/#23/#25 | `host/daemon_lifecycle.py::record_flock_is_held`/`write_daemon_record`, runtime `_git_common_dir` and token locks: compare liveness, exclusion, rewrite-in-place and crash semantics using disposable tests. |
 | Structured text and state / #16/#25 | `server/admin_list.py::resolve_data_dir`/`MtimeCachedIdentitySet`, onboarding `_STATE_PATH` and auth writers/readers: confirm formats/legacy encodings before R; implicit encoding alone is not a proved bug. |

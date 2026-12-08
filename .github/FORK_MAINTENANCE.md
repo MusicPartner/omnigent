@@ -77,7 +77,7 @@ Windows-specific mechanics live in leaf modules so shared modules keep only thei
 | Native terminal control | `omnigent/native/mux.py` | Claude bridge, native attach/preflight, cost popups, WebSocket liveness select the platform mux | `tests/test_native_mux.py`, `tests/terminals/test_windows_psmux.py` |
 | Claude hooks | `omnigent/harnesses/claude_native/windows_hooks.py` | `omnigent/harnesses/claude_native/bridge.py` (readiness/lifecycle policy stays here) | `tests/harnesses/claude_native/test_claude_native_windows_hooks.py` |
 | Shutdown | `omnigent/inner/_windows_shutdown.py` | `omnigent/inner/_proc.py` (`terminate_tree`), `omnigent/runtime/harnesses/_runner.py` | `tests/inner/test_windows_shutdown.py` |
-| Native env | `omnigent/runner/native/windows_env.py` | `omnigent/runner/native/orchestration.py` (`_claude_terminal_env_unset`) | `tests/runner/test_native_windows_env.py` |
+| Native env | `omnigent/terminals/psmux.py` (`psmux_launch_env_unset`) | none: the psmux launch wrapper pops an absent `CLAUDE_CONFIG_DIR` | `tests/terminals/test_windows_psmux.py` |
 | psmux readiness gate | `omnigent/terminals/psmux.py` (`native_terminal_supported()`: not Windows, or `psmux` on `PATH`) | `omnigent/onboarding/harness_readiness.py` (native harness availability and cache key), `omnigent/runner/native/orchestration.py` (start-error refusal payload), `omnigent/cli_common.py` (`reject_native_on_windows` guard) | `tests/onboarding/test_native_psmux_readiness.py`, `tests/onboarding/test_native_harnesses_windows_unavailable.py`, `tests/runner/test_native_psmux_gates.py`, `tests/runner/test_native_terminal_start_error_payload.py` |
 
 Left in place on purpose:
