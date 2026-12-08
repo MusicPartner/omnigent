@@ -286,7 +286,12 @@ export const SettingsHarnessesSection = () => {
               </Tabs>
             </div>
           </SettingsItem>
-          {selectedHost && hostDiskWarning(selectedHost) && <MachineField host={selectedHost} />}
+          {selectedHost && hostDiskWarning(selectedHost) && (
+            <DiskWarningDetails
+              host={selectedHost}
+              className="mb-6 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-600 dark:text-amber-500"
+            />
+          )}
           {!selectedHost && <NoHostNotice loading={hostsLoading} />}
           {filtered.length === 0 && (
             <p className="text-ui text-muted-foreground">
@@ -957,30 +962,36 @@ function isCredentialProblem(reason: string | null): boolean {
   return reason === "needs-auth";
 }
 
-function MachineField({ host }: { host: Host }) {
+/** The host's low-disk warning with its per-volume lines; nothing while the disk is fine. */
+function DiskWarningDetails({ host, className }: { host: Host; className: string }) {
   const warning = hostDiskWarning(host);
+  if (!warning) return null;
+  return (
+    <div role="status" className={className}>
+      <p className="flex items-center gap-1.5 font-medium">
+        <TriangleAlertIcon className="size-4" aria-hidden />
+        {warning}
+      </p>
+      {host.disk_status?.volumes
+        .filter((v) => v.level !== "normal")
+        .map((v) => (
+          <p key={v.path} className="mt-1 text-xs">
+            {v.path}: {(v.free_bytes / 1024 ** 3).toFixed(1)} GiB free of{" "}
+            {(v.total_bytes / 1024 ** 3).toFixed(0)} GiB.
+          </p>
+        ))}
+      <p className="mt-1 text-xs">Free space to keep git writes and sessions working.</p>
+    </div>
+  );
+}
+
+function MachineField({ host }: { host: Host }) {
   return (
     <div className="mt-6 grid max-w-xl grid-cols-[8rem_1fr] items-center gap-3">
       <span className="text-ui text-muted-foreground">Machine</span>
       <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-ui">
         {host.name}
-        {warning && (
-          <div role="status" className="mt-2 text-amber-600 dark:text-amber-500">
-            <p className="flex items-center gap-1.5 font-medium">
-              <TriangleAlertIcon className="size-4" aria-hidden />
-              {warning}
-            </p>
-            {host.disk_status?.volumes
-              .filter((v) => v.level !== "normal")
-              .map((v) => (
-                <p key={v.path} className="mt-1 text-xs">
-                  {v.path}: {(v.free_bytes / 1024 ** 3).toFixed(1)} GiB free of{" "}
-                  {(v.total_bytes / 1024 ** 3).toFixed(0)} GiB.
-                </p>
-              ))}
-            <p className="mt-1 text-xs">Free space to keep git writes and sessions working.</p>
-          </div>
-        )}
+        <DiskWarningDetails host={host} className="mt-2 text-amber-600 dark:text-amber-500" />
       </div>
     </div>
   );
