@@ -211,6 +211,19 @@ def test_create_over_a_different_value_warns_and_applies(
     assert patches.PRE_EXISTING == {patch.key}  # noqa: SIM300
 
 
+def test_reload_does_not_flag_a_name_the_patch_created(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import omnigent.update_check
+
+    monkeypatch.setattr(patches, "PRE_EXISTING", set())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        importlib.reload(omnigent.update_check)
+    assert set() == patches.PRE_EXISTING
+    assert hasattr(omnigent.update_check, "IS_WINDOWS")
+
+
 def test_register_rejects_a_conflicting_duplicate_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

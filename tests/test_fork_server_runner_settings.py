@@ -129,6 +129,13 @@ def test_pending_launches_are_capped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.take(None) == {}
 
 
+def test_two_hundred_concurrent_launches_keep_their_settings() -> None:
+    acp_setting.configure_server(True)
+    for index in range(200):
+        decode_host_frame(encode_host_frame(_frame(f"tok-{index}")))
+    assert _runner_env("tok-0")[ACP_ENV] == "1"
+
+
 def test_host_advertises_the_capability() -> None:
     assert "azure_devops_server_config" in HOST_CAPABILITIES
 

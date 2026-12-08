@@ -56,6 +56,7 @@ _TOPICS = (
     "omnigent._fork.server_runner_settings",
     "omnigent._fork.project_connections_topic",
     "omnigent._fork.copilot_connections",
+    "omnigent._fork.process_logging_quiet_http",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 
@@ -94,6 +95,7 @@ class Patch:
 
 PATCHES: list[Patch] = []
 _APPLIED: set[tuple[str, int]] = set()
+_CREATED: set[tuple[str, int]] = set()
 # create=True patches whose name upstream already defined; CI fails on any entry.
 PRE_EXISTING: set[str] = set()
 _installed = False
@@ -150,7 +152,9 @@ def _apply_one(patch: Patch, module: Any) -> None:
     namespace = vars(owner)
     if patch.create:
         value = patch.factory(None, module)
-        if name in namespace:
+        # A reload keeps the name this patch created earlier; that is not an upstream clash.
+        mine = (patch.key, id(module)) in _CREATED
+        if name in namespace and not mine:
             # Never crash an import: the guard test flags the clash loudly in CI.
             PRE_EXISTING.add(patch.key)
             existing = namespace[name]
@@ -166,6 +170,7 @@ def _apply_one(patch: Patch, module: Any) -> None:
                     stacklevel=2,
                 )
         setattr(owner, name, value)
+        _CREATED.add((patch.key, id(module)))
     else:
         if name not in namespace:
             raise _fail(patch, f"{patch.module} no longer defines {patch.attr!r}")

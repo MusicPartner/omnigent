@@ -2,9 +2,9 @@
 // composer prefills (host, workspace, agent, worktree and base branch, and a model
 // and effort for native harnesses), shown with the project's last start applied.
 
+import { toast } from "sonner";
 import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

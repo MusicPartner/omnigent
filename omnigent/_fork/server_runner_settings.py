@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,9 +20,11 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register
 
+_LOGGER = logging.getLogger(__name__)
 _LAUNCH_RUNNER_KIND = "host.launch_runner"
-# Launches whose runner environment was never built (a failed launch) are dropped oldest first.
-_MAX_PENDING = 64
+# Launches whose runner environment was never built (a failed launch) are dropped oldest first;
+# the cap is far above any realistic number of concurrent launches.
+_MAX_PENDING = 4096
 
 
 @dataclass(frozen=True)
@@ -107,6 +110,9 @@ def remember(binding_token: str, msg: dict[str, Any]) -> None:
     _pending[binding_token] = accepted
     while len(_pending) > _MAX_PENDING:
         _pending.popitem(last=False)
+        _LOGGER.warning(
+            "dropped server runner settings for a launch that never built its environment"
+        )
 
 
 def take(binding_token: str | None) -> dict[str, str]:
