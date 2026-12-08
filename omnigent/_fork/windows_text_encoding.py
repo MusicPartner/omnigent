@@ -147,7 +147,7 @@ register(
         _WORKSPACE_FS,
         "WorkspaceReader.diff",
         _reader_diff,
-        "c698a5932f5a5ddc",
+        "0fdc2e7a3f794751",
         "decode the changed file's after-text as cp1252 instead of U+FFFD",
     )
 )

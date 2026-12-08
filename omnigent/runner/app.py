@@ -42,6 +42,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
+from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._fork.turn_cancel_log import turn_cancel_log_level
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.debug_logging import (
@@ -3800,8 +3801,10 @@ def create_runner_app(
                             server_client=server_client,
                             agent_spec=repl_agent_spec,
                         )
-                    except Exception:
-                        _logger.exception(
+                    except Exception as exc:  # noqa: BLE001 - logged by the helper
+                        log_repl_create_failure(
+                            _logger,
+                            exc,
                             "Failed to auto-create omnigent REPL terminal for %s",
                             session_id,
                         )

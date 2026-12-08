@@ -92,6 +92,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_codex_sdk_question.py',
     'tests/inner/test_codex_sdk_thread_question_config.py',
     'tests/runner/test_turn_cancel_log.py',
+    'tests/runtime/test_fork_changes_panel_paths.py',
     'tests/runner/test_fork_missing_agent_log.py',
     'tests/inner/test_acp_copilot_policy_hook.py',
     'tests/inner/test_windows_os_shell.py',

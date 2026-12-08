@@ -7,6 +7,7 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+from omnigent._fork.repl_terminal_log import ModelAccessUnsupported
 from omnigent.inner.terminal import TerminalCreateResult
 from omnigent.terminals.backend import TerminalMuxBackend, default_terminal_mux_backend
 from omnigent.terminals.psmux import PsmuxTerminalMuxBackend
@@ -26,7 +27,7 @@ def wrap_create_terminal_instance(
         model_access = kwargs.get("model_access") is not None
         if model_access and isinstance(backend, PsmuxTerminalMuxBackend):
             # The upstream builder is tmux-only and needs a sandbox Windows terminals lack.
-            raise RuntimeError(
+            raise ModelAccessUnsupported(
                 "Claude model-access terminals need a sandbox, which Windows terminals "
                 "do not support"
             )

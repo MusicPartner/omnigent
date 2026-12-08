@@ -61,6 +61,7 @@ from omnigent.runner.environment_filesystem import (
 from omnigent.runtime.filesystem_registry import (
     FilesystemRegistry,
     GitStatusUnavailable,
+    RunnerRequired,
     create_filesystem_registry,
 )
 from omnigent.workspace_file_search import walk_search
@@ -689,6 +690,8 @@ class WorkspaceReader:
         """
         try:
             raw_changes = self._registry.list_changed_files(session_id, limit=10_000)
+        except RunnerRequired as exc:
+            raise WorkspaceReaderError(503, "runner_required", exc.reason) from exc
         except GitStatusUnavailable as exc:
             raise WorkspaceReaderError(500, "git_status_failed", exc.reason) from exc
         data = [
@@ -725,6 +728,8 @@ class WorkspaceReader:
 
         try:
             record = self._registry.get_changed_file(session_id, relative_path)
+        except RunnerRequired as exc:
+            raise WorkspaceReaderError(503, "runner_required", exc.reason) from exc
         except GitStatusUnavailable as exc:
             raise WorkspaceReaderError(500, "git_status_failed", exc.reason) from exc
         if record is None:
