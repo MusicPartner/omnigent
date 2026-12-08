@@ -1215,12 +1215,6 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "windows_only",
         "Windows-only behavior",
     ),
-    # tests/inner/test_codex_executor.py
-    MarkerEntry(
-        "tests/inner/test_codex_executor.py::test_app_server_refuses_home_without_posix_privacy_before_worker_spawn",
-        "windows_only",
-        "Windows-only behavior",
-    ),
     # tests/inner/test_copy_on_write.py
     MarkerEntry(
         "tests/inner/test_copy_on_write.py::test_keeper_entrypoint_reports_ready_and_exits_on_owner_eof",
@@ -1369,13 +1363,6 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "echoes %PYTHONPATH% in cmd.exe; Windows runs the built-in shell in PowerShell "
         "(covered by tests/inner/test_windows_os_shell.py)",
-    ),
-    MarkerEntry(
-        "tests/inner/test_codex_executor.py::"
-        "test_app_server_refuses_home_without_posix_privacy_before_worker_spawn",
-        "posix_only",
-        "Windows makes the Codex SDK home private with an ACL instead of mode bits "
-        "(covered by tests/inner/test_codex_windows.py)",
     ),
     MarkerEntry(
         "tests/inner/test_acp_executor.py::test_end_to_end_against_fake_acp_agent",
@@ -1780,3 +1767,108 @@ MARKER_ENTRIES = (
         for persistent, outcome in (("False", "queued"), ("True", "refused"))
     ),
 )
+
+
+def _base_nodeid(request: pytest.FixtureRequest) -> str:
+    """The test's node id without its parametrize suffix, with forward slashes."""
+    return request.node.nodeid.replace("\\", "/").split("[", 1)[0]
+
+
+_CODEX_EXECUTOR = "tests/inner/test_codex_executor.py::"
+_CODEX_HOME_STAGING = f"{_CODEX_EXECUTOR}TestCodexAppServerSessionHomeStaging::"
+
+# Upstream tests that start a Codex app server expect POSIX private-home staging.
+_CODEX_SESSION_HOME_TESTS = frozenset(
+    {
+        f"{_CODEX_EXECUTOR}TestCodexExecutor::test_app_server_uses_workspace_cwd",
+        f"{_CODEX_EXECUTOR}test_app_server_negotiates_direct_tools_from_server_version",
+        f"{_CODEX_EXECUTOR}test_app_server_start_uses_real_home_for_private_inherited_codex_home",
+        f"{_CODEX_EXECUTOR}test_app_server_start_preserves_custom_home_from_inherited_private_symlink",
+        f"{_CODEX_HOME_STAGING}test_start_stages_empty_skills_before_worker_spawn_when_disabled",
+        f"{_CODEX_HOME_STAGING}test_start_copies_skills_into_the_home_when_no_link_is_possible",
+    }
+)
+
+# Upstream tests that create real symlinks, which a Windows account may not be allowed to.
+_CODEX_SYMLINK_TESTS = frozenset(
+    f"{_CODEX_EXECUTOR}{name}"
+    for name in (
+        "test_populate_codex_skills_copy_mode_keeps_skill_symlinks_as_links",
+        "test_populate_codex_skills_copy_mode_never_materializes_linked_skills",
+        "test_populate_codex_home_config_symlinks_auth_and_config",
+        "test_populate_codex_home_config_hard_links_remote_mcp_oauth",
+        "test_populate_codex_home_config_replaces_legacy_credentials_symlink",
+        "test_populate_codex_home_config_symlinks_memories",
+        "test_populate_codex_home_config_symlinks_plugins_cache",
+        "test_populate_codex_home_config_symlinks_hooks_json",
+        "test_app_server_start_preserves_custom_home_from_inherited_private_symlink",
+    )
+)
+
+_DATABRICKS_EXECUTOR = "tests/inner/test_databricks_executor.py::"
+
+# Upstream tests that need the Databricks SDK, which the fork does not require everywhere.
+_DATABRICKS_SDK_TESTS = frozenset(
+    f"{_DATABRICKS_EXECUTOR}{name}"
+    for name in (
+        "test_databricks_gateway_host_missing_profile_falls_back_to_ambient",
+        "test_read_databrickscfg_falls_back_when_sdk_raises",
+        "test_read_databrickscfg_missing_profile_uses_ambient_credentials",
+        "test_read_databrickscfg_missing_profile_ambient_also_fails_uses_file_fallback",
+        "test_read_databrickscfg_missing_profile_service_principal_via_ambient",
+        "test_read_databrickscfg_oauth_profile_returns_fresh_bearer",
+        "test_resolve_databricks_auth_returns_bearer_auth_and_host",
+        "test_resolve_databricks_auth_invalid_profile_raises_clear_error",
+        "test_resolve_databricks_auth_env_profile_falls_back_to_ambient_with_warning",
+        "test_resolve_databricks_auth_explicit_profile_not_found_raises",
+        "test_resolve_auth_for_host_prefers_matching_profile",
+        "test_resolve_auth_for_host_uses_profile_cli_when_sdk_is_ambiguous",
+        "test_resolve_auth_for_host_falls_back_to_cli_when_no_profile_matches",
+        "test_resolve_auth_for_host_prefers_user_over_gcp_service_account_first_in_file",
+        "test_resolve_auth_for_host_env_profile_selects_sp_over_valid_user",
+        "test_resolve_auth_for_host_selects_user_token_over_sp_token",
+        "test_resolve_auth_for_host_warns_when_stale_user_falls_through_to_sp",
+    )
+)
+
+
+def _symlink_privilege_is_missing(directory: Path) -> bool:
+    """Probe for the Windows symlink privilege (WinError 1314) in ``directory``."""
+    source = directory / "symlink-probe-source"
+    source.write_text("probe")
+    try:
+        (directory / "symlink-probe-link").symlink_to(source)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            return True
+        raise
+    return False
+
+
+@pytest.fixture(autouse=True)
+def _codex_session_home_for_upstream_tests(request: pytest.FixtureRequest) -> None:
+    """Stage the Codex session home outside the POSIX private-home contract off POSIX."""
+    if os.name != "posix" and _base_nodeid(request) in _CODEX_SESSION_HOME_TESTS:
+        request.getfixturevalue("mock_codex_session_home")
+
+
+@pytest.fixture(autouse=True)
+def _codex_symlink_privilege_for_upstream_tests(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Skip upstream Codex tests that create real symlinks without the Windows privilege."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _CODEX_SYMLINK_TESTS:
+        return
+    if _symlink_privilege_is_missing(tmp_path_factory.mktemp("symlink-probe")):
+        pytest.skip("Windows account lacks symlink privilege (WinError 1314)")
+
+
+@pytest.fixture(autouse=True)
+def _databricks_sdk_for_upstream_tests(request: pytest.FixtureRequest) -> None:
+    """Skip upstream Databricks tests that call the SDK when it is not installed."""
+    if _base_nodeid(request) not in _DATABRICKS_SDK_TESTS:
+        return
+    try:
+        import databricks.sdk.config  # noqa: F401
+    except ImportError:
+        pytest.skip("databricks-sdk not installed")

@@ -79,12 +79,6 @@ def _codex_symlinks_available(tmp_path: Path) -> bool:
     return True
 
 
-@pytest.fixture
-def codex_executor_symlink_support(tmp_path: Path) -> None:
-    if not _codex_symlinks_available(tmp_path):
-        pytest.skip("Windows account lacks symlink privilege (WinError 1314)")
-
-
 @pytest.fixture(autouse=True)
 def _isolate_codex_config_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
@@ -1851,7 +1845,6 @@ class TestCodexExecutor(unittest.TestCase):
 
         _run(_t())
 
-    @pytest.mark.usefixtures("mock_codex_session_home")
     def test_app_server_uses_workspace_cwd(self):
         async def _t():
             fake_proc = _FakeProcess()
@@ -4120,7 +4113,6 @@ def test_populate_codex_skills_copy_mode_materializes_real_directories(
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="requires symlink support")
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_skills_copy_mode_keeps_skill_symlinks_as_links(
     tmp_path: Path,
 ) -> None:
@@ -4151,7 +4143,6 @@ def test_populate_codex_skills_copy_mode_keeps_skill_symlinks_as_links(
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="requires symlink support")
 @pytest.mark.parametrize("linked_entry", ["skill_dir", "skills_root"])
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_skills_copy_mode_never_materializes_linked_skills(
     tmp_path: Path, linked_entry: str
 ) -> None:
@@ -4368,7 +4359,6 @@ def test_populate_codex_skills_from_bundle_none_leaves_no_dir(tmp_path: Path) ->
         "credential-helper --token sk-sentinel-do-not-use",
     ],
 )
-@pytest.mark.usefixtures("mock_codex_session_home")
 async def test_embedded_codex_materializes_provider_auth_outside_argv(
     tmp_path: Path,
     auth_command: str,
@@ -4439,7 +4429,6 @@ async def test_embedded_codex_materializes_provider_auth_outside_argv(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_home_config_symlinks_auth_and_config(tmp_path: Path) -> None:
     """``auth.json`` is symlinked; ``config.toml`` is copied (not symlinked).
 
@@ -4474,7 +4463,6 @@ def test_populate_codex_home_config_symlinks_auth_and_config(tmp_path: Path) -> 
     assert (target / "config.toml").read_text() == '[default]\nmodel = "gpt-5.4"'
 
 
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_home_config_hard_links_remote_mcp_oauth(tmp_path: Path) -> None:
     """``.credentials.json`` is hard-linked and its lock dir symlinked.
 
@@ -4540,7 +4528,6 @@ def test_populate_codex_home_config_copies_remote_mcp_oauth_across_filesystems(
     assert (source / ".credentials.json").read_text() == '{"linear|abc": {"access_token": "t"}}'
 
 
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_home_config_replaces_legacy_credentials_symlink(tmp_path: Path) -> None:
     """A native session home reused from before hard-linking drops its symlink."""
     from omnigent.inner.codex_executor import _populate_codex_home_config
@@ -4558,7 +4545,6 @@ def test_populate_codex_home_config_replaces_legacy_credentials_symlink(tmp_path
     assert (target / ".credentials.json").samefile(source / ".credentials.json")
 
 
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_home_config_symlinks_memories(tmp_path: Path) -> None:
     """``memories_1.sqlite``, ``memories/``, and ``rules/`` are symlinked.
 
@@ -4594,7 +4580,6 @@ def test_populate_codex_home_config_symlinks_memories(tmp_path: Path) -> None:
     ).read_text() == 'prefix_rule(pattern=["git"], decision="allow")'
 
 
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_home_config_symlinks_plugins_cache(tmp_path: Path) -> None:
     """``plugins/cache`` is symlinked to the shared home to dedupe it.
 
@@ -4829,7 +4814,6 @@ def test_populate_codex_home_config_missing_source_dir(tmp_path: Path) -> None:
     assert list(target.iterdir()) == []
 
 
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_populate_codex_home_config_symlinks_hooks_json(tmp_path: Path) -> None:
     """``hooks.json`` is symlinked so user hooks fire inside the private home."""
     from omnigent.inner.codex_executor import _populate_codex_home_config
@@ -4899,7 +4883,6 @@ def test_populate_codex_home_config_partial_files(tmp_path: Path) -> None:
         (None, False),
     ],
 )
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_app_server_negotiates_direct_tools_from_server_version(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4963,7 +4946,6 @@ def test_app_server_negotiates_direct_tools_from_server_version(
     _run(_t())
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_app_server_start_uses_real_home_for_private_inherited_codex_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -5047,8 +5029,6 @@ def test_app_server_start_uses_real_home_for_private_inherited_codex_home(
     _run(_t())
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
-@pytest.mark.usefixtures("codex_executor_symlink_support")
 def test_app_server_start_preserves_custom_home_from_inherited_private_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6488,41 +6468,6 @@ def test_find_codex_cli_delegates_to_shared_resolver(monkeypatch):
     assert captured == {"name": "codex", "env_var": "OMNIGENT_CODEX_PATH"}
 
 
-def test_find_codex_cli_uses_native_binary_behind_windows_npm_shim(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """Windows must bypass cmd.exe so structured ``-c`` values stay one argv item."""
-    from omnigent.inner import codex_executor as ce
-
-    shim = tmp_path / "npm" / "codex.cmd"
-    native = (
-        shim.parent
-        / "node_modules"
-        / "@openai"
-        / "codex"
-        / "node_modules"
-        / "@openai"
-        / "codex-win32-x64"
-        / "vendor"
-        / "x86_64-pc-windows-msvc"
-        / "bin"
-        / "codex.exe"
-    )
-    shim.parent.mkdir(parents=True)
-    shim.write_text("@echo off\n", encoding="utf-8")
-    native.parent.mkdir(parents=True)
-    native.write_bytes(b"native")
-
-    monkeypatch.setattr(ce, "IS_WINDOWS", True)
-    monkeypatch.setattr(
-        ce,
-        "resolve_cli_binary",
-        lambda name, **_kwargs: str(shim) if name == "codex" else None,
-    )
-
-    assert ce._find_codex_cli() == str(native)
-
-
 class TestCodexAppServerSessionHomeStaging(unittest.TestCase):
     """The per-conversation CODEX_HOME must be staged outside the workspace.
 
@@ -6646,7 +6591,6 @@ class TestCodexAppServerSessionHomeStaging(unittest.TestCase):
 
         _run(_t())
 
-    @pytest.mark.usefixtures("mock_codex_session_home")
     def test_start_stages_empty_skills_before_worker_spawn_when_disabled(self):
         """Disabled skills still have a real directory to mount read-only."""
 
@@ -6684,7 +6628,6 @@ class TestCodexAppServerSessionHomeStaging(unittest.TestCase):
             ):
                 self._start_until_worker_spawn(_check, bundle_dir=bundle, skills_filter=["alpha"])
 
-    @pytest.mark.usefixtures("mock_codex_session_home")
     def test_start_copies_skills_into_the_home_when_no_link_is_possible(self):
         """Without any directory link, Codex must still start and discover the
         bundle's skills, and the degraded sandbox visibility must be reported.
@@ -7124,26 +7067,6 @@ def test_run_turn_clears_stale_gateway_error_at_turn_start():
         # normally rather than fast-failing on it.
         assert any(isinstance(e, TurnComplete) for e in events), events
         assert not any(isinstance(e, ExecutorError) for e in events), events
-
-    _run(_t())
-
-
-def test_app_server_refuses_home_without_posix_privacy_before_worker_spawn(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Windows mode bits cannot establish the private-home security contract."""
-    monkeypatch.setattr("omnigent.inner.codex_executor.codex_home_staging_root", lambda: tmp_path)
-    session = _CodexAppServerSession(
-        codex_path="unused-codex", cwd=str(tmp_path), env={}, tool_executor=None
-    )
-    spawn = AsyncMock()
-    monkeypatch.setattr("omnigent.inner.codex_executor._create_subprocess_exec", spawn)
-
-    async def _t() -> None:
-        with pytest.raises(OSError, match="unsafe signer CODEX_HOME"):
-            await session.start()
-        spawn.assert_not_awaited()
-        assert not list(tmp_path.glob("omnigent-codex-home-*"))
 
     _run(_t())
 

@@ -49,6 +49,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/runtime/harnesses/test_process_manager.py',
     'tests/runner/test_routing.py',
     'tests/runner/test_routing_fork.py',
+    'tests/runner/transports/ws_tunnel/test_transport_fork.py',
     'tests/server/test_runner_transport.py',
     'tests/inner/test_sandbox_capabilities.py',
     'tests/test_windows_reparse_fork.py',

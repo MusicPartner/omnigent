@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -50,6 +53,19 @@ def test_every_entry_resolves_to_a_real_test(entry: registry.MarkerEntry) -> Non
     if test_part:
         name = test_part.split("[", 1)[0]
         assert name in _defined_names(path), f"registry test is gone: {entry.target}"
+
+
+@pytest.mark.parametrize(
+    "target",
+    sorted(
+        registry._CODEX_SESSION_HOME_TESTS
+        | registry._CODEX_SYMLINK_TESTS
+        | registry._DATABRICKS_SDK_TESTS
+    ),
+)
+def test_every_name_matched_fixture_target_resolves_to_a_real_test(target: str) -> None:
+    file_part, _, test_part = target.partition("::")
+    assert test_part in _defined_names(REPO_ROOT / file_part), f"test is gone: {target}"
 
 
 def test_entries_are_unique_and_use_known_markers() -> None:
@@ -117,6 +133,66 @@ def test_signal_timeouts_become_thread_timeouts_on_windows(
 
     assert own_markers[0].args == (420,)
     assert own_markers[0].kwargs == {"method": expected}
+
+
+def _request_for(nodeid: str, requested: list[str] | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        node=SimpleNamespace(nodeid=nodeid),
+        getfixturevalue=(requested if requested is not None else []).append,
+    )
+
+
+def test_codex_session_home_fixture_applies_only_to_listed_tests_off_posix() -> None:
+    listed = (
+        "tests/inner/test_codex_executor.py"
+        "::test_app_server_negotiates_direct_tools_from_server_version"
+    )
+    fixture = registry._codex_session_home_for_upstream_tests.__wrapped__
+    requested: list[str] = []
+
+    fixture(_request_for(f"{listed}[case-1]", requested))
+    fixture(_request_for("tests/inner/test_codex_executor.py::test_unlisted", requested))
+
+    assert requested == ([] if os.name == "posix" else ["mock_codex_session_home"])
+
+
+def test_databricks_sdk_fixture_skips_listed_tests_without_the_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = registry._databricks_sdk_for_upstream_tests.__wrapped__
+    listed = (
+        "tests/inner/test_databricks_executor.py"
+        "::test_read_databrickscfg_falls_back_when_sdk_raises"
+    )
+    monkeypatch.setitem(sys.modules, "databricks.sdk.config", None)  # makes the import fail
+
+    fixture(_request_for("tests/inner/test_databricks_executor.py::test_unlisted"))
+    with pytest.raises(pytest.skip.Exception, match="databricks-sdk"):
+        fixture(_request_for(listed))
+
+
+@pytest.mark.parametrize(
+    ("winerror", "expected"),
+    [(1314, True), (None, "raises")],
+    ids=["privilege-missing", "other-error"],
+)
+def test_symlink_privilege_probe_only_reports_winerror_1314(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int | None, expected: object
+) -> None:
+    error = OSError("symlink refused")
+    if winerror is not None:
+        error.winerror = winerror  # type: ignore[attr-defined]
+
+    def refuse(self: Path, target: object) -> None:
+        raise error
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+
+    if expected == "raises":
+        with pytest.raises(OSError, match="symlink refused"):
+            registry._symlink_privilege_is_missing(tmp_path)
+    else:
+        assert registry._symlink_privilege_is_missing(tmp_path) is expected
 
 
 def test_stale_home_data_dirs_are_swept_and_fresh_ones_kept(

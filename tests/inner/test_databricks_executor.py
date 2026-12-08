@@ -721,10 +721,6 @@ from omnigent.inner.databricks_executor import (  # noqa: E402
     databrickscfg_workspace_id_for_profile,
 )
 
-_requires_databricks_sdk = pytest.mark.skipif(
-    _sdk_config_mod is None, reason="databricks-sdk not installed"
-)
-
 _AUTH_ENV_VARS: tuple[str, ...] = (
     "DATABRICKS_HOST",
     "DATABRICKS_TOKEN",
@@ -947,7 +943,6 @@ def test_databricks_gateway_host_ignores_env_override_for_explicit_profile(
     assert _databricks_gateway_host("oss") == "https://profile-workspace.cloud.databricks.com"
 
 
-@_requires_databricks_sdk
 def test_databricks_gateway_host_missing_profile_falls_back_to_ambient(
     tmp_path: _Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1059,7 +1054,6 @@ def test_file_fallback_reads_token_field_directly(
     assert creds.token == "legacy-pat-value"
 
 
-@_requires_databricks_sdk
 def test_read_databrickscfg_falls_back_when_sdk_raises(
     tmp_path: _Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1104,7 +1098,6 @@ def test_read_databrickscfg_falls_back_when_sdk_raises(
     assert creds.token == "fallback-pat-value"
 
 
-@_requires_databricks_sdk
 def test_read_databrickscfg_missing_profile_uses_ambient_credentials(
     tmp_path: _Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1158,7 +1151,6 @@ def test_read_databrickscfg_missing_profile_uses_ambient_credentials(
     )
 
 
-@_requires_databricks_sdk
 def test_read_databrickscfg_missing_profile_ambient_also_fails_uses_file_fallback(
     tmp_path: _Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1212,7 +1204,6 @@ def test_read_databrickscfg_missing_profile_ambient_also_fails_uses_file_fallbac
     )
 
 
-@_requires_databricks_sdk
 def test_read_databrickscfg_missing_profile_service_principal_via_ambient(
     monkeypatch: pytest.MonkeyPatch,
     clean_databricks_env: None,
@@ -1262,7 +1253,6 @@ def test_read_databrickscfg_missing_profile_service_principal_via_ambient(
     assert creds.token == "sp-m2m-access-token", f"Expected M2M bearer token; got {creds.token!r}."
 
 
-@_requires_databricks_sdk
 def test_read_databrickscfg_oauth_profile_returns_fresh_bearer(
     tmp_path: _Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1323,7 +1313,6 @@ def test_read_databrickscfg_oauth_profile_returns_fresh_bearer(
     )
 
 
-@_requires_databricks_sdk
 def test_resolve_databricks_auth_returns_bearer_auth_and_host(
     monkeypatch,
 ):
@@ -1354,7 +1343,6 @@ def test_resolve_databricks_auth_returns_bearer_auth_and_host(
     assert host == "https://example.cloud.databricks.com"
 
 
-@_requires_databricks_sdk
 def test_resolve_databricks_auth_invalid_profile_raises_clear_error(
     monkeypatch,
 ):
@@ -1382,7 +1370,6 @@ def test_resolve_databricks_auth_invalid_profile_raises_clear_error(
         _resolve_databricks_auth("dogfood")
 
 
-@_requires_databricks_sdk
 def test_resolve_databricks_auth_env_profile_falls_back_to_ambient_with_warning(
     monkeypatch,
     caplog,
@@ -1445,7 +1432,6 @@ def test_resolve_databricks_auth_env_profile_falls_back_to_ambient_with_warning(
     )
 
 
-@_requires_databricks_sdk
 def test_resolve_databricks_auth_explicit_profile_not_found_raises(
     monkeypatch,
 ):
@@ -1779,7 +1765,6 @@ class _StubSdkConfig:
         return {"Authorization": f"Bearer {self._token}"}
 
 
-@_requires_databricks_sdk
 def test_resolve_auth_for_host_prefers_matching_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1825,7 +1810,6 @@ def test_resolve_auth_for_host_prefers_matching_profile(
     assert constructed == [{"profile": "my-ws"}]
 
 
-@_requires_databricks_sdk
 def test_resolve_auth_for_host_uses_profile_cli_when_sdk_is_ambiguous(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2376,7 +2360,6 @@ def test_profile_cli_token_error_does_not_include_stdout_token(
     assert str(exc.value) == "databricks auth token --profile fresh failed"
 
 
-@_requires_databricks_sdk
 def test_resolve_auth_for_host_falls_back_to_cli_when_no_profile_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2766,7 +2749,6 @@ def test_cloud_machine_auth_types_are_classified_as_sp(
     assert sp_sections == {"gcp-sa", "gcp-id", "azure-mi", "metadata"}
 
 
-@_requires_databricks_sdk
 def test_resolve_auth_for_host_prefers_user_over_gcp_service_account_first_in_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -2826,7 +2808,6 @@ def test_resolve_auth_for_host_prefers_user_over_gcp_service_account_first_in_fi
     assert any("service principal 'gcp-sa'" in m and "DEFAULT" in m for m in warnings), warnings
 
 
-@_requires_databricks_sdk
 def test_resolve_auth_for_host_env_profile_selects_sp_over_valid_user(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2887,7 +2868,6 @@ def test_section_with_explicit_empty_host_does_not_inherit_default(
     assert set(matches) == {"inherits", "DEFAULT"}
 
 
-@_requires_databricks_sdk
 def test_resolve_auth_for_host_selects_user_token_over_sp_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2911,7 +2891,6 @@ def test_resolve_auth_for_host_selects_user_token_over_sp_token(
     assert host == "https://example.databricks.com"
 
 
-@_requires_databricks_sdk
 def test_resolve_auth_for_host_warns_when_stale_user_falls_through_to_sp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
