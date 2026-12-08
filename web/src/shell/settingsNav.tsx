@@ -37,6 +37,7 @@ import {
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { isElectronShell } from "@/lib/nativeBridge";
 import { cn } from "@/lib/utils";
+import { ConnectionsNavGroup, useIsConnectionsRoute } from "./connectionsSettingsNav";
 import { SIDEBAR_ROW } from "./sidebarStyles";
 
 export type SettingsSectionId =
@@ -301,6 +302,8 @@ export function SettingsSidebarBody({
 }) {
   const { section } = useSettingsRoute();
   const groups = useSettingsNavGroups(harnessesOffered);
+  // /settings/connections falls back to General in `section`; keep General from lighting up.
+  const onConnections = useIsConnectionsRoute();
 
   return (
     <>
@@ -353,7 +356,7 @@ export function SettingsSidebarBody({
               <div className="mt-1 flex flex-col gap-px">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const selected = section === item.id;
+                  const selected = section === item.id && !onConnections;
                   return (
                     <Button
                       key={item.id}
@@ -390,6 +393,7 @@ export function SettingsSidebarBody({
               </div>
             </div>
           ))}
+          <ConnectionsNavGroup onNavClick={onNavClick} />
         </nav>
       )}
     </>

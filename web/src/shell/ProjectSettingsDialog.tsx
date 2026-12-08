@@ -45,6 +45,7 @@ import {
   readProjectLaunchDefaults,
 } from "@/lib/projectLaunchPreferences";
 import { shouldGuardDialogDismiss } from "@/lib/dialogDismissGuard";
+import { ProjectConnectionsSection } from "@/components/connections/ProjectConnectionsSection";
 import { AgentHarnessPicker } from "./NewChatDialog";
 import { WorkspacePickerDialog } from "./WorkspacePickerDialog";
 
@@ -662,6 +663,8 @@ export function ProjectSettingsDialog({
               </Select>
             </Field>
           )}
+
+          <ProjectConnectionsSection projectId={projectId} config={stored} />
 
           {loadFailed && (
             <p

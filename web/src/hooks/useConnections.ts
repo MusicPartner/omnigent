@@ -1,0 +1,101 @@
+// Query hooks for project connections and managed connections (the `project_connections`
+// release flag). The flag hook gates every surface; the rest are plain react-query hooks.
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { isFeatureEnabled, isSingleUserMode } from "@/lib/capabilities";
+import {
+  type ConnectionFamily,
+  type ManagedConnection,
+  type ManagedConnectionCreate,
+  type ManagedConnectionPatch,
+  type ProjectConnectionBody,
+  clearProjectConnection,
+  createManagedConnection,
+  deleteManagedConnection,
+  listManagedConnections,
+  setProjectConnection,
+  updateManagedConnection,
+} from "@/lib/connectionsApi";
+import type { Project, ProjectConfig } from "@/lib/projectsApi";
+import { useIsAdmin } from "./useIsAdmin";
+
+export const MANAGED_CONNECTIONS_KEY = ["managed-connections"] as const;
+
+/** Whether the connections UI is on: the `project_connections` release flag. */
+export function useConnectionsEnabled(): boolean {
+  return isFeatureEnabled(useServerInfo(), "project_connections");
+}
+
+/** Whether the viewer may create and change shared connections (admins; everyone when single-user). */
+export function useCanManageShared(): boolean {
+  const info = useServerInfo();
+  const isAdmin = useIsAdmin();
+  return isAdmin || isSingleUserMode(info);
+}
+
+/**
+ * The viewer's managed connections. `data` is `null` when the server does not offer them
+ * (no credential cipher); `undefined` while loading or off.
+ */
+export function useManagedConnections(enabled = true) {
+  return useQuery<ManagedConnection[] | null>({
+    queryKey: MANAGED_CONNECTIONS_KEY,
+    queryFn: listManagedConnections,
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateManagedConnection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ManagedConnectionCreate) => createManagedConnection(body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: MANAGED_CONNECTIONS_KEY }),
+  });
+}
+
+export function useUpdateManagedConnection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: ManagedConnectionPatch }) =>
+      updateManagedConnection(id, body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: MANAGED_CONNECTIONS_KEY }),
+  });
+}
+
+export function useDeleteManagedConnection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteManagedConnection(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: MANAGED_CONNECTIONS_KEY }),
+  });
+}
+
+/** Seed a project's fresh config into the caches the project settings read. */
+function useSeedProject() {
+  const queryClient = useQueryClient();
+  return (project: Project) => {
+    queryClient.setQueryData<ProjectConfig>(["project-config", project.id], project.config ?? {});
+  };
+}
+
+/** Bind (`body`) or clear (`null`) a project's connection for one harness family. */
+export function useChangeProjectConnection() {
+  const seed = useSeedProject();
+  return useMutation({
+    mutationFn: ({
+      projectId,
+      family,
+      body,
+    }: {
+      projectId: string;
+      family: ConnectionFamily;
+      body: ProjectConnectionBody | null;
+    }) =>
+      body === null
+        ? clearProjectConnection(projectId, family)
+        : setProjectConnection(projectId, family, body),
+    onSuccess: seed,
+  });
+}

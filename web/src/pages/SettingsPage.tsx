@@ -221,6 +221,8 @@ import { conversationDisplayLabel } from "@/shell/sidebarNav";
 import { absoluteTime } from "@/lib/relativeTime";
 import { useNavigate } from "@/lib/routing";
 import { useSettingsRoute } from "@/shell/settingsNav";
+import { useIsConnectionsRoute } from "@/shell/connectionsSettingsNav";
+import { ManagedConnectionsSettings } from "@/components/connections/ManagedConnectionsSettings";
 import { ImportSessionsPanel } from "@/shell/ImportSessionsPanel";
 import { isThemeMode, normalizeThemeMode, type ThemeMode } from "@/components/theme/themeMode";
 import { useResolvedThemeMode } from "@/components/theme/useResolvedThemeMode";
@@ -457,6 +459,7 @@ export function SettingsPage() {
   // hook re-keys on pathname, so switching sections re-fires under the new id.
   // `section` is a closed SettingsSectionId union (no PII / unbounded values).
   useOmnigentPageView(`settings.${section}`);
+  const onConnections = useIsConnectionsRoute();
 
   // Members / Policies are admin-only management surfaces that own their full
   // layout (their own PageScroll + admin gating), so they render directly —
@@ -495,8 +498,9 @@ export function SettingsPage() {
       // switching between a page or tab that scrolls and one that doesn't.
       className="[scrollbar-gutter:stable]"
     >
-      {section === "appearance" && <AppearanceSection />}
-      {section === "general" && <GeneralSection />}
+      {onConnections && <ManagedConnectionsSettings />}
+      {!onConnections && section === "appearance" && <AppearanceSection />}
+      {!onConnections && section === "general" && <GeneralSection />}
       {section === "harnesses" && <SettingsHarnessesSection />}
       {section === "custom-agents" && <SettingsCustomAgentsSection />}
       {section === "git" && <GitSection />}

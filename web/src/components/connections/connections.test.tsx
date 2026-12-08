@@ -1,0 +1,249 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ManagedConnection } from "@/lib/connectionsApi";
+import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
+import { ProjectConnectionsSection } from "./ProjectConnectionsSection";
+
+const state = vi.hoisted(() => ({
+  features: { project_connections: true } as Record<string, boolean>,
+  isAdmin: false,
+  singleUser: false,
+}));
+vi.mock("@/lib/CapabilitiesContext", () => ({
+  useServerInfo: () => ({ features: state.features, single_user: state.singleUser }),
+}));
+vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => state.isAdmin }));
+
+const api = vi.hoisted(() => ({
+  listManagedConnections: vi.fn(),
+  createManagedConnection: vi.fn(),
+  updateManagedConnection: vi.fn(),
+  deleteManagedConnection: vi.fn(),
+  setProjectConnection: vi.fn(),
+  clearProjectConnection: vi.fn(),
+}));
+vi.mock("@/lib/connectionsApi", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  ...api,
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const CONNECTION: ManagedConnection = {
+  id: "c1",
+  name: "Team gateway",
+  scope: "personal",
+  gateway_url: "https://gateway.example.com",
+  backend: "generic",
+  route: "",
+  models: [],
+  harnesses: ["claude", "codex"],
+  api_key: "****abcd",
+  budget_key: null,
+};
+const SHARED: ManagedConnection = { ...CONNECTION, id: "c2", name: "Org gateway", scope: "shared" };
+
+function renderWithClient(ui: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+beforeEach(() => {
+  state.features = { project_connections: true };
+  state.isAdmin = false;
+  state.singleUser = false;
+  for (const fn of Object.values(api)) fn.mockReset();
+  api.listManagedConnections.mockResolvedValue([CONNECTION]);
+});
+afterEach(cleanup);
+
+describe("ManagedConnectionsSettings", () => {
+  it("renders nothing and asks the server nothing while the flag is off", () => {
+    state.features = {};
+    const { container } = renderWithClient(<ManagedConnectionsSettings />);
+    expect(container).toBeEmptyDOMElement();
+    expect(api.listManagedConnections).not.toHaveBeenCalled();
+  });
+
+  it("explains that the operator must configure a cipher when the list route is absent", async () => {
+    api.listManagedConnections.mockResolvedValue(null);
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByTestId("connections-unavailable")).toHaveTextContent(
+      /credential cipher/,
+    );
+    expect(screen.queryByRole("button", { name: /new connection/i })).toBeNull();
+  });
+
+  it("shows an empty state, and the masked key of a listed connection", async () => {
+    api.listManagedConnections.mockResolvedValueOnce([]);
+    const empty = renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByTestId("connections-empty")).toBeInTheDocument();
+    empty.unmount();
+
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByText("Team gateway")).toBeInTheDocument();
+    expect(screen.getByText("****abcd")).toBeInTheDocument();
+  });
+
+  it("edits without echoing the key, and sends a key only after Replace key", async () => {
+    api.updateManagedConnection.mockResolvedValue(CONNECTION);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    // The stored key is a mask with a Replace action, never an input holding a key.
+    expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
+    expect(document.querySelector("#mc-api-key")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.updateManagedConnection.mock.calls[0][1]).not.toHaveProperty("api_key");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
+    const input = document.querySelector<HTMLInputElement>("#mc-api-key");
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("type", "password");
+    fireEvent.change(input as HTMLInputElement, { target: { value: "sk-new-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(2));
+    expect(api.updateManagedConnection.mock.calls[1][1]).toMatchObject({ api_key: "sk-new-key" });
+  });
+
+  it("offers the shared switch to admins only", async () => {
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
+    expect(screen.queryByRole("switch", { name: "Shared with everyone" })).toBeNull();
+    cleanup();
+
+    state.isAdmin = true;
+    api.createManagedConnection.mockResolvedValue(CONNECTION);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
+    fireEvent.change(document.querySelector("#mc-name") as HTMLInputElement, {
+      target: { value: "Org" },
+    });
+    fireEvent.change(document.querySelector("#mc-url") as HTMLInputElement, {
+      target: { value: "https://gateway.example.com" },
+    });
+    fireEvent.change(document.querySelector("#mc-api-key") as HTMLInputElement, {
+      target: { value: "sk-1" },
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "Shared with everyone" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(api.createManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.createManagedConnection.mock.calls[0][0]).toMatchObject({
+      shared: true,
+      api_key: "sk-1",
+    });
+  });
+
+  it("lets only an admin change a shared connection", async () => {
+    api.listManagedConnections.mockResolvedValue([CONNECTION, SHARED]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    await screen.findByText("Org gateway");
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+    cleanup();
+
+    state.isAdmin = true;
+    renderWithClient(<ManagedConnectionsSettings />);
+    await screen.findByText("Org gateway");
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+  });
+
+  it("asks twice before deleting", async () => {
+    api.deleteManagedConnection.mockResolvedValue(undefined);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(api.deleteManagedConnection).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+    await waitFor(() => expect(api.deleteManagedConnection).toHaveBeenCalledWith("c1"));
+  });
+});
+
+describe("ProjectConnectionsSection", () => {
+  const config = {
+    connections: { codex: { source: "harness-native", codex_profile: "team-a", enforce: true } },
+  };
+
+  it("renders nothing while the flag is off or without a stored project", () => {
+    state.features = {};
+    const off = renderWithClient(<ProjectConnectionsSection projectId="p1" config={config} />);
+    expect(off.container).toBeEmptyDOMElement();
+    off.unmount();
+    state.features = { project_connections: true };
+    const unsaved = renderWithClient(<ProjectConnectionsSection projectId={null} config={{}} />);
+    expect(unsaved.container).toBeEmptyDOMElement();
+  });
+
+  it("shows the current binding for each family", () => {
+    renderWithClient(<ProjectConnectionsSection projectId="p1" config={config} />);
+    expect(screen.getByTestId("project-connection-codex-current")).toHaveTextContent(
+      "Harness configuration: team-a",
+    );
+    expect(screen.getByTestId("project-connection-claude-current")).toHaveTextContent(
+      "No connection",
+    );
+  });
+
+  it("saves a Claude settings path as a harness-native binding", async () => {
+    api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
+    renderWithClient(<ProjectConnectionsSection projectId="p1" config={{}} />);
+    const claude = screen.getByTestId("project-connection-claude");
+    fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
+    fireEvent.click(await screen.findByRole("option", { name: "The harness's own configuration" }));
+    fireEvent.change(screen.getByPlaceholderText("/path/to/settings.json"), {
+      target: { value: "/etc/claude/settings.json" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Claude" }));
+    await waitFor(() => expect(api.setProjectConnection).toHaveBeenCalledTimes(1));
+    expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "claude", {
+      source: "harness-native",
+      enforce: true,
+      isolate_config: true,
+      claude_settings: "/etc/claude/settings.json",
+    });
+  });
+
+  it("clears a binding", async () => {
+    api.clearProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
+    renderWithClient(<ProjectConnectionsSection projectId="p1" config={config} />);
+    const codex = screen.getByTestId("project-connection-codex");
+    fireEvent.click(codex.querySelector("button:not([role])") as HTMLElement);
+    await waitFor(() => expect(api.clearProjectConnection).toHaveBeenCalledWith("p1", "codex"));
+  });
+
+  it("binds a managed connection that allows the family", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      { ...CONNECTION, harnesses: ["claude"] },
+      { ...SHARED, harnesses: ["codex"] },
+    ]);
+    api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
+    renderWithClient(<ProjectConnectionsSection projectId="p1" config={{}} />);
+    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
+    const codex = screen.getByTestId("project-connection-codex");
+    fireEvent.click(codex.querySelector("[role=combobox]") as HTMLElement);
+    fireEvent.click(await screen.findByRole("option", { name: "A managed connection" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Codex managed connection" }));
+    // Only the connection that allows Codex is offered.
+    expect(screen.queryByRole("option", { name: /Team gateway/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("option", { name: /Org gateway/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Codex" }));
+    await waitFor(() =>
+      expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "codex", {
+        source: "managed",
+        connection_id: "c2",
+        enforce: true,
+      }),
+    );
+  });
+
+  it("offers no managed choice when the server has no cipher", async () => {
+    api.listManagedConnections.mockResolvedValue(null);
+    renderWithClient(<ProjectConnectionsSection projectId="p1" config={{}} />);
+    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
+    const claude = screen.getByTestId("project-connection-claude");
+    fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
+    await screen.findByRole("option", { name: "None" });
+    expect(screen.queryByRole("option", { name: "A managed connection" })).toBeNull();
+  });
+});
