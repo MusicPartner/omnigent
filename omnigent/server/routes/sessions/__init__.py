@@ -324,6 +324,7 @@ from omnigent.server.routes._sessions.common import (
     _model_options_cache as _model_options_cache,
     _model_options_inflight as _model_options_inflight,
     _model_options_stale as _model_options_stale,
+    _declined_mcp_elicitations as _declined_mcp_elicitations,
     _native_ask_gate_locks as _native_ask_gate_locks,
     _native_popup_forward_tasks as _native_popup_forward_tasks,
     _pending_policy_ask_writes as _pending_policy_ask_writes,

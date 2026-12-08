@@ -102,6 +102,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/harnesses/claude_native/test_bridge_patches_windows.py',
     'tests/harnesses/claude_native/test_windows_diagnostics.py',
     'tests/harnesses/test_windows_atomic_writes.py',
+    'tests/server/routes/test_mcp_declined_retry_fork.py',
     'tests/harnesses/codex_native/test_hook_windows_dialect.py',
     'tests/inner/test_acp_executor_windows.py',
     'tests/server/routes/test_session_delete_stops_runner.py',
