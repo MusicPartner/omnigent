@@ -55,6 +55,12 @@ def _catalog_is_stale(original: Any, module: Any) -> Any:
     return windows_catalog_store.wrap_catalog_is_stale(module, original)
 
 
+def _catalog_write_once(original: Any, module: Any) -> Any:
+    from omnigent.models import windows_catalog_store
+
+    return windows_catalog_store.wrap_write_catalog(module, original)
+
+
 def _copilot_cli_login_readiness(original: Any, module: Any) -> Any:
     from omnigent.onboarding import copilot_cli_login
 
@@ -122,6 +128,15 @@ register(
         _catalog_is_stale,
         "5b5311ee5d95ae3c",
         "re-probe an empty model catalog after a minute instead of serving it for an hour",
+    )
+)
+register(
+    Patch(
+        "omnigent.models.model_catalog_store",
+        "write_catalog",
+        _catalog_write_once,
+        "3bc7c51923845122",
+        "create the catalog temp file once; Windows mkstemp retries access-denied names forever",
     )
 )
 for _name in _RUNNER_TRANSPORT_EXPORTS:
