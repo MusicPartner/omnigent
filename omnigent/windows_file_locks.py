@@ -25,19 +25,31 @@ _TRUST_LOCK_TIMEOUT_SECONDS = 30.0
 _Result = TypeVar("_Result")
 
 
-def wrap_token_file_lock(module: Any, original: Callable[[], Any]) -> Callable[[], Any]:
-    """Serialise token refreshes across the host and the CLI with a real lock on Windows."""
+def wrap_token_file_lock(module: Any, original: Callable[..., Any]) -> Callable[..., Any]:
+    """Serialise token refreshes across the host and the CLI with a real lock on Windows.
+
+    Keeps upstream's optional ``timeout`` (seconds) and its ``TimeoutError`` when it expires.
+    """
 
     @contextlib.contextmanager
-    def token_file_lock() -> Iterator[None]:
+    def token_file_lock(timeout: float | None) -> Iterator[None]:
         lock_path = module._token_file_path().with_suffix(".lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(lock_path)):
+        lock = FileLock(str(lock_path), timeout=-1 if timeout is None else max(0.0, timeout))
+        try:
+            lock.acquire()
+        except Timeout as exc:
+            raise TimeoutError(f"token file lock not acquired within {timeout} s") from exc
+        try:
             yield
+        finally:
+            lock.release()
 
     @functools.wraps(original)
-    def select_lock() -> Any:
-        return token_file_lock() if IS_WINDOWS else original()
+    def select_lock(timeout: float | None = None) -> Any:
+        if IS_WINDOWS:
+            return token_file_lock(timeout)
+        return original() if timeout is None else original(timeout=timeout)
 
     return select_lock
 
