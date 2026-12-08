@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import patches
+from omnigent.policies import windows_host_dialect
 from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.gitlab import gitlab_policy
 from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
@@ -543,3 +544,100 @@ def test_unanalysable_reason_lists_each_problem_once() -> None:
     # Five distinct problems ($tool twice counts once): three shown, two summarised.
     assert reason.count("cannot be checked") == 3
     assert reason.endswith("(and 2 more). Approve to run it?")
+
+
+_POWERSHELL_HOST_SESSION = "powershell-host-session"
+windows_host_dialect.record(_POWERSHELL_HOST_SESSION, runs_powershell=True)
+
+
+def _shell_call(tool: str, command: str, *, powershell_host: bool) -> dict[str, Any]:  # type: ignore[explicit-any]
+    event = _event(tool, command=command)
+    if powershell_host:
+        event["context"] = {"conversation_id": _POWERSHELL_HOST_SESSION}
+    return event
+
+
+_SHELL_SHAPES = [
+    pytest.param("PowerShell", False, id="PowerShell"),
+    pytest.param("sys_os_shell", True, id="sys_os_shell-powershell-host"),
+    pytest.param("sys_os_shell", False, id="sys_os_shell-unrecorded-host"),
+]
+
+
+@pytest.mark.parametrize(("tool", "powershell_host"), _SHELL_SHAPES)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Remove-Item -Recurse -Force .\\x",
+        "Remove-Item -LiteralPath 'x' -Recurse -Force",
+        "Remove-Item -Path $p -Recurse -Force",
+        "Remove-Item -LiteralPath (Join-Path (Get-Location) 'x') -Recurse -Force",
+        "Remove-Item -LiteralPath (Join-Path (Get-Location) 'x') -Recurse -Force"
+        " -ErrorAction Stop;"
+        " if (Test-Path -LiteralPath (Join-Path (Get-Location) 'x')) { 'STILL_EXISTS' }"
+        " else { 'REMOVED' }",
+        "ri (Resolve-Path x) -Recurse",
+        "Remove-Item $(Join-Path $PWD 'x') -Recurse -Force",
+        "Remove-Item -Path @(Resolve-Path x) -Recurse",
+        "Remove-Item -Path ((Get-Location).Path + '\\x') -Recurse",
+        "Remove-Item -Path:(Resolve-Path x) -Recurse",
+        "Remove-Item x,(Resolve-Path y) -Recurse",
+        "Remove-Item -Recurse (Resolve-Path x",
+        "Get-ChildItem (Resolve-Path x) -Recurse | Remove-Item -Force",
+        "gci x -Recurse | Remove-Item -Force -ErrorAction (Get-Pref)",
+    ],
+)
+def test_blast_radius_denies_recursive_deletes_of_subexpression_paths(
+    tool: str, powershell_host: bool, command: str
+) -> None:
+    event = _shell_call(tool, command, powershell_host=powershell_host)
+    assert _result(_BLAST_DENY(event, {})) == "DENY"
+
+
+@pytest.mark.parametrize(("tool", "powershell_host"), _SHELL_SHAPES)
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("Remove-Item (Resolve-Path x)", "ASK"),
+        ("Get-ChildItem (Resolve-Path x) | Select-Object -First 1", "ALLOW"),
+    ],
+)
+def test_blast_radius_treats_a_subexpression_path_like_a_variable(
+    tool: str, powershell_host: bool, command: str, expected: str
+) -> None:
+    event = _shell_call(tool, command, powershell_host=powershell_host)
+    assert _result(_BLAST_DENY(event, {})) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (
+            "Remove-Item -LiteralPath (Join-Path (Get-Location) 'x') -Recurse -Force",
+            ["get-location", "join-path '$(...)' x", "rm -rf"],
+        ),
+        ("Remove-Item -Path @(Resolve-Path x) -Recurse", ["resolve-path x", "rm -rf"]),
+        ("Remove-Item x,$(Resolve-Path y) -Recurse", ["resolve-path y", "rm -rf x"]),
+        # The statements inside a subexpression are judged too.
+        (
+            "Remove-Item (Remove-Item -Recurse -Force C:\\Windows) -Force",
+            ["rm -rf /usr/Windows", "rm"],
+        ),
+        # A piped delete reads the listing at its own level, not the one in its argument.
+        (
+            "gci x -Recurse | Remove-Item -Force -ErrorAction (Get-Pref)",
+            ["gci x -Recurse", "get-pref", "rm -rf x"],
+        ),
+        ("cd $(Resolve-Path ..)", ["resolve-path ..", "cd '$(...)'"]),
+        ("(Get-ChildItem x) | Remove-Item -Recurse", ["get-childitem x", "rm -rf x"]),
+    ],
+)
+def test_analyze_command_keeps_subexpression_arguments_in_their_statement(
+    command: str, expected: list[str]
+) -> None:
+    assert analyze_command(command, powershell=True).commands == expected
+
+
+def test_working_dir_policy_denies_a_subexpression_directory_change() -> None:
+    for command in ("Set-Location (Join-Path $HOME 'x')", "cd $(Resolve-Path ..)"):
+        assert _result(_CD(_event("PowerShell", command=command))) == "DENY"

@@ -26,6 +26,8 @@ _MAX_NESTING = 4
 _POWERSHELL_ESCAPE = "`"
 _CMD_ESCAPE = "^"
 _UNQUOTED_BREAKS = ";|&\n(){}"
+# Stands in for a PowerShell subexpression argument; like a ``$variable``, its value is unknown.
+_SUBEXPRESSION = "$(...)"
 
 _REMOVE_VERBS = frozenset({"remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"})
 _CMD_REMOVE_VERBS = frozenset({"del", "erase", "rd", "rmdir"})
@@ -247,19 +249,51 @@ def split_statements(text: str, *, escape: str) -> list[list[str]]:
 
     A backslash is literal; *escape* (backtick for PowerShell, caret for cmd) is the
     escape character. ``;`` ``&`` ``&&`` ``||`` ``|``, newlines and grouping
-    brackets all end a statement.
+    brackets all end a statement; a PowerShell subexpression argument does not (see
+    :func:`_split_with_pipes`).
 
     :param text: The command line.
     :param escape: The dialect's escape character.
     :returns: One token list per non-empty statement.
     """
-    return [tokens for tokens, _piped, _called in _split_with_pipes(text, escape=escape)]
+    return [statement.tokens for statement in _split_with_pipes(text, escape=escape)]
 
 
-def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool, bool]]:
+@dataclass
+class _Statement:
+    """One statement from :func:`_split_with_pipes`.
+
+    :param piped: It reads a single ``|``'s output.
+    :param called: It follows a single ``&`` (PowerShell's call operator).
+    :param level: How many argument subexpressions enclose it; a pipe feeds it the
+        previous statement of the same level.
+    """
+
+    tokens: list[str]
+    piped: bool
+    called: bool
+    level: int
+
+
+@dataclass
+class _Suspended:
+    """A statement paused while the subexpression in its argument is split."""
+
+    tokens: list[str]
+    word: list[str]
+    receives_pipe: bool
+    called: bool
+
+
+def _split_with_pipes(text: str, *, escape: str) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
-    and statements that follow a single ``&`` (PowerShell's call operator)."""
-    statements: list[tuple[list[str], bool, bool]] = []
+    and statements that follow a single ``&`` (PowerShell's call operator).
+
+    In PowerShell, a ``( ... )``, ``$( ... )`` or ``@( ... )`` argument stays in its
+    statement as ``$(...)``, an unknown value like a ``$variable``; the
+    statements inside it are returned separately, one level deeper.
+    """
+    statements: list[_Statement] = []
     receives_pipe = False
     called = False
     tokens: list[str] = []
@@ -268,6 +302,8 @@ def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool, 
     in_braced_variable = False
     quote: str | None = None
     single_quotes = escape == _POWERSHELL_ESCAPE
+    # One entry per open ``(``: the paused statement, or ``None`` for a grouping bracket.
+    open_brackets: list[_Suspended | None] = []
 
     def flush_word() -> None:
         nonlocal in_word
@@ -280,10 +316,23 @@ def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool, 
         nonlocal receives_pipe, called
         flush_word()
         if tokens:
-            statements.append((list(tokens), receives_pipe, called))
+            level = sum(bracket is not None for bracket in open_brackets)
+            statements.append(_Statement(list(tokens), receives_pipe, called, level))
             tokens.clear()
             receives_pipe = False
             called = False
+
+    def close_bracket() -> None:
+        """Close the innermost ``(``, resuming its paused statement if it has one."""
+        nonlocal tokens, word, in_word, receives_pipe, called
+        flush_statement()
+        suspended = open_brackets.pop()
+        if suspended is None:
+            return
+        tokens, word = suspended.tokens, suspended.word
+        receives_pipe, called = suspended.receives_pipe, suspended.called
+        word.append(_SUBEXPRESSION)
+        in_word = True
 
     index = 0
     while index < len(text):
@@ -317,7 +366,18 @@ def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool, 
         elif char == "}" and in_braced_variable:
             word.append(char)
             in_braced_variable = False
+        elif char == "(" and single_quotes and (tokens or word not in ([], ["$"], ["@"])):
+            # An argument subexpression: ``-Path (Join-Path ...)``, ``x,$(...)``.
+            if word and word[-1] in "$@":
+                word.pop()
+            open_brackets.append(_Suspended(tokens, word, receives_pipe, called))
+            tokens, word = [], []
+            in_word = receives_pipe = called = False
+        elif char == ")" and open_brackets:
+            close_bracket()
         elif char in _UNQUOTED_BREAKS:
+            if char == "(":
+                open_brackets.append(None)
             if char == "(" and word == ["$"]:
                 word.clear()
                 in_word = False
@@ -333,6 +393,9 @@ def _split_with_pipes(text: str, *, escape: str) -> list[tuple[list[str], bool, 
             word.append(char)
             in_word = True
         index += 1
+    # An unclosed subexpression still leaves an unknown argument in its statement.
+    while open_brackets:
+        close_bracket()
     flush_statement()
     return statements
 
@@ -350,15 +413,17 @@ def _analyze_text(
                 analysis.unanalysable.append(message)
     # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
     powershell = emit_all and escape == _POWERSHELL_ESCAPE
-    source: list[str] | None = None
-    for tokens, piped, called in _split_with_pipes(text, escape=escape):
-        if piped and source is not None:
+    sources: dict[int, list[str]] = {}
+    for statement in _split_with_pipes(text, escape=escape):
+        tokens = statement.tokens
+        source = sources.get(statement.level)
+        if statement.piped and source is not None:
             tokens = _with_pipeline_targets(tokens, source, analysis)
-        if called and powershell:
+        if statement.called and powershell:
             tokens = ["&", *tokens]  # the call operator runs what follows
         if not _remember_literal(tokens, analysis, powershell=powershell):
             _map_statement(tokens, analysis, depth, emit_all, powershell=powershell)
-        source = tokens
+        sources[statement.level] = tokens
 
 
 def _remember_literal(tokens: list[str], analysis: ShellAnalysis, *, powershell: bool) -> bool:
