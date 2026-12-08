@@ -65,6 +65,7 @@ import {
   type NativeHarnessId,
   type FixOpener,
 } from "./search/catalog/harnesses";
+import { SettingsForkHarnessRows } from "./SettingsForkHarnessRows";
 import { SettingsItem } from "./search/SettingsItem";
 import {
   SettingsOverlayOwner,
@@ -310,6 +311,13 @@ export const SettingsHarnessesSection = () => {
               />
             ))}
           </div>
+          <SettingsForkHarnessRows
+            hosts={sortedHosts}
+            host={selectedHost}
+            query={query}
+            configuredOnly={installedOnly}
+            curatedOut={curatedOut}
+          />
         </>
       )}
       {fixTarget?.opener === "setUp" && (
