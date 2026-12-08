@@ -398,6 +398,7 @@ jobs:
           tests/policies/builtins/test_shell_heredocs_fork.py
           tests/policies/builtins/test_safety_pii_fork.py
           tests/host/test_windows_worktree_create.py
+          tests/host/test_windows_disk_status.py
           tests/inner/test_copilot_executor_hook.py
           tests/harnesses/codex_native/test_hook_windows_dialect.py
           tests/inner/test_acp_executor_windows.py
@@ -739,6 +740,7 @@ jobs:
           tests/policies/builtins/test_shell_heredocs_fork.py
           tests/policies/builtins/test_safety_pii_fork.py
           tests/host/test_windows_worktree_create.py
+          tests/host/test_windows_disk_status.py
           tests/inner/test_copilot_executor_hook.py
           tests/harnesses/codex_native/test_hook_windows_dialect.py
           tests/inner/test_acp_executor_windows.py
