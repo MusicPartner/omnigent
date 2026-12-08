@@ -59,6 +59,7 @@ export type FeatureKey =
   | "codex_plan_at_launch"
   | "sandbox_profiles"
   | "usage_page"
+  | "project_connections"
   | "harness_install"
   | "canvas"
   | "import_review"
@@ -83,8 +84,7 @@ export type FeatureKey =
   | "floating_panes"
   | "gadgets"
   | "pull_requests_v2"
-  | "shared_session_updates_socket"
-  | "project_connections";
+  | "shared_session_updates_socket";
 
 /** Deployment-wide release-feature values advertised by the server. */
 export type FeatureValues = Record<string, boolean>;

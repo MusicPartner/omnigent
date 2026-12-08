@@ -33,6 +33,10 @@ class Feature(StrEnum):
     PEER_SESSION_MESSAGING = "peer_session_messaging"
     CODEX_PLAN_AT_LAUNCH = "codex_plan_at_launch"
     USAGE_PAGE = "usage_page"
+    PROJECT_CONNECTIONS = "project_connections"
+    ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
+    RUNNER_POOL = "runner_pool"
+    AZURE_DEVOPS_SERVER = "azure_devops_server"
     HARNESS_INSTALL = "harness_install"
     MCP_DISABLED_SERVERS = "mcp_disabled_servers"
     MCP_DISABLED_SERVERS_CLAUDE = "mcp_disabled_servers_claude"
@@ -68,10 +72,6 @@ class Feature(StrEnum):
     GADGETS = "gadgets"
     SHARED_SESSION_UPDATES_SOCKET = "shared_session_updates_socket"
     PULL_REQUESTS_V2 = "pull_requests_v2"
-    PROJECT_CONNECTIONS = "project_connections"
-    ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
-    RUNNER_POOL = "runner_pool"
-    AZURE_DEVOPS_SERVER = "azure_devops_server"
 
 
 class FeatureIntent(StrEnum):
@@ -212,6 +212,44 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         description="Web Usage page with cost timeline and breakdowns",
         owner="web",
         review_by_release="0.11.0",
+    ),
+    FeatureDefinition(
+        feature=Feature.PROJECT_CONNECTIONS,
+        description=(
+            "Project connections: a project names its harness's own model access for its "
+            "sessions, with the connection routes, launch routing, model narrowing, "
+            "config isolation and project rebinding"
+        ),
+        owner="server",
+        review_by_release="0.27.0",
+    ),
+    FeatureDefinition(
+        feature=Feature.ACP_POLICY_ALL_TOOLS,
+        description=(
+            "Send every Copilot CLI (ACP) tool call to TOOL_CALL policies when the server "
+            "config sets policies.acp_all_tools"
+        ),
+        owner="runner",
+        review_by_release="0.27.0",
+        frontend_visible=False,
+    ),
+    FeatureDefinition(
+        feature=Feature.RUNNER_POOL,
+        description="Keep pre-started idle runner processes on a Windows host",
+        owner="runner",
+        review_by_release="0.27.0",
+        frontend_visible=False,
+    ),
+    FeatureDefinition(
+        feature=Feature.AZURE_DEVOPS_SERVER,
+        description=(
+            "Recognize on-premises Azure DevOps Server hosts listed in "
+            "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS or the server config "
+            "azure_devops.server_hosts"
+        ),
+        owner="runner",
+        review_by_release="0.27.0",
+        frontend_visible=False,
     ),
     FeatureDefinition(
         feature=Feature.HARNESS_INSTALL,
@@ -404,44 +442,6 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         description="Show pull requests on the new page and list in the tabs sidebar",
         owner="web",
         review_by_release="0.29.0",
-    ),
-    FeatureDefinition(
-        feature=Feature.PROJECT_CONNECTIONS,
-        description=(
-            "Project connections: a project names its harness's own model access for its "
-            "sessions, with the connection routes, launch routing, model narrowing, "
-            "config isolation and project rebinding"
-        ),
-        owner="server",
-        review_by_release="0.27.0",
-    ),
-    FeatureDefinition(
-        feature=Feature.ACP_POLICY_ALL_TOOLS,
-        description=(
-            "Send every Copilot CLI (ACP) tool call to TOOL_CALL policies when the server "
-            "config sets policies.acp_all_tools"
-        ),
-        owner="runner",
-        review_by_release="0.27.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.RUNNER_POOL,
-        description="Keep pre-started idle runner processes on a Windows host",
-        owner="runner",
-        review_by_release="0.27.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.AZURE_DEVOPS_SERVER,
-        description=(
-            "Recognize on-premises Azure DevOps Server hosts listed in "
-            "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS or the server config "
-            "azure_devops.server_hosts"
-        ),
-        owner="runner",
-        review_by_release="0.27.0",
-        frontend_visible=False,
     ),
 )
 

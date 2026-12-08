@@ -45,6 +45,7 @@ def test_unset_or_empty_uses_feature_defaults(environ: dict[str, str]) -> None:
     assert flags.frontend_dict() == {
         "sandbox_profiles": False,
         "usage_page": False,
+        "project_connections": False,
         "harness_install": False,
         "canvas": False,
         "import_review": False,
@@ -72,7 +73,6 @@ def test_unset_or_empty_uses_feature_defaults(environ: dict[str, str]) -> None:
         "floating_panes": False,
         "shared_session_updates_socket": False,
         "pull_requests_v2": False,
-        "project_connections": False,
     }
 
 
