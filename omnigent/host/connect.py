@@ -60,6 +60,9 @@ from omnigent.errors import (
     phase_for_code,
 )
 from omnigent.gateway_inference import gateway_inference_map
+from omnigent.git_providers.azure_devops_server_config import (
+    STAMP_ENV_VAR as AZURE_DEVOPS_SERVER_STAMP_ENV_VAR,
+)
 from omnigent.harness_accounts import HarnessAccount, HarnessAccounts
 from omnigent.harness_aliases import (
     canonicalize_harness,
@@ -992,6 +995,7 @@ def _build_runner_env(
     host_id: str | None = None,
     harness: str | None = None,
     mcp_disabled_servers_active_harnesses: list[str] | None = None,
+    azure_devops_server: dict[str, object] | None = None,
     interactive_shells: list[str] | None = None,
     host_owns_global_cleanup: bool = False,
     harness_tmp_parent: Path | None = None,
@@ -1102,6 +1106,8 @@ def _build_runner_env(
         env[RUNNER_MCP_DISABLED_SERVERS_ACTIVE_HARNESSES_ENV_VAR] = json.dumps(
             mcp_disabled_servers_active_harnesses
         )
+    if azure_devops_server is not None:
+        env[AZURE_DEVOPS_SERVER_STAMP_ENV_VAR] = json.dumps(azure_devops_server)
     if interactive_shells is not None:
         env[RUNNER_INTERACTIVE_SHELLS_ENV_VAR] = json.dumps(interactive_shells)
     return env
@@ -2234,6 +2240,7 @@ class HostProcess:
             host_id=self._identity.host_id,
             harness=frame.harness,
             mcp_disabled_servers_active_harnesses=frame.mcp_disabled_servers_active_harnesses,
+            azure_devops_server=frame.azure_devops_server,
             interactive_shells=self._interactive_shells,
             host_owns_global_cleanup=self._maintenance_janitor is not None,
             harness_tmp_parent=self._harness_tmp_parent,

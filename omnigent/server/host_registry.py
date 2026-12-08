@@ -687,6 +687,13 @@ class HostRegistry:
         """Resolve launch activation; omit the wire field when no harness is active."""
         return active_harnesses(self._mcp_disabled_servers, self._feature_flags) or None
 
+    def azure_devops_server_launch_config(self) -> dict[str, object] | None:
+        """The server's Azure DevOps Server hosts and flag for a launch, or ``None`` for none."""
+        from omnigent.git_providers.azure_devops_server_config import launch_stamp
+        from omnigent.server.feature_flags import Feature
+
+        return launch_stamp(self._feature_flags.enabled(Feature.AZURE_DEVOPS_SERVER))
+
     def live_newer_duplicate(
         self,
         host_id: str,

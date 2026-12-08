@@ -140,6 +140,9 @@ from omnigent.server.performance_metrics import (
 from omnigent.server.preference_requests import DEFAULT_PREFERENCE_POLICY, PreferencePolicy
 from omnigent.server.proactive_agent import PROACTIVE_AGENT_NAME, ProactiveProvisioner
 from omnigent.server.routes._host_launch import routed_slice_key
+from omnigent.server.routes.azure_devops_server_settings import (
+    create_azure_devops_server_settings_router,
+)
 from omnigent.server.routes.builtin_agents import create_builtin_agents_router
 from omnigent.server.routes.comments import create_comments_router
 from omnigent.server.routes.default_policies import create_default_policies_router
@@ -2214,6 +2217,17 @@ def create_app(
     trigger_poll_minutes = automation_trigger_poll_minutes(resolved_server_config)
     read_only_hosts = read_only_code_hosts(resolved_server_config)
     resolved_feature_flags = feature_flags or resolve_feature_flags()
+    # Azure DevOps Server hosts: the environment variable, else ``azure_devops.server_hosts``.
+    from omnigent.git_providers import azure_devops_server_config as ado_server_config
+
+    ado_server_entries = ado_server_config.effective_entries(resolved_server_config)
+    ado_server_config.configure_server(
+        ado_server_config.ServerStamp(
+            resolved_feature_flags.enabled(Feature.AZURE_DEVOPS_SERVER), ado_server_entries
+        )
+        if ado_server_entries
+        else None
+    )
     if harness_install is None:
         app_harness_install: bool | Callable[[], bool] = resolved_feature_flags.enabled(
             Feature.HARNESS_INSTALL
@@ -4748,6 +4762,13 @@ def create_app(
     # Admin control for the server-wide sharing settings. Always mounted (the
     # handlers self-gate on admin); PUT is a no-op-reject unless this server
     # resolves the setting from the editable file-backed default.
+    app.include_router(
+        create_azure_devops_server_settings_router(
+            auth_provider=auth_provider, permission_store=permission_store
+        ),
+        prefix="/v1",
+        tags=["azure devops server"],
+    )
     app.include_router(
         create_sharing_router(
             auth_provider=auth_provider,

@@ -472,6 +472,7 @@ jobs:
           tests/server/test_connections_scope.py
           tests/server/routes/test_project_connections_gates.py
           tests/git_providers/test_azure_devops_server_flag.py
+          tests/git_providers/test_azure_devops_server_config.py
           tests/inner/test_windows_private_path_fork.py
           tests/test_windows_reparse_fork.py
           tests/inner/test_claude_sdk_windows.py
@@ -811,6 +812,7 @@ jobs:
           tests/server/test_connections_scope.py
           tests/server/routes/test_project_connections_gates.py
           tests/git_providers/test_azure_devops_server_flag.py
+          tests/git_providers/test_azure_devops_server_config.py
           tests/inner/test_windows_private_path_fork.py
           tests/test_windows_reparse_fork.py
           tests/inner/test_claude_sdk_windows.py

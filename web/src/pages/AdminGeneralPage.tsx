@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AzureDevOpsServerSettings } from "@/components/AzureDevOpsServerSettings";
 import { PageScroll } from "@/components/PageScroll";
 import { ProactiveAgentAdminControls } from "@/components/ProactiveAgentAdminControls";
 import { ProactiveAgentSettingControl } from "@/components/ProactiveAgentSettingControl";
@@ -153,6 +154,7 @@ export function AdminGeneralPage() {
               </SettingsItem>
             </SettingsGroup>
           )}
+          <AzureDevOpsServerSettings />
           {(destinationError || sharingError) && (
             <div
               role="alert"

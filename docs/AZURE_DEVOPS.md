@@ -97,14 +97,34 @@ or `az repos`.
 ## Azure DevOps Server (on premises)
 
 Servers are recognized only when you turn on the `azure_devops_server` release feature
-(default off; add `azure_devops_server` to `OMNIGENT_FEATURES` on the server and the host) and
-list them. With the feature off the variable below is ignored. Set
-`OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS` on the host to a comma-separated list
-of entries in the form `host[:port][/prefix][@api-version]`:
+(default off) and list them. With the feature off every list below is ignored.
+
+Configure the list once, on the Omnigent server, in its config file:
+
+```yaml
+azure_devops:
+  server_hosts:
+    - devops.example.com/tfs
+    - tools.example.org:8443@7.0
+```
+
+Add `azure_devops_server` to `OMNIGENT_FEATURES` on the server. The server sends its list
+and its feature value to each host when it launches a runner, so the host needs neither.
+The same list can be set as `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS`, a comma-separated
+list of entries in the form `host[:port][/prefix][@api-version]`:
 
 ```text
 OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS=devops.example.com/tfs,tools.example.org:8443@7.0
 ```
+
+- On the server, the environment variable wins when it is set; the config key is then
+  ignored. The server reads both when it starts.
+- On a host, its own variable still works. A runner uses the union of the host's list and
+  the server's list. A host's own `OMNIGENT_FEATURES` that names `azure_devops_server`
+  (or `-azure_devops_server`) wins over the server's value for that host.
+- Hosts that predate this setting ignore the server's list and need the variable and the
+  feature as before. Admin settings > General shows the configured hosts and, for each
+  connected host, whether it applies the server's list (`GET /v1/azure-devops-server`).
 
 - `/prefix` is the virtual directory before the collection, usually `tfs`
   (leave it out when the server has none).

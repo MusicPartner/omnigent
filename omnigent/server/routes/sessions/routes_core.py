@@ -1444,6 +1444,7 @@ def register_core_routes(
                 # host-side check.
                 harness=harness,
                 mcp_disabled_servers_active_harnesses=host_registry.mcp_disabled_servers_active_harnesses(),
+                azure_devops_server=host_registry.azure_devops_server_launch_config(),
                 inference_config=(
                     target.conv.inference_snapshot["runtime_config"]
                     if target.conv.inference_snapshot

@@ -1,6 +1,7 @@
 """Configured Azure DevOps Server (on-premises) hosts and their repository path layout.
 
-Hosts come from ``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS``. Each entry is
+Hosts come from ``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS`` and, on a runner, from the list
+the server stamped at launch (``azure_devops_server_config``). Each entry is
 ``host[:port][/prefix][@api-version]``, for example ``devops.example.com/tfs@7.1``. The
 optional prefix is the virtual directory in front of the collection. Hosts count only while the
 ``azure_devops_server`` release feature is on (default off). Standard library only at import.
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 from omnigent.git_providers import Instances
+from omnigent.git_providers.azure_devops_server_config import server_stamp
 from omnigent.git_providers.gitlab import instance_authority
 
 PROVIDER_ID = "azure_devops"
@@ -66,20 +68,31 @@ def parse_server_entry(entry: str) -> ServerHost | None:
 
 
 def server_support_enabled() -> bool:
-    """Whether the ``azure_devops_server`` release feature is on in this process."""
-    # Imported here so the descriptor module still imports only the standard library.
-    from omnigent.server.feature_flags import Feature, resolve_feature_flags
+    """Whether the ``azure_devops_server`` release feature is on in this process.
 
-    return resolve_feature_flags().enabled(Feature.AZURE_DEVOPS_SERVER)
+    A feature this process's environment names wins; otherwise the server's value applies
+    when the server stamped one at launch.
+    """
+    # Imported here so the descriptor module still imports only the standard library.
+    from omnigent.server.feature_flags import Feature, FeatureIntent, resolve_feature_flags
+
+    flags = resolve_feature_flags()
+    stamp = server_stamp()
+    if stamp is not None and flags.intent(Feature.AZURE_DEVOPS_SERVER) is FeatureIntent.AUTOMATIC:
+        return stamp.enabled
+    return flags.enabled(Feature.AZURE_DEVOPS_SERVER)
 
 
 def server_hosts(instances: Instances) -> tuple[ServerHost, ...]:
     """Return the configured Server hosts, sorted for a stable order.
 
-    Empty while the ``azure_devops_server`` feature is off, so every caller sees
-    Azure DevOps Services only.
+    The union of this process's own list and the list the server stamped at launch. Empty
+    while the ``azure_devops_server`` feature is off, so every caller sees Azure DevOps
+    Services only.
     """
-    parsed = (parse_server_entry(entry) for entry in instances.hosts_for(PROVIDER_ID))
+    stamp = server_stamp()
+    entries = instances.hosts_for(PROVIDER_ID) | frozenset(stamp.entries if stamp else ())
+    parsed = (parse_server_entry(entry) for entry in entries)
     found = tuple(sorted((s for s in parsed if s is not None), key=lambda s: s.authority))
     # Resolve the flag only when a host is configured, so Services-only setups pay nothing.
     return found if found and server_support_enabled() else ()

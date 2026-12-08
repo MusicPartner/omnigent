@@ -433,7 +433,8 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         feature=Feature.AZURE_DEVOPS_SERVER,
         description=(
             "Recognize on-premises Azure DevOps Server hosts listed in "
-            "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS"
+            "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS or the server config "
+            "azure_devops.server_hosts"
         ),
         owner="runner",
         review_by_release="0.27.0",
