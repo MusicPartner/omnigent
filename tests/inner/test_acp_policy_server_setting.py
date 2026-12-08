@@ -109,7 +109,43 @@ def _client(flag_on: bool) -> TestClient:
 
 def test_route_reports_the_effective_value() -> None:
     setting.configure_server(True)
-    assert _client(True).get("/v1/acp-policy").json() == {"enabled": True, "effective": True}
+    assert _client(True).get("/v1/acp-policy").json() == {
+        "enabled": True,
+        "effective": True,
+        "source": "server",
+    }
     setting.configure_server(False)
-    assert _client(True).get("/v1/acp-policy").json() == {"enabled": True, "effective": False}
-    assert _client(False).get("/v1/acp-policy").json() == {"enabled": False, "effective": False}
+    assert _client(True).get("/v1/acp-policy").json() == {
+        "enabled": True,
+        "effective": False,
+        "source": "server",
+    }
+    assert _client(False).get("/v1/acp-policy").json() == {
+        "enabled": False,
+        "effective": False,
+        "source": "server",
+    }
+    setting.configure_server(None)
+    assert _client(True).get("/v1/acp-policy").json() == {
+        "enabled": True,
+        "effective": False,
+        "source": "hosts",
+    }
+
+
+@pytest.mark.parametrize(
+    ("feature_on", "config", "expected"),
+    [
+        # Upgrading from a release where each host's flag decided: no key keeps that behaviour.
+        (True, {}, None),
+        (False, {}, None),
+        (True, {"acp_policy": {"all_tools": "yes"}}, None),
+        (True, {"acp_policy": {"all_tools": True}}, True),
+        (True, {"acp_policy": {"all_tools": False}}, False),
+        (False, {"acp_policy": {"all_tools": True}}, False),
+    ],
+)
+def test_server_sends_a_value_only_when_the_config_sets_the_key(
+    feature_on: bool, config: dict[str, object], expected: bool | None
+) -> None:
+    assert setting.server_launch_value(feature_on, config) is expected

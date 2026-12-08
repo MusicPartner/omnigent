@@ -7,6 +7,8 @@ export interface AcpPolicyState {
   enabled: boolean;
   /** Whether every Copilot CLI tool call goes to policies (feature on and config key true). */
   effective: boolean;
+  /** ``server`` when ``acp_policy.all_tools`` is set; ``hosts`` when each host's flag decides. */
+  source?: "server" | "hosts";
 }
 
 async function fetchAcpPolicy(): Promise<AcpPolicyState> {

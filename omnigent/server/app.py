@@ -2229,12 +2229,13 @@ def create_app(
         if ado_server_entries
         else None
     )
-    # Every Copilot CLI tool call to policies: the release feature AND ``acp_policy.all_tools``.
+    # Every Copilot CLI tool call to policies: decided by ``acp_policy.all_tools`` when set.
     from omnigent.inner import acp_policy_server_setting
 
     acp_policy_server_setting.configure_server(
-        resolved_feature_flags.enabled(Feature.ACP_POLICY_ALL_TOOLS)
-        and acp_policy_server_setting.config_enabled(resolved_server_config)
+        acp_policy_server_setting.server_launch_value(
+            resolved_feature_flags.enabled(Feature.ACP_POLICY_ALL_TOOLS), resolved_server_config
+        )
     )
     if harness_install is None:
         app_harness_install: bool | Callable[[], bool] = resolved_feature_flags.enabled(

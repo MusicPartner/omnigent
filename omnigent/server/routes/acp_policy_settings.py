@@ -16,10 +16,15 @@ from omnigent.server.routes.sharing import _require_admin
 from omnigent.stores.permission_store import PermissionStore
 
 
-def settings_payload(request: Request) -> dict[str, bool]:
-    """The feature state and the effective value the server sends to runners."""
+def settings_payload(request: Request) -> dict[str, bool | str]:
+    """The feature state, the value the server sends to runners, and who decides."""
     enabled = request.app.state.feature_flags.enabled(Feature.ACP_POLICY_ALL_TOOLS)
-    return {"enabled": enabled, "effective": enabled and server_value() is True}
+    value = server_value()
+    return {
+        "enabled": enabled,
+        "effective": enabled and value is True,
+        "source": "hosts" if value is None else "server",
+    }
 
 
 def create_acp_policy_settings_router(
@@ -30,7 +35,7 @@ def create_acp_policy_settings_router(
     router = APIRouter()
 
     @router.get("/acp-policy")
-    async def get_acp_policy(request: Request) -> dict[str, bool]:
+    async def get_acp_policy(request: Request) -> dict[str, bool | str]:
         """Report whether every Copilot CLI tool call goes to policies."""
         await _require_admin(request, auth_provider, permission_store)
         return settings_payload(request)

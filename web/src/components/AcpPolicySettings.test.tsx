@@ -24,6 +24,11 @@ describe("AcpPolicySettings", () => {
     expect(screen.getByTestId("acp-policy-effective")).toHaveTextContent("off");
   });
 
+  it("says each host decides when the server config does not set the key", () => {
+    renderSection({ enabled: true, effective: false, source: "hosts" });
+    expect(screen.getByTestId("acp-policy-effective")).toHaveTextContent("Each host");
+  });
+
   it("renders nothing while the feature is off or the state is not loaded", () => {
     renderSection({ enabled: false, effective: false });
     expect(screen.queryByTestId("settings-group-acp-policy")).toBeNull();

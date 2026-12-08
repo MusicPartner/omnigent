@@ -28,8 +28,21 @@ _logged_source: str | None = None
 
 def config_enabled(config: Mapping[str, object]) -> bool:
     """Read ``acp_policy.all_tools`` from the server config; absent or not a boolean is off."""
+    return config_value(config) is True
+
+
+def config_value(config: Mapping[str, object]) -> bool | None:
+    """``acp_policy.all_tools`` when the server config sets it to a boolean, else ``None``."""
     section = config.get(CONFIG_SECTION)
-    return isinstance(section, Mapping) and section.get(CONFIG_KEY) is True
+    value = section.get(CONFIG_KEY) if isinstance(section, Mapping) else None
+    return value if isinstance(value, bool) else None
+
+
+def server_launch_value(feature_on: bool, config: Mapping[str, object]) -> bool | None:
+    """What the server sends to runners: ``None`` (each host's flag decides, as before) when
+    the config does not set the key, else the key AND the release feature."""
+    value = config_value(config)
+    return None if value is None else feature_on and value
 
 
 def configure_server(value: bool | None) -> None:
