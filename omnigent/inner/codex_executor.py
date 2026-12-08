@@ -62,6 +62,7 @@ from omnigent.harnesses.codex_egress import (
     is_connection_retry,
 )
 from omnigent.inner.agent_env import clean_agent_env, declared_passthrough
+from omnigent.inner.codex_sdk_async_question import AsyncQuestions
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.models import model_catalog
 from omnigent.models.codex_model_vocabulary import (
@@ -4279,6 +4280,31 @@ class _CodexAppServerSession:
                 return True
             return False
 
+        async_questions = AsyncQuestions.for_session(self)
+
+        async def _start_answer_turn() -> bool:
+            # request_user_input_async returns to the model at once: once the
+            # turn is done, the user's answers go to Codex as a follow-up turn.
+            nonlocal active_turn_id, observed_turn_id, final_response
+            replies = await async_questions.collect()
+            if not replies or self.thread_id is None:
+                return False
+            answer_response = await self._request(
+                "turn/start",
+                {
+                    "threadId": self.thread_id,
+                    "input": [{"type": "text", "text": "\n".join(replies)}],
+                },
+            )
+            raw_answer_turn_id = answer_response.get("result", {}).get("turn", {}).get("id")
+            if not isinstance(raw_answer_turn_id, str) or not raw_answer_turn_id:
+                return False
+            active_turn_id = observed_turn_id = raw_answer_turn_id
+            self.active_turn_id = raw_answer_turn_id
+            message_buffers.clear()
+            final_response = ""
+            return True
+
         try:
             while True:
                 _warn_if_idle()
@@ -4464,6 +4490,7 @@ class _CodexAppServerSession:
                     )
                     if item_type in ("reasoning", "agentMessage"):
                         last_progress_at = time.monotonic()
+                    async_questions.observe(params)
                     builtin_completion = _codex_builtin_tool_completion(item)
                     if builtin_completion is not None:
                         call_id = builtin_completion.metadata["call_id"]
@@ -4502,6 +4529,8 @@ class _CodexAppServerSession:
                         if phase == "final_answer" or phase is None:
                             final_response = completed_text
                         if phase == "final_answer":
+                            if await _start_answer_turn():
+                                continue
                             # Diagnostic: log response head + turn id so
                             # ghost-events surface in CI logs.
                             logger.info(
@@ -4571,6 +4600,8 @@ class _CodexAppServerSession:
                             message_buffers=message_buffers,
                             final_response=final_response,
                         )
+                    if await _start_answer_turn():
+                        continue
                     turn_usage = self._consume_turn_usage()
                     _notify_usage_from_dict(model=model, usage=turn_usage)
                     yield TurnComplete(response=final_response, usage=turn_usage)
@@ -4641,6 +4672,7 @@ class _CodexAppServerSession:
                     yield ExecutorError(message=detail, retryable=True)
                     return
         finally:
+            async_questions.cancel()
             if self.active_turn_id == active_turn_id:
                 self.active_turn_id = None
 

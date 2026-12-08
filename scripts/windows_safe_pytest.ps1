@@ -90,6 +90,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/runtime/policies/test_ask_reason_repeats.py',
     'tests/inner/test_codex_sdk_policy_hook.py',
     'tests/inner/test_codex_sdk_question.py',
+    'tests/inner/test_codex_sdk_async_question.py',
     'tests/inner/test_codex_sdk_thread_question_config.py',
     'tests/runner/test_turn_cancel_log.py',
     'tests/runtime/test_fork_changes_panel_paths.py',
