@@ -9,12 +9,20 @@ import { authenticatedFetch } from "./identity";
 import type { Project } from "./projectsApi";
 import { apiErrorFromResponse } from "./sessionsApi";
 
-export type ConnectionFamily = "claude" | "codex";
-export const CONNECTION_FAMILIES: readonly ConnectionFamily[] = ["claude", "codex"];
+export type ConnectionFamily = "claude" | "codex" | "copilot";
+export const CONNECTION_FAMILIES: readonly ConnectionFamily[] = ["claude", "codex", "copilot"];
 export const FAMILY_LABELS: Record<ConnectionFamily, string> = {
   claude: "Claude",
   codex: "Codex",
+  copilot: "Copilot",
 };
+/** Families with no harness configuration a project could name: managed connections only. */
+export const MANAGED_ONLY_FAMILIES: ReadonlySet<ConnectionFamily> = new Set(["copilot"]);
+/** What a managed connection does for Copilot, shown where Copilot can be chosen. */
+export const COPILOT_CONNECTION_NOTE =
+  "Copilot covers the Copilot SDK and the Copilot CLI agent: with a managed connection both " +
+  "send their model calls to its gateway with its key (bring your own key). Without one they " +
+  "use the user's GitHub Copilot sign-in.";
 
 export const CONNECTION_BACKENDS = ["generic", "litellm", "archestra"] as const;
 export type ConnectionBackend = (typeof CONNECTION_BACKENDS)[number];

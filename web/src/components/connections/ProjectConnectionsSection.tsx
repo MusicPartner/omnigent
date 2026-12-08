@@ -1,6 +1,7 @@
-// Project settings › Connections: one block per harness family (Claude, Codex) showing the
-// project's binding and letting its owner change or clear it (choose None). The drafts live
-// in `useProjectConnectionDrafts`; the dialog's one Save writes them.
+// Project settings › Connections: one block per harness family (Claude, Codex, Copilot)
+// showing the project's binding and letting its owner change or clear it (choose None).
+// Copilot binds only managed connections. The drafts live in `useProjectConnectionDrafts`;
+// the dialog's one Save writes them.
 
 import { Input } from "@/components/ui/input";
 import {
@@ -15,7 +16,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
 import {
   CONNECTION_FAMILIES,
+  COPILOT_CONNECTION_NOTE,
   FAMILY_LABELS,
+  MANAGED_ONLY_FAMILIES,
   type ConnectionFamily,
   type ManagedConnection,
 } from "@/lib/connectionsApi";
@@ -29,9 +32,8 @@ import type { ProjectConnectionDrafts } from "./useProjectConnectionDrafts";
 
 const NO_DEFAULT = "__none__";
 
-const REFERENCE_COPY: Record<
-  ConnectionFamily,
-  { label: string; hint: string; placeholder: string }
+const REFERENCE_COPY: Partial<
+  Record<ConnectionFamily, { label: string; hint: string; placeholder: string }>
 > = {
   codex: {
     label: "Codex profile",
@@ -86,6 +88,7 @@ function FamilyConnection({
   const stored = readProjectConnection(config, family);
   const label = FAMILY_LABELS[family];
   const copy = REFERENCE_COPY[family];
+  const managedOnly = MANAGED_ONLY_FAMILIES.has(family);
   const options = (managed ?? []).filter((c) => c.harnesses.includes(family));
 
   const modelIds = parseModelIds(draft.modelsText);
@@ -124,12 +127,18 @@ function FamilyConnection({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="none">None</SelectItem>
-          <SelectItem value="native">The harness's own configuration</SelectItem>
+          {!managedOnly && <SelectItem value="native">The harness's own configuration</SelectItem>}
           {managed !== null && <SelectItem value="managed">A managed connection</SelectItem>}
         </SelectContent>
       </Select>
 
-      {draft.choice === "native" && (
+      {family === "copilot" && (
+        <p className="text-muted-foreground text-sm" data-testid="project-connection-copilot-note">
+          {COPILOT_CONNECTION_NOTE}
+        </p>
+      )}
+
+      {draft.choice === "native" && copy && (
         <>
           <label className="flex flex-col gap-1.5">
             <span className="flex flex-col">

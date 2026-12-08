@@ -138,6 +138,29 @@ describe("ManagedConnectionsSettings", () => {
     });
   });
 
+  it("offers Copilot as a harness and says what a connection does for it", async () => {
+    api.createManagedConnection.mockResolvedValue(CONNECTION);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
+    expect(screen.queryByTestId("copilot-connection-note")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Copilot" }));
+    expect(screen.getByTestId("copilot-connection-note")).toHaveTextContent(
+      /Copilot SDK and the Copilot CLI agent/,
+    );
+    fireEvent.change(document.querySelector("#mc-name") as HTMLInputElement, {
+      target: { value: "Team" },
+    });
+    fireEvent.change(document.querySelector("#mc-url") as HTMLInputElement, {
+      target: { value: "https://gateway.example.com" },
+    });
+    fireEvent.change(document.querySelector("#mc-api-key") as HTMLInputElement, {
+      target: { value: "sk-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(api.createManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.createManagedConnection.mock.calls[0][0].harnesses).toContain("copilot");
+  });
+
   it("lets only an admin change a shared connection", async () => {
     api.listManagedConnections.mockResolvedValue([CONNECTION, SHARED]);
     renderWithClient(<ManagedConnectionsSettings />);
@@ -296,6 +319,31 @@ describe("ProjectConnectionsSection", () => {
       expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "codex", {
         source: "managed",
         connection_id: "c2",
+        enforce: true,
+      }),
+    );
+  });
+
+  it("binds Copilot only to a managed connection and explains the sign-in fallback", async () => {
+    api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, harnesses: ["copilot"] }]);
+    api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
+    renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
+    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
+    expect(screen.getByTestId("project-connection-copilot-note")).toHaveTextContent(
+      /GitHub Copilot sign-in/,
+    );
+    const copilot = screen.getByTestId("project-connection-copilot");
+    fireEvent.click(copilot.querySelector("[role=combobox]") as HTMLElement);
+    const managed = await screen.findByRole("option", { name: "A managed connection" });
+    expect(screen.queryByRole("option", { name: "The harness's own configuration" })).toBeNull();
+    fireEvent.click(managed);
+    fireEvent.click(screen.getByRole("combobox", { name: "Copilot managed connection" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Team gateway/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "copilot", {
+        source: "managed",
+        connection_id: "c1",
         enforce: true,
       }),
     );

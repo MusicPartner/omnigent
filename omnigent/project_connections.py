@@ -1,10 +1,13 @@
 """Project connections: a project names the harness's own model access for its sessions.
 
 A connection is stored in the project's config under ``connections``, one per
-harness family (``claude`` or ``codex``). This phase supports the
-harness-native source only: a Codex ``--profile`` from the host's
-``config.toml`` or a Claude Code ``--settings`` file on the host. Omnigent
-stores the reference, never a key.
+harness family (``claude``, ``codex`` or ``copilot``). The harness-native source
+names a Codex ``--profile`` from the host's ``config.toml`` or a Claude Code
+``--settings`` file on the host; Omnigent stores the reference, never a key.
+The managed source names a server-managed connection, whose key reaches the
+harness through the credential broker. Copilot has only the managed source:
+the Copilot SDK and the Copilot CLI agent (``acp:copilot-cli``) take it as a
+BYOK provider, and a session without one uses the user's GitHub Copilot sign-in.
 
 Precedence at session start, highest first: the agent's explicit
 ``executor.auth``, the project's connection, the host default. Under
@@ -24,7 +27,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
 from fastapi import Request
 
@@ -45,13 +48,22 @@ SOURCE_MANAGED = "managed"
 #: Server config key: every new top-level session must name a project.
 PROJECT_REQUIRED_KEY = "project_required"
 
-HarnessFamily = Literal["claude", "codex"]
-FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex")
+HarnessFamily = Literal["claude", "codex", "copilot"]
+FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex", "copilot")
+#: Families with no harness configuration a project could name: managed connections only.
+MANAGED_ONLY_FAMILIES: frozenset[str] = frozenset({"copilot"})
 
-# Harnesses whose native CLI takes the connection's launch flag. The SDK
-# harnesses of both families have no equivalent yet, so enforce refuses them.
+# Harnesses whose native CLI takes the connection's launch flag. The Claude and
+# Codex SDK harnesses have no equivalent yet, so enforce refuses them.
 _NATIVE_HARNESSES: dict[str, HarnessFamily] = {"claude-native": "claude", "codex-native": "codex"}
 _SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
+# Harnesses that take a managed connection as a BYOK provider: the Copilot SDK
+# through its session ``provider``, the Copilot CLI agent through its
+# ``COPILOT_PROVIDER_*`` environment (see ``omnigent.inner.copilot_provider``).
+_PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
+    "copilot": "copilot",
+    "acp:copilot-cli": "copilot",
+}
 
 _CONNECTION_FIELDS = {
     "source",
@@ -141,7 +153,11 @@ def harness_family(harness: str | None) -> HarnessFamily | None:
     """
     if harness is None:
         return None
-    return _NATIVE_HARNESSES.get(harness) or _SDK_HARNESSES.get(harness)
+    return (
+        _NATIVE_HARNESSES.get(harness)
+        or _SDK_HARNESSES.get(harness)
+        or _PROVIDER_HARNESSES.get(harness)
+    )
 
 
 def _parse_models(raw: object) -> tuple[str, ...]:
@@ -162,18 +178,28 @@ def _parse_models(raw: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(model.strip() for model in raw))
 
 
+def _is_family(family: str) -> TypeGuard[HarnessFamily]:
+    return family in FAMILIES
+
+
+def _unknown_family(family: str) -> ProjectConnectionError:
+    return ProjectConnectionError(
+        f"Unknown harness family {family!r}; use {', '.join(FAMILIES[:-1])} or {FAMILIES[-1]}"
+    )
+
+
 def parse_connection(family: str, raw: object) -> ProjectConnection:
     """Validate one stored or submitted connection.
 
-    :param family: ``"claude"`` or ``"codex"``.
+    :param family: ``"claude"``, ``"codex"`` or ``"copilot"`` (managed only).
     :param raw: The connection mapping, e.g.
         ``{"source": "harness-native", "codex_profile": "team-a"}``.
     :raises ProjectConnectionError: On an unknown family or field, a source
         other than ``harness-native``, a missing or malformed reference, or a
         reference for the other family.
     """
-    if family not in FAMILIES:
-        raise ProjectConnectionError(f"Unknown harness family {family!r}; use claude or codex")
+    if not _is_family(family):
+        raise _unknown_family(family)
     if not isinstance(raw, Mapping):
         raise ProjectConnectionError(f"The {family} connection must be an object")
     unknown = set(raw) - _CONNECTION_FIELDS
@@ -183,6 +209,12 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
             "references to the harness's own configuration, never keys."
         )
     source = raw.get("source", SOURCE_HARNESS_NATIVE)
+    if family in MANAGED_ONLY_FAMILIES and source != SOURCE_MANAGED:
+        raise ProjectConnectionError(
+            f"A {family} connection must be a managed connection: Copilot has no "
+            "configuration file a project could name, and without a connection its "
+            "sessions use the user's GitHub Copilot sign-in."
+        )
     if source == SOURCE_MANAGED:
         connection_id = raw.get("connection_id")
         enforce = raw.get("enforce", True)
@@ -277,8 +309,8 @@ def without_connection(config: Mapping[str, Any] | None, family: str) -> dict[st
     :param config: The project's current config.
     :param family: ``"claude"`` or ``"codex"``.
     """
-    if family not in FAMILIES:
-        raise ProjectConnectionError(f"Unknown harness family {family!r}; use claude or codex")
+    if not _is_family(family):
+        raise _unknown_family(family)
     updated = dict(config or {})
     remaining = {k: v for k, v in dict(updated.get(CONNECTIONS_KEY) or {}).items() if k != family}
     if remaining:
@@ -444,7 +476,7 @@ def routed_family(
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
     :param launch_args: The session's final launch args.
     """
-    family = _NATIVE_HARNESSES.get(harness or "")
+    family = _NATIVE_HARNESSES.get(harness or "") or _PROVIDER_HARNESSES.get(harness or "")
     if family is None or executor_auth is not None:
         return None
     connection = connections_from_config(project_config).get(family)
@@ -453,6 +485,8 @@ def routed_family(
     if connection.managed:
         # Delivered through the environment; no launch flag to look for.
         return family
+    if family in MANAGED_ONLY_FAMILIES:
+        return None
     selector = "--profile" if family == "codex" else "--settings"
     flags = ("--profile", "-p") if family == "codex" else ("--settings",)
     chosen = connection.launch_args()[1]
@@ -544,6 +578,9 @@ def apply_connection_to_launch_args(
     connection = connections_from_config(project_config).get(family) if family else None
     args = list(launch_args) if launch_args is not None else None
     if connection is None or executor_auth is not None:
+        return args
+    if harness in _PROVIDER_HARNESSES and connection.managed:
+        # The runner hands the harness the connection as its provider; no launch flag.
         return args
     if harness not in _NATIVE_HARNESSES:
         if connection.enforce:

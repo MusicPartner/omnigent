@@ -38,6 +38,7 @@ import {
 import {
   CONNECTION_BACKENDS,
   CONNECTION_FAMILIES,
+  COPILOT_CONNECTION_NOTE,
   FAMILY_LABELS,
   type ConnectionBackend,
   type ManagedConnection,
@@ -324,6 +325,11 @@ function ManagedConnectionForm({
             </label>
           ))}
         </div>
+        {draft.harnesses.includes("copilot") && (
+          <p className="text-muted-foreground text-sm" data-testid="copilot-connection-note">
+            {COPILOT_CONNECTION_NOTE}
+          </p>
+        )}
       </Row>
       {canShare && !connection && (
         <label className="flex items-center justify-between gap-4">

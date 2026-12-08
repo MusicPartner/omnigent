@@ -1,0 +1,203 @@
+"""A project's managed connection as a Copilot BYOK provider (fork feature).
+
+The runner hands a Copilot harness process the connection in two environment
+variables: :data:`PROVIDER_ENV` (gateway URL and models, JSON) and
+:data:`KEY_ENV` (the key). The Copilot SDK takes them as its session
+``provider``; the Copilot CLI agent (``copilot --acp``) takes them as its
+``COPILOT_PROVIDER_*`` environment. Either then sends its model calls to the
+gateway instead of GitHub Copilot.
+
+The key leaves the harness process environment as soon as it is read, so the
+Copilot CLI the SDK starts, and the commands its agent runs, do not inherit it.
+The Copilot CLI agent does see it: ``COPILOT_PROVIDER_API_KEY`` is the only way
+that CLI takes a provider key.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import os
+from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass, field
+from typing import Any
+
+PROVIDER_ENV = "OMNIGENT_COPILOT_PROVIDER"
+KEY_ENV = "OMNIGENT_MANAGED_CONNECTION_KEY"
+
+# Gateways behind managed connections speak the OpenAI API.
+_PROVIDER_TYPE = "openai"
+# The Copilot CLI reads these; any inherited value could redirect or override ours.
+_CLI_PROVIDER_PREFIX = "COPILOT_PROVIDER_"
+_CLI_PROVIDERS_CONFIG = "COPILOT_PROVIDERS_CONFIG"
+
+
+class CopilotProviderError(RuntimeError):
+    """The runner marked the session as routed but the provider cannot be read."""
+
+
+@dataclass(frozen=True)
+class CopilotProvider:
+    """A managed connection as Copilot sees it. The key is excluded from ``repr``.
+
+    :param base_url: Gateway URL plus route, e.g. ``"https://gateway.example.com/v1"``.
+    :param api_key: The project's key.
+    :param models: Model entries as configured on the connection, e.g.
+        ``({"id": "gpt-4o", "default": True, "wire_api": "chat"},)``.
+    """
+
+    base_url: str
+    api_key: str = field(repr=False)
+    models: tuple[dict[str, Any], ...] = ()
+
+    def model(self, requested: str | None) -> str | None:
+        """The model to run: *requested* when the connection offers it, else its default.
+
+        :param requested: The session's model, e.g. ``"gpt-4o"``, or ``None``.
+        """
+        ids = [str(entry["id"]) for entry in self.models]
+        if requested and (not ids or requested in ids):
+            return requested
+        default = next((str(m["id"]) for m in self.models if m.get("default")), None)
+        return default or (ids[0] if ids else None)
+
+    def _entry(self, model: str | None) -> Mapping[str, Any]:
+        return next((m for m in self.models if m.get("id") == model), {})
+
+    def wire_api(self, model: str | None) -> str:
+        """Copilot's name for the model's API: ``"responses"`` or ``"completions"``."""
+        return "responses" if self._entry(model).get("wire_api") == "responses" else "completions"
+
+    def max_prompt_tokens(self, model: str | None) -> int | None:
+        """The model's context window from the connection, or ``None``."""
+        window = self._entry(model).get("context_window")
+        return window if isinstance(window, int) and not isinstance(window, bool) else None
+
+
+def provider_from_env(environ: Mapping[str, str]) -> CopilotProvider | None:
+    """Read the runner's provider handoff; ``None`` when the session is not routed.
+
+    :param environ: The harness process environment.
+    :raises CopilotProviderError: When the handoff is present but incomplete, so
+        the session refuses to start rather than run on the user's Copilot sign-in.
+    """
+    raw = environ.get(PROVIDER_ENV)
+    if not raw:
+        return None
+    key = environ.get(KEY_ENV) or ""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("base_url"), str) or not key:
+        raise CopilotProviderError(
+            "The project's managed connection did not reach the Copilot harness; "
+            "the session was not started on the GitHub Copilot sign-in instead."
+        )
+    models = tuple(m for m in data.get("models") or () if isinstance(m, dict) and m.get("id"))
+    return CopilotProvider(data["base_url"], key, models)
+
+
+def provider_handoff_env(
+    base_url: str, api_key: str, models: tuple[dict[str, Any], ...]
+) -> dict[str, str]:
+    """The environment the runner gives a Copilot harness for a managed connection.
+
+    :param base_url: Gateway URL plus route.
+    :param api_key: The project's key.
+    :param models: The connection's model entries.
+    """
+    keep = ("id", "default", "wire_api", "context_window")
+    entries = [{k: m[k] for k in keep if k in m} for m in models]
+    return {
+        PROVIDER_ENV: json.dumps({"base_url": base_url, "models": entries}),
+        KEY_ENV: api_key,
+    }
+
+
+def sdk_provider_config(provider: CopilotProvider, model: str | None) -> dict[str, Any]:
+    """The Copilot SDK ``create_session(provider=...)`` config for *model*.
+
+    :param provider: The session's provider.
+    :param model: The session's model.
+    """
+    config: dict[str, Any] = {
+        "type": _PROVIDER_TYPE,
+        "base_url": provider.base_url,
+        "api_key": provider.api_key,
+        "wire_api": provider.wire_api(model),
+    }
+    tokens = provider.max_prompt_tokens(model)
+    if tokens is not None:
+        config["max_prompt_tokens"] = tokens
+    return config
+
+
+def cli_provider_env(provider: CopilotProvider, model: str | None) -> dict[str, str]:
+    """The Copilot CLI ``COPILOT_PROVIDER_*`` environment for *model*.
+
+    :param provider: The session's provider.
+    :param model: The model to run; ``None`` lets the CLI pick.
+    """
+    env = {
+        "COPILOT_PROVIDER_TYPE": _PROVIDER_TYPE,
+        "COPILOT_PROVIDER_BASE_URL": provider.base_url,
+        "COPILOT_PROVIDER_API_KEY": provider.api_key,
+        "COPILOT_PROVIDER_WIRE_API": provider.wire_api(model),
+    }
+    if model:
+        env["COPILOT_MODEL"] = model
+    tokens = provider.max_prompt_tokens(model)
+    if tokens is not None:
+        env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(tokens)
+    return env
+
+
+def take_provider(environ: MutableMapping[str, str]) -> CopilotProvider | None:
+    """Read the provider handoff and remove the key from *environ*.
+
+    :param environ: The harness process environment (``os.environ``).
+    """
+    provider = provider_from_env(environ)
+    environ.pop(KEY_ENV, None)
+    return provider
+
+
+def wrap_build_copilot_executor(original: Callable[[], Any]) -> Callable[[], Any]:
+    """Give the Copilot SDK executor the session's provider, when it has one."""
+
+    @functools.wraps(original)
+    def build() -> Any:
+        provider = take_provider(os.environ)
+        executor = original()
+        if provider is not None:
+            executor._model_override = provider.model(executor._model_override)
+            executor._provider_for = functools.partial(sdk_provider_config, provider)
+        return executor
+
+    return build
+
+
+def wrap_acp_spawn_env(
+    original: Callable[[Any], dict[str, str]],
+) -> Callable[[Any], dict[str, str]]:
+    """Point a Copilot CLI agent at the session's provider, when it has one."""
+    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
+
+    @functools.wraps(original)
+    def _build_spawn_env(self: Any) -> dict[str, str]:
+        env = original(self)
+        command = getattr(getattr(self, "_config", None), "command", "")
+        if not is_copilot_command(command):
+            return env
+        provider = provider_from_env(os.environ)
+        if provider is None:
+            return env
+        for name in [n for n in env if n.startswith(_CLI_PROVIDER_PREFIX)]:
+            del env[name]
+        env.pop(_CLI_PROVIDERS_CONFIG, None)
+        # The connection's default; the session's model picker can switch within its models.
+        env.update(cli_provider_env(provider, provider.model(None)))
+        return env
+
+    return _build_spawn_env

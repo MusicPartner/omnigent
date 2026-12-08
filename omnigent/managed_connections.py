@@ -31,7 +31,7 @@ SHARED_OWNER = "__omnigent_shared__"
 LOCAL_OWNER = "local"
 
 BACKENDS = ("generic", "litellm", "archestra")
-HARNESS_FAMILIES = ("claude", "codex")
+HARNESS_FAMILIES = ("claude", "codex", "copilot")
 WIRE_APIS = ("chat", "responses")
 
 _CREATE_FIELDS = {

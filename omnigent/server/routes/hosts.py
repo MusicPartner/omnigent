@@ -1256,6 +1256,7 @@ def create_hosts_router(
                 user_id=user_id,
                 harness=canonicalize_harness(harness) or harness,
                 options=model_rows,
+                managed_connections=getattr(request.app.state, "managed_connections_store", None),
             )
         return HostModelOptionsResponse(
             models=model_rows,

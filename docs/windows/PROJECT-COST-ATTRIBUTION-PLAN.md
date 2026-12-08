@@ -144,8 +144,8 @@ A server setting **project required** makes new sessions choose a project.
 |---|---|
 | Codex (native, SDK) | Harness-native: `--profile <name>`. Server-managed: a generated `model_providers.<connection>` block (`base_url`, `env_key`, `wire_api`) plus `model` and `model_context_window`, with the key in that env var |
 | Claude (native, SDK) | Harness-native: `--settings <file>`. Server-managed: `ANTHROPIC_BASE_URL`, key in `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_API_KEY` empty, `ANTHROPIC_MODEL` and the tier model variables |
-| Copilot SDK | The SDK's BYOK provider settings, if it supports them (research first) |
-| Copilot CLI (ACP) | Its BYOK settings through the ACP environment, if supported; otherwise refused under enforce |
+| Copilot SDK | Server-managed only: `create_session(provider={type: openai, base_url, api_key, wire_api, max_prompt_tokens})` and the connection's model |
+| Copilot CLI (ACP) | Server-managed only: `COPILOT_PROVIDER_TYPE`, `_BASE_URL`, `_API_KEY`, `_WIRE_API`, `_MAX_PROMPT_TOKENS` and `COPILOT_MODEL` in the `copilot --acp` environment |
 
 Rules, all in the runner so they hold for every harness:
 - **Strip** every model credential the connection did not set: ambient API keys and the user's own
@@ -210,10 +210,25 @@ Every phase ships behind the `project_connections` release flag (default off, `d
 - **Delivery.** Native Claude and Codex sessions fetch the key from
   `GET /hosts/{host_id}/credentials/managed_connections?connection=<id>` with the host launch token, so
   delivery needs a host that holds one (managed hosts). The key lives only in the harness process
-  environment. SDK harnesses are still refused under enforce.
+  environment. The Claude and Codex SDK harnesses are still refused under enforce.
 - **Token.** `OMNIGENT_MACHINE_SCOPE=connections` makes the machine client's tokens manage connections and
   project bindings only (no sessions, agents, hosts or runners). The machine principal stays non-admin, so
   it manages its own personal connections and projects; creating shared connections needs an admin session.
+
+## Phase 3 as built (Copilot)
+
+- **Family.** `copilot` is a connection family and a managed-connection harness. It binds managed
+  connections only: Copilot has no configuration file a project could name, and an unbound Copilot
+  session keeps the user's GitHub Copilot sign-in. It covers the Copilot SDK harness (`copilot`) and the
+  Copilot CLI agent (`acp:copilot-cli`).
+- **Delivery.** At session init the runner reads the routing labels from the init envelope and fetches
+  the key from the credential broker (`omnigent/runner/copilot_connection.py`); every harness spawn of the
+  session gets it as `OMNIGENT_COPILOT_PROVIDER` (URL and models) plus `OMNIGENT_MANAGED_CONNECTION_KEY`.
+  The Copilot SDK harness turns that into the session `provider` and removes the key from its own
+  environment; the Copilot CLI agent gets `COPILOT_PROVIDER_*` (`omnigent/inner/copilot_provider.py`). A
+  failed fetch refuses the session. The provider type is `openai` (the gateways speak the OpenAI API).
+- **Models.** The picker of a session bound to any managed connection lists that connection's models,
+  its default first.
 
 ## Verification
 

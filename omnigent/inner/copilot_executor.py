@@ -349,6 +349,9 @@ class CopilotExecutor(Executor):
         # Resolved before the token: a GHE user's token must come from that host.
         self._github_host = github_host or _configured_github_host()
         self._github_token = github_token or _ambient_github_token(self._github_host)
+        # Fork: a project's managed connection as a BYOK provider, per model
+        # (set by ``omnigent.inner.copilot_provider``); ``None`` uses GitHub Copilot.
+        self._provider_for: Callable[[str | None], dict[str, Any]] | None = None
         self._bundle_dir = bundle_dir
         self._agent_name = agent_name
         self._skills_filter = skills_filter
@@ -650,6 +653,7 @@ class CopilotExecutor(Executor):
                 hooks={"on_pre_tool_use": self._pre_tool_use_hook},
                 working_directory=cwd,
                 reasoning_effort=reasoning_effort or None,
+                provider=self._provider_for(model) if self._provider_for else None,
             )
         except BaseException:
             await _safe_stop(client)

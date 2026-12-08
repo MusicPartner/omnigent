@@ -55,6 +55,7 @@ _TOPICS = (
     "omnigent._fork.features_command",
     "omnigent._fork.server_runner_settings",
     "omnigent._fork.project_connections_topic",
+    "omnigent._fork.copilot_connections",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 

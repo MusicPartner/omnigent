@@ -1,9 +1,10 @@
 """The models a project's connection offers, and the picker rows that follow from them.
 
-A connection declares its models in one of three places: a ``models`` list on
+A connection declares its models in one of four places: a ``models`` list on
 the connection, the ``model`` of a Codex profile in the host's ``config.toml``,
-or the ``model`` and tier ``env`` entries of a Claude settings file. The first
-model is the default. A session without a connection keeps the harness's own
+the ``model`` and tier ``env`` entries of a Claude settings file, or the models
+of the managed connection it binds. The first model (or the managed
+connection's default) is the default. A session without a connection keeps the harness's own
 catalog.
 """
 
@@ -86,6 +87,29 @@ def declared_models(connection: ProjectConnection) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def managed_model_ids(
+    managed_connections: Any | None, connection_id: str, *, user_id: str | None
+) -> list[str]:
+    """The model ids of a managed connection visible to *user_id*, default first.
+
+    Empty when the service is off, the connection is gone or lists no models.
+
+    :param managed_connections: The ``ManagedConnections`` service, or ``None``.
+    :param connection_id: The bound connection's id.
+    :param user_id: The project's owner.
+    """
+    connection = (
+        managed_connections.get(connection_id, user_id=user_id)
+        if managed_connections is not None
+        else None
+    )
+    if connection is None:
+        return []
+    ids = [str(model["id"]) for model in connection.models if model.get("id")]
+    default = next((str(m["id"]) for m in connection.models if m.get("default")), None)
+    return list(dict.fromkeys([default, *ids] if default else ids))
+
+
 def restrict_model_options(
     options: Sequence[Mapping[str, Any]], declared: Sequence[str]
 ) -> list[dict[str, Any]]:
@@ -111,18 +135,29 @@ def project_model_options(
     *,
     project_config: Mapping[str, Any] | None,
     family: str | None,
+    managed_connections: Any | None = None,
+    user_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """The picker rows for a session in a project with a connection for *family*.
 
     :param options: The harness's own picker rows.
     :param project_config: The project's ``config`` object, or ``None``.
-    :param family: The harness family, ``"claude"`` or ``"codex"``; ``None`` keeps *options*.
+    :param family: The harness family, e.g. ``"codex"``; ``None`` keeps *options*.
+    :param managed_connections: The ``ManagedConnections`` service, for a managed binding.
+    :param user_id: The project's owner, who must see the managed connection.
     """
     try:
         connection = connections_from_config(project_config).get(family or "")
     except ProjectConnectionError:
         connection = None
-    declared = declared_models(connection) if connection is not None else []
+    if connection is None:
+        declared: list[str] = []
+    elif connection.connection_id is not None:
+        declared = managed_model_ids(
+            managed_connections, connection.connection_id, user_id=user_id
+        )
+    else:
+        declared = declared_models(connection)
     return restrict_model_options(options, declared)
 
 
@@ -133,6 +168,7 @@ def project_model_options_for_session(
     user_id: str | None,
     harness: str | None,
     options: Sequence[Mapping[str, Any]],
+    managed_connections: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Picker rows for a session, limited to its project's connection models.
 
@@ -143,6 +179,7 @@ def project_model_options_for_session(
     :param user_id: The project's owner, e.g. the requesting user.
     :param harness: The session's harness, e.g. ``"codex-native"``.
     :param options: The harness's own picker rows.
+    :param managed_connections: The ``ManagedConnections`` service, or ``None``.
     """
     if project_store is None or project_id is None:
         return [dict(option) for option in options]
@@ -150,7 +187,11 @@ def project_model_options_for_session(
     if project is None:
         return [dict(option) for option in options]
     return project_model_options(
-        options, project_config=project.config, family=harness_family(harness)
+        options,
+        project_config=project.config,
+        family=harness_family(harness),
+        managed_connections=managed_connections,
+        user_id=user_id,
     )
 
 
@@ -180,4 +221,5 @@ async def narrow_model_options_for_project(
         user_id=viewer_id,
         harness=harness,
         options=options,
+        managed_connections=getattr(request.app.state, "managed_connections_store", None),
     )

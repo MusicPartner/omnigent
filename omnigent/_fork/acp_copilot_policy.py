@@ -15,9 +15,12 @@ _EXECUTOR = "omnigent.inner.acp_executor"
 
 
 def _spawn_env(original: Any, module: Any) -> Any:
-    from omnigent.inner import acp_copilot_policy_hook
+    from omnigent.inner import acp_copilot_policy_hook, copilot_provider
 
-    return acp_copilot_policy_hook.wrap_build_spawn_env(original)
+    # Also points the Copilot CLI at a project's managed connection (copilot_connections).
+    return acp_copilot_policy_hook.wrap_build_spawn_env(
+        copilot_provider.wrap_acp_spawn_env(original)
+    )
 
 
 def _decide_permission(original: Any, module: Any) -> Any:
