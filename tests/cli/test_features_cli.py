@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -44,6 +45,16 @@ def fake_winreg(store: dict[str, str]) -> SimpleNamespace:
         QueryValueEx=query,
         SetValueEx=set_value,
         DeleteValue=delete,
+    )
+
+
+@pytest.fixture(autouse=True)
+def host_uses_process_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A running host that carries this shell's value, so the listing never reads the registry."""
+    monkeypatch.setattr(
+        features_cli,
+        "find_running_host",
+        lambda: features_cli.RunningHost(1, os.environ.get(FEATURES_ENV_VAR, "")),
     )
 
 

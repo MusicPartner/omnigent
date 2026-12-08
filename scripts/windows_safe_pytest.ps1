@@ -144,6 +144,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/cli/test_windows_msi_update.py',
     'tests/cli/test_windows_prerequisites.py',
     'tests/cli/test_features_cli.py',
+    'tests/cli/test_features_running_host.py',
     'tests/deploy/test_docker_entrypoint_managed_connections_fork.py',
     'tests/cli/test_windows_token_lock_timeout_fork.py',
     'tests/inner/test_windows_sandbox_policy.py',

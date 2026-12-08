@@ -194,6 +194,21 @@ def _host_list_dir(original: Any, module: Any) -> Any:
     return wrap_handle_list_dir(module, original)
 
 
+def _host_saved_flags(original: Any, module: Any) -> Any:
+    from omnigent.host.windows_saved_flags import wrap_host_callback
+
+    return wrap_host_callback(original)
+
+
+register(
+    Patch(
+        "omnigent.cli",
+        "host",
+        _host_saved_flags,
+        None,
+        "a host started from an old terminal uses the saved release flags",
+    )
+)
 register(
     Patch(
         "omnigent.host.connect",

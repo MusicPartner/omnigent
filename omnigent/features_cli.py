@@ -9,6 +9,7 @@ typo or a flag from a newer build cannot break the host at startup.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import importlib
 import json
 import os
@@ -162,9 +163,58 @@ def effective_value(process_value: str | None, user_value: str | None) -> str:
     return process_value if process_value is not None else (user_value or "")
 
 
-def build_rows(process_value: str | None, user_value: str | None) -> list[FeatureRow]:
-    """Describe every release flag for this machine's environment."""
-    effective_raw = effective_value(process_value, user_value)
+@dataclass(frozen=True)
+class RunningHost:
+    """A host daemon running on this machine and the flags its process uses."""
+
+    pid: int
+    value: str | None  # None when its environment could not be read.
+
+
+def find_running_host() -> RunningHost | None:
+    """Return the newest live host daemon on this machine, or ``None`` when none runs.
+
+    Uses the registry ``omni host stop`` uses, then reads the daemon's own
+    environment: the value its runners get, whatever the saved one says.
+    """
+    import psutil
+
+    from omnigent.cli import _list_daemon_records
+    from omnigent.host.daemon_lifecycle import record_owner_is_live
+
+    for record in _list_daemon_records():
+        if not record_owner_is_live(record):
+            continue
+        try:
+            environ = psutil.Process(record.pid).environ()
+        except (psutil.Error, OSError):
+            return RunningHost(record.pid, None)
+        return RunningHost(record.pid, environ.get(FEATURES_ENV_VAR, ""))
+    return None
+
+
+def host_mismatch_warning(host: RunningHost | None, saved: str | None) -> str | None:
+    """Warn when the running host's flags differ from the saved ones."""
+    if host is None or host.value is None or host.value == (saved or ""):
+        return None
+    return (
+        f"the running host (pid {host.pid}) uses {FEATURES_ENV_VAR}="
+        f"{host.value or '(unset)'}, not the saved {saved or '(unset)'}; "
+        "restart it from a new terminal: " + ", then ".join(_RESTART_COMMANDS) + "."
+    )
+
+
+def build_rows(
+    process_value: str | None, user_value: str | None, *, host_value: str | None = None
+) -> list[FeatureRow]:
+    """Describe every release flag for this machine's environment.
+
+    The effect on runners follows *host_value* (a running host's own value) when
+    given, else the value a host started here would forward.
+    """
+    effective_raw = (
+        host_value if host_value is not None else effective_value(process_value, user_value)
+    )
     unknown = set(unknown_names(effective_raw))
     resolvable = ",".join(name for name in split_names(effective_raw) if name not in unknown)
     flags = resolve_feature_flags({FEATURES_ENV_VAR: resolvable})
@@ -193,7 +243,7 @@ def _state(value: bool | None) -> str:
 
 def format_table(rows: list[FeatureRow]) -> str:
     """Render the rows as an aligned table."""
-    header = ("flag", "owner", "default", "set", "where set", "runners here")
+    header = ("flag", "owner", "default", "set", "where set", "running host")
     body = [
         (
             row.definition.feature.value,
@@ -336,8 +386,14 @@ def features_command(context: click.Context, as_json: bool) -> None:
         return
     process_value = os.environ.get(FEATURES_ENV_VAR)
     user_value = read_user_environment_value()
-    rows = build_rows(process_value, user_value)
+    host = find_running_host()
+    rows = build_rows(process_value, user_value, host_value=None if host is None else host.value)
+    if host is None or host.value is None:
+        # No host, or one whose environment is unreadable: nothing is known to run.
+        rows = [dataclasses.replace(row, effective=None) for row in rows]
     invalid = unknown_names(effective_value(process_value, user_value))
+    saved = user_value if IS_WINDOWS else process_value
+    mismatch = host_mismatch_warning(host, saved)
     if as_json:
         click.echo(
             json.dumps(
@@ -345,7 +401,11 @@ def features_command(context: click.Context, as_json: bool) -> None:
                     "env_var": FEATURES_ENV_VAR,
                     "process_value": process_value,
                     "user_value": user_value,
+                    "host_running": host is not None,
+                    "host_pid": None if host is None else host.pid,
+                    "host_value": None if host is None else host.value,
                     "unknown_names": invalid,
+                    "warnings": [mismatch] if mismatch else [],
                     "flags": [row.as_dict() for row in rows],
                 },
                 indent=2,
@@ -353,6 +413,12 @@ def features_command(context: click.Context, as_json: bool) -> None:
         )
         return
     click.echo(format_table(rows))
+    if host is None:
+        click.echo("no host running")
+    elif host.value is None:
+        click.echo(f"host pid {host.pid} is running; its environment could not be read")
+    if mismatch:
+        click.echo(f"warning: {mismatch}", err=True)
     if invalid:
         click.echo(
             f"warning: {FEATURES_ENV_VAR} names unknown flag(s) ({', '.join(invalid)}); "
