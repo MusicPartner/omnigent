@@ -1,6 +1,6 @@
 """The server's choice on sending every Copilot CLI tool call to policies.
 
-The server operator decides, not each host. The server reads ``policies.acp_all_tools``
+The server operator decides, not each host. The server reads ``acp_policy.all_tools``
 from its config file (default off); the effective value is that key AND the
 ``acp_policy_all_tools`` release feature. The server sends the value to each host when it
 launches a runner, the host stamps it into the runner's environment
@@ -18,8 +18,8 @@ from collections.abc import Mapping
 logger = logging.getLogger(__name__)
 
 STAMP_ENV_VAR = "OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS"
-CONFIG_SECTION = "policies"
-CONFIG_KEY = "acp_all_tools"
+CONFIG_SECTION = "acp_policy"
+CONFIG_KEY = "all_tools"
 
 # Set once by the server process; runners read the stamp from their environment instead.
 _server_value: bool | None = None
@@ -27,7 +27,7 @@ _logged_source: str | None = None
 
 
 def config_enabled(config: Mapping[str, object]) -> bool:
-    """Read ``policies.acp_all_tools`` from the server config; absent or not a boolean is off."""
+    """Read ``acp_policy.all_tools`` from the server config; absent or not a boolean is off."""
     section = config.get(CONFIG_SECTION)
     return isinstance(section, Mapping) and section.get(CONFIG_KEY) is True
 

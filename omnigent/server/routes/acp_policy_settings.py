@@ -1,7 +1,7 @@
 """Read-only view of the server's choice on sending every Copilot CLI tool call to policies.
 
 ``GET /v1/acp-policy`` (admin) reports whether the ``acp_policy_all_tools`` release feature
-is on and the effective value (feature on AND ``policies.acp_all_tools`` true in the server
+is on and the effective value (feature on AND ``acp_policy.all_tools`` true in the server
 config). The web UI shows it only while the feature is on.
 """
 

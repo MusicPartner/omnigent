@@ -12,7 +12,7 @@ export function AcpPolicySettings() {
         <span className="font-medium text-foreground" data-testid="acp-policy-effective">
           {data.effective ? "on" : "off"}
         </span>
-        . Set <code>policies.acp_all_tools</code> in the server config; hosts cannot change it.
+        . Set <code>acp_policy.all_tools</code> in the server config; hosts cannot change it.
       </p>
     </SettingsGroup>
   );

@@ -227,7 +227,7 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         feature=Feature.ACP_POLICY_ALL_TOOLS,
         description=(
             "Send every Copilot CLI (ACP) tool call to TOOL_CALL policies when the server "
-            "config sets policies.acp_all_tools"
+            "config sets acp_policy.all_tools"
         ),
         owner="runner",
         review_by_release="0.27.0",

@@ -2229,7 +2229,7 @@ def create_app(
         if ado_server_entries
         else None
     )
-    # Every Copilot CLI tool call to policies: the release feature AND ``policies.acp_all_tools``.
+    # Every Copilot CLI tool call to policies: the release feature AND ``acp_policy.all_tools``.
     from omnigent.inner import acp_policy_server_setting
 
     acp_policy_server_setting.configure_server(

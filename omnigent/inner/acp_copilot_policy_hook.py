@@ -6,7 +6,7 @@ policies such as ``max_tool_calls_per_session`` miss it. ACP has no pre-tool hoo
 but the CLI runs ``preToolUse`` hooks from ``<copilot home>/hooks`` and an ``ask``
 decision turns the call into a permission request. This module installs one hook
 file that answers ``ask`` only when ``OMNIGENT_ACP_ASK_ALL=1``, which the ACP spawn
-env sets for a Copilot agent when the server enabled ``policies.acp_all_tools`` (see
+env sets for a Copilot agent when the server enabled ``acp_policy.all_tools`` (see
 :mod:`omnigent.inner.acp_policy_server_setting`); a runner started by an older server
 falls back to the host's ``OMNIGENT_FEATURES=acp_policy_all_tools``. Every other
 Copilot run ignores the file.

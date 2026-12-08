@@ -32,11 +32,11 @@ def clean_state() -> Iterator[None]:
 @pytest.mark.parametrize(
     ("config", "expected"),
     [
-        ({"policies": {"acp_all_tools": True}}, True),
-        ({"policies": {"acp_all_tools": False}}, False),
-        ({"policies": {"acp_all_tools": "true"}}, False),
-        ({"policies": {}}, False),
-        ({"policies": "on"}, False),
+        ({"acp_policy": {"all_tools": True}}, True),
+        ({"acp_policy": {"all_tools": False}}, False),
+        ({"acp_policy": {"all_tools": "true"}}, False),
+        ({"acp_policy": {}}, False),
+        ({"acp_policy": "on"}, False),
         ({}, False),
     ],
 )
@@ -44,6 +44,15 @@ def test_config_key_is_on_only_for_a_boolean_true(
     config: dict[str, object], expected: bool
 ) -> None:
     assert setting.config_enabled(config) is expected
+
+
+def test_enabled_config_still_parses_the_server_default_policies() -> None:
+    from omnigent.spec.parser import parse_default_policies
+
+    # The ``policies`` section holds named default policies, so the setting must live outside it.
+    config = {"acp_policy": {"all_tools": True}, "policies": {}}
+    assert setting.config_enabled(config) is True
+    assert parse_default_policies(config.get("policies")) == []
 
 
 def _launch_env(binding_token: str) -> dict[str, str]:
