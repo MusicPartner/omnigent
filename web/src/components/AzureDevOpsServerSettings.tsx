@@ -8,9 +8,10 @@ export function AzureDevOpsServerSettings() {
   return (
     <SettingsGroup title="Azure DevOps Server" testId="settings-group-azure-devops-server">
       <p className="text-sm text-muted-foreground">
-        Feature <span className="font-medium text-foreground">on</span>. Set in the server config (
-        <code>azure_devops.server_hosts</code>) or the server environment, and sent to connected
-        hosts when a runner starts.
+        <span className="font-medium text-foreground">Enabled</span>. Turn the feature off with{" "}
+        <code>OMNIGENT_FEATURES=-azure_devops_server</code> in the server environment. Hosts come
+        from <code>azure_devops.server_hosts</code> in the server config or the server environment,
+        and are sent to connected hosts when a runner starts.
       </p>
       <h3 className="mt-4 text-ui font-medium">Configured hosts</h3>
       {data.hosts.length === 0 ? (

@@ -79,6 +79,17 @@ describe("AdminGeneralPage", () => {
     expect(screen.queryByRole("combobox", { name: "Nested agent destinations" })).toBeNull();
   });
 
+  it("spaces its setting groups apart", () => {
+    mocks.nestedAgents = false;
+    mocks.advisor = { can_manage_workspace: true };
+    renderPage();
+    expect(screen.getByTestId("settings-group-admin-proactive-agent").parentElement).toHaveClass(
+      "flex",
+      "flex-col",
+      "gap-6",
+    );
+  });
+
   it("hides the Omni Advisor switch from callers who cannot manage it", () => {
     mocks.advisor = { can_manage_workspace: false };
     renderPage();

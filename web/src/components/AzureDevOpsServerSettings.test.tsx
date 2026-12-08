@@ -43,6 +43,10 @@ describe("AzureDevOpsServerSettings", () => {
     expect(connected).toHaveTextContent("Applies the server's hosts");
     expect(connected).toHaveTextContent("build-2");
     expect(connected).toHaveTextContent("Needs its own host setting");
+    const group = screen.getByTestId("settings-group-azure-devops-server");
+    expect(group).toHaveTextContent("Enabled.");
+    expect(group).toHaveTextContent("OMNIGENT_FEATURES=-azure_devops_server");
+    expect(group).not.toHaveTextContent("Feature on");
   });
 
   it("says so when no host is configured or connected", () => {

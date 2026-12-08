@@ -89,7 +89,7 @@ export function AdminGeneralPage() {
           You don't have permission to manage server settings.
         </p>
       ) : (
-        <>
+        <div className="flex flex-col gap-6">
           {isLoading && <p className="text-ui text-muted-foreground">Loading...</p>}
           {advisorAvailable && advisorSettings?.can_manage_workspace !== false && (
             <SettingsGroup
@@ -165,7 +165,7 @@ export function AdminGeneralPage() {
               {destinationError ?? sharingError?.message}
             </div>
           )}
-        </>
+        </div>
       )}
     </PageScroll>
   );
