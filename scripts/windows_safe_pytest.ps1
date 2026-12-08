@@ -68,6 +68,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/test_connections_scope.py',
     'tests/server/test_fork_server_shutdown_listener.py',
     'tests/server/routes/test_project_connections_gates.py',
+    'tests/server/routes/test_fork_project_connection_routes.py',
     'tests/git_providers/test_azure_devops_server_flag.py',
     'tests/git_providers/test_azure_devops_server_config.py',
     'tests/inner/test_windows_jobobject_fail_closed_fork.py',

@@ -100,19 +100,8 @@ from omnigent.policies.types import (
     EvaluationContext,
     PolicyResult,
 )
-from omnigent.project_connection_models import project_model_options_for_session
-from omnigent.project_connections import (
-    MANAGED_CONNECTION_LABEL_KEY,
-    PROJECT_CONNECTION_LABEL_KEY,
-    apply_connection_to_launch_args,
-    connections_enabled,
-    connections_from_config,
-    managed_connection_id,
-    project_required,
-    require_project_if_configured,
-    routed_family,
-    routing_label,
-)
+from omnigent.project_connection_models import narrow_model_options_for_project
+from omnigent.project_connections import apply_project_connection_at_create
 from omnigent.runner.launch_failure import RUNNER_PROCESS_CRASH
 from omnigent.runner.mcp_execution_registry import (
     MCP_OPERATION_ID_PARAM,
@@ -13856,58 +13845,20 @@ async def _create_session_from_existing_agent(
 
     # Project connection: the agent's own executor.auth wins, then the project's
     # connection; enforce refuses a harness that cannot apply it.
-    connections_on = connections_enabled(request)
-    if connections_on:
-        require_project_if_configured(
-            project_id,
-            is_child=body.parent_session_id is not None,
-            required=project_required(request),
-        )
-    project_connection_labels: dict[str, str] = {}
-    if connections_on and project_id is not None and project_store is not None:
-        connection_project = await asyncio.to_thread(
-            project_store.get, project_id, user_id=user_id
-        )
-        if connection_project is not None and connection_project.config.get("connections"):
-            connection_spec = sub_spec if sub_spec is not None else own_spec
-            if connection_spec is None and agent_cache is not None and agent.bundle_location:
-                try:
-                    connection_spec = (
-                        await asyncio.to_thread(
-                            agent_cache.load,
-                            agent.id,
-                            agent.bundle_location,
-                            expand_env=agent.operator_authored,
-                        )
-                    ).spec
-                except (OSError, ValueError, RuntimeError, KeyError, AttributeError, ImportError):
-                    # An unreadable spec cannot declare executor.auth; the connection applies.
-                    _logger.warning(
-                        "create: spec load for project connection failed", exc_info=True
-                    )
-            validated_launch_args = apply_connection_to_launch_args(
-                project_config=connection_project.config,
-                harness=selected_harness,
-                executor_auth=connection_spec.executor.auth if connection_spec else None,
-                launch_args=validated_launch_args,
-            )
-            # A routed session's harness drops ambient model credentials at launch.
-            routed = routed_family(
-                project_config=connection_project.config,
-                harness=selected_harness,
-                executor_auth=connection_spec.executor.auth if connection_spec else None,
-                launch_args=validated_launch_args,
-            )
-            if routed is not None:
-                project_connection_labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(
-                    routed,
-                    isolate_config=connections_from_config(connection_project.config)[
-                        routed
-                    ].isolate_config,
-                )
-                managed_id = managed_connection_id(connection_project.config, routed)
-                if managed_id is not None:
-                    project_connection_labels[MANAGED_CONNECTION_LABEL_KEY] = managed_id
+    validated_launch_args, project_connection_labels = await apply_project_connection_at_create(
+        request=request,
+        project_id=project_id,
+        project_store=project_store,
+        user_id=user_id,
+        parent_session_id=body.parent_session_id,
+        sub_spec=sub_spec,
+        own_spec=own_spec,
+        agent=agent,
+        agent_cache=agent_cache,
+        selected_harness=selected_harness,
+        validated_launch_args=validated_launch_args,
+        logger=_logger,
+    )
 
     native_agent = native_coding_agent_for_agent_name(agent.name)
     initial_labels = dict(body.labels) if body.labels else {}
@@ -15710,15 +15661,9 @@ async def _get_session_snapshot(
             harness=harness,
             agent_cache=agent_cache,
         )
-        if conv.project_id is not None and request is not None and connections_enabled(request):
-            # A project's connection limits the models its sessions offer.
-            model_options = await asyncio.to_thread(
-                project_model_options_for_session,
-                getattr(request.app.state, "project_store", None),
-                project_id=conv.project_id,
-                user_id=viewer_id,
-                harness=harness,
-                options=model_options,
+        if request is not None:
+            model_options = await narrow_model_options_for_project(
+                request, conv, viewer_id, harness, model_options
             )
     # Dynamic override from the forwarder (real Claude Code window).
     # Only present after the first statusLine tick; before that the

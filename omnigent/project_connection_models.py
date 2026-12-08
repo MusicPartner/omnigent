@@ -9,19 +9,26 @@ catalog.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from fastapi import Request
 
 from omnigent.project_connections import (
     ProjectConnection,
     ProjectConnectionError,
+    connections_enabled,
     connections_from_config,
     harness_family,
 )
+
+if TYPE_CHECKING:
+    from omnigent.entities import Conversation
 
 # Claude settings ``env`` entries that name a model, default first.
 _CLAUDE_MODEL_ENV = (
@@ -144,4 +151,33 @@ def project_model_options_for_session(
         return [dict(option) for option in options]
     return project_model_options(
         options, project_config=project.config, family=harness_family(harness)
+    )
+
+
+async def narrow_model_options_for_project(
+    request: Request,
+    conv: Conversation,
+    viewer_id: str | None,
+    harness: str | None,
+    options: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """A project's connection limits the models its sessions offer.
+
+    Returns *options* unchanged while the feature is off or the session has no project.
+
+    :param request: The incoming request.
+    :param conv: The session's conversation.
+    :param viewer_id: The project's owner, e.g. the requesting user.
+    :param harness: The session's harness, e.g. ``"codex-native"``.
+    :param options: The harness's own picker rows.
+    """
+    if conv.project_id is None or not connections_enabled(request):
+        return [dict(option) for option in options]
+    return await asyncio.to_thread(
+        project_model_options_for_session,
+        getattr(request.app.state, "project_store", None),
+        project_id=conv.project_id,
+        user_id=viewer_id,
+        harness=harness,
+        options=options,
     )

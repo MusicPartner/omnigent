@@ -54,6 +54,7 @@ _TOPICS = (
     "omnigent._fork.windows_harness_cli",
     "omnigent._fork.features_command",
     "omnigent._fork.server_runner_settings",
+    "omnigent._fork.project_connections_topic",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 

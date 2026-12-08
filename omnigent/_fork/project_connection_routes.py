@@ -1,0 +1,159 @@
+"""Project connection routes, mounted on the projects router by a fork patch.
+
+``PUT``/``DELETE`` ``/projects/{id}/connections/{family}`` bind or clear a
+project's harness connection. The whole feature answers 404 while the
+``project_connections`` release feature is off.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+from collections.abc import Callable, Coroutine
+from types import ModuleType
+from typing import Any
+
+from fastapi import APIRouter, Request, Response
+from fastapi.routing import APIRoute
+
+from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.project_connections import (
+    ProjectConnectionError,
+    connections_enabled,
+    connections_from_config,
+    with_connection,
+    without_connection,
+)
+from omnigent.server.auth import AuthProvider
+from omnigent.server.session_orchestration import require_named_source_private
+from omnigent.stores.conversation_store import ConversationStore
+from omnigent.stores.permission_store import PermissionStore
+from omnigent.stores.project_store import ProjectStore
+
+
+def _require_bindable(
+    request: Request, connection_id: str, family: str, user_id: str | None
+) -> None:
+    """Refuse a binding to a managed connection the caller cannot see or the family cannot use."""
+    service = getattr(request.app.state, "managed_connections_store", None)
+    connection = service.get(connection_id, user_id=user_id) if service is not None else None
+    if connection is None:
+        raise ProjectConnectionError("Managed connection not found")
+    if family not in connection.harnesses:
+        raise ProjectConnectionError(f"The managed connection does not allow {family} sessions")
+
+
+class _ConnectionRoute(APIRoute):
+    """Answer 404 while ``project_connections`` is off, before the body is parsed."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def connection_handler(request: Request) -> Response:
+            if not connections_enabled(request):
+                raise OmnigentError("Project connections are disabled", code=ErrorCode.NOT_FOUND)
+            return await handler(request)
+
+        return connection_handler
+
+
+def build_connections_router(
+    module: ModuleType,
+    project_store: ProjectStore,
+    auth_provider: AuthProvider | None,
+    conversation_store: ConversationStore | None,
+    permission_store: PermissionStore | None,
+) -> APIRouter:
+    """Build the connection routes for the projects router of *module*.
+
+    :param module: ``omnigent.server.routes.projects``, for its response and auth helpers.
+    :param project_store: The store backing project persistence.
+    :param auth_provider: Identifies the requesting user; ``None`` in single-user mode.
+    :param conversation_store: Resolves the calling session an agent tool names.
+    :param permission_store: Checks whether that session is shared with edit access.
+    """
+    router = APIRouter(route_class=_ConnectionRoute)
+
+    async def _require_private_source(request: Request, user_id: str | None) -> None:
+        """Refuse an agent-tool write whose calling session is shared with edit access."""
+        if conversation_store is not None:
+            await asyncio.to_thread(
+                require_named_source_private,
+                request,
+                user_id,
+                conversation_store,
+                permission_store,
+            )
+
+    async def _change_connection(
+        request: Request, project_id: str, family: str, raw: object | None
+    ) -> dict[str, Any]:
+        """Set (*raw*) or clear (``None``) one harness family's connection."""
+        user_id = module.require_user(request, auth_provider)
+        await _require_private_source(request, user_id)
+        current = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        if current is None:
+            raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+        config = (
+            without_connection(current.config, family)
+            if raw is None
+            else with_connection(current.config, family, raw)
+        )
+        bound = connections_from_config(config).get(family) if raw is not None else None
+        if bound is not None and bound.managed:
+            await asyncio.to_thread(
+                _require_bindable, request, str(bound.connection_id), family, user_id
+            )
+        project = await asyncio.to_thread(
+            project_store.update, project_id, user_id=user_id, config=config
+        )
+        if project is None:
+            raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+        module.announce_projects_changed(user_id)
+        return module._to_response(project)
+
+    @router.put("/projects/{project_id}/connections/{family}")
+    async def set_project_connection(
+        request: Request, project_id: str, family: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Bind the project to a harness-native connection for one harness family.
+
+        :param family: ``claude`` or ``codex``.
+        :param body: ``{"codex_profile": "team-a"}`` or
+            ``{"claude_settings": "/path/settings.json"}``, plus optional
+            ``enforce`` (default true). Keys are never accepted.
+        :returns: The updated project.
+        :raises OmnigentError: 404 for an unknown project, 400 for a malformed connection.
+        """
+        return await _change_connection(request, project_id, family, body)
+
+    @router.delete("/projects/{project_id}/connections/{family}")
+    async def clear_project_connection(
+        request: Request, project_id: str, family: str
+    ) -> dict[str, Any]:
+        """Remove the project's connection for one harness family (idempotent)."""
+        return await _change_connection(request, project_id, family, None)
+
+    return router
+
+
+def wrap_create_projects_router(original: Any, module: ModuleType) -> Any:
+    """Wrap ``create_projects_router`` so its router also carries the connection routes."""
+    signature = inspect.signature(original)
+
+    def create_projects_router(*args: Any, **kwargs: Any) -> APIRouter:
+        router = original(*args, **kwargs)
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        router.include_router(
+            build_connections_router(
+                module,
+                bound.arguments["project_store"],
+                bound.arguments["auth_provider"],
+                bound.arguments["conversation_store"],
+                bound.arguments["permission_store"],
+            )
+        )
+        return router
+
+    return create_projects_router
