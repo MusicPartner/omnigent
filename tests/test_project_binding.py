@@ -6,10 +6,14 @@ from types import SimpleNamespace
 
 from omnigent.project_binding import (
     PROJECT_CONNECTION_NOTE_LABEL_KEY,
+    ConnectionRebind,
     rebind_connection,
     rebind_session_project,
 )
-from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY
+from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
+)
 
 
 def _codex(profile: str, **extra: object) -> dict[str, object]:
@@ -100,6 +104,63 @@ def test_launch_args_that_lost_the_selector_are_left_alone() -> None:
     assert "no longer name its connection" in (result.note or "")
 
 
+MANAGED_A = "a" * 32
+MANAGED_B = "b" * 32
+
+
+def _managed(connection_id: str) -> dict[str, object]:
+    return {"connections": {"claude": {"source": "managed", "connection_id": connection_id}}}
+
+
+def _claude_native(settings: str) -> dict[str, object]:
+    return {"connections": {"claude": {"claude_settings": settings}}}
+
+
+def test_managed_to_native_keeps_the_managed_connection_and_says_why() -> None:
+    result = rebind_connection(
+        routing_label_value="claude+isolated",
+        launch_args=["--model", "m"],
+        old_config=_managed(MANAGED_A),
+        new_config=_claude_native("team.json"),
+        managed_label_value=MANAGED_A,
+    )
+    assert result.launch_args is None and result.managed_connection_id is None
+    assert "does not bind" in (result.note or "")
+
+
+def test_native_to_managed_keeps_the_settings_file_and_says_why() -> None:
+    result = rebind_connection(
+        routing_label_value="claude+isolated",
+        launch_args=["--settings", "team.json"],
+        old_config=_claude_native("team.json"),
+        new_config=_managed(MANAGED_B),
+    )
+    assert result.launch_args is None and result.managed_connection_id is None
+    assert "is managed" in (result.note or "")
+
+
+def test_managed_to_another_managed_connection_moves_the_label() -> None:
+    result = rebind_connection(
+        routing_label_value="claude+isolated",
+        launch_args=["--model", "m"],
+        old_config=_managed(MANAGED_A),
+        new_config=_managed(MANAGED_B),
+        managed_label_value=MANAGED_A,
+    )
+    assert result == ConnectionRebind(managed_connection_id=MANAGED_B)
+
+
+def test_same_managed_connection_changes_nothing() -> None:
+    result = rebind_connection(
+        routing_label_value="claude+isolated",
+        launch_args=None,
+        old_config=_managed(MANAGED_A),
+        new_config=_managed(MANAGED_A),
+        managed_label_value=MANAGED_A,
+    )
+    assert result == ConnectionRebind()
+
+
 class _Conversations:
     def __init__(self, labels: dict[str, str], args: list[str]) -> None:
         self.session = SimpleNamespace(labels=labels, terminal_launch_args=args)
@@ -157,3 +218,21 @@ def test_session_move_to_an_incompatible_project_records_why() -> None:
     _move(store, "plain")
     assert store.updated is None
     assert "keeps its codex connection" in store.set[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+
+
+def test_session_move_between_managed_connections_relabels_the_session() -> None:
+    labels = {
+        PROJECT_CONNECTION_LABEL_KEY: "claude+isolated",
+        MANAGED_CONNECTION_LABEL_KEY: MANAGED_A,
+    }
+    store = _Conversations(labels, ["--model", "m"])
+    rebind_session_project(
+        store,
+        _Projects({"a": _managed(MANAGED_A), "b": _managed(MANAGED_B)}),
+        session_id="s",
+        user_id="u",
+        previous_project_id="a",
+        new_project_id="b",
+    )
+    assert store.updated is None
+    assert store.set == {MANAGED_CONNECTION_LABEL_KEY: MANAGED_B}

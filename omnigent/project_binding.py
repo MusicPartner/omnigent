@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnection,
     ProjectConnectionError,
@@ -33,10 +34,13 @@ class ConnectionRebind:
 
     :param launch_args: The launch args to persist, or ``None`` to leave them.
     :param note: Why the session kept its connection, or ``None`` when nothing needs saying.
+    :param managed_connection_id: The managed connection to store in the session's
+        :data:`MANAGED_CONNECTION_LABEL_KEY` label, or ``None`` to leave it.
     """
 
     launch_args: list[str] | None = None
     note: str | None = None
+    managed_connection_id: str | None = None
 
 
 def _connections(config: Mapping[str, Any] | None) -> dict[str, ProjectConnection]:
@@ -46,12 +50,18 @@ def _connections(config: Mapping[str, Any] | None) -> dict[str, ProjectConnectio
         return {}
 
 
+def _selector_value(connection: ProjectConnection) -> str | None:
+    return connection.codex_profile if connection.family == "codex" else connection.claude_settings
+
+
 def _swap_selector(
     args: Sequence[str], family: str, old: ProjectConnection, new: ProjectConnection
 ) -> list[str] | None:
     """*args* with the old connection's selector value replaced, or ``None`` when absent."""
     flags = _SELECTOR_FLAGS[family]
-    old_value, new_value = old.launch_args()[1], new.launch_args()[1]
+    old_value, new_value = _selector_value(old), _selector_value(new)
+    if old_value is None or new_value is None:
+        return None
     result = list(args)
     for index, arg in enumerate(result):
         if arg == "--":
@@ -72,12 +82,18 @@ def rebind_connection(
     launch_args: Sequence[str] | None,
     old_config: Mapping[str, Any] | None,
     new_config: Mapping[str, Any] | None,
+    managed_label_value: str | None = None,
 ) -> ConnectionRebind:
     """Decide what a session's connection becomes when its project changes.
+
+    A managed connection is delivered through the environment, so a session moves
+    from one managed connection to another by its label alone; between a managed
+    and a harness-native connection it keeps the one it has.
 
     :param routing_label_value: The session's routing label, e.g. ``"codex+isolated"``,
         or ``None`` when it is not routed.
     :param launch_args: The session's persisted launch args.
+    :param managed_label_value: The session's managed connection id, or ``None``.
     :param old_config: The previous project's ``config``, or ``None`` when unfiled.
     :param new_config: The new project's ``config``, or ``None`` when unfiled.
     """
@@ -108,11 +124,30 @@ def rebind_connection(
                 "differently, so the session keeps its current connection."
             )
         )
+    if managed_label_value is not None:
+        if new.connection_id is None:
+            return ConnectionRebind(
+                note=(
+                    f"The session keeps its managed {family} connection, which the new "
+                    "project does not bind, so it cannot start until its project binds "
+                    "that connection again."
+                )
+            )
+        if new.connection_id == managed_label_value:
+            return ConnectionRebind()
+        return ConnectionRebind(managed_connection_id=new.connection_id)
+    if new.managed:
+        return ConnectionRebind(
+            note=(
+                f"The new project's {family} connection is managed; "
+                f"the session keeps its own {family} connection."
+            )
+        )
     if old is None:
         return ConnectionRebind(
             note=f"The previous project's {family} connection is gone; the session keeps its own."
         )
-    if old.launch_args() == new.launch_args():
+    if _selector_value(old) == _selector_value(new):
         return ConnectionRebind()
     swapped = _swap_selector(launch_args or [], family, old, new)
     if swapped is None:
@@ -157,9 +192,14 @@ def rebind_session_project(
         launch_args=session.terminal_launch_args,
         old_config=config_of(previous_project_id),
         new_config=config_of(new_project_id),
+        managed_label_value=session.labels.get(MANAGED_CONNECTION_LABEL_KEY),
     )
     if result.launch_args is not None:
         conversation_store.update_conversation(session_id, terminal_launch_args=result.launch_args)
+    if result.managed_connection_id is not None:
+        conversation_store.set_labels(
+            session_id, {MANAGED_CONNECTION_LABEL_KEY: result.managed_connection_id}
+        )
     if result.note:
         conversation_store.set_labels(session_id, {PROJECT_CONNECTION_NOTE_LABEL_KEY: result.note})
     elif PROJECT_CONNECTION_NOTE_LABEL_KEY in session.labels:
