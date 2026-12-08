@@ -72,8 +72,6 @@ from omnigent.harnesses.codex_native.timeouts import (
 from omnigent.models.model_override import validate_model_override
 from omnigent.native._native_supersession import supersession_notice_text
 from omnigent.native.native_coding_agents import native_coding_agent_for_wrapper_label
-from omnigent.project_binding import rebind_session_project
-from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import (
     ORCHESTRATION_SOURCE_HEADER,
     RUNNER_TUNNEL_TOKEN_HEADER,
@@ -1444,8 +1442,6 @@ def register_core_routes(
                 # host-side check.
                 harness=harness,
                 mcp_disabled_servers_active_harnesses=host_registry.mcp_disabled_servers_active_harnesses(),
-                azure_devops_server=host_registry.azure_devops_server_launch_config(),
-                acp_policy_all_tools=host_registry.acp_policy_all_tools_launch_value(),
                 inference_config=(
                     target.conv.inference_snapshot["runtime_config"]
                     if target.conv.inference_snapshot
@@ -4881,6 +4877,9 @@ def register_core_routes(
                 conversation_store.set_family_pin, session_id, family_pin_value, user_id=user_id
             )
         if set_project:
+            from omnigent.project_binding import rebind_session_project
+            from omnigent.project_connections import connections_enabled
+
             before_move = await asyncio.to_thread(conversation_store.get_conversation, session_id)
             filed = await asyncio.to_thread(
                 conversation_store.set_conversation_project, session_id, body.project_id or None

@@ -88,9 +88,11 @@ def _record_shell_dialect(original: Any, module: Any) -> Any:
 
 
 def _advertise_powershell_shell(original: Any, module: Any) -> Any:
+    from omnigent._fork.server_runner_settings import advertise_capability
     from omnigent.inner.windows_os_shell import runs_powershell
     from omnigent.policies.windows_host_dialect import CAP_OS_SHELL_POWERSHELL
 
+    advertise_capability(original)
     if runs_powershell() and CAP_OS_SHELL_POWERSHELL not in original:
         original.append(CAP_OS_SHELL_POWERSHELL)
     return original
@@ -120,6 +122,7 @@ register(
         "HOST_CAPABILITIES",
         _advertise_powershell_shell,
         None,
-        "advertise that this Windows host's built-in OS shell runs PowerShell",
+        "advertise that this host stamps the server's Azure DevOps Server config into runners, "
+        "and on Windows that its built-in OS shell runs PowerShell",
     )
 )

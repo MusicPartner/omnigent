@@ -14,14 +14,13 @@ from omnigent.git_providers import azure_devops_server_config as config
 from omnigent.git_providers.azure_devops_server import server_hosts, server_support_enabled
 from omnigent.host.connect import _build_runner_env
 from omnigent.host.frames import (
-    CAP_AZURE_DEVOPS_SERVER_CONFIG,
     HOST_CAPABILITIES,
     HostHelloFrame,
     HostLaunchRunnerFrame,
     decode_host_frame,
     encode_host_frame,
 )
-from omnigent.server.feature_flags import FeatureFlags, resolve_feature_flags
+from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.host_registry import HostRegistry
 from omnigent.server.routes.azure_devops_server_settings import (
     create_azure_devops_server_settings_router,
@@ -138,49 +137,40 @@ def test_services_hosts_in_the_stamp_are_never_server_hosts(
     assert authorities() == []
 
 
-def test_launch_frame_carries_the_stamp_over_the_wire() -> None:
-    stamp = {"enabled": True, "hosts": ["devops.example.com/tfs"]}
-    frame = HostLaunchRunnerFrame(
-        request_id="req_1", binding_token="tok", workspace="/w", azure_devops_server=stamp
+def _launch_env(binding_token: str) -> dict[str, str]:
+    """Encode a launch frame as the server, decode it as the host, build the runner env."""
+    frame = HostLaunchRunnerFrame(request_id="req_1", binding_token=binding_token, workspace="/w")
+    decode_host_frame(encode_host_frame(frame))
+    return _build_runner_env(
+        {},
+        server_url="http://localhost:6767",
+        runner_id="runner_x",
+        binding_token=binding_token,
+        workspace="/w",
+        parent_pid=1,
     )
-    decoded = decode_host_frame(encode_host_frame(frame))
-    assert isinstance(decoded, HostLaunchRunnerFrame)
-    assert decoded.azure_devops_server == stamp
-    bare = decode_host_frame(
-        encode_host_frame(HostLaunchRunnerFrame(request_id="r", binding_token="t", workspace="/w"))
-    )
-    assert isinstance(bare, HostLaunchRunnerFrame)
-    assert bare.azure_devops_server is None
 
 
-def test_runner_environment_gets_the_stamp_only_when_sent() -> None:
-    kwargs = {
-        "server_url": "http://localhost:6767",
-        "runner_id": "runner_x",
-        "binding_token": "tok",
-        "workspace": "/w",
-        "parent_pid": 1,
-    }
-    stamp = {"enabled": True, "hosts": ["devops.example.com"]}
-    env = _build_runner_env({}, azure_devops_server=stamp, **kwargs)
+def test_launch_frame_stamps_the_runner_environment() -> None:
+    config.configure_server(config.ServerStamp(True, ("devops.example.com/tfs",)))
+    env = _launch_env("tok_on")
     assert config.parse_stamp(env[config.STAMP_ENV_VAR]) == config.ServerStamp(
-        True, ("devops.example.com",)
+        True, ("devops.example.com/tfs",)
     )
-    assert config.STAMP_ENV_VAR not in _build_runner_env({}, **kwargs)
+    config.configure_server(None)
+    assert config.STAMP_ENV_VAR not in _launch_env("tok_off")
 
 
-def test_registry_launch_config_follows_the_server_flag() -> None:
+def test_server_launch_value_follows_the_server_flag() -> None:
+    assert config.server_launch_value() is None
     config.configure_server(config.ServerStamp(True, ("devops.example.com",)))
-    on = HostRegistry(feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": FLAG}))
-    assert on.azure_devops_server_launch_config() == {
-        "enabled": True,
-        "hosts": ["devops.example.com"],
-    }
-    assert HostRegistry(feature_flags=FeatureFlags()).azure_devops_server_launch_config() is None
+    assert config.server_launch_value() == {"enabled": True, "hosts": ["devops.example.com"]}
+    config.configure_server(config.ServerStamp(False, ("devops.example.com",)))
+    assert config.server_launch_value() is None
 
 
 def test_host_advertises_the_capability() -> None:
-    assert CAP_AZURE_DEVOPS_SERVER_CONFIG in HOST_CAPABILITIES
+    assert config.CAP_SERVER_CONFIG in HOST_CAPABILITIES
 
 
 class _Socket:
@@ -207,7 +197,7 @@ def test_route_lists_hosts_and_per_host_recognition() -> None:
     config.configure_server(
         config.ServerStamp(True, ("tools.example.org:8443@7.0", "devops.example.com/tfs"))
     )
-    client = _client(True, {"h_new": [CAP_AZURE_DEVOPS_SERVER_CONFIG], "h_old": []})
+    client = _client(True, {"h_new": [config.CAP_SERVER_CONFIG], "h_old": []})
     body = client.get("/v1/azure-devops-server").json()
     assert body["enabled"] is True
     assert body["hosts"] == [
@@ -221,11 +211,7 @@ def test_route_lists_hosts_and_per_host_recognition() -> None:
 
 def test_route_reports_nothing_while_the_flag_is_off() -> None:
     config.configure_server(config.ServerStamp(False, ("devops.example.com",)))
-    body = (
-        _client(False, {"h": [CAP_AZURE_DEVOPS_SERVER_CONFIG]})
-        .get("/v1/azure-devops-server")
-        .json()
-    )
+    body = _client(False, {"h": [config.CAP_SERVER_CONFIG]}).get("/v1/azure-devops-server").json()
     assert body == {"enabled": False, "hosts": [], "connected_hosts": []}
 
 

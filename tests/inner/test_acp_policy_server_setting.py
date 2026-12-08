@@ -14,7 +14,6 @@ from omnigent.host.frames import HostLaunchRunnerFrame, decode_host_frame, encod
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import acp_policy_server_setting as setting
 from omnigent.server.feature_flags import resolve_feature_flags
-from omnigent.server.host_registry import HostRegistry
 from omnigent.server.routes.acp_policy_settings import create_acp_policy_settings_router
 
 FLAG = "acp_policy_all_tools"
@@ -47,41 +46,26 @@ def test_config_key_is_on_only_for_a_boolean_true(
     assert setting.config_enabled(config) is expected
 
 
-def test_launch_frame_round_trips_the_value() -> None:
-    for value in (True, False):
-        frame = HostLaunchRunnerFrame(
-            request_id="r", binding_token="t", workspace="/w", acp_policy_all_tools=value
-        )
-        decoded = decode_host_frame(encode_host_frame(frame))
-        assert isinstance(decoded, HostLaunchRunnerFrame)
-        assert decoded.acp_policy_all_tools is value
-    bare = decode_host_frame(
-        encode_host_frame(HostLaunchRunnerFrame(request_id="r", binding_token="t", workspace="/w"))
+def _launch_env(binding_token: str) -> dict[str, str]:
+    """Encode a launch frame as the server, decode it as the host, build the runner env."""
+    frame = HostLaunchRunnerFrame(request_id="r", binding_token=binding_token, workspace="/w")
+    decode_host_frame(encode_host_frame(frame))
+    return _build_runner_env(
+        {},
+        server_url="http://localhost:6767",
+        runner_id="runner_x",
+        binding_token=binding_token,
+        workspace="/w",
+        parent_pid=1,
     )
-    assert isinstance(bare, HostLaunchRunnerFrame)
-    assert bare.acp_policy_all_tools is None
 
 
-def test_runner_environment_carries_the_value_only_when_sent() -> None:
-    kwargs = {
-        "server_url": "http://localhost:6767",
-        "runner_id": "runner_x",
-        "binding_token": "tok",
-        "workspace": "/w",
-        "parent_pid": 1,
-    }
-    assert _build_runner_env({}, acp_policy_all_tools=False, **kwargs)[STAMP] == "0"
-    assert _build_runner_env({}, acp_policy_all_tools=True, **kwargs)[STAMP] == "1"
-    assert STAMP not in _build_runner_env({}, **kwargs)
-
-
-def test_registry_sends_the_server_value() -> None:
-    registry = HostRegistry()
-    assert registry.acp_policy_all_tools_launch_value() is None
+def test_runner_environment_carries_the_server_value_only_when_set() -> None:
+    assert STAMP not in _launch_env("tok_unset")
     setting.configure_server(False)
-    assert registry.acp_policy_all_tools_launch_value() is False
+    assert _launch_env("tok_off")[STAMP] == "0"
     setting.configure_server(True)
-    assert registry.acp_policy_all_tools_launch_value() is True
+    assert _launch_env("tok_on")[STAMP] == "1"
 
 
 def test_server_value_beats_the_host_flag() -> None:

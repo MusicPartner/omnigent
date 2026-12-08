@@ -7070,8 +7070,6 @@ async def _launch_runner_on_host_locked(
                 # (agent not resolvable) skips the host-side check — fail open.
                 harness=_resolve_harness(conv),
                 mcp_disabled_servers_active_harnesses=host_registry.mcp_disabled_servers_active_harnesses(),
-                azure_devops_server=host_registry.azure_devops_server_launch_config(),
-                acp_policy_all_tools=host_registry.acp_policy_all_tools_launch_value(),
                 inference_config=(
                     conv.inference_snapshot["runtime_config"] if conv.inference_snapshot else None
                 ),

@@ -23,6 +23,8 @@ HOSTS_ENV_VAR = "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS"
 STAMP_ENV_VAR = "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER"
 CONFIG_SECTION = "azure_devops"
 CONFIG_HOSTS_KEY = "server_hosts"
+# Host capability: the host stamps the server's hosts and flag into the runners it launches.
+CAP_SERVER_CONFIG = "azure_devops_server_config"
 
 
 @dataclass(frozen=True)
@@ -108,3 +110,9 @@ def launch_stamp(feature_enabled: bool) -> dict[str, object] | None:
     if stamp is None or not stamp.entries or not feature_enabled:
         return None
     return ServerStamp(True, stamp.entries).payload()
+
+
+def server_launch_value() -> dict[str, object] | None:
+    """What this server sends at runner launch, using the feature value it was configured with."""
+    stamp = _server_stamp
+    return launch_stamp(stamp.enabled) if stamp is not None else None

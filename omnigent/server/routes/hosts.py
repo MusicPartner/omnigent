@@ -1688,8 +1688,6 @@ def create_hosts_router(
                 session_id=body.session_id,
                 harness=harness,
                 mcp_disabled_servers_active_harnesses=host_registry.mcp_disabled_servers_active_harnesses(),
-                azure_devops_server=host_registry.azure_devops_server_launch_config(),
-                acp_policy_all_tools=host_registry.acp_policy_all_tools_launch_value(),
                 inference_config=(
                     target.conv.inference_snapshot["runtime_config"]
                     if target.conv.inference_snapshot

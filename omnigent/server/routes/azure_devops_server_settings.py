@@ -13,8 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 
 from omnigent.git_providers.azure_devops_server import parse_server_entry
-from omnigent.git_providers.azure_devops_server_config import server_stamp
-from omnigent.host.frames import CAP_AZURE_DEVOPS_SERVER_CONFIG
+from omnigent.git_providers.azure_devops_server_config import CAP_SERVER_CONFIG, server_stamp
 from omnigent.server.auth import AuthProvider
 from omnigent.server.feature_flags import Feature
 from omnigent.server.routes.sharing import _require_admin
@@ -42,7 +41,7 @@ def settings_payload(request: Request) -> dict[str, Any]:
             {
                 "host_id": host_id,
                 "name": conn.hello.name,
-                "recognizes": CAP_AZURE_DEVOPS_SERVER_CONFIG in conn.hello.capabilities,
+                "recognizes": CAP_SERVER_CONFIG in conn.hello.capabilities,
             }
         )
     return {"enabled": True, "hosts": hosts, "connected_hosts": connected}
