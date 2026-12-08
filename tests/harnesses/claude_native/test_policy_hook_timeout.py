@@ -109,6 +109,50 @@ def test_unconvertible_gate_hook_fails_closed_but_observer_only_warns(
     assert "No Windows rewrite" in caplog.text
 
 
+def test_one_deadline_is_derived_from_the_hook_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hook timeout, curl wait, relay and Python fallback share the fork's timeout."""
+    from omnigent.native.native_policy_hook import POLICY_HOOK_DEADLINE_MARGIN_S
+
+    monkeypatch.setattr(bridge, "IS_WINDOWS", False)
+    assert bridge._CLAUDE_POLICY_HOOK_TIMEOUT_S == POLICY_HOOK_TIMEOUT_S
+    bridge_dir = bridge.prepare_bridge_dir(
+        "conv_deadline", bridge_id="bridge_deadline", workspace=tmp_path
+    )
+    settings = bridge.build_hook_settings(
+        bridge_dir, python_executable="python", ap_server_url="http://127.0.0.1:9"
+    )
+
+    command = _policy_hooks(settings)[0]["command"]
+    wait = int(POLICY_HOOK_TIMEOUT_S - POLICY_HOOK_DEADLINE_MARGIN_S)
+    assert f"--max-time {wait} " in command
+    assert wait == 86640, "an ASK can wait about a day before the hook answers"
+
+
+def test_slow_answer_is_inside_the_deadline_and_a_late_one_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.native import native_policy_hook as policy
+
+    now = 1_000_000.0
+    monkeypatch.setattr(policy.time, "time", lambda: now)
+    monkeypatch.setattr(policy.time, "monotonic", lambda: 0.0)
+
+    def remaining(waited_s: float) -> float:
+        deadline = policy.policy_hook_deadline(
+            bridge._CLAUDE_POLICY_HOOK_TIMEOUT_S, now - waited_s
+        )
+        return deadline - 0.0
+
+    assert remaining(0) == 86640
+    # Ten minutes and an hour into the wait, the deadline is still far away.
+    assert remaining(600) == 86040
+    assert remaining(3600) == 83040
+    # Past the hook timeout the deadline is already over.
+    assert remaining(90000) == 0.0
+
+
 def test_claude_side_timeout_outlasts_the_hook_client_wait() -> None:
     from omnigent.harnesses.claude_native import hook
 

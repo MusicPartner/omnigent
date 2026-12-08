@@ -11,6 +11,8 @@ from __future__ import annotations
 from typing import Any
 
 # Above the hook's own HTTP wait (hook.py): the client gives up before Claude cancels it.
+# The bridge derives the shared policy deadline (this timeout minus a one-minute margin)
+# from this constant, so the hook, the relay curl and the Python fallback agree.
 POLICY_HOOK_TIMEOUT_S = 86400 + 300
 _POLICY_HOOK_EVENTS = ("PreToolUse", "UserPromptSubmit", "PostToolUse")
 _POLICY_HOOK_MARKER = "evaluate-policy"

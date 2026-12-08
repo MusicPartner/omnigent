@@ -81,6 +81,7 @@ from omnigent.harnesses.claude_native import (
 )
 from omnigent.harnesses.claude_native.failure_telemetry import claude_failure_context
 from omnigent.harnesses.claude_native.message_display_hook import MESSAGE_DELTAS_FILE
+from omnigent.harnesses.claude_native.policy_hook_timeout import POLICY_HOOK_TIMEOUT_S
 from omnigent.harnesses.claude_native.status import CONTEXT_RAW_FILE
 from omnigent.harnesses.claude_native.submit_verification import (
     SubmitBoundary,
@@ -314,9 +315,10 @@ _MCP_PROTOCOL_VERSION = "2024-11-05"
 # on its MCP stdout. Standard MCP notification — unrelated to the
 # experimental Claude Channels feature that this module no longer
 # uses.
-# Match Claude's default until an explicit evaluate-policy timeout is configured.
-# If that timeout changes, use this same constant for it and the deadline.
-_CLAUDE_POLICY_HOOK_TIMEOUT_S = 600.0
+# The evaluate-policy hook timeout that ``with_policy_hook_timeouts`` writes into
+# the settings (fork: a day, so a slow ASK answer still arrives). The relay, curl
+# and Python fallback derive their one shared deadline from this same constant.
+_CLAUDE_POLICY_HOOK_TIMEOUT_S = float(POLICY_HOOK_TIMEOUT_S)
 TOOLS_CHANGED_READY_TIMEOUT_S = 30.0
 _TOOLS_CHANGED_POST_TIMEOUT_S = 10.0
 # The control POST carries an empty JSON object; anything larger is not ours.

@@ -10,7 +10,9 @@ from typing import Any
 
 import pytest
 
+import omnigent.cli  # noqa: F401  (installs the fork patches)
 from omnigent.harnesses.claude_native import bridge as claude_native_bridge
+from omnigent.harnesses.claude_native.policy_hook_timeout import POLICY_HOOK_TIMEOUT_S
 from omnigent.harnesses.claude_native.windows_hooks import (
     command_hook,
     windows_hook_settings,
@@ -111,6 +113,36 @@ def test_post_pass_rewrites_known_hooks_to_literal_argv(tmp_path: Path) -> None:
         ),
         "timeout": 7,
     }
+
+
+def test_windows_evaluate_policy_hook_has_no_unexpanded_start_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    The argv hook runs without a shell, so the POSIX ``date +%s`` start time is dropped.
+
+    A literal ``$hook_started`` would fail argument parsing, and a hook that fails
+    to start does not block the tool. The Python hook measures its own start instead.
+    """
+    bridge_dir = tmp_path / "bridge"
+    posix = _build(bridge_dir, monkeypatch, windows=False, chain=None)
+    posix_command = posix["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert "--hook-started-at" in posix_command
+    assert "X-Omnigent-Policy-Started-At" in posix_command
+
+    windows = windows_hook_settings(posix, python=_PYTHON, bridge_dir=bridge_dir)
+
+    for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
+        for group in windows["hooks"][event]:
+            for hook in group["hooks"]:
+                argv = " ".join([hook["command"], *hook.get("args", [])])
+                if "evaluate-policy" not in argv:
+                    continue
+                assert "args" in hook, event
+                assert "--hook-started-at" not in hook["args"], event
+                assert "$" not in argv, event
+                assert hook["args"][-3:] == ["evaluate-policy", "--bridge-dir", str(bridge_dir)]
+                assert hook["timeout"] == POLICY_HOOK_TIMEOUT_S
 
 
 def test_post_pass_does_not_mutate_input_and_is_idempotent(tmp_path: Path) -> None:

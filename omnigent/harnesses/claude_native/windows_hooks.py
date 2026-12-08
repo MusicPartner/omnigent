@@ -135,6 +135,20 @@ def _module_invocation(tokens: list[str]) -> tuple[int, int] | None:
     return None
 
 
+# The POSIX policy hook passes its shell-measured start time (``date +%s``) as this
+# option. An argv hook has no shell to expand it, and there is no curl relay hop on
+# Windows, so the Python hook's own start time is the equivalent deadline origin.
+_HOOK_STARTED_OPTION = "--hook-started-at"
+
+
+def _without_option(parts: list[str], option: str) -> list[str]:
+    """Return *parts* without the ``option VALUE`` pair."""
+    if option not in parts[:-1]:
+        return parts
+    at = parts.index(option)
+    return [*parts[:at], *parts[at + 2 :]]
+
+
 def _supported_prefix(command: str, prefix: list[str]) -> bool:
     """Whether *prefix* only pins ``TMPDIR`` or pipes stdin into a relay fallback."""
     if len(prefix) >= 2 and prefix[-2] == "env" and prefix[-1].startswith(_TMPDIR_PIN_PREFIX):
@@ -179,7 +193,7 @@ def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) 
             logger.warning("No Windows rewrite for POSIX-only Claude hook command: %s", command)
         return entry
     start, end = located
-    parts = [python, *tokens[start + 1 : end]]
+    parts = _without_option([python, *tokens[start + 1 : end]], _HOOK_STARTED_OPTION)
     for index, token in enumerate(parts[:-1]):
         if token == "--bridge-dir":
             parts[index + 1] = str(bridge_dir)

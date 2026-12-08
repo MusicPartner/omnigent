@@ -1541,6 +1541,15 @@ MARKER_ENTRIES = (
         "a denied first message now deletes the new session instead of naming it "
         "(covered by tests/cli/test_session_create_fork.py, W-196)",
     ),
+    *(
+        MarkerEntry(
+            f"tests/test_native_policy_hook.py::test_policy_hook_absolute_deadline[trickle-{kind}]",
+            "posix_only",
+            "the test server catches only BrokenPipe/ConnectionReset; a closed Windows "
+            "socket raises ConnectionAbortedError, so the disconnect is never observed",
+        )
+        for kind in ("claude", "kimi")
+    ),
 )
 # W-224: Windows installs Claude and Hermes with their PowerShell installers, not bash.
 MARKER_ENTRIES = (
@@ -1733,3 +1742,26 @@ def _cmd_launcher_for_upstream_mechanics_tests(
     nodeid = request.node.nodeid.replace("\\", "/")
     if any(nodeid.startswith(prefix) for prefix in _CMD_LAUNCHER_MECHANICS_TESTS):
         monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "cmd")
+
+
+# Upstream hook-deadline tests script clocks and servers around Claude's default 600 s
+# hook timeout; the fork's day-long timeout (policy_hook_timeout) would move that deadline.
+_DEFAULT_HOOK_TIMEOUT_TESTS = (
+    "tests/test_native_policy_hook.py::",
+    "tests/harnesses/claude_native/test_claude_native_hook.py::",
+    "tests/harnesses/claude_native/test_claude_native_bridge.py::",
+)
+
+
+@pytest.fixture(autouse=True)
+def _default_claude_hook_timeout_for_upstream_deadline_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run upstream hook-deadline tests against Claude's default 600 s hook timeout."""
+    nodeid = request.node.nodeid.replace("\\", "/")
+    if not any(nodeid.startswith(prefix) for prefix in _DEFAULT_HOOK_TIMEOUT_TESTS):
+        return
+    from omnigent.harnesses.claude_native import bridge, hook
+
+    monkeypatch.setattr(bridge, "_CLAUDE_POLICY_HOOK_TIMEOUT_S", 600.0)
+    monkeypatch.setattr(hook, "_CLAUDE_POLICY_HOOK_TIMEOUT_S", 600.0)
