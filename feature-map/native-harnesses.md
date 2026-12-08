@@ -39,6 +39,13 @@ implements them separately, so a fix for one harness does not reach the others.
 - `pi-host-mcp`: managed Pi sessions (pi-native with an Omnigent provider, and the
   Pi gateway executor) also get the MCP servers configured for Claude Code, Codex
   and Cursor; the user's own `~/.pi/agent/mcp.json` entries win and it is not written.
+- `host-runner-flags`: `omnigent features` lists the release flags this version knows,
+  where each is set on this host and what the host's runners get; `omnigent features
+  set <name>` / `unset <name>` check the name against the installed version and save
+  it in the Windows user environment (elsewhere they print the `export` line). Restart
+  the host afterwards; runner flags such as `pi_claude_plugins` reach runners that way.
+- `windows-prerequisites`: on Windows, `omnigent prerequisites` checks psmux and the agent
+  CLIs on the host; with `--fix` it installs or upgrades them for the current user.
 - `pi-claude-plugins`: with `OMNIGENT_FEATURES=pi_claude_plugins` in the environment of
   the host or runner process that launches Pi, managed Pi sessions (pi-native and the
   Pi gateway executor) load the skills, `/<plugin>:<command>` (the command name is the
