@@ -44,9 +44,10 @@ SERVICES_PR = "https://dev.azure.com/org/project/_git/repo/pullrequest/42"
 
 @pytest.fixture(autouse=True)
 def configured(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Configure one Server with a /tfs prefix and no ambient plugins."""
+    """Configure one Server with a /tfs prefix, the feature on, and no ambient plugins."""
     monkeypatch.setattr(metadata, "entry_points", lambda **_: ())
     monkeypatch.setenv(HOSTS_ENV, "devops.example.com/tfs")
+    monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
     monkeypatch.delenv("AZURE_DEVOPS_EXT_PAT", raising=False)
     reset_for_tests()
     yield

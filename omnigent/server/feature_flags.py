@@ -71,6 +71,7 @@ class Feature(StrEnum):
     PROJECT_CONNECTIONS = "project_connections"
     ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
     RUNNER_POOL = "runner_pool"
+    AZURE_DEVOPS_SERVER = "azure_devops_server"
 
 
 class FeatureIntent(StrEnum):
@@ -424,6 +425,16 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
     FeatureDefinition(
         feature=Feature.RUNNER_POOL,
         description="Keep pre-started idle runner processes on a Windows host",
+        owner="runner",
+        review_by_release="0.27.0",
+        frontend_visible=False,
+    ),
+    FeatureDefinition(
+        feature=Feature.AZURE_DEVOPS_SERVER,
+        description=(
+            "Recognize on-premises Azure DevOps Server hosts listed in "
+            "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS"
+        ),
         owner="runner",
         review_by_release="0.27.0",
         frontend_visible=False,

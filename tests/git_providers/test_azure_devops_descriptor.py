@@ -370,6 +370,7 @@ def test_other_hosts_do_not_match(host: str) -> None:
 
 
 def test_configured_hosts_are_claimed_as_server_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
     monkeypatch.setenv(
         "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS", "ado.example.test, Other.Example.Test"
     )

@@ -96,7 +96,9 @@ or `az repos`.
 
 ## Azure DevOps Server (on premises)
 
-Servers are recognized only when you list them. Set
+Servers are recognized only when you turn on the `azure_devops_server` release feature
+(default off; add `azure_devops_server` to `OMNIGENT_FEATURES` on the server and the host) and
+list them. With the feature off the variable below is ignored. Set
 `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS` on the host to a comma-separated list
 of entries in the form `host[:port][/prefix][@api-version]`:
 

@@ -2,6 +2,9 @@
 
 Status: investigated 2026-12-06, not started. Tracked as W-185 in `OPEN-WORK.md`.
 
+Ships behind the `azure_devops_server` release flag, default off (`OMNIGENT_FEATURES=azure_devops_server`
+on the server and the host). With it off, `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS` is ignored.
+
 ## Summary
 
 Feasible, and almost all of it fits inside the existing Azure DevOps provider, so it is a
@@ -64,7 +67,8 @@ Plain git keeps working unchanged.
 
 ## Proposed design
 
-1. **Configured Server hosts.** Reuse `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS` for Server
+1. **Configured Server hosts.** Reuse `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS` (read only while
+   the `azure_devops_server` flag is on) for Server
    hosts, with an optional `/tfs` prefix and API version per host. `matches_host` also
    accepts configured hosts, the way the GitLab provider does.
 2. **Repository identity.** `AzureRepo` gains `base_url` and `collection`. The Services

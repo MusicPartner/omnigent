@@ -84,7 +84,10 @@ should also recover. This is separate from provider authentication failures.
 - Agent comments belong to the session. Publishing inline reviews to Azure
   DevOps is unsupported; the GitHub destination is unavailable for these requests.
 - An authenticated PAT does not require the Azure CLI. Managed sandbox credential
-  provisioning and Azure DevOps Server on premises are separate features.
+  provisioning is a separate feature.
+- Azure DevOps Server (on premises, Windows fork): behind the `azure_devops_server` release flag,
+  default off (`OMNIGENT_FEATURES=azure_devops_server` on the server and host). Configure hosts with
+  `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS`; off, that variable is ignored. See `docs/AZURE_DEVOPS.md`.
 - Linked requests outside the checkout can show a summary but have no local
   diff. Missing commits may finish fetching in the background; refresh to retry.
 - Mocked browser evidence proves rendering and interaction, not live account
