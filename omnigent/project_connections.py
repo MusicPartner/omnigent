@@ -450,11 +450,26 @@ def _has_flag(args: Sequence[str], flags: Sequence[str]) -> bool:
 #: Session label naming the harness family whose project connection routes the session.
 PROJECT_CONNECTION_LABEL_KEY = "omnigent.project_connection"
 
-# Model credentials the harness would otherwise pick up from its environment.
-# A routed session carries its credential in the connection, so these are removed.
+#: Claude Code endpoint and provider switches: any of them sends a session's
+#: requests, and its connection's key, somewhere other than the connection says.
+CLAUDE_ENDPOINT_ENV = (
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+)
+
+# Model credentials and endpoints the harness would otherwise pick up from its
+# environment. A routed session takes both from its connection, so these are removed.
 _AMBIENT_CREDENTIALS: dict[str, tuple[str, ...]] = {
-    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"),
-    "codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
+    "claude": (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        *CLAUDE_ENDPOINT_ENV,
+    ),
+    "codex": ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"),
 }
 
 

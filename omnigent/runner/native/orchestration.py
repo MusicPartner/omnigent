@@ -103,9 +103,11 @@ from omnigent.project_connections import (
 from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
 from omnigent.runner.managed_connection_delivery import (
     claude_env,
+    claude_settings_env,
     codex_config_overrides,
     codex_env,
     fetch_managed_connection,
+    pin_claude_settings_env,
 )
 from omnigent.runner.memory_guidance import (
     claude_memory_import_note,
@@ -10457,12 +10459,13 @@ async def _auto_create_claude_terminal(
     launch_command = resolve_harness_command("claude-native", default="claude", cfg=_harness_cfg)
     # A managed connection's key is fetched here and reaches only this terminal's env.
     managed_claude_env: dict[str, str] = {}
+    managed_settings_env: dict[str, str] = {}
     if launch_metadata.managed_connection:
-        managed_claude_env = claude_env(
-            await fetch_managed_connection(
-                launch_metadata.managed_connection, session_id=session_id, server_url=server_url
-            )
+        delivered = await fetch_managed_connection(
+            launch_metadata.managed_connection, session_id=session_id, server_url=server_url
         )
+        managed_claude_env = claude_env(delivered)
+        managed_settings_env = claude_settings_env(delivered)
     claude_terminal_env_unset = [
         *_claude_terminal_env_unset(claude_config),
         *(
@@ -10555,6 +10558,8 @@ async def _auto_create_claude_terminal(
         # actually route; otherwise every submit would pay its round trip.
         turn_routing=_claude_turn_router is not None,
     )
+    # No user or repository settings file can redirect the managed key elsewhere.
+    pin_claude_settings_env(claude_args, managed_settings_env)
     skill_overlay = claude_agents_skill_overlay(bridge_dir)
     trusted_added_dirs = (skill_overlay,) if str(skill_overlay) in claude_args else ()
 

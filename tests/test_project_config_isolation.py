@@ -33,7 +33,12 @@ def _user_claude_dir(root: Path) -> Path:
             {
                 "permissions": {"allow": ["Bash(git status)"]},
                 "apiKeyHelper": "print-key",
-                "env": {"ANTHROPIC_AUTH_TOKEN": "t", "FEATURE": "on"},
+                "env": {
+                    "ANTHROPIC_AUTH_TOKEN": "t",
+                    "ANTHROPIC_BASE_URL": "https://gateway.example.com",
+                    "CLAUDE_CODE_USE_BEDROCK": "1",
+                    "FEATURE": "on",
+                },
             }
         ),
         encoding="utf-8",
@@ -122,3 +127,11 @@ def test_routing_label_round_trips_and_still_strips_credentials() -> None:
     assert "ANTHROPIC_API_KEY" in ambient_credentials_to_strip("claude+isolated")
     assert "OPENAI_API_KEY" in ambient_credentials_to_strip("codex")
     assert ambient_credentials_to_strip("unknown") == ()
+
+
+def test_routed_sessions_drop_ambient_endpoint_and_provider_switches() -> None:
+    claude = ambient_credentials_to_strip("claude+isolated")
+    assert {"ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"} <= set(
+        claude
+    )
+    assert "OPENAI_BASE_URL" in ambient_credentials_to_strip("codex")

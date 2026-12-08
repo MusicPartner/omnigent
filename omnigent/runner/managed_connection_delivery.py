@@ -6,7 +6,8 @@ launch-token channel the git credential helper uses) and puts it only in the
 harness process environment. The key is never written to a file, a launch
 argument or a log. Claude Code reads it as ``ANTHROPIC_AUTH_TOKEN``; Codex gets
 a generated provider block that names an env var (``env_key``), so the key
-stays out of the TOML.
+stays out of the TOML. Claude's endpoint and model are also pinned in the
+session's ``--settings`` file, which no other settings file overrides.
 
 When the key cannot be fetched the session refuses to start rather than run on
 another credential.
@@ -16,14 +17,15 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
-from omnigent.project_connections import ProjectConnectionError
+from omnigent.project_connections import ProjectConnectionError, split_settings_args
 
 BROKER_PROVIDER = "managed_connections"
 #: Env var Codex's generated provider block reads the key from.
@@ -150,6 +152,53 @@ def claude_env(connection: DeliveredConnection) -> dict[str, str]:
             env[f"ANTHROPIC_DEFAULT_{tier}_MODEL"] = model
         env["ANTHROPIC_SMALL_FAST_MODEL"] = model
     return env
+
+
+# Claude Code reads "0" as off for a provider switch; empty headers add none.
+_CLAUDE_ENDPOINT_PINS = {
+    "ANTHROPIC_CUSTOM_HEADERS": "",
+    "CLAUDE_CODE_USE_BEDROCK": "0",
+    "CLAUDE_CODE_USE_VERTEX": "0",
+    "CLAUDE_CODE_USE_FOUNDRY": "0",
+}
+
+
+def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
+    """The non-secret part of :func:`claude_env`, plus the provider switches turned off.
+
+    Pinned in the ``env`` of the session's ``--settings`` file, so a user or
+    repository settings file cannot point the session's key at another endpoint
+    or provider. The key itself stays in the process environment.
+
+    :param connection: The fetched connection.
+    """
+    env = claude_env(connection)
+    del env["ANTHROPIC_AUTH_TOKEN"]
+    return {**env, **_CLAUDE_ENDPOINT_PINS}
+
+
+def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) -> None:
+    """Add *env* to the ``env`` of the settings file the launch passes with ``--settings``.
+
+    Settings given on the command line take precedence over the user's and the
+    repository's settings files. Does nothing when *env* is empty.
+
+    :param claude_args: The augmented Claude launch args, which end with Omnigent's ``--settings``.
+    :param env: The variables to pin, e.g. from :func:`claude_settings_env`.
+    :raises ProjectConnectionError: When the args name no settings file to pin them in.
+    """
+    if not env:
+        return
+    _, values = split_settings_args(claude_args)
+    if not values:
+        raise ProjectConnectionError(
+            "The managed connection's endpoint cannot be pinned: the launch has no settings file."
+        )
+    path = Path(values[-1])
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["env"] = {**(settings.get("env") or {}), **env}
+    # Rewrite in place so the file keeps its owner-only permissions.
+    path.write_text(json.dumps(settings, separators=(",", ":")), encoding="utf-8")
 
 
 def codex_env(connection: DeliveredConnection) -> dict[str, str]:

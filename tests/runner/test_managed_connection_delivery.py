@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import tomllib
+from pathlib import Path
 
 import httpx
 import pytest
@@ -13,9 +15,11 @@ from omnigent.runner.managed_connection_delivery import (
     CODEX_PROVIDER_ID,
     DeliveredConnection,
     claude_env,
+    claude_settings_env,
     codex_config_overrides,
     codex_env,
     fetch_managed_connection,
+    pin_claude_settings_env,
 )
 
 KEY = "sk-live-1234567890abcdef"
@@ -135,6 +139,40 @@ def test_claude_env_routes_every_tier_through_the_default_model_with_an_empty_ap
         )
     } == {"main"}
     assert "ANTHROPIC_MODEL" not in claude_env(_connection(()))
+
+
+def test_claude_settings_env_pins_the_endpoint_and_switches_without_the_key() -> None:
+    env = claude_settings_env(_connection())
+    assert KEY not in env.values()
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/router"
+    assert env["ANTHROPIC_MODEL"] == "main"
+    assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["CLAUDE_CODE_USE_BEDROCK"] == env["CLAUDE_CODE_USE_VERTEX"] == "0"
+
+
+def test_pin_writes_the_endpoint_into_the_generated_settings_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.harnesses.claude_native import bridge
+
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
+    args = bridge.augment_claude_args(("--model", "main"), bridge_dir=tmp_path / "conv_pin")
+    settings_path = Path(args[args.index("--settings") + 1])
+    hooks = json.loads(settings_path.read_text(encoding="utf-8"))["hooks"]
+
+    pin_claude_settings_env(args, claude_settings_env(_connection()))
+
+    written = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert written["hooks"] == hooks
+    assert written["env"]["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/router"
+    assert written["env"]["CLAUDE_CODE_USE_BEDROCK"] == "0"
+    assert KEY not in settings_path.read_text(encoding="utf-8")
+
+
+def test_pin_without_env_leaves_args_alone_and_without_settings_refuses() -> None:
+    pin_claude_settings_env(["--model", "main"], {})
+    with pytest.raises(ProjectConnectionError, match="no settings file"):
+        pin_claude_settings_env(["--model", "main"], {"ANTHROPIC_BASE_URL": "x"})
 
 
 def test_codex_provider_block_names_the_env_var_and_never_holds_the_key() -> None:

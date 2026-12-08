@@ -3,7 +3,8 @@
 A routed session must not see the user's own sign-in, so it gets its own
 config directory: Claude's ``CLAUDE_CONFIG_DIR``, or the Codex session home the
 harness already stages. The user's non-secret settings (permissions, plugins,
-user MCP servers, instructions) are carried over; credential files never are.
+user MCP servers, instructions) are carried over; credential files and endpoint
+or provider overrides never are.
 The directories are owner-only.
 """
 
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent.inner.windows_private_path import protect_private_path
+from omnigent.project_connections import CLAUDE_ENDPOINT_ENV
 
 CLAUDE_CONFIG_DIR_NAME = "claude-config"
 
@@ -74,6 +76,7 @@ def _without_credentials(settings: Mapping[str, Any]) -> dict[str, Any]:
             name: value
             for name, value in env.items()
             if not any(marker in str(name).upper() for marker in _SECRET_ENV_MARKERS)
+            and name not in CLAUDE_ENDPOINT_ENV
         }
     return kept
 
@@ -92,9 +95,9 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
     """Create or refresh a private Claude config directory from the user's own.
 
     Carries instructions, commands, agents, skills, plugins, the settings file
-    (minus credential helpers and secret ``env`` entries) and the user-level MCP
-    servers. Never copies ``.credentials.json`` or the account in ``.claude.json``.
-    State Claude wrote into *target* (trust, onboarding) is kept.
+    (minus credential helpers, secret ``env`` entries and endpoint overrides) and
+    the user-level MCP servers. Never copies ``.credentials.json`` or the account
+    in ``.claude.json``. State Claude wrote into *target* (trust, onboarding) is kept.
 
     :param target: The private directory, e.g. ``<bridge_dir>/claude-config``.
     :param source: The user's Claude config directory.
