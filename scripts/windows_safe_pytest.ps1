@@ -94,6 +94,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/host/test_windows_stale_temp_dirs.py',
     'tests/runner/test_native_psmux_gates.py',
     'tests/policies/test_windows_shell_policies.py',
+    'tests/policies/test_blast_radius_indirect_deletes.py',
     'tests/runtime/policies/test_ask_reason_repeats.py',
     'tests/inner/test_codex_sdk_policy_hook.py',
     'tests/inner/test_codex_sdk_question.py',

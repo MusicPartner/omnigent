@@ -3,7 +3,9 @@
 The built-in shell policies parse bash only. This module turns a Windows-shaped
 command into POSIX-equivalent command strings the existing policy logic already
 classifies (``Remove-Item -Recurse C:\\x`` becomes ``rm -rf /x``), and reports what
-it cannot analyse. It is platform-neutral: policies run on the server, which may
+it cannot analyse. Deletes run through ``find -delete`` / ``find -exec rm`` or an
+interpreter one-liner (``python -c "shutil.rmtree(p)"``) become ``rm -rf`` too, in
+any shell. It is platform-neutral: policies run on the server, which may
 be Linux, so nothing here keys on the host OS.
 """
 
@@ -142,6 +144,26 @@ _CMD_RUN_FLAG = re.compile(r"^/[ckr]", re.I)
 _CD_GLUED = re.compile(r"^(?P<verb>cd|chdir)(?=\.\.|[\\/])", re.I)
 _SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
 _DRIVE_ARGUMENT = re.compile(r"^[A-Za-z]:")
+
+# ``find`` actions that run a command per match, and the commands that delete what they get.
+_FIND_EXEC_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_FIND_LEADING_OPTIONS = re.compile(r"^-(?:[HLP]+|D|O\d*)$")
+_DELETE_COMMANDS = _REMOVE_VERBS | {"unlink", "shred"}
+# Interpreters that run a code string, and the flag that passes it, e.g. ``python -c '...'``.
+_CODE_FLAGS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (re.compile(r"^(?:python[\d.]*w?|py|pypy\d*)$"), re.compile(r"^-[A-Za-z]*c$")),
+    (re.compile(r"^(?:node|nodejs)$"), re.compile(r"^(?:-p?e|-p|--eval|--print)$")),
+    (re.compile(r"^(?:perl|ruby)$"), re.compile(r"^-[A-Za-z]*[eE]$")),
+)
+_NODE_INLINE_CODE = re.compile(r"^--(?:eval|print)=(?P<code>.*)$", re.S)
+# File and directory delete APIs of those interpreters and .NET.
+_DELETE_API = re.compile(
+    r"rmtree|remove_tree|removedirs|\brm_r|\bfs(?:\.promises)?\.(?:rm|rmdir|unlink)\b"
+    r"|rmsync|rmdirsync|unlinksync|\bunlink\b|\brmdir\b|\bos\.remove\b"
+    r"|fileutils\.(?:rm|remove)\w*|\b(?:file|directory)\s*\]?\s*(?:::|\.)\s*delete\b"
+    r"|remove-item|\brm\s+-\w*r",
+    re.I,
+)
 
 
 @dataclass
@@ -591,6 +613,64 @@ def _map_statement(
         has_path_head = re.search(r"[\\/]", tokens[0]) is not None
         if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
             analysis.commands.append(shlex.join([name, *converted]))
+        _map_indirect_delete(name, arguments, analysis, depth)
+
+
+def _map_indirect_delete(
+    name: str, arguments: list[str], analysis: ShellAnalysis, depth: int
+) -> None:
+    """Add the recursive delete a ``find`` action or an interpreter one-liner performs.
+
+    ``find x -delete`` / ``find x -exec rm {} +`` delete everything under ``x``, so they
+    are judged as ``rm -rf x``. Interpreter code such as ``python -c "shutil.rmtree(p)"``
+    deletes a target this parser cannot name, so it is judged like
+    ``Remove-Item -Recurse $path``: a recursive delete of an unknown target.
+    """
+    if name == "find" and _find_deletes(arguments, analysis, depth):
+        _map_remove("rm", ["-Recurse", "--", *(_find_roots(arguments) or ["."])], analysis)
+    elif any(map(_DELETE_API.search, _interpreter_code(name, arguments))):
+        analysis.commands.append("rm -rf")
+
+
+def _find_roots(arguments: list[str]) -> list[str]:
+    """Return the starting points of a ``find`` command line."""
+    index = 0
+    while index < len(arguments) and _FIND_LEADING_OPTIONS.match(arguments[index]):
+        index += 2 if arguments[index] == "-D" else 1
+    roots: list[str] = []
+    for token in arguments[index:]:
+        if token.startswith(("-", "(", "!", "\\(", "\\!")):
+            break
+        roots.append(token)
+    return roots
+
+
+def _find_deletes(arguments: list[str], analysis: ShellAnalysis, depth: int) -> bool:
+    """Whether ``find`` deletes what it matches; also judge any other ``-exec`` command."""
+    for index, token in enumerate(arguments):
+        if token == "-delete":
+            return True
+        if token in _FIND_EXEC_ACTIONS and index + 1 < len(arguments):
+            clause = arguments[index + 1 :]
+            if _command_name(clause[0]) in _DELETE_COMMANDS:
+                return True
+            if depth < _MAX_NESTING:
+                _map_statement(clause, analysis, depth + 1, False)
+    return False
+
+
+def _interpreter_code(name: str, arguments: list[str]) -> list[str]:
+    """Return the code strings an interpreter call runs inline, e.g. ``python -c CODE``."""
+    flag = next((flag for head, flag in _CODE_FLAGS if head.match(name)), None)
+    if flag is None:
+        return []
+    code: list[str] = []
+    for index, token in enumerate(arguments):
+        if flag.match(token) and index + 1 < len(arguments):
+            code.append(arguments[index + 1])
+        elif inline := _NODE_INLINE_CODE.match(token):
+            code.append(inline.group("code"))
+    return code
 
 
 def _is_recursive_flag(token: str) -> bool:
