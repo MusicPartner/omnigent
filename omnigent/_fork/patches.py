@@ -250,6 +250,8 @@ class _PatchingLoader:
 
     def exec_module(self, module: ModuleType) -> None:
         self._loader.exec_module(module)
+        # A reload re-executes into the same module object, so earlier marks are stale.
+        _APPLIED.difference_update({mark for mark in _APPLIED if mark[1] == id(module)})
         apply_to(module, self._fullname)
 
 

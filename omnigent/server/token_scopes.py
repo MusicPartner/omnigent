@@ -9,13 +9,31 @@ and the auth layer applies this check instead of the wider delegated allowlist.
 
 from __future__ import annotations
 
+import os
 import re
 
 CONNECTIONS_SCOPE = "connections"
+MACHINE_SCOPE_ENV = "OMNIGENT_MACHINE_SCOPE"
 
 _MANAGED = re.compile(r"/v1/managed-connections(/[^/]+)?")
 _PROJECT_READ = re.compile(r"/v1/projects(/[^/]+)?")
 _PROJECT_BINDING = re.compile(r"/v1/projects/[^/]+/connections/[^/]+")
+
+
+def machine_scope_from_env(default_scope: str) -> str:
+    """Read the authority of the minted tokens.
+
+    :param default_scope: The delegated scope, used when the variable is unset.
+    :returns: ``default_scope`` when unset, else the configured scope.
+    :raises RuntimeError: If the value is neither ``default_scope`` nor ``connections``.
+    """
+    scope = os.environ.get(MACHINE_SCOPE_ENV, "").strip().lower() or default_scope
+    if scope not in (default_scope, CONNECTIONS_SCOPE):
+        raise RuntimeError(
+            f"client-credentials: {MACHINE_SCOPE_ENV}={scope!r} must be {default_scope!r} or "
+            f"{CONNECTIONS_SCOPE!r}"
+        )
+    return scope
 
 
 def connections_scope_allows(method: str, path: str) -> bool:

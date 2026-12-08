@@ -5365,9 +5365,7 @@ def server(
         timeout_graceful_shutdown=SERVER_GRACEFUL_SHUTDOWN_TIMEOUT_S,
     )
     try:
-        from omnigent.host import windows_daemon as _wd
-
-        server_instance = _wd.with_shutdown_listener(ShutdownSignalingServer(_config))
+        server_instance = ShutdownSignalingServer(_config)
         if listener is not None:
             server_instance.run(sockets=[listener])
         else:

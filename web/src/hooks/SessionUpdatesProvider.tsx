@@ -1,3 +1,7 @@
+import {
+  observePendingElicitationCounts,
+  type PendingElicitationCounts,
+} from "./forkPendingElicitations";
 import { SidebarDataContext } from "./useSidebarData";
 import {
   ARCHIVED_PROJECT_NAMES_KEY,
@@ -61,10 +65,6 @@ import {
 import { resolveModalHost, sessionRoutingHostId } from "@/lib/sessionHost";
 import { sessionVisibility } from "@/lib/sessionVisibility";
 import { type SessionUpdatesFrame, sessionUpdatesSocket } from "@/lib/sessionUpdatesSocket";
-import {
-  observePendingElicitationCounts,
-  type PendingElicitationCounts,
-} from "./forkPendingElicitations";
 import { isTempConvId } from "@/lib/tempConversationId";
 
 // Coalesce bursts of watch-set recomputes into one push. 250 ms is short

@@ -13,6 +13,17 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register
 
+# Models sometimes print a multiple-choice question as plain text even when a
+# question tool is listed, so no question card reaches the user. Appended by
+# harnesses that expose such a tool (Codex SDK); the wording is conditional.
+USER_QUESTION_TOOL_INSTRUCTION = (
+    "Asking the user: when you need the user to choose between options or "
+    "answer a question and you have a question tool (for example "
+    "request_user_input or AskUserQuestion), call that tool instead of writing "
+    "the question and its options as plain text in your reply. Plain-text "
+    "questions are only for when no such tool is available."
+)
+
 _EXECUTOR = "omnigent.inner.codex_executor"
 
 

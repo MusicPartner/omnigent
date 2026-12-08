@@ -110,7 +110,7 @@ from omnigent.server.routes._oauth import (
     oauth_error,
 )
 from omnigent.server.routes.device_auth import DELEGATED_SCOPE, mint_delegated_token
-from omnigent.server.token_scopes import CONNECTIONS_SCOPE
+from omnigent.server.token_scopes import machine_scope_from_env
 from omnigent.stores.permission_store import PermissionStore
 
 _logger = logging.getLogger(__name__)
@@ -146,7 +146,6 @@ _CLIENT_ID_ENV = "OMNIGENT_MACHINE_CLIENT_ID"
 _CLIENT_SECRET_HASH_ENV = "OMNIGENT_MACHINE_CLIENT_SECRET_HASH"
 _SUB_ENV = "OMNIGENT_MACHINE_SUB"
 _TOKEN_TTL_ENV = "OMNIGENT_MACHINE_TOKEN_TTL"
-_SCOPE_ENV = "OMNIGENT_MACHINE_SCOPE"
 
 
 def _token_ttl_from_env() -> int:
@@ -177,21 +176,6 @@ def _token_ttl_from_env() -> int:
             "revocation, so the TTL is what bounds a stolen token"
         )
     return token_ttl
-
-
-def _scope_from_env() -> str:
-    """Read the authority of the minted tokens.
-
-    :returns: ``sessions`` when unset, else the configured scope.
-    :raises RuntimeError: If the value is neither ``sessions`` nor ``connections``.
-    """
-    scope = os.environ.get(_SCOPE_ENV, "").strip().lower() or DELEGATED_SCOPE
-    if scope not in (DELEGATED_SCOPE, CONNECTIONS_SCOPE):
-        raise RuntimeError(
-            f"client-credentials: {_SCOPE_ENV}={scope!r} must be {DELEGATED_SCOPE!r} or "
-            f"{CONNECTIONS_SCOPE!r}"
-        )
-    return scope
 
 
 @dataclass(frozen=True)
@@ -263,7 +247,7 @@ class MachineClientConfig:
             secret_hash=secret_hash.lower(),
             sub=sub,
             token_ttl_seconds=_token_ttl_from_env(),
-            scope=_scope_from_env(),
+            scope=machine_scope_from_env(DELEGATED_SCOPE),
         )
 
 

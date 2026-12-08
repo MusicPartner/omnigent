@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent._platform import IS_WINDOWS
 
 
 def _stop_spawned_daemon(original: Any, module: Any) -> Any:
@@ -44,6 +45,18 @@ def _run_host_with_shutdown(original: Any, module: Any) -> Any:
     from omnigent.host import windows_daemon
 
     return windows_daemon.run_host_with_windows_shutdown
+
+
+def _server_run(original: Any, module: Any) -> Any:
+    def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        parent_run = super(module.ShutdownSignalingServer, self).run
+        if not IS_WINDOWS:
+            return parent_run(*args, **kwargs)
+        from omnigent.inner.windows_shutdown_cli import run_server
+
+        return run_server(self, lambda: parent_run(*args, **kwargs))
+
+    return run
 
 
 def _sweep_gone_session_runners(original: Any, module: Any) -> Any:
@@ -114,6 +127,16 @@ register(
         _run_host_with_shutdown,
         None,
         "export the Windows host shutdown runner",
+        create=True,
+    )
+)
+register(
+    Patch(
+        "omnigent.server.graceful_shutdown",
+        "ShutdownSignalingServer.run",
+        _server_run,
+        None,
+        "drain the server lifespan when Windows requests shutdown",
         create=True,
     )
 )

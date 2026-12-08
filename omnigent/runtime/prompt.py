@@ -65,17 +65,6 @@ WORKSPACE_IMAGE_INSTRUCTION = (
     "remote image URLs and files outside the workspace cannot be displayed."
 )
 
-# Models sometimes print a multiple-choice question as plain text even when a
-# question tool is listed, so no question card reaches the user. Appended by
-# harnesses that expose such a tool (Codex SDK); the wording is conditional.
-USER_QUESTION_TOOL_INSTRUCTION = (
-    "Asking the user: when you need the user to choose between options or "
-    "answer a question and you have a question tool (for example "
-    "request_user_input or AskUserQuestion), call that tool instead of writing "
-    "the question and its options as plain text in your reply. Plain-text "
-    "questions are only for when no such tool is available."
-)
-
 
 def _framework_instructions_for(spec: AgentSpec) -> list[str]:
     """
