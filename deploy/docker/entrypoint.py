@@ -463,6 +463,12 @@ def build_app(resolved_config: _ResolvedConfig | None = None) -> _BuiltApp:
 
     mcp_registry = build_mcp_registry_from_env(database_url)
 
+    # Server-managed gateway connections, as `omnigent server` builds them: present when
+    # a credential cipher is configured (the local key file is created on first start).
+    from omnigent.managed_connections import build_managed_connections
+
+    managed_connections = build_managed_connections(database_url)
+
     app = create_app(
         host_session_recovery=True,
         agent_store=agent_store,
@@ -493,6 +499,7 @@ def build_app(resolved_config: _ResolvedConfig | None = None) -> _BuiltApp:
         mcp_registry=mcp_registry,
         databricks_config=databricks_config,
         databricks_store=databricks_store,
+        managed_connections=managed_connections,
     )
 
     log_capabilities(sandbox_config, github_config, github_store)

@@ -374,6 +374,7 @@ jobs:
           tests/terminals/test_windows_psmux_orphans.py
           tests/cli/test_windows_prerequisites.py
           tests/cli/test_features_cli.py
+          tests/deploy/test_docker_entrypoint_managed_connections_fork.py
           tests/cli/test_windows_token_lock_timeout_fork.py
           tests/host/test_local_server_windows_binds.py
           tests/test_attachment_text_decoding.py
