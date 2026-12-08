@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from omnigent.stores.artifact_store import ArtifactStore
+from omnigent.windows_file_locks import replace_with_retry, wrap_retry_on_sharing_violation
 
 
 class LocalArtifactStore(ArtifactStore):
@@ -40,6 +41,7 @@ class LocalArtifactStore(ArtifactStore):
         super().__init__(storage_location)
         self._root = Path(storage_location)
         self._root.mkdir(parents=True, exist_ok=True)
+        self._resolved_root = self._root.resolve()
 
     def _resolve(self, key: str) -> Path:
         """
@@ -63,11 +65,24 @@ class LocalArtifactStore(ArtifactStore):
         ):
             raise ValueError(f"invalid artifact key: {key!r}")
 
-        # Join validated parts with OS-native separator
-        resolved = (self._root / Path(*parts)).resolve()
-        if not resolved.is_relative_to(self._root.resolve()):
+        # Resolve the parent directory and only a leaf that is a symlink: resolving a
+        # regular leaf fails on Windows while a concurrent writer replaces that file.
+        path = Path(os.path.normpath(self._resolved_root / Path(*parts)))
+        contained = path.is_relative_to(self._resolved_root) and (
+            path.parent.resolve().is_relative_to(self._resolved_root)
+        )
+        if contained and self._is_symlink(path):
+            contained = path.resolve().is_relative_to(self._resolved_root)
+        if not contained:
             raise ValueError(f"artifact key escapes root directory: {key!r}")
-        return resolved
+        return path
+
+    @staticmethod
+    def _is_symlink(path: Path) -> bool:
+        try:
+            return path.is_symlink()
+        except OSError:
+            return False
 
     # ── ArtifactStore interface ──────────────────────────────
 
@@ -92,7 +107,8 @@ class LocalArtifactStore(ArtifactStore):
         tmp_path = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         try:
             tmp_path.write_bytes(data)
-            os.replace(tmp_path, path)
+            # Windows refuses a replace while another writer or reader holds the target.
+            replace_with_retry(str(tmp_path), path)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
@@ -107,9 +123,11 @@ class LocalArtifactStore(ArtifactStore):
         :raises KeyError: If no file exists at the resolved path.
         """
         path = self._resolve(key)
-        if not path.exists():
-            raise KeyError(key)
-        return path.read_bytes()
+        try:
+            # A read racing a Windows replace gets PermissionError; wait it out.
+            return wrap_retry_on_sharing_violation(path.read_bytes)()
+        except FileNotFoundError:
+            raise KeyError(key) from None
 
     def delete(self, key: str) -> None:
         """
