@@ -1542,6 +1542,24 @@ MARKER_ENTRIES = (
         "(covered by tests/cli/test_session_create_fork.py, W-196)",
     ),
 )
+# W-224: Windows installs Claude and Hermes with their PowerShell installers, not bash.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/onboarding/test_harness_install.py::{name}",
+            "posix_only",
+            "asserts the bash curl installer, which Windows replaces with the vendor "
+            "PowerShell installer (covered by tests/onboarding/test_fork_harness_cli.py)",
+        )
+        for name in (
+            "test_claude_installs_via_anthropic_native_installer",
+            "test_hermes_install_spec_has_actionable_vendor_installer",
+            "test_try_install_harness_cli_missing_npm",
+            "test_install_harness_cli_runs_hermes_installer_then_rechecks",
+        )
+    ),
+)
 
 
 def _matches(nodeid: str, target: str) -> bool:
