@@ -852,6 +852,11 @@ class _CodexNativeLaunchConfig:
     fork_carry_history: bool
     bypass_sandbox: bool
     plan_mode: bool = False
+    #: Family of the project connection that routes the session; its ambient
+    #: model credentials are removed from the launch.
+    project_connection: str | None = None
+    #: Managed connection whose key the runner fetches through the credential broker.
+    managed_connection: str | None = None
     auto_harness: bool = False
     routing_enabled: bool = False
     turn_routing: bool = False
@@ -860,11 +865,6 @@ class _CodexNativeLaunchConfig:
     #: The session is a child whose replies its parent receives, so one-time user
     #: offers are left to top-level sessions.
     has_parent: bool = False
-    #: Family of the project connection that routes the session; its ambient
-    #: model credentials are removed from the launch.
-    project_connection: str | None = None
-    #: Managed connection whose key the runner fetches through the credential broker.
-    managed_connection: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1680,18 +1680,18 @@ async def _codex_native_launch_config(
         fork_carry_history=fork_carry_history,
         bypass_sandbox=bypass_sandbox,
         plan_mode=plan_mode,
-        auto_harness=routing_class.auto_harness,
-        routing_enabled=routing_class.routing_enabled,
-        turn_routing=routing_class.turn_routing,
-        reasoning_effort=reasoning_effort,
-        bridge_id=bridge_id,
-        has_parent=bool(snapshot.get("parent_session_id")),
         project_connection=(
             labels.get(PROJECT_CONNECTION_LABEL_KEY) if isinstance(labels, dict) else None
         ),
         managed_connection=(
             labels.get(MANAGED_CONNECTION_LABEL_KEY) if isinstance(labels, dict) else None
         ),
+        auto_harness=routing_class.auto_harness,
+        routing_enabled=routing_class.routing_enabled,
+        turn_routing=routing_class.turn_routing,
+        reasoning_effort=reasoning_effort,
+        bridge_id=bridge_id,
+        has_parent=bool(snapshot.get("parent_session_id")),
     )
 
 
@@ -9438,6 +9438,11 @@ class _ClaudeSessionLaunchMetadata:
     model_override: str | None = None
     terminal_launch_args: list[str] | None = None
     external_session_id: str | None = None
+    #: Family of the project connection that routes the session; its ambient
+    #: model credentials are removed from the launch.
+    project_connection: str | None = None
+    #: Managed connection whose key the runner fetches through the credential broker.
+    managed_connection: str | None = None
     fork_source_external_id: str | None = None
     fork_carry_history: bool = False
     #: The session's own recorded cost, which a cold resume restores into Claude.
@@ -9461,11 +9466,6 @@ class _ClaudeSessionLaunchMetadata:
     #: The session is a child (sub-agent, worker or side chat) whose replies its
     #: parent receives, so one-time user offers are left to top-level sessions.
     has_parent: bool = False
-    #: Family of the project connection that routes the session; its ambient
-    #: model credentials are removed from the launch.
-    project_connection: str | None = None
-    #: Managed connection whose key the runner fetches through the credential broker.
-    managed_connection: str | None = None
 
 
 def _claude_launch_metadata_from_envelope(
@@ -9493,14 +9493,14 @@ def _claude_launch_metadata_from_envelope(
         model_override=snapshot.model_override,
         terminal_launch_args=snapshot.terminal_launch_args,
         external_session_id=snapshot.external_session_id,
+        project_connection=snapshot.labels.get(PROJECT_CONNECTION_LABEL_KEY),
+        managed_connection=snapshot.labels.get(MANAGED_CONNECTION_LABEL_KEY),
         fork_source_external_id=(
             fork_source if isinstance(fork_source, str) and fork_source else None
         ),
         fork_carry_history=snapshot.labels.get(FORK_CARRY_HISTORY_LABEL_KEY) == "1",
         resume_cost_usd=snapshot.own_cost_usd,
         has_parent=bool(snapshot.parent_session_id),
-        project_connection=snapshot.labels.get(PROJECT_CONNECTION_LABEL_KEY),
-        managed_connection=snapshot.labels.get(MANAGED_CONNECTION_LABEL_KEY),
     )
 
 
@@ -9564,14 +9564,14 @@ async def _load_legacy_claude_launch_metadata(
             if isinstance(external_session_id, str) and external_session_id
             else None
         ),
+        project_connection=labels.get(PROJECT_CONNECTION_LABEL_KEY),
+        managed_connection=labels.get(MANAGED_CONNECTION_LABEL_KEY),
         fork_source_external_id=(
             fork_source if isinstance(fork_source, str) and fork_source else None
         ),
         fork_carry_history=labels.get(FORK_CARRY_HISTORY_LABEL_KEY) == "1",
         resume_cost_usd=_claude_resume_cost_from_snapshot(snapshot),
         has_parent=bool(snapshot.get("parent_session_id")),
-        project_connection=labels.get(PROJECT_CONNECTION_LABEL_KEY),
-        managed_connection=labels.get(MANAGED_CONNECTION_LABEL_KEY),
     )
     from omnigent.harnesses.claude_native.bridge import claude_launch_permission_mode
 
