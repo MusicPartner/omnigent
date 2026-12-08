@@ -75,7 +75,7 @@ from omnigent.db.utils import (
 from omnigent.entities import Project
 from omnigent.factory.session_ids import UUID_SESSION_IDS, SessionIdCodec, public_session_id
 from omnigent.factory.stages import STAGES_MAX
-from omnigent.factory.ticket_kinds import project_kinds
+from omnigent.factory.ticket_kinds import is_kind_id, project_kinds
 from omnigent.stores.project_store.sqlalchemy_store import project_entity
 from omnigent.util.uuid import parse_uuid as parse_id
 
@@ -103,6 +103,9 @@ NOTIFICATION_DIGEST_PENDING = 7
 NOTIFICATION_BATCH_PENDING = 8
 NOTIFICATION_SINGLETON_PENDING = 9
 HANDOFF_PAYLOAD_KEY = "notification_handoff"
+#: Where an event's payload stores its actor's level cap (see :attr:`EventActor.level_cap`).
+#: Only the store reads and writes it, so no reader of an event's payload sees it.
+ACTOR_LEVEL_CAP_PAYLOAD_KEY = "actor_level_cap"
 # Readers must hide this key before digest workers begin writing frozen manifests.
 BATCH_PAYLOAD_KEY = "notification_batch"
 BATCH_TEXT_MAX_BYTES = 8192
@@ -147,7 +150,7 @@ RELATED_IDS_MAX = 32
 #: Rows each delete transaction removes.
 DELETE_BATCH = 200
 #: The fields tickets filter on, each with its own index.
-FILTER_FIELDS = ("owner",)
+FILTER_FIELDS = ("owner", "kind")
 #: The filter value that selects tickets without one (SQL NULL). No owner id is empty, so
 #: it can't collide with a real value.
 FILTER_NULL = ""
@@ -234,14 +237,16 @@ class FilterLanes:
     has_more: bool
 
 
-def ticket_filter(*, owner: str | None = None) -> TicketFilter | None:
-    """The owner filter given, in its stored form, or ``None`` when there's none.
-
-    An empty value (:data:`FILTER_NULL`) selects tickets without an owner; any other value
-    matches the canonical id exactly, as :func:`owner_filter_id` stores it.
-
-    :raises TicketStoreError: For a value no ticket can hold.
-    """
+def ticket_filter(*, owner: str | None = None, kind: str | None = None) -> TicketFilter | None:
+    """One indexed filter in its stored form; an empty value selects SQL NULL."""
+    if owner is not None and kind is not None:
+        raise TicketStoreError("give one indexed ticket filter")
+    if kind is not None:
+        if kind == FILTER_NULL:
+            return TicketFilter("kind", None)
+        if not is_kind_id(kind):
+            raise TicketStoreError("kind is not a stored kind id")
+        return TicketFilter("kind", kind)
     if owner is None:
         return None
     if owner == FILTER_NULL:
@@ -257,11 +262,17 @@ def ticket_filter(*, owner: str | None = None) -> TicketFilter | None:
 
 @dataclass(frozen=True)
 class EventActor:
-    """Who caused an event: a person, an agent's session, or both."""
+    """Who caused an event: a person, an agent's session, or both.
+
+    :param level_cap: The level cap of the session the event came from, as a level
+        number, or ``None``. The private event metadata preserves this provenance;
+        notification routing does not currently enforce it.
+    """
 
     user_id: str | None = None
     session_id: str | None = None
     agent_id: str | None = None
+    level_cap: int | None = None
 
 
 @dataclass(frozen=True)
@@ -303,7 +314,7 @@ def public_event_payload(event: TicketEvent) -> dict[str, Any]:
     return {
         key: value
         for key, value in event.payload.items()
-        if key not in (HANDOFF_PAYLOAD_KEY, BATCH_PAYLOAD_KEY)
+        if key not in (HANDOFF_PAYLOAD_KEY, BATCH_PAYLOAD_KEY, ACTOR_LEVEL_CAP_PAYLOAD_KEY)
     }
 
 
@@ -521,6 +532,8 @@ def _ticket(row: SqlProjectTicket) -> Ticket:
 def _event(row: SqlProjectTicketEvent, session_ids: SessionIdCodec) -> TicketEvent:
     if not isinstance(row.payload, Mapping):
         raise EnvelopeDecodeError("ticket event payload is not an object")
+    payload = dict(row.payload)
+    written_cap = payload.pop(ACTOR_LEVEL_CAP_PAYLOAD_KEY, None)
     return TicketEvent(
         workspace_id=row.workspace_id,
         project_id=row.project_id,
@@ -532,8 +545,12 @@ def _event(row: SqlProjectTicketEvent, session_ids: SessionIdCodec) -> TicketEve
             user_id=row.user_id,
             session_id=public_session_id(session_ids, row.session_id),
             agent_id=row.agent_id,
+            # A damaged cap still marks the event as capped, at no level at all.
+            level_cap=(
+                None if written_cap is None else written_cap if type(written_cap) is int else 0
+            ),
         ),
-        payload=dict(row.payload),
+        payload=payload,
         created_at=row.created_at,
         notification_state=row.notification_state,
     )
@@ -641,8 +658,8 @@ class SqlAlchemyProjectTicketStore:
         return exact
 
     def filter_groups(self) -> tuple[str, ...]:
-        """The filter fields this database compares exactly, so each lane holds one value."""
-        return FILTER_FIELDS if self.owner_comparisons_exact() else ()
+        """Exact indexed groups; Kind ids are constrained to canonical lowercase ASCII."""
+        return FILTER_FIELDS if self.owner_comparisons_exact() else ("kind",)
 
     # ── Tickets ─────────────────────────────────────────────────────────────
 
@@ -847,16 +864,18 @@ class SqlAlchemyProjectTicketStore:
         *,
         stage_id: str | None = None,
         owner: str | None = None,
+        kind: str | None = None,
         stage_ids: Sequence[str] = (),
         after: str | None = None,
         limit: int = 50,
     ) -> Page[Ticket]:
-        """A bounded ticket page, optionally in one stage and with one owner (see
+        """A bounded ticket page, optionally in one stage and with an indexed value (see
         :meth:`_list_tickets`), without the role names a user-facing view needs."""
         return self._list_tickets(
             project_id,
             stage_id=stage_id,
             owner=owner,
+            kind=kind,
             stage_ids=stage_ids,
             after=after,
             limit=limit,
@@ -868,6 +887,7 @@ class SqlAlchemyProjectTicketStore:
         *,
         stage_id: str | None = None,
         owner: str | None = None,
+        kind: str | None = None,
         stage_ids: Sequence[str] = (),
         after: str | None = None,
         limit: int = 50,
@@ -877,6 +897,7 @@ class SqlAlchemyProjectTicketStore:
             project_id,
             stage_id=stage_id,
             owner=owner,
+            kind=kind,
             stage_ids=stage_ids,
             after=after,
             limit=limit,
@@ -889,16 +910,17 @@ class SqlAlchemyProjectTicketStore:
         *,
         stage_id: str | None = None,
         owner: str | None = None,
+        kind: str | None = None,
         stage_ids: Sequence[str] = (),
         after: str | None = None,
         limit: int = 50,
         include_roles: bool = False,
     ) -> tuple[Page[Ticket], dict[str, str | EnvelopeDecodeError]]:
-        """A project's tickets newest first, optionally in one stage and with one owner.
+        """A project's tickets newest first, optionally in one stage and one indexed lane.
 
         Unfiltered, served by ``ix_project_tickets_stage`` or ``ix_project_tickets_created``.
-        With *owner* (see :func:`ticket_filter`), each stage is one range of
-        ``ix_project_tickets_owner``: *stage_id*, or else each of the project's
+        With *owner* or *kind* (see :func:`ticket_filter`), each stage is one range of
+        the corresponding filter index: *stage_id*, or else each of the project's
         *stage_ids* (at most :data:`~omnigent.factory.stages.STAGES_MAX`), whose keys are
         merged before the page's rows are read. A row that leaves the listing between those
         reads is left out, so a page can be short, even empty: follow ``next_cursor``.
@@ -908,7 +930,7 @@ class SqlAlchemyProjectTicketStore:
         """
         project_id = _require_id(project_id, "project")
         limit = _page_limit(limit, TICKET_PAGE_MAX)
-        lane = ticket_filter(owner=owner)
+        lane = ticket_filter(owner=owner, kind=kind)
         cursor = None
         if after is not None:
             created_at, last_id = _split_cursor(after, 2)
@@ -2452,6 +2474,7 @@ def owner_filter_id(requested_by: str | None) -> str | None:
 
 _FILTER_INDEXES: dict[str, tuple[Any, str]] = {
     "owner": (SqlProjectTicket.owner_id, "ix_project_tickets_owner"),
+    "kind": (SqlProjectTicket.kind, "ix_project_tickets_kind"),
 }
 
 
@@ -2677,6 +2700,12 @@ def _event_row(
         if actor.session_id is not None
         else None
     )
+    # The actor's cap is written by the store alone, so a payload can't add or drop it.
+    stored_payload = {
+        key: value for key, value in payload.items() if key != ACTOR_LEVEL_CAP_PAYLOAD_KEY
+    }
+    if actor.level_cap is not None:
+        stored_payload[ACTOR_LEVEL_CAP_PAYLOAD_KEY] = actor.level_cap
     return SqlProjectTicketEvent(
         project_id=ticket.project_id,
         ticket_id=ticket.id,
@@ -2686,7 +2715,7 @@ def _event_row(
         user_id=actor.user_id,
         session_id=stored_session,
         agent_id=parse_id(actor.agent_id),
-        payload=payload,
+        payload=stored_payload,
         created_at=now,
         notification_state=notification_state,
     )
