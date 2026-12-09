@@ -1,16 +1,18 @@
-"""Deliver a project's managed connection to a Copilot harness (fork feature).
+"""Deliver a project's managed connection to an SDK harness (fork feature).
 
-A Copilot SDK or Copilot CLI session whose project binds a managed ``copilot``
-connection carries the routing labels the server sets at create
+A Copilot SDK, Copilot CLI, Claude SDK or Codex SDK session whose project binds a
+managed connection carries the routing labels the server sets at create
 (``omnigent.project_connection`` and ``omnigent.managed_connection``). At session
 init the runner reads them from the init envelope, fetches the connection's key
 from the credential broker (as the native Claude and Codex launches do), and
 remembers it for the session. Every harness spawn for the session, including a
-respawn after a model change, then adds the provider handoff
-(``omnigent.inner.copilot_provider``) to the harness environment.
+respawn after a model change, then adds the handoff to the harness environment:
+the provider handoff for Copilot (``omnigent.inner.copilot_provider``), the
+connection's Claude or Codex environment for the SDK harnesses
+(``omnigent.inner.sdk_connection_handoff``).
 
 When the key cannot be fetched the session refuses to start instead of running
-on the user's GitHub Copilot sign-in.
+on the user's own login.
 """
 
 from __future__ import annotations
@@ -23,7 +25,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from omnigent.gateway_models import models_for_family
+from omnigent.harness_plugins import model_env_keys
 from omnigent.inner.copilot_provider import provider_handoff_env
+from omnigent.inner.sdk_connection_handoff import handoff_env
 from omnigent.inner.secret_env import set_env_values
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -33,20 +37,31 @@ from omnigent.project_connections import (
 )
 from omnigent.runner.managed_connection_delivery import (
     DeliveredConnection,
+    claude_env,
+    claude_model_for,
+    claude_settings_env,
+    codex_config_overrides,
+    codex_env,
+    codex_model_entry,
     fetch_managed_connection,
 )
 
 _logger = logging.getLogger(__name__)
 
-_FAMILY = "copilot"
-# Canonical harness names that run Copilot: the SDK, and ACP for ``acp:copilot-cli``.
-# The server sets the routing labels only for those, so the label decides.
-_COPILOT_HARNESSES = frozenset({"copilot", "acp"})
+# Canonical harness names that run each family: Copilot is the SDK and ACP for
+# ``acp:copilot-cli``. The labels are also set for the native harnesses, which fetch
+# their own key at launch, so the harness decides.
+_FAMILY_HARNESSES: dict[str, frozenset[str]] = {
+    "copilot": frozenset({"copilot", "acp"}),
+    "claude": frozenset({"claude-sdk"}),
+    "codex": frozenset({"codex"}),
+}
 _SERVER_URL_ENV = "RUNNER_SERVER_URL"
 
 
 @dataclass
 class _Route:
+    family: str
     connection_id: str
     delivered: DeliveredConnection | None = None
     error: str | None = None
@@ -56,7 +71,7 @@ _routes: dict[str, _Route] = {}
 
 
 def note_session_labels(session_id: str, labels: Mapping[str, str] | None) -> None:
-    """Record whether a session is routed through a managed Copilot connection.
+    """Record whether a session is routed through a managed connection.
 
     :param session_id: The session being initialized.
     :param labels: The session's labels from the init envelope.
@@ -64,16 +79,17 @@ def note_session_labels(session_id: str, labels: Mapping[str, str] | None) -> No
     labels = labels or {}
     family, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
     connection_id = labels.get(MANAGED_CONNECTION_LABEL_KEY)
-    if family != _FAMILY or not connection_id:
+    if family not in _FAMILY_HARNESSES or not connection_id:
         _routes.pop(session_id, None)
         return
     current = _routes.get(session_id)
     if current is None or current.connection_id != connection_id:
-        _routes[session_id] = _Route(connection_id)
+        _routes[session_id] = _Route(family, connection_id)
 
 
 async def prepare_session(
     session_id: str,
+    harness: str | None = None,
     *,
     fetch: Callable[..., Awaitable[DeliveredConnection]] = fetch_managed_connection,
     environ: Mapping[str, str] | None = None,
@@ -83,11 +99,12 @@ async def prepare_session(
     A failure is kept and raised by :func:`harness_env` when the harness spawns.
 
     :param session_id: The session being initialized.
+    :param harness: The session's harness; a native one fetches its own key, so nothing here.
     :param fetch: The broker fetch (tests inject a fake).
     :param environ: The runner environment holding the server URL.
     """
     route = _routes.get(session_id)
-    if route is None:
+    if route is None or not _runs_family(route, harness, unknown=True):
         return
     server_url = (environ if environ is not None else os.environ).get(_SERVER_URL_ENV, "")
     try:
@@ -104,15 +121,27 @@ async def prepare_session(
         _logger.warning("copilot connection for session %s unavailable: %s", session_id, exc)
 
 
-def harness_env(session_id: str, harness: str) -> dict[str, str]:
-    """The provider handoff for a routed Copilot session's harness; empty otherwise.
+def _runs_family(route: _Route, harness: str | None, *, unknown: bool = False) -> bool:
+    """Whether *harness* runs the route's family; *unknown* answers for no harness."""
+    if harness is None:
+        return unknown
+    from omnigent.harness_aliases import canonicalize_harness
+
+    return (canonicalize_harness(harness) or harness) in _FAMILY_HARNESSES[route.family]
+
+
+def harness_env(
+    session_id: str, harness: str, spawn_env: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """The connection handoff for a routed session's harness; empty otherwise.
 
     :param session_id: The session whose harness spawns.
-    :param harness: The canonical harness, e.g. ``"copilot"``.
+    :param harness: The canonical harness, e.g. ``"copilot"`` or ``"claude-sdk"``.
+    :param spawn_env: The harness's spawn environment so far, which names the model.
     :raises ProjectConnectionError: When the session is routed but has no key.
     """
     route = _routes.get(session_id)
-    if route is None or harness not in _COPILOT_HARNESSES:
+    if route is None or not _runs_family(route, harness):
         return {}
     if route.delivered is None:
         raise ProjectConnectionError(
@@ -120,12 +149,31 @@ def harness_env(session_id: str, harness: str) -> dict[str, str]:
             or "The project's managed connection was not fetched for this session; start it again."
         )
     delivered = route.delivered
-    return provider_handoff_env(
-        delivered.base_url,
-        delivered.api_key,
-        models_for_family(delivered.models, _FAMILY),
-        delivered.headers,
-    )
+    if route.family == "copilot":
+        return provider_handoff_env(
+            delivered.base_url,
+            delivered.api_key,
+            models_for_family(delivered.models, route.family),
+            delivered.headers,
+        )
+    model_env = model_env_keys()[harness]
+    requested = (spawn_env or {}).get(model_env)
+    if route.family == "claude":
+        # The model the connection serves; the session's own is kept when it offers it.
+        model = claude_model_for(delivered, requested)
+        # The key stays out of the argv-visible settings; custom headers travel in the environment.
+        pinned = claude_settings_env(delivered)
+        pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
+        handoff = handoff_env("claude", claude_env(delivered), settings_env=pinned)
+    else:
+        entry = codex_model_entry(delivered, requested)
+        model = str(entry["id"]) if entry else None
+        handoff = handoff_env(
+            "codex",
+            codex_env(delivered),
+            config_overrides=tuple(codex_config_overrides(delivered, model_pick=requested)),
+        )
+    return {**handoff, **({model_env: model} if model else {})}
 
 
 def forget_session(session_id: str) -> None:
@@ -153,15 +201,15 @@ def wrap_ensure_router(original: Callable[..., Awaitable[None]]) -> Callable[...
     """Fetch the connection at session init, next to the routing endpoint start."""
 
     @functools.wraps(original)
-    async def ensure(session_id: str, *args: Any, **kwargs: Any) -> None:
-        await original(session_id, *args, **kwargs)
-        await prepare_session(session_id)
+    async def ensure(session_id: str, harness: str | None, *args: Any, **kwargs: Any) -> None:
+        await original(session_id, harness, *args, **kwargs)
+        await prepare_session(session_id, harness)
 
     return ensure
 
 
 def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Add the provider handoff to a routed Copilot session's harness environment."""
+    """Add the connection handoff to a routed session's harness environment."""
     from omnigent.harness_aliases import canonicalize_harness
 
     @functools.wraps(original)
@@ -169,7 +217,9 @@ def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
         env = original(spec, harness, *args, **kwargs)
         session_id = kwargs.get("session_id")
         if env is not None and session_id:
-            set_env_values(env, harness_env(session_id, canonicalize_harness(harness) or harness))
+            set_env_values(
+                env, harness_env(session_id, canonicalize_harness(harness) or harness, env)
+            )
         return env
 
     return build

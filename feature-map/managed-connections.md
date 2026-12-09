@@ -79,6 +79,18 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   `ANTHROPIC_CUSTOM_HEADERS`, Codex in the provider's `http_headers`, the Copilot
   SDK in provider `headers` and the Copilot CLI in `COPILOT_PROVIDER_HEADERS`
   (JSON). They are labels for reporting: a key holder can fake them.
+- `sdk`: the Claude SDK (`claude-sdk`) and Codex SDK (`codex`) harnesses take a
+  managed connection like the native ones, so an enforcing project no longer
+  refuses them. The runner fetches the key at session start and hands the harness
+  one environment variable; the harness drops every ambient `ANTHROPIC_*`,
+  `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_*` and `CODEX_API_KEY` value and applies the
+  connection's own (the Claude endpoint is also pinned in the CLI's `--settings`,
+  over a user settings file). The key is only in the environment: Claude's CLI gets
+  `ANTHROPIC_AUTH_TOKEN`, Codex a generated provider that reads it from an env var.
+  A subscription connection runs the Claude SDK on the host's claude.ai login, as
+  the native harness does. A session whose model the connection does not offer runs
+  its default. A harness-native binding (Codex profile, Claude settings file) still
+  refuses these two harnesses under enforce: they have no launch flag for it.
 - `errors`: Discover and Test failures say what to fix and quote the gateway's
   own error message, scrubbed of keys and cut to 300 characters. 401 or 403:
   "The gateway rejected the inference API key (HTTP 401)"; on Archestra it adds
@@ -166,6 +178,9 @@ Unit coverage:
 - Discovery per backend, allow-list, redirects, model tests, error messages:
   `tests/test_gateway_discovery.py`.
 - Effective Archestra route: `tests/test_managed_connections.py`.
+- SDK harness delivery (enforce, runner handoff, harness environment):
+  `tests/test_project_connections_sdk.py`, `tests/runner/test_harness_connection_delivery.py`,
+  `tests/inner/test_sdk_connection_handoff.py`.
 - Automatic models, partial lists, failure fallback, explicit replacement:
   `tests/test_managed_connection_auto_models.py`.
 - Routes and the release flag: `tests/server/routes/test_managed_connection_discovery_api.py`.

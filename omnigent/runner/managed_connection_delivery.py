@@ -221,9 +221,23 @@ def _header_pairs(raw: object) -> tuple[tuple[str, str], ...]:
     )
 
 
+def _claude_name(model: Mapping[str, Any]) -> str:
+    return str(model.get("anthropic_id") or model["id"])
+
+
 def _model_id(connection: DeliveredConnection) -> str | None:
     model = connection.default_model("claude")
-    return str(model.get("anthropic_id") or model["id"]) if model else None
+    return _claude_name(model) if model else None
+
+
+def claude_model_for(connection: DeliveredConnection, requested: str | None) -> str | None:
+    """The Claude model a session runs: *requested* when offered, else the connection's default.
+
+    :param connection: The fetched connection.
+    :param requested: The session's model, e.g. from the agent spec, or ``None``.
+    """
+    offered = [_claude_name(m) for m in models_for_family(connection.models, "claude")]
+    return requested if requested and requested in offered else _model_id(connection)
 
 
 def claude_custom_headers(connection: DeliveredConnection) -> str:
@@ -335,6 +349,15 @@ def _http_headers_toml(headers: Sequence[tuple[str, str]]) -> str:
     return f"http_headers={{{body}}},"
 
 
+def codex_model_entry(
+    connection: DeliveredConnection, model_pick: str | None
+) -> dict[str, Any] | None:
+    """The Codex model entry a session runs: *model_pick* when offered, else the default."""
+    offered = models_for_family(connection.models, "codex")
+    picked = next((m for m in offered if m.get("id") == model_pick), None)
+    return picked or connection.default_model("codex")
+
+
 def codex_config_overrides(
     connection: DeliveredConnection, *, model_pick: str | None = None
 ) -> list[str]:
@@ -344,9 +367,7 @@ def codex_config_overrides(
     :param model_pick: The session's chosen model; used when the connection offers
         it to Codex, else the connection's default Codex model.
     """
-    offered = models_for_family(connection.models, "codex")
-    model = next((m for m in offered if m.get("id") == model_pick), None)
-    model = model or connection.default_model("codex")
+    model = codex_model_entry(connection, model_pick)
     wire_api = "responses"  # codex no longer accepts any other wire protocol
     overrides = [f'model_provider="{CODEX_PROVIDER_ID}"']
     if model:

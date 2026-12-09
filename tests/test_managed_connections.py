@@ -296,10 +296,14 @@ def test_managed_binding_adds_no_launch_flag_and_routes_native_sessions() -> Non
         )
         is None
     )
-    with pytest.raises(ProjectConnectionError, match="cannot be applied"):
-        apply_connection_to_launch_args(
-            project_config=config, harness="codex", executor_auth=None, launch_args=None
-        )
+    # The Codex SDK harness takes the managed connection through its environment.
+    assert apply_connection_to_launch_args(
+        project_config=config, harness="codex", executor_auth=None, launch_args=["--x"]
+    ) == ["--x"]
+    assert (
+        routed_family(project_config=config, harness="codex", executor_auth=None, launch_args=None)
+        == "codex"
+    )
 
 
 PROFILE = "0b0c6b3a-1d2e-4f50-8a9b-123456789abc"

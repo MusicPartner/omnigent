@@ -1,0 +1,161 @@
+"""A project's managed connection for the Claude SDK and Codex SDK harnesses (fork feature).
+
+The runner hands the harness process one environment variable, :data:`HANDOFF_ENV`,
+holding the finished environment the connection needs (built by
+``omnigent.runner.managed_connection_delivery``, the same builders the native
+launches use). The harness reads and removes it before it builds its executor,
+removes every ambient credential and endpoint of the family, and applies the
+connection's values in their place. The key travels only in the environment, never
+in an argument or a log.
+
+Claude Code reads the values from the process environment (the CLI is the SDK's child);
+its endpoint is also pinned in the invocation's ``--settings``, which a user settings
+file cannot override. Codex gets its key in the executor's child environment and a
+generated provider block in its ``-c`` overrides.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import os
+from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from omnigent.inner.secret_env import remove_env_names, set_env_values
+from omnigent.project_connections import ambient_credentials_to_strip
+
+HANDOFF_ENV = "OMNIGENT_SDK_CONNECTION"
+
+
+class SdkConnectionError(RuntimeError):
+    """The runner marked the session as routed but the handoff cannot be read."""
+
+
+@dataclass(frozen=True)
+class SdkConnectionHandoff:
+    """What the harness applies for a routed session. ``env`` holds the key.
+
+    :param family: ``"claude"`` or ``"codex"``.
+    :param env: Environment variables to set, e.g. ``{"ANTHROPIC_BASE_URL": "..."}``.
+    :param settings_env: Claude's non-secret endpoint values to pin in ``--settings``.
+    :param config_overrides: Codex ``-c`` overrides selecting the generated provider.
+    """
+
+    family: str
+    env: dict[str, str] = field(repr=False)
+    settings_env: dict[str, str] = field(default_factory=dict)
+    config_overrides: tuple[str, ...] = ()
+
+
+def handoff_env(
+    family: str,
+    env: Mapping[str, str],
+    *,
+    settings_env: Mapping[str, str] | None = None,
+    config_overrides: tuple[str, ...] = (),
+) -> dict[str, str]:
+    """The environment the runner gives an SDK harness for a managed connection.
+
+    :param family: ``"claude"`` or ``"codex"``.
+    :param env: The variables the harness sets, including the key.
+    :param settings_env: Claude's non-secret endpoint values to pin in ``--settings``.
+    :param config_overrides: Codex ``-c`` overrides.
+    """
+    payload = {
+        "family": family,
+        "env": dict(env),
+        "settings_env": dict(settings_env or {}),
+        "config_overrides": list(config_overrides),
+    }
+    return {HANDOFF_ENV: json.dumps(payload)}
+
+
+def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | None:
+    """Read the handoff and remove it from *environ*; ``None`` when the session is not routed.
+
+    :param environ: The harness process environment (``os.environ``).
+    :raises SdkConnectionError: When the handoff is present but unreadable, so the
+        session refuses to start rather than run on the host's own login.
+    """
+    raw = environ.pop(HANDOFF_ENV, None)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        family, env = data["family"], data["env"]
+        if family not in ("claude", "codex") or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in env.items()
+        ):
+            raise ValueError(family)
+        return SdkConnectionHandoff(
+            family,
+            env,
+            dict(data.get("settings_env") or {}),
+            tuple(str(o) for o in data.get("config_overrides") or ()),
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise SdkConnectionError(
+            "The project's managed connection did not reach the harness; "
+            "the session was not started on the host's own login instead."
+        ) from None
+
+
+def _apply(environ: MutableMapping[str, str], handoff: SdkConnectionHandoff) -> None:
+    """Swap the family's ambient credentials and endpoints in *environ* for the connection's."""
+    remove_env_names(environ, ambient_credentials_to_strip(handoff.family))
+    set_env_values(environ, handoff.env)
+
+
+# Claude settings env of the routed session; empty when the session is not routed.
+_pinned_settings_env: dict[str, str] = {}
+
+
+def wrap_build_claude_sdk_executor(original: Callable[[], Any]) -> Callable[[], Any]:
+    """Point a routed Claude SDK session's CLI at its connection, before the executor builds.
+
+    The values go into the process environment (not the executor's own env) so a
+    sandboxed CLI's environment allowlist, which is built from it, keeps them.
+    """
+
+    @functools.wraps(original)
+    def build() -> Any:
+        handoff = take_handoff(os.environ)
+        if handoff is not None:
+            _apply(os.environ, handoff)
+            _pinned_settings_env.clear()
+            _pinned_settings_env.update(handoff.settings_env)
+        return original()
+
+    return build
+
+
+def wrap_claude_settings_payload(original: Callable[..., str | None]) -> Callable[..., str | None]:
+    """Pin a routed session's endpoint in the invocation's settings, over any settings file."""
+
+    @functools.wraps(original)
+    def payload(*args: Any, **kwargs: Any) -> str | None:
+        result = original(*args, **kwargs)
+        if not _pinned_settings_env:
+            return result
+        settings = json.loads(result) if result else {}
+        settings["env"] = {**(settings.get("env") or {}), **_pinned_settings_env}
+        return json.dumps(settings, separators=(",", ":"))
+
+    return payload
+
+
+def wrap_build_codex_executor(original: Callable[[], Any]) -> Callable[[], Any]:
+    """Give a routed Codex SDK session its connection's key and provider."""
+
+    @functools.wraps(original)
+    def build() -> Any:
+        handoff = take_handoff(os.environ)
+        executor = original()
+        if handoff is not None:
+            _apply(executor._env, handoff)
+            executor._codex_config_overrides.extend(handoff.config_overrides)
+        return executor
+
+    return build

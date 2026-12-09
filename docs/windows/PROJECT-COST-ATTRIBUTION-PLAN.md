@@ -222,7 +222,7 @@ Every phase ships behind the `project_connections` release flag (default off, `d
   session keeps the user's GitHub Copilot sign-in. It covers the Copilot SDK harness (`copilot`) and the
   Copilot CLI agent (`acp:copilot-cli`).
 - **Delivery.** At session init the runner reads the routing labels from the init envelope and fetches
-  the key from the credential broker (`omnigent/runner/copilot_connection.py`); every harness spawn of the
+  the key from the credential broker (`omnigent/runner/harness_connection.py`); every harness spawn of the
   session gets it as `OMNIGENT_COPILOT_PROVIDER` (URL and models) plus `OMNIGENT_MANAGED_CONNECTION_KEY`.
   The Copilot SDK harness turns that into the session `provider` and removes the key from its own
   environment; the Copilot CLI agent gets `COPILOT_PROVIDER_*` (`omnigent/inner/copilot_provider.py`). A

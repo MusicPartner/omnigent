@@ -53,9 +53,11 @@ FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex", "copilot")
 #: Families with no harness configuration a project could name: managed connections only.
 MANAGED_ONLY_FAMILIES: frozenset[str] = frozenset({"copilot"})
 
-# Harnesses whose native CLI takes the connection's launch flag. The Claude and
-# Codex SDK harnesses have no equivalent yet, so enforce refuses them.
+# Harnesses whose native CLI takes the connection's launch flag.
 _NATIVE_HARNESSES: dict[str, HarnessFamily] = {"claude-native": "claude", "codex-native": "codex"}
+# The Claude and Codex SDK harnesses take a managed connection through their
+# environment (``omnigent.inner.sdk_connection_handoff``) but have no launch flag
+# for a profile or settings file, so enforce refuses a harness-native connection.
 _SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
 # Harnesses that take a managed connection as a BYOK provider: the Copilot SDK
 # through its session ``provider``, the Copilot CLI agent through its
@@ -64,6 +66,8 @@ _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
     "copilot": "copilot",
     "acp:copilot-cli": "copilot",
 }
+# Harnesses the runner hands a managed connection to without a launch flag.
+_ENV_HARNESSES: dict[str, HarnessFamily] = {**_SDK_HARNESSES, **_PROVIDER_HARNESSES}
 
 _CONNECTION_FIELDS = {
     "source",
@@ -558,7 +562,7 @@ def routed_family(
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
     :param launch_args: The session's final launch args.
     """
-    family = _NATIVE_HARNESSES.get(harness or "") or _PROVIDER_HARNESSES.get(harness or "")
+    family = _NATIVE_HARNESSES.get(harness or "") or _ENV_HARNESSES.get(harness or "")
     if family is None or executor_auth is not None:
         return None
     connection = connections_from_config(project_config).get(family)
@@ -567,7 +571,7 @@ def routed_family(
     if connection.managed:
         # Delivered through the environment; no launch flag to look for.
         return family
-    if family in MANAGED_ONLY_FAMILIES:
+    if family in MANAGED_ONLY_FAMILIES or harness in _SDK_HARNESSES:
         return None
     selector = "--profile" if family == "codex" else "--settings"
     flags = ("--profile", "-p") if family == "codex" else ("--settings",)
@@ -661,8 +665,8 @@ def apply_connection_to_launch_args(
     args = list(launch_args) if launch_args is not None else None
     if connection is None or executor_auth is not None:
         return args
-    if harness in _PROVIDER_HARNESSES and connection.managed:
-        # The runner hands the harness the connection as its provider; no launch flag.
+    if harness in _ENV_HARNESSES and connection.managed:
+        # The runner hands the harness the connection in its environment; no launch flag.
         return args
     if harness not in _NATIVE_HARNESSES:
         if connection.enforce:
