@@ -12,6 +12,7 @@ import ntpath
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 
 from omnigent._platform import IS_WINDOWS
 
@@ -59,6 +60,16 @@ def utf8_command(orig_argv: list[str], executable: str) -> list[str]:
     return [executable, "-X", "utf8", *orig_argv[1:]]
 
 
+def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """The re-exec child's environment.
+
+    The marker stops a second re-exec. ``PYTHONUTF8=1`` carries UTF-8 mode to the
+    Python processes the child starts, such as a background server, which inherit the
+    marker and so never re-exec themselves. A user's own ``PYTHONUTF8`` is kept.
+    """
+    return {"PYTHONUTF8": "1", **environ, _REEXEC_MARKER_ENV: "1"}
+
+
 def reexec_if_needed() -> None:
     """Re-run this CLI process in UTF-8 mode and exit with the child's status."""
     if (
@@ -71,9 +82,10 @@ def reexec_if_needed() -> None:
     orig_argv = getattr(sys, "orig_argv", None)
     if not orig_argv or not is_cli_invocation(orig_argv):
         return
-    child_environment = {**os.environ, _REEXEC_MARKER_ENV: "1"}
     try:
-        child = subprocess.Popen(utf8_command(orig_argv, sys.executable), env=child_environment)
+        child = subprocess.Popen(
+            utf8_command(orig_argv, sys.executable), env=child_environment(os.environ)
+        )
     except OSError:
         return
     # Ctrl+C reaches both processes; the child handles it, this one keeps waiting.

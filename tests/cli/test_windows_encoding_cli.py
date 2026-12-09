@@ -69,6 +69,17 @@ def test_cli_arguments_follow_the_script_or_module(
     assert windows_utf8_mode.cli_arguments(orig_argv) == expected
 
 
+@pytest.mark.parametrize(("user_value", "expected"), [(None, "1"), ("0", "0"), ("1", "1")])
+def test_reexec_child_passes_utf8_mode_to_its_own_children(
+    user_value: str | None, expected: str
+) -> None:
+    environ = {"PATH": "x"} if user_value is None else {"PATH": "x", "PYTHONUTF8": user_value}
+    child = windows_utf8_mode.child_environment(environ)
+    assert child["PYTHONUTF8"] == expected
+    assert child["OMNIGENT_UTF8_REEXEC"] == "1"
+    assert child["PATH"] == "x"
+
+
 def test_utf8_command_keeps_every_original_argument() -> None:
     command = windows_utf8_mode.utf8_command(["python", "-I", "omni.exe", "a b", SWEDISH], "py")
     assert command == ["py", "-X", "utf8", "-I", "omni.exe", "a b", SWEDISH]
