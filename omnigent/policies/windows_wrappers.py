@@ -15,12 +15,17 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from omnigent.policies.builtins._shell import SHELL_TOOLS
-from omnigent.policies.windows_host_dialect import OS_SHELL_TOOL, os_shell_runs_powershell
+from omnigent.policies.windows_host_dialect import (
+    OS_SHELL_TOOL,
+    os_shell_dialect,
+    os_shell_runs_powershell,
+)
 from omnigent.policies.windows_shell import (
     WINDOWS_SHELL_TOOLS,
     ShellAnalysis,
     analyze_command,
     to_posix_path,
+    uses_powershell_syntax,
 )
 
 logger = logging.getLogger(__name__)
@@ -184,17 +189,23 @@ def _shell_evaluator(
         command = shell_command(call[1])
         if tool_name is None or command is None:
             return verdict
-        powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or (
-            call[0] == OS_SHELL_TOOL and os_shell_runs_powershell(event)
-        )
-        try:
-            analysis = analyze_command(
+        dialect = os_shell_dialect(event) if call[0] == OS_SHELL_TOOL else None
+        powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or dialect is True
+
+        def analyze(as_powershell: bool) -> ShellAnalysis:
+            return analyze_command(
                 command,
-                powershell=powershell,
-                skip_path_heads=defer_path_heads and not powershell,
+                powershell=as_powershell,
+                skip_path_heads=defer_path_heads and not as_powershell,
                 strip_prefixes=strip_prefixes,
                 keep_drive=keep_drive,
             )
+
+        try:
+            analysis = analyze(powershell)
+            if call[0] == OS_SHELL_TOOL and dialect is None and uses_powershell_syntax(command):
+                # Unknown host shell and PowerShell syntax: read it both ways, the stricter wins.
+                _merge_powershell_reading(analysis, analyze(True))
         except Exception:  # an analysis bug must not let the command through unchecked
             logger.exception("Windows shell analysis failed; asking instead")
             return _strictest(
@@ -211,6 +222,15 @@ def _shell_evaluator(
         )
 
     return wrapped
+
+
+def _merge_powershell_reading(analysis: ShellAnalysis, powershell: ShellAnalysis) -> None:
+    """Add what a PowerShell reading derives; its own "cannot analyse" reasons are left out."""
+    for found, extra in (
+        (analysis.commands, powershell.commands),
+        (analysis.disk_destruction, powershell.disk_destruction),
+    ):
+        found.extend(item for item in extra if item not in found)
 
 
 def _fold_analysis(

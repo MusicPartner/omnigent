@@ -181,6 +181,25 @@ _DELETE_API = re.compile(
 )
 
 
+# Syntax only PowerShell gives a meaning: the call operator at a statement start, a
+# backtick escape, a pipe into ForEach-Object / Where-Object, a ``$x =`` assignment and
+# dot-sourcing a quoted name.
+_POWERSHELL_SYNTAX = re.compile(
+    r"(?:^|[;|{(\n])\s*&\s*\S"
+    r"|`"
+    r"|\|\s*(?:%|\?|foreach-object|where-object)(?=[\s{]|$)"
+    r"|(?:^|[;{\n])\s*\$[\w:]+\s*(?:[-+*/%]|\?\?)?=(?!=)"
+    r"|(?:^|[;{\n])\s*\.\s*[\"']",
+    re.I,
+)
+
+
+def uses_powershell_syntax(command: str | Sequence[str]) -> bool:
+    """Whether *command* uses syntax that only PowerShell reads, e.g. ``& "git" push``."""
+    parts = [command] if isinstance(command, str) else command
+    return any(_POWERSHELL_SYNTAX.search(part) for part in parts)
+
+
 @dataclass
 class ShellAnalysis:
     """What the classifier found in one command.

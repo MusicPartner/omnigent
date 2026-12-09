@@ -8,6 +8,7 @@ import pytest
 
 from omnigent.policies import windows_host_dialect
 from omnigent.policies.builtins.orchestration import blast_radius
+from omnigent.policies.windows_shell import uses_powershell_syntax
 from omnigent.server import windows_host_shell
 
 _VARIABLES = '$n = 3; foreach ($i in 1..$n) { $i }; Write-Output "COUNT=$n"'
@@ -47,6 +48,64 @@ def test_a_bash_session_reads_the_command_as_bash() -> None:
     verdict = _verdict("$x = Remove-Item -Recurse -Force C:\\Windows", "conv_bash")
 
     assert verdict is None or verdict["result"] == "ALLOW"
+
+
+@pytest.mark.usefixtures("server_side")
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # Denied when read as PowerShell, so denied when the host shell is unknown.
+        ('& "git" push --force', "DENY"),
+        ("g`it push --force", "DENY"),
+        ("1..2 | % { git push --force }", "DENY"),
+        ("$x = Remove-Item -Recurse -Force C:\\Windows", "DENY"),
+        # Denied when read as bash.
+        ("rm -rf /", "DENY"),
+        # PowerShell spellings that only a PowerShell reading cannot analyse do not ask.
+        ("grep -r SetCurrentDirectory src/", "ALLOW"),
+        (_VARIABLES, "ALLOW"),
+    ],
+)
+def test_an_unknown_host_shell_gets_the_stricter_of_both_readings(
+    command: str, expected: str
+) -> None:
+    verdict = _verdict(command, "conv_unknown")
+
+    assert (verdict["result"] if verdict else "ALLOW") == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('& "git" push', True),
+        ("ls; & $tool", True),
+        ("g`it push", True),
+        ("Get-Item x | % Delete", True),
+        ("gci | ForEach-Object { $_ }", True),
+        ("$out = git status", True),
+        ('."git" push', True),
+        (["pwsh", "-c", "& tool"], True),
+        ("make all & wait", False),
+        ('git commit -m "a && b"', False),
+        ("cat <<'EOF'\nbody\nEOF", False),
+        ('[ "$x" == y ] && echo ok', False),
+        (". ./env.sh", False),
+    ],
+)
+def test_uses_powershell_syntax(command: str | list[str], expected: bool) -> None:
+    assert uses_powershell_syntax(command) is expected
+
+
+@pytest.mark.usefixtures("server_side")
+def test_os_shell_dialect_is_unknown_until_recorded() -> None:
+    event = {"context": {"conversation_id": "conv_1"}}
+    assert windows_host_dialect.os_shell_dialect(event) is None
+    assert windows_host_dialect.os_shell_dialect({}) is None
+    windows_host_dialect.record("conv_1", False)
+    assert windows_host_dialect.os_shell_dialect(event) is False
+    windows_host_dialect.record("conv_1", True)
+    assert windows_host_dialect.os_shell_dialect(event) is True
+    assert windows_host_dialect.os_shell_runs_powershell(event)
 
 
 class _Registry:

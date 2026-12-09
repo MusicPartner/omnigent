@@ -3,9 +3,12 @@
 Windows hosts run it in PowerShell (see ``omnigent.inner.windows_os_shell``), but the
 policy server cannot see a host's platform. The server records, per session, whether
 the host advertised :data:`CAP_OS_SHELL_POWERSHELL` for a local OS environment; the
-shell policies then analyse ``sys_os_shell`` text as PowerShell. Unknown sessions keep
-the bash/cmd analysis: it never allows what PowerShell analysis would deny, and a
-command it cannot read asks, which a runner escalates to the server.
+shell policies then analyse ``sys_os_shell`` text as PowerShell. A session with no
+record (an older host, or a process that never built its policy engine) is analysed
+as bash, and also as PowerShell when it uses PowerShell-only syntax (``& "git"``, a
+backtick escape, ``| % { ... }``, ``$x = ...``); the stricter verdict wins. Only the
+bash reading may ask about a part it cannot read, so a POSIX host is not asked about
+PowerShell spellings.
 """
 
 from __future__ import annotations
@@ -26,13 +29,18 @@ def record(conversation_id: str, runs_powershell: bool) -> None:
     _sessions[conversation_id] = runs_powershell
 
 
-def os_shell_runs_powershell(event: Mapping[str, Any]) -> bool:  # type: ignore[explicit-any]
+def os_shell_dialect(event: Mapping[str, Any]) -> bool | None:  # type: ignore[explicit-any]
     """
     Whether the ``sys_os_shell`` call in *event* runs in PowerShell.
 
     :param event: Policy event whose ``context.conversation_id`` names the session.
-    :returns: The server's record for the session; ``False`` when unrecorded.
+    :returns: The server's record for the session; ``None`` when unrecorded.
     """
     context = event.get("context")
     conversation_id = context.get("conversation_id") if isinstance(context, Mapping) else None
-    return isinstance(conversation_id, str) and _sessions.get(conversation_id, False)
+    return _sessions.get(conversation_id) if isinstance(conversation_id, str) else None
+
+
+def os_shell_runs_powershell(event: Mapping[str, Any]) -> bool:  # type: ignore[explicit-any]
+    """Whether the server recorded that *event*'s session runs ``sys_os_shell`` in PowerShell."""
+    return os_shell_dialect(event) is True
