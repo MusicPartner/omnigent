@@ -91,6 +91,14 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   the native harness does. A session whose model the connection does not offer runs
   its default. A harness-native binding (Codex profile, Claude settings file) still
   refuses these two harnesses under enforce: they have no launch flag for it.
+- `enforce coverage`: enforce covers every session in the project. Harness aliases
+  (`claude`, `github-copilot`) resolve to their family. An `auto` harness, and a bare
+  `acp` agent when the copilot connection enforces, are refused. Filing an unrouted
+  session into an enforcing project is refused. A fork that switches agent, or whose
+  source was never routed, takes the project's connection for its own harness.
+  Managed sessions keep only the host operator's proxy and CA variables; a repository
+  settings file or agent spec cannot add one. A gateway URL needs https (loopback may
+  use http) and a plain port; Claude.ai OAuth tokens are refused as keys.
 - `errors`: Discover and Test failures say what to fix and quote the gateway's
   own error message, scrubbed of keys and cut to 300 characters. 401 or 403:
   "The gateway rejected the inference API key (HTTP 401)"; on Archestra it adds
