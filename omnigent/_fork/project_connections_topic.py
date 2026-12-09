@@ -87,3 +87,36 @@ register(
         "a run copied from a source session drops the source's routing labels",
     )
 )
+
+
+def _create_app(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_launch
+
+    return project_connection_launch.wrap_create_app(original, module)
+
+
+def _session_init_payload(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_launch
+
+    return project_connection_launch.wrap_session_init_payload(original, module)
+
+
+register(
+    Patch(
+        "omnigent.server.app",
+        "create_app",
+        _create_app,
+        "a72e8f700760b0a0",
+        "record whether project connections are on for runner launches",
+    )
+)
+# Importers bind the wrapped builder: the patch applies before they import it.
+register(
+    Patch(
+        "omnigent.runner.session_init_protocol",
+        "build_runner_session_init_payload",
+        _session_init_payload,
+        "6839d6f758226636",
+        "routed sessions launch as upstream while project connections are off",
+    )
+)
