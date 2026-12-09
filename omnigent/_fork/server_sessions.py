@@ -122,7 +122,7 @@ register(
         "HOST_CAPABILITIES",
         _advertise_powershell_shell,
         None,
-        "advertise that this host stamps the server's Azure DevOps Server config into runners, "
-        "and on Windows that its built-in OS shell runs PowerShell",
+        "advertise that this host stamps the server's Azure DevOps Server config and ACP "
+        "all-tools setting into runners, and on Windows that its OS shell runs PowerShell",
     )
 )

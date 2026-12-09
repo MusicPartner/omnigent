@@ -161,12 +161,20 @@ def _decode_launch_runner(original: Any, module: Any) -> Any:
 
 
 def advertise_capability(capabilities: list[str]) -> list[str]:
-    """Add the Azure DevOps Server config capability to *capabilities* in place."""
+    """Add the capabilities of the settings this host stamps to *capabilities* in place."""
     from omnigent.git_providers.azure_devops_server_config import CAP_SERVER_CONFIG
+    from omnigent.inner.acp_policy_server_setting import CAP_HOST_SETTING
 
-    if CAP_SERVER_CONFIG not in capabilities:
-        capabilities.append(CAP_SERVER_CONFIG)
+    for capability in (CAP_SERVER_CONFIG, CAP_HOST_SETTING):
+        if capability not in capabilities:
+            capabilities.append(capability)
     return capabilities
+
+
+def _send_text(original: Any, module: Any) -> Any:
+    from omnigent.server import fork_acp_policy_host_gate
+
+    return fork_acp_policy_host_gate.wrap_send_text(original)
 
 
 register(
@@ -185,5 +193,14 @@ register(
         _decode_launch_runner,
         "d218fa735252885a",
         "keep the server's runner settings from a launch-runner frame for its runner",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.host_registry",
+        "HostRegistry.send_text",
+        _send_text,
+        "3d448b427d86cc64",
+        "refuse ACP launches to hosts that cannot apply the server's acp_policy.all_tools",
     )
 )

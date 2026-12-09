@@ -18,6 +18,8 @@ from collections.abc import Mapping
 logger = logging.getLogger(__name__)
 
 STAMP_ENV_VAR = "OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS"
+# Host capability: this host stamps the server's value into its runners.
+CAP_HOST_SETTING = "acp_policy_all_tools_setting"
 CONFIG_SECTION = "acp_policy"
 CONFIG_KEY = "all_tools"
 

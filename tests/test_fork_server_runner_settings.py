@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
+from types import SimpleNamespace
 
 import pytest
 
+from omnigent._fork import patches
 from omnigent._fork import server_runner_settings as settings
 from omnigent.git_providers import azure_devops_server_config as ado_config
 from omnigent.host.connect import _build_runner_env
 from omnigent.host.frames import (
+    HARNESS_NOT_CONFIGURED_ERROR_CODE,
     HOST_CAPABILITIES,
     HostLaunchRunnerFrame,
     decode_host_frame,
     encode_host_frame,
 )
 from omnigent.inner import acp_policy_server_setting as acp_setting
+from omnigent.server import fork_acp_policy_host_gate as host_gate
+from omnigent.server.host_registry import HostRegistry
 
 ADO_ENV = ado_config.STAMP_ENV_VAR
 ACP_ENV = acp_setting.STAMP_ENV_VAR
@@ -138,6 +144,62 @@ def test_two_hundred_concurrent_launches_keep_their_settings() -> None:
 
 def test_host_advertises_the_capability() -> None:
     assert "azure_devops_server_config" in HOST_CAPABILITIES
+    assert acp_setting.CAP_HOST_SETTING in HOST_CAPABILITIES
+
+
+def _send_launch(
+    harness: str | None, capabilities: list[str]
+) -> tuple[list[str], dict[str, object] | None]:
+    """Send a launch frame through the gate; return what reached the host and the result."""
+    sent: list[str] = []
+    loop = asyncio.new_event_loop()
+    future: asyncio.Future[dict[str, object]] = loop.create_future()
+    conn = SimpleNamespace(
+        host_id="host_old",
+        hello=SimpleNamespace(capabilities=capabilities),
+        pending_launches={"req_1": future},
+    )
+    send_text = host_gate.wrap_send_text(lambda registry, conn, data: sent.append(data))
+    frame = HostLaunchRunnerFrame(
+        request_id="req_1", binding_token="t", workspace="/w", harness=harness
+    )
+    send_text(None, conn, encode_host_frame(frame))
+    result = future.result() if future.done() else None
+    loop.close()
+    return sent, result
+
+
+def test_registry_send_text_is_gated() -> None:
+    assert hasattr(HostRegistry.send_text, patches._ORIGINAL_ATTR)
+
+
+@pytest.mark.parametrize("harness", ["acp", "acp:copilot-cli"])
+def test_acp_launch_to_a_host_without_the_capability_is_refused(harness: str) -> None:
+    acp_setting.configure_server(True)
+    sent, result = _send_launch(harness, ["azure_devops_server_config"])
+    assert sent == []
+    assert result is not None
+    assert result["error_code"] == HARNESS_NOT_CONFIGURED_ERROR_CODE
+    assert "Upgrade Omnigent on that host" in str(result["error"])
+
+
+@pytest.mark.parametrize(
+    ("server_value", "harness", "capabilities"),
+    [
+        (True, "acp:copilot-cli", [acp_setting.CAP_HOST_SETTING]),
+        (True, "claude-sdk", []),
+        (True, None, []),
+        (False, "acp:copilot-cli", []),
+        (None, "acp:copilot-cli", []),
+    ],
+)
+def test_other_launches_reach_the_host(
+    server_value: bool | None, harness: str | None, capabilities: list[str]
+) -> None:
+    acp_setting.configure_server(server_value)
+    sent, result = _send_launch(harness, capabilities)
+    assert len(sent) == 1
+    assert result is None
 
 
 def test_frame_round_trip_is_unchanged() -> None:
