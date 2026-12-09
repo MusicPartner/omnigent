@@ -233,3 +233,24 @@ def test_shared_tool_observer_keeps_owned_argv_and_timeout(tmp_path: Path) -> No
     ]
     assert result["args"] == calls[0][1:]
     assert result["timeout"] == 3
+
+
+@pytest.mark.parametrize(
+    ("event", "code"),
+    [("PreToolUse", 2), ("PermissionRequest", 2), ("UserPromptSubmit", 2), ("PostToolUse", 1)],
+)
+def test_unopenable_stderr_log_blocks_only_gate_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: str, code: int
+) -> None:
+    """Exit 1 is non-blocking in Claude, so a gate hook without its log must exit 2."""
+    monkeypatch.setattr(sys, "argv", list(sys.argv))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": event})))
+    ran: list[str] = []
+    monkeypatch.setattr(windows_hooks.runpy, "run_module", lambda module, **_: ran.append(module))
+    unopenable = tmp_path / "missing-dir" / "hook.log"
+
+    with pytest.raises(SystemExit) as exc:
+        windows_hooks.main(["--stderr", str(unopenable), "--", "owned.module"])
+
+    assert exc.value.code == code
+    assert ran == []

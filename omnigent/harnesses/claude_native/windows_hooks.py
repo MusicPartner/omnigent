@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import json
 import logging
 import os
 import runpy
@@ -285,6 +286,23 @@ def windows_hook_settings(
     return result
 
 
+def _log_unavailable_exit_code(error: OSError) -> int:
+    """Exit code when the stderr log cannot be opened: 2 blocks a gate event, else 1.
+
+    Claude treats exit 1 as a non-blocking error, so a gate would let the tool run
+    unchecked. The event comes from the hook input Claude writes to stdin.
+    """
+    try:
+        payload = json.load(sys.stdin)
+    except (OSError, ValueError):
+        payload = None
+    event = payload.get("hook_event_name") if isinstance(payload, dict) else None
+    blocking = event in _FAIL_CLOSED_EVENTS
+    action = "blocking this request" if blocking else "skipping the hook"
+    print(f"omnigent hook: cannot open its log ({error}); {action}", file=sys.stderr)
+    return 2 if blocking else 1
+
+
 def main(argv: list[str] | None = None) -> None:
     """Append stderr while retaining the target module's stdio and exit status."""
     args = sys.argv[1:] if argv is None else argv
@@ -292,7 +310,11 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit("Expected --stderr FILE -- MODULE [ARGS]")
     module = args[3]
     sys.argv = [module, *args[4:]]
-    with open(args[1], "a", encoding="utf-8") as stderr:
+    try:
+        log = open(args[1], "a", encoding="utf-8")  # noqa: SIM115 - closed by the with below
+    except OSError as error:
+        raise SystemExit(_log_unavailable_exit_code(error)) from None
+    with log as stderr:
         previous_fd = os.dup(2)
         try:
             os.dup2(stderr.fileno(), 2)
