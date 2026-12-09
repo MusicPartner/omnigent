@@ -18,6 +18,7 @@ from fastapi.routing import APIRoute
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_connections import (
+    CONNECTIONS_KEY,
     ProjectConnectionError,
     connections_enabled,
     connections_from_config,
@@ -41,6 +42,53 @@ def _require_bindable(
         raise ProjectConnectionError("Managed connection not found")
     if family not in connection.harnesses:
         raise ProjectConnectionError(f"The managed connection does not allow {family} sessions")
+
+
+async def project_config_to_store(
+    request: Request,
+    project_store: ProjectStore,
+    *,
+    project_id: str | None,
+    user_id: str | None,
+    config: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The config a project create or ``PATCH`` stores, with its connections checked.
+
+    A ``PATCH`` whose config omits ``connections`` keeps the stored ones, so a
+    client holding an older copy of the config never drops a binding; naming the
+    key replaces them, and ``"connections": null`` clears them. While the
+    feature is on, the connections are validated and every managed binding the
+    request adds or changes must be one the caller may bind.
+
+    :param project_id: The project a ``PATCH`` changes; ``None`` for a create.
+    :param user_id: The caller, who owns the project.
+    :param config: The request's ``config``; ``None`` leaves the config unchanged.
+    :raises ProjectConnectionError: On a malformed connection or an unbindable managed one.
+    """
+    if config is None:
+        return None
+    stored: dict[str, Any] = {}
+    if project_id is not None:
+        current = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        stored = dict(current.config or {}) if current is not None else {}
+    if CONNECTIONS_KEY not in config:
+        if stored.get(CONNECTIONS_KEY) is not None:
+            config = {**config, CONNECTIONS_KEY: stored[CONNECTIONS_KEY]}
+        return config
+    if config[CONNECTIONS_KEY] is None:
+        return {key: value for key, value in config.items() if key != CONNECTIONS_KEY}
+    if connections_enabled(request):
+        requested = connections_from_config(config)
+        try:
+            before = connections_from_config(stored)
+        except ProjectConnectionError:
+            before = {}
+        for family, connection in requested.items():
+            if connection.managed and before.get(family) != connection:
+                await asyncio.to_thread(
+                    _require_bindable, request, str(connection.connection_id), family, user_id
+                )
+    return config
 
 
 class _ConnectionRoute(APIRoute):

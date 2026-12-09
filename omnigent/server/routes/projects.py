@@ -20,9 +20,9 @@ from typing import Any
 
 from fastapi import APIRouter, Query, Request
 
+from omnigent._fork.project_connection_routes import project_config_to_store
 from omnigent.entities import Project
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.project_connections import connections_enabled, connections_from_config
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.server.routes.sessions import announce_projects_changed
@@ -100,14 +100,15 @@ def create_projects_router(
         """
         user_id = require_user(request, auth_provider)
         await _require_private_source(request, user_id)
-        if connections_enabled(request):
-            connections_from_config(body.config)
+        config = await project_config_to_store(
+            request, project_store, project_id=None, user_id=user_id, config=body.config
+        )
         project = await asyncio.to_thread(
             project_store.create,
             uuid.uuid4().hex,
             body.name,
             user_id,
-            body.config,
+            config,
         )
         # Push the change to the owner's other connected clients so their
         # sidebars pick up the new folder without a reload.
@@ -220,14 +221,15 @@ def create_projects_router(
         """
         user_id = require_user(request, auth_provider)
         await _require_private_source(request, user_id)
-        if connections_enabled(request):
-            connections_from_config(body.config)
+        config = await project_config_to_store(
+            request, project_store, project_id=project_id, user_id=user_id, config=body.config
+        )
         project = await asyncio.to_thread(
             project_store.update,
             project_id,
             user_id=user_id,
             name=body.name,
-            config=body.config,
+            config=config,
         )
         if project is None:
             raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)

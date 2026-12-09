@@ -53,11 +53,17 @@ class World:
         self.permissions.ensure_user(owner)
         return self.projects.create(project_id := uuid.uuid4().hex, project_id, owner, config).id
 
-    def session(self, owner: str, host_id: str, project_id: str | None) -> str:
+    def session(
+        self, owner: str, host_id: str, project_id: str | None, family: str = "claude"
+    ) -> str:
+        """A session routed for *family*, as the server labels it at creation."""
         self.hosts.upsert_on_connect(host_id, "host", owner)
         self.permissions.ensure_user(owner)
         conv = self.sessions.create_conversation(
-            host_id=host_id, workspace="/work", project_id=project_id
+            host_id=host_id,
+            workspace="/work",
+            project_id=project_id,
+            labels={"omnigent.project_connection": f"{family}+isolated"},
         )
         self.permissions.grant(owner, conv.id, LEVEL_OWNER)
         return conv.id
@@ -91,6 +97,13 @@ async def test_refuses_a_session_in_another_project_than_the_binding_one(world: 
     created = world.service.create(BODY, user_id="alice", allow_shared=False)
     world.project("alice", _binding(created.id))  # another project of alice binds it
     session = world.session("alice", H1, world.project("alice"))
+    assert await world.ask("alice", created.id, session) is None
+
+
+async def test_refuses_a_session_of_another_harness_family(world: World) -> None:
+    created = world.service.create(BODY, user_id="alice", allow_shared=False)
+    project = world.project("alice", _binding(created.id))  # bound for claude
+    session = world.session("alice", H1, project, family="codex")
     assert await world.ask("alice", created.id, session) is None
 
 

@@ -206,3 +206,29 @@ async def test_a_project_binds_a_shared_connection_of_another_user(
             json={"source": "managed", "connection_id": personal},
         )
         assert wrong_family.status_code == 400
+
+
+async def test_project_patch_checks_and_keeps_its_connections(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+) -> None:
+    app, _ = app_and_service
+    async with _as(app, "bob") as bob, _as(app, "alice") as alice:
+        personal = (await alice.post("/v1/managed-connections", json=BODY)).json()["id"]
+        own = (await bob.post("/v1/managed-connections", json=BODY)).json()["id"]
+        project = (await bob.post("/v1/projects", json={"name": "p"})).json()["id"]
+        url = f"/v1/projects/{project}"
+
+        def binding(connection_id: str) -> dict[str, object]:
+            managed = {"source": "managed", "connection_id": connection_id}
+            return {"connections": {"claude": managed}}
+
+        # Another user's connection cannot be bound through the generic PATCH either.
+        stolen = await bob.patch(url, json={"config": binding(personal)})
+        assert stolen.status_code == 400, stolen.text
+        assert (await bob.patch(url, json={"config": binding(own)})).status_code == 200
+
+        # A config without the key keeps the binding; naming it as null clears it.
+        kept = await bob.patch(url, json={"config": {"workspace": "/w"}})
+        assert kept.json()["config"] == {"workspace": "/w", **binding(own)}
+        cleared = await bob.patch(url, json={"config": {"workspace": "/w", "connections": None}})
+        assert cleared.json()["config"] == {"workspace": "/w"}

@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
+from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -235,3 +236,17 @@ def wrap_run_copy_dropped_label_keys(original: Any, _module: Any) -> Any:
         return original(source_labels, agent_changed=agent_changed) | ROUTING_LABEL_KEYS
 
     return dropped
+
+
+def wrap_reject_server_reserved_label_seed(original: Any, _module: Any) -> Any:
+    """Clients cannot set the routing labels: the server writes them at creation."""
+
+    @functools.wraps(original)
+    def reject(labels: dict[str, str] | None, *args: Any, **kwargs: Any) -> None:
+        original(labels, *args, **kwargs)
+        if labels and ROUTING_LABEL_KEYS & labels.keys():
+            raise OmnigentError(
+                "Project connection labels are server-owned", code=ErrorCode.INVALID_INPUT
+            )
+
+    return reject

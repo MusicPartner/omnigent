@@ -18,7 +18,7 @@ register(
         "omnigent.server.routes.projects",
         "create_projects_router",
         _create_projects_router,
-        "d17cd60a47ee4744",
+        "45b431986ceed8ec",
         "mount the project connection routes",
     )
 )
@@ -118,5 +118,23 @@ register(
         _session_init_payload,
         "6839d6f758226636",
         "routed sessions launch as upstream while project connections are off",
+    )
+)
+
+
+def _reject_reserved_labels(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_create
+
+    return project_connection_create.wrap_reject_server_reserved_label_seed(original, module)
+
+
+# Importers bind the wrapped check: the patch applies before they import it.
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_reject_server_reserved_label_seed",
+        _reject_reserved_labels,
+        "45c3e97bac047ae6",
+        "the project connection labels are server-owned",
     )
 )

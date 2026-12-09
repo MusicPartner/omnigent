@@ -279,12 +279,17 @@ class ManagedConnections:
         """Whether *session_id*'s own project binds *connection_id*.
 
         True only when the session runs on *host_id*, is owned by *user_id*, and
-        its project (not another project of the owner) binds the connection. A
-        session with no project binds nothing.
+        its project (not another project of the owner) binds the connection for
+        the session's own harness family, the one its routing label names. A
+        session with no project or no routing label binds nothing.
         """
         if self.project_store is None or self.session_store is None:
             return False
-        from omnigent.project_connections import connections_from_config
+        from omnigent.project_connections import (
+            PROJECT_CONNECTION_LABEL_KEY,
+            connections_from_config,
+            split_routing_label,
+        )
 
         conversation = self.session_store.get_conversation(session_id)
         if conversation is None or conversation.host_id != host_id or not conversation.project_id:
@@ -294,10 +299,9 @@ class ManagedConnections:
         project = self.project_store.get(conversation.project_id, user_id=user_id)
         if project is None:
             return False
-        return any(
-            connection.connection_id == connection_id
-            for connection in connections_from_config(project.config).values()
-        )
+        family, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
+        connection = connections_from_config(project.config).get(family or "")
+        return connection is not None and connection.connection_id == connection_id
 
     def _entity(
         self,

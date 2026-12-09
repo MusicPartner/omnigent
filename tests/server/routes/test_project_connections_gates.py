@@ -76,17 +76,18 @@ async def test_project_required_applies_only_while_connections_are_on(
 
 @pytest.mark.parametrize(("features", "noted"), [("project_connections", True), ("", False)])
 async def test_project_change_rebinds_a_routed_session_only_while_on(
-    make_client: Callable[[str, bool], httpx.AsyncClient], features: str, noted: bool
+    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str, features: str, noted: bool
 ) -> None:
     async with make_client(features, False) as client:
         project = await client.post("/v1/projects", json={"name": "p", "config": CODEX_PROJECT})
         project_id = project.json()["id"]
-        created = await client.post(
-            "/v1/sessions",
-            json={"agent_id": AGENT_ID, "labels": {ROUTING_LABEL: "codex+isolated"}},
-        )
+        created = await client.post("/v1/sessions", json={"agent_id": AGENT_ID})
         assert created.status_code == 201, created.text
         session_id = created.json()["id"]
+        # The server stamps the routing label at creation; seed it as it would.
+        SqlAlchemyConversationStore(db_uri).set_labels(
+            session_id, {ROUTING_LABEL: "codex+isolated"}
+        )
 
         moved = await client.patch(f"/v1/sessions/{session_id}", json={"project_id": project_id})
         assert moved.status_code == 200, moved.text
@@ -125,3 +126,19 @@ async def test_uploaded_agent_follows_the_project_connection(
 
     assert conv.labels[ROUTING_LABEL] == "codex+isolated"
     assert conv.terminal_launch_args[-2:] == ["--profile", "team-a"]
+
+
+@pytest.mark.parametrize("label", [ROUTING_LABEL, NOTE_LABEL, "omnigent.managed_connection"])
+async def test_clients_cannot_set_the_routing_labels(
+    make_client: Callable[[str, bool], httpx.AsyncClient], label: str
+) -> None:
+    async with make_client("", False) as client:
+        seeded = await client.post(
+            "/v1/sessions", json={"agent_id": AGENT_ID, "labels": {label: "codex"}}
+        )
+        created = await client.post("/v1/sessions", json={"agent_id": AGENT_ID})
+        patched = await client.patch(
+            f"/v1/sessions/{created.json()['id']}", json={"labels": {label: "codex"}}
+        )
+    assert seeded.status_code == 400 and "server-owned" in seeded.text
+    assert patched.status_code == 400 and "server-owned" in patched.text
