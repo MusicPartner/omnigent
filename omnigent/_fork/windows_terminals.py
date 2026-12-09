@@ -124,7 +124,7 @@ register(
         "omnigent.inner.terminal",
         "reap_orphaned_terminals",
         _reap_orphaned_terminals,
-        "1ca159ce714c14fe",
+        "7cbdf2273907fdd1",
         "also reap orphaned psmux servers on Windows",
     )
 )

@@ -48,6 +48,7 @@ _PROXIED_SHAPES = {
 # Literal argv heads each proxied module spawns; a new call site needs a new review.
 _PROXIED_ARGV_HEADS = {
     "omnigent.repl._tmux_pane": 6,
+    "omnigent.inner.terminal": 1,
     "omnigent.harnesses.codex_native.process_registry": 2,
     "omnigent.harnesses.antigravity_native.rpc": 1,
     "omnigent.harnesses.qwen_native.bridge": 1,

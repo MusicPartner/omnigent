@@ -1046,7 +1046,7 @@ def reap_orphaned_terminals() -> int:
         if had_socket:
             try:
                 result = subprocess.run(
-                    [mux_program(), "-S", str(socket_path), "kill-server"],
+                    ["tmux", "-S", str(socket_path), "kill-server"],
                     check=False,
                     capture_output=True,
                     timeout=_REAP_KILL_TIMEOUT_S,
