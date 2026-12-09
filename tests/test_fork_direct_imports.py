@@ -1,0 +1,77 @@
+"""Upstream files reach fork modules only through the patch registry or a pinned seam.
+
+A seam is a direct ``omnigent._fork`` import inside an upstream file, kept where a
+patch would have to copy upstream code. Each one is listed here, so a new seam or
+an upstream change that moves or drops one fails until it is reviewed.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections import Counter
+from pathlib import Path
+
+import omnigent
+
+_SOURCE_ROOT = Path(omnigent.__file__).resolve().parent
+_REGISTRY = "omnigent._fork.patches"
+
+# path -> fork modules it imports directly, with the number of import statements.
+_SEAMS: dict[str, Counter[str]] = {
+    # Fork-owned leaf; not an upstream file.
+    "terminals/windows_registry.py": Counter({"omnigent._fork.repl_terminal_log": 1}),
+    "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
+    "harnesses/claude_native/bridge.py": Counter({"omnigent._fork.claude_native_turn_end": 1}),
+    "runner/app.py": Counter(
+        {"omnigent._fork.repl_terminal_log": 1, "omnigent._fork.turn_cancel_log": 1}
+    ),
+    "runner/resource_registry.py": Counter({"omnigent._fork.claude_native_turn_end": 2}),
+    "runtime/harnesses/_executor_adapter.py": Counter({"omnigent._fork.codex_sdk_question": 1}),
+    "server/routes/projects.py": Counter({"omnigent._fork.project_connection_routes": 1}),
+    "server/routes/sessions/routes_core.py": Counter(
+        {"omnigent._fork.project_connection_create": 1}
+    ),
+    "server/routes/sessions/routes_resources.py": Counter(
+        {"omnigent._fork.windows_browse_path": 1}
+    ),
+}
+
+
+def _fork_imports(tree: ast.AST) -> Counter[str]:
+    found: Counter[str] = Counter()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "omnigent._fork":
+                for alias in node.names:
+                    found[f"omnigent._fork.{alias.name}"] += 1
+            elif node.module.startswith("omnigent._fork."):
+                found[node.module] += 1
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("omnigent._fork."):
+                    found[alias.name] += 1
+    found.pop(_REGISTRY, None)
+    return found
+
+
+def test_direct_fork_imports_are_the_pinned_seams() -> None:
+    fork_dir = _SOURCE_ROOT / "_fork"
+    seams: dict[str, Counter[str]] = {}
+    for path in sorted(_SOURCE_ROOT.rglob("*.py")):
+        if fork_dir in path.parents:
+            continue
+        found = _fork_imports(ast.parse(path.read_text(encoding="utf-8")))
+        if found:
+            seams[path.relative_to(_SOURCE_ROOT).as_posix()] = found
+    assert seams == _SEAMS, (
+        "a direct omnigent._fork import changed; prefer a patch in omnigent/_fork, "
+        "or review the seam and update _SEAMS"
+    )
+
+
+def test_registry_import_is_ignored() -> None:
+    tree = ast.parse(
+        "from omnigent._fork import patches\n"
+        "from omnigent._fork.turn_cancel_log import turn_cancel_log_level\n"
+    )
+    assert _fork_imports(tree) == Counter({"omnigent._fork.turn_cancel_log": 1})
