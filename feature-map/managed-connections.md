@@ -62,9 +62,12 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   (their `omnigent.managed_connection` label). A changed key restarts idle sessions, so
   their next turn fetches it; a session mid-turn finishes on its old key. A deleted or
   unbound connection stops sessions whose project enforced it, with a note on the
-  session, and restarts the rest. The `PATCH` and `DELETE` responses carry `sessions`
-  (`affected`, `restarted`, `stopped`, `kept_running`); the project connection routes carry
-  `connection_sessions`.
+  session, and restarts the rest. A project that rebinds the family from one managed
+  connection to another relabels its sessions to the new one and restarts the idle ones, so
+  their next turn fetches the new key; a swap to a harness-native binding stops them as an
+  unbind does. The `PATCH` and `DELETE` responses carry `sessions` (`affected`, `restarted`,
+  `stopped`, `kept_running`); the project connection routes carry `connection_sessions`,
+  plus `relabelled` when sessions moved to the new connection.
 
 ## How to get to it (user POV)
 

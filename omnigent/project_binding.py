@@ -165,12 +165,14 @@ def rebind_session_project(
     user_id: str | None,
     previous_project_id: str | None,
     new_project_id: str | None,
-) -> None:
+) -> ConnectionRebind | None:
     """Apply a project change to a session's connection, after the move itself.
 
     The new launch args take effect when the harness next starts. The reason a
     session kept its connection is stored in :data:`PROJECT_CONNECTION_NOTE_LABEL_KEY`,
     which the session response carries. Blocking; call from a worker thread.
+
+    :returns: What was applied, or ``None`` when the session or project store is missing.
 
     :param conversation_store: The conversation store.
     :param project_store: The project store, or ``None`` when projects are off.
@@ -181,7 +183,7 @@ def rebind_session_project(
     """
     session = conversation_store.get_conversation(session_id)
     if session is None or project_store is None:
-        return
+        return None
 
     def config_of(project_id: str | None) -> Mapping[str, Any] | None:
         project = project_store.get(project_id, user_id=user_id) if project_id else None
@@ -204,3 +206,4 @@ def rebind_session_project(
         conversation_store.set_labels(session_id, {PROJECT_CONNECTION_NOTE_LABEL_KEY: result.note})
     elif PROJECT_CONNECTION_NOTE_LABEL_KEY in session.labels:
         conversation_store.delete_label(session_id, PROJECT_CONNECTION_NOTE_LABEL_KEY)
+    return result

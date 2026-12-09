@@ -194,6 +194,83 @@ async def test_unbinding_stops_only_that_projects_sessions(
     assert "removed from its project" in note
 
 
+async def test_rebinding_to_another_managed_connection_relabels_sessions_and_restarts_idle(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    assert service.session_store is not None
+    async with _as(app, "alice") as alice:
+        old, new = [
+            (
+                await alice.post(
+                    "/v1/managed-connections", json={**BODY, "name": name, "harnesses": ["claude"]}
+                )
+            ).json()["id"]
+            for name in ("old", "new")
+        ]
+        project = await _bound_project(alice, old)
+        idle = _session(service, db_uri, owner="alice", project_id=project, connection_id=old)
+        busy = _session(
+            service, db_uri, owner="alice", project_id=project, connection_id=old, status="running"
+        )
+        service.session_store.set_labels(idle, {PROJECT_CONNECTION_NOTE_LABEL_KEY: "stale"})
+
+        switched = await alice.put(
+            f"/v1/projects/{project}/connections/claude",
+            json={"source": "managed", "connection_id": new},
+        )
+
+    assert switched.json()["connection_sessions"] == {
+        "affected": 2,
+        "restarted": 1,
+        "stopped": 0,
+        "kept_running": 1,
+        "relabelled": 2,
+    }
+    assert ended_runners == [idle]
+    for session_id in (idle, busy):
+        labels = service.session_store.get_conversation(session_id).labels
+        assert labels[MANAGED_CONNECTION_LABEL_KEY] == new
+        assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
+
+
+async def test_rebinding_to_a_native_connection_stops_the_sessions(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    assert service.session_store is not None
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        project = await _bound_project(alice, connection)
+        session = _session(
+            service, db_uri, owner="alice", project_id=project, connection_id=connection
+        )
+
+        switched = await alice.put(
+            f"/v1/projects/{project}/connections/claude",
+            json={"claude_settings": "/settings.json"},
+        )
+
+    assert switched.json()["connection_sessions"] == {
+        "affected": 1,
+        "restarted": 0,
+        "stopped": 1,
+        "kept_running": 0,
+    }
+    assert ended_runners == [session]
+    labels = service.session_store.get_conversation(session).labels
+    assert "replaced in its project" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+    assert labels[MANAGED_CONNECTION_LABEL_KEY] == connection
+
+
 async def test_a_session_whose_runner_cannot_be_ended_is_counted_as_kept_running(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
     db_uri: str,

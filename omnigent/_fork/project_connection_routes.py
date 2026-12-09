@@ -177,7 +177,7 @@ def build_connections_router(
         dropped = _dropped_managed_binding(current.config, family, bound)
         if dropped is not None:
             sweep = await apply_connection_change(
-                ConnectionChange.UNBOUND,
+                ConnectionChange.UNBOUND if bound is None else ConnectionChange.REPLACED,
                 conversation_store=conversation_store,
                 project_store=project_store,
                 host_registry=getattr(request.app.state, "host_registry", None),

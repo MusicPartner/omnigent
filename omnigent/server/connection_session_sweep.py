@@ -9,6 +9,9 @@ launches a new one that fetches the current key, or is refused when none is left
 * A changed key restarts idle sessions; a session mid-turn finishes on its old key.
 * A deleted or unbound connection stops every affected session whose project
   enforces it, with a note on the session; others restart without it.
+* A project that swaps the connection for another managed one relabels its sessions to
+  the new connection and restarts the idle ones; a swap to a connection a session cannot
+  use (a harness-native one) stops it like an unbind.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from sqlalchemy import select
 
 from omnigent.db.db_models import SqlConversationLabel, current_workspace_id
 from omnigent.entities.conversation import Conversation
-from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY
+from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY, rebind_session_project
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -43,6 +46,7 @@ class ConnectionChange(StrEnum):
     KEY_CHANGED = "key_changed"
     DELETED = "deleted"
     UNBOUND = "unbound"
+    REPLACED = "replaced"
 
 
 _STOP_NOTES = {
@@ -53,6 +57,10 @@ _STOP_NOTES = {
     ConnectionChange.UNBOUND: (
         "The managed connection this session used was removed from its project, so the "
         "session was stopped. Bind a connection to the project again to continue."
+    ),
+    ConnectionChange.REPLACED: (
+        "The managed connection this session used was replaced in its project by one the "
+        "session cannot switch to, so the session was stopped. Start a new session to use it."
     ),
 }
 
@@ -65,20 +73,26 @@ class SweepResult:
     :param restarted: Idle sessions whose runner ended; the next turn starts fresh.
     :param stopped: Sessions stopped for good until the project binds a connection.
     :param kept_running: Sessions left on their old key (mid-turn, or no host runner to end).
+    :param relabelled: Sessions moved to the connection that replaced theirs; also counted
+        in ``restarted`` or ``kept_running``.
     """
 
     affected: int = 0
     restarted: int = 0
     stopped: int = 0
     kept_running: int = 0
+    relabelled: int = 0
 
     def to_response(self) -> dict[str, int]:
-        return {
+        response = {
             "affected": self.affected,
             "restarted": self.restarted,
             "stopped": self.stopped,
             "kept_running": self.kept_running,
         }
+        if self.relabelled:
+            response["relabelled"] = self.relabelled
+        return response
 
 
 def session_ids_on_connection(
@@ -169,24 +183,47 @@ async def apply_connection_change(
     :param project_store: Resolves each project's ``enforce`` setting; ``None`` enforces.
     :param host_registry: Reaches the hosts whose runners to end; ``None`` ends none.
     :param connection_id: The managed connection that changed.
-    :param project_id: For ``UNBOUND``, the project that dropped it; other projects'
-        sessions keep running.
+    :param project_id: For ``UNBOUND`` and ``REPLACED``, the project that dropped it;
+        other projects' sessions keep running.
     :param enforced: Whether the dropped binding was enforced; ``None`` reads each
         session's project, which is how a deleted connection is handled.
+
+    For ``REPLACED`` the project's stored config already holds the new binding; a
+    session moves to its managed connection, and is stopped when it cannot.
     """
     sessions = await asyncio.to_thread(
         sessions_on_connection, conversation_store, connection_id, project_id=project_id
     )
-    restarted = stopped = kept = 0
+    affected = restarted = stopped = kept = relabelled = 0
     for conversation in sessions:
         owner = await asyncio.to_thread(
             conversation_store.get_session_owner, conversation.id, owner_only=True
         )
-        stop = change is not ConnectionChange.KEY_CHANGED and (
-            enforced
-            if enforced is not None
-            else await asyncio.to_thread(_enforced, conversation, project_store, owner)
+        moved = False
+        if change is ConnectionChange.REPLACED:
+            outcome = await asyncio.to_thread(
+                rebind_session_project,
+                conversation_store,
+                project_store,
+                session_id=conversation.id,
+                user_id=owner,
+                previous_project_id=project_id,
+                new_project_id=project_id,
+            )
+            if outcome is not None and outcome.note is None and not outcome.managed_connection_id:
+                continue  # another family's binding still uses this connection
+            moved = outcome is not None and outcome.managed_connection_id is not None
+        affected += 1
+        stop = (
+            not moved
+            and change is not ConnectionChange.KEY_CHANGED
+            and (
+                enforced
+                if enforced is not None
+                else await asyncio.to_thread(_enforced, conversation, project_store, owner)
+            )
         )
+        relabelled += moved
         if not stop and conversation.live_status not in (None, "idle"):
             kept += 1
             continue
@@ -209,4 +246,4 @@ async def apply_connection_change(
             stopped += 1
         else:
             restarted += 1
-    return SweepResult(len(sessions), restarted, stopped, kept)
+    return SweepResult(affected, restarted, stopped, kept, relabelled)
