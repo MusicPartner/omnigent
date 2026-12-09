@@ -75,6 +75,10 @@ def test_sandbox_launcher_cmd_runs_with_non_ascii_interpreter_path(
     directory.mkdir(parents=True)
     interpreter = directory / "python.exe"
     shutil.copy(sys.executable, interpreter)
+    venv_config = Path(sys.prefix) / "pyvenv.cfg"
+    if venv_config.is_file():
+        # A venv's python.exe is a launcher that needs its pyvenv.cfg beside it.
+        shutil.copy(venv_config, directory / "pyvenv.cfg")
     monkeypatch.setattr(sys, "executable", str(interpreter))
     source = tmp_path / "launcher"
     source.write_text("#!/bin/sh\nprint('ok')\n", encoding="utf-8")

@@ -918,7 +918,6 @@ def _run_auth_command(auth_command: str, *, timeout: float = 15.0) -> str | None
             default_shell_argv(auth_command),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
             **spawn_kwargs(),
         )
     except Exception:  # noqa: BLE001 — a command that cannot start is a failed mint
@@ -934,8 +933,12 @@ def _run_auth_command(auth_command: str, *, timeout: float = 15.0) -> str | None
         return None
     if process.returncode != 0:
         return None
-    # Windows: undecodable output ends the pipe reader and communicate() returns None.
-    return (stdout or "").strip() or None
+    # Bytes, decoded strictly: undecodable output is a failed mint on every platform and locale.
+    try:
+        text = (stdout or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text.strip() or None
 
 
 # Entries at or below this need no probe: Pi's own default ceiling is lower, so

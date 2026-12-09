@@ -2069,9 +2069,9 @@ MARKER_ENTRIES = (
     *(
         MarkerEntry(
             target,
-            "posix_only",
-            "the fork's patch hook imports omnigent._fork in every interpreter, so the "
-            "subprocess import list is not stdlib-only",
+            "skip",
+            "the fork's patch hook imports omnigent._fork in every interpreter on every OS, so "
+            "the subprocess import list is not stdlib-only",
         )
         for target in (
             "tests/git_providers/test_stdlib_imports.py::test_descriptors_import_only_the_standard_library",
@@ -2491,5 +2491,12 @@ MARKER_ENTRIES = (
         "fork change on every platform: with policies attached, a Codex too old to trust hooks "
         "is refused instead of running its tools ungated "
         "(tests/inner/test_codex_sdk_policy_hook.py pins the refusal)",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_fallbacks.py::"
+        "test_local_run_defaults_claude_command_when_missing",
+        "posix_only",
+        "fakes shutil.which for tmux only; on Windows the launch looks up psmux, which a CI "
+        "runner does not have",
     ),
 )
