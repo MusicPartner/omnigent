@@ -10530,6 +10530,10 @@ async def _auto_create_claude_terminal(
         if offer_claim is not None:
             release_claude_memory_import_offer(*offer_claim)
 
+    if launch_metadata.project_connection:
+        from omnigent.harnesses.claude_native.routed_settings import mark_routed_launch
+
+        mark_routed_launch()
     claude_args = augment_claude_args(
         base_claude_args,
         active_harnesses=runner_mcp_disabled_servers_active_harnesses(),

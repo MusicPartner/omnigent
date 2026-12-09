@@ -3235,13 +3235,7 @@ def augment_claude_args(
         setting_sources=[] if skills_filter == "none" else _claude_setting_sources(claude_args),
         claude_args=claude_args,
     )
-    # Claude keeps only the last --settings: fold a project's settings file into ours.
-    from omnigent.project_connections import merge_claude_settings, split_settings_args
-
-    passthrough_args, settings_values = split_settings_args(claude_args)
-    if settings_values:
-        hook_settings = merge_claude_settings(hook_settings, settings_values)
-    args = _merge_disallowed_tools(passthrough_args, _OMNIGENT_DISALLOWED_TOOLS)
+    args = _merge_disallowed_tools(list(claude_args), _OMNIGENT_DISALLOWED_TOOLS)
     args = _merge_allowed_tools(args, allowed_tools)
     settings_path = bridge_dir / _INVOCATION_SETTINGS_FILE
     _write_json_file(settings_path, hook_settings)
