@@ -44,6 +44,7 @@ def _executor(
         return bool(ask)
 
     ex._policy_evaluator = evaluate  # type: ignore[assignment]
+    setattr(ex, hook._ASK_ALL_ATTR, True)  # as after a spawn that set the ask-all variable
     if ask is not None:
         ex._elicitation_handler = elicit  # type: ignore[assignment]
     return ex, calls
@@ -157,8 +158,43 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
     ex = AcpExecutor(AcpAgentConfig(command=command))
     if evaluator:
         ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
-    assert ex._build_spawn_env().get(hook.ASK_ALL_ENV) == expected
+    env = ex._build_spawn_env()
+    assert env.get(hook.ASK_ALL_ENV) == expected
     assert (tmp_path / "hooks" / hook.HOOK_FILE_NAME).exists() is (expected is not None)
+    # The CLI reads the hooks folder of the COPILOT_HOME the file was written to.
+    assert (env.get("COPILOT_HOME") == str(tmp_path)) is hook.is_copilot_command(command)
+
+
+def test_unwritable_hook_refuses_an_opted_in_copilot_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setenv("COPILOT_HOME", str(blocker))
+    monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools")
+    ex = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
+    ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    with pytest.raises(hook.HookUnavailableError, match=r"acp_policy\.all_tools"):
+        ex._build_spawn_env()
+
+
+def test_launch_with_the_setting_off_removes_the_hook_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = hook.ensure_hook_file(tmp_path)
+    assert path is not None
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    monkeypatch.setenv("OMNIGENT_FEATURES", "")
+    AcpExecutor(AcpAgentConfig(command="copilot --acp"))._build_spawn_env()
+    assert not path.exists()
+
+
+async def test_hook_titled_request_keeps_the_card_unless_this_spawn_asked_for_all() -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", ask=False)
+    setattr(ex, hook._ASK_ALL_ATTR, False)
+    allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a.txt"}))
+    assert allowed is False  # the user was asked and declined; no fast-path approval
+    assert len(calls) == 1
 
 
 async def test_read_only_call_allowed_by_policy_is_evaluated_once_without_a_card() -> None:
