@@ -1,21 +1,16 @@
 """The models a project's connection offers, and the picker rows that follow from them.
 
-A connection declares its models in one of four places: a ``models`` list on
-the connection, the ``model`` of a Codex profile in the host's ``config.toml``,
-the ``model`` and tier ``env`` entries of a Claude settings file, or the models
-of the managed connection it binds. The first model (or the managed
-connection's default) is the default. A session without a connection keeps the harness's own
-catalog.
+A connection declares its models in a ``models`` list, or through the managed
+connection it binds. The first model (or the managed connection's default) is
+the default. A connection without a list, and a session without a connection,
+keep the harness's own catalog: a Codex profile or Claude settings file is a
+file on the host, and the server never reads it.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
-import os
-import tomllib
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
@@ -31,60 +26,17 @@ from omnigent.project_connections import (
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
 
-# Claude settings ``env`` entries that name a model, default first.
-_CLAUDE_MODEL_ENV = (
-    "ANTHROPIC_MODEL",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "ANTHROPIC_SMALL_FAST_MODEL",
-)
-
-
-def _codex_config_path() -> Path:
-    home = os.environ.get("CODEX_HOME")
-    return (Path(home) if home else Path.home() / ".codex") / "config.toml"
-
-
-def _codex_profile_models(profile: str) -> list[str]:
-    try:
-        config = tomllib.loads(_codex_config_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    entry = (config.get("profiles") or {}).get(profile)
-    model = entry.get("model") if isinstance(entry, dict) else None
-    return [model] if isinstance(model, str) and model.strip() else []
-
-
-def _claude_settings_models(path: str) -> list[str]:
-    try:
-        settings = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return []
-    if not isinstance(settings, dict):
-        return []
-    env = settings.get("env")
-    candidates = [settings.get("model")]
-    if isinstance(env, dict):
-        candidates.extend(env.get(name) for name in _CLAUDE_MODEL_ENV)
-    return [value.strip() for value in candidates if isinstance(value, str) and value.strip()]
-
 
 def declared_models(connection: ProjectConnection) -> list[str]:
-    """The model ids a connection offers, default first, without duplicates.
+    """The model ids a connection lists, default first, without duplicates.
 
-    Reads the Codex profile or Claude settings file on this machine; a file
-    that is missing or unreadable declares nothing.
+    Only the connection's own ``models`` list counts: the server never opens a
+    profile or settings file, which names a file on the host, not on the server.
+    Without a list the harness's catalog stays, as the host reports it.
 
     :param connection: A parsed project connection.
     """
-    if connection.models:
-        return list(connection.models)
-    if connection.family == "codex":
-        found = _codex_profile_models(str(connection.codex_profile))
-    else:
-        found = _claude_settings_models(str(connection.claude_settings))
-    return list(dict.fromkeys(found))
+    return list(connection.models)
 
 
 def managed_model_ids(
@@ -204,22 +156,31 @@ async def narrow_model_options_for_project(
 ) -> list[dict[str, Any]]:
     """A project's connection limits the models its sessions offer.
 
-    Returns *options* unchanged while the feature is off or the session has no project.
+    Projects belong to the session's owner, so a collaborator viewing the
+    session sees the same models as the owner. Returns *options* unchanged
+    while the feature is off or the session has no project.
 
     :param request: The incoming request.
     :param conv: The session's conversation.
-    :param viewer_id: The project's owner, e.g. the requesting user.
+    :param viewer_id: The requesting user; used when the session has no recorded owner.
     :param harness: The session's harness, e.g. ``"codex-native"``.
     :param options: The harness's own picker rows.
     """
     if conv.project_id is None or not connections_enabled(request):
         return [dict(option) for option in options]
-    return await asyncio.to_thread(
-        project_model_options_for_session,
-        getattr(request.app.state, "project_store", None),
-        project_id=conv.project_id,
-        user_id=viewer_id,
-        harness=harness,
-        options=options,
-        managed_connections=getattr(request.app.state, "managed_connections_store", None),
-    )
+    from omnigent.server.routes._auth_helpers import get_session_owner_id
+
+    state = request.app.state
+
+    def narrowed() -> list[dict[str, Any]]:
+        owner = get_session_owner_id(conv.id, getattr(state, "permission_store", None))
+        return project_model_options_for_session(
+            getattr(state, "project_store", None),
+            project_id=conv.project_id,
+            user_id=owner if owner is not None else viewer_id,
+            harness=harness,
+            options=options,
+            managed_connections=getattr(state, "managed_connections_store", None),
+        )
+
+    return await asyncio.to_thread(narrowed)

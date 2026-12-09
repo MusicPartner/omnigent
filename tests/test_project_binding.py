@@ -55,7 +55,7 @@ def test_same_connection_changes_nothing() -> None:
 
 
 def test_project_without_a_connection_of_the_family_keeps_the_connection() -> None:
-    other_family = {"connections": {"claude": {"claude_settings": "s.json"}}}
+    other_family = {"connections": {"claude": {"claude_settings": "/s.json"}}}
     for new_config in (None, {"workspace": "/w"}, other_family):
         result = rebind_connection(
             routing_label_value="codex+isolated",
@@ -121,7 +121,7 @@ def test_managed_to_native_keeps_the_managed_connection_and_says_why() -> None:
         routing_label_value="claude+isolated",
         launch_args=["--model", "m"],
         old_config=_managed(MANAGED_A),
-        new_config=_claude_native("team.json"),
+        new_config=_claude_native("/team.json"),
         managed_label_value=MANAGED_A,
     )
     assert result.launch_args is None and result.managed_connection_id is None
@@ -132,7 +132,7 @@ def test_native_to_managed_keeps_the_settings_file_and_says_why() -> None:
     result = rebind_connection(
         routing_label_value="claude+isolated",
         launch_args=["--settings", "team.json"],
-        old_config=_claude_native("team.json"),
+        old_config=_claude_native("/team.json"),
         new_config=_managed(MANAGED_B),
     )
     assert result.launch_args is None and result.managed_connection_id is None

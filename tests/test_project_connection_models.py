@@ -5,16 +5,24 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
+from fastapi import Request
 
 from omnigent.project_connection_models import (
     declared_models,
+    narrow_model_options_for_project,
     project_model_options,
     project_model_options_for_session,
     restrict_model_options,
 )
 from omnigent.project_connections import ProjectConnectionError, parse_connection
+from omnigent.server.auth import LEVEL_OWNER
+from omnigent.server.feature_flags import resolve_feature_flags
+
+if TYPE_CHECKING:
+    from omnigent.entities import Conversation
 
 ROWS = [
     {"id": "opus", "model": "claude-opus-x", "displayName": "Opus"},
@@ -35,42 +43,32 @@ def test_connection_models_list_rejects_malformed_values(models: object) -> None
         parse_connection("codex", {"codex_profile": "team", "models": models})
 
 
-def test_codex_profile_model_is_read_from_config_toml(
+def test_connection_files_are_never_opened_on_the_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "config.toml").write_text(
-        'model = "ambient"\n[profiles.team]\nmodel = "gw-model"\n', encoding="utf-8"
-    )
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    assert declared_models(parse_connection("codex", {"codex_profile": "team"})) == ["gw-model"]
-    assert declared_models(parse_connection("codex", {"codex_profile": "other"})) == []
-
-
-def test_claude_settings_model_and_tier_env_are_read_default_first(tmp_path: Path) -> None:
-    settings = tmp_path / "s.json"
-    settings.write_text(
-        json.dumps(
-            {
-                "model": "main",
-                "env": {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "small", "ANTHROPIC_MODEL": "main"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    connection = parse_connection("claude", {"claude_settings": str(settings)})
-    assert declared_models(connection) == ["main", "small"]
-
-
-def test_unreadable_settings_declare_nothing(tmp_path: Path) -> None:
-    connection = parse_connection("claude", {"claude_settings": str(tmp_path / "missing.json")})
-    assert declared_models(connection) == []
-
-
-def test_explicit_models_win_over_the_profile(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    # A profile or settings file names a file on the host; the server lists only
+    # the connection's own models and keeps the catalog otherwise.
     (tmp_path / "config.toml").write_text('[profiles.team]\nmodel = "gw"\n', encoding="utf-8")
+    settings = tmp_path / "s.json"
+    settings.write_text(json.dumps({"model": "main"}), encoding="utf-8")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+
+    def refuse(*_args: object, **_kwargs: object) -> str:
+        raise AssertionError("the server opened a connection file")
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert declared_models(parse_connection("codex", {"codex_profile": "team"})) == []
+    claude = parse_connection("claude", {"claude_settings": settings.as_posix()})
+    assert declared_models(claude) == []
+    assert (
+        project_model_options(
+            ROWS, project_config={"connections": {"claude": claude.as_config()}}, family="claude"
+        )
+        == ROWS
+    )
+
+
+def test_explicit_models_are_the_declared_models() -> None:
     connection = parse_connection("codex", {"codex_profile": "team", "models": ["x", "y"]})
     assert declared_models(connection) == ["x", "y"]
 
@@ -107,7 +105,9 @@ class _Store:
 
 
 def test_session_options_follow_the_project_connection() -> None:
-    store = _Store({"connections": {"claude": {"claude_settings": "x.json", "models": ["haiku"]}}})
+    store = _Store(
+        {"connections": {"claude": {"claude_settings": "/x.json", "models": ["haiku"]}}}
+    )
     args = {"project_id": "p", "harness": "claude-native", "options": ROWS}
     assert project_model_options_for_session(store, user_id="owner", **args) == [ROWS[2]]
     # Not the owner, no project, or no store: the harness catalog.
@@ -115,3 +115,26 @@ def test_session_options_follow_the_project_connection() -> None:
     assert project_model_options_for_session(None, user_id="owner", **args) == ROWS
     no_project = {**args, "project_id": None}
     assert project_model_options_for_session(store, user_id="owner", **no_project) == ROWS
+
+
+async def test_session_options_use_the_session_owners_project() -> None:
+    # A collaborator viewing the session sees the owner's project models.
+    state = SimpleNamespace(
+        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
+        project_store=_Store(
+            {"connections": {"codex": {"codex_profile": "t", "models": ["haiku"]}}}
+        ),
+        permission_store=SimpleNamespace(
+            list_for_session=lambda _id, limit: (
+                [
+                    SimpleNamespace(user_id="viewer", level=1),
+                    SimpleNamespace(user_id="owner", level=LEVEL_OWNER),
+                ],
+                None,
+            )
+        ),
+    )
+    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
+    conv = cast("Conversation", SimpleNamespace(id="s", project_id="p"))
+    rows = await narrow_model_options_for_project(request, conv, "viewer", "codex-native", ROWS)
+    assert rows == [ROWS[2]]

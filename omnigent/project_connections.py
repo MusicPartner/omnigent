@@ -79,6 +79,12 @@ _MAX_MODEL_ID = 200
 _CONNECTION_ID = re.compile(r"^[0-9a-f]{32}$")
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _MAX_SETTINGS_PATH = 1024
+_WINDOWS_DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+_POSIX_DEVICE_ROOTS = ("/dev", "/proc", "/sys")
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789"}
+)
 
 
 class ProjectConnectionError(OmnigentError):
@@ -158,6 +164,35 @@ def harness_family(harness: str | None) -> HarnessFamily | None:
         or _SDK_HARNESSES.get(harness)
         or _PROVIDER_HARNESSES.get(harness)
     )
+
+
+def is_plain_host_path(value: str) -> bool:
+    r"""Whether *value* is a plain file path a host may open for a connection.
+
+    Accepts an absolute POSIX path, a Windows drive path or a ``~`` path. Refuses
+    relative paths, UNC shares and device namespaces (``\\server\share``,
+    ``\\.\pipe``, ``//server``), POSIX device trees (``/dev``, ``/proc``,
+    ``/sys``) and Windows device names (``C:\x\NUL``): opening one can hang the
+    reader or make a Windows host authenticate to another machine.
+
+    :param value: The path, e.g. ``"~/.claude/team.json"`` or ``"C:\cfg\team.json"``.
+    """
+    if value.startswith(("\\\\", "//", "\\/", "/\\")):
+        return False
+    if value == "~" or value.startswith(("~/", "~\\")):
+        rest = value[1:]
+    elif _WINDOWS_DRIVE_PATH.match(value):
+        rest = value[2:]
+    elif value.startswith("/"):
+        rest = value
+        if any(rest == root or rest.startswith(f"{root}/") for root in _POSIX_DEVICE_ROOTS):
+            return False
+    else:
+        return False
+    for part in re.split(r"[\\/]", rest):
+        if part.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES:
+            return False
+    return bool(rest.strip("\\/ "))
 
 
 def _parse_models(raw: object) -> tuple[str, ...]:
@@ -255,14 +290,14 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
         )
     if (
         not isinstance(settings, str)
-        or not settings.strip()
         or len(settings) > _MAX_SETTINGS_PATH
         or any(ord(char) < 32 for char in settings)
         # An inline JSON document would put credentials into the project config.
-        or settings.lstrip().startswith("{")
+        or not is_plain_host_path(settings.strip())
     ):
         raise ProjectConnectionError(
-            "claude_settings must be the path of a Claude Code settings file on the host"
+            "claude_settings must be the absolute path of a Claude Code settings file on "
+            "the host (or start with ~), not a network share or device"
         )
     return ProjectConnection(
         "claude",

@@ -56,6 +56,38 @@ def test_claude_settings_is_a_path_not_inline_json() -> None:
 
 
 @pytest.mark.parametrize(
+    "path",
+    ["/etc/team.json", "~/.claude/team.json", "~\\team.json", "C:\\cfg\\t.json", "d:/t.json"],
+)
+def test_claude_settings_accepts_plain_absolute_and_home_paths(path: str) -> None:
+    assert parse_connection("claude", {"claude_settings": path}).claude_settings == path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "team.json",
+        "./team.json",
+        "~",
+        "/",
+        "\\\\server\\share\\team.json",
+        "//server/share/team.json",
+        "\\\\.\\pipe\\name",
+        "\\\\?\\C:\\team.json",
+        "/dev/zero",
+        "/proc/self/environ",
+        "/sys",
+        "C:\\cfg\\NUL",
+        "C:\\cfg\\con.json",
+        "~/COM1",
+    ],
+)
+def test_claude_settings_refuses_relative_network_and_device_paths(path: str) -> None:
+    with pytest.raises(ProjectConnectionError, match="network share or device"):
+        parse_connection("claude", {"claude_settings": path})
+
+
+@pytest.mark.parametrize(
     ("family", "raw"),
     [
         ("gemini", {"codex_profile": "x"}),
