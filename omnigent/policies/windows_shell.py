@@ -103,15 +103,29 @@ _TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
         "a direct .NET delete cannot be analysed",
     ),
     (
-        # PowerShell method calls on a variable that delete, move, stop or run something.
+        # PowerShell method calls on a variable or a ``(...)`` expression that delete, move,
+        # stop or run something.
         re.compile(
-            r"\$[\w:]+(?:\.\w+)*\.(?:delete\w*|moveto|kill|start|invoke\w*|setaccesscontrol"
-            r"|encrypt|decrypt)\s*\(",
+            r"(?:\$[\w:]+|\))(?:\.\w+)*\.(?:delete\w*|moveto|kill|start|invoke\w*"
+            r"|setaccesscontrol|encrypt|decrypt)\s*\(",
             re.I,
         ),
         "{match}() cannot be checked",
     ),
 )
+_RISKY_METHOD = re.compile(
+    r"^(?:delete\w*|moveto|kill|start|invoke\w*|setaccesscontrol|encrypt|decrypt)$", re.I
+)
+_FOREACH_VERBS = frozenset({"%", "foreach-object", "foreach"})
+# Commands whose arguments the policies read; a splatted or computed argument hides them.
+_ARGUMENT_GATED = frozenset({"git", "gh", "glab"}) | _REMOVE_VERBS
+# A cmd ``for`` loop variable, e.g. ``%d`` or ``%%d`` in a batch file.
+_CMD_LOOP_VARIABLE = re.compile(r"^%%?[A-Za-z]$")
+# cmd accepts switches glued to a built-in's name: ``rd/s/q``, ``del/f``.
+_CMD_GLUED_SWITCHES = re.compile(r"^(?P<verb>rd|rmdir|del|erase|cd|chdir)(?P<switches>/.+)$", re.I)
+# ``robocopy SRC DST /MIR`` deletes what DST holds beyond SRC; ``/MOVE`` deletes SRC.
+_ROBOCOPY_PURGE = frozenset({"/mir", "/purge"})
+_ROBOCOPY_MOVE = frozenset({"/move", "/mov"})
 # PowerShell assignment operators: ``=``, ``+=``, ``??=`` and friends.
 _POWERSHELL_ASSIGNMENT = re.compile(r"^(?:[-+*/%]|\?\?)?=")
 # A literal value that a later statement may use as its command: no expansion or substitution.
@@ -307,13 +321,19 @@ class _Suspended:
     called: bool
 
 
-def _split_with_pipes(text: str, *, escape: str) -> list[_Statement]:
+def _split_with_pipes(
+    text: str, *, escape: str, embedded: list[str] | None = None
+) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
     and statements that follow a single ``&`` (PowerShell's call operator).
 
     In PowerShell, a ``( ... )``, ``$( ... )`` or ``@( ... )`` argument stays in its
     statement as ``$(...)``, an unknown value like a ``$variable``; the
-    statements inside it are returned separately, one level deeper.
+    statements inside it are returned separately, one level deeper. So does the
+    command after ``& (``: ``& (gcm git) push`` runs a computed command.
+
+    :param embedded: Receives the text of each ``$( ... )`` inside a double-quoted
+        string, which PowerShell and POSIX shells run.
     """
     statements: list[_Statement] = []
     receives_pipe = False
@@ -363,6 +383,12 @@ def _split_with_pipes(text: str, *, escape: str) -> list[_Statement]:
         if quote is not None:
             if char == quote:
                 quote = None
+            elif quote == '"' and single_quotes and char == "$" and following == "(":
+                end = _closing_bracket(text, index + 1)
+                if embedded is not None:
+                    embedded.append(text[index + 2 : end])
+                word.append(text[index : end + 1])
+                index = end
             elif char == escape and quote == '"' and following:
                 word.append(following)
                 index += 1
@@ -388,7 +414,9 @@ def _split_with_pipes(text: str, *, escape: str) -> list[_Statement]:
         elif char == "}" and in_braced_variable:
             word.append(char)
             in_braced_variable = False
-        elif char == "(" and single_quotes and (tokens or word not in ([], ["$"], ["@"])):
+        elif (
+            char == "(" and single_quotes and (tokens or called or word not in ([], ["$"], ["@"]))
+        ):
             # An argument subexpression: ``-Path (Join-Path ...)``, ``x,$(...)``.
             if word and word[-1] in "$@":
                 word.pop()
@@ -422,6 +450,19 @@ def _split_with_pipes(text: str, *, escape: str) -> list[_Statement]:
     return statements
 
 
+def _closing_bracket(text: str, start: int) -> int:
+    """Return the index of the ``)`` closing the ``(`` at *start*, or the text's last index."""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return len(text) - 1
+
+
 def _analyze_text(
     text: str, escape: str, analysis: ShellAnalysis, depth: int, emit_all: bool = True
 ) -> None:
@@ -434,20 +475,38 @@ def _analyze_text(
         # .NET and PowerShell spellings; in POSIX text they are only words, e.g. a grep pattern.
         for pattern, reason in _TEXT_HAZARDS:
             for match in pattern.finditer(text):
-                message = reason.format(match=match.group(0).rstrip("( \t"))
+                message = reason.format(match=match.group(0).lstrip(")").rstrip("( \t"))
                 if message not in analysis.unanalysable:
                     analysis.unanalysable.append(message)
     sources: dict[int, list[str]] = {}
-    for statement in _split_with_pipes(text, escape=escape):
+    embedded: list[str] = []
+    for statement in _split_with_pipes(text, escape=escape, embedded=embedded):
         tokens = statement.tokens
+        if escape == _CMD_ESCAPE:
+            tokens = _cmd_statement(tokens)
         source = sources.get(statement.level)
         if statement.piped and source is not None:
             tokens = _with_pipeline_targets(tokens, source, analysis)
         if statement.called and powershell:
             tokens = ["&", *tokens]  # the call operator runs what follows
-        if not _remember_literal(tokens, analysis, powershell=powershell):
+        if tokens and not _remember_literal(tokens, analysis, powershell=powershell):
             _map_statement(tokens, analysis, depth, emit_all, powershell=powershell)
         sources[statement.level] = tokens
+    for inner in embedded:
+        if powershell:
+            _analyze_text(inner, escape, analysis, depth + 1)
+        elif escape == _POWERSHELL_ESCAPE and depth < _MAX_NESTING:
+            _emit_posix_command(inner, analysis, depth + 1)
+
+
+def _cmd_statement(tokens: list[str]) -> list[str]:
+    """Read a cmd statement as its command: drop a ``for`` loop's ``do``, split ``rd/s/q``."""
+    if len(tokens) > 1 and tokens[0].lower() == "do":
+        tokens = tokens[1:]
+    glued = _CMD_GLUED_SWITCHES.match(tokens[0])
+    if glued is not None:
+        tokens = [glued.group("verb"), glued.group("switches"), *tokens[1:]]
+    return tokens
 
 
 def _remember_literal(tokens: list[str], analysis: ShellAnalysis, *, powershell: bool) -> bool:
@@ -573,6 +632,10 @@ def _map_statement(
     if invoked:
         # Dot-sourcing and the call operator run the command that follows.
         tokens = tokens[1:]
+    elif powershell and re.match(r"^\.[^\\/.]", tokens[0]):
+        # ``."git" push`` dot-sources the quoted name; ``.\x.ps1`` stays a path.
+        invoked = True
+        tokens = [tokens[0][1:], *tokens[1:]]
     expanded = _with_literal_head(tokens, analysis)
     # ``G=git; $G push`` reads as ``$G push`` to the upstream policies, so emit it.
     literal_head = expanded is not tokens
@@ -597,8 +660,15 @@ def _map_statement(
             analysis.unanalysable.append(f"{tokens[0]} names a command that cannot be checked")
         return
     has_path_head = re.search(r"[\\/]", tokens[0]) is not None
+    if powershell and name in _ARGUMENT_GATED:
+        hidden = next((a for a in arguments if a == _SUBEXPRESSION or a.startswith("@")), None)
+        if hidden is not None:
+            analysis.unanalysable.append(f"{name} gets arguments from {hidden}")
     if name in _OPAQUE_VERBS and not has_path_head:  # ``./start`` is a script, not the alias
         analysis.unanalysable.append(f"{name} runs code that cannot be analysed")
+    elif powershell and name in _FOREACH_VERBS and any(map(_RISKY_METHOD.match, arguments)):
+        method = next(filter(_RISKY_METHOD.match, arguments))
+        analysis.unanalysable.append(f"{tokens[0]} {method} calls {method}() on what it is sent")
     elif name in _DISK_VERBS or (name == "format" and any(map(_DRIVE_ARGUMENT.match, arguments))):
         analysis.disk_destruction.append(" ".join(tokens))
     elif name in _REMOVE_VERBS:
@@ -635,8 +705,24 @@ def _map_indirect_delete(
     """
     if name == "find" and _find_deletes(arguments, analysis, depth):
         _map_remove("rm", ["-Recurse", "--", *(_find_roots(arguments) or ["."])], analysis)
+    elif name == "robocopy":
+        _map_robocopy(arguments, analysis)
     elif any(map(_DELETE_API.search, _interpreter_code(name, arguments))):
         analysis.commands.append("rm -rf")
+
+
+def _map_robocopy(arguments: list[str], analysis: ShellAnalysis) -> None:
+    """Judge ``robocopy /MIR`` or ``/PURGE`` as a recursive delete of the destination,
+    and ``/MOVE`` as one of the source."""
+    switches = {argument.lower() for argument in arguments if argument.startswith("/")}
+    paths = [argument for argument in arguments if not argument.startswith("/")]
+    deleted = []
+    if switches & _ROBOCOPY_PURGE:
+        deleted.append(paths[1] if len(paths) > 1 else ".")
+    if switches & _ROBOCOPY_MOVE and paths:
+        deleted.append(paths[0])
+    if deleted:
+        _map_remove("rm", ["-Recurse", "--", *deleted], analysis)
 
 
 def _find_roots(arguments: list[str]) -> list[str]:
@@ -694,7 +780,12 @@ def _is_recursive_flag(token: str) -> bool:
 
 def _map_remove(name: str, arguments: list[str], analysis: ShellAnalysis) -> None:
     recursive, targets = _remove_arguments(name, arguments)
-    variables = [t for t in targets if t.startswith("$") and not _ENVIRONMENT_REFERENCE.match(t)]
+    variables = [
+        t
+        for t in targets
+        if (t.startswith("$") and not _ENVIRONMENT_REFERENCE.match(t))
+        or _CMD_LOOP_VARIABLE.match(t)
+    ]
     if variables:
         # A variable target (``$_``, ``$path``) is unknown: recursive deletes stay risky.
         targets = [t for t in targets if t not in variables]
