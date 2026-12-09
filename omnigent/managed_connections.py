@@ -297,8 +297,9 @@ class ManagedConnections:
 
         True only when the session runs on *host_id*, is owned by *user_id*, and
         its project (not another project of the owner) binds the connection for
-        the session's own harness family, the one its routing label names. A
-        session with no project or no routing label binds nothing.
+        the session's own harness family, the one its routing label names, and
+        the connection, visible to the owner, still serves that family. A session
+        with no project or no routing label binds nothing.
         """
         if self.project_store is None or self.session_store is None:
             return False
@@ -317,8 +318,12 @@ class ManagedConnections:
         if project is None:
             return False
         family, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
-        connection = connections_from_config(project.config).get(family or "")
-        return connection is not None and connection.connection_id == connection_id
+        binding = connections_from_config(project.config).get(family or "")
+        if binding is None or binding.connection_id != connection_id:
+            return False
+        # The binding rules still hold: the owner sees the connection and it serves the family.
+        visible = self.get(connection_id, user_id=user_id)
+        return visible is not None and family in visible.harnesses
 
     def _entity(
         self,

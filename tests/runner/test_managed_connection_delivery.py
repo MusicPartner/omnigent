@@ -75,11 +75,44 @@ async def test_fetch_uses_the_broker_with_the_launch_token_and_connection_id() -
 
 
 @pytest.mark.parametrize("environ", [{}, {"OMNIGENT_HOST_ID": "h"}, {"OMNIGENT_HOST_TOKEN": "t"}])
-async def test_a_host_without_a_launch_token_refuses(environ: dict[str, str]) -> None:
-    with pytest.raises(ProjectConnectionError, match="no launch token"):
+async def test_a_runner_without_any_token_refuses(environ: dict[str, str]) -> None:
+    with pytest.raises(ProjectConnectionError, match="neither a launch token"):
         await fetch_managed_connection(
             CID, session_id=SID, server_url="https://x.example.com", environ=environ
         )
+
+
+async def test_a_personal_host_runner_asks_for_its_session_with_its_own_credentials() -> None:
+    # No launch token: the runner signs in as the owner and proves its session binding.
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={"connected": True, "base_url": "https://gateway.example.com", "api_key": KEY},
+        )
+
+    async def sign_in(server_url: str) -> dict[str, str]:
+        assert server_url == "https://omnigent.example.com/"
+        return {"Authorization": "Bearer user-token"}
+
+    async with _client(handler) as client:
+        fetched = await fetch_managed_connection(
+            CID,
+            session_id=SID,
+            server_url="https://omnigent.example.com/",
+            client=client,
+            environ={"OMNIGENT_RUNNER_TUNNEL_BINDING_TOKEN": "binding"},
+            auth_headers=sign_in,
+        )
+    assert fetched.api_key == KEY
+    request = seen[0]
+    assert request.url.path == f"/v1/managed-connections/{CID}/session-credential"
+    assert dict(request.url.params) == {"session": SID}
+    assert request.headers["authorization"] == "Bearer user-token"
+    assert request.headers["x-omnigent-runner-tunnel-token"] == "binding"
+    assert "x-omnigent-host-token" not in request.headers
 
 
 @pytest.mark.parametrize(

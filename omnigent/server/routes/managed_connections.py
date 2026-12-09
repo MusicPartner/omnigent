@@ -4,7 +4,9 @@ Keys are write-only: accepted on create and update, returned only masked. A
 personal connection is visible to its creator; a shared one is created and
 changed by server admins and is visible to every user, whose projects can bind
 it. Reading and binding need no session rights, so a narrowly scoped API token
-can manage connections for an external tool.
+can manage connections for an external tool. The one route that returns a key,
+``session-credential``, answers only the session's own runner on a person's own
+host; a managed sandbox fetches the key through the launch-token broker.
 """
 
 from __future__ import annotations
@@ -12,12 +14,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.managed_connections import ManagedConnections
 from omnigent.project_connections import connections_enabled
+from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
+from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.stores.permission_store import PermissionStore
 
@@ -87,6 +91,60 @@ def create_managed_connections_router(
         if found is None:
             raise _not_found()
         return found.to_response()
+
+    @router.get("/managed-connections/{connection_id}/session-credential")
+    async def session_credential(
+        request: Request,
+        response: Response,
+        connection_id: str,
+        session: str = Query(max_length=128),
+    ) -> dict[str, Any]:
+        """The key for the runner of *session* on a person's own host.
+
+        A managed sandbox uses the launch-token broker route instead. Here the
+        caller proves twice who it is: its sign-in must be the session's owner,
+        and its runner tunnel token must be the one the session is bound to, so
+        no other process of the server can ask for the key. The broker's checks
+        then apply: the session's own project binds the connection for the
+        session's harness family, and the owner may use the connection.
+
+        :returns: ``{"connected": true, "base_url", "models", "api_key", ...}``, or
+            ``{"connected": false}`` when the session's project does not bind it.
+        :raises OmnigentError: 403 when the caller is not the session's owner or runner.
+        """
+        response.headers["Cache-Control"] = "no-store"
+        user_id = require_user(request, auth_provider)
+        tunnel_token = (request.headers.get(RUNNER_TUNNEL_TOKEN_HEADER) or "").strip()
+        sessions = connections.session_store
+        if sessions is None:
+            raise _not_found()
+        conversation = await asyncio.to_thread(sessions.get_conversation, session)
+        if (
+            conversation is None
+            or not tunnel_token
+            or not conversation.runner_id
+            or token_bound_runner_id(tunnel_token) != conversation.runner_id
+        ):
+            raise OmnigentError(
+                "Only the session's own runner can fetch its connection",
+                code=ErrorCode.FORBIDDEN,
+            )
+        owner = await asyncio.to_thread(sessions.get_session_owner, session, owner_only=True)
+        if owner is None or (user_id is not None and user_id != owner):
+            raise OmnigentError(
+                "Only the session's own runner can fetch its connection",
+                code=ErrorCode.FORBIDDEN,
+            )
+        payload = await resolve_managed_connection(
+            owner,
+            store=connections,
+            connection_id=connection_id,
+            session_id=session,
+            host_id=conversation.host_id,
+        )
+        if payload is None:
+            return {"connected": False}
+        return {"connected": True, "owner": owner, **payload}
 
     @router.patch("/managed-connections/{connection_id}")
     async def update_connection(

@@ -1,9 +1,12 @@
 """Deliver a server-managed connection to a harness process at start.
 
-The runner fetches the connection's key from the server's host credential
+The runner fetches the connection's key from the server and puts it only in the
+harness process environment. A managed sandbox host asks the host credential
 broker (``GET /hosts/{host_id}/credentials/managed_connections``, the same
-launch-token channel the git credential helper uses) and puts it only in the
-harness process environment. The key is never written to a file, a launch
+launch-token channel the git credential helper uses). A runner on a person's own
+host has no launch token and asks
+``GET /managed-connections/{id}/session-credential`` with its sign-in and its
+tunnel binding token instead. The key is never written to a file, a launch
 argument or a log. Claude Code reads it as ``ANTHROPIC_AUTH_TOKEN``; Codex gets
 a generated provider block that names an env var (``env_key``), so the key
 stays out of the TOML. Claude's endpoint and model are also pinned in the
@@ -15,17 +18,23 @@ another credential.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.project_connections import ProjectConnectionError, split_settings_args
+from omnigent.runner.identity import (
+    RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR,
+    RUNNER_TUNNEL_TOKEN_HEADER,
+)
 
 BROKER_PROVIDER = "managed_connections"
 #: Env var Codex's generated provider block reads the key from.
@@ -67,6 +76,29 @@ def _unavailable(reason: str) -> ProjectConnectionError:
     )
 
 
+async def _runner_auth_headers(server_url: str) -> dict[str, str]:
+    """The headers this runner signs its own server calls with (sign-in only)."""
+    from omnigent.cli_auth import databricks_request_headers
+    from omnigent.runner._entry import _make_auth_token_factory
+
+    factory = await asyncio.to_thread(_make_auth_token_factory)
+    bearer = await asyncio.to_thread(factory) if factory is not None else None
+    return databricks_request_headers(server_url, bearer_token=bearer)
+
+
+def _broker_request(
+    connection_id: str, *, session_id: str, server_url: str, env: Mapping[str, str]
+) -> tuple[str, dict[str, str], dict[str, str]] | None:
+    """The launch-token broker request of a managed sandbox host, or ``None`` elsewhere."""
+    host_id = (env.get(HOST_ID_ENV_VAR) or "").strip()
+    token = (env.get(HOST_TOKEN_ENV_VAR) or "").strip()
+    if not host_id or not token:
+        return None
+    url = f"{server_url.rstrip('/')}/v1/hosts/{host_id}/credentials/{BROKER_PROVIDER}"
+    params = {"connection": connection_id, "session": session_id}
+    return url, params, {_HOST_TOKEN_HEADER: token}
+
+
 async def fetch_managed_connection(
     connection_id: str,
     *,
@@ -74,47 +106,54 @@ async def fetch_managed_connection(
     server_url: str,
     client: httpx.AsyncClient | None = None,
     environ: Mapping[str, str] | None = None,
+    auth_headers: Callable[[str], Awaitable[dict[str, str]]] = _runner_auth_headers,
 ) -> DeliveredConnection:
-    """Fetch a managed connection's key from the credential broker.
+    """Fetch a managed connection's key from the server.
+
+    A managed sandbox host asks the launch-token broker. A runner on a person's
+    own host has no launch token; it asks for its own session's key with its
+    sign-in and its tunnel binding token, which only the session's runner holds.
 
     :param connection_id: The connection id from the session's label.
     :param session_id: The session starting; the server vends only if its project binds it.
     :param server_url: The Omnigent server URL.
     :param client: Optional HTTP client (tests inject a transport).
-    :param environ: The runner environment holding the host id and launch token.
-    :raises ProjectConnectionError: When the host has no launch token, the broker
+    :param environ: The runner environment holding the launch or binding token.
+    :param auth_headers: Builds the runner's sign-in headers for *server_url*.
+    :raises ProjectConnectionError: When the runner has neither token, the server
         declines, or the connection is unusable. The message never contains a key.
     """
     env = os.environ if environ is None else environ
-    host_id = (env.get(HOST_ID_ENV_VAR) or "").strip()
-    token = (env.get(HOST_TOKEN_ENV_VAR) or "").strip()
-    if not host_id or not token:
-        raise _unavailable(
-            "this host has no launch token for the credential broker (managed connections "
-            "are delivered to managed hosts)"
+    request = _broker_request(connection_id, session_id=session_id, server_url=server_url, env=env)
+    if request is None:
+        binding = (env.get(RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR) or "").strip()
+        if not binding:
+            raise _unavailable(
+                "this runner has neither a launch token nor a tunnel binding token to "
+                "authenticate to the server"
+            )
+        url = (
+            f"{server_url.rstrip('/')}/v1/managed-connections/"
+            f"{quote(connection_id, safe='')}/session-credential"
         )
-    url = f"{server_url.rstrip('/')}/v1/hosts/{host_id}/credentials/{BROKER_PROVIDER}"
+        headers = {**await auth_headers(server_url), RUNNER_TUNNEL_TOKEN_HEADER: binding}
+        request = (url, {"session": session_id}, headers)
+    url, params, headers = request
     owned = client is None
     http = client or httpx.AsyncClient(timeout=_TIMEOUT_S)
     try:
-        response = await http.get(
-            url,
-            params={"connection": connection_id, "session": session_id},
-            headers={_HOST_TOKEN_HEADER: token},
-        )
+        response = await http.get(url, params=params, headers=headers)
     except httpx.HTTPError as exc:
-        raise _unavailable(
-            f"the credential broker is unreachable ({type(exc).__name__})"
-        ) from None
+        raise _unavailable(f"the server is unreachable ({type(exc).__name__})") from None
     finally:
         if owned:
             await http.aclose()
     if response.status_code != 200:
-        raise _unavailable(f"the credential broker answered {response.status_code}")
+        raise _unavailable(f"the server answered {response.status_code}")
     try:
         data = response.json()
     except ValueError:
-        raise _unavailable("the credential broker returned an unreadable answer") from None
+        raise _unavailable("the server returned an unreadable answer") from None
     if (
         not isinstance(data, dict)
         or not data.get("connected")

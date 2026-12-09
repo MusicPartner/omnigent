@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from starlette.requests import HTTPConnection
 
 from omnigent.managed_connections import ManagedConnections
+from omnigent.runner.identity import token_bound_runner_id
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.auth import AuthProvider
@@ -22,6 +23,7 @@ from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConver
 from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
 from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
+from omnigent.stores.host_store import HostStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
 
@@ -79,6 +81,8 @@ async def test_routes_are_absent_while_the_release_flag_is_off(
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.get("/v1/managed-connections")).status_code == 404
         assert (await c.post("/v1/managed-connections", json=BODY)).status_code == 404
+        vend = "/v1/managed-connections/" + "c" * 32 + "/session-credential?session=s"
+        assert (await c.get(vend)).status_code == 404
 
 
 def _as(app: FastAPI, user: str) -> httpx.AsyncClient:
@@ -232,3 +236,75 @@ async def test_project_patch_checks_and_keeps_its_connections(
         assert kept.json()["config"] == {"workspace": "/w", **binding(own)}
         cleared = await bob.patch(url, json={"config": {"workspace": "/w", "connections": None}})
         assert cleared.json()["config"] == {"workspace": "/w"}
+
+
+BINDING = "runner-binding-token"
+HOST = "a" * 32
+
+
+def _routed_session(
+    service: ManagedConnections, db_uri: str, *, owner: str, project_id: str, family: str
+) -> str:
+    """A session on a personal host, routed for *family* and bound to the runner of BINDING."""
+    assert service.session_store is not None
+    HostStore(db_uri).upsert_on_connect(HOST, "host", owner)
+    conv = service.session_store.create_conversation(
+        host_id=HOST,
+        workspace="/work",
+        project_id=project_id,
+        runner_id=token_bound_runner_id(BINDING),
+        labels={"omnigent.project_connection": f"{family}+isolated"},
+    )
+    SqlAlchemyPermissionStore(db_uri).grant(owner, conv.id, 4)
+    return conv.id
+
+
+async def test_a_personal_host_runner_fetches_its_own_sessions_key(
+    app_and_service: tuple[FastAPI, ManagedConnections], db_uri: str
+) -> None:
+    app, service = app_and_service
+    assert service.project_store is not None
+    async with _as(app, "alice") as alice, _as(app, "bob") as bob:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        managed = {"source": "managed", "connection_id": connection}
+        bound = (
+            await alice.post(
+                "/v1/projects", json={"name": "p", "config": {"connections": {"claude": managed}}}
+            )
+        ).json()["id"]
+        unbound = (await alice.post("/v1/projects", json={"name": "q"})).json()["id"]
+        # A codex binding the connection does not serve, as an older binding could be.
+        codex = service.project_store.create(
+            "c" * 32, "r", "alice", {"connections": {"codex": managed}}
+        ).id
+        session = _routed_session(
+            service, db_uri, owner="alice", project_id=bound, family="claude"
+        )
+        url = f"/v1/managed-connections/{connection}/session-credential"
+
+        async def ask(client: httpx.AsyncClient, session_id: str, token: str = BINDING):
+            return await client.get(
+                url,
+                params={"session": session_id},
+                headers={"X-Omnigent-Runner-Tunnel-Token": token},
+            )
+
+        vended = await ask(alice, session)
+        assert vended.status_code == 200, vended.text
+        assert vended.json()["api_key"] == KEY and vended.json()["connected"] is True
+        assert vended.headers["cache-control"] == "no-store"
+
+        # Another user, or another runner's token, gets nothing.
+        assert (await ask(bob, session)).status_code == 403
+        assert (await ask(alice, session, token="other-binding")).status_code == 403
+        missing = await alice.get(url, params={"session": session})
+        assert missing.status_code == 403
+
+        # The session's project must bind the connection for a family it serves.
+        for project_id, family in ((unbound, "claude"), (codex, "codex")):
+            other = _routed_session(
+                service, db_uri, owner="alice", project_id=project_id, family=family
+            )
+            assert (await ask(alice, other)).json() == {"connected": False}
