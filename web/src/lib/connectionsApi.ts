@@ -86,6 +86,25 @@ export interface ModelTestResult {
   latency_ms?: number;
 }
 
+/** How a connection change touched the sessions that used the connection. */
+export interface ConnectionSessionCounts {
+  affected: number;
+  restarted: number;
+  stopped: number;
+  kept_running: number;
+}
+
+/** A sentence for a toast, or "" when no session used the connection. */
+export function sessionsNotice(counts: ConnectionSessionCounts | undefined): string {
+  if (!counts || counts.affected === 0) return "";
+  const parts = [
+    counts.restarted > 0 && `${counts.restarted} restarted`,
+    counts.stopped > 0 && `${counts.stopped} stopped`,
+    counts.kept_running > 0 && `${counts.kept_running} still running on the old key`,
+  ].filter(Boolean);
+  return `${counts.affected} session${counts.affected === 1 ? "" : "s"} used it: ${parts.join(", ")}.`;
+}
+
 /** A managed connection as the server returns it: keys appear only masked. */
 export interface ManagedConnection {
   id: string;
@@ -100,6 +119,8 @@ export interface ManagedConnection {
   api_key: string | null;
   budget_key: string | null;
   auto_models?: AutoModelsStatus | null;
+  /** Present after a key or gateway change: the sessions that used the old key. */
+  sessions?: ConnectionSessionCounts;
 }
 
 export interface ManagedConnectionCreate {
@@ -179,11 +200,14 @@ export async function testManagedConnectionModel(
   return (await res.json()) as ModelTestResult;
 }
 
-export async function deleteManagedConnection(id: string): Promise<void> {
+export async function deleteManagedConnection(
+  id: string,
+): Promise<ConnectionSessionCounts | undefined> {
   const res = await authenticatedFetch(`/v1/managed-connections/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
   if (!res.ok) throw await apiErrorFromResponse(res);
+  return ((await res.json()) as { sessions?: ConnectionSessionCounts }).sessions;
 }
 
 /** What a project stores for one harness family (the body of the PUT route). */
@@ -197,29 +221,32 @@ export interface ProjectConnectionBody {
   connection_id?: string;
 }
 
+/** A project as returned by a connection change, with the sessions a dropped connection touched. */
+export type ChangedProject = Project & { connection_sessions?: ConnectionSessionCounts };
+
 /** Bind a project's connection for one harness family; returns the updated project. */
 export async function setProjectConnection(
   projectId: string,
   family: ConnectionFamily,
   body: ProjectConnectionBody,
-): Promise<Project> {
+): Promise<ChangedProject> {
   const res = await authenticatedFetch(
     `/v1/projects/${encodeURIComponent(projectId)}/connections/${family}`,
     { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(body) },
   );
   if (!res.ok) throw await apiErrorFromResponse(res);
-  return (await res.json()) as Project;
+  return (await res.json()) as ChangedProject;
 }
 
 /** Remove a project's connection for one harness family (idempotent). */
 export async function clearProjectConnection(
   projectId: string,
   family: ConnectionFamily,
-): Promise<Project> {
+): Promise<ChangedProject> {
   const res = await authenticatedFetch(
     `/v1/projects/${encodeURIComponent(projectId)}/connections/${family}`,
     { method: "DELETE" },
   );
   if (!res.ok) throw await apiErrorFromResponse(res);
-  return (await res.json()) as Project;
+  return (await res.json()) as ChangedProject;
 }

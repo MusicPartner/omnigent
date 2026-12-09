@@ -19,6 +19,7 @@ from fastapi.routing import APIRoute
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_connections import (
     CONNECTIONS_KEY,
+    ProjectConnection,
     ProjectConnectionError,
     connections_enabled,
     connections_from_config,
@@ -26,6 +27,7 @@ from omnigent.project_connections import (
     without_connection,
 )
 from omnigent.server.auth import AuthProvider
+from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
 from omnigent.server.session_orchestration import require_named_source_private
 from omnigent.stores.conversation_store import ConversationStore
 from omnigent.stores.permission_store import PermissionStore
@@ -42,6 +44,19 @@ def _require_bindable(
         raise ProjectConnectionError("Managed connection not found")
     if family not in connection.harnesses:
         raise ProjectConnectionError(f"The managed connection does not allow {family} sessions")
+
+
+def _dropped_managed_binding(
+    old_config: dict[str, Any] | None, family: str, new: ProjectConnection | None
+) -> ProjectConnection | None:
+    """The managed binding a change removed or replaced, or ``None``."""
+    try:
+        old = connections_from_config(old_config).get(family)
+    except ProjectConnectionError:
+        return None
+    if old is None or not old.managed:
+        return None
+    return old if new is None or new.connection_id != old.connection_id else None
 
 
 async def project_config_to_store(
@@ -158,7 +173,20 @@ def build_connections_router(
         if project is None:
             raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
         module.announce_projects_changed(user_id)
-        return module._to_response(project)
+        response = module._to_response(project)
+        dropped = _dropped_managed_binding(current.config, family, bound)
+        if dropped is not None:
+            sweep = await apply_connection_change(
+                ConnectionChange.UNBOUND,
+                conversation_store=conversation_store,
+                project_store=project_store,
+                host_registry=getattr(request.app.state, "host_registry", None),
+                connection_id=str(dropped.connection_id),
+                project_id=project_id,
+                enforced=dropped.enforce,
+            )
+            response["connection_sessions"] = sweep.to_response()
+        return response
 
     @router.put("/projects/{project_id}/connections/{family}")
     async def set_project_connection(

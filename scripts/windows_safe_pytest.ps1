@@ -78,6 +78,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/test_fork_server_shutdown_listener.py',
     'tests/server/routes/test_project_connections_gates.py',
     'tests/server/routes/test_fork_project_connection_routes.py',
+    'tests/server/routes/test_fork_connection_session_sweep.py',
     'tests/test_project_connections_copilot.py',
     'tests/server/routes/test_project_connections_copilot_api.py',
     'tests/inner/test_copilot_provider.py',

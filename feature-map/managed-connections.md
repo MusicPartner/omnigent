@@ -31,6 +31,14 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 - `picker`: a session in a bound project lists the connection's models for its
   harness, default first and preselected. Codex runs the picked model; Claude
   maps every tier to the connection's default Claude model.
+- `sweep`: a changed key, gateway URL or route, a deleted connection, or a project that
+  drops or replaces its binding ends the runner of the sessions using the connection
+  (their `omnigent.managed_connection` label). A changed key restarts idle sessions, so
+  their next turn fetches it; a session mid-turn finishes on its old key. A deleted or
+  unbound connection stops sessions whose project enforced it, with a note on the
+  session, and restarts the rest. The `PATCH` and `DELETE` responses carry `sessions`
+  (`affected`, `restarted`, `stopped`, `kept_running`); the project connection routes carry
+  `connection_sessions`.
 
 ## Configure a managed connection
 
@@ -92,5 +100,7 @@ When a turn fails:
 - Automatic models, partial lists, failure fallback, explicit replacement:
   `tests/test_managed_connection_auto_models.py`.
 - Routes and the release flag: `tests/server/routes/test_managed_connection_discovery_api.py`.
+- Session restart and stop on key change, delete and unbind:
+  `tests/server/routes/test_fork_connection_session_sweep.py`.
 - Form flow: `web/src/components/connections/connections.test.tsx`,
   `web/src/lib/connectionsForm.test.ts`.

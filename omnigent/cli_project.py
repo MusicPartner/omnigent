@@ -73,6 +73,13 @@ def _require_connections(server: str | None) -> None:
 
 def _show(project: dict[str, Any]) -> None:
     connections = (project.get("config") or {}).get("connections") or {}
+    sessions = project.get("connection_sessions")
+    if sessions and sessions.get("affected"):
+        click.echo(
+            f"{sessions['affected']} session(s) used the removed connection: "
+            f"{sessions['restarted']} restarted, {sessions['stopped']} stopped, "
+            f"{sessions['kept_running']} left running."
+        )
     if not connections:
         click.echo(f"{project['name']}: no connections")
         return

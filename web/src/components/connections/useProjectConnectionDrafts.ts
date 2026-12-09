@@ -2,8 +2,9 @@
 // writes them (after the project config) through `saveAll`; nothing saves on its own.
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useChangeProjectConnection } from "@/hooks/useConnections";
-import { CONNECTION_FAMILIES, type ConnectionFamily } from "@/lib/connectionsApi";
+import { CONNECTION_FAMILIES, type ConnectionFamily, sessionsNotice } from "@/lib/connectionsApi";
 import {
   type ProjectConnectionDraft,
   buildProjectConnectionBody,
@@ -65,11 +66,13 @@ export function useProjectConnectionDrafts(
       if (!edited(family)) continue;
       const draft = drafts[family];
       // oxlint-disable-next-line no-await-in-loop -- Sequential writes.
-      await change.mutateAsync({
+      const changed = await change.mutateAsync({
         projectId,
         family,
         body: draft.choice === "none" ? null : buildProjectConnectionBody(draft, family),
       });
+      const notice = sessionsNotice(changed.connection_sessions);
+      if (notice) toast.info(`Connection removed from the project. ${notice}`);
     }
   };
 

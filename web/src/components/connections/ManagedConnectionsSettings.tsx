@@ -41,6 +41,7 @@ import {
   FAMILY_LABELS,
   type ConnectionBackend,
   type ManagedConnection,
+  sessionsNotice,
 } from "@/lib/connectionsApi";
 import {
   type ManagedConnectionDraft,
@@ -178,8 +179,11 @@ function ManagedConnectionForm({
 
   const submit = () => {
     if (problem) return;
-    const onSuccess = () => {
-      toast.success(connection ? "Connection saved" : "Connection created");
+    const onSuccess = (saved: ManagedConnection) => {
+      const notice = sessionsNotice(saved.sessions);
+      toast.success(
+        [connection ? "Connection saved" : "Connection created", notice].filter(Boolean).join(". "),
+      );
       onDone();
     };
     const onError = (error: unknown) => toast.error(errorMessage(error));
@@ -410,9 +414,11 @@ function ConnectionRow({
               loading={remove.isPending}
               onClick={() =>
                 remove.mutate(connection.id, {
-                  onSuccess: () => {
+                  onSuccess: (sessions) => {
                     setConfirming(false);
-                    toast.success("Connection deleted");
+                    toast.success(
+                      ["Connection deleted", sessionsNotice(sessions)].filter(Boolean).join(". "),
+                    );
                   },
                   onError: (error) => toast.error(errorMessage(error)),
                 })

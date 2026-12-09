@@ -24,9 +24,13 @@ from omnigent.managed_connections import GATEWAY_FIELDS, ManagedConnections
 from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
+from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
 from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.stores.permission_store import PermissionStore
+
+#: Fields whose change sends a running session's harness to a stale key or endpoint.
+_CREDENTIAL_FIELDS = frozenset({"api_key", "budget_key", "gateway_url", "route"})
 
 
 def _not_found() -> OmnigentError:
@@ -52,6 +56,19 @@ def create_managed_connections_router(
             raise _not_found()
 
     router = APIRouter(dependencies=[Depends(_require_enabled)])
+
+    async def _sweep(
+        request: Request, change: ConnectionChange, connection_id: str
+    ) -> dict[str, int]:
+        """Restart or stop the sessions using the connection; the counts for the caller."""
+        result = await apply_connection_change(
+            change,
+            conversation_store=connections.session_store,
+            project_store=connections.project_store,
+            host_registry=getattr(request.app.state, "host_registry", None),
+            connection_id=connection_id,
+        )
+        return result.to_response()
 
     async def _is_admin(user_id: str | None) -> bool:
         if permission_store is None or local_single_user_enabled() or user_id is None:
@@ -171,7 +188,12 @@ def create_managed_connections_router(
                 connections.fill_auto_models, connection_id, user_id=user_id
             )
             updated = filled or updated
-        return updated.to_response()
+        body_out = updated.to_response()
+        if _CREDENTIAL_FIELDS & body.keys():
+            body_out["sessions"] = await _sweep(
+                request, ConnectionChange.KEY_CHANGED, connection_id
+            )
+        return body_out
 
     @router.post("/managed-connections/{connection_id}/discover")
     async def discover_models(
@@ -218,7 +240,8 @@ def create_managed_connections_router(
 
     @router.delete("/managed-connections/{connection_id}")
     async def delete_connection(request: Request, connection_id: str) -> dict[str, Any]:
-        """Delete a connection. Projects still bound to it refuse to start sessions."""
+        """Delete a connection. Its running sessions stop or restart (``sessions`` counts them);
+        projects still bound to it refuse to start new ones."""
         user_id = require_user(request, auth_provider)
         deleted = await asyncio.to_thread(
             connections.delete,
@@ -228,6 +251,11 @@ def create_managed_connections_router(
         )
         if not deleted:
             raise _not_found()
-        return {"id": connection_id, "object": "managed_connection.deleted", "deleted": True}
+        return {
+            "id": connection_id,
+            "object": "managed_connection.deleted",
+            "deleted": True,
+            "sessions": await _sweep(request, ConnectionChange.DELETED, connection_id),
+        }
 
     return router
