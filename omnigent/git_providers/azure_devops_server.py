@@ -98,6 +98,20 @@ def server_hosts(instances: Instances) -> tuple[ServerHost, ...]:
     return found if found and server_support_enabled() else ()
 
 
+def listed_by_this_host(authority: str, instances: Instances) -> bool:
+    """Whether this machine's own host list names the Server at *authority*.
+
+    Only the process's own ``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS`` counts, never
+    the list the Omnigent server stamped at launch.
+
+    :param authority: The Server's ``host[:port]``, e.g. ``"tfs.example.com:8443"``.
+    :param instances: This process's configured instances, e.g. ``EnvInstances()``.
+    """
+    own = (parse_server_entry(entry) for entry in instances.hosts_for(PROVIDER_ID))
+    listed = tuple(server for server in own if server is not None)
+    return any(server.authority == authority.lower() for server in listed)
+
+
 def find_server(servers: tuple[ServerHost, ...], host: str) -> ServerHost | None:
     """Return the server named by ``host`` (an authority, or a bare host such as an SSH host).
 

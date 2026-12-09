@@ -288,9 +288,24 @@ def test_client_refuses_requests_leaving_the_server_port() -> None:
 
 
 def test_resolve_server_token_reads_only_the_pat(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert resolve_server_token() is None
+    monkeypatch.delenv("OMNIGENT_AZURE_DEVOPS_SERVER_PAT", raising=False)
+    assert resolve_server_token("devops.example.com") is None
     monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", " secret ")
-    assert resolve_server_token() == AzureToken("secret", "pat")
+    assert resolve_server_token("devops.example.com") == AzureToken("secret", "pat")
+
+
+def test_the_services_pat_goes_only_to_a_server_this_host_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A host only the Omnigent server stamped never receives the user's Services PAT.
+    monkeypatch.delenv("OMNIGENT_AZURE_DEVOPS_SERVER_PAT", raising=False)
+    monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", "cloud")
+    assert resolve_server_token("stamped.example.com") is None
+    assert resolve_server_token("devops.example.com:8443") is None
+    # The Server-only PAT is meant for the deployment's Server hosts.
+    monkeypatch.setenv("OMNIGENT_AZURE_DEVOPS_SERVER_PAT", "server")
+    assert resolve_server_token("stamped.example.com") == AzureToken("server", "pat")
+    assert resolve_server_token("devops.example.com") == AzureToken("server", "pat")
 
 
 # --- Observer --------------------------------------------------------------------------

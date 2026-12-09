@@ -48,6 +48,8 @@ _MAX_ERROR_DETAIL_CHARS = 300
 # Entra resource id of Azure DevOps.
 _AZURE_DEVOPS_RESOURCE_ID = "499b84ac-1321-427f-aa17-267ca6975798"
 _PAT_ENV = "AZURE_DEVOPS_EXT_PAT"
+# A PAT for Azure DevOps Server only, set on the host (fork).
+_SERVER_PAT_ENV = "OMNIGENT_AZURE_DEVOPS_SERVER_PAT"
 _TIMEOUT_ENV = "OMNIGENT_AZURE_DEVOPS_TIMEOUT_SECONDS"
 _DEFAULT_TIMEOUT_SECONDS = 15.0
 # Host processes are often launched without Homebrew on PATH.
@@ -223,12 +225,23 @@ def reset_token_cache() -> None:
         _az_probe = None
 
 
-def resolve_server_token() -> AzureToken | None:
-    """Return the personal access token for an Azure DevOps Server, or ``None``.
+def resolve_server_token(authority: str) -> AzureToken | None:
+    """Return the personal access token for the Azure DevOps Server at *authority*, or ``None``.
 
-    Entra tokens never apply to Server, so only ``AZURE_DEVOPS_EXT_PAT`` is read.
+    Entra tokens never apply to Server. ``OMNIGENT_AZURE_DEVOPS_SERVER_PAT``, a PAT for the
+    Server only, goes to any configured Server host. ``AZURE_DEVOPS_EXT_PAT`` (also the
+    Services PAT) goes only to a Server this machine lists in its own
+    ``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS``, never to one only the Omnigent server named.
+
+    :param authority: The Server's ``host[:port]``, e.g. ``"tfs.example.com"``.
     """
-    return _token_from_env()
+    from omnigent.git_providers import EnvInstances
+    from omnigent.git_providers.azure_devops_server import listed_by_this_host
+
+    server_pat = os.environ.get(_SERVER_PAT_ENV, "").strip()
+    if server_pat:
+        return AzureToken(server_pat, "pat")
+    return _token_from_env() if listed_by_this_host(authority, EnvInstances()) else None
 
 
 def resolve_token() -> AzureToken | None:
