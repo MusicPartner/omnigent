@@ -439,10 +439,11 @@ def add_claude_plugin_resources(settings: _Settings, managed_dir: Path) -> _Sett
                 else:
                     # A package the user lists for this plugin already brings its skills.
                     skills.extend(_skill_dirs(root / "skills", listed["skills"]))
-            # On Windows the fork records commands for a generated Pi extension instead.
-            has_commands |= _write_commands(
-                name, resolved, generated / "prompts", listed["prompts"]
-            )
+            # ``:`` in a command name is not a legal filename on Windows.
+            if os.name != "nt":
+                has_commands |= _write_commands(
+                    name, resolved, generated / "prompts", listed["prompts"]
+                )
         except _PATH_ERRORS:
             _logger.warning("Skipping Claude plugin %s: unusable path", name, exc_info=True)
     additions: dict[str, list[str]] = {"packages": packages, "skills": skills}

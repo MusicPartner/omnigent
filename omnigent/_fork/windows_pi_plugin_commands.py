@@ -46,6 +46,25 @@ def _add_resources(original: Any, module: Any) -> Any:
     return _dispatch(original, windows)
 
 
+def _plugins_os(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent._platform import IS_WINDOWS
+
+    if not IS_WINDOWS:
+        return original
+    from omnigent.inner import pi_plugin_commands_windows
+
+    return pi_plugin_commands_windows.proxy_os(original)
+
+
+register(
+    Patch(
+        _MODULE,
+        "os",
+        _plugins_os,
+        None,  # module proxy; its call site is pinned in tests/test_fork_patch_guards.py
+        "let upstream write Claude plugin commands on Windows; the wrapped writer records them",
+    )
+)
 register(
     Patch(
         _MODULE,
@@ -60,7 +79,7 @@ register(
         _MODULE,
         "add_claude_plugin_resources",
         _add_resources,
-        "9a75519b44fd649b",
+        "09ac853c157870cc",
         "register Claude plugin commands through a generated Pi extension",
     )
 )

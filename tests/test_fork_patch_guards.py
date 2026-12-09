@@ -367,6 +367,7 @@ def _count_calls(module_name: str, pattern: str) -> int:
         ("omnigent.inner.claude_model_access", r"os\.O_NOFOLLOW", 1, "os"),
         ("omnigent.harnesses.claude_native.diagnostics", r"dir_fd=", 5, "os"),
         ("omnigent.harnesses.claude_native.diagnostics", r"os\.close\(", 11, "os"),
+        ("omnigent.inner.pi_claude_plugins", r"os\.name", 1, "os"),
     ],
 )
 def test_module_proxy_call_sites_are_pinned(

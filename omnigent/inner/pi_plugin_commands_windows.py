@@ -216,3 +216,14 @@ def wrap_write_command(module: Any, original: Callable[..., bool]) -> Callable[.
         return write_command(name, root, suffix, text, prompts_dir, plugin_root_variable=variable)
 
     return _write_command
+
+
+def proxy_os(real_os: Any) -> Any:
+    """Return an ``os`` stand-in whose ``name`` lets upstream record plugin commands.
+
+    Upstream skips commands on Windows because their prompt file names are illegal;
+    the wrapped ``_write_command`` records them as JSON for the extension instead.
+    """
+    from omnigent.native.windows_mux_shim import _ModuleProxy
+
+    return _ModuleProxy(real_os, {"name": "posix"})
