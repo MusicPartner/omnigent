@@ -38,6 +38,10 @@ describe("host path helpers", () => {
     expect(resolveWorkspacePath("/a//b", null)).toBe("/a//b");
   });
 
+  it("keeps the UNC prefix of a typed forward-slash share path", () => {
+    expect(resolveWorkspacePath("//server/share/dir/", null)).toBe("//server/share/dir");
+  });
+
   it("distinguishes navigable paths from unresolved relative values", () => {
     expect(isHostAbsolutePath("C:/Users/me")).toBe(true);
     expect(isNavigablePath("~/project")).toBe(true);

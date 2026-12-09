@@ -213,6 +213,19 @@ export function HostLabel({ host }: { host: Host }) {
  * ``/Users/a/proj-worktrees/fix`` → repo ``/Users/a/proj``,
  * branchDir ``fix``.
  */
+/**
+ * Forward-slash form of a Windows drive path that keeps its letter case, so a
+ * path can be submitted in the spelling its owner used while
+ * ``normalizeWorkspacePath`` stays the comparison key. Other paths pass
+ * through ``normalizeWorkspacePath`` unchanged.
+ */
+export function workspacePathSpelling(path: string): string | null {
+  const trimmed = path.trim();
+  if (!/^[A-Za-z]:[\\/]/.test(trimmed)) return normalizeWorkspacePath(path);
+  const forward = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
+  return forward.endsWith(":") ? `${forward}/` : forward;
+}
+
 function splitWorktreePath(workspace: string): { repo: string; branchDir: string } | null {
   const slash = workspace.lastIndexOf("/");
   if (slash <= 0 || slash === workspace.length - 1) return null;
@@ -1060,6 +1073,13 @@ function SupportedForkSessionForm({
       ? splitWorktreePath(sourceWorkspaceNorm)
       : null;
   const sourceRepo = sourceWorktree?.repo ?? null;
+  // Same paths in the source's own spelling: submitted and prefilled, while
+  // the normalized forms above are only comparison keys.
+  const sourceWorkspaceSpelled = sourceWorkspace ? workspacePathSpelling(sourceWorkspace) : null;
+  const sourceRepoSpelled =
+    !workspaceRecovery && sourceWorkspaceSpelled !== null
+      ? (splitWorktreePath(sourceWorkspaceSpelled)?.repo ?? null)
+      : null;
   // Branch shown in the worktree field (and used as the new-branch base):
   // the session's recorded branch when present, else the worktree's
   // directory name — the sanitized branch it was created from.
@@ -1217,12 +1237,19 @@ function SupportedForkSessionForm({
     if (workspaceRecovery || !onSourceHost || dirSeededRef.current || !sourceWorkspace) return;
     dirSeededRef.current = true;
     if (sourceRepo !== null && sourceBranch !== null) {
-      setWorkspace(sourceRepo);
+      setWorkspace(sourceRepoSpelled ?? sourceRepo);
       setBranchName(sourceBranch);
     } else {
       setWorkspace(sourceWorkspace);
     }
-  }, [workspaceRecovery, onSourceHost, sourceWorkspace, sourceRepo, sourceBranch]);
+  }, [
+    workspaceRecovery,
+    onSourceHost,
+    sourceWorkspace,
+    sourceRepo,
+    sourceRepoSpelled,
+    sourceBranch,
+  ]);
 
   // Repository the SOURCE ran in, when it was itself a sandbox session.
   // Recorded by the server on the managed create and copied onto the fork.
@@ -1355,7 +1382,9 @@ function SupportedForkSessionForm({
     branchName.trim() === sourceBranch;
   // Directory the clone will actually start in — feeds the conflict check,
   // the reuse-dir tooltip, the pre-flight, and the launch itself.
-  const effectiveWorkspace = usingSourceWorktree ? (sourceWorkspaceNorm ?? "") : workspaceTrimmed;
+  const effectiveWorkspace = usingSourceWorktree
+    ? (sourceWorkspaceSpelled ?? "")
+    : workspaceTrimmed;
   // The picked host must still be ONLINE, not merely selected: hosts refetch
   // periodically, so a previously-picked host can go offline while selected.
   // Gating on online-ness keeps the button greyed (and avoids a launchRunner

@@ -4239,6 +4239,11 @@ def create_app(
         frontend_features[Feature.HARNESS_INSTALL.value] = current_harness_install_enabled
         # The flag alone doesn't mount the gadget routes; the web reads this to show gadgets.
         frontend_features[Feature.GADGETS.value] = app.state.gadgets_available()
+        # Admin settings mount these sections (and their GET calls) only while the flag is on.
+        for admin_section_feature in (Feature.ACP_POLICY_ALL_TOOLS, Feature.AZURE_DEVOPS_SERVER):
+            frontend_features[admin_section_feature.value] = app.state.feature_flags.enabled(
+                admin_section_feature
+            )
         # installable_harnesses: the exact harness ids the install route accepts
         # (bare ids + native spellings resolving to an npm-installable family),
         # so the SPA offers setup only where it will succeed and never has to

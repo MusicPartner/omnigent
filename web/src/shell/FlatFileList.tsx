@@ -283,6 +283,7 @@ export function FlatFileList({
   searchQuery,
   sort,
   conversationId,
+  runnerWentOffline = false,
   scrollParentRef,
 }: {
   files: WorkspaceChangedFile[] | undefined;
@@ -296,6 +297,13 @@ export function FlatFileList({
   sort: ChangedSort;
   /** Session ID used to fetch file content for downloads. */
   conversationId: string | undefined;
+  /**
+   * The runner went offline after being connected (session status
+   * "failed", e.g. host restarted) — show the reconnect hint. When the
+   * session simply hasn't started yet (a new session also 503s) this is
+   * false and we fall through to the normal empty state instead.
+   */
+  runnerWentOffline?: boolean;
   /**
    * The scroll container the list lives in (FilesPanel's `<section>`), which
    * rows are windowed against. When omitted (tests, stories), the list
@@ -337,10 +345,13 @@ export function FlatFileList({
     return <p className="px-2 py-1 text-muted-foreground text-sm">Loading…</p>;
   }
   if (isError) {
-    // Runner not connected (an idle session, or one whose host restarted):
-    // offer to wake it instead of a misleading empty state.
-    if (error instanceof RunnerOfflineError)
-      return <RunnerWakeHint conversationId={conversationId} />;
+    // Runner not connected. If it went offline after being up (host
+    // restarted), offer to wake it. If the session just hasn't started, it
+    // isn't "asleep" — show the empty state rather than alarm the user.
+    if (error instanceof RunnerOfflineError) {
+      if (runnerWentOffline) return <RunnerWakeHint conversationId={conversationId} />;
+      return <p className="px-2 py-1 text-muted-foreground text-sm">No workspace changes yet</p>;
+    }
     return (
       <p className="px-2 py-1 text-destructive text-sm">
         Failed to load: {error instanceof Error ? error.message : String(error)}

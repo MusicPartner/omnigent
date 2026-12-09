@@ -245,6 +245,28 @@ describe("ResumeWithDirectoryDialog", () => {
     expect(await screen.findByTestId("resume-dir-mismatch-warning")).toBeTruthy();
   });
 
+  it("binds a Windows source directory in its own spelling without a mismatch warning", async () => {
+    useHostsMock.mockReturnValue({
+      data: [{ host_id: "host_src", name: "laptop", owner: "me", status: "online" }],
+    } as unknown as ReturnType<typeof useHosts>);
+    getSessionMock.mockResolvedValue(sourceSession({ workspace: "C:\\Users\\Alice\\Repo" }));
+
+    renderDialog();
+    const bindBtn = await screen.findByTestId("resume-dir-bind-button");
+    await waitFor(() => expect((bindBtn as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByTestId("resume-dir-mismatch-warning")).toBeNull();
+    fireEvent.click(bindBtn);
+
+    await waitFor(() =>
+      expect(launchRunnerMock).toHaveBeenCalledWith(
+        "host_src",
+        "conv_clone",
+        "C:\\Users\\Alice\\Repo",
+        undefined,
+      ),
+    );
+  });
+
   it("warns when a different host is chosen even with the source's path", async () => {
     // Two online hosts: the source's and another. Same path string on a
     // different host is a different machine, so the transcript's file

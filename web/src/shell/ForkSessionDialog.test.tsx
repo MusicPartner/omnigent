@@ -14,7 +14,7 @@ import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
 import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
 import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
 import { SANDBOX_REPO_LABEL_KEY } from "./NewChatDialog";
-import { ForkSessionDialog, ForkSessionForm } from "./ForkSessionDialog";
+import { ForkSessionDialog, ForkSessionForm, workspacePathSpelling } from "./ForkSessionDialog";
 import { beginClone, cloneKey, pendingClones } from "./cloneRequests";
 import { fetchSessionRepositoryBranches, forkSession, launchRunner } from "@/lib/sessionsApi";
 import type * as SandboxProfilesModule from "@/lib/sandboxProfilesApi";
@@ -357,6 +357,20 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearRecentlyCreated();
+});
+
+describe("workspacePathSpelling", () => {
+  it("keeps the case of a Windows drive path and uses forward slashes", () => {
+    expect(workspacePathSpelling("C:\\Users\\Alice\\Repo-worktrees\\Fix\\")).toBe(
+      "C:/Users/Alice/Repo-worktrees/Fix",
+    );
+    expect(workspacePathSpelling("D:\\")).toBe("D:/");
+  });
+
+  it("matches the normalized key for other paths", () => {
+    expect(workspacePathSpelling("/Users/Alice/Repo/")).toBe("/Users/Alice/Repo");
+    expect(workspacePathSpelling("  ")).toBeNull();
+  });
 });
 
 describe("ForkSessionDialog", () => {

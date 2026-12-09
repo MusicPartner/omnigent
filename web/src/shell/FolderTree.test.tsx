@@ -90,14 +90,21 @@ function dir(path: string, modifiedAt: number | null = null): WorkspaceFile {
 }
 
 describe("FolderTree runner-offline state", () => {
-  it("shows the reconnect hint when the files fetch answers 503", () => {
+  it("shows the reconnect hint when the runner went offline", () => {
     // The "All" tab shows the same reconnect hint as the Changed tab, not the
     // generic "Failed to load".
-    renderTree({ isError: true, error: new RunnerOfflineError() });
+    renderTree({ isError: true, error: new RunnerOfflineError(), runnerWentOffline: true });
 
     expect(screen.getByText(/agent is asleep/i)).toBeInTheDocument();
     expect(screen.getByText(/send a message in the chat to reconnect/i)).toBeInTheDocument();
     expect(screen.queryByText(/failed to load/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the empty state (not the asleep hint) for a runner that has not started", () => {
+    renderTree({ isError: true, error: new RunnerOfflineError(), runnerWentOffline: false });
+
+    expect(screen.getByText(/no files in workspace/i)).toBeInTheDocument();
+    expect(screen.queryByText(/agent is asleep/i)).not.toBeInTheDocument();
   });
 
   it("still shows the raw error for a non-runner-offline failure", () => {

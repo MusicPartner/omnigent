@@ -84,7 +84,9 @@ export type FeatureKey =
   | "floating_panes"
   | "gadgets"
   | "pull_requests_v2"
-  | "shared_session_updates_socket";
+  | "shared_session_updates_socket"
+  | "acp_policy_all_tools"
+  | "azure_devops_server";
 
 /** Deployment-wide release-feature values advertised by the server. */
 export type FeatureValues = Record<string, boolean>;

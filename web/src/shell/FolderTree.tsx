@@ -415,6 +415,7 @@ function FolderTreeInner({
   onShowHidden,
   changedFiles,
   sort,
+  runnerWentOffline = false,
   searchQuery = "",
   searchResults,
   isSearching = false,
@@ -439,6 +440,12 @@ function FolderTreeInner({
   changedFiles: WorkspaceChangedFile[] | undefined;
   /** Active sort order, shared with the Changed list so both views agree. */
   sort: ChangedSort;
+  /**
+   * Runner went offline after being connected (session status "failed",
+   * e.g. host restarted) — show the reconnect hint. False for a session
+   * that just hasn't started, which falls through to the empty state.
+   */
+  runnerWentOffline?: boolean;
   /** Active search query; when non-empty the component renders a flat results list. */
   searchQuery?: string;
   /** Matching files returned by the server-side search endpoint. */
@@ -826,9 +833,13 @@ function FolderTreeInner({
     return <p className="px-2 py-1 text-muted-foreground text-sm">Loading…</p>;
   }
   if (isError) {
-    // Runner not connected: same wake hint as the Changed tab.
-    if (error instanceof RunnerOfflineError)
-      return <RunnerWakeHint conversationId={conversationId} />;
+    // Runner not connected. If it went offline after being up (host
+    // restarted), show the same wake hint as the Changed tab; if the session
+    // just hasn't started, fall through to the empty state.
+    if (error instanceof RunnerOfflineError) {
+      if (runnerWentOffline) return <RunnerWakeHint conversationId={conversationId} />;
+      return <p className="px-2 py-1 text-muted-foreground text-sm">No files in workspace</p>;
+    }
     return (
       <p className="px-2 py-1 text-destructive text-sm">
         Failed to load: {error instanceof Error ? error.message : String(error)}

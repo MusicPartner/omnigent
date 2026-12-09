@@ -6445,10 +6445,9 @@ function NewChatLandingContent({
       // Normalized create-time model / effort — shared by the optimistic seed
       // and the POST body so the temp composer shows exactly what the create
       // request pins. Never pinned alongside routing.
-      // The catalog's default is displayed as a concrete model in the picker.
-      // Native CLIs may have a different or stale local default, so pin the
-      // same provider-facing value when the user leaves that displayed default
-      // selected.
+      // Fork behaviour (upstream sends no model): the picker shows the catalog
+      // default as a concrete model, but a native CLI may launch on a different
+      // or stale local default. Pin the displayed value when it stays selected.
       const defaultModelRow = pickerModelOptions.find((option) => option.isDefault);
       const resolvedDefaultModel = defaultModelRow?.model ?? defaultModelRow?.id ?? null;
       const nativeCatalogDefault =

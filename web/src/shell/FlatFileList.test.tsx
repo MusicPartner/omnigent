@@ -36,15 +36,23 @@ function renderList(props: Partial<Parameters<typeof FlatFileList>[0]> = {}) {
 }
 
 describe("FlatFileList runner-offline state", () => {
-  it("shows the reconnect hint when the changes fetch answers 503", () => {
-    // RunnerOfflineError = the changes fetch's 503. The panel shows the
-    // reconnect hint, NOT the generic "Failed to load" branch.
-    renderList({ isError: true, error: new RunnerOfflineError() });
+  it("shows the reconnect hint with Wake when the runner went offline", () => {
+    // RunnerOfflineError = the changes fetch's 503. With runnerWentOffline
+    // the panel shows the reconnect hint, NOT the generic "Failed to load".
+    renderList({ isError: true, error: new RunnerOfflineError(), runnerWentOffline: true });
 
     expect(screen.getByText(/agent is asleep/i)).toBeInTheDocument();
     expect(screen.getByText(/send a message in the chat to reconnect/i)).toBeInTheDocument();
-    // The raw error text must NOT appear for this recoverable state.
+    expect(screen.getByRole("button", { name: "Wake" })).toBeInTheDocument();
     expect(screen.queryByText(/failed to load/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the empty state (not the asleep hint) for a runner that has not started", () => {
+    renderList({ isError: true, error: new RunnerOfflineError(), runnerWentOffline: false });
+
+    expect(screen.getByText(/no workspace changes yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/agent is asleep/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Wake" })).not.toBeInTheDocument();
   });
 
   it("still shows the raw error for a non-runner-offline failure", () => {

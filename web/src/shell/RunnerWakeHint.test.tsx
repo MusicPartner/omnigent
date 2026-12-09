@@ -23,7 +23,7 @@ function renderWithClient(ui: React.ReactNode, client = new QueryClient()) {
 }
 
 describe("RunnerWakeHint", () => {
-  it("shows the asleep hint for an idle session whose changes fetch answered 503", () => {
+  it("shows the asleep hint for a session whose runner went offline", () => {
     renderWithClient(
       <TooltipProvider>
         <FlatFileList
@@ -31,6 +31,7 @@ describe("RunnerWakeHint", () => {
           isLoading={false}
           isError
           error={new RunnerOfflineError()}
+          runnerWentOffline
           onFileSelect={vi.fn()}
           showHidden={false}
           onShowHidden={vi.fn()}

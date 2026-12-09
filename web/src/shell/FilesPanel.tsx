@@ -15,6 +15,7 @@ import { useSession } from "@/hooks/useSession";
 import { useSandboxStarting } from "@/hooks/useSessionReconnect";
 import { isOwnerLevel } from "@/lib/permissionsApi";
 import { useSessionHostOnline, useSessionRunnerOnline } from "@/hooks/RunnerHealthProvider";
+import { useChatStore } from "@/store/chatStore";
 import {
   PathUnreachableError,
   joinBrowseLocation,
@@ -266,6 +267,12 @@ export function FilesPanel({
 }: FilesPanelProps) {
   const { conversationId: routeId } = useParams<{ conversationId: string }>();
   const conversationId = sessionId ?? routeId;
+  // The runner went offline (e.g. its host restarted): session status is
+  // "failed". A brand-new session whose runner just hasn't started is never
+  // "failed", so this separates "asleep" from the normal empty state.
+  const runnerWentOffline = useChatStore(
+    (s) => s.conversationId === conversationId && s.sessionStatus === "failed",
+  );
   const sandboxAsleep = useWorkspaceAsleep(conversationId);
   // The runner is offline but the host still holds the workspace on disk,
   // so the server serves the panel by reading the workspace over the host
@@ -683,6 +690,7 @@ export function FilesPanel({
             searchQuery={changedSearch}
             sort={changedSort}
             conversationId={conversationId}
+            runnerWentOffline={runnerWentOffline}
             scrollParentRef={scrollRef}
           />
         )}
@@ -696,6 +704,7 @@ export function FilesPanel({
             onShowHidden={() => onShowHiddenChange(true)}
             changedFiles={changedQuery.data?.data}
             sort={changedSort}
+            runnerWentOffline={runnerWentOffline}
             searchQuery={debouncedTreeSearch}
             // Suppress keep-previous placeholder data: while a new query is in
             // flight React Query returns the PRIOR term's results (isPlaceholderData),

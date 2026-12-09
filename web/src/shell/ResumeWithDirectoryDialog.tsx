@@ -212,7 +212,8 @@ export function ResumeWithDirectoryDialog({
     (hostMismatch && workspaceTrimmed !== "") ||
     (sourceWorkspaceNorm !== null &&
       workspaceTrimmed !== "" &&
-      workspaceTrimmed !== sourceWorkspaceNorm);
+      // Normalized only as a comparison key; the typed spelling is submitted.
+      normalizeWorkspacePath(workspaceTrimmed) !== sourceWorkspaceNorm);
 
   function commitWorkspacePath(path: string): void {
     setWorkspace(path);

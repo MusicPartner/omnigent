@@ -60,5 +60,6 @@ export const RunnerAsleep: Story = {
     files: undefined,
     isError: true,
     error: new RunnerOfflineError(),
+    runnerWentOffline: true,
   },
 };

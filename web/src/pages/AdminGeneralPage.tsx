@@ -16,7 +16,11 @@ import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useProactiveAgentSettings } from "@/hooks/useProactiveAgentSettings";
 import { useSharing, useSetSharing } from "@/hooks/useSharing";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
-import { isSingleUserMode, type SiblingSessionDestinations } from "@/lib/capabilities";
+import {
+  isFeatureEnabled,
+  isSingleUserMode,
+  type SiblingSessionDestinations,
+} from "@/lib/capabilities";
 import { PROACTIVE_AGENT_DISPLAY_NAME } from "@/lib/proactiveInbox";
 import {
   NESTED_AGENT_DESTINATIONS_ENTRY,
@@ -155,8 +159,8 @@ export function AdminGeneralPage() {
               </SettingsItem>
             </SettingsGroup>
           )}
-          <AzureDevOpsServerSettings />
-          <AcpPolicySettings />
+          {isFeatureEnabled(info, "azure_devops_server") && <AzureDevOpsServerSettings />}
+          {isFeatureEnabled(info, "acp_policy_all_tools") && <AcpPolicySettings />}
           {(destinationError || sharingError) && (
             <div
               role="alert"
