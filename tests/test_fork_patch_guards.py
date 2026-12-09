@@ -24,6 +24,13 @@ _GUARDED = [patch for patch in _ALL if patch.fingerprint is not None]
 _ROOT = Path(__file__).resolve().parents[1]
 
 
+def _module_source(module_name: str) -> str:
+    """Source of *module_name*, found without relying on another test having imported it."""
+    spec = importlib.util.find_spec(module_name)
+    assert spec is not None and spec.origin, module_name
+    return Path(spec.origin).read_text(encoding="utf-8")
+
+
 def _ids(items: list[patches.Patch]) -> list[str]:
     return [patch.key for patch in items]
 
@@ -56,7 +63,7 @@ def test_patch_is_installed(patch: patches.Patch) -> None:
 
 @pytest.mark.parametrize("patch", _GUARDED, ids=_ids(_GUARDED))
 def test_no_second_rebinding_in_upstream_file(patch: patches.Patch) -> None:
-    source = Path(sys.modules[patch.module].__file__ or "").read_text(encoding="utf-8")
+    source = _module_source(patch.module)
     pattern = rf"^{re.escape(patch.attr)}\s*=[^=]"
     assert not re.search(pattern, source, re.MULTILINE), (
         f"{patch.module} rebinds {patch.attr} itself; the registry is the only seam"
@@ -291,9 +298,7 @@ def test_modules_run_with_dash_m_do_not_use_patched_names_in_main() -> None:
         by_module.setdefault(patch.module, set()).add(patch.attr.split(".")[0])
     offenders: list[str] = []
     for module_name, patched in by_module.items():
-        spec = importlib.util.find_spec(module_name)
-        assert spec is not None and spec.origin, module_name
-        source = Path(spec.origin).read_text(encoding="utf-8")
+        source = _module_source(module_name)
         if "apply_main(" in source:
             continue
         used = _names_reachable_from_main(ast.parse(source)) & patched
@@ -338,7 +343,7 @@ def test_module_run_with_dash_m_is_patched(module_name: str, attr: str) -> None:
 
 
 def _count_calls(module_name: str, pattern: str) -> int:
-    source = Path(sys.modules[module_name].__file__ or "").read_text(encoding="utf-8")
+    source = _module_source(module_name)
     return len(re.findall(pattern, source))
 
 
