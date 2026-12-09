@@ -25,7 +25,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { SettingsGroup } from "@/components/SettingsGroup";
 import {
   useCanManageShared,
@@ -51,8 +50,8 @@ import {
   emptyManagedDraft,
   gatewayHostChanged,
   managedDraftProblem,
-  parseModelIds,
 } from "@/lib/connectionsForm";
+import { ManagedConnectionModels } from "./ManagedConnectionModels";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -176,7 +175,6 @@ function ManagedConnectionForm({
   // Another gateway host gets neither stored key: the user enters its own.
   const keysReset = connection !== undefined && gatewayHostChanged(connection, draft);
   const pending = create.isPending || update.isPending;
-  const modelIds = parseModelIds(draft.modelsText);
 
   const submit = () => {
     if (problem) return;
@@ -186,10 +184,7 @@ function ManagedConnectionForm({
     };
     const onError = (error: unknown) => toast.error(errorMessage(error));
     if (connection) {
-      update.mutate(
-        { id: connection.id, body: buildPatchBody(draft, connection) },
-        { onSuccess, onError },
-      );
+      update.mutate({ id: connection.id, body: buildPatchBody(draft) }, { onSuccess, onError });
     } else {
       create.mutate(buildCreateBody(draft), { onSuccess, onError });
     }
@@ -270,48 +265,12 @@ function ManagedConnectionForm({
         onRemove={(removed) => set("clearBudgetKey", removed)}
         removed={draft.clearBudgetKey}
       />
-      <Row
-        label="Models"
-        hint="One model id per line. Leave empty to let the harness choose."
-        htmlFor="mc-models"
-      >
-        <Textarea
-          id="mc-models"
-          rows={3}
-          value={draft.modelsText}
-          onChange={(e) => set("modelsText", e.target.value)}
-        />
-      </Row>
-      {modelIds.length > 0 && (
-        <Row label="Default model" htmlFor="mc-default-model">
-          <Select
-            value={draft.defaultModel ?? "__none__"}
-            onValueChange={(v) => set("defaultModel", v === "__none__" ? null : v)}
-          >
-            <SelectTrigger id="mc-default-model" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__">No default</SelectItem>
-              {modelIds.map((id) => (
-                <SelectItem key={id} value={id}>
-                  {id}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Row>
-      )}
-      {modelIds.length > 0 && (
-        <ul className="flex flex-wrap gap-2" aria-label="Models" data-testid="mc-model-list">
-          {modelIds.map((id) => (
-            <li key={id} className="flex items-center gap-1.5 text-ui">
-              <code className="rounded bg-muted px-2 py-1 text-sm">{id}</code>
-              {id === draft.defaultModel && <Badge variant="secondary">default</Badge>}
-            </li>
-          ))}
-        </ul>
-      )}
+      <ManagedConnectionModels
+        connection={connection}
+        harnesses={draft.harnesses}
+        models={draft.models}
+        onChange={(models) => set("models", models)}
+      />{" "}
       <Row label="Harnesses" hint="Which harnesses a project may use this connection with.">
         <div className="flex gap-4">
           {CONNECTION_FAMILIES.map((family) => (
@@ -393,8 +352,11 @@ function ConnectionRow({
           {connection.route}
         </span>
         <span className="text-muted-foreground text-sm">
-          {connection.harnesses.map((f) => FAMILY_LABELS[f]).join(", ")} · key{" "}
-          <code>{connection.api_key ?? "none"}</code>
+          {connection.harnesses.map((f) => FAMILY_LABELS[f]).join(", ")} ·{" "}
+          {connection.models.length === 0
+            ? "no models"
+            : `${new Set(connection.models.map((m) => m.id)).size} models`}{" "}
+          · key <code>{connection.api_key ?? "none"}</code>
           {connection.budget_key ? (
             <>
               {" "}
@@ -402,6 +364,13 @@ function ConnectionRow({
             </>
           ) : null}
         </span>
+        {connection.auto_models && connection.auto_models.status !== "ok" && (
+          <span className="text-amber-600 text-sm dark:text-amber-400">
+            No automatic model for{" "}
+            {connection.auto_models.families.map((f) => FAMILY_LABELS[f]).join(", ")}:{" "}
+            {connection.auto_models.message}
+          </span>
+        )}
       </div>
       {canChange && (
         <div className="flex shrink-0 gap-1">

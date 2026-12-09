@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 import httpx
 
+from omnigent.gateway_models import default_model_for, models_for_family
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.project_connections import ProjectConnectionError, split_settings_args
 from omnigent.runner.identity import (
@@ -60,13 +61,12 @@ class DeliveredConnection:
     api_key: str = field(repr=False)
     models: tuple[dict[str, Any], ...] = ()
 
-    @property
-    def default_model(self) -> dict[str, Any] | None:
-        """The model marked default, else the first, else ``None``."""
-        for model in self.models:
-            if model.get("default"):
-                return model
-        return self.models[0] if self.models else None
+    def default_model(self, family: str) -> dict[str, Any] | None:
+        """The model *family* runs by default, else ``None`` (the harness's own default).
+
+        :param family: ``"claude"``, ``"codex"`` or ``"copilot"``.
+        """
+        return default_model_for(self.models, family)
 
 
 def _unavailable(reason: str) -> ProjectConnectionError:
@@ -167,7 +167,7 @@ async def fetch_managed_connection(
 
 
 def _model_id(connection: DeliveredConnection) -> str | None:
-    model = connection.default_model
+    model = connection.default_model("claude")
     return str(model["id"]) if model else None
 
 
@@ -175,7 +175,7 @@ def claude_env(connection: DeliveredConnection) -> dict[str, str]:
     """Environment that points Claude Code at the gateway with the project's key.
 
     ``ANTHROPIC_API_KEY`` is set empty so no other key wins; every model tier maps
-    to the connection's default model, the one the gateway is known to serve.
+    to the connection's default Claude model, the one the gateway is known to serve.
 
     :param connection: The fetched connection.
     """
@@ -245,12 +245,18 @@ def codex_env(connection: DeliveredConnection) -> dict[str, str]:
     return {CODEX_KEY_ENV: connection.api_key}
 
 
-def codex_config_overrides(connection: DeliveredConnection) -> list[str]:
+def codex_config_overrides(
+    connection: DeliveredConnection, *, model_pick: str | None = None
+) -> list[str]:
     """Codex ``-c`` overrides selecting a generated provider that reads its key from the env.
 
     :param connection: The fetched connection.
+    :param model_pick: The session's chosen model; used when the connection offers
+        it to Codex, else the connection's default Codex model.
     """
-    model = connection.default_model
+    offered = models_for_family(connection.models, "codex")
+    model = next((m for m in offered if m.get("id") == model_pick), None)
+    model = model or connection.default_model("codex")
     wire_api = "responses"  # codex no longer accepts any other wire protocol
     overrides = [f'model_provider="{CODEX_PROVIDER_ID}"']
     if model:

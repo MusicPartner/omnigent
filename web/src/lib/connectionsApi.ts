@@ -23,12 +23,67 @@ export const COPILOT_CONNECTION_NOTE =
 export const CONNECTION_BACKENDS = ["generic", "litellm", "archestra"] as const;
 export type ConnectionBackend = (typeof CONNECTION_BACKENDS)[number];
 
+export type WireApi = "chat" | "responses";
+
 export interface ManagedConnectionModel {
   id: string;
   display_name?: string;
+  /** The default of each harness in `harnesses`. */
   default?: boolean;
-  wire_api?: "chat" | "responses";
+  wire_api?: WireApi;
   context_window?: number;
+  /** The harnesses offered this model; absent means the ones its vendor family suits. */
+  harnesses?: ConnectionFamily[];
+  /** Picked by the server for a harness without configured models. */
+  auto?: boolean;
+}
+
+/** The server's last automatic model pick for harnesses without configured models. */
+export interface AutoModelsStatus {
+  status: "ok" | "failed" | "unavailable";
+  message: string;
+  families: ConnectionFamily[];
+  checked_at: number;
+}
+
+/** A model the gateway lists, classified by the server. */
+export interface DiscoveredModel {
+  id: string;
+  display_name: string | null;
+  provider: string | null;
+  backing_model: string | null;
+  vendor_family: "openai" | "anthropic" | "google" | "other";
+  wire_api: WireApi | null;
+  tools: boolean | null;
+  vision: boolean | null;
+  reasoning: boolean | null;
+  context_window: number | null;
+  unusable: string | null;
+  /** The connection's harnesses this model suits. */
+  harnesses: ConnectionFamily[];
+}
+
+export interface ModelDiscovery {
+  models: DiscoveredModel[];
+  warnings: string[];
+  /** Configured models the gateway no longer lists. */
+  unlisted: string[];
+  suggested_defaults: Partial<Record<ConnectionFamily, string>>;
+}
+
+/** `messages` is the Anthropic Messages call Claude Code makes. */
+export type ModelTestApi = "responses" | "chat" | "messages";
+
+export interface ModelTestResult {
+  ok: boolean;
+  api: ModelTestApi;
+  model: string;
+  path: string;
+  status: number | null;
+  reason: "ok" | "auth" | "access" | "not_served" | "rejected" | "gateway_error" | "unreachable";
+  output?: string;
+  error?: string;
+  latency_ms?: number;
 }
 
 /** A managed connection as the server returns it: keys appear only masked. */
@@ -44,6 +99,7 @@ export interface ManagedConnection {
   /** Masked key such as `****abcd`; never the key itself. */
   api_key: string | null;
   budget_key: string | null;
+  auto_models?: AutoModelsStatus | null;
 }
 
 export interface ManagedConnectionCreate {
@@ -96,6 +152,31 @@ export async function updateManagedConnection(
   });
   if (!res.ok) throw await apiErrorFromResponse(res);
   return (await res.json()) as ManagedConnection;
+}
+
+/** What the connection's gateway serves. Read-only: the server sends no completion. */
+export async function discoverManagedConnectionModels(id: string): Promise<ModelDiscovery> {
+  const res = await authenticatedFetch(
+    `/v1/managed-connections/${encodeURIComponent(id)}/discover`,
+    { method: "POST" },
+  );
+  if (!res.ok) throw await apiErrorFromResponse(res);
+  return (await res.json()) as ModelDiscovery;
+}
+
+/** Send one fixed prompt to one model through the connection; may cost tokens. */
+export async function testManagedConnectionModel(
+  id: string,
+  model: string,
+  api: ModelTestApi,
+): Promise<ModelTestResult> {
+  const res = await authenticatedFetch(`/v1/managed-connections/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ model, api, confirm: true }),
+  });
+  if (!res.ok) throw await apiErrorFromResponse(res);
+  return (await res.json()) as ModelTestResult;
 }
 
 export async function deleteManagedConnection(id: string): Promise<void> {

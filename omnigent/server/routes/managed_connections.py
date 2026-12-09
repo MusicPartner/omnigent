@@ -7,6 +7,8 @@ it. Reading and binding need no session rights, so a narrowly scoped API token
 can manage connections for an external tool. The one route that returns a key,
 ``session-credential``, answers only the session's own runner on a person's own
 host; a managed sandbox fetches the key through the launch-token broker.
+``discover`` and ``test`` call the connection's gateway from the server, only for
+origins the operator allows (``managed_connections.allowed_gateway_origins``).
 """
 
 from __future__ import annotations
@@ -17,7 +19,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.managed_connections import ManagedConnections
+from omnigent.gateway_discovery import MODEL_TEST_APIS
+from omnigent.managed_connections import GATEWAY_FIELDS, ManagedConnections
 from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
@@ -78,7 +81,8 @@ def create_managed_connections_router(
         created = await asyncio.to_thread(
             connections.create, body, user_id=user_id, allow_shared=await _is_admin(user_id)
         )
-        return created.to_response()
+        filled = await asyncio.to_thread(connections.fill_auto_models, created.id, user_id=user_id)
+        return (filled or created).to_response()
 
     @router.get("/managed-connections/{connection_id}")
     async def get_connection(
@@ -162,7 +166,55 @@ def create_managed_connections_router(
         )
         if updated is None:
             raise _not_found()
+        if GATEWAY_FIELDS & body.keys():
+            filled = await asyncio.to_thread(
+                connections.fill_auto_models, connection_id, user_id=user_id
+            )
+            updated = filled or updated
         return updated.to_response()
+
+    @router.post("/managed-connections/{connection_id}/discover")
+    async def discover_models(
+        request: Request, response: Response, connection_id: str
+    ) -> dict[str, Any]:
+        """List what the connection's gateway serves; sends no completion.
+
+        :returns: ``{"models", "warnings", "unlisted", "suggested_defaults"}``; each
+            model has its vendor family, wire API, capabilities and suited harnesses.
+        """
+        response.headers["Cache-Control"] = "no-store"
+        user_id = require_user(request, auth_provider)
+        found = await asyncio.to_thread(connections.discover, connection_id, user_id=user_id)
+        if found is None:
+            raise _not_found()
+        return found
+
+    @router.post("/managed-connections/{connection_id}/test")
+    async def test_model(
+        request: Request, response: Response, connection_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Send one fixed prompt to one model; may cost tokens, so the caller confirms.
+
+        :param body: ``{"model": "<id>", "api": "responses"|"chat"|"messages", "confirm": true}``.
+            ``messages`` is the Anthropic call Claude Code makes.
+        """
+        response.headers["Cache-Control"] = "no-store"
+        user_id = require_user(request, auth_provider)
+        model, api = body.get("model"), body.get("api")
+        if body.get("confirm") is not True:
+            raise OmnigentError("A model test must be confirmed", code=ErrorCode.INVALID_INPUT)
+        if not isinstance(model, str) or not model.strip() or len(model) > 128:
+            raise OmnigentError("model must be a model id", code=ErrorCode.INVALID_INPUT)
+        if api not in MODEL_TEST_APIS:
+            raise OmnigentError(
+                f"api must be one of {list(MODEL_TEST_APIS)}", code=ErrorCode.INVALID_INPUT
+            )
+        result = await asyncio.to_thread(
+            connections.run_model_test, connection_id, model.strip(), api, user_id=user_id
+        )
+        if result is None:
+            raise _not_found()
+        return result
 
     @router.delete("/managed-connections/{connection_id}")
     async def delete_connection(request: Request, connection_id: str) -> dict[str, Any]:

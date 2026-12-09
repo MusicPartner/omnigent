@@ -22,6 +22,8 @@ const api = vi.hoisted(() => ({
   createManagedConnection: vi.fn(),
   updateManagedConnection: vi.fn(),
   deleteManagedConnection: vi.fn(),
+  discoverManagedConnectionModels: vi.fn(),
+  testManagedConnectionModel: vi.fn(),
   setProjectConnection: vi.fn(),
   clearProjectConnection: vi.fn(),
 }));
@@ -204,19 +206,116 @@ describe("ManagedConnectionsSettings", () => {
     expect(screen.getByText("Shared")).toBeInTheDocument();
   });
 
-  it("marks the default model in the form's model list", async () => {
+  it("marks each harness's default model and the automatic picks", async () => {
     api.listManagedConnections.mockResolvedValue([
       {
         ...CONNECTION,
-        models: [{ id: "model-a" }, { id: "model-b", default: true }],
+        models: [
+          { id: "claude-sonnet-5", harnesses: ["claude"] },
+          { id: "claude-haiku-5", harnesses: ["claude"], default: true },
+          { id: "gpt-6-luna", harnesses: ["codex"], default: true, auto: true },
+        ],
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    const list = screen.getByTestId("mc-model-list");
-    expect(list).toHaveTextContent("model-a");
-    expect(list.querySelectorAll("[data-slot=badge]")).toHaveLength(1);
-    expect(list.querySelector("[data-slot=badge]")?.closest("li")).toHaveTextContent("model-b");
+    expect(screen.getByRole("radio", { name: "Claude default claude-haiku-5" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Claude default claude-sonnet-5" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "Codex default gpt-6-luna" })).toBeChecked();
+    expect(screen.getByTestId("mc-model-gpt-6-luna")).toHaveTextContent("auto");
+  });
+
+  it("discovers models, saves the chosen default and leaves the automatic pick to the server", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...CONNECTION,
+        models: [
+          { id: "gpt-5-retired", harnesses: ["codex"] },
+          { id: "claude-haiku-5", harnesses: ["claude"], default: true, auto: true },
+        ],
+      },
+    ]);
+    const model = (id: string, harnesses: ("claude" | "codex")[]) => ({
+      id,
+      display_name: null,
+      provider: null,
+      backing_model: null,
+      vendor_family: harnesses.includes("claude") ? "anthropic" : "openai",
+      wire_api: harnesses.includes("claude") ? "chat" : "responses",
+      tools: true,
+      vision: null,
+      reasoning: null,
+      context_window: null,
+      unusable: null,
+      harnesses,
+    });
+    api.discoverManagedConnectionModels.mockResolvedValue({
+      models: [model("gpt-6-luna", ["codex"]), model("claude-haiku-5", ["claude"])],
+      warnings: [],
+      unlisted: ["gpt-5-retired"],
+      suggested_defaults: {},
+    });
+    api.updateManagedConnection.mockResolvedValue(CONNECTION);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
+    await waitFor(() => expect(api.discoverManagedConnectionModels).toHaveBeenCalledWith("c1"));
+    expect(await screen.findByTestId("mc-unlisted")).toHaveTextContent("gpt-5-retired");
+    fireEvent.click(screen.getByRole("radio", { name: "Codex default gpt-6-luna" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.updateManagedConnection.mock.calls[0][1].models).toEqual([
+      { id: "gpt-6-luna", wire_api: "responses", harnesses: ["codex"], default: true },
+    ]);
+  });
+
+  it("tests a model only after confirming, over Claude Code's API for a Claude model", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      { ...CONNECTION, models: [{ id: "claude-haiku-5", harnesses: ["claude"] }] },
+    ]);
+    api.testManagedConnectionModel.mockResolvedValue({
+      ok: false,
+      api: "messages",
+      model: "claude-haiku-5",
+      path: "/v1/messages",
+      status: 404,
+      reason: "not_served",
+      error: "no route",
+    });
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/may cost tokens/);
+    expect(api.testManagedConnectionModel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send test" }));
+    await waitFor(() =>
+      expect(api.testManagedConnectionModel).toHaveBeenCalledWith(
+        "c1",
+        "claude-haiku-5",
+        "messages",
+      ),
+    );
+    expect(await screen.findByTestId("model-test-result")).toHaveTextContent(
+      /Claude Code cannot use this route/,
+    );
+  });
+
+  it("says when a harness has no automatic model and runs on its own default", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...CONNECTION,
+        auto_models: {
+          status: "failed",
+          message: "The gateway is unreachable (ConnectError)",
+          families: ["codex"],
+          checked_at: 1,
+        },
+      },
+    ]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByText(/No automatic model for Codex/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(/own default model/);
   });
 });
 

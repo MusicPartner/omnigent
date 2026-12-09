@@ -1,19 +1,25 @@
 import { describe, expect, it } from "vitest";
 
-import type { ManagedConnection } from "./connectionsApi";
+import type { DiscoveredModel, ManagedConnection } from "./connectionsApi";
 import {
+  addDraftModel,
   buildCreateBody,
-  buildModels,
+  buildModelEntries,
   buildPatchBody,
   buildProjectConnectionBody,
   draftFromConnection,
   draftFromProjectConnection,
+  draftModelsFromConnection,
   emptyManagedDraft,
   gatewayHostChanged,
+  inferModelFamilies,
   managedDraftProblem,
+  mergeDiscovery,
   parseModelIds,
   projectConnectionProblem,
   readProjectConnection,
+  setDefaultModel,
+  toggleModelHarness,
 } from "./connectionsForm";
 
 const STORED: ManagedConnection = {
@@ -38,13 +44,104 @@ describe("parseModelIds", () => {
   });
 });
 
-describe("buildModels", () => {
-  it("keeps the fields of a model that already exists and moves the default flag", () => {
-    expect(buildModels(["m-a", "m-b", "m-c"], "m-b", STORED.models)).toEqual([
-      { id: "m-a", display_name: "Model A", wire_api: "chat" },
-      { id: "m-b", context_window: 1000, default: true },
-      { id: "m-c" },
+function discovered(id: string, harnesses: DiscoveredModel["harnesses"]): DiscoveredModel {
+  return {
+    id,
+    display_name: null,
+    provider: null,
+    backing_model: null,
+    vendor_family: "other",
+    wire_api: "responses",
+    tools: null,
+    vision: null,
+    reasoning: null,
+    context_window: null,
+    unusable: null,
+    harnesses,
+  };
+}
+
+describe("managed connection models", () => {
+  it("classifies an untagged model id like the server", () => {
+    expect(inferModelFamilies("openai:gpt-6-luna")).toEqual(["codex", "copilot"]);
+    expect(inferModelFamilies("github-copilot:claude-haiku-5")).toEqual(["claude", "copilot"]);
+    expect(inferModelFamilies("team/coder")).toEqual(["claude", "codex", "copilot"]);
+  });
+
+  it("reads stored entries as one row per model, with defaults per harness", () => {
+    const rows = draftModelsFromConnection([
+      { id: "claude-haiku-5", harnesses: ["claude"], default: true },
+      { id: "claude-haiku-5", harnesses: ["copilot"] },
+      { id: "gpt-6-luna", harnesses: ["codex"], default: true, auto: true },
     ]);
+    expect(rows.map((r) => [r.id, r.harnesses, r.defaults, r.auto])).toEqual([
+      ["claude-haiku-5", ["claude", "copilot"], ["claude"], false],
+      ["gpt-6-luna", ["codex"], ["codex"], true],
+    ]);
+  });
+
+  it("saves a partial default as two entries and never sends automatic picks", () => {
+    const rows = draftModelsFromConnection([
+      { id: "claude-haiku-5", harnesses: ["claude", "copilot"] },
+      { id: "gpt-6-luna", harnesses: ["codex"], default: true, auto: true },
+    ]);
+    const withDefault = setDefaultModel(rows, "claude-haiku-5", "claude");
+    expect(buildModelEntries(withDefault, ["claude", "codex", "copilot"])).toEqual([
+      { id: "claude-haiku-5", harnesses: ["claude"], default: true },
+      { id: "claude-haiku-5", harnesses: ["copilot"] },
+    ]);
+    // Only the connection's harnesses are sent.
+    expect(buildModelEntries(withDefault, ["claude"])).toEqual([
+      { id: "claude-haiku-5", harnesses: ["claude"], default: true },
+    ]);
+  });
+
+  it("makes an automatic pick a chosen model once it is edited", () => {
+    const rows = draftModelsFromConnection([
+      { id: "gpt-6-luna", harnesses: ["codex"], default: true, auto: true },
+    ]);
+    const kept = toggleModelHarness(rows, "gpt-6-luna", "copilot", true);
+    expect(buildModelEntries(kept, ["codex", "copilot"])).toEqual([
+      { id: "gpt-6-luna", harnesses: ["codex"], default: true },
+      { id: "gpt-6-luna", harnesses: ["copilot"] },
+    ]);
+    const off = toggleModelHarness(kept, "gpt-6-luna", "codex", false);
+    expect(off[0].defaults).toEqual([]);
+  });
+
+  it("moves a harness default from one model to another", () => {
+    const rows = setDefaultModel(
+      setDefaultModel(
+        addDraftModel(addDraftModel([], "gpt-a", ["codex"]), "gpt-b", ["codex"]),
+        "gpt-a",
+        "codex",
+      ),
+      "gpt-b",
+      "codex",
+    );
+    expect(rows.map((r) => [r.id, r.defaults])).toEqual([
+      ["gpt-a", []],
+      ["gpt-b", ["codex"]],
+    ]);
+  });
+
+  it("keeps the selection across a discovery and drops what the gateway no longer lists", () => {
+    const rows = draftModelsFromConnection([
+      { id: "gpt-6-luna", harnesses: ["codex"], default: true },
+      { id: "gpt-5-retired", harnesses: ["codex"] },
+    ]);
+    const merged = mergeDiscovery(rows, [
+      discovered("gpt-6-luna", ["codex"]),
+      discovered("gpt-6-astra", ["codex"]),
+    ]);
+    expect(merged.removed).toEqual(["gpt-5-retired"]);
+    expect(merged.rows.map((r) => [r.id, r.harnesses])).toEqual([
+      ["gpt-6-luna", ["codex"]],
+      ["gpt-6-astra", []],
+    ]);
+    // An empty listing is suspicious: nothing is dropped.
+    expect(mergeDiscovery(rows, []).rows).toHaveLength(2);
+    expect(mergeDiscovery(rows, []).removed).toEqual([]);
   });
 });
 
@@ -93,14 +190,15 @@ describe("managed connection bodies", () => {
     const draft = draftFromConnection(STORED);
     expect(draft.apiKey).toBe("");
     expect(draft.budgetKey).toBe("");
-    expect(draft.defaultModel).toBe("m-a");
-    const kept = buildPatchBody(draft, STORED);
+    expect(draft.models[0].defaults).toEqual(["claude", "codex", "copilot"]);
+    const kept = buildPatchBody(draft);
     expect(kept).not.toHaveProperty("api_key");
     expect(kept).not.toHaveProperty("budget_key");
     expect(kept.models?.[0]).toEqual({
       id: "m-a",
       display_name: "Model A",
       wire_api: "chat",
+      harnesses: ["claude"],
       default: true,
     });
     expect(JSON.stringify(kept)).not.toContain("****");
@@ -108,11 +206,11 @@ describe("managed connection bodies", () => {
 
   it("sends a replaced key, and null to remove the budget key", () => {
     const draft = draftFromConnection(STORED);
-    expect(buildPatchBody({ ...draft, apiKey: "sk-new" }, STORED).api_key).toBe("sk-new");
-    expect(buildPatchBody({ ...draft, clearBudgetKey: true }, STORED).budget_key).toBeNull();
-    expect(
-      buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }, STORED).budget_key,
-    ).toBe("bk2");
+    expect(buildPatchBody({ ...draft, apiKey: "sk-new" }).api_key).toBe("sk-new");
+    expect(buildPatchBody({ ...draft, clearBudgetKey: true }).budget_key).toBeNull();
+    expect(buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }).budget_key).toBe(
+      "bk2",
+    );
   });
 });
 

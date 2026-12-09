@@ -2781,8 +2781,11 @@ def create_app(
     app.state.managed_connections_store = managed_connections
     app.state.managed_connections_client = None
     if managed_connections is not None:
+        from omnigent.gateway_discovery import gateway_policy_from_config
+
         managed_connections.project_store = project_store
         managed_connections.session_store = conversation_store
+        managed_connections.gateway_policy = gateway_policy_from_config(resolved_server_config)
     app.state.runner_tunnel_tokens = runner_tunnel_tokens
 
     def _admit_host_launch(

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 
+from omnigent.gateway_models import default_model_for, models_for_family
 from omnigent.project_connections import (
     ProjectConnection,
     ProjectConnectionError,
@@ -40,26 +41,30 @@ def declared_models(connection: ProjectConnection) -> list[str]:
 
 
 def managed_model_ids(
-    managed_connections: Any | None, connection_id: str, *, user_id: str | None
+    managed_connections: Any | None, connection_id: str, *, user_id: str | None, family: str
 ) -> list[str]:
-    """The model ids of a managed connection visible to *user_id*, default first.
+    """The model ids a managed connection offers *family*, default first.
 
-    Empty when the service is off, the connection is gone or lists no models.
+    Configured models, else the automatic pick for that harness (retried here
+    when the gateway was unreachable at save time). Empty when the service is
+    off, the connection is gone or offers the harness no model.
 
     :param managed_connections: The ``ManagedConnections`` service, or ``None``.
     :param connection_id: The bound connection's id.
     :param user_id: The project's owner.
+    :param family: The harness family, e.g. ``"codex"``.
     """
     connection = (
-        managed_connections.get(connection_id, user_id=user_id)
+        managed_connections.ensure_auto_models(connection_id, user_id=user_id)
         if managed_connections is not None
         else None
     )
     if connection is None:
         return []
-    ids = [str(model["id"]) for model in connection.models if model.get("id")]
-    default = next((str(m["id"]) for m in connection.models if m.get("default")), None)
-    return list(dict.fromkeys([default, *ids] if default else ids))
+    offered = models_for_family(connection.models, family)
+    ids = [str(model["id"]) for model in offered if model.get("id")]
+    default = default_model_for(offered, family)
+    return list(dict.fromkeys([str(default["id"]), *ids] if default else ids))
 
 
 def restrict_model_options(
@@ -78,7 +83,12 @@ def restrict_model_options(
     rows: list[dict[str, Any]] = []
     for model in declared:
         match = next((o for o in options if model in (o.get("id"), o.get("model"))), None)
-        rows.append(dict(match) if match is not None else {"id": model, "displayName": model})
+        row: dict[str, Any] = (
+            dict(match) if match is not None else {"id": model, "displayName": model}
+        )
+        # The connection's default, listed first, is the one the picker preselects.
+        row["isDefault"] = not rows
+        rows.append(row)
     return rows
 
 
@@ -106,7 +116,7 @@ def project_model_options(
         declared: list[str] = []
     elif connection.connection_id is not None:
         declared = managed_model_ids(
-            managed_connections, connection.connection_id, user_id=user_id
+            managed_connections, connection.connection_id, user_id=user_id, family=family or ""
         )
     else:
         declared = declared_models(connection)

@@ -7,14 +7,17 @@ import { isFeatureEnabled, isSingleUserMode } from "@/lib/capabilities";
 import {
   type ConnectionFamily,
   type ManagedConnection,
+  type ModelTestApi,
   type ManagedConnectionCreate,
   type ManagedConnectionPatch,
   type ProjectConnectionBody,
   clearProjectConnection,
   createManagedConnection,
   deleteManagedConnection,
+  discoverManagedConnectionModels,
   listManagedConnections,
   setProjectConnection,
+  testManagedConnectionModel,
   updateManagedConnection,
 } from "@/lib/connectionsApi";
 import type { Project, ProjectConfig } from "@/lib/projectsApi";
@@ -66,6 +69,19 @@ export function useDeleteManagedConnection() {
   return useMutation({
     mutationFn: (id: string) => deleteManagedConnection(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: MANAGED_CONNECTIONS_KEY }),
+  });
+}
+
+/** List what a saved connection's gateway serves (an explicit, read-only action). */
+export function useDiscoverModels() {
+  return useMutation({ mutationFn: (id: string) => discoverManagedConnectionModels(id) });
+}
+
+/** Send one test prompt to one model (an explicit, confirmed action that may cost tokens). */
+export function useTestModel() {
+  return useMutation({
+    mutationFn: ({ id, model, api }: { id: string; model: string; api: ModelTestApi }) =>
+      testManagedConnectionModel(id, model, api),
   });
 }
 

@@ -4,6 +4,7 @@
 import type {
   ConnectionBackend,
   ConnectionFamily,
+  DiscoveredModel,
   ManagedConnection,
   ManagedConnectionCreate,
   ManagedConnectionModel,
@@ -20,17 +21,163 @@ export function parseModelIds(text: string): string[] {
   return [...new Set(ids)];
 }
 
-/** Model entries for a managed connection; existing entries keep their other fields. */
-export function buildModels(
-  ids: readonly string[],
-  defaultId: string | null,
-  existing: readonly ManagedConnectionModel[] = [],
+/** The harnesses a model suits by its name, as the server classifies an untagged entry. */
+export function inferModelFamilies(id: string): ConnectionFamily[] {
+  const name = (id.split(/[/:]/).pop() ?? id).toLowerCase();
+  if (/^(gpt-|chatgpt-|o\d+(-|$)|codex-)/.test(name)) return ["codex", "copilot"];
+  if (name.startsWith("claude-")) return ["claude", "copilot"];
+  if (name.startsWith("gemini-")) return ["copilot"];
+  return ["claude", "codex", "copilot"];
+}
+
+/** One model row of the connection form: which harnesses use it and which it is the default of. */
+export interface DraftModel {
+  id: string;
+  harnesses: ConnectionFamily[];
+  defaults: ConnectionFamily[];
+  /** Picked by the server; the form never sends it back, so the server refills or drops it. */
+  auto: boolean;
+  details: Pick<ManagedConnectionModel, "display_name" | "wire_api" | "context_window">;
+}
+
+function modelDetails(model: {
+  display_name?: string | null;
+  wire_api?: ManagedConnectionModel["wire_api"] | null;
+  context_window?: number | null;
+}): DraftModel["details"] {
+  const details: DraftModel["details"] = {};
+  if (model.display_name) details.display_name = model.display_name;
+  if (model.wire_api) details.wire_api = model.wire_api;
+  if (model.context_window) details.context_window = model.context_window;
+  return details;
+}
+
+/** Stored entries as form rows, one per model id. */
+export function draftModelsFromConnection(models: readonly ManagedConnectionModel[]): DraftModel[] {
+  const rows = new Map<string, DraftModel>();
+  for (const model of models) {
+    const families = model.harnesses?.length ? model.harnesses : inferModelFamilies(model.id);
+    const row = rows.get(model.id) ?? {
+      id: model.id,
+      harnesses: [],
+      defaults: [],
+      auto: model.auto === true,
+      details: modelDetails(model),
+    };
+    row.harnesses = [...new Set([...row.harnesses, ...families])];
+    if (model.default) row.defaults = [...new Set([...row.defaults, ...families])];
+    rows.set(model.id, row);
+  }
+  return [...rows.values()];
+}
+
+/** The `models` a save sends: chosen rows only, for the connection's harnesses, a default each. */
+export function buildModelEntries(
+  rows: readonly DraftModel[],
+  allowed: readonly ConnectionFamily[],
 ): ManagedConnectionModel[] {
-  const byId = new Map(existing.map((model) => [model.id, model]));
-  return ids.map((id) => {
-    const { default: _previous, ...rest } = byId.get(id) ?? { id };
-    return id === defaultId ? { ...rest, default: true } : rest;
+  const entries: ManagedConnectionModel[] = [];
+  for (const row of rows) {
+    if (row.auto) continue;
+    const used = row.harnesses.filter((family) => allowed.includes(family));
+    const defaults = used.filter((family) => row.defaults.includes(family));
+    const others = used.filter((family) => !row.defaults.includes(family));
+    // `default` covers all of an entry's harnesses, so a partial default needs two entries.
+    if (defaults.length > 0) {
+      entries.push({ id: row.id, ...row.details, harnesses: defaults, default: true });
+    }
+    if (others.length > 0) entries.push({ id: row.id, ...row.details, harnesses: others });
+  }
+  return entries;
+}
+
+function chosen(row: DraftModel): DraftModel {
+  return { ...row, auto: false };
+}
+
+/** Turn a harness on or off for one model; turning it off also drops that default. */
+export function toggleModelHarness(
+  rows: readonly DraftModel[],
+  id: string,
+  family: ConnectionFamily,
+  on: boolean,
+): DraftModel[] {
+  return rows.map((row) => {
+    if (row.id !== id) return row;
+    return chosen({
+      ...row,
+      harnesses: on
+        ? [...new Set([...row.harnesses, family])]
+        : row.harnesses.filter((f) => f !== family),
+      defaults: on ? row.defaults : row.defaults.filter((f) => f !== family),
+    });
   });
+}
+
+/** Make one model the default of a harness (and use it there); the previous default stays in use. */
+export function setDefaultModel(
+  rows: readonly DraftModel[],
+  id: string,
+  family: ConnectionFamily,
+): DraftModel[] {
+  return rows.map((row) => {
+    if (row.id === id) {
+      return chosen({
+        ...row,
+        harnesses: [...new Set([...row.harnesses, family])],
+        defaults: [...new Set([...row.defaults, family])],
+      });
+    }
+    return row.defaults.includes(family)
+      ? { ...row, defaults: row.defaults.filter((f) => f !== family) }
+      : row;
+  });
+}
+
+/** Add a model by id, offered to the connection's harnesses its name suits. */
+export function addDraftModel(
+  rows: readonly DraftModel[],
+  id: string,
+  harnesses: readonly ConnectionFamily[],
+): DraftModel[] {
+  const trimmed = id.trim();
+  if (!trimmed || rows.some((row) => row.id === trimmed)) return [...rows];
+  const families = inferModelFamilies(trimmed).filter((family) => harnesses.includes(family));
+  return [...rows, { id: trimmed, harnesses: families, defaults: [], auto: false, details: {} }];
+}
+
+/**
+ * Rows after a discovery: every listed model appears (unchosen ones unticked), chosen rows
+ * keep their choice, and after a non-empty listing chosen rows the gateway no longer lists
+ * are dropped and reported, so the next Save removes them.
+ */
+export function mergeDiscovery(
+  rows: readonly DraftModel[],
+  discovered: readonly DiscoveredModel[],
+): { rows: DraftModel[]; removed: string[] } {
+  const listed = new Map(discovered.map((model) => [model.id, model]));
+  const removed =
+    listed.size > 0
+      ? rows.filter((row) => !row.auto && row.harnesses.length > 0 && !listed.has(row.id))
+      : [];
+  const kept = rows
+    .filter((row) => listed.size === 0 || listed.has(row.id))
+    .map((row) => {
+      const model = listed.get(row.id);
+      return model ? { ...row, details: { ...modelDetails(model), ...row.details } } : row;
+    });
+  const known = new Set(kept.map((row) => row.id));
+  for (const model of discovered) {
+    if (known.has(model.id)) continue;
+    kept.push({
+      id: model.id,
+      harnesses: [],
+      defaults: [],
+      auto: false,
+      details: modelDetails(model),
+    });
+  }
+  return { rows: kept, removed: removed.map((row) => row.id) };
 }
 
 export interface ManagedConnectionDraft {
@@ -38,8 +185,7 @@ export interface ManagedConnectionDraft {
   gatewayUrl: string;
   backend: ConnectionBackend;
   route: string;
-  modelsText: string;
-  defaultModel: string | null;
+  models: DraftModel[];
   harnesses: ConnectionFamily[];
   shared: boolean;
   /** Typed key. Empty on edit means "keep the stored key". */
@@ -55,8 +201,7 @@ export function emptyManagedDraft(): ManagedConnectionDraft {
     gatewayUrl: "",
     backend: "generic",
     route: "",
-    modelsText: "",
-    defaultModel: null,
+    models: [],
     harnesses: ["claude", "codex"],
     shared: false,
     apiKey: "",
@@ -72,24 +217,13 @@ export function draftFromConnection(connection: ManagedConnection): ManagedConne
     gatewayUrl: connection.gateway_url,
     backend: connection.backend,
     route: connection.route,
-    modelsText: connection.models.map((model) => model.id).join("\n"),
-    defaultModel: connection.models.find((model) => model.default)?.id ?? null,
+    models: draftModelsFromConnection(connection.models),
     harnesses: [...connection.harnesses],
     shared: connection.scope === "shared",
     apiKey: "",
     budgetKey: "",
     clearBudgetKey: false,
   };
-}
-
-function draftModels(
-  draft: ManagedConnectionDraft,
-  existing: readonly ManagedConnectionModel[] = [],
-): ManagedConnectionModel[] {
-  const ids = parseModelIds(draft.modelsText);
-  const defaultId =
-    draft.defaultModel !== null && ids.includes(draft.defaultModel) ? draft.defaultModel : null;
-  return buildModels(ids, defaultId, existing);
 }
 
 function gatewayOrigin(url: string): string {
@@ -135,7 +269,7 @@ export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectio
     api_key: draft.apiKey,
     backend: draft.backend,
     route: draft.route.trim(),
-    models: draftModels(draft),
+    models: buildModelEntries(draft.models, draft.harnesses),
     harnesses: draft.harnesses,
   };
   if (draft.budgetKey) body.budget_key = draft.budgetKey;
@@ -144,16 +278,13 @@ export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectio
 }
 
 /** The update body. Keys are sent only when replaced or removed; `shared` is never sent. */
-export function buildPatchBody(
-  draft: ManagedConnectionDraft,
-  original: ManagedConnection,
-): ManagedConnectionPatch {
+export function buildPatchBody(draft: ManagedConnectionDraft): ManagedConnectionPatch {
   const body: ManagedConnectionPatch = {
     name: draft.name.trim(),
     gateway_url: draft.gatewayUrl.trim(),
     backend: draft.backend,
     route: draft.route.trim(),
-    models: draftModels(draft, original.models),
+    models: buildModelEntries(draft.models, draft.harnesses),
     harnesses: draft.harnesses,
   };
   if (draft.apiKey) body.api_key = draft.apiKey;

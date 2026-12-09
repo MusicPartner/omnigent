@@ -5713,9 +5713,14 @@ async def _auto_create_codex_terminal(
     # Validate an explicit pick against the launch's model list. A Default launch on
     # codex's own login pins the account default, so a ``model =`` line copied from the
     # shared config never governs it. Profile shapes resolve their default when built.
-    if codex_binding is None and (
-        launch_config.model_override
-        or (_codex_launch.model is None and _codex_launch.profile is None)
+    # A managed connection's own models govern its pick, not Codex's login catalog.
+    if (
+        codex_binding is None
+        and not launch_config.managed_connection
+        and (
+            launch_config.model_override
+            or (_codex_launch.model is None and _codex_launch.profile is None)
+        )
     ):
         from omnigent.harnesses.codex_native.app_server import codex_launch_models
         from omnigent.models.codex_model_vocabulary import (
@@ -6154,7 +6159,11 @@ async def _auto_create_codex_terminal(
             *_codex_launch.config_overrides,
             *mcp_overrides,
             *_codex_memory_overrides,
-            *(codex_config_overrides(managed_codex) if managed_codex else []),
+            *(
+                codex_config_overrides(managed_codex, model_pick=launch_config.model_override)
+                if managed_codex
+                else []
+            ),
         ],
         bridge_dir=bridge_dir,
         ap_server_url=launch_config.policy_server_url,

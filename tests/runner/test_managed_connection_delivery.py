@@ -151,9 +151,9 @@ async def test_an_unreachable_broker_refuses() -> None:
 
 
 def test_default_model_is_the_marked_one_else_the_first() -> None:
-    assert _connection().default_model == MODELS[1]
-    assert _connection(({"id": "a"}, {"id": "b"})).default_model == {"id": "a"}
-    assert _connection(()).default_model is None
+    assert _connection().default_model("codex") == MODELS[1]
+    assert _connection(({"id": "a"}, {"id": "b"})).default_model("claude") == {"id": "a"}
+    assert _connection(()).default_model("codex") is None
 
 
 def test_claude_env_routes_every_tier_through_the_default_model_with_an_empty_api_key() -> None:

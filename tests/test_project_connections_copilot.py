@@ -109,12 +109,17 @@ class _Service:
             return None
         return SimpleNamespace(models=self.models)
 
+    def ensure_auto_models(
+        self, connection_id: str, *, user_id: str | None
+    ) -> SimpleNamespace | None:
+        return self.get(connection_id, user_id=user_id)
+
 
 def test_managed_model_ids_put_the_default_first() -> None:
     service = _Service([{"id": "small"}, {"id": "large", "default": True}])
-    assert managed_model_ids(service, CID, user_id="alice") == ["large", "small"]
-    assert managed_model_ids(service, CID, user_id="bob") == []
-    assert managed_model_ids(None, CID, user_id="alice") == []
+    assert managed_model_ids(service, CID, user_id="alice", family="copilot") == ["large", "small"]
+    assert managed_model_ids(service, CID, user_id="bob", family="copilot") == []
+    assert managed_model_ids(None, CID, user_id="alice", family="copilot") == []
 
 
 def test_the_picker_of_a_bound_copilot_session_lists_the_connection_models() -> None:
@@ -128,8 +133,8 @@ def test_the_picker_of_a_bound_copilot_session_lists_the_connection_models() -> 
         user_id="alice",
     )
     assert rows == [
-        {"id": "gateway-model", "displayName": "gateway-model"},
-        {"id": "small", "displayName": "Small"},
+        {"id": "gateway-model", "displayName": "gateway-model", "isDefault": True},
+        {"id": "small", "displayName": "Small", "isDefault": False},
     ]
     # An unbound session keeps the harness catalog.
     assert project_model_options(catalog, project_config={}, family="copilot") == catalog

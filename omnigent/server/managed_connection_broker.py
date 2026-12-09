@@ -41,6 +41,8 @@ async def resolve_managed_connection(
             connection_id, session_id=session_id, host_id=host_id, user_id=user_id
         ):
             return None
+        # A harness left without a model when the connection was saved gets one now if it can.
+        store.ensure_auto_models(connection_id, user_id=user_id)
         secrets = store.secrets(connection_id, user_id=user_id)
         if secrets is None:
             return None

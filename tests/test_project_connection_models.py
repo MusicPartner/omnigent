@@ -76,7 +76,9 @@ def test_explicit_models_are_the_declared_models() -> None:
 def test_restrict_keeps_declared_rows_default_first_and_adds_unknown_models() -> None:
     rows = restrict_model_options(ROWS, ["claude-sonnet-x", "gateway-only", "opus"])
     assert [row["id"] for row in rows] == ["sonnet", "gateway-only", "opus"]
-    assert rows[1] == {"id": "gateway-only", "displayName": "gateway-only"}
+    assert rows[1] == {"id": "gateway-only", "displayName": "gateway-only", "isDefault": False}
+    # The default comes first and is the row the picker preselects.
+    assert [row["isDefault"] for row in rows] == [True, False, False]
 
 
 def test_restrict_without_declared_models_keeps_the_catalog() -> None:
@@ -109,7 +111,9 @@ def test_session_options_follow_the_project_connection() -> None:
         {"connections": {"claude": {"claude_settings": "/x.json", "models": ["haiku"]}}}
     )
     args = {"project_id": "p", "harness": "claude-native", "options": ROWS}
-    assert project_model_options_for_session(store, user_id="owner", **args) == [ROWS[2]]
+    assert project_model_options_for_session(store, user_id="owner", **args) == [
+        {**ROWS[2], "isDefault": True}
+    ]
     # Not the owner, no project, or no store: the harness catalog.
     assert project_model_options_for_session(store, user_id="other", **args) == ROWS
     assert project_model_options_for_session(None, user_id="owner", **args) == ROWS
@@ -137,4 +141,4 @@ async def test_session_options_use_the_session_owners_project() -> None:
     request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
     conv = cast("Conversation", SimpleNamespace(id="s", project_id="p"))
     rows = await narrow_model_options_for_project(request, conv, "viewer", "codex-native", ROWS)
-    assert rows == [ROWS[2]]
+    assert rows == [{**ROWS[2], "isDefault": True}]

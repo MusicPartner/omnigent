@@ -1,0 +1,144 @@
+"""Which harness a gateway model suits, and which configured model each harness uses.
+
+Pure rules, shared by the server (discovery, picker) and the runner (launch):
+
+- The vendor family comes from the backing model name with everything up to the
+  last ``/`` or ``:`` removed (``azure/gpt-6-luna`` and ``openai:gpt-6-luna`` are
+  both OpenAI).
+- OpenAI models speak the Responses API; Claude and Gemini speak Chat Completions.
+  A gateway that declares a single API wins; one that declares both leaves it to
+  the family.
+- Codex needs a Responses model, Claude Code a ``claude-*`` model, and Copilot
+  any model whose API is known.
+
+A connection's model entry names its harnesses in ``harnesses``; an entry
+without that list is offered to the harnesses its vendor family suits, and an
+unrecognized name to all of them. ``default`` marks the default of each of the
+entry's harnesses.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal
+
+VendorFamily = Literal["openai", "anthropic", "google", "other"]
+WireApi = Literal["responses", "chat"]
+
+HARNESS_FAMILIES = ("claude", "codex", "copilot")
+
+_OPENAI = re.compile(r"^(gpt-|chatgpt-|o\d+(-|$)|codex-)", re.IGNORECASE)
+# Name tokens of a provider's small, cheap tier.
+_CHEAP_TOKENS = frozenset({"haiku", "mini", "luna"})
+
+
+def backing_name(model_id: str) -> str:
+    """The model name without provider or route prefixes.
+
+    :param model_id: e.g. ``"github-copilot:claude-sonnet-5-5"`` or ``"azure/gpt-6-luna"``.
+    :returns: e.g. ``"claude-sonnet-5-5"``.
+    """
+    return re.split(r"[/:]", model_id.strip())[-1]
+
+
+def vendor_family(model_id: str) -> VendorFamily:
+    """The vendor family of a model id or backing model name.
+
+    :param model_id: e.g. ``"openai:gpt-6-luna"`` (OpenAI) or ``"team/coder"`` (other).
+    """
+    name = backing_name(model_id).lower()
+    if _OPENAI.match(name):
+        return "openai"
+    if name.startswith("claude-"):
+        return "anthropic"
+    if name.startswith("gemini-"):
+        return "google"
+    return "other"
+
+
+def _normalized_endpoints(endpoints: Iterable[str]) -> set[str]:
+    found: set[str] = set()
+    for endpoint in endpoints:
+        path = "/" + endpoint.strip().strip("/").lower()
+        found.add(path.removeprefix("/v1"))
+    return found
+
+
+def wire_api_for(
+    vendor: VendorFamily, *, mode: str | None = None, endpoints: Iterable[str] | None = None
+) -> WireApi | None:
+    """The API a model is called over, or ``None`` when only a probe could tell.
+
+    :param vendor: The model's vendor family.
+    :param mode: LiteLLM's ``mode``; only ``"responses"`` restricts the API
+        (``"chat"`` describes the model type, not the wire).
+    :param endpoints: Endpoints the gateway declares, e.g. ``["/v1/responses"]``.
+    """
+    if mode == "responses":
+        return "responses"
+    declared = _normalized_endpoints(endpoints or ())
+    responses, chat = "/responses" in declared, "/chat/completions" in declared
+    if responses != chat:
+        return "responses" if responses else "chat"
+    if vendor == "openai":
+        return "responses"
+    if vendor in ("anthropic", "google"):
+        return "chat"
+    return "chat" if responses and chat else None
+
+
+def suited_harnesses(vendor: VendorFamily, wire_api: WireApi | None) -> tuple[str, ...]:
+    """The harness families a model can serve.
+
+    :param vendor: The model's vendor family.
+    :param wire_api: Its API, or ``None`` when unknown.
+    """
+    suited: list[str] = []
+    if vendor == "anthropic":
+        suited.append("claude")
+    if wire_api == "responses":
+        suited.append("codex")
+    if wire_api is not None:
+        suited.append("copilot")
+    return tuple(suited)
+
+
+def is_cheap_tier(model_id: str) -> bool:
+    """Whether a model name marks a provider's small tier (haiku, mini, luna)."""
+    return bool(_CHEAP_TOKENS & set(re.split(r"[-_.\s]+", backing_name(model_id).lower())))
+
+
+def model_families(entry: Mapping[str, Any]) -> tuple[str, ...]:
+    """The harness families a configured model entry is offered to.
+
+    :param entry: A connection model entry, e.g. ``{"id": "claude-haiku-5"}``.
+    """
+    harnesses = entry.get("harnesses")
+    if isinstance(harnesses, (list, tuple)) and harnesses:
+        return tuple(str(h) for h in harnesses)
+    vendor = vendor_family(str(entry.get("id", "")))
+    if vendor == "other":
+        return HARNESS_FAMILIES
+    return suited_harnesses(vendor, wire_api_for(vendor)) or HARNESS_FAMILIES
+
+
+def models_for_family(
+    models: Sequence[Mapping[str, Any]], family: str
+) -> tuple[dict[str, Any], ...]:
+    """The connection's model entries offered to *family*, in their order.
+
+    :param models: The connection's model entries.
+    :param family: ``"claude"``, ``"codex"`` or ``"copilot"``.
+    """
+    return tuple(dict(m) for m in models if family in model_families(m))
+
+
+def default_model_for(models: Sequence[Mapping[str, Any]], family: str) -> dict[str, Any] | None:
+    """The entry *family* runs by default: its marked default, else its first, else ``None``.
+
+    :param models: The connection's model entries.
+    :param family: ``"claude"``, ``"codex"`` or ``"copilot"``.
+    """
+    offered = models_for_family(models, family)
+    return next((m for m in offered if m.get("default")), offered[0] if offered else None)

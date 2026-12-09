@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from omnigent.gateway_models import models_for_family
 from omnigent.inner.copilot_provider import provider_handoff_env
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -118,7 +119,9 @@ def harness_env(session_id: str, harness: str) -> dict[str, str]:
             or "The project's managed connection was not fetched for this session; start it again."
         )
     delivered = route.delivered
-    return provider_handoff_env(delivered.base_url, delivered.api_key, delivered.models)
+    return provider_handoff_env(
+        delivered.base_url, delivered.api_key, models_for_family(delivered.models, _FAMILY)
+    )
 
 
 def forget_session(session_id: str) -> None:

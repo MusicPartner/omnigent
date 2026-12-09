@@ -15,14 +15,22 @@ read of the plaintext, used by the credential broker at harness start.
 from __future__ import annotations
 
 import re
+import threading
+import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.gateway_models import HARNESS_FAMILIES, models_for_family
 from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
+
+if TYPE_CHECKING:
+    import httpx
+
+    from omnigent.gateway_discovery import GatewayPolicy, GatewayTarget, ModelTestApi
 
 #: Credential-store provider key for these rows, and the broker provider segment.
 STORE_PROVIDER = "managed_connections"
@@ -31,8 +39,19 @@ SHARED_OWNER = "__omnigent_shared__"
 LOCAL_OWNER = "local"
 
 BACKENDS = ("generic", "litellm", "archestra")
-HARNESS_FAMILIES = ("claude", "codex", "copilot")
 WIRE_APIS = ("chat", "responses")
+#: Connection fields whose change can change which models the gateway serves.
+GATEWAY_FIELDS = {
+    "gateway_url",
+    "backend",
+    "route",
+    "api_key",
+    "budget_key",
+    "models",
+    "harnesses",
+}
+#: How long a failed automatic model pick waits before a session or picker retries it.
+_AUTO_RETRY_S = 60.0
 
 _CREATE_FIELDS = {
     "name",
@@ -45,7 +64,15 @@ _CREATE_FIELDS = {
     "budget_key",
     "shared",
 }
-_MODEL_FIELDS = {"id", "display_name", "default", "wire_api", "context_window"}
+_MODEL_FIELDS = {
+    "id",
+    "display_name",
+    "default",
+    "wire_api",
+    "context_window",
+    "harnesses",
+    "auto",
+}
 _MAX_KEY = 4096
 _MAX_MODELS = 64
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
@@ -87,6 +114,9 @@ class ManagedConnection:
     :param harnesses: Harness families allowed to use it.
     :param api_key_masked: Masked project key.
     :param budget_key_masked: Masked reporting key, or ``None``.
+    :param auto_models: The last automatic model pick: ``status`` (``ok``,
+        ``failed`` or ``unavailable``), ``message`` and ``checked_at``; ``None``
+        when every harness has configured models.
     """
 
     id: str
@@ -102,11 +132,21 @@ class ManagedConnection:
     budget_key_masked: str | None
     created_at: int | None = None
     updated_at: int | None = None
+    auto_models: dict[str, Any] | None = None
 
     @property
     def base_url(self) -> str:
         """The URL a harness calls: gateway URL plus route."""
         return self.gateway_url.rstrip("/") + self.route
+
+    @property
+    def configured_models(self) -> tuple[dict[str, Any], ...]:
+        """The models a person chose, without the automatic picks."""
+        return tuple(m for m in self.models if not m.get("auto"))
+
+    def unserved_families(self, models: Sequence[Mapping[str, Any]]) -> list[str]:
+        """The connection's harness families *models* offer nothing to."""
+        return [f for f in self.harnesses if not models_for_family(models, f)]
 
     def to_response(self) -> dict[str, Any]:
         """The API form; keys appear only masked."""
@@ -122,6 +162,7 @@ class ManagedConnection:
             "harnesses": list(self.harnesses),
             "api_key": self.api_key_masked,
             "budget_key": self.budget_key_masked,
+            "auto_models": dict(self.auto_models) if self.auto_models else None,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -233,9 +274,18 @@ def _validate_models(raw: object) -> tuple[dict[str, Any], ...]:
             if isinstance(window, bool) or not isinstance(window, int) or window <= 0:
                 raise ManagedConnectionError("context_window must be a positive integer")
             model["context_window"] = window
+        if "harnesses" in entry:
+            model["harnesses"] = list(_validate_harnesses(entry["harnesses"]))
+        if entry.get("auto") is True:
+            model["auto"] = True
         models.append(model)
-    if sum(1 for m in models if m.get("default")) > 1:
-        raise ManagedConnectionError("at most one model can be the default")
+    # Automatic picks are replaced on save, so only a person's defaults can clash.
+    chosen = [m for m in models if m.get("default") and not m.get("auto")]
+    if sum(1 for m in chosen if "harnesses" not in m) > 1:
+        raise ManagedConnectionError("at most one model without harnesses can be the default")
+    for family in HARNESS_FAMILIES:
+        if sum(1 for m in chosen if family in m.get("harnesses", ())) > 1:
+            raise ManagedConnectionError(f"at most one model can be the default for {family}")
     return tuple(models)
 
 
@@ -284,11 +334,19 @@ class ManagedConnections:
     """
 
     def __init__(self, store: CredentialStore) -> None:
+        from omnigent.gateway_discovery import GatewayPolicy
+
         self._store = store
         #: Set by the app; lets the broker check a session's project binds a connection.
         self.project_store: Any | None = None
         #: Set by the app; the conversation store, to find a session's host and project.
         self.session_store: Any | None = None
+        #: Set by the app from the server config: the gateways the server may call.
+        self.gateway_policy: GatewayPolicy = GatewayPolicy()
+        #: Tests inject a fake gateway here.
+        self.gateway_transport: httpx.BaseTransport | None = None
+        self._auto_lock = threading.Lock()
+        self._auto_attempts: dict[str, float] = {}
 
     def session_binds(
         self, connection_id: str, *, session_id: str, host_id: str, user_id: str | None
@@ -350,6 +408,9 @@ class ManagedConnections:
             budget_key_masked=mask_secret(secret.get("budget_key")),
             created_at=created_at,
             updated_at=updated_at,
+            auto_models=dict(metadata["auto_models"])
+            if isinstance(metadata.get("auto_models"), Mapping)
+            else None,
         )
 
     def _read(
@@ -402,6 +463,8 @@ class ManagedConnections:
         :raises ManagedConnectionError: On invalid input, or ``shared`` without permission.
         """
         fields = _validate_fields(body, partial=False)
+        self._require_allowed_gateway(fields["gateway_url"])
+        fields["models"] = tuple(m for m in fields["models"] if not m.get("auto"))
         secret = {"api_key": _secret(body, "api_key")}
         if body.get("budget_key") is not None:
             secret["budget_key"] = _secret(body, "budget_key")
@@ -448,6 +511,12 @@ class ManagedConnections:
         current, secret = found
         self._require_writable(current, is_admin=is_admin)
         fields = _validate_fields(body, partial=True)
+        if "gateway_url" in fields:
+            self._require_allowed_gateway(fields["gateway_url"])
+        if "models" in fields:
+            # A person's selection replaces theirs; automatic picks stay until refilled.
+            chosen = tuple(m for m in fields["models"] if not m.get("auto"))
+            fields["models"] = chosen + tuple(m for m in current.models if m.get("auto"))
         if "gateway_url" in fields and gateway_origin(fields["gateway_url"]) != gateway_origin(
             current.gateway_url
         ):
@@ -502,6 +571,223 @@ class ManagedConnections:
             return None
         entity, secret = found
         return ConnectionSecrets(entity, secret["api_key"], secret.get("budget_key"))
+
+    def _require_allowed_gateway(self, gateway_url: str) -> None:
+        problem = self.gateway_policy.save_problem(gateway_url)
+        if problem:
+            raise ManagedConnectionError(problem, code=ErrorCode.FORBIDDEN)
+
+    def _target(self, connection_id: str, user_id: str | None) -> GatewayTarget | None:
+        from omnigent.gateway_discovery import GatewayTarget
+
+        secrets = self.secrets(connection_id, user_id=user_id)
+        if secrets is None:
+            return None
+        connection = secrets.connection
+        return GatewayTarget(
+            gateway_url=connection.gateway_url,
+            base_url=connection.base_url,
+            backend=connection.backend,
+            api_key=secrets.api_key,
+            reporting_key=secrets.budget_key,
+        )
+
+    def discover(self, connection_id: str, *, user_id: str | None) -> dict[str, Any] | None:
+        """List what the connection's gateway serves, for choosing models. Read-only.
+
+        :returns: ``{"models", "warnings", "unlisted", "suggested_defaults"}``;
+            ``unlisted`` names configured models the gateway no longer lists (only
+            after a non-empty listing). ``None`` when no connection is visible.
+        :raises ManagedConnectionError: When the server may not call the gateway or it fails.
+        """
+        from omnigent.gateway_discovery import GatewayError, discover_models, pick_default
+
+        connection = self.get(connection_id, user_id=user_id)
+        target = self._target(connection_id, user_id)
+        if connection is None or target is None:
+            return None
+        try:
+            discovery = discover_models(
+                target, policy=self.gateway_policy, transport=self.gateway_transport
+            )
+        except GatewayError as exc:
+            raise ManagedConnectionError(str(exc)) from None
+        listed = {m.id for m in discovery.models}
+        unlisted = (
+            [m["id"] for m in connection.configured_models if m["id"] not in listed]
+            if listed
+            else []
+        )
+        suggested = {
+            family: picked.id
+            for family in connection.harnesses
+            if (picked := pick_default(discovery.models, family)) is not None
+        }
+        return {
+            "object": "managed_connection.discovery",
+            "models": [m.to_response(connection.harnesses) for m in discovery.models],
+            "warnings": list(discovery.warnings),
+            "unlisted": unlisted,
+            "suggested_defaults": suggested,
+        }
+
+    def run_model_test(
+        self, connection_id: str, model: str, api: ModelTestApi, *, user_id: str | None
+    ) -> dict[str, Any] | None:
+        """Send one fixed prompt to *model* through the connection; ``None`` when not visible.
+
+        :raises ManagedConnectionError: When the server may not call the gateway.
+        """
+        from omnigent.gateway_discovery import GatewayError, run_model_test
+
+        target = self._target(connection_id, user_id)
+        if target is None:
+            return None
+        try:
+            return run_model_test(
+                target, model, api, policy=self.gateway_policy, transport=self.gateway_transport
+            )
+        except GatewayError as exc:
+            raise ManagedConnectionError(str(exc), code=ErrorCode.FORBIDDEN) from None
+
+    def fill_auto_models(
+        self, connection_id: str, *, user_id: str | None
+    ) -> ManagedConnection | None:
+        """Pick a default model for each harness the configured models leave out.
+
+        Configured models always win; the picks are stored marked ``auto`` and
+        are replaced by the next pick or by a configured model for that harness.
+        A failed discovery keeps the previous picks and records why, and never
+        raises: a session then runs on the harness's default model.
+
+        :returns: The connection as stored afterwards, or ``None`` when none is visible.
+        """
+        from omnigent.gateway_discovery import GatewayError, discover_models
+
+        connection = self.get(connection_id, user_id=user_id)
+        if connection is None:
+            return None
+        configured = list(connection.configured_models)
+        gaps = connection.unserved_families(configured)
+        previous = [m for m in connection.models if m.get("auto")]
+        status: dict[str, Any] | None = None
+        auto: list[dict[str, Any]] = []
+        if gaps:
+            problem = self.gateway_policy.call_problem(connection.gateway_url)
+            target = None if problem else self._target(connection_id, user_id)
+            try:
+                if problem or target is None:
+                    raise GatewayError(problem or "The connection's key cannot be read")
+                discovery = discover_models(
+                    target, policy=self.gateway_policy, transport=self.gateway_transport
+                )
+            except GatewayError as exc:
+                auto = _kept_auto_models(previous, gaps)
+                state = "unavailable" if problem else "failed"
+                status = {"status": state, "message": str(exc)}
+            else:
+                auto = _auto_models(discovery.models, gaps)
+                missing = connection.unserved_families(auto)
+                message = (
+                    "The gateway lists no suitable model for " + ", ".join(missing)
+                    if missing
+                    else ""
+                )
+                status = {"status": "ok" if not missing else "failed", "message": message}
+            status.update(families=gaps, checked_at=int(time.time()))
+        return self._store_auto_models(connection, configured, auto, status)
+
+    def _store_auto_models(
+        self,
+        connection: ManagedConnection,
+        configured: Sequence[Mapping[str, Any]],
+        auto: Sequence[Mapping[str, Any]],
+        status: dict[str, Any] | None,
+    ) -> ManagedConnection | None:
+        owner = SHARED_OWNER if connection.shared else _owner_key(connection.owner)
+        with self._auto_lock:
+            found = self._read(connection.id, owner, with_secret=True)
+            if found is None:
+                return None
+            current, secret = found
+            if list(current.configured_models) != list(configured):
+                # Someone saved a selection meanwhile; theirs stands.
+                return current
+            row = self._store.get(owner, STORE_PROVIDER, account_id=connection.id)
+            metadata = dict(row.metadata if row else {})
+            if (
+                metadata.get("models", []) == [*configured, *auto]
+                and metadata.get("auto_models") == status
+            ):
+                return current
+            metadata["models"] = [*configured, *auto]
+            if status is None:
+                metadata.pop("auto_models", None)
+            else:
+                metadata["auto_models"] = status
+            saved = self._store.upsert(
+                owner, STORE_PROVIDER, secret=secret, metadata=metadata, account_id=connection.id
+            )
+        return self._entity(
+            connection.id, owner, saved.metadata, secret, saved.created_at, saved.updated_at
+        )
+
+    def ensure_auto_models(
+        self, connection_id: str, *, user_id: str | None
+    ) -> ManagedConnection | None:
+        """Retry the automatic pick when a harness of the connection still has no model.
+
+        Called when a session starts or a picker loads, so a gateway that was
+        unreachable when the connection was saved is picked up later. At most
+        one try per connection per minute; never raises.
+        """
+        connection = self.get(connection_id, user_id=user_id)
+        if (
+            connection is None
+            or not connection.unserved_families(connection.models)
+            or self.gateway_policy.call_problem(connection.gateway_url)
+        ):
+            return connection
+        now = time.monotonic()
+        with self._auto_lock:
+            last = self._auto_attempts.get(connection_id)
+            if last is not None and now - last < _AUTO_RETRY_S:
+                return connection
+            self._auto_attempts[connection_id] = now
+        return self.fill_auto_models(connection_id, user_id=user_id) or connection
+
+
+def _auto_models(models: Sequence[Any], families: Sequence[str]) -> list[dict[str, Any]]:
+    """One automatic default per family, merged into one entry per model."""
+    from omnigent.gateway_discovery import pick_default
+
+    entries: dict[str, dict[str, Any]] = {}
+    for family in families:
+        picked = pick_default(models, family)
+        if picked is None:
+            continue
+        entry = entries.setdefault(picked.id, {"id": picked.id, "harnesses": []})
+        entry["harnesses"].append(family)
+        if picked.display_name:
+            entry["display_name"] = picked.display_name
+        if picked.wire_api:
+            entry["wire_api"] = picked.wire_api
+        if picked.context_window:
+            entry["context_window"] = picked.context_window
+        entry.update(default=True, auto=True)
+    return list(entries.values())
+
+
+def _kept_auto_models(
+    previous: Sequence[Mapping[str, Any]], families: Sequence[str]
+) -> list[dict[str, Any]]:
+    """Previous automatic picks, limited to the families that still need one."""
+    kept: list[dict[str, Any]] = []
+    for model in previous:
+        harnesses = [f for f in model.get("harnesses") or () if f in families]
+        if harnesses:
+            kept.append({**model, "harnesses": harnesses})
+    return kept
 
 
 def build_managed_connections(db_uri: str) -> ManagedConnections | None:

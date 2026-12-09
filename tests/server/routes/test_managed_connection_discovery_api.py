@@ -1,0 +1,201 @@
+"""Discover and test a managed connection's models through the API, against a fake gateway."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from starlette.requests import HTTPConnection
+
+from omnigent.managed_connections import ManagedConnections
+from omnigent.runtime.agent_cache import AgentCache
+from omnigent.server.app import create_app
+from omnigent.server.auth import AuthProvider
+from omnigent.server.feature_flags import resolve_feature_flags
+from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
+from omnigent.stores.artifact_store.local import LocalArtifactStore
+from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
+from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
+from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
+from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
+
+KEY = "sk-inference-1234567890abcdef"
+ORIGIN = "https://gateway.example.com"
+BODY = {"name": "Team", "gateway_url": ORIGIN, "route": "/v1", "api_key": KEY}
+ALLOW = {"managed_connections": {"allowed_gateway_origins": [ORIGIN]}}
+
+
+class _HeaderAuth(AuthProvider):
+    def get_user_id(self, request: HTTPConnection) -> str | None:
+        return request.headers.get("x-test-user")
+
+
+class _Gateway:
+    """A generic OpenAI-compatible gateway that records what it receives."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.path == "/v1/models":
+            return httpx.Response(
+                200, json={"data": [{"id": "gpt-6-luna"}, {"id": "claude-haiku-5"}]}
+            )
+        if request.url.path == "/v1/responses":
+            return httpx.Response(200, json={"output_text": "OK"})
+        return httpx.Response(404, json={"error": "no route"})
+
+
+def _app(
+    db_uri: str, tmp_path: Path, *, flags: str, server_config: dict[str, Any]
+) -> tuple[FastAPI, ManagedConnections]:
+    artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
+    permissions = SqlAlchemyPermissionStore(db_uri)
+    permissions.ensure_user("alice")
+    service = ManagedConnections(CredentialStore(db_uri, LocalSecretCipher(b"k" * 32)))
+    app = create_app(
+        agent_store=SqlAlchemyAgentStore(db_uri),
+        file_store=SqlAlchemyFileStore(db_uri),
+        conversation_store=SqlAlchemyConversationStore(db_uri),
+        artifact_store=artifact_store,
+        agent_cache=AgentCache(artifact_store=artifact_store, cache_dir=tmp_path / "cache"),
+        project_store=SqlAlchemyProjectStore(db_uri),
+        permission_store=permissions,
+        auth_provider=_HeaderAuth(),
+        managed_connections=service,
+        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": flags}),
+        server_config=server_config,
+    )
+    return app, service
+
+
+def _client(app: FastAPI) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"x-test-user": "alice"},
+    )
+
+
+@pytest.fixture()
+def gateway() -> _Gateway:
+    return _Gateway()
+
+
+@pytest.fixture()
+def app(
+    runtime_init: None,
+    db_uri: str,
+    tmp_path: Path,
+    gateway: _Gateway,
+    monkeypatch: pytest.MonkeyPatch,
+) -> FastAPI:
+    monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
+    app, service = _app(db_uri, tmp_path, flags="project_connections", server_config=ALLOW)
+    service.gateway_transport = httpx.MockTransport(gateway)
+    return app
+
+
+async def test_saving_picks_defaults_and_discover_lists_the_gateway(
+    app: FastAPI, gateway: _Gateway
+) -> None:
+    async with _client(app) as client:
+        created = (await client.post("/v1/managed-connections", json=BODY)).json()
+        assert created["auto_models"]["status"] == "ok"
+        assert {m["id"] for m in created["models"]} == {"gpt-6-luna", "claude-haiku-5"}
+
+        found = await client.post(f"/v1/managed-connections/{created['id']}/discover")
+        assert found.status_code == 200
+        body = found.json()
+        by_id = {m["id"]: m for m in body["models"]}
+        assert by_id["gpt-6-luna"]["harnesses"] == ["codex", "copilot"]
+        assert by_id["gpt-6-luna"]["wire_api"] == "responses"
+        assert by_id["claude-haiku-5"]["vendor_family"] == "anthropic"
+        assert body["suggested_defaults"] == {
+            "claude": "claude-haiku-5",
+            "codex": "gpt-6-luna",
+            "copilot": "gpt-6-luna",
+        }
+        assert KEY not in found.text
+    # Discovery read models only: no completion was sent.
+    assert {r.url.path for r in gateway.requests} == {"/v1/models"}
+
+
+async def test_discover_reports_configured_models_the_gateway_no_longer_lists(
+    app: FastAPI,
+) -> None:
+    gone = {"id": "gpt-5-retired", "harnesses": ["codex"], "default": True}
+    async with _client(app) as client:
+        created = (
+            await client.post("/v1/managed-connections", json={**BODY, "models": [gone]})
+        ).json()
+        body = (await client.post(f"/v1/managed-connections/{created['id']}/discover")).json()
+    assert body["unlisted"] == ["gpt-5-retired"]
+
+
+async def test_a_model_test_needs_confirmation_and_sends_one_prompt(
+    app: FastAPI, gateway: _Gateway
+) -> None:
+    async with _client(app) as client:
+        created = (await client.post("/v1/managed-connections", json=BODY)).json()
+        url = f"/v1/managed-connections/{created['id']}/test"
+        gateway.requests.clear()
+        refused = await client.post(url, json={"model": "gpt-6-luna", "api": "responses"})
+        assert refused.status_code == 400
+        assert gateway.requests == []
+        result = await client.post(
+            url, json={"model": "gpt-6-luna", "api": "responses", "confirm": True}
+        )
+    assert result.status_code == 200
+    assert result.json()["ok"] is True
+    assert KEY not in result.text
+    (request,) = gateway.requests
+    assert request.url.path == "/v1/responses"
+    assert json.loads(request.content)["model"] == "gpt-6-luna"
+
+
+async def test_an_unlisted_gateway_is_refused_on_save(app: FastAPI) -> None:
+    async with _client(app) as client:
+        response = await client.post(
+            "/v1/managed-connections", json={**BODY, "gateway_url": "https://other.example.com"}
+        )
+    assert response.status_code == 403
+    assert "allowed gateways" in response.text
+
+
+async def test_without_an_allow_list_the_server_calls_no_gateway(
+    runtime_init: None,
+    db_uri: str,
+    tmp_path: Path,
+    gateway: _Gateway,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
+    app, service = _app(db_uri, tmp_path, flags="project_connections", server_config={})
+    service.gateway_transport = httpx.MockTransport(gateway)
+    async with _client(app) as client:
+        created = (await client.post("/v1/managed-connections", json=BODY)).json()
+        assert created["auto_models"]["status"] == "unavailable"
+        found = await client.post(f"/v1/managed-connections/{created['id']}/discover")
+        assert found.status_code == 400
+        assert "allowed_gateway_origins" in found.text
+    assert gateway.requests == []
+
+
+async def test_discover_and_test_are_absent_while_the_flag_is_off(
+    runtime_init: None, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
+    app, _ = _app(db_uri, tmp_path, flags="", server_config=ALLOW)
+    async with _client(app) as client:
+        base = "/v1/managed-connections/" + "c" * 32
+        assert (await client.post(f"{base}/discover")).status_code == 404
+        test = {"model": "m", "api": "chat", "confirm": True}
+        assert (await client.post(f"{base}/test", json=test)).status_code == 404
