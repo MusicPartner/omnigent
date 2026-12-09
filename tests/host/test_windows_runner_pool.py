@@ -153,6 +153,28 @@ def test_pool_never_exceeds_its_size(make_pool: Any) -> None:
     assert make_pool(99)._size == pool_module.MAX_POOL_SIZE
 
 
+def test_refill_starts_workers_without_holding_the_pool_lock(
+    make_pool: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow worker start must not block a session claiming an idle worker."""
+    pool = make_pool(1)
+    lock_free_during_start: list[bool] = []
+    real_popen = pool_module.subprocess.Popen
+
+    def popen(*args: Any, **kwargs: Any) -> Any:
+        free = pool._lock.acquire(blocking=False)
+        if free:
+            pool._lock.release()
+        lock_free_during_start.append(free)
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(pool_module.subprocess, "Popen", popen)
+    pool._refill()
+
+    assert lock_free_during_start == [True]
+    assert pool.idle_count == 1
+
+
 def test_expired_worker_is_discarded_not_handed_a_session(make_pool: Any, tmp_path: Path) -> None:
     pool = make_pool(1, idle_s=1.0)
     pool.start()

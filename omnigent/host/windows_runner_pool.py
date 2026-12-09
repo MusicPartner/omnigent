@@ -81,13 +81,16 @@ class RunnerPool:
         self._closed = False
         self._failures = 0
         self._refill_timer: threading.Timer | None = None
+        self._refill_serial = threading.Lock()
 
     @property
     def idle_count(self) -> int:
         """Number of live idle workers."""
         with self._lock:
-            self._prune_locked()
-            return len(self._idle)
+            stale = self._prune_locked()
+            count = len(self._idle)
+        self._discard_stale(stale)
+        return count
 
     def start(self) -> None:
         """Fill the pool in the background."""
@@ -117,7 +120,7 @@ class RunnerPool:
                 worker.stdin.write(line)
                 worker.stdin.close()
             except (OSError, ValueError):
-                self._discard(worker)
+                _stop_worker(worker)
                 continue
             with self._lock:
                 self._failures = 0
@@ -134,43 +137,39 @@ class RunnerPool:
         if timer is not None:
             timer.cancel()
         for worker in workers:
-            self._discard(worker)
+            _stop_worker(worker)
 
     def _pop_idle(self) -> subprocess.Popen[str] | None:
         with self._lock:
-            self._prune_locked()
-            if not self._idle:
-                return None
-            return self._idle.pop(0)[0]
+            stale = self._prune_locked()
+            worker = self._idle.pop(0)[0] if self._idle else None
+        self._discard_stale(stale)
+        return worker
 
-    def _prune_locked(self) -> None:
-        """Drop workers that exited or are about to time out."""
+    def _prune_locked(self) -> list[tuple[subprocess.Popen[str], bool]]:
+        """Drop workers that exited or are about to time out; return them, flagging failures."""
         now = time.monotonic()
         margin = min(_IDLE_MARGIN_S, self._idle_s * 0.1)
         live: list[tuple[subprocess.Popen[str], float]] = []
+        stale: list[tuple[subprocess.Popen[str], bool]] = []
         for worker, started in self._idle:
             expiring = now - started >= self._idle_s - margin
             if worker.poll() is None and not expiring:
                 live.append((worker, started))
-                continue
-            # Dying before its idle timeout means the worker itself is broken.
-            self._discard_locked(worker, count_failure=not expiring)
+            else:
+                # Dying before its idle timeout means the worker itself is broken.
+                stale.append((worker, not expiring))
         self._idle = live
+        return stale
 
-    def _discard_locked(self, worker: subprocess.Popen[str], *, count_failure: bool) -> None:
-        if worker.poll() is None:
-            worker.kill()
-        with contextlib.suppress(OSError, ValueError):
-            if worker.stdin is not None:
-                worker.stdin.close()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            worker.wait(timeout=5.0)
-        if count_failure:
-            self._failures += 1
-
-    def _discard(self, worker: subprocess.Popen[str]) -> None:
-        with self._lock:
-            self._discard_locked(worker, count_failure=False)
+    def _discard_stale(self, stale: list[tuple[subprocess.Popen[str], bool]]) -> None:
+        """Stop pruned workers outside the lock and count the broken ones."""
+        for worker, _ in stale:
+            _stop_worker(worker)
+        failures = sum(1 for _, failed in stale if failed)
+        if failures:
+            with self._lock:
+                self._failures += failures
 
     def _schedule_refill(self, delay_s: float) -> None:
         with self._lock:
@@ -182,16 +181,21 @@ class RunnerPool:
         timer.start()
 
     def _refill(self) -> None:
-        with self._lock:
-            self._refill_timer = None
-            if self._closed:
-                return
-            self._prune_locked()
-            if self._failures >= _MAX_CONSECUTIVE_FAILURES:
-                _logger.warning("Runner pool workers keep exiting early; pool disabled")
-                self._size = 0
-                return
-            missing = self._size - len(self._idle)
+        # One refill at a time; process starts and waits run outside the pool lock.
+        with self._refill_serial:
+            with self._lock:
+                self._refill_timer = None
+                if self._closed:
+                    return
+                stale = self._prune_locked()
+            self._discard_stale(stale)
+            with self._lock:
+                if self._failures >= _MAX_CONSECUTIVE_FAILURES:
+                    _logger.warning("Runner pool workers keep exiting early; pool disabled")
+                    self._size = 0
+                    return
+                missing = self._size - len(self._idle)
+            started: list[tuple[subprocess.Popen[str], float]] = []
             for _ in range(max(0, missing)):
                 try:
                     worker = subprocess.Popen(
@@ -207,9 +211,27 @@ class RunnerPool:
                     )
                 except OSError:
                     _logger.warning("Cannot start a pooled runner worker", exc_info=True)
-                    self._failures += 1
-                    return
-                self._idle.append((worker, time.monotonic()))
+                    with self._lock:
+                        self._failures += 1
+                    break
+                started.append((worker, time.monotonic()))
+            with self._lock:
+                if not self._closed:
+                    self._idle.extend(started)
+                    started = []
+            for worker, _ in started:
+                _stop_worker(worker)
+
+
+def _stop_worker(worker: subprocess.Popen[str]) -> None:
+    """Kill a worker that is no longer in the pool and reap it."""
+    if worker.poll() is None:
+        worker.kill()
+    with contextlib.suppress(OSError, ValueError):
+        if worker.stdin is not None:
+            worker.stdin.close()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        worker.wait(timeout=5.0)
 
 
 def _creation_flags() -> int:

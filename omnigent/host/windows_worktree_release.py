@@ -24,7 +24,8 @@ from omnigent._platform import IS_WINDOWS
 if TYPE_CHECKING:
     from omnigent.host.connect import HostProcess
 
-_RUNNER_MODULE = "omnigent.runner._entry"
+# Pooled runners keep the pool worker's command line after the handoff.
+_RUNNER_MODULES = frozenset({"omnigent.runner._entry", "omnigent.runner.windows_pool_worker"})
 RELEASE_WAIT_SECONDS = 5.0
 STOP_WAIT_SECONDS = 5.0
 _POLL_SECONDS = 0.5
@@ -52,7 +53,7 @@ def runners_in(folder: str) -> list[int]:
     pids = []
     for process in psutil.process_iter(["cmdline"]):
         try:
-            if _RUNNER_MODULE in (process.info["cmdline"] or []) and _inside(
+            if _RUNNER_MODULES.intersection(process.info["cmdline"] or []) and _inside(
                 process.cwd(), folder
             ):
                 pids.append(process.pid)

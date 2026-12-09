@@ -15,11 +15,9 @@ import pytest
 from omnigent.host import windows_worktree_release as release
 
 
-def _fake_runner(cwd: Path) -> subprocess.Popen[bytes]:
+def _fake_runner(cwd: Path, module: str = "omnigent.runner._entry") -> subprocess.Popen[bytes]:
     # The trailing argument makes the command line look like an omnigent runner.
-    return subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)", "omnigent.runner._entry"], cwd=cwd
-    )
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", module], cwd=cwd)
 
 
 def _tree(runner: subprocess.Popen[bytes]) -> set[int]:
@@ -47,10 +45,13 @@ def _stop(runner: subprocess.Popen[bytes]) -> None:
     runner.wait()
 
 
-def test_finds_only_runners_working_inside_the_folder(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "module", ["omnigent.runner._entry", "omnigent.runner.windows_pool_worker"]
+)
+def test_finds_only_runners_working_inside_the_folder(tmp_path: Path, module: str) -> None:
     worktree = tmp_path / "repo-worktrees" / "feature"
     worktree.mkdir(parents=True)
-    runner = _fake_runner(worktree)
+    runner = _fake_runner(worktree, module)
     try:
         assert _seen(runner, worktree)
         assert _tree(runner) & set(release.runners_in(str(tmp_path / "repo-worktrees")))
