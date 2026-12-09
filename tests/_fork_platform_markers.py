@@ -2243,6 +2243,10 @@ _CN_HOOK_EXEC_FORM = (
 _CN_MUX_PATH = "asserts the bare multiplexer name; Windows runs the resolved psmux path"
 _CN_PTY = "needs a POSIX pty, SIGWINCH or loop.add_reader, none of which Windows has"
 _CN_RESUME_HINT = "Windows prints the resume command in PowerShell syntax"
+_CN_ENV_WRAPPER_ARGS = (
+    "asserts the launch spec is the POSIX env wrapper; Windows carries the env removals "
+    "in the terminal spec (covered by test_claude_env_unset_windows.py)"
+)
 _CN_ENV_WRAPPER = (
     "runs the launch through the POSIX env command, which Windows does not have; "
     "needs a live check of omnigent claude with a subscription provider (W-339)"
@@ -2498,5 +2502,13 @@ MARKER_ENTRIES = (
         "posix_only",
         "fakes shutil.which for tmux only; on Windows the launch looks up psmux, which a CI "
         "runner does not have",
+    ),
+    *(
+        MarkerEntry(f"{_CN_MAIN}{name}", "posix_only", _CN_ENV_WRAPPER_ARGS)
+        for name in (
+            "test_claude_terminal_request_injects_claude_config",
+            "test_claude_terminal_request_without_helper_preserves_credentials",
+            "test_claude_terminal_request_preserves_user_model_arg",
+        )
     ),
 )

@@ -540,6 +540,28 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_copy_mode.py
           tests/harnesses/claude_native/test_claude_native_overdrawn_prompt.py
           tests/harnesses/claude_native/test_claude_native_readiness_exit.py
+          tests/harnesses/claude_native/test_claude_native.py
+          tests/harnesses/claude_native/test_claude_native_bridge.py
+          tests/harnesses/claude_native/forwarder/test_compaction_hooks.py
+          tests/harnesses/claude_native/forwarder/test_compaction_recovery.py
+          tests/harnesses/claude_native/forwarder/test_completion_output.py
+          tests/harnesses/claude_native/forwarder/test_deltas.py
+          tests/harnesses/claude_native/forwarder/test_diagnostics.py
+          tests/harnesses/claude_native/forwarder/test_failure_telemetry.py
+          tests/harnesses/claude_native/forwarder/test_metadata.py
+          tests/harnesses/claude_native/forwarder/test_session_lifecycle.py
+          tests/harnesses/claude_native/forwarder/test_settlement.py
+          tests/harnesses/claude_native/forwarder/test_status.py
+          tests/harnesses/claude_native/forwarder/test_subagent_delivery.py
+          tests/harnesses/claude_native/forwarder/test_subagent_discovery.py
+          tests/harnesses/claude_native/forwarder/test_subagent_output_race.py
+          tests/harnesses/claude_native/forwarder/test_subagent_status.py
+          tests/harnesses/claude_native/forwarder/test_supervision.py
+          tests/harnesses/claude_native/forwarder/test_todos.py
+          tests/harnesses/claude_native/forwarder/test_transcript_cursors.py
+          tests/harnesses/claude_native/forwarder/test_transcript_delivery.py
+          tests/harnesses/claude_native/forwarder/test_transport.py
+          tests/harnesses/claude_native/forwarder/test_usage.py
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
           tests/test_windows_test_triage_fork.py
@@ -982,6 +1004,28 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_copy_mode.py
           tests/harnesses/claude_native/test_claude_native_overdrawn_prompt.py
           tests/harnesses/claude_native/test_claude_native_readiness_exit.py
+          tests/harnesses/claude_native/test_claude_native.py
+          tests/harnesses/claude_native/test_claude_native_bridge.py
+          tests/harnesses/claude_native/forwarder/test_compaction_hooks.py
+          tests/harnesses/claude_native/forwarder/test_compaction_recovery.py
+          tests/harnesses/claude_native/forwarder/test_completion_output.py
+          tests/harnesses/claude_native/forwarder/test_deltas.py
+          tests/harnesses/claude_native/forwarder/test_diagnostics.py
+          tests/harnesses/claude_native/forwarder/test_failure_telemetry.py
+          tests/harnesses/claude_native/forwarder/test_metadata.py
+          tests/harnesses/claude_native/forwarder/test_session_lifecycle.py
+          tests/harnesses/claude_native/forwarder/test_settlement.py
+          tests/harnesses/claude_native/forwarder/test_status.py
+          tests/harnesses/claude_native/forwarder/test_subagent_delivery.py
+          tests/harnesses/claude_native/forwarder/test_subagent_discovery.py
+          tests/harnesses/claude_native/forwarder/test_subagent_output_race.py
+          tests/harnesses/claude_native/forwarder/test_subagent_status.py
+          tests/harnesses/claude_native/forwarder/test_supervision.py
+          tests/harnesses/claude_native/forwarder/test_todos.py
+          tests/harnesses/claude_native/forwarder/test_transcript_cursors.py
+          tests/harnesses/claude_native/forwarder/test_transcript_delivery.py
+          tests/harnesses/claude_native/forwarder/test_transport.py
+          tests/harnesses/claude_native/forwarder/test_usage.py
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
           tests/test_windows_test_triage_fork.py
