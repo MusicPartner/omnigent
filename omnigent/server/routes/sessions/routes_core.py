@@ -2290,6 +2290,16 @@ def register_core_routes(
                 validate_branch_name(git_options.branch_name)
             except WorktreeError as exc:
                 raise OmnigentError(exc.message, code=ErrorCode.INVALID_INPUT) from exc
+        # The project connection applies when the session is persisted (fork).
+        from omnigent._fork.project_connection_create import bind_upload_connection
+
+        bind_upload_connection(
+            request.app.state,
+            user_id=user_id,
+            metadata=parsed_metadata,
+            spec=spec,
+            parent=parent_conv,
+        )
 
         async def create(parsed_metadata: SessionCreateMetadata) -> CreatedSessionResponse:
             git_branch: str | None = None

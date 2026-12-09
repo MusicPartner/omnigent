@@ -1,0 +1,147 @@
+"""Project connections on child sessions, scheduled runs and runs copied from a session."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from omnigent._fork import project_connection_create
+from omnigent.project_connections import ProjectConnectionError, connection_for_new_session
+from omnigent.server.feature_flags import resolve_feature_flags
+from omnigent.server.scheduled import fire, source_session
+
+CODEX_PROJECT = {"connections": {"codex": {"codex_profile": "team-a"}}}
+
+
+class _Projects:
+    def __init__(self, configs: dict[str, dict[str, Any]]) -> None:
+        self._configs = configs
+
+    def get(self, project_id: str, *, user_id: str | None) -> SimpleNamespace | None:
+        config = self._configs.get(project_id)
+        return SimpleNamespace(config=config) if config and user_id == "owner" else None
+
+
+def _resolve(**overrides: Any) -> tuple[list[str] | None, dict[str, str]]:
+    inputs: dict[str, Any] = {
+        "enabled": True,
+        "required": False,
+        "project_store": _Projects({"p": CODEX_PROJECT}),
+        "project_id": None,
+        "parent_project_id": None,
+        "is_child": False,
+        "user_id": "owner",
+        "harness": "codex-native",
+        "executor_auth": None,
+        "launch_args": None,
+    }
+    return connection_for_new_session(**{**inputs, **overrides})
+
+
+def test_child_without_a_project_uses_its_parents_project() -> None:
+    args, labels = _resolve(is_child=True, parent_project_id="p")
+    assert args == ["--profile", "team-a"]
+    assert labels == {"omnigent.project_connection": "codex+isolated"}
+    # A top-level session never borrows a parent project.
+    assert _resolve(parent_project_id="p") == (None, {})
+
+
+def test_required_project_refuses_only_top_level_sessions_while_on() -> None:
+    with pytest.raises(ProjectConnectionError, match="requires a project"):
+        _resolve(required=True)
+    assert _resolve(required=True, is_child=True) == (None, {})
+    assert _resolve(enabled=False, required=True, launch_args=["-x"]) == (["-x"], {})
+
+
+def _fire_deps(features: str, *, project_required: bool = False) -> SimpleNamespace:
+    spec = SimpleNamespace(
+        executor=SimpleNamespace(config={"harness": "codex-native"}, type="omnigent", auth=None)
+    )
+    agent = SimpleNamespace(id="ag", bundle_location="ag/b", operator_authored=False)
+    return SimpleNamespace(
+        app_state=SimpleNamespace(
+            feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
+            project_required=project_required,
+        ),
+        agent_store=SimpleNamespace(get=lambda _id: agent),
+        agent_cache=SimpleNamespace(load=lambda *_a, **_k: SimpleNamespace(spec=spec)),
+        project_store=_Projects({"p": CODEX_PROJECT}),
+        single_user_owner=None,
+    )
+
+
+async def _no_permission_mode(_deps: Any, _task: Any) -> tuple[list[str] | None, dict[str, str]]:
+    return None, {"omnigent.permission": "kept"}
+
+
+async def test_scheduled_run_follows_the_project_connection() -> None:
+    launch_options = project_connection_create.wrap_scheduled_launch_options(
+        _no_permission_mode, fire
+    )
+    task = SimpleNamespace(id="t", agent_id="ag", user_id="owner", project_id="p")
+
+    args, labels = await launch_options(_fire_deps("project_connections"), task)
+    assert args == ["--profile", "team-a"]
+    assert labels == {
+        "omnigent.permission": "kept",
+        "omnigent.project_connection": "codex+isolated",
+    }
+    # Off: upstream's answer, untouched.
+    assert await launch_options(_fire_deps(""), task) == (None, {"omnigent.permission": "kept"})
+
+
+async def test_scheduled_run_without_a_required_project_fails_the_fire() -> None:
+    launch_options = project_connection_create.wrap_scheduled_launch_options(
+        _no_permission_mode, fire
+    )
+    task = SimpleNamespace(id="t", agent_id="ag", user_id="owner", project_id=None)
+    with pytest.raises(fire._CannotLaunchScheduledFire) as raised:
+        await launch_options(_fire_deps("project_connections", project_required=True), task)
+    assert raised.value.error_code == "project_connection_refused"
+
+
+def test_run_copied_from_a_session_drops_the_sources_routing_labels() -> None:
+    dropped = project_connection_create.wrap_run_copy_dropped_label_keys(
+        source_session.run_copy_dropped_label_keys, fire
+    )
+    keys = dropped({"omnigent.project_connection": "codex"}, agent_changed=False)
+    assert {
+        "omnigent.project_connection",
+        "omnigent.managed_connection",
+        "omnigent.project_connection_note",
+    } <= keys
+
+
+def test_stored_bundle_is_deleted_when_the_connection_refuses() -> None:
+    deleted: list[str] = []
+    module = SimpleNamespace(
+        _delete_stored_session_bundle_after_failure=lambda _store, location: deleted.append(
+            location
+        )
+    )
+
+    def never_called(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("persisted despite the refusal")
+
+    persist = project_connection_create.wrap_persist_stored_bundle(never_called, module)
+    token = project_connection_create._UPLOAD_CONNECTION.set(
+        project_connection_create.UploadConnection(
+            app_state=SimpleNamespace(project_store=_Projects({"p": CODEX_PROJECT})),
+            user_id="owner",
+            project_id="p",
+            parent_project_id=None,
+            is_child=False,
+            # The Codex SDK harness cannot apply an enforced profile.
+            harness="codex",
+            executor_auth=None,
+        )
+    )
+    try:
+        metadata = SimpleNamespace(terminal_launch_args=None, labels={})
+        with pytest.raises(ProjectConnectionError, match="enforces it"):
+            persist("conversations", "artifacts", metadata, agent_bundle_location="ag/b")
+    finally:
+        project_connection_create._UPLOAD_CONNECTION.reset(token)
+    assert deleted == ["ag/b"]

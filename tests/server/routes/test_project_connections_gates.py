@@ -18,6 +18,7 @@ from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
+from tests._helpers.session import bundle_files, post_session_bundle
 
 pytestmark = pytest.mark.asyncio
 
@@ -92,3 +93,35 @@ async def test_project_change_rebinds_a_routed_session_only_while_on(
         labels = (await client.get(f"/v1/sessions/{session_id}")).json()["labels"]
 
     assert (NOTE_LABEL in labels) is noted
+
+
+CODEX_NATIVE_BUNDLE = bundle_files(
+    {
+        "config.yaml": (
+            b"spec_version: 1\nname: worker\nprompt: work\n"
+            b"executor:\n  type: omnigent\n  config:\n    harness: codex-native\n"
+        )
+    }
+)
+
+
+async def test_uploaded_agent_follows_the_project_connection(
+    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str
+) -> None:
+    async with make_client("project_connections", True) as client:
+        refused = post_session_bundle(client.post, "/v1/sessions", CODEX_NATIVE_BUNDLE)
+        project = await client.post("/v1/projects", json={"name": "p", "config": CODEX_PROJECT})
+        filed = post_session_bundle(
+            client.post,
+            "/v1/sessions",
+            CODEX_NATIVE_BUNDLE,
+            metadata={"project_id": project.json()["id"]},
+        )
+        refused, filed = await refused, await filed
+        assert refused.status_code == 400 and "requires a project" in refused.text
+        assert filed.status_code == 201, filed.text
+    conv = SqlAlchemyConversationStore(db_uri).get_conversation(filed.json()["session_id"])
+    assert conv is not None and conv.terminal_launch_args is not None
+
+    assert conv.labels[ROUTING_LABEL] == "codex+isolated"
+    assert conv.terminal_launch_args[-2:] == ["--profile", "team-a"]

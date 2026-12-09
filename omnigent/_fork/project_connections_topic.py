@@ -1,4 +1,4 @@
-"""Registers the project connection routes patch (the leaf imports lazily)."""
+"""Registers the project connection patches: routes and session creation (leaves import lazily)."""
 
 from __future__ import annotations
 
@@ -20,5 +20,70 @@ register(
         _create_projects_router,
         "d17cd60a47ee4744",
         "mount the project connection routes",
+    )
+)
+
+
+def _persist_uploaded_agent(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_create
+
+    return project_connection_create.wrap_persist_uploaded_agent(original, module)
+
+
+def _persist_stored_bundle(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_create
+
+    return project_connection_create.wrap_persist_stored_bundle(original, module)
+
+
+def _scheduled_launch_options(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_create
+
+    return project_connection_create.wrap_scheduled_launch_options(original, module)
+
+
+def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_create
+
+    return project_connection_create.wrap_run_copy_dropped_label_keys(original, module)
+
+
+_ORCHESTRATION = "omnigent.server.routes._sessions.orchestration"
+_FIRE = "omnigent.server.scheduled.fire"
+
+register(
+    Patch(
+        _ORCHESTRATION,
+        "_persist_session_for_uploaded_agent",
+        _persist_uploaded_agent,
+        "44fbcbca24132a32",
+        "uploaded agents follow the project connection",
+    )
+)
+register(
+    Patch(
+        _ORCHESTRATION,
+        "_persist_stored_session_bundle",
+        _persist_stored_bundle,
+        "ce2d67e05eae8af8",
+        "uploaded agents follow the project connection",
+    )
+)
+register(
+    Patch(
+        _FIRE,
+        "_permission_mode_launch_options",
+        _scheduled_launch_options,
+        "bed7d9069e11bc35",
+        "scheduled runs follow the project connection",
+    )
+)
+register(
+    Patch(
+        _FIRE,
+        "run_copy_dropped_label_keys",
+        _run_copy_dropped_label_keys,
+        "8b405896e9210c16",
+        "a run copied from a source session drops the source's routing labels",
     )
 )

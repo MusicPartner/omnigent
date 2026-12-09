@@ -357,8 +357,26 @@ def without_connection(config: Mapping[str, Any] | None, family: str) -> dict[st
 
 def connections_enabled(request: Request) -> bool:
     """Whether the ``project_connections`` release feature is on for this server."""
-    flags = getattr(request.app.state, "feature_flags", None)
+    return connections_enabled_in(request.app.state)
+
+
+def connections_enabled_in(app_state: object | None) -> bool:
+    """Whether the ``project_connections`` feature is on, from the app state.
+
+    :param app_state: The server's ``app.state``, or ``None`` (off).
+    """
+    flags = getattr(app_state, "feature_flags", None)
     return flags is not None and flags.enabled(Feature.PROJECT_CONNECTIONS)
+
+
+def project_required_in(app_state: object | None) -> bool:
+    """Whether new top-level sessions must name a project, from the app state.
+
+    :param app_state: The server's ``app.state``, or ``None`` (not required).
+    """
+    return connections_enabled_in(app_state) and bool(
+        getattr(app_state, "project_required", False)
+    )
 
 
 def project_required_from_config(config: Mapping[str, Any]) -> bool:
@@ -375,9 +393,7 @@ def project_required_from_config(config: Mapping[str, Any]) -> bool:
 
 def project_required(request: Request) -> bool:
     """Whether new sessions must name a project: the config key, while connections are on."""
-    return connections_enabled(request) and bool(
-        getattr(request.app.state, "project_required", False)
-    )
+    return project_required_in(request.app.state)
 
 
 def require_project_if_configured(
@@ -652,6 +668,73 @@ def apply_connection_to_launch_args(
     return [*current, *connection.launch_args()] if not connection.managed else args
 
 
+def connection_for_new_session(
+    *,
+    enabled: bool,
+    required: bool,
+    project_store: ProjectStore | None,
+    project_id: str | None,
+    parent_project_id: str | None,
+    is_child: bool,
+    user_id: str | None,
+    harness: str | None,
+    executor_auth: object | None,
+    launch_args: list[str] | None,
+) -> tuple[list[str] | None, dict[str, str]]:
+    """Apply the project's connection to a new session, on any creation path.
+
+    A child session without its own project uses its parent's. The agent's own
+    ``executor.auth`` wins, then the project's connection; enforce refuses a
+    harness that cannot apply it. While the feature is off the launch args come
+    back unchanged with no labels. Blocking (reads the project store).
+
+    :param enabled: Whether the ``project_connections`` feature is on.
+    :param required: Whether the server requires a project for top-level sessions.
+    :param project_id: The project the session is filed in, or ``None``.
+    :param parent_project_id: The parent session's project, for a child session.
+    :param is_child: A sub-agent or worker session.
+    :param user_id: The project's owner, e.g. the creating user.
+    :param harness: The session's harness, e.g. ``"codex-native"``.
+    :param executor_auth: The agent's ``executor.auth``, or ``None``.
+    :param launch_args: The session's launch args so far.
+    :returns: The launch args to persist and the routing labels to stamp on the session.
+    :raises ProjectConnectionError: When a project is required and none was named, or
+        enforce cannot be satisfied.
+    """
+    labels: dict[str, str] = {}
+    if not enabled:
+        return launch_args, labels
+    require_project_if_configured(project_id, is_child=is_child, required=required)
+    if project_id is None and is_child:
+        project_id = parent_project_id
+    if project_id is None or project_store is None:
+        return launch_args, labels
+    project = project_store.get(project_id, user_id=user_id)
+    if project is None or not project.config.get(CONNECTIONS_KEY):
+        return launch_args, labels
+    routed_args = apply_connection_to_launch_args(
+        project_config=project.config,
+        harness=harness,
+        executor_auth=executor_auth,
+        launch_args=launch_args,
+    )
+    # A routed session's harness drops ambient model credentials at launch.
+    routed = routed_family(
+        project_config=project.config,
+        harness=harness,
+        executor_auth=executor_auth,
+        launch_args=routed_args,
+    )
+    if routed is not None:
+        labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(
+            routed, isolate_config=connections_from_config(project.config)[routed].isolate_config
+        )
+        managed_id = managed_connection_id(project.config, routed)
+        if managed_id is not None:
+            labels[MANAGED_CONNECTION_LABEL_KEY] = managed_id
+    return routed_args, labels
+
+
 async def apply_project_connection_at_create(
     *,
     request: Request,
@@ -666,35 +749,24 @@ async def apply_project_connection_at_create(
     selected_harness: str | None,
     validated_launch_args: list[str] | None,
     logger: logging.Logger,
+    parent_project_id: str | None = None,
 ) -> tuple[list[str] | None, dict[str, str]]:
-    """Apply the project's connection to a new session's launch args and labels.
+    """Apply the project's connection to a new session created through the JSON route.
 
-    The agent's own ``executor.auth`` wins, then the project's connection; enforce
-    refuses a harness that cannot apply it. While the feature is off the launch
-    args come back unchanged with no labels.
+    See :func:`connection_for_new_session`; this resolves the agent's spec first.
 
     :param parent_session_id: The parent session of a sub-agent, which inherits its project.
     :param sub_spec: The sub-agent's spec, or ``None``.
     :param own_spec: The agent's own spec, or ``None``.
     :param selected_harness: The session's harness, e.g. ``"codex-native"``.
     :param validated_launch_args: The launch args so far.
+    :param parent_project_id: The parent session's project, used when *project_id* is ``None``.
     :returns: The launch args to persist and the routing labels to stamp on the session.
     :raises ProjectConnectionError: When the project is required and none was named, or enforce
         cannot be satisfied.
     """
-    labels: dict[str, str] = {}
     if not connections_enabled(request):
-        return validated_launch_args, labels
-    require_project_if_configured(
-        project_id,
-        is_child=parent_session_id is not None,
-        required=project_required(request),
-    )
-    if project_id is None or project_store is None:
-        return validated_launch_args, labels
-    project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
-    if project is None or not project.config.get("connections"):
-        return validated_launch_args, labels
+        return validated_launch_args, {}
     spec = sub_spec if sub_spec is not None else own_spec
     if spec is None and agent_cache is not None and agent.bundle_location:
         try:
@@ -709,25 +781,16 @@ async def apply_project_connection_at_create(
         except (OSError, ValueError, RuntimeError, KeyError, AttributeError, ImportError):
             # An unreadable spec cannot declare executor.auth; the connection applies.
             logger.warning("create: spec load for project connection failed", exc_info=True)
-    executor_auth = spec.executor.auth if spec else None
-    launch_args = apply_connection_to_launch_args(
-        project_config=project.config,
+    return await asyncio.to_thread(
+        connection_for_new_session,
+        enabled=True,
+        required=project_required(request),
+        project_store=project_store,
+        project_id=project_id,
+        parent_project_id=parent_project_id,
+        is_child=parent_session_id is not None,
+        user_id=user_id,
         harness=selected_harness,
-        executor_auth=executor_auth,
+        executor_auth=spec.executor.auth if spec else None,
         launch_args=validated_launch_args,
     )
-    # A routed session's harness drops ambient model credentials at launch.
-    routed = routed_family(
-        project_config=project.config,
-        harness=selected_harness,
-        executor_auth=executor_auth,
-        launch_args=launch_args,
-    )
-    if routed is not None:
-        labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(
-            routed, isolate_config=connections_from_config(project.config)[routed].isolate_config
-        )
-        managed_id = managed_connection_id(project.config, routed)
-        if managed_id is not None:
-            labels[MANAGED_CONNECTION_LABEL_KEY] = managed_id
-    return launch_args, labels

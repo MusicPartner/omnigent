@@ -13857,6 +13857,9 @@ async def _create_session_from_existing_agent(
         selected_harness=selected_harness,
         validated_launch_args=validated_launch_args,
         logger=_logger,
+        parent_project_id=(
+            _parent_for_routing.project_id if _parent_for_routing is not None else None
+        ),
     )
 
     native_agent = native_coding_agent_for_agent_name(agent.name)
