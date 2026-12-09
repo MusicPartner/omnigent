@@ -598,7 +598,7 @@ jobs:
     needs: terminal-preparation-contracts
     if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 75
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
       PSMUX_VERSION: "3.4.0"

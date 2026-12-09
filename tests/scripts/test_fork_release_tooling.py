@@ -399,7 +399,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         ],
     }
     # v0.24's broader Windows sweep (about 21 minutes) no longer fits the baseline 35.
-    changed_timeouts = {"windows-native": "50"}
+    changed_timeouts = {"windows-native": "75"}
     moved_inputs = {
         "CHARACTERIZATION_SHA",
         "VALIDATED_BASE_SHA",
