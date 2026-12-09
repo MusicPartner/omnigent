@@ -158,6 +158,7 @@ _CMD_RUN_FLAG = re.compile(r"^/[ckr]", re.I)
 _CD_GLUED = re.compile(r"^(?P<verb>cd|chdir)(?=\.\.|[\\/])", re.I)
 _SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
 _DRIVE_ARGUMENT = re.compile(r"^[A-Za-z]:")
+_DRIVE_SWITCH = re.compile(r"^[A-Za-z]:$")
 
 # ``find`` actions that run a command per match, and the commands that delete what they get.
 _FIND_EXEC_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
@@ -484,6 +485,9 @@ def _analyze_text(
         tokens = statement.tokens
         if escape == _CMD_ESCAPE:
             tokens = _cmd_statement(tokens)
+        if (escape == _CMD_ESCAPE or powershell) and len(tokens) == 1:
+            if _DRIVE_SWITCH.match(tokens[0]):
+                tokens = ["cd", tokens[0]]  # ``D:`` switches to that drive
         source = sources.get(statement.level)
         if statement.piped and source is not None:
             tokens = _with_pipeline_targets(tokens, source, analysis)
@@ -842,6 +846,10 @@ def _map_change_directory(name: str, arguments: list[str], analysis: ShellAnalys
         lowered = arguments[index].lower()
         if lowered in _POWERSHELL_PATH_PARAMETERS and index + 1 < len(arguments):
             target = arguments[index + 1]
+            break
+        parameter, colon, value = arguments[index].partition(":")
+        if colon and value and parameter.lower() in _POWERSHELL_PATH_PARAMETERS:
+            target = value  # ``-Path:C:\x`` binds the value in one token
             break
         if lowered == "/d" or arguments[index].startswith("-"):
             index += 1

@@ -13,7 +13,9 @@ import pytest
 from omnigent._fork import patches
 from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.orchestration import blast_radius
+from omnigent.policies.builtins.working_dir import block_working_dir_changes
 from omnigent.policies.windows_shell import analyze_command
+from omnigent.policies.windows_wrappers import _windows_allowed_dirs
 
 patches.install()
 
@@ -103,3 +105,45 @@ def test_analyze_command_reads_hidden_commands(
     command: str, powershell: bool, expected: str
 ) -> None:
     assert expected in analyze_command(command, powershell=powershell).commands
+
+
+_CD_IN_WORK = block_working_dir_changes(allowed_dirs=["C:\\work"])
+
+
+@pytest.mark.parametrize(
+    ("tool", "command", "expected"),
+    [
+        # A bare drive switch changes the directory, also through cmd and subst.
+        ("PowerShell", "D:", "DENY"),
+        ("PowerShell", "cmd /c D:", "DENY"),
+        ("PowerShell", 'cmd /c "D: && dir"', "DENY"),
+        ("Bash", "cmd /c D:", "DENY"),
+        ("PowerShell", "subst X: C:\\ ; X:", "DENY"),
+        # A parameter value bound with a colon is the target.
+        ("PowerShell", "Set-Location -Path:C:\\work\\x", "ALLOW"),
+        ("PowerShell", "Set-Location -LiteralPath:C:\\work\\x", "ALLOW"),
+        ("PowerShell", "Set-Location -Path:D:\\x", "DENY"),
+        # Git Bash spellings of an allowed Windows directory, in either drive-letter case.
+        ("Bash", "cd /C/work/x", "ALLOW"),
+        ("Bash", "cd /c/work/x", "ALLOW"),
+        ("Bash", "cd C:/work/x", "ALLOW"),
+        ("Bash", "cd /D/work", "DENY"),
+        ("Bash", "cd /C/workshop", "DENY"),
+    ],
+)
+def test_working_dir_gate_reads_drive_switches_and_drive_spellings(
+    tool: str, command: str, expected: str
+) -> None:
+    assert _result(_CD_IN_WORK(_event(tool, command))) == expected
+
+
+@pytest.mark.parametrize(
+    ("entry", "spellings"),
+    [
+        ("C:\\work", ["/c/work", "/C/work", "C:/work", "/c/work", "c:/work"]),
+        ("D:\\", ["/d", "/D", "D:/", "d:/"]),
+        ("/srv/repo", ["/srv/repo"]),
+    ],
+)
+def test_windows_allowed_dirs_lists_each_spelling(entry: str, spellings: list[str]) -> None:
+    assert _windows_allowed_dirs(entry) == list(dict.fromkeys(spellings))

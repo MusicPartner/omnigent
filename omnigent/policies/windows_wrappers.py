@@ -30,6 +30,7 @@ _Event = dict[str, Any]  # type: ignore[explicit-any]
 _Evaluator = Callable[..., Any]
 
 _WINDOWS_DIR = re.compile(r"^[A-Za-z]:(?:[/\\]|$)|\\")
+_DRIVE_LETTER = re.compile(r"^([A-Za-z]):")
 _RANK = {"DENY": 3, "ASK": 2, "ALLOW": 1}
 _PATCH_TOOL_NAMES = frozenset({"apply_patch", "applypatch"})
 _PATCH_PATH_LINE = re.compile(
@@ -284,11 +285,24 @@ def wrap_shell_gate(
     )
 
 
-def _windows_allowed_dir(entry: str) -> str:
-    """Spell a Windows-form allowed directory like the derived ``/<drive>/...`` targets."""
+def _windows_allowed_dirs(entry: str) -> list[str]:
+    """Spell a Windows-form allowed directory like the derived ``/<drive>/...`` targets.
+
+    The upstream policy also judges the raw command, so the entry is kept in the
+    ``/C/...`` and ``C:/...`` spellings a Bash tool on Windows uses, with either
+    drive-letter case.
+    """
     if _WINDOWS_DIR.match(entry.strip()) is None:
-        return entry
-    return to_posix_path(entry, keep_drive=True)
+        return [entry]
+    derived = to_posix_path(entry, keep_drive=True)
+    drive = _DRIVE_LETTER.match(entry.strip())
+    if drive is None:
+        return [derived]
+    rest = entry.strip()[2:].replace("\\", "/").rstrip("/")
+    spellings = [derived]
+    for letter in (drive.group(1).upper(), drive.group(1).lower()):
+        spellings.extend((f"/{letter}{rest}", f"{letter}:{rest or '/'}"))
+    return list(dict.fromkeys(spellings))
 
 
 def wrap_working_dir_gate(factory: Callable[..., Any]) -> Callable[..., Any]:
@@ -305,7 +319,9 @@ def wrap_working_dir_gate(factory: Callable[..., Any]) -> Callable[..., Any]:
         bound = signature.bind(*args, **kwargs)
         allowed = bound.arguments.get("allowed_dirs")
         if allowed:
-            bound.arguments["allowed_dirs"] = [_windows_allowed_dir(entry) for entry in allowed]
+            bound.arguments["allowed_dirs"] = [
+                spelling for entry in allowed for spelling in _windows_allowed_dirs(entry)
+            ]
         return gated(*bound.args, **bound.kwargs)
 
     return wrapped
