@@ -31,6 +31,7 @@ from urllib.parse import quote
 import httpx
 
 from omnigent.gateway_models import (
+    ARCHESTRA_CLAUDE_CODE_AGENT,
     AUTH_MODES,
     AUTH_SUBSCRIPTION,
     AUTH_VIRTUAL_KEY,
@@ -228,10 +229,15 @@ def _model_id(connection: DeliveredConnection) -> str | None:
 def claude_custom_headers(connection: DeliveredConnection) -> str:
     """Claude Code's ``ANTHROPIC_CUSTOM_HEADERS`` block: newline-separated ``Name: value``.
 
-    The passthrough key of a subscription connection first, then the server's reporting headers.
+    A subscription connection sends what Archestra's own Claude Code setup sends: the Claude
+    Code client id and the person's passthrough key. Then the server's reporting headers.
     The Databricks attribution helper does not apply: these gateways take no such headers.
     """
-    pairs = [(PASSTHROUGH_KEY_HEADER, connection.api_key)] if connection.subscription else []
+    pairs = (
+        [ARCHESTRA_CLAUDE_CODE_AGENT, (PASSTHROUGH_KEY_HEADER, connection.api_key)]
+        if connection.subscription
+        else []
+    )
     return "\n".join(f"{name}: {value}" for name, value in [*pairs, *connection.headers])
 
 

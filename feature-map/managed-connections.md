@@ -54,9 +54,15 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   mapped to an Anthropic API key) or **Claude subscription (your own login)**
   (`auth_mode: subscription_passthrough`). A subscription connection stores only
   the person's Archestra passthrough key (the `api_key` field), serves Claude
-  only and delivers `ANTHROPIC_BASE_URL` plus
-  `ANTHROPIC_CUSTOM_HEADERS: X-Archestra-Virtual-Key: <key>` and no token, so
-  Claude Code keeps its own claude.ai login (the runner keeps the host's Claude
+  only and delivers `ANTHROPIC_BASE_URL` plus `ANTHROPIC_CUSTOM_HEADERS`
+  (`X-Archestra-Agent-Id: anthropic_claude_code` and
+  `X-Archestra-Virtual-Key: <key>`, as Archestra's own Claude Code setup sends
+  them) and no token, so Claude Code keeps its own claude.ai login: per Claude
+  Code's gateway docs (https://code.claude.com/docs/en/llm-gateway, "Subscriptions
+  and gateways"), a base URL alone keeps the subscription, while a gateway
+  credential variable or `apiKeyHelper` replaces it with per-token billing. A
+  session in a project without such a connection keeps the host's own Claude
+  settings unchanged (the runner keeps the host's Claude
   config directory and `CLAUDE_CODE_OAUTH_TOKEN`, and strips every other
   credential). Omnigent never stores or delivers a claude.ai OAuth or setup
   token. The session's private settings file pins the headers (including the

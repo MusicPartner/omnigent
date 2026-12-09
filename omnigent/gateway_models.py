@@ -35,6 +35,9 @@ AUTH_SUBSCRIPTION = "subscription_passthrough"
 AUTH_MODES = (AUTH_VIRTUAL_KEY, AUTH_SUBSCRIPTION)
 #: Where Archestra reads a passthrough key; the bearer stays Claude Code's own login.
 PASSTHROUGH_KEY_HEADER = "X-Archestra-Virtual-Key"
+#: Archestra's client id for Claude Code, as its own Claude Code setup sends it; keeps the
+#: requests attributed to Claude Code (Archestra otherwise guesses the client app).
+ARCHESTRA_CLAUDE_CODE_AGENT = ("X-Archestra-Agent-Id", "anthropic_claude_code")
 
 _OPENAI = re.compile(r"^(gpt-|chatgpt-|o\d+(-|$)|codex-)", re.IGNORECASE)
 # Name tokens of a provider's small, cheap tier.

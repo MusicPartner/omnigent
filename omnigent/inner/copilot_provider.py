@@ -164,8 +164,10 @@ def cli_provider_env(provider: CopilotProvider, model: str | None) -> dict[str, 
     if tokens is not None:
         env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(tokens)
     if provider.headers:
-        # A JSON object of header names to values.
-        env["COPILOT_PROVIDER_HEADERS"] = json.dumps(dict(provider.headers))
+        # Newline-separated "Name: Value" pairs (`copilot help environment`).
+        env["COPILOT_PROVIDER_HEADERS"] = "\n".join(
+            f"{name}: {value}" for name, value in provider.headers
+        )
     return env
 
 

@@ -244,6 +244,7 @@ def test_subscription_claude_env_delivers_no_token_and_the_passthrough_header() 
     assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/anthropic"
     assert "ANTHROPIC_AUTH_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
     assert env["ANTHROPIC_CUSTOM_HEADERS"].splitlines() == [
+        "X-Archestra-Agent-Id: anthropic_claude_code",
         f"{PASSTHROUGH_KEY_HEADER}: {KEY}",
         "x-litellm-tags: omnigent-project:p1",
         "x-litellm-session-id: conv_1",
@@ -327,9 +328,9 @@ def test_copilot_provider_headers_reach_the_sdk_and_the_cli() -> None:
     provider = provider_from_env(env)
     assert provider is not None and provider.headers == HEADERS
     assert sdk_provider_config(provider, None)["headers"] == dict(HEADERS)
-    assert json.loads(cli_provider_env(provider, None)["COPILOT_PROVIDER_HEADERS"]) == dict(
-        HEADERS
-    )
+    assert cli_provider_env(provider, None)["COPILOT_PROVIDER_HEADERS"].split("\n") == [
+        f"{name}: {value}" for name, value in HEADERS
+    ]
     bare = CopilotProvider("https://gateway.example.com/v1", KEY)
     assert "headers" not in sdk_provider_config(bare, None)
     assert "COPILOT_PROVIDER_HEADERS" not in cli_provider_env(bare, None)
@@ -338,3 +339,21 @@ def test_copilot_provider_headers_reach_the_sdk_and_the_cli() -> None:
             "OMNIGENT_COPILOT_PROVIDER"
         ]
     )
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_create_app_wrapper_sets_the_reporting_headers_flag(flag: bool) -> None:
+    from types import SimpleNamespace
+
+    from omnigent._fork.project_connection_launch import wrap_create_app
+    from omnigent.server.feature_flags import Feature
+
+    store = SimpleNamespace(attribution_headers_enabled=None)
+    flags = SimpleNamespace(
+        enabled=lambda feature: flag and feature == Feature.CONNECTION_ATTRIBUTION_HEADERS
+    )
+    app = SimpleNamespace(
+        state=SimpleNamespace(managed_connections_store=store, feature_flags=flags)
+    )
+    wrap_create_app(lambda: app, None)()
+    assert store.attribution_headers_enabled is flag

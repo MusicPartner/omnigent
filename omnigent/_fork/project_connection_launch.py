@@ -22,6 +22,7 @@ from omnigent.project_connections import (
     connections_enabled_in,
     split_routing_label,
 )
+from omnigent.server.feature_flags import Feature
 
 # Set when this process builds the server app; ``None`` in other processes.
 _server_enabled: bool | None = None
@@ -96,12 +97,18 @@ def inert_launch(conversation: Any) -> Any:
 
 
 def wrap_create_app(original: Any, _module: Any) -> Any:
-    """Record the app's ``project_connections`` state for the runner launch path."""
+    """Record the app's ``project_connections`` state and the reporting-headers flag."""
 
     @functools.wraps(original)
     def create_app(*args: Any, **kwargs: Any) -> Any:
         app = original(*args, **kwargs)
         configure_server(connections_enabled_in(app.state))
+        # Gateway reporting headers follow their release flag.
+        store = getattr(app.state, "managed_connections_store", None)
+        flags = getattr(app.state, "feature_flags", None)
+        if store is not None and flags is not None:
+            enabled = flags.enabled(Feature.CONNECTION_ATTRIBUTION_HEADERS)
+            store.attribution_headers_enabled = enabled
         return app
 
     return create_app
