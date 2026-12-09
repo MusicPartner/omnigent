@@ -71,6 +71,7 @@ from omnigent.host import HOST_FATAL_EXIT_CODE
 from omnigent.host.daemon_lifecycle import DaemonLifecycleLock
 from omnigent.host.frames import (
     DISK_STATUS_MAX_VOLUMES,
+    HARNESS_LOGIN_TIMEOUT_S,
     HARNESS_NOT_CONFIGURED_ERROR_CODE,
     HOST_CAPABILITIES,
     LAUNCH_HANDLER_FAILED_ERROR_CODE,
@@ -324,7 +325,7 @@ HARNESS_READINESS_REFRESH_INTERVAL_S = 5.0
 HARNESS_READINESS_FULL_REFRESH_INTERVAL_S = 60.0
 HARNESS_ACCOUNT_PROBE_TIMEOUT_S = 7.0
 HARNESS_LOGIN_START_TIMEOUT_S = 20.0
-HARNESS_LOGIN_COMPLETION_TIMEOUT_S = 15 * 60.0
+HARNESS_LOGIN_COMPLETION_TIMEOUT_S = HARNESS_LOGIN_TIMEOUT_S
 # How long a quick-probe verdict stays cached. New-CLI installs surface within
 # this window (a minute of badge staleness is invisible); the quick probe's
 # 5s cadence re-uses the cached verdict for free. Matches the full-refresh

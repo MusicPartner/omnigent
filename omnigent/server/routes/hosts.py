@@ -24,13 +24,13 @@ import time
 import weakref
 from dataclasses import replace
 from typing import Any, Literal, cast
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnigent._fork.signin_hygiene import is_vendor_signin_url, require_ui_session
 from omnigent.db.utils import now_epoch
 from omnigent.debug_logging import (
     add_audit_attrs,
@@ -48,6 +48,7 @@ from omnigent.host.frames import (
     CAP_HARNESS_LOGIN,
     CAP_LONG_SESSION_MESSAGES,
     CAP_REFRESH_HARNESSES,
+    HARNESS_LOGIN_TIMEOUT_S,
     HARNESS_NOT_CONFIGURED_ERROR_CODE,
     WORKSPACE_MISSING_ERROR_CODE,
     HostCloneRepositoryFrame,
@@ -2206,7 +2207,7 @@ def create_hosts_router(
             harness=harness,
             status="pending",
             error=None,
-            expires_at=now_epoch() + 15 * 60,
+            expires_at=now_epoch() + int(HARNESS_LOGIN_TIMEOUT_S),
         )
         conn.harness_logins[login_id] = state
         accepted = False
@@ -2229,7 +2230,7 @@ def create_hosts_router(
                         harness=harness,
                         status="pending",
                         error=None,
-                        expires_at=now_epoch() + 15 * 60,
+                        expires_at=now_epoch() + int(HARNESS_LOGIN_TIMEOUT_S),
                     ),
                 )
                 conn.active_harness_logins[harness] = busy_id
@@ -2260,8 +2261,7 @@ def create_hosts_router(
                 raise HTTPException(
                     status_code=502, detail="host returned incomplete login details"
                 )
-            parsed_verification_url = urlparse(verification_url)
-            if parsed_verification_url.scheme != "https" or not parsed_verification_url.netloc:
+            if not is_vendor_signin_url(harness, verification_url):
                 raise HTTPException(status_code=502, detail="host returned an invalid login URL")
             state.expires_at = expires_at
             accepted = True
@@ -2390,6 +2390,7 @@ def create_hosts_router(
                 status_code=400, detail="logout is supported only for codex and claude"
             )
         harness = harness_key
+        require_ui_session(request, auth_provider)
         host, conn = await _connected_owned_host(
             request=request,
             host_id=host_id,

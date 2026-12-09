@@ -139,6 +139,9 @@ if importlib.util.find_spec("connectrpc") is not None:
 # Server capabilities, advertised on the tunnel's WebSocket upgrade response (the
 # server sends no frame before the host's hello). Older servers send no header.
 SERVER_CAPABILITIES_HEADER = "X-Omnigent-Server-Capabilities"
+
+# A web sign-in flow (device code, browser link) expires after five minutes.
+HARNESS_LOGIN_TIMEOUT_S = 5 * 60.0
 # The server accepts ``"tmux-unavailable"`` readiness. An older server's live
 # readiness decoder rejects the whole frame for it, so hosts down-map it to True.
 SERVER_CAP_TMUX_READINESS = "tmux_readiness"
