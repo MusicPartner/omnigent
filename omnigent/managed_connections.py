@@ -680,8 +680,11 @@ class ManagedConnections:
     ) -> ManagedConnection | None:
         """Pick a default model for each harness the configured models leave out.
 
-        Configured models always win; the picks are stored marked ``auto`` and
-        are replaced by the next pick or by a configured model for that harness.
+        Every discovered model that suits such a harness is stored, marked
+        ``auto``, with the cheapest suitable one as the harness's default.
+        Configured models always win; the automatic list is replaced by the next
+        pick (dropping models the gateway no longer lists) or by a configured
+        model for that harness.
         A failed discovery keeps the previous picks and records why, and never
         raises: a session then runs on the harness's default model.
 
@@ -711,14 +714,21 @@ class ManagedConnections:
                 state = "unavailable" if problem else "failed"
                 status = {"status": state, "message": str(exc)}
             else:
-                auto = _auto_models(discovery.models, gaps)
-                missing = connection.unserved_families(auto)
-                message = (
-                    "The gateway lists no suitable model for " + ", ".join(missing)
-                    if missing
-                    else ""
+                auto, trimmed = _auto_models(
+                    discovery.models, gaps, room=_MAX_MODELS - len(configured)
                 )
-                status = {"status": "ok" if not missing else "failed", "message": message}
+                missing = connection.unserved_families(auto)
+                notes = []
+                if missing:
+                    notes.append("The gateway lists no suitable model for " + ", ".join(missing))
+                if trimmed:
+                    notes.append(
+                        f"{trimmed} suitable models were left out: a connection holds at most "
+                        f"{_MAX_MODELS} models"
+                    )
+                status = {"status": "failed" if missing else "ok", "message": ". ".join(notes)}
+                if trimmed:
+                    status["trimmed"] = trimmed
             status.update(families=gaps, checked_at=int(time.time()))
         return self._store_auto_models(connection, configured, auto, status)
 
@@ -782,25 +792,49 @@ class ManagedConnections:
         return self.fill_auto_models(connection_id, user_id=user_id) or connection
 
 
-def _auto_models(models: Sequence[Any], families: Sequence[str]) -> list[dict[str, Any]]:
-    """One automatic default per family, merged into one entry per model."""
+def _auto_models(
+    models: Sequence[Any], families: Sequence[str], *, room: int = _MAX_MODELS
+) -> tuple[list[dict[str, Any]], int]:
+    """Every discovered model suited to *families*, marked ``auto``, cheapest as each default.
+
+    ``default`` applies to all of an entry's harnesses, so a model that is one family's
+    default and only suits another gets two entries. Defaults come first, then the rest
+    in discovery order, up to *room* entries.
+
+    :param models: Discovered models (``DiscoveredModel``), in the gateway's order.
+    :param families: The harness families without configured models.
+    :param room: How many entries the connection can still hold.
+    :returns: The entries and how many suitable entries did not fit.
+    """
     from omnigent.gateway_discovery import pick_default
 
-    entries: dict[str, dict[str, Any]] = {}
-    for family in families:
-        picked = pick_default(models, family)
-        if picked is None:
+    defaults = {
+        family: picked.id
+        for family in families
+        if (picked := pick_default(models, family)) is not None
+    }
+    first: list[dict[str, Any]] = []
+    rest: list[dict[str, Any]] = []
+    for model in models:
+        suited = [family for family in families if family in model.harnesses]
+        if not suited:
             continue
-        entry = entries.setdefault(picked.id, {"id": picked.id, "harnesses": []})
-        entry["harnesses"].append(family)
-        if picked.display_name:
-            entry["display_name"] = picked.display_name
-        if picked.wire_api:
-            entry["wire_api"] = picked.wire_api
-        if picked.context_window:
-            entry["context_window"] = picked.context_window
-        entry.update(default=True, auto=True)
-    return list(entries.values())
+        details: dict[str, Any] = {"id": model.id}
+        if model.display_name:
+            details["display_name"] = model.display_name
+        if model.wire_api:
+            details["wire_api"] = model.wire_api
+        if model.context_window:
+            details["context_window"] = model.context_window
+        default_for = [family for family in suited if defaults.get(family) == model.id]
+        others = [family for family in suited if family not in default_for]
+        if default_for:
+            first.append({**details, "harnesses": default_for, "default": True, "auto": True})
+        if others:
+            rest.append({**details, "harnesses": others, "auto": True})
+    entries = first + rest
+    kept = entries[: max(room, 0)]
+    return kept, len(entries) - len(kept)
 
 
 def _kept_auto_models(

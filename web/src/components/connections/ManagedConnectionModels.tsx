@@ -1,6 +1,6 @@
 // The Models and Test sections of a managed connection's form: discover what the gateway serves,
 // choose the models each harness may use and its default, and test one model on request.
-// Harnesses left without a model get one picked by the server when the connection is saved.
+// A harness left without a model is offered every suitable one by the server on save.
 
 import { type ReactNode, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -70,7 +70,9 @@ export function describeTestResult(result: ModelTestResult, backend: ConnectionB
       return `The gateway rejected the inference API key for this model (HTTP 403): the key may not be allowed to use it.${keyHint}${detail}`;
     case "not_served":
       return result.api === "messages"
-        ? `This route does not exist on the gateway: ${result.path}. It does not answer Anthropic Messages there, so Claude Code cannot use this route.${detail}`
+        ? backend === "archestra"
+          ? `This route does not serve the Anthropic Messages API that Claude Code needs; Claude needs a route such as /v1/anthropic with a key mapped to an Anthropic provider (${result.path}).${detail}`
+          : `This route does not exist on the gateway: ${result.path}. It does not answer Anthropic Messages there, so Claude Code cannot use this route.${detail}`
         : `This route does not exist on the gateway: ${result.path}. It does not serve the ${API_LABELS[result.api]} there.${detail}`;
     case "unreachable":
       return result.error ?? "The gateway could not be reached.";
@@ -239,8 +241,8 @@ export function ManagedConnectionModels({
             <div className="flex flex-wrap items-start justify-between gap-2">
               <span className="text-muted-foreground text-sm sm:max-w-[70%]">
                 Discover lists what the gateway serves with the inference API key. Tick the models
-                each harness may use and pick its default. A harness with no model gets one
-                automatically when you save.
+                each harness may use and pick its default. A harness with no model is offered every
+                suitable one automatically when you save.
               </span>
               <Button
                 type="button"
@@ -261,6 +263,11 @@ export function ManagedConnectionModels({
               >
                 No automatic model for {auto.families.map((f) => FAMILY_LABELS[f]).join(", ")}:{" "}
                 {auto.message.replace(/\.?$/, ".")} Those harnesses run on their own default model.
+              </p>
+            )}
+            {auto && auto.status === "ok" && auto.message && (
+              <p className="text-muted-foreground text-sm" data-testid="mc-auto-note">
+                {auto.message.replace(/\.?$/, ".")}
               </p>
             )}
             {discover.isError && (

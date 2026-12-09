@@ -45,10 +45,13 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   the gateway: <path>" (Archestra: use `/v1/model-router`). No connection:
   "Cannot reach <origin>". An origin outside the allow-list names
   `managed_connections.allowed_gateway_origins`.
-- `auto`: a harness the connection serves but no configured model covers gets
-  a model picked on save (a small tier such as haiku, mini or luna, else the
-  first suitable one), marked **auto**. A configured model for that harness
-  replaces it. When the gateway cannot be reached the pick is retried when a
+- `auto`: a harness the connection serves but no configured model covers is
+  offered every discovered model that suits it, marked **auto**, on save. The
+  cheapest suitable one (a small tier such as haiku, mini or luna, else the
+  first) is that harness's default. Choosing models for a harness replaces its
+  automatic list; the next pick drops models the gateway no longer lists. A
+  connection holds at most 64 models: beyond that the defaults come first, the
+  rest follow in discovery order, and the connection says how many were left out. When the gateway cannot be reached the pick is retried when a
   session starts or the model picker loads, at most once a minute; until then
   the harness runs on its own default model and the connection shows why.
 - `picker`: a session in a bound project lists the connection's models for its
@@ -73,7 +76,8 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 
 ### Configure a managed connection
 
-Manual setup works; Discover lets you choose.
+Manual setup works: a new connection offers every suitable model per harness.
+Discover lets you narrow the choice.
 
 Operator (server config, once):
 
@@ -98,7 +102,8 @@ User:
 1. Settings > Connections > **New connection**: name, backend, gateway URL,
    route (Archestra prefills `/v1/model-router`; `/v1` on LiteLLM), optional
    Archestra agent ID, Inference API key, optional Reporting API key, harnesses.
-   **Create connection**. Harnesses without models get an automatic one.
+   **Create connection**. Harnesses without models are offered every suitable
+   model, the cheapest as default.
 2. **Edit** > **Discover models**, tick models per harness, pick defaults,
    **Save changes**.
 3. In **Test**, choose the default of each harness and **Send test**. For Claude, a failed Anthropic Messages
@@ -139,3 +144,6 @@ When a turn fails:
   inference field holds a personal platform API key, or a virtual key with no
   providers or subscriptions mapped. Put the virtual chat key there; the
   personal platform key belongs in Reporting API key.
+- A Claude test on the Archestra model router fails with `not_served`: the router
+  does not serve the Anthropic Messages API. Claude needs a route such as
+  `/v1/anthropic` with a key mapped to an Anthropic provider.

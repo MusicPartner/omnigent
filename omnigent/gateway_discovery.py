@@ -575,7 +575,12 @@ def pick_default(models: Iterable[DiscoveredModel], family: str) -> DiscoveredMo
 
 def _model_test_request(api: ModelTestApi, model: str) -> tuple[str, dict[str, Any]]:
     if api == "responses":
-        return "/responses", {"model": model, "input": MODEL_TEST_PROMPT, "max_output_tokens": 16}
+        # Some gateways take only a list of input items, as Codex sends them.
+        return "/responses", {
+            "model": model,
+            "input": [{"role": "user", "content": MODEL_TEST_PROMPT}],
+            "max_output_tokens": 16,
+        }
     if api == "chat":
         return "/chat/completions", {
             "model": model,

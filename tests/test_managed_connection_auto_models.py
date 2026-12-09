@@ -36,13 +36,14 @@ class _Gateway:
     def __init__(self) -> None:
         self.up = True
         self.calls = 0
+        self.listed: dict[str, Any] = LISTED
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls += 1
         if not self.up:
             raise httpx.ConnectError("down")
         assert request.url.path == "/v1/models"
-        return httpx.Response(200, json=LISTED)
+        return httpx.Response(200, json=self.listed)
 
 
 @pytest.fixture()
@@ -95,6 +96,69 @@ def test_an_empty_model_list_gets_a_small_default_per_harness(
     assert KEY not in str(filled.to_response())
 
 
+def _offered(service: ManagedConnections, connection_id: str) -> dict[str, list[str]]:
+    """The model ids each harness of the connection is offered, as a session picker lists them."""
+    from omnigent.gateway_models import models_for_family
+
+    connection = service.get(connection_id, user_id="alice")
+    assert connection is not None
+    return {
+        family: [m["id"] for m in models_for_family(connection.models, family)]
+        for family in connection.harnesses
+    }
+
+
+def test_every_suitable_model_is_offered_with_the_cheapest_as_default(
+    service: ManagedConnections,
+) -> None:
+    connection_id = _create(service)
+    filled = service.fill_auto_models(connection_id, user_id="alice")
+    assert filled is not None
+    offered = _offered(service, connection_id)
+    assert sorted(offered["codex"]) == ["gpt-6-astra", "gpt-6-luna"]
+    assert sorted(offered["claude"]) == ["claude-haiku-5", "claude-opus-5"]
+    assert len(offered["copilot"]) == 4
+    assert _defaults(service, connection_id) == {
+        "claude": "claude-haiku-5",
+        "codex": "gpt-6-luna",
+        "copilot": "gpt-6-luna",
+    }
+    assert all(m["auto"] for m in filled.models)
+
+
+def test_a_later_pick_drops_models_the_gateway_no_longer_lists(
+    service: ManagedConnections, gateway: _Gateway
+) -> None:
+    connection_id = _create(service, harnesses=["codex"])
+    service.fill_auto_models(connection_id, user_id="alice")
+    gateway.listed = {"data": [{"id": "gpt-6-astra"}]}
+    filled = service.fill_auto_models(connection_id, user_id="alice")
+    assert filled is not None
+    assert [(m["id"], m.get("default")) for m in filled.models] == [("gpt-6-astra", True)]
+
+
+def test_more_suitable_models_than_a_connection_holds_keeps_the_default_first(
+    service: ManagedConnections, gateway: _Gateway
+) -> None:
+    gateway.listed = {
+        "data": [{"id": f"gpt-6-astra-{n}"} for n in range(70)] + [{"id": "gpt-6-luna"}]
+    }
+    connection_id = _create(service, harnesses=["codex"], models=[])
+    filled = service.fill_auto_models(connection_id, user_id="alice")
+    assert filled is not None
+    assert len(filled.models) == 64
+    assert filled.models[0]["id"] == "gpt-6-luna" and filled.models[0]["default"] is True
+    assert [m["id"] for m in filled.models[1:4]] == [
+        "gpt-6-astra-0",
+        "gpt-6-astra-1",
+        "gpt-6-astra-2",
+    ]
+    assert filled.auto_models is not None
+    assert filled.auto_models["status"] == "ok"
+    assert filled.auto_models["trimmed"] == 7
+    assert "7 suitable models were left out" in filled.auto_models["message"]
+
+
 def test_configured_models_win_and_only_the_gaps_are_filled(service: ManagedConnections) -> None:
     connection_id = _create(
         service, harnesses=["claude", "codex"], models=[{"id": "claude-opus-5", "default": True}]
@@ -102,8 +166,11 @@ def test_configured_models_win_and_only_the_gaps_are_filled(service: ManagedConn
     filled = service.fill_auto_models(connection_id, user_id="alice")
     assert filled is not None
     assert [m["id"] for m in filled.configured_models] == ["claude-opus-5"]
-    assert [(m["id"], m["harnesses"]) for m in filled.models if m.get("auto")] == [
-        ("gpt-6-luna", ["codex"])
+    assert [
+        (m["id"], m["harnesses"], m.get("default")) for m in filled.models if m.get("auto")
+    ] == [
+        ("gpt-6-luna", ["codex"], True),
+        ("gpt-6-astra", ["codex"], None),
     ]
     assert _defaults(service, connection_id) == {"claude": "claude-opus-5", "codex": "gpt-6-luna"}
 
@@ -164,7 +231,7 @@ def test_a_session_start_retries_once_a_minute_when_a_harness_has_no_model(
     gateway.up = True
     first = service.ensure_auto_models(connection_id, user_id="alice")
     assert first is not None
-    assert [m["id"] for m in first.models] == ["gpt-6-luna"]
+    assert [m["id"] for m in first.models] == ["gpt-6-luna", "gpt-6-astra"]
     calls = gateway.calls
     # Nothing missing any more: no gateway call.
     service.ensure_auto_models(connection_id, user_id="alice")

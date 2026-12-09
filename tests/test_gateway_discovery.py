@@ -324,6 +324,9 @@ def test_a_model_test_calls_its_api_once(
     body = json.loads(request.content)
     assert body["model"] == "m-1"
     assert "tools" not in body
+    if api == "responses":
+        # A list of input items, as Codex sends them; some gateways refuse a bare string.
+        assert body["input"] == [{"role": "user", "content": "Reply with the single word OK."}]
     assert request.headers["authorization"] == f"Bearer {KEY}"
     assert ("anthropic-version" in request.headers) is (api == "messages")
     assert KEY not in json.dumps(result)

@@ -44,6 +44,8 @@ export interface AutoModelsStatus {
   message: string;
   families: ConnectionFamily[];
   checked_at: number;
+  /** Suitable models left out of the automatic list by the per-connection limit. */
+  trimmed?: number;
 }
 
 /** A model the gateway lists, classified by the server. */

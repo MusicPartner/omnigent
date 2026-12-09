@@ -406,6 +406,22 @@ describe("describeTestResult", () => {
     expect(describeTestResult(failed, "generic")).not.toMatch(/Archestra/);
   });
 
+  it("says Claude needs an Anthropic route when the Archestra router has no Messages API", () => {
+    const notServed = {
+      ...failed,
+      api: "messages" as const,
+      path: "/v1/model-router/v1/messages",
+      status: 404,
+      reason: "not_served" as const,
+      error: undefined,
+    };
+    expect(describeTestResult(notServed, "archestra")).toBe(
+      "This route does not serve the Anthropic Messages API that Claude Code needs; Claude " +
+        "needs a route such as /v1/anthropic with a key mapped to an Anthropic provider " +
+        "(/v1/model-router/v1/messages).",
+    );
+  });
+
   it("shows the unreachable origin as the server names it", () => {
     const unreachable = {
       ...failed,
