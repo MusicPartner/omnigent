@@ -110,6 +110,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_codex_sdk_thread_question_config.py',
     'tests/runner/test_turn_cancel_log.py',
     'tests/runtime/test_fork_changes_panel_paths.py',
+    'tests/test_workspace_runner_required.py',
     'tests/runtime/test_fork_question_tool_instruction.py',
     'tests/server/test_fork_runner_wake.py',
     'tests/server/test_fork_info_admin_features.py',

@@ -39,8 +39,15 @@ def _cap_file_bytes(original: Any, module: Any) -> Any:
 
 def _reader_diff(original: Any, module: Any) -> Any:
     from omnigent import windows_workspace_text
+    from omnigent.workspace_runner_required import wrap_runner_required
 
-    return windows_workspace_text.wrap_diff(original, module)
+    return windows_workspace_text.wrap_diff(wrap_runner_required(original, module), module)
+
+
+def _reader_changes(original: Any, module: Any) -> Any:
+    from omnigent.workspace_runner_required import wrap_runner_required
+
+    return wrap_runner_required(original, module)
 
 
 def _git_baseline(original: Any, module: Any) -> Any:
@@ -147,8 +154,18 @@ register(
         _WORKSPACE_FS,
         "WorkspaceReader.diff",
         _reader_diff,
-        "0fdc2e7a3f794751",
-        "decode the changed file's after-text as cp1252 instead of U+FFFD",
+        "c698a5932f5a5ddc",
+        "decode the changed file's after-text as cp1252 instead of U+FFFD; answer 503 "
+        "when the session's runner is needed",
+    )
+)
+register(
+    Patch(
+        _WORKSPACE_FS,
+        "WorkspaceReader.changes",
+        _reader_changes,
+        "6623c646357b3d6a",
+        "answer 503 runner_required when the session's runner is needed",
     )
 )
 register(
