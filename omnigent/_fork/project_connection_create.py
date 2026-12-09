@@ -23,6 +23,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     connection_for_new_session,
     connections_enabled_in,
+    namespaced_harness,
     project_required_in,
     require_project_if_configured,
 )
@@ -222,7 +223,7 @@ async def scheduled_connection(
         parent_project_id=None,
         is_child=False,
         user_id=owner,
-        harness=harness,
+        harness=namespaced_harness(harness, executor),
         executor_auth=getattr(executor, "auth", None),
         launch_args=launch_args,
     )

@@ -166,6 +166,22 @@ def harness_family(harness: str | None) -> HarnessFamily | None:
     )
 
 
+def namespaced_harness(harness: str | None, executor: object | None) -> str | None:
+    """Restore the ``acp:<slug>`` id that canonicalizing a spec's harness drops.
+
+    The connection family of an ACP agent depends on its slug, e.g.
+    ``acp:copilot-cli``; the canonical harness is just ``acp``.
+
+    :param harness: The session's harness, canonical or not.
+    :param executor: The agent spec's executor, or ``None``.
+    """
+    if harness != "acp":
+        return harness
+    config = getattr(executor, "config", None)
+    declared = config.get("harness") if isinstance(config, dict) else None
+    return declared if isinstance(declared, str) and declared.startswith("acp:") else harness
+
+
 def is_plain_host_path(value: str) -> bool:
     r"""Whether *value* is a plain file path a host may open for a connection.
 
@@ -790,7 +806,7 @@ async def apply_project_connection_at_create(
         parent_project_id=parent_project_id,
         is_child=parent_session_id is not None,
         user_id=user_id,
-        harness=selected_harness,
+        harness=namespaced_harness(selected_harness, spec.executor if spec else None),
         executor_auth=spec.executor.auth if spec else None,
         launch_args=validated_launch_args,
     )

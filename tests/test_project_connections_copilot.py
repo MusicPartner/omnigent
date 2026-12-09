@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import pytest
 
+from omnigent.harness_aliases import canonicalize_harness
 from omnigent.managed_connections import ManagedConnectionError, _validate_harnesses
 from omnigent.project_connection_models import managed_model_ids, project_model_options
 from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     apply_connection_to_launch_args,
+    apply_project_connection_at_create,
     harness_family,
+    namespaced_harness,
     parse_connection,
     routed_family,
     routing_label,
@@ -96,6 +102,59 @@ def test_a_copilot_connection_does_not_route_other_harnesses() -> None:
             )
             is None
         )
+
+
+class _Flags:
+    def enabled(self, _feature: object) -> bool:
+        return True
+
+
+class _Projects:
+    def get(self, _project_id: str, *, user_id: str | None) -> SimpleNamespace:
+        return SimpleNamespace(config=CONFIG)
+
+
+def _spec(harness: str) -> SimpleNamespace:
+    # What the spec parser yields for a ``harness: acp:copilot-cli`` agent.
+    return SimpleNamespace(
+        executor=SimpleNamespace(type="omnigent", config={"harness": harness}, auth=None)
+    )
+
+
+@pytest.mark.parametrize(
+    ("declared", "label"),
+    [("acp:copilot-cli", "copilot+isolated"), ("acp:other", None), ("claude-native", None)],
+)
+async def test_an_acp_agent_is_routed_by_its_declared_harness_at_create(
+    declared: str, label: str | None
+) -> None:
+    # The create route canonicalizes ``acp:copilot-cli`` to ``acp``; the slug still routes.
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(feature_flags=_Flags())))
+    _, labels = await apply_project_connection_at_create(
+        request=request,
+        project_id="p1",
+        project_store=_Projects(),
+        user_id="alice",
+        parent_session_id=None,
+        sub_spec=None,
+        own_spec=_spec(declared),
+        agent=SimpleNamespace(),
+        agent_cache=None,
+        selected_harness=canonicalize_harness(declared),
+        validated_launch_args=None,
+        logger=logging.getLogger(__name__),
+    )
+    assert labels.get(PROJECT_CONNECTION_LABEL_KEY) == label
+    assert (MANAGED_CONNECTION_LABEL_KEY in labels) == (label is not None)
+
+
+def test_namespaced_harness_restores_the_acp_slug_only_for_acp() -> None:
+    acp = _spec("acp:copilot-cli").executor
+    assert namespaced_harness("acp", acp) == "acp:copilot-cli"
+    assert namespaced_harness("acp:other", acp) == "acp:other"
+    assert namespaced_harness("copilot", acp) == "copilot"
+    assert namespaced_harness("acp", None) == "acp"
+    assert namespaced_harness("acp", _spec("acp").executor) == "acp"
 
 
 class _Service:
