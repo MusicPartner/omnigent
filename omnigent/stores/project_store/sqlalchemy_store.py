@@ -13,7 +13,12 @@ from sqlalchemy.orm import Session
 
 from omnigent.db.account_authority import require_active_account
 from omnigent.db.compression import decode, encode
-from omnigent.db.db_models import SqlPreference, SqlProject, current_workspace_id
+from omnigent.db.db_models import (
+    SqlConversationMetadata,
+    SqlPreference,
+    SqlProject,
+    current_workspace_id,
+)
 from omnigent.db.preference_rows import upsert_preference_row
 from omnigent.db.utils import (
     get_or_create_engine,
@@ -326,12 +331,21 @@ class SqlAlchemyProjectStore(ProjectStore):
         return run_write_transaction(self._session_immediate, "update_project", write)
 
     def delete(self, project_id: str, *, user_id: str | None) -> bool:
-        """Delete an owned project. Idempotent; returns ``False`` if not found."""
+        """Delete an owned project and unfile its sessions. Idempotent; ``False`` if not found."""
 
         def write(session: Session) -> bool:
             row = session.get(SqlProject, (current_workspace_id(), project_id))
             if row is None or row.user_id != user_id:
                 return False
+            # Keep the member sessions: unfiled, not left pointing at a missing project.
+            session.execute(
+                update(SqlConversationMetadata)
+                .where(
+                    SqlConversationMetadata.workspace_id == current_workspace_id(),
+                    SqlConversationMetadata.project_id == project_id,
+                )
+                .values(project_id=None)
+            )
             session.delete(row)
             return True
 

@@ -43,6 +43,9 @@ async def _run_aborted_turn(
         async def send_and_wait(*_a: object, **_k: object) -> None:
             if before_abort == "interrupt":
                 await ex.interrupt_session("conv1")
+            elif before_abort == "close":
+                state_key = next(iter(ex._session_states))
+                await ex.close_session(state_key)
             elif before_abort == "refuse":
                 ex._approval_refused = True
             raise RuntimeError("Session aborted before response completed")
@@ -70,3 +73,11 @@ async def test_unexplained_abort_is_still_logged_as_an_error(
     (record,) = await _run_aborted_turn(monkeypatch, caplog, None)
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None
+
+
+async def test_session_close_mid_turn_is_logged_at_info_without_traceback(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    (record,) = await _run_aborted_turn(monkeypatch, caplog, "close")
+    assert record.levelno == logging.INFO
+    assert record.exc_info is None

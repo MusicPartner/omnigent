@@ -925,6 +925,9 @@ class CopilotExecutor(Executor):
     async def close_session(self, session_key: str) -> None:
         state = self._session_states.pop(session_key, None)
         if state is not None:
+            # Tearing the session down (e.g. the session was deleted) aborts any
+            # in-flight turn; that abort is expected, not a failure.
+            state.user_stopped = True
             await self._close_state(state)
 
     async def interrupt_session(self, session_key: str) -> bool:
