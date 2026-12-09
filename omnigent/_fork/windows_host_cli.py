@@ -194,6 +194,12 @@ def _host_list_dir(original: Any, module: Any) -> Any:
     return wrap_handle_list_dir(module, original)
 
 
+def _host_paginate_list_dir(original: Any, module: Any) -> Any:
+    from omnigent.host.host_listing import wrap_paginate_list_dir
+
+    return wrap_paginate_list_dir(original)
+
+
 def _host_saved_flags(original: Any, module: Any) -> Any:
     from omnigent.host.windows_saved_flags import wrap_host_callback
 
@@ -214,7 +220,17 @@ register(
         "omnigent.host.connect",
         "HostProcess._handle_list_dir",
         _host_list_dir,
-        "4e45f3df65a54eef",
-        "list the host's drives for the folder browser's root on Windows",
+        "51fa77d9571a840d",
+        "list the host's drives for the folder browser's root on Windows and "
+        "return native entry paths",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "_paginate_list_dir",
+        _host_paginate_list_dir,
+        "aabc00dace967b71",
+        "leave out junctions Windows lists but refuses to open",
     )
 )

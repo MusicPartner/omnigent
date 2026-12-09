@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 from collections.abc import Callable
@@ -45,8 +46,10 @@ def wrap_handle_list_dir(module: Any, original: Callable[..., Any]) -> Callable[
 
     @functools.wraps(original)
     def handle_list_dir(self: Any, frame: Any) -> Any:
-        if not IS_WINDOWS or frame.path.strip() not in _DRIVE_LIST_PATHS:
+        if not IS_WINDOWS:
             return original(self, frame)
+        if frame.path.strip() not in _DRIVE_LIST_PATHS:
+            return original(self, _native_request(frame))
         # Windows-only in the os module, so not in the type stubs other platforms use.
         list_drives = cast(Callable[[], list[str]], vars(os)["listdrives"])
         entries = [
@@ -65,3 +68,30 @@ def wrap_handle_list_dir(module: Any, original: Callable[..., Any]) -> Callable[
         )
 
     return handle_list_dir
+
+
+def _native_request(frame: Any) -> Any:
+    """Ask for the host-native spelling, so every listed entry path comes back native."""
+    try:
+        expanded = os.path.expanduser(frame.path)
+    except (TypeError, ValueError):
+        return frame  # the upstream handler reports the expansion failure
+    return dataclasses.replace(frame, path=host_native_path(expanded)) if expanded else frame
+
+
+def wrap_paginate_list_dir(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Leave out directories that are junctions Windows lists but refuses to open.
+
+    Filtering before the page is cut keeps page sizes and cursors right.
+    """
+
+    @functools.wraps(original)
+    def paginate_list_dir(*, entries: list[Any], **page: Any) -> Any:
+        kept = [
+            entry
+            for entry in entries
+            if entry.type != "directory" or not is_untraversable_junction(entry.path)
+        ]
+        return original(entries=kept, **page)
+
+    return paginate_list_dir

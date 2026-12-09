@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnigent.host import host_listing
+from omnigent.host.frames import HostListDirFrame
 
 
 def test_is_untraversable_junction_false_when_not_junction(monkeypatch) -> None:
@@ -83,11 +84,43 @@ def test_windows_root_lists_drives(monkeypatch: pytest.MonkeyPatch) -> None:
     assert page["request_id"] == "r1"
 
 
-@pytest.mark.parametrize(("is_windows", "path"), [(True, "C:\\Users"), (False, "/")])
-def test_other_listings_use_the_upstream_handler(
-    monkeypatch: pytest.MonkeyPatch, is_windows: bool, path: str
-) -> None:
-    monkeypatch.setattr(host_listing, "IS_WINDOWS", is_windows)
+def test_posix_listings_use_the_upstream_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host_listing, "IS_WINDOWS", False)
     handler = host_listing.wrap_handle_list_dir(_list_dir_module(), lambda *_: "upstream")
+    frame = HostListDirFrame(request_id="r1", path="/")
 
-    assert handler(object(), SimpleNamespace(path=path)) == "upstream"
+    assert handler(object(), frame) == "upstream"
+
+
+def test_windows_listing_requests_the_native_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host_listing, "IS_WINDOWS", True)
+    monkeypatch.setattr(host_listing, "host_native_path", lambda path: f"native:{path}")
+    seen: list[HostListDirFrame] = []
+    handler = host_listing.wrap_handle_list_dir(
+        _list_dir_module(), lambda _self, frame: seen.append(frame)
+    )
+
+    handler(object(), HostListDirFrame(request_id="r1", path="C:/Users", limit=5))
+    handler(object(), HostListDirFrame(request_id="r2", path=""))
+
+    assert [(frame.path, frame.limit) for frame in seen] == [("native:C:/Users", 5), ("", 20)]
+
+
+def test_paginate_leaves_out_untraversable_junction_directories(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(host_listing, "is_untraversable_junction", lambda path: path == "blocked")
+    paginate = host_listing.wrap_paginate_list_dir(lambda **page: page)
+    entries = [
+        SimpleNamespace(path="blocked", type="directory"),
+        SimpleNamespace(path="open", type="directory"),
+        SimpleNamespace(path="blocked", type="file"),
+    ]
+
+    page = paginate(entries=entries, request_id="r1", limit=1, after=None, before=None)
+
+    assert [(entry.path, entry.type) for entry in page["entries"]] == [
+        ("open", "directory"),
+        ("blocked", "file"),
+    ]
+    assert page["limit"] == 1
