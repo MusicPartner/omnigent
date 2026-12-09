@@ -1,7 +1,9 @@
 """Server-managed connections: gateway access whose key lives on the server.
 
 A connection holds a gateway URL, backend, route, model list and a write-only
-``api_key`` (plus an optional ``budget_key`` for reading spend). It is stored in
+``api_key``, the inference API key used for discovery, tests and every session
+(plus an optional ``budget_key``, the reporting API key, used only for model
+details and usage, never for inference). It is stored in
 the encrypted ``connections`` credential store: the secret in ``secret_enc``,
 everything else as metadata. A *personal* connection belongs to its creator; a
 *shared* connection is created by a server admin and can be bound by any
@@ -40,6 +42,10 @@ LOCAL_OWNER = "local"
 
 BACKENDS = ("generic", "litellm", "archestra")
 WIRE_APIS = ("chat", "responses")
+#: The route an Archestra connection without its own route calls: the model router.
+#: An agent's router is ``/v1/model-router/<agent ID>``, stored as the route.
+ARCHESTRA_ROUTE = "/v1/model-router"
+_VERSIONED_PATH = re.compile(r"/v1(/|$)")
 #: Connection fields whose change can change which models the gateway serves.
 GATEWAY_FIELDS = {
     "gateway_url",
@@ -89,6 +95,21 @@ class ManagedConnectionError(OmnigentError):
         super().__init__(message, code=code)
 
 
+def effective_route(backend: str, gateway_url: str, route: str) -> str:
+    """The route a connection's calls use.
+
+    An empty route on an ``archestra`` connection means the model router
+    (``/v1/model-router``), unless the gateway URL already names a ``/v1`` path.
+
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param gateway_url: e.g. ``"https://gateway.example.com"``.
+    :param route: The stored route, e.g. ``""`` or ``"/v1/model-router/agent-1"``.
+    """
+    if route or backend != "archestra" or _VERSIONED_PATH.search(urlsplit(gateway_url).path):
+        return route
+    return ARCHESTRA_ROUTE
+
+
 def mask_secret(value: str | None) -> str | None:
     """A display form of a key that does not reveal it, or ``None`` when unset.
 
@@ -109,11 +130,11 @@ class ManagedConnection:
     :param owner: Creator's user id; ``None`` for a shared connection.
     :param gateway_url: Gateway base URL, e.g. ``"https://gateway.example.com"``.
     :param backend: ``generic``, ``litellm`` or ``archestra``.
-    :param route: Optional path appended to the gateway URL.
+    :param route: Optional path appended to the gateway URL; see :func:`effective_route`.
     :param models: Model entries (``id`` plus optional display and wire fields).
     :param harnesses: Harness families allowed to use it.
-    :param api_key_masked: Masked project key.
-    :param budget_key_masked: Masked reporting key, or ``None``.
+    :param api_key_masked: Masked inference API key.
+    :param budget_key_masked: Masked reporting API key, or ``None``.
     :param auto_models: The last automatic model pick: ``status`` (``ok``,
         ``failed`` or ``unavailable``), ``message`` and ``checked_at``; ``None``
         when every harness has configured models.
@@ -136,8 +157,10 @@ class ManagedConnection:
 
     @property
     def base_url(self) -> str:
-        """The URL a harness calls: gateway URL plus route."""
-        return self.gateway_url.rstrip("/") + self.route
+        """The URL discovery, tests and harnesses call: gateway URL plus effective route."""
+        return self.gateway_url.rstrip("/") + effective_route(
+            self.backend, self.gateway_url, self.route
+        )
 
     @property
     def configured_models(self) -> tuple[dict[str, Any], ...]:
@@ -158,6 +181,7 @@ class ManagedConnection:
             "gateway_url": self.gateway_url,
             "backend": self.backend,
             "route": self.route,
+            "base_url": self.base_url,
             "models": [dict(m) for m in self.models],
             "harnesses": list(self.harnesses),
             "api_key": self.api_key_masked,
@@ -523,7 +547,8 @@ class ManagedConnections:
             # The stored keys belong to the old gateway: never send them to a new one.
             if body.get("api_key") is None:
                 raise ManagedConnectionError(
-                    "Changing the gateway to another host needs the API key for that gateway"
+                    "Changing the gateway to another host needs the inference API key "
+                    "for that gateway"
                 )
             if "budget_key" not in body:
                 secret.pop("budget_key", None)

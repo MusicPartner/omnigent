@@ -113,10 +113,13 @@ export interface ManagedConnection {
   gateway_url: string;
   backend: ConnectionBackend;
   route: string;
+  /** The URL discovery, tests and sessions call: gateway URL plus the effective route. */
+  base_url?: string;
   models: ManagedConnectionModel[];
   harnesses: ConnectionFamily[];
-  /** Masked key such as `****abcd`; never the key itself. */
+  /** The masked inference API key, such as `****abcd`; never the key itself. */
   api_key: string | null;
+  /** The masked reporting API key (model details and usage only), or `null`. */
   budget_key: string | null;
   auto_models?: AutoModelsStatus | null;
   /** Present after a key or gateway change: the sessions that used the old key. */

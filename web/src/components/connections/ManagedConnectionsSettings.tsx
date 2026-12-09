@@ -44,13 +44,21 @@ import {
   sessionsNotice,
 } from "@/lib/connectionsApi";
 import {
+  ARCHESTRA_ROUTE,
+  INFERENCE_KEY_HINT,
+  INFERENCE_KEY_LABEL,
   type ManagedConnectionDraft,
+  REPORTING_KEY_LABEL,
   buildCreateBody,
   buildPatchBody,
   draftFromConnection,
+  draftInferenceUrl,
   emptyManagedDraft,
+  gatewayDraftUnsaved,
   gatewayHostChanged,
   managedDraftProblem,
+  reportingKeyHint,
+  withBackend,
 } from "@/lib/connectionsForm";
 import { ManagedConnectionModels } from "./ManagedConnectionModels";
 
@@ -194,140 +202,187 @@ function ManagedConnectionForm({
     }
   };
 
+  const unsaved = connection !== undefined && gatewayDraftUnsaved(connection, draft);
+  const harnessPicker = (
+    <Row label="Harnesses" hint="Which harnesses a project may use this connection with.">
+      <div className="flex gap-4">
+        {CONNECTION_FAMILIES.map((family) => (
+          <label key={family} className="flex items-center gap-2 text-ui">
+            <Checkbox
+              checked={draft.harnesses.includes(family)}
+              onCheckedChange={(checked) =>
+                set(
+                  "harnesses",
+                  checked === true
+                    ? [...draft.harnesses, family]
+                    : draft.harnesses.filter((f) => f !== family),
+                )
+              }
+            />
+            {FAMILY_LABELS[family]}
+          </label>
+        ))}
+      </div>
+      {draft.harnesses.includes("copilot") && (
+        <p className="text-muted-foreground text-sm" data-testid="copilot-connection-note">
+          {COPILOT_CONNECTION_NOTE}
+        </p>
+      )}
+    </Row>
+  );
+
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-6"
       data-testid="managed-connection-form"
       onSubmit={(e) => {
         e.preventDefault();
         submit();
       }}
     >
-      <Row
-        label="Name"
-        hint="How this connection is listed when you bind it to a project."
-        htmlFor="mc-name"
-      >
-        <Input id="mc-name" value={draft.name} onChange={(e) => set("name", e.target.value)} />
-      </Row>
-      <Row
-        label="Gateway URL"
-        hint="Base URL of the gateway, for example https://gateway.example.com"
-        htmlFor="mc-url"
-      >
-        <Input
-          id="mc-url"
-          value={draft.gatewayUrl}
-          onChange={(e) => set("gatewayUrl", e.target.value)}
-        />
-      </Row>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Row
-          label="Backend"
-          hint="generic fits any gateway that speaks the harness's API; pick litellm or archestra for those products."
-          htmlFor="mc-backend"
-        >
-          <Select
-            value={draft.backend}
-            onValueChange={(v) => set("backend", v as ConnectionBackend)}
+      <SettingsGroup title="Connection" testId="mc-connection">
+        <div className="flex flex-col gap-4">
+          <Row
+            label="Name"
+            hint="How this connection is listed when you bind it to a project."
+            htmlFor="mc-name"
           >
-            <SelectTrigger id="mc-backend" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CONNECTION_BACKENDS.map((backend) => (
-                <SelectItem key={backend} value={backend}>
-                  {backend}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Row>
-        <Row label="Route" hint="Optional path added to the URL, such as /v1" htmlFor="mc-route">
-          <Input id="mc-route" value={draft.route} onChange={(e) => set("route", e.target.value)} />
-        </Row>
-      </div>
-      <SecretField
-        id="mc-api-key"
-        label="API key"
-        hint={
-          keysReset
-            ? "The gateway is on another host: enter the API key for that gateway."
-            : "Stored encrypted on the server. It is never shown again."
-        }
-        masked={keysReset ? null : (connection?.api_key ?? null)}
-        value={draft.apiKey}
-        onChange={(v) => set("apiKey", v)}
-      />
-      <SecretField
-        id="mc-budget-key"
-        label="Budget key (optional)"
-        hint="Used only to read spend. Never sent to a harness."
-        masked={keysReset ? null : (connection?.budget_key ?? null)}
-        value={draft.budgetKey}
-        onChange={(v) => set("budgetKey", v)}
-        onRemove={(removed) => set("clearBudgetKey", removed)}
-        removed={draft.clearBudgetKey}
-      />
+            <Input id="mc-name" value={draft.name} onChange={(e) => set("name", e.target.value)} />
+          </Row>
+          <div className="grid gap-4 sm:grid-cols-[12rem_1fr]">
+            <Row label="Backend" htmlFor="mc-backend">
+              <Select
+                value={draft.backend}
+                onValueChange={(v) => setDraft((prev) => withBackend(prev, v as ConnectionBackend))}
+              >
+                <SelectTrigger id="mc-backend" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CONNECTION_BACKENDS.map((backend) => (
+                    <SelectItem key={backend} value={backend}>
+                      {backend}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Row>
+            <Row label="Gateway URL" htmlFor="mc-url">
+              <Input
+                id="mc-url"
+                placeholder="https://gateway.example.com"
+                value={draft.gatewayUrl}
+                onChange={(e) => set("gatewayUrl", e.target.value)}
+              />
+            </Row>
+          </div>
+          <p className="-mt-2 text-muted-foreground text-sm">
+            generic fits any gateway that speaks the harness's API; pick litellm or archestra for
+            those products.
+          </p>
+          <div
+            className={
+              draft.backend === "archestra" ? "grid gap-4 sm:grid-cols-2" : "flex flex-col gap-4"
+            }
+          >
+            <Row
+              label="Route"
+              hint={
+                draft.backend === "archestra"
+                  ? `Archestra serves chat at ${ARCHESTRA_ROUTE}; left empty, the server uses it.`
+                  : "Optional path added to the URL, such as /v1."
+              }
+              htmlFor="mc-route"
+            >
+              <Input
+                id="mc-route"
+                value={draft.route}
+                onChange={(e) => set("route", e.target.value)}
+              />
+            </Row>
+            {draft.backend === "archestra" && (
+              <Row
+                label="Agent ID (optional)"
+                hint={`Routes through one Archestra agent: ${ARCHESTRA_ROUTE}/<agent ID>.`}
+                htmlFor="mc-agent"
+              >
+                <Input
+                  id="mc-agent"
+                  value={draft.agentId}
+                  onChange={(e) => set("agentId", e.target.value)}
+                />
+              </Row>
+            )}
+          </div>
+          {draft.gatewayUrl.trim() && (
+            <p className="text-muted-foreground text-sm" data-testid="mc-inference-url">
+              Discover, Test and sessions call <code>{draftInferenceUrl(draft)}</code>
+            </p>
+          )}
+          {canShare && !connection && (
+            <label className="flex items-center justify-between gap-4">
+              <span className="flex flex-col">
+                <span className="font-medium text-ui">Shared with everyone</span>
+                <span className="text-muted-foreground text-sm">
+                  Every user's projects can bind a shared connection. Only admins can create one.
+                </span>
+              </span>
+              <Switch
+                aria-label="Shared with everyone"
+                checked={draft.shared}
+                onCheckedChange={(checked) => set("shared", checked)}
+              />
+            </label>
+          )}
+        </div>
+      </SettingsGroup>
+      <SettingsGroup title="Keys" testId="mc-keys">
+        <div className="flex flex-col gap-4">
+          <SecretField
+            id="mc-api-key"
+            label={INFERENCE_KEY_LABEL}
+            hint={
+              keysReset
+                ? "The gateway is on another host: enter the inference API key for that gateway."
+                : `${INFERENCE_KEY_HINT} Stored encrypted on the server and never shown again.`
+            }
+            masked={keysReset ? null : (connection?.api_key ?? null)}
+            value={draft.apiKey}
+            onChange={(v) => set("apiKey", v)}
+          />
+          <SecretField
+            id="mc-budget-key"
+            label={`${REPORTING_KEY_LABEL} (optional)`}
+            hint={reportingKeyHint(draft.backend)}
+            masked={keysReset ? null : (connection?.budget_key ?? null)}
+            value={draft.budgetKey}
+            onChange={(v) => set("budgetKey", v)}
+            onRemove={(removed) => set("clearBudgetKey", removed)}
+            removed={draft.clearBudgetKey}
+          />
+        </div>
+      </SettingsGroup>
       <ManagedConnectionModels
         connection={connection}
+        backend={draft.backend}
         harnesses={draft.harnesses}
+        harnessPicker={harnessPicker}
         models={draft.models}
+        unsaved={unsaved}
         onChange={(models) => set("models", models)}
-      />{" "}
-      <Row label="Harnesses" hint="Which harnesses a project may use this connection with.">
-        <div className="flex gap-4">
-          {CONNECTION_FAMILIES.map((family) => (
-            <label key={family} className="flex items-center gap-2 text-ui">
-              <Checkbox
-                checked={draft.harnesses.includes(family)}
-                onCheckedChange={(checked) =>
-                  set(
-                    "harnesses",
-                    checked === true
-                      ? [...draft.harnesses, family]
-                      : draft.harnesses.filter((f) => f !== family),
-                  )
-                }
-              />
-              {FAMILY_LABELS[family]}
-            </label>
-          ))}
-        </div>
-        {draft.harnesses.includes("copilot") && (
-          <p className="text-muted-foreground text-sm" data-testid="copilot-connection-note">
-            {COPILOT_CONNECTION_NOTE}
-          </p>
-        )}
-      </Row>
-      {canShare && !connection && (
-        <label className="flex items-center justify-between gap-4">
-          <span className="flex flex-col">
-            <span className="font-medium text-ui">Shared with everyone</span>
-            <span className="text-muted-foreground text-sm">
-              Every user's projects can bind a shared connection. Only admins can create one.
-            </span>
-          </span>
-          <Switch
-            aria-label="Shared with everyone"
-            checked={draft.shared}
-            onCheckedChange={(checked) => set("shared", checked)}
-          />
-        </label>
-      )}
+      />
       {problem && <p className="text-muted-foreground text-sm">{problem}</p>}
-      <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex justify-end gap-2 rounded-b-xl border-t border-border bg-card px-4 py-4">
+      <div className="sticky bottom-0 z-10 flex justify-end gap-2 border-t border-border bg-background py-4">
         <Button type="button" variant="ghost" onClick={onDone} disabled={pending}>
           Cancel
         </Button>
         <Button type="submit" loading={pending} disabled={problem !== null}>
-          {connection ? "Save" : "Create"}
+          {connection ? "Save changes" : "Create connection"}
         </Button>
       </div>
     </form>
   );
 }
-
 function ConnectionRow({
   connection,
   canChange,
@@ -351,20 +406,21 @@ function ConnectionRow({
             {connection.scope === "shared" ? "Shared" : "Personal"}
           </Badge>
         </span>
-        <span className="truncate text-muted-foreground text-sm">
-          {connection.gateway_url}
-          {connection.route}
+        <span className="truncate text-muted-foreground text-sm" data-testid="mc-row-url">
+          {connection.backend} · {connection.base_url ?? connection.gateway_url + connection.route}
         </span>
         <span className="text-muted-foreground text-sm">
           {connection.harnesses.map((f) => FAMILY_LABELS[f]).join(", ")} ·{" "}
           {connection.models.length === 0
             ? "no models"
-            : `${new Set(connection.models.map((m) => m.id)).size} models`}{" "}
-          · key <code>{connection.api_key ?? "none"}</code>
+            : `${new Set(connection.models.map((m) => m.id)).size} models`}
+        </span>
+        <span className="text-muted-foreground text-sm" data-testid="mc-row-keys">
+          {INFERENCE_KEY_LABEL} <code>{connection.api_key ?? "none"}</code>
           {connection.budget_key ? (
             <>
               {" "}
-              · budget key <code>{connection.budget_key}</code>
+              · {REPORTING_KEY_LABEL} <code>{connection.budget_key}</code>
             </>
           ) : null}
         </span>
@@ -459,13 +515,20 @@ export function ManagedConnectionsSettings() {
       </p>
     );
   } else if (editing !== null) {
-    body = (
-      <ManagedConnectionForm
-        key={editing === "new" ? "new" : editing.id}
-        connection={editing === "new" ? undefined : editing}
-        canShare={canShare}
-        onDone={() => setEditing(null)}
-      />
+    return (
+      <div data-testid="settings-connections">
+        <h1 className="text-2xl font-medium">
+          {editing === "new" ? "New connection" : `Edit ${editing.name}`}
+        </h1>
+        <div className="mt-6">
+          <ManagedConnectionForm
+            key={editing === "new" ? "new" : editing.id}
+            connection={editing === "new" ? undefined : editing}
+            canShare={canShare}
+            onDone={() => setEditing(null)}
+          />
+        </div>
+      </div>
     );
   } else if (data && data.length === 0) {
     body = (
@@ -496,18 +559,10 @@ export function ManagedConnectionsSettings() {
         seeing it.
       </p>
       <div className="mt-6">
-        <SettingsGroup
-          title={
-            editing === null
-              ? "Gateway connections"
-              : editing === "new"
-                ? "New connection"
-                : "Edit connection"
-          }
-        >
+        <SettingsGroup title="Gateway connections">
           <div className="flex flex-col gap-4">
             {body}
-            {data && editing === null && (
+            {data && (
               <div>
                 <Button type="button" size="sm" onClick={() => setEditing("new")}>
                   <PlusIcon className="ui-icon" />

@@ -180,11 +180,103 @@ export function mergeDiscovery(
   return { rows: kept, removed: removed.map((row) => row.id) };
 }
 
+export const INFERENCE_KEY_LABEL = "Inference API key";
+export const REPORTING_KEY_LABEL = "Reporting API key";
+export const INFERENCE_KEY_HINT =
+  "A virtual chat key used for model discovery and inference. It is not a personal platform " +
+  "key. Discover, Test and every session use it.";
+
+/** What the optional reporting key is on each backend; it never authenticates inference. */
+export function reportingKeyHint(backend: ConnectionBackend): string {
+  const never = "It never replaces the inference API key.";
+  if (backend === "archestra") {
+    return `Optional. An Archestra personal platform API key, used only for model details and usage. ${never}`;
+  }
+  if (backend === "litellm") {
+    return `Optional. A LiteLLM user-owned Management key, used only for usage reporting. ${never}`;
+  }
+  return `Optional. Used only for usage reporting. ${never}`;
+}
+
+/** The Archestra model router; the server also uses it for an empty Archestra route. */
+export const ARCHESTRA_ROUTE = "/v1/model-router";
+
+/** The route an Archestra form starts with: none when the gateway URL already names a /v1 path. */
+export function archestraDefaultRoute(gatewayUrl: string): string {
+  let path: string;
+  try {
+    path = new URL(gatewayUrl.trim()).pathname;
+  } catch {
+    path = "";
+  }
+  return /\/v1(\/|$)/.test(path) ? "" : ARCHESTRA_ROUTE;
+}
+
+/** A stored Archestra route split into the model-router route and its agent ID, if any. */
+export function splitArchestraRoute(route: string): { route: string; agentId: string } {
+  const prefix = `${ARCHESTRA_ROUTE}/`;
+  const rest = route.startsWith(prefix) ? route.slice(prefix.length) : "";
+  if (!rest || rest.includes("/")) return { route, agentId: "" };
+  try {
+    return { route: ARCHESTRA_ROUTE, agentId: decodeURIComponent(rest) };
+  } catch {
+    return { route, agentId: "" };
+  }
+}
+
+/** The route a save sends: an Archestra agent ID extends the model-router route. */
+export function draftRoute(draft: ManagedConnectionDraft): string {
+  const route = draft.route.trim();
+  const agentId = draft.agentId.trim();
+  if (draft.backend !== "archestra" || !agentId) return route;
+  return `${route}/${encodeURIComponent(agentId)}`;
+}
+
+/** The URL the draft's sessions would call, as the server derives it. */
+export function draftInferenceUrl(draft: ManagedConnectionDraft): string {
+  const base = draft.gatewayUrl.trim().replace(/\/+$/, "");
+  const route =
+    draftRoute(draft) || (draft.backend === "archestra" ? archestraDefaultRoute(base) : "");
+  return base + route;
+}
+
+/** Whether the draft changes what Discover and Test call, which use the saved connection. */
+export function gatewayDraftUnsaved(
+  original: ManagedConnection,
+  draft: ManagedConnectionDraft,
+): boolean {
+  const saved = draftFromConnection(original);
+  return (
+    draft.gatewayUrl.trim() !== saved.gatewayUrl ||
+    draft.backend !== saved.backend ||
+    draftRoute(draft) !== draftRoute(saved) ||
+    Boolean(draft.apiKey || draft.budgetKey) ||
+    draft.clearBudgetKey
+  );
+}
+
+/** The draft after a backend change: Archestra prefills its model-router route. */
+export function withBackend(
+  draft: ManagedConnectionDraft,
+  backend: ConnectionBackend,
+): ManagedConnectionDraft {
+  if (backend === "archestra" && !draft.route.trim()) {
+    return { ...draft, backend, route: archestraDefaultRoute(draft.gatewayUrl) };
+  }
+  if (backend !== "archestra" && draft.backend === "archestra") {
+    const route = draft.route.trim() === ARCHESTRA_ROUTE ? "" : draft.route;
+    return { ...draft, backend, route, agentId: "" };
+  }
+  return { ...draft, backend };
+}
+
 export interface ManagedConnectionDraft {
   name: string;
   gatewayUrl: string;
   backend: ConnectionBackend;
   route: string;
+  /** Archestra only: the agent whose model router the connection calls. */
+  agentId: string;
   models: DraftModel[];
   harnesses: ConnectionFamily[];
   shared: boolean;
@@ -201,6 +293,7 @@ export function emptyManagedDraft(): ManagedConnectionDraft {
     gatewayUrl: "",
     backend: "generic",
     route: "",
+    agentId: "",
     models: [],
     harnesses: ["claude", "codex"],
     shared: false,
@@ -212,11 +305,16 @@ export function emptyManagedDraft(): ManagedConnectionDraft {
 
 /** A draft for editing: the keys stay empty, so they are only sent when replaced. */
 export function draftFromConnection(connection: ManagedConnection): ManagedConnectionDraft {
+  const archestra = connection.backend === "archestra";
+  const { route, agentId } = archestra
+    ? splitArchestraRoute(connection.route || archestraDefaultRoute(connection.gateway_url))
+    : { route: connection.route, agentId: "" };
   return {
     name: connection.name,
     gatewayUrl: connection.gateway_url,
     backend: connection.backend,
-    route: connection.route,
+    route,
+    agentId,
     models: draftModelsFromConnection(connection.models),
     harnesses: [...connection.harnesses],
     shared: connection.scope === "shared",
@@ -253,10 +351,17 @@ export function managedDraftProblem(
   if (draft.route.trim() && !draft.route.trim().startsWith("/")) {
     return "The route must start with /.";
   }
+  if (
+    draft.backend === "archestra" &&
+    draft.agentId.trim() &&
+    draft.route.trim() !== ARCHESTRA_ROUTE
+  ) {
+    return `An agent ID needs the ${ARCHESTRA_ROUTE} route.`;
+  }
   if (draft.harnesses.length === 0) return "Pick at least one harness.";
-  if (mode === "create" && !draft.apiKey) return "Enter the API key.";
+  if (mode === "create" && !draft.apiKey) return "Enter the inference API key.";
   if (original && !draft.apiKey && gatewayHostChanged(original, draft)) {
-    return "The gateway is on another host: enter its API key.";
+    return "The gateway is on another host: enter its inference API key.";
   }
   return null;
 }
@@ -268,7 +373,7 @@ export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectio
     gateway_url: draft.gatewayUrl.trim(),
     api_key: draft.apiKey,
     backend: draft.backend,
-    route: draft.route.trim(),
+    route: draftRoute(draft),
     models: buildModelEntries(draft.models, draft.harnesses),
     harnesses: draft.harnesses,
   };
@@ -283,7 +388,7 @@ export function buildPatchBody(draft: ManagedConnectionDraft): ManagedConnection
     name: draft.name.trim(),
     gateway_url: draft.gatewayUrl.trim(),
     backend: draft.backend,
-    route: draft.route.trim(),
+    route: draftRoute(draft),
     models: buildModelEntries(draft.models, draft.harnesses),
     harnesses: draft.harnesses,
   };

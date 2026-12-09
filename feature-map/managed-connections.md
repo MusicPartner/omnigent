@@ -7,11 +7,25 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 
 ## Sub-features
 
-- `save`: name, backend (`generic`, `litellm`, `archestra`), gateway URL, route,
-  inference key, optional reporting key, and the harnesses it serves. Keys are
-  write-only and shown masked.
+- `save`: the form has four sections. **Connection**: name, backend (`generic`,
+  `litellm`, `archestra`), gateway URL, route and, for Archestra, an optional
+  agent ID; it shows the URL sessions call. **Keys**: the **Inference API key**
+  (a virtual chat key used for model discovery and inference, not a personal
+  platform key; Discover, Test and every session use it) and the optional
+  **Reporting API key** (for Archestra a personal platform API key, for LiteLLM a
+  user-owned Management key; used only for model details and usage, never for
+  inference). **Models** and **Test** follow. Keys are write-only and shown
+  masked; the connection row names each key. The API keeps the field names
+  `api_key` (inference) and `budget_key` (reporting) and adds a read-only
+  `base_url`.
+- `archestra-route`: an empty route on an `archestra` connection means
+  `/v1/model-router` on the server, for discovery, tests and sessions, unless
+  the gateway URL already ends in a `/v1` path. The form prefills that route.
+  An agent ID is stored in the route as `/v1/model-router/<agent ID>`, so the
+  API and stored connections stay compatible.
 - `discover`: **Discover models** lists what the gateway serves with the stored
-  key. Each model shows its vendor family, wire API (Responses or Chat
+  inference API key. Discover and Test use the saved connection, so they are off
+  until a changed URL, route, agent ID or key is saved. Each model shows its vendor family, wire API (Responses or Chat
   Completions), tools, vision and reasoning, and the harnesses it suits: Codex
   takes Responses models, Claude takes `claude-*` models, Copilot takes any
   model with a known API. Discovery reads metadata only.
@@ -19,9 +33,18 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   default. Save stores them in the connection's `models`. A rediscovery keeps
   the selection and drops models the gateway no longer lists, after a
   non-empty listing only.
-- `test`: **Test** on a model sends one short prompt over the chosen API after a
-  confirmation (it may cost tokens). For a Claude model the default is the
-  Anthropic Messages call Claude Code makes, at `<gateway URL><route>/v1/messages`.
+- `test`: the **Test** section sends one short prompt to the chosen model over the
+  chosen API when you press **Send test** (it may cost tokens). For a Claude model
+  the default is the Anthropic Messages call Claude Code makes, at
+  `<gateway URL><route>/v1/messages`.
+- `errors`: Discover and Test failures say what to fix and quote the gateway's
+  own error message, scrubbed of keys and cut to 300 characters. 401 or 403:
+  "The gateway rejected the inference API key (HTTP 401)"; on Archestra it adds
+  that the key must be a virtual chat key with providers or subscriptions
+  mapped, not a personal platform API key. 404: "This route does not exist on
+  the gateway: <path>" (Archestra: use `/v1/model-router`). No connection:
+  "Cannot reach <origin>". An origin outside the allow-list names
+  `managed_connections.allowed_gateway_origins`.
 - `auto`: a harness the connection serves but no configured model covers gets
   a model picked on save (a small tier such as haiku, mini or luna, else the
   first suitable one), marked **auto**. A configured model for that harness
@@ -73,11 +96,12 @@ Operator (server config, once):
 User:
 
 1. Settings > Connections > **New connection**: name, backend, gateway URL,
-   route (for example `/v1/model-router` on Archestra or `/v1` on LiteLLM),
-   inference key, harnesses. **Create**. Harnesses without models get an
-   automatic one.
-2. **Edit** > **Discover models**, tick models per harness, pick defaults, **Save**.
-3. **Test** the default of each harness. For Claude, a failed Anthropic Messages
+   route (Archestra prefills `/v1/model-router`; `/v1` on LiteLLM), optional
+   Archestra agent ID, Inference API key, optional Reporting API key, harnesses.
+   **Create connection**. Harnesses without models get an automatic one.
+2. **Edit** > **Discover models**, tick models per harness, pick defaults,
+   **Save changes**.
+3. In **Test**, choose the default of each harness and **Send test**. For Claude, a failed Anthropic Messages
    test means Claude Code cannot use this route; use a route that serves the
    Anthropic API for a Claude connection.
 4. Open the project's settings > Connections and bind the connection per harness.
@@ -89,8 +113,9 @@ example gateway origin in `managed_connections.allowed_gateway_origins`; then fo
 Unit coverage:
 
 - Classification and per-harness defaults: `tests/test_gateway_models.py`.
-- Discovery per backend, allow-list, redirects, model tests:
+- Discovery per backend, allow-list, redirects, model tests, error messages:
   `tests/test_gateway_discovery.py`.
+- Effective Archestra route: `tests/test_managed_connections.py`.
 - Automatic models, partial lists, failure fallback, explicit replacement:
   `tests/test_managed_connection_auto_models.py`.
 - Routes and the release flag: `tests/server/routes/test_managed_connection_discovery_api.py`.
@@ -109,4 +134,8 @@ When a turn fails:
   choose models by hand.
 - Test the model the session ran. `access` (403) means the key may not use that
   model; `not_served` (404) means the route does not serve that API; `auth`
-  (401) means the key is wrong.
+  (401) means the inference API key is wrong.
+- Archestra 401 "Model router requests require a mapped virtual API key": the
+  inference field holds a personal platform API key, or a virtual key with no
+  providers or subscriptions mapped. Put the virtual chat key there; the
+  personal platform key belongs in Reporting API key.

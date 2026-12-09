@@ -22,6 +22,7 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -59,6 +60,48 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     from omnigent.managed_connections import gateway_origin
 
     return gateway_origin(url)
+
+
+def origin_text(url: str) -> str:
+    """The origin of *url* to name in a message, e.g. ``"https://gateway.example.com"``."""
+    scheme, host, port = _origin(url)
+    default = {"https": 443, "http": 80}.get(scheme)
+    return f"{scheme}://{host}" if port in (None, default) else f"{scheme}://{host}:{port}"
+
+
+#: Why an Archestra model router refuses a key: shown on its 401 and 403.
+ARCHESTRA_KEY_HINT = (
+    "The inference API key must be a virtual chat key with providers or subscriptions mapped "
+    "to it in Archestra; a personal platform API key (Personal Settings > API Keys) is refused."
+)
+
+
+def inference_failure(status: int, url: str, backend: str, detail: str = "") -> str:
+    """What to fix after the inference API key's call to *url* failed with HTTP *status*.
+
+    :param url: The request URL; only its path is named, never a key.
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param detail: The gateway's own error text, already scrubbed of keys.
+    """
+    from omnigent.managed_connections import ARCHESTRA_ROUTE
+
+    path = urlsplit(url).path
+    if status in (401, 403):
+        message = f"The gateway rejected the inference API key (HTTP {status})."
+        if backend == "archestra":
+            # The router refuses a personal platform key and a virtual key with nothing mapped.
+            message += f" {ARCHESTRA_KEY_HINT}"
+    elif status == 404:
+        hint = (
+            f"Archestra uses {ARCHESTRA_ROUTE}, or {ARCHESTRA_ROUTE}/<agent ID> for an agent."
+            if backend == "archestra"
+            else "Check the gateway URL and route."
+        )
+        message = f"This route does not exist on the gateway: {path}. {hint}"
+    else:
+        message = f"The gateway answered HTTP {status} for {path}."
+    detail = detail.strip()
+    return f"{message} Gateway said: {detail}" if detail else message
 
 
 @dataclass(frozen=True)
@@ -236,11 +279,14 @@ class _Gateway:
         body: Mapping[str, Any] | None = None,
     ) -> httpx.Response:
         if not self._policy.allows(url):
-            raise GatewayError("The server may not call this gateway")
+            raise GatewayError(
+                f"The server may not call {origin_text(url)}: it is not in "
+                "managed_connections.allowed_gateway_origins"
+            )
         try:
             response = self._client.request(method, url, headers=dict(headers), json=body)
         except httpx.HTTPError as exc:
-            raise GatewayError(f"The gateway is unreachable ({type(exc).__name__})") from None
+            raise GatewayError(f"Cannot reach {origin_text(url)} ({type(exc).__name__})") from None
         if response.is_redirect:
             raise GatewayError(
                 f"The gateway answered with a redirect ({response.status_code}); "
@@ -250,6 +296,10 @@ class _Gateway:
         if len(response.content) > _MAX_BODY:
             raise GatewayError("The gateway's answer is too large")
         return response
+
+    def error_detail(self, response: httpx.Response) -> str:
+        """The gateway's error text for a message: keys scrubbed, one line, at most 300 chars."""
+        return " ".join(self.scrub(_error_text(response)).split())[:300]
 
     def get_json(self, url: str, authorization: str) -> tuple[int, Any]:
         response = self.send("GET", url, headers={"Authorization": authorization})
@@ -301,9 +351,16 @@ def _data_rows(body: object) -> list[Mapping[str, Any]] | None:
 
 
 def _list_models(gateway: _Gateway, target: GatewayTarget, what: str) -> list[DiscoveredModel]:
-    status, body = gateway.get_json(f"{target.base_url}/models", _bearer(target.api_key))
+    url = f"{target.base_url}/models"
+    response = gateway.send("GET", url, headers={"Authorization": _bearer(target.api_key)})
+    status = response.status_code
     if status != 200:
-        raise GatewayError(f"{what} model list failed with HTTP status {status}", status=status)
+        detail = gateway.error_detail(response)
+        raise GatewayError(inference_failure(status, url, target.backend, detail), status=status)
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
     rows = _data_rows(body)
     if rows is None:
         raise GatewayError(f"{what} returned an unreadable model list")
@@ -329,7 +386,8 @@ def _archestra_catalog(
     """Archestra's model catalogue, read with the reporting key; empty when unavailable."""
     if not target.reporting_key:
         warnings.append(
-            "Model details (display names, capabilities) need the connection's reporting key."
+            "Model details (display names, capabilities) need the connection's "
+            "reporting API key (an Archestra personal platform key)."
         )
         return []
     url = f"{target.root}/api/llm-models/available"
@@ -339,6 +397,12 @@ def _archestra_catalog(
             status, body = gateway.get_json(url, _bearer(target.reporting_key))
     except GatewayError as exc:
         warnings.append(f"Model details are unavailable: {gateway.scrub(str(exc))}.")
+        return []
+    if status in (401, 403):
+        warnings.append(
+            f"The gateway rejected the reporting API key (HTTP {status}); "
+            "model details are unavailable."
+        )
         return []
     if status != 200 or not isinstance(body, list):
         warnings.append(f"Model details are unavailable (HTTP status {status}).")
@@ -549,16 +613,17 @@ def _output_text(api: ModelTestApi, body: object) -> str | None:
 
 
 def _error_text(response: httpx.Response) -> str:
+    """The gateway's own error text, untruncated: scrub keys before shortening it."""
     try:
         body = response.json()
     except ValueError:
-        return response.text[:300]
+        return response.text
     error = body.get("error") if isinstance(body, Mapping) else None
     if isinstance(error, Mapping) and isinstance(error.get("message"), str):
-        return error["message"][:300]
+        return error["message"]
     if isinstance(error, str):
-        return error[:300]
-    return str(body)[:300]
+        return error
+    return str(body) if body else ""
 
 
 def _failure_reason(status: int) -> str:
@@ -589,21 +654,23 @@ def run_model_test(
     :param target: The connection's gateway and keys.
     :param model: The model id to call.
     :param api: ``"responses"``, ``"chat"`` or ``"messages"``.
-    :returns: ``{"ok", "api", "path", "status", "reason", "output", "error", "latency_ms"}``.
+    :returns: ``{"ok", "api", "path", "status", "reason", "output", "error", "latency_ms"}``;
+        ``path`` is the request path, e.g. ``"/v1/model-router/responses"``.
     :raises GatewayError: When the server may not call the gateway.
     """
     problem = policy.call_problem(target.gateway_url)
     if problem:
         raise GatewayError(problem)
-    path, body = _model_test_request(api, model)
+    suffix, body = _model_test_request(api, model)
+    url = f"{target.base_url}{suffix}"
     headers = {"Authorization": _bearer(target.api_key), "Content-Type": "application/json"}
     if api == "messages":
         headers["anthropic-version"] = _ANTHROPIC_VERSION
-    result: dict[str, Any] = {"ok": False, "api": api, "model": model, "path": path}
+    result: dict[str, Any] = {"ok": False, "api": api, "model": model, "path": urlsplit(url).path}
     started = time.monotonic()
     with _Gateway(target, policy, transport, timeout) as gateway:
         try:
-            response = gateway.send("POST", f"{target.base_url}{path}", headers=headers, body=body)
+            response = gateway.send("POST", url, headers=headers, body=body)
         except GatewayError as exc:
             return {
                 **result,
@@ -623,5 +690,5 @@ def run_model_test(
         return {
             **result,
             "reason": _failure_reason(response.status_code),
-            "error": gateway.scrub(_error_text(response)),
+            "error": gateway.error_detail(response),
         }

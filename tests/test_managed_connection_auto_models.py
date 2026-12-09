@@ -120,7 +120,7 @@ def test_a_failed_discovery_never_blocks_saving_and_keeps_the_last_pick(
     assert filled is not None
     assert filled.auto_models is not None
     assert filled.auto_models["status"] == "failed"
-    assert "unreachable" in filled.auto_models["message"]
+    assert filled.auto_models["message"] == f"Cannot reach {ORIGIN} (ConnectError)"
     assert _defaults(service, connection_id) == {"codex": "gpt-6-luna"}
 
 

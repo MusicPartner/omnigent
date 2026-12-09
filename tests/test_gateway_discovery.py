@@ -143,7 +143,7 @@ def test_archestra_without_a_reporting_key_lists_ids_with_a_warning() -> None:
     )
     assert gateway.paths() == ["/v1/model-router/models"]
     assert len(found.models) == 4
-    assert "reporting key" in found.warnings[0]
+    assert "reporting API key" in found.warnings[0]
 
 
 LITELLM_GROUPS = {
@@ -364,3 +364,115 @@ def test_an_unreachable_gateway_is_a_result_not_a_crash() -> None:
         _target("generic"), "m", "responses", policy=POLICY, transport=httpx.MockTransport(refuse)
     )
     assert (result["ok"], result["reason"]) == (False, "unreachable")
+    assert result["error"] == f"Cannot reach {ORIGIN} (ConnectError)"
+
+
+def test_a_model_test_reports_the_full_request_path() -> None:
+    gateway = FakeGateway({})
+    result = run_model_test(
+        _target("archestra", "/v1/model-router"),
+        "m",
+        "responses",
+        policy=POLICY,
+        transport=gateway.transport,
+    )
+    assert (result["reason"], result["path"]) == ("not_served", "/v1/model-router/responses")
+
+
+@pytest.mark.parametrize(
+    ("backend", "route", "status", "message"),
+    [
+        (
+            "archestra",
+            "/v1/model-router",
+            401,
+            "The gateway rejected the inference API key (HTTP 401). The inference API key must "
+            "be a virtual chat key with providers or subscriptions mapped to it in Archestra; a "
+            "personal platform API key (Personal Settings > API Keys) is refused.",
+        ),
+        ("generic", "/v1", 403, "rejected the inference API key (HTTP 403). Gateway said"),
+        (
+            "archestra",
+            "",
+            404,
+            "does not exist on the gateway: /models. Archestra uses /v1/model-router",
+        ),
+        ("generic", "/v2", 404, "does not exist on the gateway: /v2/models. Check the"),
+        ("generic", "/v1", 500, "The gateway answered HTTP 500 for /v1/models"),
+    ],
+)
+def test_a_failed_listing_says_what_to_fix(
+    backend: str, route: str, status: int, message: str
+) -> None:
+    listing = "/models" if not route else f"{route}/models"
+    gateway = FakeGateway({listing: (status, {"error": f"denied {KEY}"})})
+    with pytest.raises(GatewayError) as raised:
+        discover_models(_target(backend, route), policy=POLICY, transport=gateway.transport)
+    assert message in str(raised.value)
+    # The gateway's own text follows, with the key scrubbed.
+    assert str(raised.value).endswith("Gateway said: denied ****")
+    assert KEY not in str(raised.value)
+
+
+def test_an_archestra_router_rejection_carries_its_own_message() -> None:
+    # The body the model router sends for a personal platform key or an unmapped virtual key.
+    refusal = {
+        "error": {
+            "message": "Model router requests require a mapped virtual API key or LLM OAuth "
+            "client access token.",
+            "type": "api_authentication_error",
+        }
+    }
+    gateway = FakeGateway({"/v1/model-router/models": (401, refusal)})
+    with pytest.raises(GatewayError) as raised:
+        discover_models(
+            _target("archestra", "/v1/model-router"), policy=POLICY, transport=gateway.transport
+        )
+    assert str(raised.value).endswith(
+        "is refused. Gateway said: Model router requests require a mapped virtual API key "
+        "or LLM OAuth client access token."
+    )
+
+
+def test_the_gateway_error_text_is_scrubbed_before_it_is_shortened() -> None:
+    # A key straddling the length limit must not leak its first characters.
+    noise = "x" * 290
+    gateway = FakeGateway({"/v1/models": (401, {"error": {"message": f"{noise} {KEY}"}})})
+    with pytest.raises(GatewayError) as raised:
+        discover_models(_target("generic", "/v1"), policy=POLICY, transport=gateway.transport)
+    assert KEY[:8] not in str(raised.value)
+
+
+def test_an_unreachable_or_disallowed_gateway_is_named_by_origin() -> None:
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("slow")
+
+    with pytest.raises(GatewayError, match=f"^Cannot reach {ORIGIN} \\(ConnectTimeout\\)$"):
+        discover_models(
+            _target("generic", "/v1"), policy=POLICY, transport=httpx.MockTransport(refuse)
+        )
+    # A request to an origin outside the allow-list names it and the server setting.
+    gateway = FakeGateway({})
+    elsewhere = GatewayTarget(ORIGIN, "https://other.example.com:8443/v1", "generic", KEY)
+    with pytest.raises(GatewayError) as raised:
+        discover_models(elsewhere, policy=POLICY, transport=gateway.transport)
+    assert str(raised.value) == (
+        "The server may not call https://other.example.com:8443: it is not in "
+        "managed_connections.allowed_gateway_origins"
+    )
+    assert gateway.requests == []
+
+
+def test_a_rejected_reporting_key_is_named_as_such() -> None:
+    gateway = FakeGateway(
+        {"/v1/model-router/models": (200, ROUTER_MODELS), "/api/llm-models/available": (401, {})}
+    )
+    found = discover_models(
+        _target("archestra", "/v1/model-router", reporting=REPORTING),
+        policy=POLICY,
+        transport=gateway.transport,
+    )
+    assert len(found.models) == 4
+    assert found.warnings == (
+        "The gateway rejected the reporting API key (HTTP 401); model details are unavailable.",
+    )

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ManagedConnection } from "@/lib/connectionsApi";
+import { describeTestResult } from "./ManagedConnectionModels";
 import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
 import { ProjectConnectionsSection } from "./ProjectConnectionsSection";
 import { useProjectConnectionDrafts } from "./useProjectConnectionDrafts";
@@ -97,7 +98,7 @@ describe("ManagedConnectionsSettings", () => {
     // The stored key is a mask with a Replace action, never an input holding a key.
     expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
     expect(document.querySelector("#mc-api-key")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
     expect(api.updateManagedConnection.mock.calls[0][1]).not.toHaveProperty("api_key");
 
@@ -107,7 +108,7 @@ describe("ManagedConnectionsSettings", () => {
     expect(input).toHaveValue("");
     expect(input).toHaveAttribute("type", "password");
     fireEvent.change(input as HTMLInputElement, { target: { value: "sk-new-key" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(2));
     expect(api.updateManagedConnection.mock.calls[1][1]).toMatchObject({ api_key: "sk-new-key" });
   });
@@ -132,7 +133,7 @@ describe("ManagedConnectionsSettings", () => {
       target: { value: "sk-1" },
     });
     fireEvent.click(screen.getByRole("switch", { name: "Shared with everyone" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create connection" }));
     await waitFor(() => expect(api.createManagedConnection).toHaveBeenCalledTimes(1));
     expect(api.createManagedConnection.mock.calls[0][0]).toMatchObject({
       shared: true,
@@ -158,7 +159,7 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.change(document.querySelector("#mc-api-key") as HTMLInputElement, {
       target: { value: "sk-1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create connection" }));
     await waitFor(() => expect(api.createManagedConnection).toHaveBeenCalledTimes(1));
     expect(api.createManagedConnection.mock.calls[0][0].harnesses).toContain("copilot");
   });
@@ -262,14 +263,14 @@ describe("ManagedConnectionsSettings", () => {
     await waitFor(() => expect(api.discoverManagedConnectionModels).toHaveBeenCalledWith("c1"));
     expect(await screen.findByTestId("mc-unlisted")).toHaveTextContent("gpt-5-retired");
     fireEvent.click(screen.getByRole("radio", { name: "Codex default gpt-6-luna" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
     expect(api.updateManagedConnection.mock.calls[0][1].models).toEqual([
       { id: "gpt-6-luna", wire_api: "responses", harnesses: ["codex"], default: true },
     ]);
   });
 
-  it("tests a model only after confirming, over Claude Code's API for a Claude model", async () => {
+  it("tests a chosen model only on Send test, over Claude Code's API for a Claude model", async () => {
     api.listManagedConnections.mockResolvedValue([
       { ...CONNECTION, models: [{ id: "claude-haiku-5", harnesses: ["claude"] }] },
     ]);
@@ -284,8 +285,10 @@ describe("ManagedConnectionsSettings", () => {
     });
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    fireEvent.click(screen.getByRole("button", { name: "Test" }));
-    expect(await screen.findByRole("dialog")).toHaveTextContent(/may cost tokens/);
+    expect(screen.getByTestId("mc-test")).toHaveTextContent(/may cost tokens/);
+    expect(screen.getByRole("button", { name: "Send test" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("combobox", { name: "Model to test" }));
+    fireEvent.click(await screen.findByRole("option", { name: "claude-haiku-5" }));
     expect(api.testManagedConnectionModel).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Send test" }));
     await waitFor(() =>
@@ -296,8 +299,71 @@ describe("ManagedConnectionsSettings", () => {
       ),
     );
     expect(await screen.findByTestId("model-test-result")).toHaveTextContent(
-      /Claude Code cannot use this route/,
+      /does not exist on the gateway: \/v1\/messages.*Claude Code cannot use this route/,
     );
+  });
+
+  it("names the two keys on the form and on the row", async () => {
+    api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, budget_key: "****wxyz" }]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByTestId("mc-row-keys")).toHaveTextContent(
+      "Inference API key ****abcd · Reporting API key ****wxyz",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const keys = screen.getByTestId("mc-keys");
+    expect(keys).toHaveTextContent(/Inference API key.*virtual chat key used for model discovery/);
+    expect(keys).toHaveTextContent("Reporting API key (optional)");
+    for (const title of ["Connection", "Keys", "Models", "Test"]) {
+      expect(screen.getByRole("heading", { level: 2, name: title })).toBeInTheDocument();
+    }
+  });
+
+  it("prefills the Archestra model router and sends an agent ID as its route", async () => {
+    api.createManagedConnection.mockResolvedValue(CONNECTION);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
+    fireEvent.change(document.querySelector("#mc-name") as HTMLInputElement, {
+      target: { value: "Archestra" },
+    });
+    fireEvent.change(document.querySelector("#mc-url") as HTMLInputElement, {
+      target: { value: "https://gateway.example.com" },
+    });
+    expect(document.querySelector("#mc-agent")).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "Backend" }));
+    fireEvent.click(await screen.findByRole("option", { name: "archestra" }));
+    expect(document.querySelector("#mc-route")).toHaveValue("/v1/model-router");
+    fireEvent.change(document.querySelector("#mc-agent") as HTMLInputElement, {
+      target: { value: "agent-7" },
+    });
+    expect(screen.getByTestId("mc-inference-url")).toHaveTextContent(
+      "https://gateway.example.com/v1/model-router/agent-7",
+    );
+    fireEvent.change(document.querySelector("#mc-api-key") as HTMLInputElement, {
+      target: { value: "sk-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create connection" }));
+    await waitFor(() => expect(api.createManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.createManagedConnection.mock.calls[0][0]).toMatchObject({
+      backend: "archestra",
+      route: "/v1/model-router/agent-7",
+    });
+  });
+
+  it("shows the gateway's rejection from Discover and holds Discover until a route change is saved", async () => {
+    api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, backend: "archestra" }]);
+    const rejection =
+      "The gateway rejected the inference API key (HTTP 401). The inference API key must be a virtual chat key with providers or subscriptions mapped to it in Archestra; a personal platform API key (Personal Settings > API Keys) is refused. Gateway said: Model router requests require a mapped virtual API key.";
+    api.discoverManagedConnectionModels.mockRejectedValue(new Error(rejection));
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
+    expect(await screen.findByTestId("mc-discover-error")).toHaveTextContent(rejection);
+
+    fireEvent.change(document.querySelector("#mc-agent") as HTMLInputElement, {
+      target: { value: "agent-7" },
+    });
+    expect(screen.getByRole("button", { name: "Discover models" })).toBeDisabled();
+    expect(screen.getAllByText(/Save first: Discover and Test use the saved/)).not.toHaveLength(0);
   });
 
   it("says when a harness has no automatic model and runs on its own default", async () => {
@@ -316,6 +382,38 @@ describe("ManagedConnectionsSettings", () => {
     expect(await screen.findByText(/No automatic model for Codex/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(/own default model/);
+  });
+});
+
+describe("describeTestResult", () => {
+  const failed = {
+    ok: false,
+    api: "chat" as const,
+    model: "openai:gpt-6-luna",
+    path: "/v1/model-router/chat/completions",
+    status: 401,
+    reason: "auth" as const,
+    error: "Model router requests require a mapped virtual API key.",
+  };
+
+  it("names the inference key, adds the Archestra key hint and quotes the gateway", () => {
+    expect(describeTestResult(failed, "archestra")).toBe(
+      "The gateway rejected the inference API key (HTTP 401). The inference API key must be a " +
+        "virtual chat key with providers or subscriptions mapped to it in Archestra; a personal " +
+        "platform API key (Personal Settings > API Keys) is refused. Gateway said: Model router " +
+        "requests require a mapped virtual API key.",
+    );
+    expect(describeTestResult(failed, "generic")).not.toMatch(/Archestra/);
+  });
+
+  it("shows the unreachable origin as the server names it", () => {
+    const unreachable = {
+      ...failed,
+      status: null,
+      reason: "unreachable" as const,
+      error: "Cannot reach https://gateway.example.com (ConnectError)",
+    };
+    expect(describeTestResult(unreachable, "generic")).toBe(unreachable.error);
   });
 });
 

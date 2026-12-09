@@ -2,15 +2,20 @@ import { describe, expect, it } from "vitest";
 
 import type { DiscoveredModel, ManagedConnection } from "./connectionsApi";
 import {
+  ARCHESTRA_ROUTE,
   addDraftModel,
+  archestraDefaultRoute,
   buildCreateBody,
   buildModelEntries,
   buildPatchBody,
   buildProjectConnectionBody,
   draftFromConnection,
   draftFromProjectConnection,
+  draftInferenceUrl,
   draftModelsFromConnection,
+  draftRoute,
   emptyManagedDraft,
+  gatewayDraftUnsaved,
   gatewayHostChanged,
   inferModelFamilies,
   managedDraftProblem,
@@ -18,8 +23,11 @@ import {
   parseModelIds,
   projectConnectionProblem,
   readProjectConnection,
+  reportingKeyHint,
   setDefaultModel,
+  splitArchestraRoute,
   toggleModelHarness,
+  withBackend,
 } from "./connectionsForm";
 
 const STORED: ManagedConnection = {
@@ -148,7 +156,7 @@ describe("managed connection models", () => {
 describe("managed connection bodies", () => {
   it("refuses a draft without a key on create but not on edit", () => {
     const draft = { ...emptyManagedDraft(), name: "n", gatewayUrl: "https://gateway.example.com" };
-    expect(managedDraftProblem(draft, "create")).toBe("Enter the API key.");
+    expect(managedDraftProblem(draft, "create")).toBe("Enter the inference API key.");
     expect(managedDraftProblem(draft, "edit")).toBeNull();
     expect(managedDraftProblem({ ...draft, gatewayUrl: "gateway" }, "edit")).toMatch(/http/);
     expect(managedDraftProblem({ ...draft, harnesses: [] }, "edit")).toMatch(/harness/);
@@ -211,6 +219,79 @@ describe("managed connection bodies", () => {
     expect(buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }).budget_key).toBe(
       "bk2",
     );
+  });
+});
+
+describe("Archestra routing", () => {
+  const ARCHESTRA: ManagedConnection = { ...STORED, backend: "archestra", route: "" };
+
+  it("defaults to the model router unless the gateway URL names a /v1 path", () => {
+    expect(archestraDefaultRoute("https://gateway.example.com")).toBe(ARCHESTRA_ROUTE);
+    expect(archestraDefaultRoute("https://gateway.example.com/v1/model-router")).toBe("");
+    expect(archestraDefaultRoute("not a url")).toBe(ARCHESTRA_ROUTE);
+  });
+
+  it("splits an agent route and builds it back, encoding the agent ID", () => {
+    expect(splitArchestraRoute("/v1/model-router/agent%201")).toEqual({
+      route: ARCHESTRA_ROUTE,
+      agentId: "agent 1",
+    });
+    expect(splitArchestraRoute("/v1/openai")).toEqual({ route: "/v1/openai", agentId: "" });
+    expect(splitArchestraRoute("/v1/model-router/a/b")).toEqual({
+      route: "/v1/model-router/a/b",
+      agentId: "",
+    });
+    const draft = { ...emptyManagedDraft(), backend: "archestra" as const, route: ARCHESTRA_ROUTE };
+    expect(draftRoute({ ...draft, agentId: " agent 1 " })).toBe("/v1/model-router/agent%201");
+    expect(draftRoute(draft)).toBe(ARCHESTRA_ROUTE);
+    // Another backend never sends an agent ID.
+    expect(draftRoute({ ...draft, backend: "generic", agentId: "agent-1" })).toBe(ARCHESTRA_ROUTE);
+  });
+
+  it("prefills the model router for Archestra and drops it when leaving", () => {
+    const blank = { ...emptyManagedDraft(), gatewayUrl: "https://gateway.example.com" };
+    const archestra = withBackend(blank, "archestra");
+    expect(archestra.route).toBe(ARCHESTRA_ROUTE);
+    expect(withBackend({ ...archestra, agentId: "a1" }, "litellm")).toMatchObject({
+      backend: "litellm",
+      route: "",
+      agentId: "",
+    });
+    // A route the user typed is kept.
+    expect(withBackend({ ...blank, route: "/v1" }, "archestra").route).toBe("/v1");
+  });
+
+  it("opens a stored Archestra connection with its route and agent ID", () => {
+    expect(draftFromConnection(ARCHESTRA)).toMatchObject({ route: ARCHESTRA_ROUTE, agentId: "" });
+    const agent = { ...ARCHESTRA, route: "/v1/model-router/agent-7" };
+    expect(draftFromConnection(agent)).toMatchObject({
+      route: ARCHESTRA_ROUTE,
+      agentId: "agent-7",
+    });
+    expect(buildPatchBody(draftFromConnection(agent)).route).toBe("/v1/model-router/agent-7");
+    expect(gatewayDraftUnsaved(ARCHESTRA, draftFromConnection(ARCHESTRA))).toBe(false);
+    expect(gatewayDraftUnsaved(agent, { ...draftFromConnection(agent), agentId: "other" })).toBe(
+      true,
+    );
+  });
+
+  it("shows the URL sessions call and refuses an agent ID off the model router", () => {
+    const draft = draftFromConnection({ ...ARCHESTRA, route: "/v1/model-router/agent-7" });
+    expect(draftInferenceUrl(draft)).toBe("https://gateway.example.com/v1/model-router/agent-7");
+    expect(draftInferenceUrl({ ...draft, route: "", agentId: "" })).toBe(
+      "https://gateway.example.com/v1/model-router",
+    );
+    expect(managedDraftProblem({ ...draft, route: "/v1/openai" }, "edit")).toBe(
+      "An agent ID needs the /v1/model-router route.",
+    );
+  });
+
+  it("names the reporting key's role per backend, never as an inference key", () => {
+    expect(reportingKeyHint("archestra")).toMatch(/Archestra personal platform API key/);
+    expect(reportingKeyHint("litellm")).toMatch(/LiteLLM user-owned Management key/);
+    for (const backend of ["generic", "litellm", "archestra"] as const) {
+      expect(reportingKeyHint(backend)).toMatch(/never replaces the inference API key/);
+    }
   });
 });
 

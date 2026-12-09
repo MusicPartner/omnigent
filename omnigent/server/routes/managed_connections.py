@@ -29,8 +29,9 @@ from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.stores.permission_store import PermissionStore
 
-#: Fields whose change sends a running session's harness to a stale key or endpoint.
-_CREDENTIAL_FIELDS = frozenset({"api_key", "budget_key", "gateway_url", "route"})
+#: Fields whose change sends a running session's harness to a stale key or endpoint;
+#: the backend counts because an empty Archestra route means the model router.
+_CREDENTIAL_FIELDS = frozenset({"api_key", "budget_key", "gateway_url", "backend", "route"})
 
 
 def _not_found() -> OmnigentError:

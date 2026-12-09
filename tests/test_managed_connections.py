@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from omnigent.errors import ErrorCode
@@ -48,6 +49,56 @@ def test_create_returns_only_masked_keys(service: ManagedConnections) -> None:
     assert shown["gateway_url"] == "https://gateway.example.com"
     assert created.base_url == "https://gateway.example.com/v1/router"
     assert shown["models"] == [{"id": "m1"}] and shown["scope"] == "personal"
+
+
+@pytest.mark.parametrize(
+    ("backend", "gateway_url", "route", "base_url"),
+    [
+        ("archestra", "https://gateway.example.com", "", "/v1/model-router"),
+        (
+            "archestra",
+            "https://gateway.example.com",
+            "/v1/model-router/agent-7",
+            "/v1/model-router/agent-7",
+        ),
+        ("archestra", "https://gateway.example.com/v1/model-router", "", "/v1/model-router"),
+        ("generic", "https://gateway.example.com", "", ""),
+    ],
+)
+def test_an_empty_archestra_route_calls_the_model_router(
+    service: ManagedConnections, backend: str, gateway_url: str, route: str, base_url: str
+) -> None:
+    created = service.create(
+        {**BODY, "backend": backend, "gateway_url": gateway_url, "route": route},
+        user_id="alice",
+        allow_shared=False,
+    )
+    # The stored route stays as entered; discovery, tests and sessions use base_url.
+    assert created.route == route
+    assert created.base_url == "https://gateway.example.com" + base_url
+    assert created.to_response()["base_url"] == created.base_url
+
+
+def test_discovery_on_an_empty_archestra_route_lists_the_model_router(
+    service: ManagedConnections,
+) -> None:
+    from omnigent.gateway_discovery import gateway_policy_from_config
+
+    paths: list[str] = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"data": [{"id": "openai:gpt-6-luna"}]})
+
+    service.gateway_policy = gateway_policy_from_config(
+        {"managed_connections": {"allowed_gateway_origins": ["https://gateway.example.com"]}}
+    )
+    service.gateway_transport = httpx.MockTransport(gateway)
+    created = service.create({**BODY, "backend": "archestra"}, user_id="alice", allow_shared=False)
+    found = service.discover(created.id, user_id="alice")
+    assert found is not None
+    assert [m["id"] for m in found["models"]] == ["openai:gpt-6-luna"]
+    assert paths == ["/v1/model-router/models"]
 
 
 def test_secret_is_encrypted_at_rest_and_readable_through_secrets(
