@@ -34,7 +34,11 @@ _DRIVE_LETTER = re.compile(r"^([A-Za-z]):")
 _RANK = {"DENY": 3, "ASK": 2, "ALLOW": 1}
 _PATCH_TOOL_NAMES = frozenset({"apply_patch", "applypatch"})
 _PATCH_PATH_LINE = re.compile(
-    r"^\*\*\*\s+(?:Add File|Update File|Delete File|Move to):\s*(?P<path>.+?)\s*$", re.M
+    r"^[ \t]*\*\*\*\s+(?:Add File|Update File|Delete File|Move to):\s*(?P<path>.+?)\s*$", re.M
+)
+# ``apply_patch`` run as a shell statement, e.g. ``apply_patch <<'EOF'`` or ``cd x && applypatch``.
+_SHELL_PATCH_HEAD = re.compile(
+    r"(?:^|[;&|(\n])\s*(?:\S*[\\/])?apply_?patch(?:\.exe)?(?=\s|<|$)", re.I
 )
 _PATCH_TEXT_KEYS = ("command", "input", "patch", "diff")
 _PATH_KEYS = ("path", "file_path", "notebook_path")
@@ -106,13 +110,35 @@ def _is_patch_tool(name: str) -> bool:
     return name.lower() in _PATCH_TOOL_NAMES
 
 
-def _patch_write_events(event: Mapping[str, Any]) -> list[_Event] | None:  # type: ignore[explicit-any]
-    """Derive one ``Write`` event per path of an ``apply_patch`` call."""
-    call = _tool_call(event)
-    if call is None or not _is_patch_tool(call[0]):
+def _shell_patch_text(arguments: Mapping[str, Any]) -> str | None:  # type: ignore[explicit-any]
+    """Return the text of a shell call that runs ``apply_patch``, or ``None``."""
+    command = shell_command(arguments)
+    if command is None:
         return None
-    paths = patch_paths(call[1]) or [_UNKNOWN_PATCH_PATH]
-    return [_derived_event(event, "Write", {"file_path": path}) for path in paths]
+    parts = [command] if isinstance(command, str) else command
+    if any(_SHELL_PATCH_HEAD.search(part) for part in parts):
+        return "\n".join(parts)
+    return None
+
+
+def _patch_write_events(event: Mapping[str, Any]) -> list[_Event] | None:  # type: ignore[explicit-any]
+    """Derive one ``Write`` event per path of an ``apply_patch`` call or shell statement."""
+    call = _tool_call(event)
+    if call is None:
+        return None
+    if _is_patch_tool(call[0]):
+        paths = patch_paths(call[1])
+    elif call[0] in SHELL_TOOLS | WINDOWS_SHELL_TOOLS:
+        text = _shell_patch_text(call[1])
+        if text is None:
+            return None
+        paths = list(dict.fromkeys(m.group("path") for m in _PATCH_PATH_LINE.finditer(text)))
+    else:
+        return None
+    return [
+        _derived_event(event, "Write", {"file_path": path})
+        for path in paths or [_UNKNOWN_PATCH_PATH]
+    ]
 
 
 def _annotated(verdict: _Verdict, command: str) -> _Verdict:

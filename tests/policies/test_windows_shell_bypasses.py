@@ -12,7 +12,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent.policies.builtins.github import github_policy
-from omnigent.policies.builtins.orchestration import blast_radius
+from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
 from omnigent.policies.builtins.working_dir import block_working_dir_changes
 from omnigent.policies.windows_shell import analyze_command
 from omnigent.policies.windows_wrappers import _windows_allowed_dirs
@@ -147,3 +147,34 @@ def test_working_dir_gate_reads_drive_switches_and_drive_spellings(
 )
 def test_windows_allowed_dirs_lists_each_spelling(entry: str, spellings: list[str]) -> None:
     assert _windows_allowed_dirs(entry) == list(dict.fromkeys(spellings))
+
+
+_INDENTED_PATCH = "*** Begin Patch\n  *** Update File: src/a.py\n\t*** Add File: ../escape.py\n"
+
+
+@pytest.mark.parametrize(
+    ("tool", "command", "expected"),
+    [
+        ("apply_patch", _INDENTED_PATCH, "DENY"),
+        ("Bash", f"apply_patch <<'EOF'\n{_INDENTED_PATCH}EOF", "DENY"),
+        ("Bash", f"cd repo && apply_patch <<'EOF'\n{_INDENTED_PATCH}EOF", "DENY"),
+        ("shell", ["apply_patch", _INDENTED_PATCH], "DENY"),
+        ("shell", ["bash", "-lc", f"applypatch <<'EOF'\n{_INDENTED_PATCH}EOF"], "DENY"),
+        ("Bash", "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: src/a.py\nEOF", "ALLOW"),
+        ("Bash", "apply_patch < change.patch", "DENY"),
+        ("Bash", "grep -rn apply_patch src", "ALLOW"),
+    ],
+)
+def test_worktree_guard_gates_apply_patch_paths_and_shell_statements(
+    tool: str, command: str | list[str], expected: str
+) -> None:
+    event = {"type": "tool_call", "data": {"name": tool, "arguments": {"command": command}}}
+    assert _result(worktree_guard()(event, {})) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: x.py\nEOF", "./bin/apply_patch.exe < p"],
+)
+def test_read_only_os_denies_apply_patch_through_a_shell(command: str) -> None:
+    assert _result(read_only_os()(_event("Bash", command), {})) == "DENY"
