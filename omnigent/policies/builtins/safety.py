@@ -937,8 +937,11 @@ def enforce_sandbox(
 # these as a multi-select checklist; authors never write raw regex.
 _PII_CATEGORY_PATTERNS: dict[str, _re.Pattern[str]] = {
     "ssn": _re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
-    "credit_card": _re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?!\d)"),
-    "email": _re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b"),
+    # A whole run of digit groups; _is_card_number checks each card-length window in it.
+    "credit_card": _re.compile(r"(?<!\d)\d(?:[ -]?\d){12,}(?!\d)"),
+    # Local part and domain are bounded (RFC 5321: 64 and 255) so a long run without
+    # an "@" is scanned in linear time.
+    "email": _re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Z|a-z]{2,}\b"),
     # Swedish personnummer / samordningsnummer: YYMMDD[-+]NNNN or YYYYMMDD[-+]?NNNN.
     "se_personnummer": _re.compile(r"(?<![\w+-])(?:\d{6}[-+]\d{4}|\d{8}[-+]?\d{4})(?!\w)"),
     # Swedish organisationsnummer: NNNNNN-NNNN.
@@ -995,8 +998,33 @@ def _is_real_date(year: int, month: int, day: int) -> bool:
 
 
 def _is_card_number(match: _re.Match[str]) -> bool:
-    digits = _re.sub(r"\D", "", match.group())
-    return 13 <= len(digits) <= 19 and _digits_pass_luhn(digits)
+    """Whether a 13 to 19 digit window of the run passes the Luhn check.
+
+    A window starts and ends at a separator or an end of the run, so a card number
+    next to a CVV, an expiry or another digit group is still found, while one long
+    unseparated number is checked only as a whole.
+    """
+    digits: list[int] = []
+    starts = [0]
+    for char in match.group():
+        if char.isdigit():
+            digits.append(int(char))
+        elif starts[-1] != len(digits):
+            starts.append(len(digits))
+    ends = {*starts[1:], len(digits)}
+    # prefix[p][k]: the Luhn sum of digits[:k] with the digits at even (p=0) or odd
+    # (p=1) indexes doubled. A window ending at ``end`` doubles indexes of parity end % 2.
+    prefix: tuple[list[int], list[int]] = ([0], [0])
+    for index, digit in enumerate(digits):
+        doubled = digit * 2 - 9 if digit > 4 else digit * 2
+        for parity in (0, 1):
+            value = doubled if index % 2 == parity else digit
+            prefix[parity].append(prefix[parity][-1] + value)
+    for start in starts:
+        for end in range(start + 13, start + 20):
+            if end in ends and (prefix[end % 2][end] - prefix[end % 2][start]) % 10 == 0:
+                return True
+    return False
 
 
 def _normalize_email_domains(domains: object) -> tuple[str, ...]:

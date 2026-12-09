@@ -6,6 +6,8 @@ belongs to a real person.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from omnigent.policies.builtins.safety import (
@@ -57,6 +59,57 @@ def test_credit_card_with_valid_checksum_is_denied(card: str) -> None:
 )
 def test_credit_card_with_bad_checksum_is_allowed(number: str) -> None:
     assert _verdict(f"ref {number}", ["credit_card"]) == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "card 4111 1111 1111 1111 123",
+        "card 4111 1111 1111 1111 12 27",
+        "card 4242424242424242 05/27 123",
+        "card 5555555555554444-123",
+        "order-4111111111111111",
+        "id 2026 12 4111 1111 1111 1111",
+        "4242-4242-4242-4242",
+    ],
+    ids=["cvv", "expiry", "glued-expiry", "dash-cvv", "after-dash", "leading-digits", "dashes"],
+)
+def test_credit_card_next_to_other_digits_is_denied(text: str) -> None:
+    assert _verdict(text, ["credit_card"]) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "build 20261207123456789012345",
+        "ids 1234 5678 9012 3456 7890",
+        "v-1234567890123",
+    ],
+    ids=["long-number", "digit-groups", "after-dash"],
+)
+def test_digit_runs_without_a_valid_card_window_are_allowed(text: str) -> None:
+    assert _verdict(text, ["credit_card"]) == "ALLOW"
+
+
+def test_long_digit_runs_are_checked_in_linear_time() -> None:
+    started = time.perf_counter()
+    assert _verdict("1 " * 100_000, ["credit_card"]) == "ALLOW"
+    assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a." * 100_000, "x@" + "a." * 100_000, ("a." * 32 + "@" + "a." * 127 + " ") * 600],
+    ids=["dotted-local-part", "dotted-domain", "repeated-near-misses"],
+)
+def test_email_scan_is_linear_in_the_text_length(text: str) -> None:
+    started = time.perf_counter()
+    assert _verdict(text, ["email"]) == "ALLOW"
+    assert time.perf_counter() - started < 1.0
+
+
+def test_email_after_a_long_dotted_local_part_is_found() -> None:
+    assert _verdict("a." * 100 + "dev@example.com", ["email"]) == "DENY"
 
 
 @pytest.mark.parametrize(
