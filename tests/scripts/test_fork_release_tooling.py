@@ -941,7 +941,14 @@ def test_bundle_assembly_ships_checksummed_constraints_after_the_wheels(tmp_path
     wheels.mkdir()
     (wheels / "first.whl").write_bytes(b"first")
     constraints = tmp_path / "constraints-source.txt"
-    constraints.write_text("requests==2.0.0\n", encoding="utf-8")
+    # The lock export lists the repository's own path packages; uv refuses them as constraints.
+    constraints.write_text(
+        "requests==2.0.0\n"
+        "file:///D:/a/omnigent/omnigent/sdks/python-client\n"
+        "-e ./sdks/ui-sdk\n"
+        "omnigent-client @ file:///D:/a/omnigent/omnigent/sdks/python-client\n",
+        encoding="utf-8",
+    )
     output = tmp_path / "bundle"
     sha = "e1714c416d2608f7bfd5bf4ea93ee81b108d7311"
 

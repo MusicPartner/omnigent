@@ -32,6 +32,21 @@ def _windows_text(path: Path, *, encoding: str) -> bytes:
     return text.replace("\r\n", "\n").replace("\n", "\r\n").encode(encoding)
 
 
+def named_constraints(text: str) -> str:
+    """Drop path, URL and editable lines: uv refuses unnamed requirements as constraints.
+
+    The lock export lists the repository's own path packages (the client SDKs) as
+    ``file:///...``; the bundle ships those as wheels, so they need no pin.
+    """
+    unnamed_prefixes = ("-e ", "--editable", "file:", "./", "../", ".\\")
+    kept = [
+        line
+        for line in text.splitlines()
+        if not line.strip().startswith(unnamed_prefixes) and " @ file:" not in line
+    ]
+    return "\n".join(kept) + ("\n" if kept else "")
+
+
 def assemble_bundle(
     repository_root: Path,
     wheels_directory: Path,
@@ -80,7 +95,7 @@ def assemble_bundle(
     ]
     if constraints_file is not None:
         # The installer pins dependencies to the lock with this file.
-        constraints_text = constraints_file.read_text(encoding="utf-8")
+        constraints_text = named_constraints(constraints_file.read_text(encoding="utf-8"))
         if not constraints_text.strip():
             raise BundleAssemblyError(f"Constraints file is empty: {constraints_file}")
         constraints_bytes = constraints_text.replace("\r\n", "\n").replace("\n", "\r\n").encode()
