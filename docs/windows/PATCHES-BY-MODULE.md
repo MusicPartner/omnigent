@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-290 patches on 125 upstream modules.
+302 patches on 130 upstream modules.
 
 ## `omnigent._platform`
 
@@ -511,6 +511,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `reap_orphaned_terminals` | `windows_terminals.py` | also reap orphaned psmux servers on Windows |
 | `_tmux_reports_target_gone` | `windows_terminals.py` | treat a dead psmux server as gone instead of probing it forever |
 | `subprocess` | `mux_proxies.py` | spawn the host multiplexer for literal tmux argv |
+| `terminal_pane_environment` | `credentials_fail_closed.py` | on Windows, unset and override every spelling of a pane's credential names |
 
 ## `omnigent.inner.windows_jobobject_sandbox`
 
@@ -593,6 +594,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `OpenClawAgentEntry.command_line` | `windows_cli_text.py` | quote setup command text for the Windows shell |
+
+## `omnigent.onboarding.provider_config`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `resolve_secret` | `credentials_fail_closed.py` | refuse a secret reference that resolves to an empty value |
 
 ## `omnigent.onboarding.secrets`
 
@@ -738,6 +745,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `GitFilesystemRegistry.get_baseline` | `windows_text_encoding.py` | decode a cp1252 file's committed baseline instead of U+FFFD |
 
+## `omnigent.runtime.harnesses._executor_adapter`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_normalize_tool_schemas` | `request_secret.py` | list the request_secret tool with a turn's Omnigent tools |
+| `ExecutorAdapter._stable_tool_executor` | `request_secret.py` | answer request_secret in the harness instead of dispatching it |
+
 ## `omnigent.runtime.harnesses.process_manager`
 
 | Name | Topic | Reason |
@@ -749,6 +763,16 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `build_policy_engine` | `server_sessions.py` | record whether a session's built-in OS shell runs PowerShell |
+
+## `omnigent.runtime.workflow`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_load_global_auth` | `credentials_fail_closed.py` | refuse a global auth.api_key that expands to an empty value |
+| `_build_cursor_spawn_env` | `credentials_fail_closed.py` | block a cursor spawn whose configured key is empty or cannot be read |
+| `_build_copilot_spawn_env` | `credentials_fail_closed.py` | block a copilot spawn whose configured key is empty or cannot be read |
+| `_build_antigravity_spawn_env` | `credentials_fail_closed.py` | block a antigravity spawn whose configured key is empty or cannot be read |
+| `_build_openai_agents_sdk_spawn_env` | `credentials_fail_closed.py` | block a openai_agents spawn whose configured key is empty or cannot be read |
 
 ## `omnigent.server._runner_transport`
 
@@ -799,6 +823,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_persist_session_for_uploaded_agent` | `project_connections_topic.py` | uploaded agents follow the project connection |
 | `_persist_stored_session_bundle` | `project_connections_topic.py` | uploaded agents follow the project connection |
+| `_resolve_elicitation` | `request_secret.py` | drop a request_secret answer from the stored verdicts |
 
 ## `omnigent.server.routes._workspace_validation`
 
@@ -836,6 +861,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_permission_mode_launch_options` | `project_connections_topic.py` | scheduled runs follow the project connection |
 | `run_copy_dropped_label_keys` | `project_connections_topic.py` | a run copied from a source session drops the source's routing labels |
+
+## `omnigent.spec.parser`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `expand_env_vars` | `credentials_fail_closed.py` | refuse a spec value that references a variable set to an empty value |
 
 ## `omnigent.stores.conversation_store.sqlalchemy_store`
 
@@ -897,6 +928,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_read_stdout_response` | `windows_os_env.py` | enforce the logical response limit on the stdout protocol |
+
+## `omnigent.tools.mcp`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `stdio_client` | `credentials_fail_closed.py` | on Windows, start a stdio MCP server with the spec's spelling of each env name |
 
 ## `omnigent.update_check`
 
