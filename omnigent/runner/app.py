@@ -1721,6 +1721,8 @@ def create_runner_app(
     # Server pending IDs owned by each session's current turn, including injections.
     _turn_pending_ids: dict[str, set[str]] = {}
     _interrupted_sessions: set[str] = set()
+    # Sessions whose turn is being cancelled by delete_session (an expected cancel).
+    _deleting_sessions: set[str] = set()
     app.state.interrupted_sessions = _interrupted_sessions
     # Desynced conversations; cleared when a fresh turn binds.
     _desynced_sessions: set[str] = set()
@@ -4264,9 +4266,13 @@ def create_runner_app(
         turn_task = _active_turns.pop(session_id, None)
         if turn_task is not None and isinstance(turn_task, asyncio.Task):
             _log_turn_cancellation_request(session_id, "session_delete")
+            _deleting_sessions.add(session_id)
             turn_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await turn_task
+            try:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await turn_task
+            finally:
+                _deleting_sessions.discard(session_id)
         await mcp_execution_registry.cancel_session(session_id)
         await cancel_session_questions(session_id)
         _session_message_buffers.pop(session_id, None)
@@ -6309,6 +6315,7 @@ def create_runner_app(
                 _cancel_level = turn_cancel_log_level(
                     interrupt_marked=conv in _interrupted_sessions,
                     desync_marked=conv in _desynced_sessions,
+                    session_deleted=conv in _deleting_sessions,
                 )
                 _logger.log(
                     _cancel_level,

@@ -27,6 +27,7 @@ from omnigent.policies.windows_shell import (
     to_posix_path,
     uses_powershell_syntax,
 )
+from omnigent.policies.windows_shell_writes import shell_write_targets
 
 logger = logging.getLogger(__name__)
 
@@ -404,7 +405,7 @@ def _forward_slash_paths(arguments: dict[str, Any]) -> dict[str, Any]:  # type: 
 
 
 def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
-    """Make ``worktree_guard`` accept in-tree ``\\`` paths and gate ``apply_patch`` paths."""
+    """Make ``worktree_guard`` accept in-tree ``\\`` paths and gate patch and shell writes."""
 
     def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
         del options
@@ -424,6 +425,16 @@ def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
             call = _tool_call(event)
             if call is None:
                 return evaluator(event, *rest)
+            command = (
+                shell_command(call[1]) if call[0] in SHELL_TOOLS | WINDOWS_SHELL_TOOLS else None
+            )
+            if command is not None:
+                # A shell write (redirection, Set-Content, cp) is judged like a Write tool.
+                verdict = evaluator(event, *rest)
+                for path in shell_write_targets(command):
+                    write = _derived_event(event, "Write", _forward_slash_paths({"path": path}))
+                    verdict = _strictest(verdict, evaluator(write, *rest))
+                return verdict
             return evaluator(_derived_event(event, call[0], _forward_slash_paths(call[1])), *rest)
 
         return wrapped
