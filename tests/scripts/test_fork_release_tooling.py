@@ -352,6 +352,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Verify inspected Windows bundle provenance before upload",
         "Verify inspected Windows desktop provenance before upload",
         "Upstream-compatibility seam regressions",
+        "Claude native main, bridge and forwarder suites",
         "Broader Windows sweep summary",
     }
     changed_commands = {
@@ -387,6 +388,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             "Audit executed Windows startup contract identities",
             "Upload real Windows status fallback evidence",
             "Upstream-compatibility seam regressions",
+            "Claude native main, bridge and forwarder suites",
             "Broader Windows sweep summary",
         ],
         "build-windows-artifact": [
