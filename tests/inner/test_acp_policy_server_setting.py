@@ -34,16 +34,29 @@ def clean_state() -> Iterator[None]:
     [
         ({"acp_policy": {"all_tools": True}}, True),
         ({"acp_policy": {"all_tools": False}}, False),
-        ({"acp_policy": {"all_tools": "true"}}, False),
-        ({"acp_policy": {}}, False),
-        ({"acp_policy": "on"}, False),
-        ({}, False),
+        ({"acp_policy": {}}, None),
+        ({"acp_policy": None}, None),
+        ({}, None),
     ],
 )
-def test_config_key_is_on_only_for_a_boolean_true(
-    config: dict[str, object], expected: bool
+def test_config_key_reads_a_boolean_or_nothing(
+    config: dict[str, object], expected: bool | None
 ) -> None:
-    assert setting.config_enabled(config) is expected
+    assert setting.config_value(config) is expected
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"acp_policy": {"all_tools": "true"}},
+        {"acp_policy": {"all_tools": 1}},
+        {"acp_policy": "on"},
+        {"acp_policy": True},
+    ],
+)
+def test_non_boolean_config_key_stops_server_start(config: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match=r"acp_policy\.all_tools"):
+        setting.server_launch_value(True, config)
 
 
 def test_enabled_config_still_parses_the_server_default_policies() -> None:
@@ -51,7 +64,7 @@ def test_enabled_config_still_parses_the_server_default_policies() -> None:
 
     # The ``policies`` section holds named default policies, so the setting must live outside it.
     config = {"acp_policy": {"all_tools": True}, "policies": {}}
-    assert setting.config_enabled(config) is True
+    assert setting.config_value(config) is True
     assert parse_default_policies(config.get("policies")) == []
 
 
@@ -139,13 +152,22 @@ def test_route_reports_the_effective_value() -> None:
         # Upgrading from a release where each host's flag decided: no key keeps that behaviour.
         (True, {}, None),
         (False, {}, None),
-        (True, {"acp_policy": {"all_tools": "yes"}}, None),
         (True, {"acp_policy": {"all_tools": True}}, True),
         (True, {"acp_policy": {"all_tools": False}}, False),
-        (False, {"acp_policy": {"all_tools": True}}, False),
+        # With the server feature off each host's flag decides, whatever the key says.
+        (False, {"acp_policy": {"all_tools": True}}, None),
+        (False, {"acp_policy": {"all_tools": False}}, None),
     ],
 )
 def test_server_sends_a_value_only_when_the_config_sets_the_key(
     feature_on: bool, config: dict[str, object], expected: bool | None
 ) -> None:
     assert setting.server_launch_value(feature_on, config) is expected
+
+
+def test_key_ignored_with_the_feature_off_logs_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger=setting.logger.name):
+        setting.server_launch_value(False, {"acp_policy": {"all_tools": True}})
+        setting.server_launch_value(True, {"acp_policy": {"all_tools": True}})
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert "acp_policy.all_tools" in caplog.records[0].getMessage()

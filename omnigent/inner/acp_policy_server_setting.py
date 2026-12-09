@@ -1,11 +1,11 @@
 """The server's choice on sending every Copilot CLI tool call to policies.
 
 The server operator decides, not each host. The server reads ``acp_policy.all_tools``
-from its config file (default off); the effective value is that key AND the
-``acp_policy_all_tools`` release feature. The server sends the value to each host when it
-launches a runner, the host stamps it into the runner's environment
-(``OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS``), and the runner uses it instead of its own
-``OMNIGENT_FEATURES``. A runner that gets no value (an older server) keeps the host flag.
+from its config file; while the server's ``acp_policy_all_tools`` release feature is on,
+that key decides. The server sends the value to each host when it launches a runner, the
+host stamps it into the runner's environment (``OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS``),
+and the runner uses it instead of its own ``OMNIGENT_FEATURES``. A runner that gets no
+value (key unset, server feature off, or an older server) keeps the host flag.
 Standard library only.
 """
 
@@ -26,23 +26,40 @@ _server_value: bool | None = None
 _logged_source: str | None = None
 
 
-def config_enabled(config: Mapping[str, object]) -> bool:
-    """Read ``acp_policy.all_tools`` from the server config; absent or not a boolean is off."""
-    return config_value(config) is True
-
-
 def config_value(config: Mapping[str, object]) -> bool | None:
-    """``acp_policy.all_tools`` when the server config sets it to a boolean, else ``None``."""
+    """``acp_policy.all_tools`` from the server config, ``None`` when absent.
+
+    :raises ValueError: the key is not a boolean, or its section is not a mapping.
+    """
     section = config.get(CONFIG_SECTION)
-    value = section.get(CONFIG_KEY) if isinstance(section, Mapping) else None
-    return value if isinstance(value, bool) else None
+    if section is None:
+        return None
+    value = section.get(CONFIG_KEY) if isinstance(section, Mapping) else section
+    if isinstance(section, Mapping) and (value is None or isinstance(value, bool)):
+        return value
+    raise ValueError(
+        f"{CONFIG_SECTION}.{CONFIG_KEY} in the server config must be true or false, not {value!r}"
+    )
 
 
 def server_launch_value(feature_on: bool, config: Mapping[str, object]) -> bool | None:
-    """What the server sends to runners: ``None`` (each host's flag decides, as before) when
-    the config does not set the key, else the key AND the release feature."""
+    """What the server sends to runners; ``None`` lets each host's flag decide.
+
+    The config key decides only while the release feature is on. A key set while the
+    feature is off is ignored with a warning.
+
+    :raises ValueError: the config key is not a boolean.
+    """
     value = config_value(config)
-    return None if value is None else feature_on and value
+    if value is not None and not feature_on:
+        logger.warning(
+            "%s.%s is set but the server feature %s is off; each host's own flag decides",
+            CONFIG_SECTION,
+            CONFIG_KEY,
+            "acp_policy_all_tools",
+        )
+        return None
+    return value
 
 
 def configure_server(value: bool | None) -> None:

@@ -269,8 +269,9 @@ map an area, remove it here in the same change.
   `acp_policy_all_tools` (every Copilot CLI tool call reaches TOOL_CALL policies).
   Set `runner_pool` in the host's `OMNIGENT_FEATURES`. `acp_policy_all_tools` is decided by
   the server: the flag on the server plus `acp_policy.all_tools: true` in its config,
-  sent to runners at launch (Admin settings > General shows it); an older server leaves
-  the host's own flag in charge. Neither is in `/v1/info`.
+  sent to runners at launch (Admin settings > General shows it). With the key unset, the
+  server flag off, or an older server, the host's own flag stays in charge. Neither is in
+  `/v1/info`.
 - Integrations, extensions, and remote sandboxes: `omnigent integration`,
   `omnigent extensions`, `omnigent sandbox`
 
