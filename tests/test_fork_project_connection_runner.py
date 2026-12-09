@@ -1,0 +1,114 @@
+"""A runner reading the session snapshot drops routing only when the server says it is off."""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+import httpx
+import pytest
+
+from omnigent._fork.project_connection_runner import (
+    server_says_connections_off,
+    wrap_fetch_native_launch_snapshot,
+    wrap_load_legacy_claude_launch_metadata,
+)
+from omnigent.runner.native import orchestration
+
+ROUTED = {
+    "omnigent.project_connection": "codex+isolated",
+    "omnigent.managed_connection": "c" * 32,
+    "team": "a",
+}
+ARGS = ["--profile", "omnigent_project", "--search"]
+
+
+def _client(info: Any, status: int = 200) -> httpx.AsyncClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/info"
+        if isinstance(info, Exception):
+            raise info
+        return httpx.Response(status, json=info)
+
+    return httpx.AsyncClient(
+        base_url="https://x.example.com", transport=httpx.MockTransport(handler)
+    )
+
+
+@pytest.mark.parametrize(
+    ("info", "status", "off"),
+    [
+        ({"features": {"project_connections": False}}, 200, True),
+        ({"features": {"project_connections": True}}, 200, False),
+        ({"features": {}}, 200, False),
+        ({}, 200, False),
+        ({"features": {"project_connections": False}}, 503, False),
+        (httpx.ConnectError("down"), 200, False),
+    ],
+)
+async def test_only_an_explicit_off_counts(info: Any, status: int, off: bool) -> None:
+    async with _client(info, status) as client:
+        assert await server_says_connections_off(client) is off
+    assert await server_says_connections_off(None) is False
+
+
+async def _snapshot(**_: Any) -> dict[str, Any]:
+    return {"labels": dict(ROUTED), "terminal_launch_args": list(ARGS), "model_override": "m"}
+
+
+async def test_a_snapshot_drops_routing_when_the_server_says_off() -> None:
+    fetch = wrap_fetch_native_launch_snapshot(_snapshot, None)
+    async with _client({"features": {"project_connections": False}}) as client:
+        snapshot = await fetch(server_client=client, session_id="s", runtime_label="Codex")
+    assert snapshot["labels"] == {"team": "a"}
+    assert snapshot["terminal_launch_args"] == ["--search"]
+    assert snapshot["model_override"] == "m"
+
+
+@pytest.mark.parametrize(
+    "info", [{"features": {"project_connections": True}}, httpx.ConnectError("down")]
+)
+async def test_a_snapshot_keeps_routing_unless_the_server_says_off(info: Any) -> None:
+    fetch = wrap_fetch_native_launch_snapshot(_snapshot, None)
+    async with _client(info) as client:
+        snapshot = await fetch(server_client=client, session_id="s", runtime_label="Codex")
+    assert snapshot["labels"] == ROUTED and snapshot["terminal_launch_args"] == ARGS
+
+
+async def test_an_unrouted_snapshot_never_asks_the_server() -> None:
+    async def plain(**_: Any) -> dict[str, Any]:
+        return {"labels": {"team": "a"}}
+
+    fetch = wrap_fetch_native_launch_snapshot(plain, None)
+    async with _client(AssertionError("no /v1/info call")) as client:
+        assert (await fetch(server_client=client))["labels"] == {"team": "a"}
+
+
+@dataclasses.dataclass(frozen=True)
+class _Metadata:
+    terminal_launch_args: list[str] | None
+    project_connection: str | None
+    managed_connection: str | None
+
+
+@pytest.mark.parametrize(("off", "routed"), [(True, False), (False, True)])
+async def test_claude_metadata_without_an_envelope_follows_the_server(
+    off: bool, routed: bool
+) -> None:
+    async def legacy(server_client: Any, session_id: str) -> _Metadata:
+        return _Metadata(["--settings", "/p/settings.json", "--verbose"], "claude", "c" * 32)
+
+    load = wrap_load_legacy_claude_launch_metadata(legacy, None)
+    async with _client({"features": {"project_connections": not off}}) as client:
+        metadata = await load(client, "s")
+    if routed:
+        assert metadata.project_connection == "claude"
+        assert metadata.terminal_launch_args == ["--settings", "/p/settings.json", "--verbose"]
+    else:
+        assert metadata.project_connection is None and metadata.managed_connection is None
+        assert metadata.terminal_launch_args == ["--verbose"]
+
+
+def test_the_runner_snapshot_paths_are_patched() -> None:
+    for name in ("_fetch_native_launch_snapshot", "_load_legacy_claude_launch_metadata"):
+        assert hasattr(getattr(orchestration, name), "__wrapped__"), name

@@ -57,6 +57,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_project_connection_models.py',
     'tests/test_fork_project_connection_create.py',
     'tests/test_fork_project_connection_launch.py',
+    'tests/test_fork_project_connection_runner.py',
     'tests/test_project_binding.py',
     'tests/test_project_config_isolation.py',
     'tests/runtime/policies/test_fork_policy_project_context.py',

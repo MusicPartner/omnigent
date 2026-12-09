@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from omnigent.project_connections import (
@@ -27,6 +27,7 @@ from omnigent.project_connections import (
 _server_enabled: bool | None = None
 
 _SELECTORS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
+_ROUTING_KEYS = (PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY)
 
 
 def configure_server(enabled: bool | None) -> None:
@@ -64,25 +65,34 @@ def without_selector_args(args: Sequence[str], family: str | None) -> list[str]:
     return kept
 
 
+def is_routed(labels: Mapping[str, str] | None) -> bool:
+    """Whether *labels* carry a project connection's routing."""
+    return labels is not None and any(key in labels for key in _ROUTING_KEYS)
+
+
+def without_routing(
+    labels: Mapping[str, str], args: Sequence[str] | None
+) -> tuple[dict[str, str], list[str] | None]:
+    """*labels* and *args* with the connection routing removed.
+
+    :param labels: The session's labels, e.g. ``{"omnigent.project_connection": "codex"}``.
+    :param args: The session's stored launch args, or ``None``.
+    :returns: The labels without the routing keys and the args without the selector.
+    """
+    family, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
+    kept = {key: value for key, value in labels.items() if key not in _ROUTING_KEYS}
+    return kept, without_selector_args(args, family) if args is not None else None
+
+
 def inert_launch(conversation: Any) -> Any:
     """A copy of *conversation* without its connection routing, or *conversation* itself.
 
     :param conversation: The session's ``Conversation``.
     """
-    labels = conversation.labels or {}
-    if PROJECT_CONNECTION_LABEL_KEY not in labels and MANAGED_CONNECTION_LABEL_KEY not in labels:
+    if not is_routed(conversation.labels):
         return conversation
-    family, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
-    args = conversation.terminal_launch_args
-    return dataclasses.replace(
-        conversation,
-        labels={
-            key: value
-            for key, value in labels.items()
-            if key not in (PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY)
-        },
-        terminal_launch_args=without_selector_args(args, family) if args is not None else None,
-    )
+    labels, args = without_routing(conversation.labels, conversation.terminal_launch_args)
+    return dataclasses.replace(conversation, labels=labels, terminal_launch_args=args)
 
 
 def wrap_create_app(original: Any, _module: Any) -> Any:

@@ -138,3 +138,37 @@ register(
         "the project connection labels are server-owned",
     )
 )
+
+
+def _fetch_native_launch_snapshot(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_runner
+
+    return project_connection_runner.wrap_fetch_native_launch_snapshot(original, module)
+
+
+def _load_legacy_claude_launch_metadata(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_runner
+
+    return project_connection_runner.wrap_load_legacy_claude_launch_metadata(original, module)
+
+
+_NATIVE_ORCHESTRATION = "omnigent.runner.native.orchestration"
+
+register(
+    Patch(
+        _NATIVE_ORCHESTRATION,
+        "_fetch_native_launch_snapshot",
+        _fetch_native_launch_snapshot,
+        "7e60e08b0617adcb",
+        "a snapshot read ignores routing the server reports off",
+    )
+)
+register(
+    Patch(
+        _NATIVE_ORCHESTRATION,
+        "_load_legacy_claude_launch_metadata",
+        _load_legacy_claude_launch_metadata,
+        "8d0aeb0e13087bf2",
+        "a snapshot read ignores routing the server reports off",
+    )
+)
