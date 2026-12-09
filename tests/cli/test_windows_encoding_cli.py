@@ -177,13 +177,3 @@ def test_secret_files_are_owner_only_and_fail_closed(
     assert onboarding_secrets._read_secrets_file() == {"anthropic": f"sk-{SWEDISH}"}
     with pytest.raises(OSError, match="owner-only"):
         accounts_secret.load_or_generate_cookie_secret(tmp_path / "other")
-
-
-def test_decorated_token_lock_upstream_is_unchanged() -> None:
-    from omnigent import cli_auth
-    from omnigent._fork import patches
-
-    original = getattr(
-        cli_auth._token_file_lock, patches._ORIGINAL_ATTR, cli_auth._token_file_lock
-    )
-    assert patches.fingerprint(original) == "dc7ae3bd8c98b495"

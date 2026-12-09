@@ -25,6 +25,7 @@ from omnigent.git_providers.azure_devops_server import (
     repo_from_segments,
     server_hosts,
 )
+from omnigent.git_providers.azure_devops_server_config import STAMP_ENV_VAR
 from omnigent.runner.azure_devops_client import (
     AzureDevOpsClient,
     AzureDevOpsError,
@@ -49,6 +50,8 @@ def configured(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv(HOSTS_ENV, "devops.example.com/tfs")
     monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
     monkeypatch.delenv("AZURE_DEVOPS_EXT_PAT", raising=False)
+    # A launch stamp from the surrounding server must not add hosts.
+    monkeypatch.delenv(STAMP_ENV_VAR, raising=False)
     reset_for_tests()
     yield
     reset_for_tests()

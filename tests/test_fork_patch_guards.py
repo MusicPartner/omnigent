@@ -61,7 +61,9 @@ def test_no_second_rebinding_in_upstream_file(patch: patches.Patch) -> None:
         f"{patch.module} rebinds {patch.attr} itself; the registry is the only seam"
     )
     if "." not in patch.attr:
-        decorated = rf"^@\w+(\.\w+)*\n(async )?def {re.escape(patch.attr)}\("
+        # A contextmanager wrapper unwraps to its source, so the fingerprint pins it.
+        decorator = r"@(?!(contextlib\.)?contextmanager\n)\w+(\.\w+)*"
+        decorated = rf"^{decorator}\n(async )?def {re.escape(patch.attr)}\("
         assert not re.search(decorated, source, re.MULTILINE)
 
 

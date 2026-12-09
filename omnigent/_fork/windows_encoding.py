@@ -60,7 +60,7 @@ register(
         "omnigent.cli_auth",
         "_token_file_lock",
         _token_file_lock,
-        None,  # decorated upstream; pinned in tests/cli/test_windows_encoding_cli.py
+        "82d465548be406e3",
         "serialise token refreshes across processes with a file lock on Windows",
     )
 )

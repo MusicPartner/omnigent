@@ -33,12 +33,17 @@ V024_BRANCH = "windows-parity/v0.24-integration"
 V024_MARKER_BASELINE = "0814a5599d516862ab6e1bfd5e5c09a31f76c559"
 V024_ISOLATION_SOURCE = "5a14531b226016f0dcaaf5d07593b85a9d0481f0"
 RUNNER_PINS = {"ubuntu-latest": "ubuntu-24.04", "windows-latest": "windows-2025"}
-_V023_REF_CLAUSE = f" || github.ref == 'refs/heads/{V023_BRANCH}'"
-_V024_REF_CLAUSE = f" || github.ref == 'refs/heads/{V024_BRANCH}'"
+# The one branch rule every fork gate uses; it also holds on pull requests (base branch).
+BRANCH_GATE = "startsWith(github.base_ref || github.ref_name, 'windows-parity/')"
+_ISOLATION_GATE = "github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5'"
+_OLD_REF_GATE = re.compile(r"github\.ref == '[^']+'(?: \|\| github\.ref == '[^']+')*")
 
 
 def _normalize_workflow(value):
-    """Map the deliberate runner-image pins and drop the v0.23 and v0.24 gate additions."""
+    """Map the runner-image pins and fold every branch gate into one canonical clause.
+
+    The immutable e1714 workflow gates on exact refs; the fork gates on the shared prefix rule.
+    """
     if isinstance(value, dict):
         return {key: _normalize_workflow(item) for key, item in value.items()}
     if isinstance(value, list):
@@ -46,9 +51,10 @@ def _normalize_workflow(value):
             _normalize_workflow(item) for item in value if item not in (V023_BRANCH, V024_BRANCH)
         ]
     if isinstance(value, str):
-        value = RUNNER_PINS.get(value, value).replace(_V023_REF_CLAUSE, "")
-        value = value.replace(_V024_REF_CLAUSE, "")
+        value = RUNNER_PINS.get(value, value).replace(BRANCH_GATE, _ISOLATION_GATE)
+        value = _OLD_REF_GATE.sub(_ISOLATION_GATE, value)
         value = re.sub(r"\((github\.ref == '[^']+')\)", r"\1", value)
+        value = value.replace('"$RELEASE_REF"', '"$GITHUB_REF"')
         for label, pin in RUNNER_PINS.items():
             value = value.replace(f"'{label}'", f"'{pin}'")
     return value
@@ -137,6 +143,18 @@ def test_audit_selects_the_fixture_matching_each_baseline_sha(
         _audit.audit_repository(ROOT, baseline, other)
 
 
+def _assert_gates_use_the_branch_rule(raw: dict) -> None:
+    """No gate compares ``github.ref`` (false on pull requests); the shared rule is used."""
+    gated = 0
+    for job_name, job in raw["jobs"].items():
+        conditions = [(job_name, job.get("if", ""))]
+        conditions += [(step.get("name"), step.get("if", "")) for step in job["steps"]]
+        for name, condition in conditions:
+            assert "github.ref ==" not in condition, (job_name, name)
+            gated += BRANCH_GATE in condition
+    assert gated == 14
+
+
 def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
     manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
     assert manifest["V023_ISOLATION_SOURCE_SHA"] == V023_ISOLATION_SOURCE
@@ -156,13 +174,7 @@ def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
     # Fork validation runs by manual dispatch only, never on push.
     assert "push" not in raw["on"]
     assert "workflow_dispatch" in raw["on"]
-    isolation = "refs/heads/windows-parity/v0.20-isolation-p3-p5"
-    for job_name, job in raw["jobs"].items():
-        gates = [(job_name, job.get("if", ""))]
-        gates += [(step.get("name"), step.get("if", "")) for step in job["steps"]]
-        for name, condition in gates:
-            if isolation in condition:
-                assert f"refs/heads/{V023_BRANCH}" in condition, (job_name, name)
+    _assert_gates_use_the_branch_rule(raw)
     audit_step = next(
         step
         for step in raw["jobs"]["terminal-preparation-contracts"]["steps"]
@@ -204,12 +216,7 @@ def test_v024_profile_inputs_and_gates_mirror_the_v023_branch() -> None:
     raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     assert "push" not in raw["on"]
     assert "workflow_dispatch" in raw["on"]
-    for job_name, job in raw["jobs"].items():
-        gates = [(job_name, job.get("if", ""))]
-        gates += [(step.get("name"), step.get("if", "")) for step in job["steps"]]
-        for name, condition in gates:
-            if f"refs/heads/{V023_BRANCH}" in condition:
-                assert f"refs/heads/{V024_BRANCH}" in condition, (job_name, name)
+    _assert_gates_use_the_branch_rule(raw)
     steps = raw["jobs"]["terminal-preparation-contracts"]["steps"]
     audit_step = next(
         step
@@ -427,6 +434,9 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         if job_name == "windows-native":
             candidate_env.pop("PSMUX_VERSION")
         if job_name == "terminal-preparation-contracts":
+            assert candidate_env.pop("RELEASE_REF") == (
+                "refs/heads/${{ github.base_ref || github.ref_name }}"
+            )
             baseline_env = {
                 key: value for key, value in baseline_env.items() if key not in moved_inputs
             }
@@ -1011,3 +1021,56 @@ def test_a_posix_marker_may_live_in_the_fork_plugin_but_not_nowhere() -> None:
     targets = _audit.plugin_posix_targets(plugin)
 
     assert _audit.audit_source_pair(path, source, source, fixture, targets) == 1
+
+
+# Fork-added tests that no CI job runs on purpose, with the reason.
+_MANUAL_FORK_TESTS = {
+    "tests/e2e_ui/windows/test_psmux_terminal_evidence.py": "writes browser evidence, gated by "
+    "OMNIGENT_WINDOWS_EVIDENCE",
+    "tests/terminals/test_real_claude_windows_capture.py": "needs an installed claude.exe, gated "
+    "by OMNIGENT_REAL_CLAUDE_EXE",
+}
+# Directories the broader Windows sweep runs whole.
+_SWEPT_TEST_DIRECTORIES = ("tests/inner/", "tests/runtime/harnesses/")
+
+
+def _selected_test_targets() -> set[str]:
+    """Every test path a job passes to pytest, from the workflow, safe-pytest script and groups."""
+    sources = [
+        step.get("run", "")
+        for job in _load_workflow()["jobs"].values()
+        for step in job["steps"]
+        if "pytest" in step.get("run", "") and "ruff check" not in step.get("run", "")
+    ]
+    sources.append((ROOT / "scripts" / "windows_safe_pytest.ps1").read_text(encoding="utf-8"))
+    sources.append((CI / "release-test-groups.json").read_text(encoding="utf-8"))
+    return {
+        token.split("::")[0]
+        for source in sources
+        for token in re.findall(r"tests/[\w/.\-]+(?:::[\w\[\]\-.]+)?", source)
+    }
+
+
+def test_every_fork_added_test_file_is_selected_by_a_ci_job() -> None:
+    """A fork test file outside every job runs nowhere, so its failures never surface.
+
+    Fork-added means present now but absent from the upstream release the fork builds on
+    (the pinned v0.24 baseline), so a new file needs no naming convention.
+    """
+    upstream = set(
+        subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", V024_MARKER_BASELINE, "--", "tests"],
+            cwd=ROOT,
+            text=True,
+        ).split()
+    )
+    current = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("test_*.py")}
+    selected = _selected_test_targets()
+    unselected = sorted(
+        path
+        for path in current - upstream - set(_MANUAL_FORK_TESTS)
+        if path not in selected and not path.startswith(_SWEPT_TEST_DIRECTORIES)
+    )
+    assert not unselected, f"fork test files no CI job runs (add them or allow-list): {unselected}"
+    assert set(_MANUAL_FORK_TESTS) <= current - upstream
+    assert not set(_MANUAL_FORK_TESTS) & selected

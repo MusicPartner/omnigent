@@ -78,7 +78,8 @@ def test_sandbox_launcher_cmd_runs_with_non_ascii_interpreter_path(
     monkeypatch.setattr(sys, "executable", str(interpreter))
     source = tmp_path / "launcher"
     source.write_text("#!/bin/sh\nprint('ok')\n", encoding="utf-8")
+    monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "cmd")
     create = windows_sandbox_launcher.wrap_exec_launcher(lambda *args, **kwargs: str(source))
-    completed = subprocess.run([create()], capture_output=True, check=False)
+    completed = subprocess.run([create(sandbox=None)], capture_output=True, check=False)
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == b"ok"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,6 +54,23 @@ def test_every_entry_resolves_to_a_real_test(entry: registry.MarkerEntry) -> Non
     if test_part:
         name = test_part.split("[", 1)[0]
         assert name in _defined_names(path), f"registry test is gone: {entry.target}"
+
+
+def test_every_parametrized_entry_is_a_collected_case() -> None:
+    """A renamed or removed case id would leave its entry marking nothing."""
+    cases = [e.target for e in registry.MARKER_ENTRIES if "[" in e.target.partition("::")[2]]
+    files = sorted({target.partition("::")[0] for target in cases})
+    collected = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *files],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    ).stdout.splitlines()
+    nodes = {line.strip() for line in collected}
+    missing = [target for target in cases if target not in nodes]
+    assert not missing, f"registry case ids that no test collects: {missing}"
 
 
 @pytest.mark.parametrize(
