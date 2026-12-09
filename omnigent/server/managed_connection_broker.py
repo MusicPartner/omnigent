@@ -50,7 +50,8 @@ async def resolve_managed_connection(
         return {
             "connection": connection.id,
             "base_url": connection.base_url,
-            "models": [dict(m) for m in connection.models],
+            "anthropic_base_url": connection.anthropic_base_url,
+            "models": connection.delivered_models(),
             "harnesses": list(connection.harnesses),
             "api_key": secrets.api_key,
         }

@@ -114,7 +114,8 @@ def test_archestra_lists_the_router_and_enriches_with_the_reporting_key() -> Non
     )
     # Both endpoints declared: the family decides (Claude speaks Chat Completions).
     assert haiku.wire_api == "chat"
-    assert haiku.harnesses == ("claude", "copilot")
+    # github-copilot:claude-* is not served over the Anthropic Messages API.
+    assert haiku.harnesses == ("copilot",)
     assert models["openai:gpt-6-luna"].harnesses == ("codex", "copilot")
     assert models["github-copilot:gemini-4-argon"].harnesses == ("copilot",)
     assert found.warnings == ()
@@ -330,6 +331,48 @@ def test_a_model_test_calls_its_api_once(
     assert request.headers["authorization"] == f"Bearer {KEY}"
     assert ("anthropic-version" in request.headers) is (api == "messages")
     assert KEY not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("backend", "model", "sent", "path"),
+    [
+        (
+            "archestra",
+            "anthropic:claude-haiku-5-5",
+            "claude-haiku-5-5",
+            "/v1/anthropic/v1/messages",
+        ),
+        ("litellm", "heroma/claude-haiku-5-5", "heroma/claude-haiku-5-5", "/v1/messages"),
+    ],
+)
+def test_a_messages_test_uses_the_anthropic_url_and_model_name(
+    backend: str, model: str, sent: str, path: str
+) -> None:
+    gateway = FakeGateway({path: _echo(200, {"content": [{"type": "text", "text": "OK"}]})})
+    anthropic_url = ORIGIN + ("/v1/anthropic" if backend == "archestra" else "")
+    target = GatewayTarget(
+        ORIGIN, ORIGIN + "/v1/model-router", backend, KEY, anthropic_base_url=anthropic_url
+    )
+    result = run_model_test(target, model, "messages", policy=POLICY, transport=gateway.transport)
+    assert (result["ok"], result["path"]) == (True, path)
+    assert json.loads(gateway.requests[0].content)["model"] == sent
+
+
+def test_archestra_offers_only_anthropic_provider_models_to_claude() -> None:
+    listed = {
+        "data": [
+            {"id": "anthropic:claude-haiku-5-5", "owned_by": "anthropic"},
+            {"id": "github-copilot:claude-haiku-5", "owned_by": "github-copilot"},
+        ]
+    }
+    gateway = FakeGateway({"/v1/model-router/models": (200, listed)})
+    discovery = discover_models(
+        _target("archestra", "/v1/model-router"), policy=POLICY, transport=gateway.transport
+    )
+    models = _by_id(discovery.models)
+    assert "claude" in models["anthropic:claude-haiku-5-5"].harnesses
+    assert "claude" not in models["github-copilot:claude-haiku-5"].harnesses
+    assert "copilot" in models["github-copilot:claude-haiku-5"].harnesses
 
 
 def test_a_403_is_an_access_problem_not_an_api_mismatch() -> None:

@@ -110,6 +110,50 @@ def effective_route(backend: str, gateway_url: str, route: str) -> str:
     return ARCHESTRA_ROUTE
 
 
+_GATEWAY_ROUTE = re.compile(r"/v1(/.*)?$")
+#: Archestra's Anthropic proxy, below the gateway root; Claude Code appends ``/v1/messages``.
+ARCHESTRA_ANTHROPIC_ROUTE = "/v1/anthropic"
+_ARCHESTRA_PROFILE_ROUTE = re.compile(
+    rf"^{re.escape(ARCHESTRA_ROUTE)}/([0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}})$",
+    re.IGNORECASE,
+)
+
+
+def gateway_root(gateway_url: str) -> str:
+    """The gateway's root, without an inference route such as ``/v1/model-router``."""
+    return _GATEWAY_ROUTE.sub("", gateway_url.rstrip("/"))
+
+
+def anthropic_base_url(backend: str, gateway_url: str, route: str) -> str:
+    """The base URL Claude Code calls, which appends ``/v1/messages`` to it.
+
+    Archestra's model router serves only OpenAI APIs; its Anthropic proxy is
+    ``<root>/v1/anthropic``, or ``<root>/v1/anthropic/<profile id>`` when the
+    route names an agent by UUID (router and proxy share the profile id space).
+    LiteLLM and generic gateways serve ``/v1/messages`` at their root.
+
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param gateway_url: e.g. ``"https://gateway.example.com"``.
+    :param route: The stored route, e.g. ``""`` or ``"/v1/model-router/<agent UUID>"``.
+    """
+    root = gateway_root(gateway_url)
+    if backend != "archestra":
+        return root
+    profile = _ARCHESTRA_PROFILE_ROUTE.match(effective_route(backend, gateway_url, route))
+    return f"{root}{ARCHESTRA_ANTHROPIC_ROUTE}" + (f"/{profile.group(1)}" if profile else "")
+
+
+def anthropic_model_name(backend: str, model_id: str) -> str:
+    """The model name Claude Code sends: Archestra's proxy takes the bare name.
+
+    LiteLLM requires the full model group name exactly as listed.
+
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param model_id: The stored id, e.g. ``"anthropic:claude-haiku-5-5"``.
+    """
+    return model_id.rpartition(":")[2] if backend == "archestra" else model_id
+
+
 def mask_secret(value: str | None) -> str | None:
     """A display form of a key that does not reveal it, or ``None`` when unset.
 
@@ -161,6 +205,18 @@ class ManagedConnection:
         return self.gateway_url.rstrip("/") + effective_route(
             self.backend, self.gateway_url, self.route
         )
+
+    @property
+    def anthropic_base_url(self) -> str:
+        """The base URL Claude Code calls; see :func:`anthropic_base_url`."""
+        return anthropic_base_url(self.backend, self.gateway_url, self.route)
+
+    def delivered_models(self) -> list[dict[str, Any]]:
+        """The model entries as delivered to a runner: each with the name Claude Code sends."""
+        return [
+            {**m, "anthropic_id": anthropic_model_name(self.backend, str(m["id"]))}
+            for m in self.models
+        ]
 
     @property
     def configured_models(self) -> tuple[dict[str, Any], ...]:
@@ -615,6 +671,7 @@ class ManagedConnections:
             backend=connection.backend,
             api_key=secrets.api_key,
             reporting_key=secrets.budget_key,
+            anthropic_base_url=connection.anthropic_base_url,
         )
 
     def discover(self, connection_id: str, *, user_id: str | None) -> dict[str, Any] | None:

@@ -53,13 +53,17 @@ class DeliveredConnection:
     :param connection_id: The managed connection's id.
     :param base_url: Gateway URL plus route, the URL the harness calls.
     :param api_key: The project's key.
-    :param models: Model entries as configured on the connection.
+    :param models: Model entries as configured on the connection; each may carry
+        ``anthropic_id``, the name Claude Code sends.
+    :param anthropic_base_url: The base URL Claude Code calls; empty from an older
+        server, which serves ``base_url`` for every harness.
     """
 
     connection_id: str
     base_url: str
     api_key: str = field(repr=False)
     models: tuple[dict[str, Any], ...] = ()
+    anthropic_base_url: str = ""
 
     def default_model(self, family: str) -> dict[str, Any] | None:
         """The model *family* runs by default, else ``None`` (the harness's own default).
@@ -163,12 +167,19 @@ async def fetch_managed_connection(
     ):
         raise _unavailable("it is deleted, not visible to the session owner, or not bound")
     models = tuple(m for m in data.get("models") or () if isinstance(m, dict))
-    return DeliveredConnection(connection_id, data["base_url"], data["api_key"], models)
+    anthropic_url = data.get("anthropic_base_url")
+    return DeliveredConnection(
+        connection_id,
+        data["base_url"],
+        data["api_key"],
+        models,
+        anthropic_url if isinstance(anthropic_url, str) else "",
+    )
 
 
 def _model_id(connection: DeliveredConnection) -> str | None:
     model = connection.default_model("claude")
-    return str(model["id"]) if model else None
+    return str(model.get("anthropic_id") or model["id"]) if model else None
 
 
 def claude_env(connection: DeliveredConnection) -> dict[str, str]:
@@ -180,7 +191,7 @@ def claude_env(connection: DeliveredConnection) -> dict[str, str]:
     :param connection: The fetched connection.
     """
     env = {
-        "ANTHROPIC_BASE_URL": connection.base_url,
+        "ANTHROPIC_BASE_URL": connection.anthropic_base_url or connection.base_url,
         "ANTHROPIC_AUTH_TOKEN": connection.api_key,
         "ANTHROPIC_API_KEY": "",
     }

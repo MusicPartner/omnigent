@@ -156,6 +156,19 @@ def test_default_model_is_the_marked_one_else_the_first() -> None:
     assert _connection(()).default_model("codex") is None
 
 
+def test_claude_env_uses_the_anthropic_url_and_model_name_when_delivered() -> None:
+    connection = DeliveredConnection(
+        CID,
+        "https://gateway.example.com/v1/model-router",
+        KEY,
+        ({"id": "anthropic:claude-haiku-5-5", "anthropic_id": "claude-haiku-5-5"},),
+        "https://gateway.example.com/v1/anthropic",
+    )
+    env = claude_env(connection)
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/anthropic"
+    assert env["ANTHROPIC_MODEL"] == "claude-haiku-5-5"
+
+
 def test_claude_env_routes_every_tier_through_the_default_model_with_an_empty_api_key() -> None:
     env = claude_env(_connection())
     assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/router"

@@ -36,7 +36,15 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 - `test`: the **Test** section sends one short prompt to the chosen model over the
   chosen API when you press **Send test** (it may cost tokens). For a Claude model
   the default is the Anthropic Messages call Claude Code makes, at
-  `<gateway URL><route>/v1/messages`.
+  `<anthropic base URL>/v1/messages` (see `claude-endpoint`).
+- `claude-endpoint`: Claude Code gets its own base URL and model name from the
+  server (`anthropic_base_url` and each model's `anthropic_id` in the delivered
+  connection; `anthropic_base_url` and `anthropic_model_name` in
+  `omnigent/managed_connections.py`). Archestra: `<root>/v1/anthropic` (with
+  `/<profile UUID>` when the route is `/v1/model-router/<profile UUID>`) and the
+  bare model name (`claude-haiku-5-5`); only `anthropic:` models are offered to
+  Claude. LiteLLM and generic: the gateway root and the id unchanged
+  (`heroma/claude-haiku-5-5`); leave the LiteLLM route empty.
 - `errors`: Discover and Test failures say what to fix and quote the gateway's
   own error message, scrubbed of keys and cut to 300 characters. 401 or 403:
   "The gateway rejected the inference API key (HTTP 401)"; on Archestra it adds
@@ -103,15 +111,15 @@ Operator (server config, once):
 User:
 
 1. Settings > Connections > **New connection**: name, backend, gateway URL,
-   route (Archestra prefills `/v1/model-router`; `/v1` on LiteLLM), optional
+   route (Archestra prefills `/v1/model-router`; empty on LiteLLM), optional
    Archestra agent ID, Inference API key, optional Reporting API key, harnesses.
    **Create connection**. Harnesses without models are offered every suitable
    model, the cheapest as default.
 2. **Edit** > **Discover models**, tick models per harness, pick defaults,
    **Save changes**.
 3. In **Test**, choose the default of each harness and **Send test**. For Claude, a failed Anthropic Messages
-   test means Claude Code cannot use this route; use a route that serves the
-   Anthropic API for a Claude connection.
+   test means the gateway does not serve Anthropic Messages for this key and
+   model (Archestra: map an Anthropic provider to the key).
 4. Open the project's settings > Connections and bind the connection per harness.
 
 ## Driving it with the repro environment
@@ -147,6 +155,6 @@ When a turn fails:
   inference field holds a personal platform API key, or a virtual key with no
   providers or subscriptions mapped. Put the virtual chat key there; the
   personal platform key belongs in Reporting API key.
-- A Claude test on the Archestra model router fails with `not_served`: the router
-  does not serve the Anthropic Messages API. Claude needs a route such as
-  `/v1/anthropic` with a key mapped to an Anthropic provider.
+- A Claude test on Archestra fails with `not_served` or an auth error: the key
+  has no Anthropic provider mapped. Claude calls `<root>/v1/anthropic`, not the
+  model router.

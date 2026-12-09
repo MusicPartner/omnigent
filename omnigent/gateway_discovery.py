@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -43,7 +43,6 @@ MODEL_TEST_APIS: tuple[ModelTestApi, ...] = ("responses", "chat", "messages")
 
 _TIMEOUT_S = 10.0
 _MAX_BODY = 4 * 1024 * 1024
-_ROUTE_SUFFIX = re.compile(r"/v1(/.*)?$")
 _NOT_CHAT = re.compile(r"embed|rerank", re.IGNORECASE)
 _ANTHROPIC_VERSION = "2023-06-01"
 
@@ -190,6 +189,7 @@ class DiscoveredModel:
     reasoning: bool | None = None
     context_window: int | None = None
     unusable: str | None = None
+    messages_api: bool = True
 
     @property
     def vendor(self) -> VendorFamily:
@@ -198,7 +198,10 @@ class DiscoveredModel:
     @property
     def harnesses(self) -> tuple[str, ...]:
         """The harness families this model suits."""
-        return () if self.unusable else suited_harnesses(self.vendor, self.wire_api)
+        if self.unusable:
+            return ()
+        suited = suited_harnesses(self.vendor, self.wire_api)
+        return suited if self.messages_api else tuple(h for h in suited if h != "claude")
 
     def to_response(self, allowed: Sequence[str]) -> dict[str, Any]:
         """The API form, with the suited harnesses the connection allows."""
@@ -235,11 +238,14 @@ class GatewayTarget:
     backend: str
     api_key: str = field(repr=False)
     reporting_key: str | None = field(default=None, repr=False)
+    anthropic_base_url: str = ""
 
     @property
     def root(self) -> str:
         """The gateway's root, without an inference route such as ``/v1/model-router``."""
-        return _ROUTE_SUFFIX.sub("", self.gateway_url.rstrip("/"))
+        from omnigent.managed_connections import gateway_root
+
+        return gateway_root(self.gateway_url)
 
 
 class _Gateway:
@@ -426,9 +432,11 @@ def _discover_archestra(gateway: _Gateway, target: GatewayTarget) -> Discovery:
     catalog = _archestra_catalog(gateway, target, warnings)
     models: list[DiscoveredModel] = []
     for model in listed:
+        # Only the anthropic: provider is served over Messages, not github-copilot:claude-*.
+        messages_api = ":" not in model.id or model.id.startswith("anthropic:")
         entry = _archestra_entry(model.id, catalog)
         if entry is None:
-            models.append(model)
+            models.append(replace(model, messages_api=messages_api))
             continue
         caps = _mapping(entry.get("capabilities"))
         provider = _text(entry.get("provider")) or model.provider
@@ -448,6 +456,7 @@ def _discover_archestra(gateway: _Gateway, target: GatewayTarget) -> Discovery:
                 reasoning=_flag(caps.get("supportsReasoningEffort")),
                 context_window=_positive(caps.get("contextLength")),
                 unusable="The model is disabled." if disabled else None,
+                messages_api=messages_api,
             )
         )
     return Discovery(tuple(models), tuple(warnings))
@@ -587,7 +596,6 @@ def _model_test_request(api: ModelTestApi, model: str) -> tuple[str, dict[str, A
             "messages": [{"role": "user", "content": MODEL_TEST_PROMPT}],
             "max_tokens": 16,
         }
-    # Claude Code appends /v1/messages to ANTHROPIC_BASE_URL.
     return "/v1/messages", {
         "model": model,
         "max_tokens": 16,
@@ -666,8 +674,16 @@ def run_model_test(
     problem = policy.call_problem(target.gateway_url)
     if problem:
         raise GatewayError(problem)
+    if api == "messages":
+        from omnigent.managed_connections import anthropic_model_name
+
+        model = anthropic_model_name(target.backend, model)
+        # Claude Code appends /v1/messages to ANTHROPIC_BASE_URL.
+        base_url = target.anthropic_base_url or target.base_url
+    else:
+        base_url = target.base_url
     suffix, body = _model_test_request(api, model)
-    url = f"{target.base_url}{suffix}"
+    url = f"{base_url}{suffix}"
     headers = {"Authorization": _bearer(target.api_key), "Content-Type": "application/json"}
     if api == "messages":
         headers["anthropic-version"] = _ANTHROPIC_VERSION

@@ -9,6 +9,8 @@ from omnigent.errors import ErrorCode
 from omnigent.managed_connections import (
     ManagedConnectionError,
     ManagedConnections,
+    anthropic_base_url,
+    anthropic_model_name,
     mask_secret,
 )
 from omnigent.project_connections import (
@@ -298,3 +300,53 @@ def test_managed_binding_adds_no_launch_flag_and_routes_native_sessions() -> Non
         apply_connection_to_launch_args(
             project_config=config, harness="codex", executor_auth=None, launch_args=None
         )
+
+
+PROFILE = "0b0c6b3a-1d2e-4f50-8a9b-123456789abc"
+
+
+@pytest.mark.parametrize(
+    ("backend", "gateway_url", "route", "expected"),
+    [
+        ("archestra", "https://gw.example.com", "", "https://gw.example.com/v1/anthropic"),
+        (
+            "archestra",
+            "https://gw.example.com/v1/model-router",
+            "",
+            "https://gw.example.com/v1/anthropic",
+        ),
+        (
+            "archestra",
+            "https://gw.example.com",
+            f"/v1/model-router/{PROFILE}",
+            f"https://gw.example.com/v1/anthropic/{PROFILE}",
+        ),
+        # A router agent id that is not a profile UUID has no proxy counterpart.
+        (
+            "archestra",
+            "https://gw.example.com",
+            "/v1/model-router/agent-7",
+            "https://gw.example.com/v1/anthropic",
+        ),
+        ("litellm", "https://gw.example.com", "", "https://gw.example.com"),
+        ("litellm", "https://gw.example.com/v1/", "/v1", "https://gw.example.com"),
+        ("generic", "https://gw.example.com", "/v1/router", "https://gw.example.com"),
+    ],
+)
+def test_anthropic_base_url_per_backend(
+    backend: str, gateway_url: str, route: str, expected: str
+) -> None:
+    assert anthropic_base_url(backend, gateway_url, route) == expected
+
+
+@pytest.mark.parametrize(
+    ("backend", "model_id", "expected"),
+    [
+        ("archestra", "anthropic:claude-haiku-5-5", "claude-haiku-5-5"),
+        ("archestra", "claude-haiku-5-5", "claude-haiku-5-5"),
+        ("litellm", "heroma/claude-haiku-5-5", "heroma/claude-haiku-5-5"),
+        ("generic", "claude-haiku-5-5", "claude-haiku-5-5"),
+    ],
+)
+def test_anthropic_model_name_per_backend(backend: str, model_id: str, expected: str) -> None:
+    assert anthropic_model_name(backend, model_id) == expected

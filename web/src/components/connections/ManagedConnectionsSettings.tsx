@@ -290,7 +290,9 @@ function ManagedConnectionForm({
               hint={
                 draft.backend === "archestra"
                   ? `Archestra serves chat at ${ARCHESTRA_ROUTE}; left empty, the server uses it.`
-                  : "Optional path added to the URL, such as /v1."
+                  : draft.backend === "litellm"
+                    ? "Leave empty: LiteLLM serves every API at its root, and a /v1 route breaks Claude Code."
+                    : "Optional path added to the URL, such as /v1."
               }
               htmlFor="mc-route"
             >

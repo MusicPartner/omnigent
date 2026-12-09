@@ -90,7 +90,8 @@ async def test_vends_to_the_session_whose_own_project_binds_it(world: World) -> 
     assert payload is not None
     assert payload["api_key"] == KEY
     assert payload["base_url"] == "https://gateway.example.com/v1/router"
-    assert payload["models"] == [{"id": "main", "default": True}]
+    assert payload["anthropic_base_url"] == "https://gateway.example.com"
+    assert payload["models"] == [{"id": "main", "default": True, "anthropic_id": "main"}]
 
 
 async def test_refuses_a_session_in_another_project_than_the_binding_one(world: World) -> None:
