@@ -88,6 +88,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/runner/test_harness_connection_delivery.py',
     'tests/inner/test_sdk_connection_handoff.py',
     'tests/test_project_connections_sdk.py',
+    'tests/test_fork_review_enforce.py',
     'tests/inner/test_secret_env_fork.py',
     'tests/runtime/test_strict_secrets_fork.py',
     'tests/git_providers/test_azure_devops_server_flag.py',

@@ -156,11 +156,22 @@ class ProjectConnection:
         return ["--settings", str(self.claude_settings)]
 
 
+def _resolved_harness(harness: str | None) -> str | None:
+    """The canonical harness id, keeping ``acp:<slug>`` (its slug names the agent)."""
+    from omnigent.harness_aliases import canonicalize_harness
+
+    if harness is None or harness.startswith("acp:"):
+        return harness
+    return canonicalize_harness(harness)
+
+
 def harness_family(harness: str | None) -> HarnessFamily | None:
     """The connection family of a harness name, or ``None`` when it has none.
 
-    :param harness: A harness name, e.g. ``"claude-native"`` or ``"codex"``.
+    :param harness: A harness name or alias, e.g. ``"claude-native"``, ``"claude"``
+        or ``"github-copilot"``.
     """
+    harness = _resolved_harness(harness)
     if harness is None:
         return None
     return (
@@ -562,6 +573,7 @@ def routed_family(
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
     :param launch_args: The session's final launch args.
     """
+    harness = _resolved_harness(harness)
     family = _NATIVE_HARNESSES.get(harness or "") or _ENV_HARNESSES.get(harness or "")
     if family is None or executor_auth is not None:
         return None
@@ -660,10 +672,15 @@ def apply_connection_to_launch_args(
     :returns: The launch args to persist (a new list when changed).
     :raises ProjectConnectionError: When enforce cannot be satisfied.
     """
+    harness = _resolved_harness(harness)
     family = harness_family(harness)
-    connection = connections_from_config(project_config).get(family) if family else None
+    connections = connections_from_config(project_config)
+    connection = connections.get(family) if family else None
     args = list(launch_args) if launch_args is not None else None
-    if connection is None or executor_auth is not None:
+    if executor_auth is not None:
+        return args
+    if connection is None:
+        _refuse_unroutable_harness(harness, connections)
         return args
     if harness in _ENV_HARNESSES and connection.managed:
         # The runner hands the harness the connection in its environment; no launch flag.
@@ -686,6 +703,33 @@ def apply_connection_to_launch_args(
             )
         return args
     return [*current, *connection.launch_args()] if not connection.managed else args
+
+
+def _refuse_unroutable_harness(
+    harness: str | None, connections: Mapping[str, ProjectConnection]
+) -> None:
+    """Refuse a harness whose family is unknown while the project enforces a connection.
+
+    An ``auto`` harness may become any family, and a bare ``acp`` agent may run
+    Copilot, so neither can be shown to avoid the host's own login.
+
+    :param harness: The canonical harness, e.g. ``"auto"`` or ``"acp"``.
+    :param connections: The project's connections by family.
+    :raises ProjectConnectionError: When the harness cannot be placed under an enforced connection.
+    """
+    enforced = [family for family, found in connections.items() if found.enforce]
+    if harness == "auto" and enforced:
+        raise ProjectConnectionError(
+            f"The project enforces its {', '.join(enforced)} connection, so the session "
+            "needs a specific harness: automatic or unknown harness selection could run "
+            "on the host's own login."
+        )
+    if harness == "acp" and "copilot" in enforced:
+        raise ProjectConnectionError(
+            "The project enforces its copilot connection, and this ACP agent does not name "
+            "a known agent (use acp:copilot-cli for Copilot CLI), so it could run on the "
+            "host's own Copilot login."
+        )
 
 
 def connection_for_new_session(

@@ -76,6 +76,30 @@ def _swap_selector(
     return None
 
 
+def refuse_move_into_enforcing_project(
+    *, routing_label_value: str | None, new_config: Mapping[str, Any] | None
+) -> None:
+    """Refuse filing an unrouted session under a project that enforces a connection.
+
+    An unrouted session runs on its own credentials and keeps them across a move,
+    which would break the project's enforce promise. Its harness is not known
+    here, so any enforced connection refuses the move; a new session in the
+    project is routed.
+
+    :param routing_label_value: The session's routing label, or ``None`` when unrouted.
+    :param new_config: The new project's ``config``, or ``None`` when unfiled.
+    :raises ProjectConnectionError: When the session is unrouted and the project enforces.
+    """
+    if split_routing_label(routing_label_value)[0] is not None:
+        return
+    if any(connection.enforce for connection in _connections(new_config).values()):
+        raise ProjectConnectionError(
+            "The new project enforces a model connection, and this session started without "
+            "it, so it would keep running on its own credentials. Start a new session in "
+            "the project instead."
+        )
+
+
 def rebind_connection(
     *,
     routing_label_value: str | None,

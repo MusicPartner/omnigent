@@ -4570,6 +4570,23 @@ def register_core_routes(
                     )
                     if owned is None:
                         raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+                    from omnigent.project_connections import (
+                        PROJECT_CONNECTION_LABEL_KEY,
+                        connections_enabled,
+                    )
+
+                    if connections_enabled(request):
+                        # Refuse before anything is written: an unrouted session
+                        # would keep its own credentials in an enforcing project.
+                        from omnigent.project_binding import refuse_move_into_enforcing_project
+
+                        for member in members:
+                            refuse_move_into_enforcing_project(
+                                routing_label_value=member.labels.get(
+                                    PROJECT_CONNECTION_LABEL_KEY
+                                ),
+                                new_config=owned.config,
+                            )
         if set_nest:
             from omnigent.server.session_orchestration import require_owned_session
 
@@ -5653,6 +5670,30 @@ def register_core_routes(
 
         if body.host_id is not None:
             await _check_requested_host_id(request, body.host_id, user_id)
+
+        # The fork takes the project's connection for its own harness, not its source's.
+        from omnigent._fork.project_connection_fork import fork_connection
+
+        connection = await fork_connection(
+            request=request,
+            project_store=project_store,
+            project_id=fork_project_id,
+            user_id=user_id,
+            source_labels=source.labels,
+            switching_agent=switching_agent,
+            base_agent=base_agent,
+            agent_cache=agent_cache,
+            harness=continuation_harness,
+            launch_args=(
+                override_launch_args
+                if launch_args_set
+                else (None if switching_agent else source.terminal_launch_args)
+            ),
+        )
+        dropped_label_keys |= connection.dropped_label_keys
+        extra_labels.update(connection.labels or {})
+        if connection.launch_args is not None:
+            override_launch_args, launch_args_set = connection.launch_args, True
 
         if validate_only:
             return None

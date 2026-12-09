@@ -104,7 +104,7 @@ def bind_upload_connection(
             project_id=metadata.project_id,
             parent_project_id=getattr(parent, "project_id", None),
             is_child=is_child,
-            harness=spec_harness(spec),
+            harness=namespaced_harness(spec_harness(spec), executor),
             executor_auth=getattr(executor, "auth", None),
         )
     )
