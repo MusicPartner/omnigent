@@ -20,12 +20,14 @@ from typing import Any
 
 from fastapi import APIRouter, Query, Request
 
-from omnigent._fork.project_connection_routes import project_config_to_store
+from omnigent._fork.project_connection_routes import (
+    project_config_to_store,
+    stop_sessions_on_project_delete,
+    sweep_patched_connections,
+)
 from omnigent.entities import Project
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.project_connections import ProjectConnectionError, connections_from_config
 from omnigent.server.auth import AuthProvider
-from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.server.routes.sessions import announce_projects_changed
 from omnigent.server.schemas import (
@@ -86,35 +88,6 @@ def create_projects_router(
                 conversation_store,
                 permission_store,
             )
-
-    async def _stop_sessions_on_project_connections(
-        request: Request, project_id: str, user_id: str | None
-    ) -> None:
-        """Unbind the project's managed connections from its sessions before it goes.
-
-        The delete unfiles the sessions, so this runs while they are still filed;
-        each is handled as if the connection were removed from the project.
-        """
-        if conversation_store is None:
-            return
-        project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
-        if project is None:
-            return
-        try:
-            bindings = connections_from_config(project.config)
-        except ProjectConnectionError:
-            return
-        for binding in bindings.values():
-            if binding.managed:
-                await apply_connection_change(
-                    ConnectionChange.UNBOUND,
-                    conversation_store=conversation_store,
-                    project_store=project_store,
-                    host_registry=getattr(request.app.state, "host_registry", None),
-                    connection_id=str(binding.connection_id),
-                    project_id=project_id,
-                    enforced=binding.enforce,
-                )
 
     @router.post("/projects")
     async def create_project(
@@ -255,6 +228,7 @@ def create_projects_router(
         config = await project_config_to_store(
             request, project_store, project_id=project_id, user_id=user_id, config=body.config
         )
+        before = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
         project = await asyncio.to_thread(
             project_store.update,
             project_id,
@@ -268,7 +242,17 @@ def create_projects_router(
         # (another tab, the mobile app) if it is pushed; nothing else refreshes
         # their projects cache until a full reload.
         announce_projects_changed(user_id)
-        return _to_response(project)
+        response = _to_response(project)
+        await sweep_patched_connections(
+            request,
+            conversation_store=conversation_store,
+            project_store=project_store,
+            project_id=project_id,
+            old_config=before.config if before else None,
+            new_config=project.config,
+            response=response,
+        )
+        return response
 
     @router.delete("/projects/{project_id}")
     async def delete_project(request: Request, project_id: str) -> dict[str, Any]:
@@ -284,7 +268,13 @@ def create_projects_router(
         """
         user_id = require_user(request, auth_provider)
         await _require_private_source(request, user_id)
-        await _stop_sessions_on_project_connections(request, project_id, user_id)
+        await stop_sessions_on_project_delete(
+            request,
+            conversation_store=conversation_store,
+            project_store=project_store,
+            project_id=project_id,
+            user_id=user_id,
+        )
         deleted = await asyncio.to_thread(project_store.delete, project_id, user_id=user_id)
         if not deleted:
             raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)

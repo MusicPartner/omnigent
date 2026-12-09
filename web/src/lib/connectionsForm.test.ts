@@ -88,6 +88,23 @@ describe("managed connection models", () => {
     ]);
   });
 
+  it("keeps automatic harnesses out of a row that has configured ones", () => {
+    const stored = [
+      { id: "shared-model", harnesses: ["codex"] as const, default: true, auto: true },
+      { id: "shared-model", harnesses: ["claude"] as const, default: true },
+      { id: "shared-model", harnesses: ["copilot"] as const, auto: true },
+    ];
+    const rows = draftModelsFromConnection(
+      stored.map((m) => ({ ...m, harnesses: [...m.harnesses] })),
+    );
+    expect(rows.map((r) => [r.id, r.harnesses, r.defaults, r.auto])).toEqual([
+      ["shared-model", ["claude"], ["claude"], false],
+    ]);
+    expect(buildModelEntries(rows, ["claude", "codex", "copilot"])).toEqual([
+      { id: "shared-model", harnesses: ["claude"], default: true },
+    ]);
+  });
+
   it("saves a partial default as two entries and never sends automatic picks", () => {
     const rows = draftModelsFromConnection([
       { id: "claude-haiku-5", harnesses: ["claude", "copilot"] },

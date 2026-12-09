@@ -203,3 +203,23 @@ async def test_route_authenticates_by_launch_token_and_names_the_session(world: 
             f"/v1/hosts/{H2}/credentials/managed_connections", params=params, headers=good
         )
         assert other_host.json() == {"connected": False}
+
+
+async def test_a_slow_model_discovery_does_not_hold_back_the_credential_reply(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from omnigent.server import managed_connection_broker
+
+    release = threading.Event()
+    monkeypatch.setattr(managed_connection_broker, "_DISCOVERY_WAIT_S", 0.05)
+    monkeypatch.setattr(world.service, "ensure_auto_models", lambda *_a, **_k: release.wait(10))
+    created = world.service.create(BODY, user_id="alice", allow_shared=False)
+    session = world.session("alice", H1, world.project("alice", _binding(created.id)))
+    try:
+        payload = await world.ask("alice", created.id, session)
+    finally:
+        release.set()
+    assert payload is not None
+    assert payload["api_key"] == KEY

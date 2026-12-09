@@ -119,7 +119,7 @@ async def prepare_session(
         route.error = None
     except ProjectConnectionError as exc:
         route.delivered, route.error = None, exc.message
-        _logger.warning("copilot connection for session %s unavailable: %s", session_id, exc)
+        _logger.warning("managed connection for session %s unavailable: %s", session_id, exc)
 
 
 def _runs_family(route: _Route, harness: str | None, *, unknown: bool = False) -> bool:

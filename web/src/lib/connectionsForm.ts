@@ -56,7 +56,10 @@ function modelDetails(model: {
 /** Stored entries as form rows, one per model id. */
 export function draftModelsFromConnection(models: readonly ManagedConnectionModel[]): DraftModel[] {
   const rows = new Map<string, DraftModel>();
+  // The server refills automatic harnesses; a row that has configured ones must not absorb them.
+  const configured = new Set(models.filter((m) => m.auto !== true).map((m) => m.id));
   for (const model of models) {
+    if (model.auto === true && configured.has(model.id)) continue;
     const families = model.harnesses?.length ? model.harnesses : inferModelFamilies(model.id);
     const row = rows.get(model.id) ?? {
       id: model.id,

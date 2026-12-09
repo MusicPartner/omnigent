@@ -50,7 +50,7 @@ async def test_delete_project_unbinds_its_managed_connection_from_sessions(
     async def record(change: object, **kwargs: object) -> None:
         calls.append({"change": change, **kwargs})
 
-    monkeypatch.setattr("omnigent.server.routes.projects.apply_connection_change", record)
+    monkeypatch.setattr("omnigent._fork.project_connection_routes.apply_connection_change", record)
     project_id = "d" * 32
     # Stored directly: the create route only accepts connections that exist.
     SqlAlchemyProjectStore(db_uri).create(
@@ -63,7 +63,7 @@ async def test_delete_project_unbinds_its_managed_connection_from_sessions(
     assert (await client.delete(f"/v1/projects/{project_id}")).status_code == 200
 
     assert [(c["change"], c["connection_id"], c["project_id"]) for c in calls] == [
-        (ConnectionChange.UNBOUND, connection_id, project_id)
+        (ConnectionChange.PROJECT_DELETED, connection_id, project_id)
     ]
 
 

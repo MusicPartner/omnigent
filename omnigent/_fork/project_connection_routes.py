@@ -27,7 +27,11 @@ from omnigent.project_connections import (
     without_connection,
 )
 from omnigent.server.auth import AuthProvider
-from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
+from omnigent.server.connection_session_sweep import (
+    ConnectionChange,
+    SweepResult,
+    apply_connection_change,
+)
 from omnigent.server.session_orchestration import require_named_source_private
 from omnigent.stores.conversation_store import ConversationStore
 from omnigent.stores.permission_store import PermissionStore
@@ -57,6 +61,109 @@ def _dropped_managed_binding(
     if old is None or not old.managed:
         return None
     return old if new is None or new.connection_id != old.connection_id else None
+
+
+async def sweep_dropped_binding(
+    request: Request,
+    *,
+    conversation_store: ConversationStore | None,
+    project_store: ProjectStore,
+    project_id: str,
+    old_config: dict[str, Any] | None,
+    family: str,
+    new: ProjectConnection | None,
+) -> SweepResult | None:
+    """Restart or stop the sessions of a managed binding a change removed or replaced.
+
+    :param old_config: The project's config before the change.
+    :param family: The harness family whose binding changed.
+    :param new: The family's binding after the change, or ``None`` when cleared.
+    :returns: The sweep, or ``None`` when no managed binding was dropped.
+    """
+    dropped = _dropped_managed_binding(old_config, family, new)
+    if dropped is None or conversation_store is None:
+        return None
+    return await apply_connection_change(
+        ConnectionChange.UNBOUND if new is None else ConnectionChange.REPLACED,
+        conversation_store=conversation_store,
+        project_store=project_store,
+        host_registry=getattr(request.app.state, "host_registry", None),
+        connection_id=str(dropped.connection_id),
+        project_id=project_id,
+        enforced=dropped.enforce,
+    )
+
+
+async def sweep_patched_connections(
+    request: Request,
+    *,
+    conversation_store: ConversationStore | None,
+    project_store: ProjectStore,
+    project_id: str,
+    old_config: dict[str, Any] | None,
+    new_config: dict[str, Any] | None,
+    response: dict[str, Any],
+) -> None:
+    """Sweep the sessions of managed bindings a ``PATCH`` of the project's config dropped.
+
+    Adds ``connection_sessions`` to *response* when any session was affected.
+    """
+    if not connections_enabled(request):
+        return
+    try:
+        old, new = connections_from_config(old_config), connections_from_config(new_config)
+    except ProjectConnectionError:
+        return
+    total: SweepResult | None = None
+    for family in old:
+        sweep = await sweep_dropped_binding(
+            request,
+            conversation_store=conversation_store,
+            project_store=project_store,
+            project_id=project_id,
+            old_config=old_config,
+            family=family,
+            new=new.get(family),
+        )
+        if sweep is not None:
+            total = sweep if total is None else total + sweep
+    if total is not None:
+        response["connection_sessions"] = total.to_response()
+
+
+async def stop_sessions_on_project_delete(
+    request: Request,
+    *,
+    conversation_store: ConversationStore | None,
+    project_store: ProjectStore,
+    project_id: str,
+    user_id: str | None,
+) -> None:
+    """Unbind the project's managed connections from its sessions before it goes.
+
+    The delete unfiles the sessions, so this runs while they are still filed. An
+    enforced session is stopped; the others restart on the host's own login.
+    """
+    if conversation_store is None or not connections_enabled(request):
+        return
+    project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+    if project is None:
+        return
+    try:
+        bindings = connections_from_config(project.config)
+    except ProjectConnectionError:
+        return
+    for binding in bindings.values():
+        if binding.managed:
+            await apply_connection_change(
+                ConnectionChange.PROJECT_DELETED,
+                conversation_store=conversation_store,
+                project_store=project_store,
+                host_registry=getattr(request.app.state, "host_registry", None),
+                connection_id=str(binding.connection_id),
+                project_id=project_id,
+                enforced=binding.enforce,
+            )
 
 
 async def project_config_to_store(
@@ -174,17 +281,16 @@ def build_connections_router(
             raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
         module.announce_projects_changed(user_id)
         response = module._to_response(project)
-        dropped = _dropped_managed_binding(current.config, family, bound)
-        if dropped is not None:
-            sweep = await apply_connection_change(
-                ConnectionChange.UNBOUND if bound is None else ConnectionChange.REPLACED,
-                conversation_store=conversation_store,
-                project_store=project_store,
-                host_registry=getattr(request.app.state, "host_registry", None),
-                connection_id=str(dropped.connection_id),
-                project_id=project_id,
-                enforced=dropped.enforce,
-            )
+        sweep = await sweep_dropped_binding(
+            request,
+            conversation_store=conversation_store,
+            project_store=project_store,
+            project_id=project_id,
+            old_config=current.config,
+            family=family,
+            new=bound,
+        )
+        if sweep is not None:
             response["connection_sessions"] = sweep.to_response()
         return response
 

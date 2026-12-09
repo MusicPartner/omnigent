@@ -15,6 +15,7 @@ from omnigent.runner.managed_connection_delivery import (
     CODEX_PROVIDER_ID,
     DeliveredConnection,
     claude_env,
+    claude_model_for,
     claude_settings_env,
     codex_config_overrides,
     codex_env,
@@ -239,3 +240,20 @@ def test_codex_provider_block_names_the_env_var_and_never_holds_the_key() -> Non
 def test_codex_overrides_without_models_omit_the_model() -> None:
     keys = [o.partition("=")[0] for o in codex_config_overrides(_connection(()))]
     assert keys == ["model_provider", f"model_providers.{CODEX_PROVIDER_ID}"]
+
+
+def test_claude_model_pick_matches_stored_or_bare_id_and_delivers_the_bare_name() -> None:
+    connection = DeliveredConnection(
+        CID,
+        "https://gateway.example.com/v1/model-router",
+        KEY,
+        (
+            {"id": "anthropic:claude-haiku-5-5", "anthropic_id": "claude-haiku-5-5"},
+            {"id": "anthropic:claude-sonnet-5", "anthropic_id": "claude-sonnet-5"},
+        ),
+        "https://gateway.example.com/v1/anthropic",
+    )
+    assert claude_model_for(connection, "anthropic:claude-sonnet-5") == "claude-sonnet-5"
+    assert claude_model_for(connection, "claude-sonnet-5") == "claude-sonnet-5"
+    assert claude_model_for(connection, "other") == "claude-haiku-5-5"
+    assert claude_model_for(connection, None) == "claude-haiku-5-5"

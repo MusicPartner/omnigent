@@ -41,9 +41,12 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   server (`anthropic_base_url` and each model's `anthropic_id` in the delivered
   connection; `anthropic_base_url` and `anthropic_model_name` in
   `omnigent/managed_connections.py`). Archestra: `<root>/v1/anthropic` (with
-  `/<profile UUID>` when the route is `/v1/model-router/<profile UUID>`) and the
-  bare model name (`claude-haiku-5-5`); only `anthropic:` models are offered to
-  Claude. LiteLLM and generic: the gateway root and the id unchanged
+  `/<profile UUID>` when the gateway URL or route ends in
+  `/v1/model-router/<profile UUID>`) and the bare model name
+  (`claude-haiku-5-5`); only `anthropic:` models are offered to Claude, and a
+  model picked in the session picker (the stored id) is delivered as that bare
+  name, for SDK and native Claude alike. LiteLLM and generic: the gateway URL
+  plus route with any `/v1...` tail removed, and the id unchanged
   (`heroma/claude-haiku-5-5`); leave the LiteLLM route empty. A hand-made
   Archestra model entry with no `harnesses` list follows the same rule as
   discovery: only `anthropic:` (or unprefixed) ids are offered to Claude, so
@@ -124,7 +127,11 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   (their `omnigent.managed_connection` label). A changed key restarts idle sessions, so
   their next turn fetches it; a session mid-turn finishes on its old key. A deleted or
   unbound connection stops sessions whose project enforced it, with a note on the
-  session, and restarts the rest. A project that rebinds the family from one managed
+  session (written once the runner has ended), and restarts the rest on the host's own
+  login: both routing labels are cleared. A deleted project does the same, with its own
+  note. Only a changed value counts: a save that sends the stored gateway fields back (a
+  rename) neither runs discovery nor restarts sessions. `PATCH /v1/projects/{id}` with
+  changed `config.connections` sweeps like the family routes. A project that rebinds the family from one managed
   connection to another relabels its sessions to the new one and restarts the idle ones, so
   their next turn fetches the new key; a swap to a harness-native binding stops them as an
   unbind does. The `PATCH` and `DELETE` responses carry `sessions` (`affected`, `restarted`,

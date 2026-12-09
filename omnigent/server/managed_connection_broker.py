@@ -11,9 +11,14 @@ in another project, gets nothing.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from omnigent.managed_connections import ManagedConnections, attribution_headers
+
+_logger = logging.getLogger(__name__)
+#: How long a credential reply waits for the automatic model pick (the runner waits 15 s).
+_DISCOVERY_WAIT_S = 8.0
 
 
 async def resolve_managed_connection(
@@ -36,13 +41,26 @@ async def resolve_managed_connection(
     if not connection_id or not session_id or not host_id:
         return None
 
+    if not await asyncio.to_thread(
+        store.session_binds,
+        connection_id,
+        session_id=session_id,
+        host_id=host_id,
+        user_id=user_id,
+    ):
+        return None
+    # A harness left without a model when the connection was saved gets one now if it can.
+    # The runner gives up on this reply after 15 s, so a slow gateway is not waited for;
+    # the pick still finishes in its thread for the next session.
+    discovery = asyncio.ensure_future(
+        asyncio.to_thread(store.ensure_auto_models, connection_id, user_id=user_id)
+    )
+    try:
+        await asyncio.wait_for(asyncio.shield(discovery), _DISCOVERY_WAIT_S)
+    except TimeoutError:
+        _logger.info("model pick for connection %s continues in the background", connection_id)
+
     def read() -> dict[str, Any] | None:
-        if not store.session_binds(
-            connection_id, session_id=session_id, host_id=host_id, user_id=user_id
-        ):
-            return None
-        # A harness left without a model when the connection was saved gets one now if it can.
-        store.ensure_auto_models(connection_id, user_id=user_id)
         secrets = store.secrets(connection_id, user_id=user_id)
         if secrets is None:
             return None

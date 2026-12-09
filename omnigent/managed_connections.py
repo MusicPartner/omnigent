@@ -133,7 +133,7 @@ _GATEWAY_ROUTE = re.compile(r"/v1(/.*)?$")
 #: Archestra's Anthropic proxy, below the gateway root; Claude Code appends ``/v1/messages``.
 ARCHESTRA_ANTHROPIC_ROUTE = "/v1/anthropic"
 _ARCHESTRA_PROFILE_ROUTE = re.compile(
-    rf"^{re.escape(ARCHESTRA_ROUTE)}/([0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}})$",
+    r"/v1/(?:model-router|anthropic)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
     re.IGNORECASE,
 )
 
@@ -155,10 +155,11 @@ def anthropic_base_url(backend: str, gateway_url: str, route: str) -> str:
     :param gateway_url: e.g. ``"https://gateway.example.com"``.
     :param route: The stored route, e.g. ``""`` or ``"/v1/model-router/<agent UUID>"``.
     """
-    root = gateway_root(gateway_url)
+    full = gateway_url.rstrip("/") + effective_route(backend, gateway_url, route)
+    root = gateway_root(full)
     if backend != "archestra":
         return root
-    profile = _ARCHESTRA_PROFILE_ROUTE.match(effective_route(backend, gateway_url, route))
+    profile = _ARCHESTRA_PROFILE_ROUTE.search(full)
     return f"{root}{ARCHESTRA_ANTHROPIC_ROUTE}" + (f"/{profile.group(1)}" if profile else "")
 
 

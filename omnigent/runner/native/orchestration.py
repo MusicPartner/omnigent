@@ -103,6 +103,7 @@ from omnigent.project_connections import (
 from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
 from omnigent.runner.managed_connection_delivery import (
     claude_env,
+    claude_model_for,
     claude_settings_env,
     codex_config_overrides,
     codex_env,
@@ -10171,6 +10172,16 @@ async def _auto_create_claude_terminal(
         launch_model = resolve_bound_model(
             inference_config, "claude-native", session_model_override or unpinned_launch_model
         )
+    # A managed connection's key is fetched here and reaches only this terminal's env.
+    # Its own models govern the pick, not the host's catalog.
+    managed_delivered = None
+    if launch_metadata.managed_connection:
+        managed_delivered = await fetch_managed_connection(
+            launch_metadata.managed_connection, session_id=session_id, server_url=server_url
+        )
+        launch_model = claude_model_for(
+            managed_delivered, session_model_override or _claude_native_model_from_spec(agent_spec)
+        )
     timings.mark("launch_config")
     # A pick the provider cannot serve is dropped only once the fallback
     # terminal is actually up, so a failed launch never loses it.
@@ -10182,7 +10193,11 @@ async def _auto_create_claude_terminal(
     # Bound here so the vocabulary record below reads the same rows the
     # launch validated against, whether or not that validation ran.
     launch_catalog: list[dict[str, object]] | None = None
-    if claude_binding is None and (session_model_override or launch_model is None):
+    if (
+        claude_binding is None
+        and managed_delivered is None
+        and (session_model_override or launch_model is None)
+    ):
         from omnigent.harnesses.claude_native.main import (
             claude_catalog_launch_spelling,
             claude_catalog_serves_model,
@@ -10322,6 +10337,7 @@ async def _auto_create_claude_terminal(
         and not claude_config.subscription_auth
         and not claude_config.env.get("CLAUDE_CODE_USE_BEDROCK")
         and not _serves_canonical_anthropic_ids(claude_config)
+        and managed_delivered is None
         and launch_model
     ):
         from omnigent.models.claude_model_vocabulary import model_id_with_1m_marker
@@ -10466,19 +10482,15 @@ async def _auto_create_claude_terminal(
 
     _harness_cfg = load_effective_config(workspace=workspace)
     launch_command = resolve_harness_command("claude-native", default="claude", cfg=_harness_cfg)
-    # A managed connection's key is fetched here and reaches only this terminal's env.
     managed_claude_env: dict[str, str] = {}
     managed_settings_env: dict[str, str] = {}
     # A subscription connection runs on the host's own Claude login: keep its config
     # directory and its login token variable, and strip every other credential.
     managed_subscription = False
-    if launch_metadata.managed_connection:
-        delivered = await fetch_managed_connection(
-            launch_metadata.managed_connection, session_id=session_id, server_url=server_url
-        )
-        managed_claude_env = claude_env(delivered)
-        managed_settings_env = claude_settings_env(delivered)
-        managed_subscription = delivered.subscription
+    if managed_delivered is not None:
+        managed_claude_env = claude_env(managed_delivered)
+        managed_settings_env = claude_settings_env(managed_delivered)
+        managed_subscription = managed_delivered.subscription
     claude_terminal_env_unset = [
         *_claude_terminal_env_unset(claude_config),
         *(

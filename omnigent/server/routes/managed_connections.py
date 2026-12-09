@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.gateway_discovery import MODEL_TEST_APIS
-from omnigent.managed_connections import GATEWAY_FIELDS, ManagedConnections
+from omnigent.managed_connections import GATEWAY_FIELDS, ManagedConnection, ManagedConnections
 from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
@@ -34,6 +34,28 @@ from omnigent.stores.permission_store import PermissionStore
 _CREDENTIAL_FIELDS = frozenset(
     {"api_key", "budget_key", "gateway_url", "backend", "route", "auth_mode"}
 )
+
+
+_SECRET_FIELDS = ("api_key", "budget_key")
+
+
+def _changed_fields(
+    before: ManagedConnection | None, after: ManagedConnection, body: dict[str, Any]
+) -> set[str]:
+    """The fields *body* actually changed: a key named in it, or a stored value that differs.
+
+    :param before: The connection as stored before the update.
+    :param after: The connection as stored after it.
+    :param body: The request body.
+    """
+    changed = {field for field in _SECRET_FIELDS if field in body}
+    if before is None:
+        return changed | body.keys()
+    return changed | {
+        field
+        for field in GATEWAY_FIELDS.difference(_SECRET_FIELDS)
+        if getattr(before, field) != getattr(after, field)
+    }
 
 
 def _not_found() -> OmnigentError:
@@ -177,6 +199,7 @@ def create_managed_connections_router(
         """Change fields or keys; a key left out is kept, ``budget_key: null`` clears it."""
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
+        before = await asyncio.to_thread(connections.get, connection_id, user_id=user_id)
         updated = await asyncio.to_thread(
             connections.update,
             connection_id,
@@ -186,13 +209,15 @@ def create_managed_connections_router(
         )
         if updated is None:
             raise _not_found()
-        if GATEWAY_FIELDS & body.keys():
+        # The web form sends every gateway field on each save: only a changed value counts.
+        changed = _changed_fields(before, updated, body)
+        if GATEWAY_FIELDS & changed:
             filled = await asyncio.to_thread(
                 connections.fill_auto_models, connection_id, user_id=user_id
             )
             updated = filled or updated
         body_out = updated.to_response()
-        if _CREDENTIAL_FIELDS & body.keys():
+        if _CREDENTIAL_FIELDS & changed:
             body_out["sessions"] = await _sweep(
                 request, ConnectionChange.KEY_CHANGED, connection_id
             )

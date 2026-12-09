@@ -47,9 +47,20 @@ class ConnectionChange(StrEnum):
     DELETED = "deleted"
     UNBOUND = "unbound"
     REPLACED = "replaced"
+    PROJECT_DELETED = "project_deleted"
 
+
+#: Changes that remove a session's connection; a session that is not stopped
+#: restarts on the host's own login, so it loses both routing labels.
+_DROPPED = frozenset(
+    {ConnectionChange.DELETED, ConnectionChange.UNBOUND, ConnectionChange.PROJECT_DELETED}
+)
 
 _STOP_NOTES = {
+    ConnectionChange.PROJECT_DELETED: (
+        "The project this session belonged to was deleted, so the session was stopped. "
+        "Move it to a project with a connection, or start a new session, to continue."
+    ),
     ConnectionChange.DELETED: (
         "The managed connection this session used was deleted, so the session was stopped. "
         "Bind another connection to its project to continue."
@@ -82,6 +93,15 @@ class SweepResult:
     stopped: int = 0
     kept_running: int = 0
     relabelled: int = 0
+
+    def __add__(self, other: SweepResult) -> SweepResult:
+        return SweepResult(
+            self.affected + other.affected,
+            self.restarted + other.restarted,
+            self.stopped + other.stopped,
+            self.kept_running + other.kept_running,
+            self.relabelled + other.relabelled,
+        )
 
     def to_response(self) -> dict[str, int]:
         response = {
@@ -154,6 +174,17 @@ def _enforced(conversation: Conversation, project_store: Any, owner: str | None)
     return binding.enforce if binding is not None else True
 
 
+def _clear_routing(conversation_store: Any, conversation: Conversation) -> None:
+    """Drop the session's routing labels and any old note, so it runs on the host's own login."""
+    for key in (
+        MANAGED_CONNECTION_LABEL_KEY,
+        PROJECT_CONNECTION_LABEL_KEY,
+        PROJECT_CONNECTION_NOTE_LABEL_KEY,
+    ):
+        if key in conversation.labels:
+            conversation_store.delete_label(conversation.id, key)
+
+
 async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
     """Stop the host runner behind *conversation*; ``False`` when it has none to stop."""
     if not (conversation.host_id and conversation.runner_id and host_registry):
@@ -224,22 +255,30 @@ async def apply_connection_change(
             )
         )
         relabelled += moved
+        if not stop and change in _DROPPED:
+            await asyncio.to_thread(_clear_routing, conversation_store, conversation)
+        # A turn may have started since the sessions were listed.
+        current = await asyncio.to_thread(conversation_store.get_conversation, conversation.id)
+        if current is not None:
+            conversation = current
         if not stop and conversation.live_status not in (None, "idle"):
             kept += 1
             continue
-        if stop:
-            await asyncio.to_thread(
-                conversation_store.set_labels,
-                conversation.id,
-                {PROJECT_CONNECTION_NOTE_LABEL_KEY: _STOP_NOTES[change]},
-            )
         try:
             ended = await _end_runner(conversation, host_registry)
         except Exception:
             _logger.warning(
                 "Could not end the runner of session %s", conversation.id, exc_info=True
             )
-            ended = False
+            kept += 1
+            continue
+        if stop:
+            # A stop that failed leaves no note: the session was not stopped.
+            await asyncio.to_thread(
+                conversation_store.set_labels,
+                conversation.id,
+                {PROJECT_CONNECTION_NOTE_LABEL_KEY: _STOP_NOTES[change]},
+            )
         if not ended:
             kept += 1
         elif stop:

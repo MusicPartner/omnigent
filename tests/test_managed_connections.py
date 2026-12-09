@@ -332,6 +332,13 @@ PROFILE = "0b0c6b3a-1d2e-4f50-8a9b-123456789abc"
             "/v1/model-router/agent-7",
             "https://gw.example.com/v1/anthropic",
         ),
+        (
+            "archestra",
+            f"https://gw.example.com/v1/model-router/{PROFILE}",
+            "",
+            f"https://gw.example.com/v1/anthropic/{PROFILE}",
+        ),
+        ("litellm", "https://gw.example.com", "/proxy", "https://gw.example.com/proxy"),
         ("litellm", "https://gw.example.com", "", "https://gw.example.com"),
         ("litellm", "https://gw.example.com/v1/", "/v1", "https://gw.example.com"),
         ("generic", "https://gw.example.com", "/v1/router", "https://gw.example.com"),

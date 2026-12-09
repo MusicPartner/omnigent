@@ -237,8 +237,11 @@ def claude_model_for(connection: DeliveredConnection, requested: str | None) -> 
     :param connection: The fetched connection.
     :param requested: The session's model, e.g. from the agent spec, or ``None``.
     """
-    offered = [_claude_name(m) for m in models_for_family(connection.models, "claude")]
-    return requested if requested and requested in offered else _model_id(connection)
+    # The picker offers the stored id; the gateway takes the delivered name.
+    for model in models_for_family(connection.models, "claude"):
+        if requested and requested in (model["id"], _claude_name(model)):
+            return _claude_name(model)
+    return _model_id(connection)
 
 
 def claude_custom_headers(connection: DeliveredConnection) -> str:
