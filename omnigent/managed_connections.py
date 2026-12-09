@@ -157,6 +157,23 @@ def _secret(body: Mapping[str, Any], key: str) -> str:
     return value
 
 
+def gateway_origin(url: str) -> tuple[str, str, int | None]:
+    """The scheme, host and port a gateway URL sends its keys to.
+
+    :param url: A gateway URL, e.g. ``"https://Gateway.example.com:443/v1"``.
+    :returns: e.g. ``("https", "gateway.example.com", 443)``; a URL without a
+        port has its scheme's default port.
+    """
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port is None:
+        port = {"https": 443, "http": 80}.get(parts.scheme.lower())
+    return parts.scheme.lower(), (parts.hostname or "").lower(), port
+
+
 def _validate_gateway_url(value: str) -> str:
     parts = urlsplit(value)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -426,6 +443,16 @@ class ManagedConnections:
         current, secret = found
         self._require_writable(current, is_admin=is_admin)
         fields = _validate_fields(body, partial=True)
+        if "gateway_url" in fields and gateway_origin(fields["gateway_url"]) != gateway_origin(
+            current.gateway_url
+        ):
+            # The stored keys belong to the old gateway: never send them to a new one.
+            if body.get("api_key") is None:
+                raise ManagedConnectionError(
+                    "Changing the gateway to another host needs the API key for that gateway"
+                )
+            if "budget_key" not in body:
+                secret.pop("budget_key", None)
         if "api_key" in body:
             secret["api_key"] = _secret(body, "api_key")
         if "budget_key" in body:

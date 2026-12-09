@@ -49,6 +49,7 @@ import {
   buildPatchBody,
   draftFromConnection,
   emptyManagedDraft,
+  gatewayHostChanged,
   managedDraftProblem,
   parseModelIds,
 } from "@/lib/connectionsForm";
@@ -172,7 +173,9 @@ function ManagedConnectionForm({
   const set = <K extends keyof ManagedConnectionDraft>(key: K, value: ManagedConnectionDraft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }));
   const mode = connection ? "edit" : "create";
-  const problem = managedDraftProblem(draft, mode);
+  const problem = managedDraftProblem(draft, mode, connection);
+  // Another gateway host gets neither stored key: the user enters its own.
+  const keysReset = connection !== undefined && gatewayHostChanged(connection, draft);
   const pending = create.isPending || update.isPending;
   const modelIds = parseModelIds(draft.modelsText);
 
@@ -249,8 +252,12 @@ function ManagedConnectionForm({
       <SecretField
         id="mc-api-key"
         label="API key"
-        hint="Stored encrypted on the server. It is never shown again."
-        masked={connection?.api_key ?? null}
+        hint={
+          keysReset
+            ? "The gateway is on another host: enter the API key for that gateway."
+            : "Stored encrypted on the server. It is never shown again."
+        }
+        masked={keysReset ? null : (connection?.api_key ?? null)}
         value={draft.apiKey}
         onChange={(v) => set("apiKey", v)}
       />
@@ -258,7 +265,7 @@ function ManagedConnectionForm({
         id="mc-budget-key"
         label="Budget key (optional)"
         hint="Used only to read spend. Never sent to a harness."
-        masked={connection?.budget_key ?? null}
+        masked={keysReset ? null : (connection?.budget_key ?? null)}
         value={draft.budgetKey}
         onChange={(v) => set("budgetKey", v)}
         onRemove={(removed) => set("clearBudgetKey", removed)}

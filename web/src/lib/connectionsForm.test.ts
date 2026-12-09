@@ -9,6 +9,7 @@ import {
   draftFromConnection,
   draftFromProjectConnection,
   emptyManagedDraft,
+  gatewayHostChanged,
   managedDraftProblem,
   parseModelIds,
   projectConnectionProblem,
@@ -54,6 +55,20 @@ describe("managed connection bodies", () => {
     expect(managedDraftProblem(draft, "edit")).toBeNull();
     expect(managedDraftProblem({ ...draft, gatewayUrl: "gateway" }, "edit")).toMatch(/http/);
     expect(managedDraftProblem({ ...draft, harnesses: [] }, "edit")).toMatch(/harness/);
+  });
+
+  it("asks for the key again when the gateway moves to another host", () => {
+    const draft = draftFromConnection(STORED);
+    const moved = { ...draft, gatewayUrl: "https://other.example.com" };
+    expect(
+      gatewayHostChanged(STORED, { ...draft, gatewayUrl: "https://GATEWAY.example.com:443/v2" }),
+    ).toBe(false);
+    expect(gatewayHostChanged(STORED, { ...draft, gatewayUrl: "http://gateway.example.com" })).toBe(
+      true,
+    );
+    expect(managedDraftProblem(moved, "edit", STORED)).toMatch(/API key/);
+    expect(managedDraftProblem({ ...moved, apiKey: "sk-new" }, "edit", STORED)).toBeNull();
+    expect(managedDraftProblem(draft, "edit", STORED)).toBeNull();
   });
 
   it("sends shared only when set, and the budget key only when typed", () => {

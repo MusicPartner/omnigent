@@ -95,10 +95,28 @@ function draftModels(
   return buildModels(ids, defaultId, existing);
 }
 
+function gatewayOrigin(url: string): string {
+  try {
+    // `origin` lowercases the host and drops a default port.
+    return new URL(url.trim()).origin;
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+/**
+ * Whether an edit points the connection at another gateway host. The server then needs
+ * that gateway's API key and drops the stored budget key, so neither is sent elsewhere.
+ */
+export function gatewayHostChanged(original: ManagedConnection, draft: ManagedConnectionDraft) {
+  return gatewayOrigin(original.gateway_url) !== gatewayOrigin(draft.gatewayUrl);
+}
+
 /** The first problem that stops a draft being saved, or `null`. */
 export function managedDraftProblem(
   draft: ManagedConnectionDraft,
   mode: "create" | "edit",
+  original?: ManagedConnection,
 ): string | null {
   if (!draft.name.trim()) return "Enter a name.";
   if (!/^https?:\/\//i.test(draft.gatewayUrl.trim())) {
@@ -109,6 +127,9 @@ export function managedDraftProblem(
   }
   if (draft.harnesses.length === 0) return "Pick at least one harness.";
   if (mode === "create" && !draft.apiKey) return "Enter the API key.";
+  if (original && !draft.apiKey && gatewayHostChanged(original, draft)) {
+    return "The gateway is on another host: enter its API key.";
+  }
   return null;
 }
 

@@ -117,6 +117,36 @@ def test_update_keeps_omitted_keys_and_clears_budget_key(service: ManagedConnect
         service.update(created.id, {"shared": True}, user_id="a", is_admin=True)
 
 
+def test_moving_to_another_gateway_needs_its_key(service: ManagedConnections) -> None:
+    created = service.create(
+        {**BODY, "budget_key": "bk-0987654321fedcba"}, user_id="a", allow_shared=False
+    )
+    # The same origin (case, default port, path) keeps the stored keys.
+    same = service.update(
+        created.id,
+        {"gateway_url": "https://GATEWAY.example.com:443/v2"},
+        user_id="a",
+        is_admin=False,
+    )
+    assert same.api_key_masked == "****cdef" and same.budget_key_masked == "****dcba"
+    for other in (
+        "https://other.example.com",
+        "http://gateway.example.com",
+        "https://gateway.example.com:8443",
+    ):
+        with pytest.raises(ManagedConnectionError, match="API key"):
+            service.update(created.id, {"gateway_url": other}, user_id="a", is_admin=False)
+    assert service.secrets(created.id, user_id="a").api_key == KEY
+    moved = service.update(
+        created.id,
+        {"gateway_url": "https://other.example.com", "api_key": "sk-other-000000000yyyy"},
+        user_id="a",
+        is_admin=False,
+    )
+    # The old gateway's budget key does not follow the connection to the new one.
+    assert moved.api_key_masked == "****yyyy" and moved.budget_key_masked is None
+
+
 @pytest.mark.parametrize(
     ("patch", "message"),
     [
