@@ -98,6 +98,12 @@ def _run_claude_native(original: Any, module: Any) -> Any:
     return windows_launch.wrap_run_claude_native(original, module)
 
 
+def _claude_terminal_request(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_env_unset
+
+    return windows_env_unset.wrap_terminal_request(original)
+
+
 def _windows_agent_bundle(name: str) -> Any:
     def factory(original: Any, module: Any) -> Any:
         import functools
@@ -198,6 +204,15 @@ register(
         _run_claude_native,
         "fa56998bf35a3326",
         "fall back to the default Claude command when it is blank",
+    )
+)
+register(
+    Patch(
+        _CLAUDE_MAIN,
+        "_claude_terminal_request",
+        _claude_terminal_request,
+        "f46a42b419a6b18a",
+        "unset inherited auth variables through the terminal spec; Windows has no env command",
     )
 )
 register(

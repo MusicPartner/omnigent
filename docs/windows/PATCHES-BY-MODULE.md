@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-302 patches on 130 upstream modules.
+303 patches on 130 upstream modules.
 
 ## `omnigent._platform`
 
@@ -135,6 +135,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `shutil` | `windows_runner.py` | look up the host multiplexer where the source says tmux |
 | `build_native_claude_terminal_env` | `windows_runner.py` | add the PowerShell settings the native pane needs |
 | `run_claude_native` | `windows_runner.py` | fall back to the default Claude command when it is blank |
+| `_claude_terminal_request` | `windows_runner.py` | unset inherited auth variables through the terminal spec; Windows has no env command |
 | `_bedrock_config_for_native_claude` | `windows_path_fixes.py` | run a Bedrock auth_command through the Windows shell, not /bin/sh |
 
 ## `omnigent.harnesses.claude_native.state`

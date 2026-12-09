@@ -161,6 +161,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_windows_shutdown.py',
     'tests/runner/test_python_probe.py',
     'tests/harnesses/claude_native/test_claude_native_windows_hooks.py',
+    'tests/harnesses/claude_native/test_claude_env_unset_windows.py',
     'tests/server/routes/test_question_resolve_validation.py',
     'tests/inner/test_copilot_user_input.py',
     'tests/inner/test_acp_question_tool.py',
