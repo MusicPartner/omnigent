@@ -425,6 +425,7 @@ jobs:
           tests/test_fork_patch_guards.py
           tests/test_fork_patch_listing.py
           tests/test_fork_server_runner_settings.py
+          tests/test_fork_request_secret.py
           tests/test_process_logging_fork.py
           tests/inner/test_pi_plugin_commands_windows.py
           tests/harnesses/claude_native/test_bridge_patches_windows.py
@@ -847,6 +848,7 @@ jobs:
           tests/test_fork_patch_guards.py
           tests/test_fork_patch_listing.py
           tests/test_fork_server_runner_settings.py
+          tests/test_fork_request_secret.py
           tests/test_process_logging_fork.py
           tests/inner/test_pi_plugin_commands_windows.py
           tests/harnesses/claude_native/test_bridge_patches_windows.py

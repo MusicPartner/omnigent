@@ -73,6 +73,7 @@ class Feature(StrEnum):
     GADGETS = "gadgets"
     SHARED_SESSION_UPDATES_SOCKET = "shared_session_updates_socket"
     PULL_REQUESTS_V2 = "pull_requests_v2"
+    REQUEST_SECRET = "request_secret"
 
 
 class FeatureIntent(StrEnum):
@@ -257,6 +258,15 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         description=(
             "Block a Cursor, Copilot or Antigravity session whose key stored by omnigent "
             "setup cannot be read, instead of running it on an inherited key"
+        ),
+        owner="runner",
+        review_by_release="0.28.0",
+        frontend_visible=False,
+    ),
+    FeatureDefinition(
+        feature=Feature.REQUEST_SECRET,
+        description=(
+            "Give SDK and ACP agents a request_secret tool whose value never enters the session"
         ),
         owner="runner",
         review_by_release="0.28.0",

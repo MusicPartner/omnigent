@@ -12,6 +12,7 @@
 //   - ``type: boolean``   → a checkbox
 //   - ``type: number`` /
 //     ``integer``         → a number input
+//   - ``writeOnly: true`` → a password input, for secrets
 //   - anything else       → a text input
 //
 // ``default`` prefills. ``title`` labels the field and ``description``
@@ -42,6 +43,14 @@ interface SchemaProperty {
   default?: unknown;
   title?: string;
   description?: string;
+  /** JSON Schema's marker for a value that is sent and never shown back, e.g. a token. */
+  writeOnly?: boolean;
+}
+
+/** The input type for a text-shaped field. */
+export function inputType(prop: SchemaProperty): "number" | "password" | "text" {
+  if (prop.type === "number" || prop.type === "integer") return "number";
+  return prop.writeOnly === true ? "password" : "text";
 }
 
 /** A property paired with the name it is keyed under. */
@@ -276,7 +285,8 @@ export function ElicitationSchemaForm({ fields, onSubmit, onReject }: Elicitatio
             ) : (
               <Input
                 id={controlId}
-                type={prop.type === "number" || prop.type === "integer" ? "number" : "text"}
+                type={inputType(prop)}
+                autoComplete={prop.writeOnly === true ? "off" : undefined}
                 required={required}
                 aria-required={required}
                 aria-describedby={describedBy}
