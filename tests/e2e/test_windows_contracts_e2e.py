@@ -71,7 +71,7 @@ def test_auditor_cli_checks_synthetic_boundaries_and_required_junit_cases(tmp_pa
     assert boundaries.returncode == 0, boundaries.stderr
     boundary_report = json.loads(boundaries.stdout)
     assert boundary_report["ok"] is True
-    assert boundary_report["checks"]["python_leaves"] == 6
+    assert boundary_report["checks"]["python_leaves"] == len(manifest["python_leaves"])
 
     junit = tmp_path / "results.xml"
     suite = ET.Element("testsuite")
