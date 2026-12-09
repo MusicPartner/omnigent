@@ -87,7 +87,7 @@ def _record_shell_dialect(original: Any, module: Any) -> Any:
     return windows_host_shell.wrap_build_policy_engine(original)
 
 
-def _advertise_powershell_shell(original: Any, module: Any) -> Any:
+def _advertise_host_capabilities(original: Any, module: Any) -> Any:
     from omnigent._fork.server_runner_settings import advertise_capability
     from omnigent.inner.windows_os_shell import runs_powershell
     from omnigent.policies.windows_host_dialect import CAP_OS_SHELL_POWERSHELL
@@ -120,7 +120,7 @@ register(
     Patch(
         "omnigent.host.frames",
         "HOST_CAPABILITIES",
-        _advertise_powershell_shell,
+        _advertise_host_capabilities,
         None,
         "advertise that this host stamps the server's Azure DevOps Server config and ACP "
         "all-tools setting into runners, and on Windows that its OS shell runs PowerShell",

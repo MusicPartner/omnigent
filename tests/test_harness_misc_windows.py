@@ -1,4 +1,4 @@
-"""Cursor hook command and project key wrappers from omnigent/_fork/windows_harness_misc.py."""
+"""Cursor hook command and project key wrappers from omnigent/_fork/windows_cursor_bridge.py."""
 
 from __future__ import annotations
 

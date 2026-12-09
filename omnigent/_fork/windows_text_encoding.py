@@ -16,6 +16,18 @@ _WORKING_COPY = "omnigent.host.workspace_git.working_copy"
 _CODING = "omnigent.client_tools.coding"
 
 
+def _exec_git(original: Any, module: Any) -> Any:
+    from omnigent import windows_text_encoding
+    from omnigent.host import windows_worktree_create
+
+    def exec_git(args: list[str], *, cwd: str, timeout: float) -> Any:
+        return windows_text_encoding.git_text_run(
+            windows_worktree_create.checkout_args(args), cwd, timeout
+        )
+
+    return exec_git
+
+
 def _os_text_replacement(maker_name: str) -> Any:
     def factory(original: Any, module: Any) -> Any:
         from omnigent.inner import windows_os_text
@@ -184,6 +196,16 @@ register(
         _read_base_file,
         "6a9ac8035a08b0d0",
         "serve cp1252 and BOM-prefixed base blobs as UTF-8 text",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.git_worktree",
+        "_exec_git",
+        _exec_git,
+        "57c65922ddf8e79e",
+        "decode git output as UTF-8 so non-ASCII paths survive a cp1252 locale, and "
+        "create worktrees with core.longpaths and without git's progress output",
     )
 )
 register(

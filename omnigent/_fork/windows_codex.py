@@ -10,6 +10,25 @@ from omnigent._fork.patches import Patch, register
 
 _APP_SERVER = "omnigent.harnesses.codex_native.app_server"
 _EXECUTOR = "omnigent.inner.codex_executor"
+_NATIVE = "omnigent.harnesses.codex_native"
+
+
+def _run_codex_native(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.codex_native import windows_native_patches
+
+    return windows_native_patches.wrap_run_codex_native(module, original)
+
+
+def _mcp_overrides(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.codex_native import windows_native_patches
+
+    return windows_native_patches.wrap_codex_mcp_config_overrides(original)
+
+
+def _reap(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.codex_native import windows_native_patches
+
+    return windows_native_patches.wrap_reap_for_state_dir(module, original)
 
 
 def _is_windows(original: Any, module: Any) -> bool:
@@ -160,5 +179,32 @@ register(
         _stage_codex_home,
         "7f077c7469ceab58",
         "stage the Codex SDK home without the POSIX 0700 check Windows cannot pass",
+    )
+)
+register(
+    Patch(
+        f"{_NATIVE}.main",
+        "run_codex_native",
+        _run_codex_native,
+        "b6c08dc69c421df2",
+        "fall back to the default codex command when none is given",
+    )
+)
+register(
+    Patch(
+        f"{_NATIVE}.bridge",
+        "codex_mcp_config_overrides",
+        _mcp_overrides,
+        "90bc722d40fd9c0e",
+        "JSON-quote the MCP interpreter path so Windows backslashes survive",
+    )
+)
+register(
+    Patch(
+        f"{_NATIVE}.process_registry",
+        "reap_codex_native_processes_for_state_dir",
+        _reap,
+        "e1cfe0a8d91e51ae",
+        "match and stop Windows app-servers by their private CODEX_HOME",
     )
 )

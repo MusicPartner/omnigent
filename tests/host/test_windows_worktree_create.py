@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from omnigent import windows_text_encoding
-from omnigent._fork import windows_encoding
+from omnigent._fork import windows_text_encoding as windows_text_encoding_topic
 from omnigent.host import windows_worktree_create as create
 
 
@@ -86,7 +86,9 @@ def test_git_runner_patch_rewrites_worktree_add(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(
         windows_text_encoding, "git_text_run", lambda args, cwd, timeout: seen.append(args)
     )
-    windows_encoding._exec_git(None, None)(["worktree", "add", "wt"], cwd="/repo", timeout=1.0)
+    windows_text_encoding_topic._exec_git(None, None)(
+        ["worktree", "add", "wt"], cwd="/repo", timeout=1.0
+    )
     assert seen == [["-c", "core.longpaths=true", "worktree", "add", "--quiet", "wt"]]
 
 

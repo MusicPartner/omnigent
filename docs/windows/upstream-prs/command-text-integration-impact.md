@@ -62,7 +62,7 @@ gets one fewer review item.
 Deleted outright: `omnigent/_fork/windows_cli_text.py` (69 lines), `omnigent/windows_update.py` (42),
 `omnigent/native/windows_resume_hint.py` (33) = **144 lines**. Shrunk: `native/shell.py` (54 lines, keeps only
 the Windows rules), parts of `native/windows_cost_popup.py`, `harnesses/codex_native/windows_native_patches.py`,
-`inner/codex_windows.py`, `_fork/windows_codex.py`, `_fork/windows_harness_misc.py`, `_fork/windows_misc.py`.
+`inner/codex_windows.py`, `_fork/windows_codex.py`, `_fork/windows_cursor_bridge.py`, `_fork/windows_misc.py`.
 Estimated total **250–330 fork lines** removed. The Windows quoting rules end up in one module behind three wrappers
 instead of 10 patches plus 22 inline edits.
 

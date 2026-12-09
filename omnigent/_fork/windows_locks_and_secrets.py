@@ -1,24 +1,10 @@
-"""Locale-proof text, file locks and owner-only secret files for the Windows CLI."""
-
-# ruff: noqa: ARG001
+"""File locks and owner-only secret files for the Windows CLI and server."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
-
-
-def _exec_git(original: Any, module: Any) -> Any:
-    from omnigent import windows_text_encoding
-    from omnigent.host import windows_worktree_create
-
-    def exec_git(args: list[str], *, cwd: str, timeout: float) -> Any:
-        return windows_text_encoding.git_text_run(
-            windows_worktree_create.checkout_args(args), cwd, timeout
-        )
-
-    return exec_git
 
 
 def _token_file_lock(original: Any, module: Any) -> Any:
@@ -45,16 +31,6 @@ def _cookie_secret(original: Any, module: Any) -> Any:
     return windows_secret_files.wrap_cookie_secret(module, original)
 
 
-register(
-    Patch(
-        "omnigent.host.git_worktree",
-        "_exec_git",
-        _exec_git,
-        "57c65922ddf8e79e",
-        "decode git output as UTF-8 so non-ASCII paths survive a cp1252 locale, and "
-        "create worktrees with core.longpaths and without git's progress output",
-    )
-)
 register(
     Patch(
         "omnigent.cli_auth",

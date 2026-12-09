@@ -125,6 +125,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/policies/builtins/test_shell_heredocs_fork.py',
     'tests/policies/builtins/test_safety_pii_fork.py',
     'tests/host/test_windows_worktree_create.py',
+    'tests/test_fork_patch_listing.py',
     'tests/host/test_windows_disk_status.py',
     'tests/inner/test_copilot_executor_hook.py',
     'tests/harnesses/claude_native/test_bridge_patches_windows.py',
