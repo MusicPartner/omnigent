@@ -58,6 +58,7 @@ _TOPICS = (
     "omnigent._fork.copilot_connections",
     "omnigent._fork.process_logging_quiet_http",
     "omnigent._fork.mux_proxies",
+    "omnigent._fork.credentials_fail_closed",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 

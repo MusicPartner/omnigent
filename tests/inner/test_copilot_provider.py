@@ -161,6 +161,26 @@ def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
     assert _acp("other-agent acp", {"PATH": "/bin"}) == {"PATH": "/bin"}
 
 
+def test_a_routed_copilot_cli_agent_drops_other_spellings_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.inner import secret_env
+
+    monkeypatch.setattr(secret_env, "IS_WINDOWS", True)
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    inherited = {
+        "Copilot_Provider_Api_Key": "other",
+        "copilot_providers_config": "/home/user/providers.json",
+    }
+    env = _acp("copilot --acp", inherited)
+    assert [key for key in env if key.upper() == "COPILOT_PROVIDER_API_KEY"] == [
+        "COPILOT_PROVIDER_API_KEY"
+    ]
+    assert env["COPILOT_PROVIDER_API_KEY"] == KEY
+    assert not [key for key in env if key.upper() == "COPILOT_PROVIDERS_CONFIG"]
+
+
 def test_an_unrouted_copilot_cli_agent_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PROVIDER_ENV, raising=False)
     assert _acp("copilot --acp", {"PATH": "/bin"}) == {"PATH": "/bin"}

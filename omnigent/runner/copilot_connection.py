@@ -24,6 +24,7 @@ from typing import Any
 
 from omnigent.gateway_models import models_for_family
 from omnigent.inner.copilot_provider import provider_handoff_env
+from omnigent.inner.secret_env import set_env_values
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -165,7 +166,7 @@ def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
         env = original(spec, harness, *args, **kwargs)
         session_id = kwargs.get("session_id")
         if env is not None and session_id:
-            env.update(harness_env(session_id, canonicalize_harness(harness) or harness))
+            set_env_values(env, harness_env(session_id, canonicalize_harness(harness) or harness))
         return env
 
     return build

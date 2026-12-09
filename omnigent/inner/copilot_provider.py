@@ -22,6 +22,8 @@ from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
+
 PROVIDER_ENV = "OMNIGENT_COPILOT_PROVIDER"
 KEY_ENV = "OMNIGENT_MANAGED_CONNECTION_KEY"
 
@@ -193,11 +195,10 @@ def wrap_acp_spawn_env(
         provider = provider_from_env(os.environ)
         if provider is None:
             return env
-        for name in [n for n in env if n.startswith(_CLI_PROVIDER_PREFIX)]:
-            del env[name]
-        env.pop(_CLI_PROVIDERS_CONFIG, None)
+        remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
+        remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
         # The connection's default; the session's model picker can switch within its models.
-        env.update(cli_provider_env(provider, provider.model(None)))
+        set_env_values(env, cli_provider_env(provider, provider.model(None)))
         return env
 
     return _build_spawn_env

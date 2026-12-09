@@ -37,6 +37,7 @@ class Feature(StrEnum):
     ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
     RUNNER_POOL = "runner_pool"
     AZURE_DEVOPS_SERVER = "azure_devops_server"
+    CREDENTIALS_FAIL_CLOSED = "credentials_fail_closed"
     HARNESS_INSTALL = "harness_install"
     MCP_DISABLED_SERVERS = "mcp_disabled_servers"
     MCP_DISABLED_SERVERS_CLAUDE = "mcp_disabled_servers_claude"
@@ -249,6 +250,16 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         ),
         owner="runner",
         review_by_release="0.27.0",
+        frontend_visible=False,
+    ),
+    FeatureDefinition(
+        feature=Feature.CREDENTIALS_FAIL_CLOSED,
+        description=(
+            "Block a Cursor, Copilot or Antigravity session whose key stored by omnigent "
+            "setup cannot be read, instead of running it on an inherited key"
+        ),
+        owner="runner",
+        review_by_release="0.28.0",
         frontend_visible=False,
     ),
     FeatureDefinition(

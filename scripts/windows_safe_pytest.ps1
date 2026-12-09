@@ -82,6 +82,8 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/routes/test_project_connections_copilot_api.py',
     'tests/inner/test_copilot_provider.py',
     'tests/runner/test_copilot_connection_delivery.py',
+    'tests/inner/test_secret_env_fork.py',
+    'tests/runtime/test_strict_secrets_fork.py',
     'tests/git_providers/test_azure_devops_server_flag.py',
     'tests/git_providers/test_azure_devops_server_config.py',
     'tests/inner/test_windows_jobobject_fail_closed_fork.py',
