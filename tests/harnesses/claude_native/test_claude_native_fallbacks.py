@@ -1,14 +1,13 @@
 """Fork-added fallback contracts for the native Claude wrapper.
 
-These cases cover defaults when the launch command or a Bedrock
-``auth_command`` result is missing. They live beside the shared wrapper tests
-so the upstream module stays close to its upstream content.
+These cases cover the default when the launch command is missing. They live
+beside the shared wrapper tests so the upstream module stays close to its
+upstream content.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -65,33 +64,3 @@ def test_local_run_defaults_claude_command_when_missing(
 
     assert called_local is True
     assert "claude" in seen
-
-
-def test_bedrock_config_auth_command_without_stdout_returns_none(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A missing auth_command stdout falls back instead of crashing."""
-    from omnigent.onboarding.provider_config import load_providers
-
-    entry = load_providers(
-        {
-            "providers": {
-                "b": {
-                    "kind": "bedrock",
-                    "anthropic": {
-                        "base_url": "https://gw.example/bedrock",
-                        "auth_command": "printf minted-bedrock-token",
-                        "models": {"default": "us.anthropic.claude-haiku-4-5-20251001-v1:0"},
-                    },
-                }
-            }
-        }
-    )["b"]
-
-    monkeypatch.setattr(
-        claude_native.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(stdout=None),  # type: ignore[arg-type]
-    )
-
-    assert claude_native._bedrock_config_for_native_claude(entry) is None

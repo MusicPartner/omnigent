@@ -107,7 +107,7 @@ _PATCHES = [
         "omnigent.harnesses.claude_native.main",
         "_bedrock_config_for_native_claude",
         _bedrock_shell,
-        "bf060a279cec9eec",
+        "ae363fee7e310a0f",
         "run a Bedrock auth_command through the Windows shell, not /bin/sh",
     ),
     (

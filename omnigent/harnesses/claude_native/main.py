@@ -3514,7 +3514,7 @@ def _bedrock_config_for_native_claude(entry: ProviderEntry) -> ClaudeNativeUcode
                 f"\nstderr: {stderr.strip()}" if stderr else "",
             )
             return None
-        token = result.stdout.strip() if isinstance(result.stdout, str) else ""
+        token = result.stdout.strip()
     if not token:
         _logger.warning(
             "native-claude: bedrock provider %r has no usable credential "
