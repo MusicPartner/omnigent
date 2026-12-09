@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, TypedDict
 from omnigent._platform import stable_user_id
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.inner.agent_env import forwarded_session_env_names
-from omnigent.native.mux import mux_program
 from omnigent.util.json_types import JsonObject as _JsonObject
 
 if TYPE_CHECKING:
@@ -347,7 +346,7 @@ def _wait_for_tmux_info(bridge_dir: Path, *, timeout_s: float) -> dict[str, str]
 def _run_tmux(socket_path: str, *args: str) -> None:
     try:
         proc = subprocess.run(
-            [mux_program(), "-S", socket_path, *args],
+            ["tmux", "-S", socket_path, *args],
             check=False,
             capture_output=True,
             text=True,
@@ -363,7 +362,7 @@ def _run_tmux(socket_path: str, *args: str) -> None:
 def _session_alive(socket_path: str, tmux_target: str) -> bool:
     try:
         proc = subprocess.run(
-            [mux_program(), "-S", socket_path, "has-session", "-t", tmux_target],
+            ["tmux", "-S", socket_path, "has-session", "-t", tmux_target],
             check=False,
             capture_output=True,
             text=True,
@@ -379,7 +378,7 @@ def _capture_pane(socket_path: str, tmux_target: str, *, join_wrapped: bool = Fa
     try:
         proc = subprocess.run(
             [
-                mux_program(),
+                "tmux",
                 "-S",
                 socket_path,
                 "capture-pane",

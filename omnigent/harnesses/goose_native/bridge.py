@@ -26,7 +26,6 @@ from pathlib import Path
 
 from omnigent._platform import stable_user_id
 from omnigent.native.input_ready import PaneSettledProbe
-from omnigent.native.mux import mux_program
 
 #: Env var carrying the bridge dir into the harness executor process.
 BRIDGE_DIR_ENV_VAR = "HARNESS_GOOSE_NATIVE_BRIDGE_DIR"
@@ -159,7 +158,7 @@ def _run_tmux(socket_path: str, *args: str) -> None:
     """Invoke ``tmux -S <socket> <args...>`` and raise on failure."""
     try:
         proc = subprocess.run(
-            [mux_program(), "-S", socket_path, *args],
+            ["tmux", "-S", socket_path, *args],
             check=False,
             capture_output=True,
             text=True,
@@ -176,7 +175,7 @@ def _capture_pane(socket_path: str, tmux_target: str) -> str:
     """Capture the visible pane contents; ``""`` on any failure (treat as not-ready)."""
     try:
         proc = subprocess.run(
-            [mux_program(), "-S", socket_path, "capture-pane", "-p", "-t", tmux_target],
+            ["tmux", "-S", socket_path, "capture-pane", "-p", "-t", tmux_target],
             check=False,
             capture_output=True,
             text=True,
@@ -209,7 +208,7 @@ def _session_alive(socket_path: str, tmux_target: str) -> bool:
     """Return whether the tmux session/pane still exists (the TUI is running)."""
     try:
         proc = subprocess.run(
-            [mux_program(), "-S", socket_path, "has-session", "-t", tmux_target],
+            ["tmux", "-S", socket_path, "has-session", "-t", tmux_target],
             check=False,
             capture_output=True,
             text=True,

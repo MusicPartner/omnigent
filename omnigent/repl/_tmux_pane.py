@@ -34,8 +34,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from omnigent.native.mux import mux_program
-
 _LOGGER = logging.getLogger(__name__)
 
 # Master kill-switch for the tmux pane integration. When ``False``,
@@ -122,7 +120,7 @@ def _tmux_version_ok() -> bool:
     """
     try:
         out = subprocess.run(
-            [mux_program(), "-V"],
+            ["tmux", "-V"],
             capture_output=True,
             text=True,
             check=True,
@@ -236,7 +234,7 @@ def _user_args_after_launcher(launch_argv: list[str]) -> list[str]:
 def _set_pane_option(pane_id: str, name: str, value: str) -> None:
     """Issue ``tmux set-option -p -t <pane_id> <name> <value>``."""
     subprocess.run(
-        [mux_program(), "set-option", "-p", "-t", pane_id, name, value],
+        ["tmux", "set-option", "-p", "-t", pane_id, name, value],
         check=False,
         capture_output=True,
     )
@@ -265,7 +263,7 @@ def _unset_pane_options(pane_id: str) -> None:
     ):
         subprocess.run(
             # ``-u`` unsets the option on the targeted pane.
-            [mux_program(), "set-option", "-p", "-t", pane_id, "-u", opt],
+            ["tmux", "set-option", "-p", "-t", pane_id, "-u", opt],
             check=False,
             capture_output=True,
         )
@@ -275,7 +273,7 @@ def _list_prefix_keys() -> list[str]:
     """Return raw lines from ``tmux list-keys -T prefix``, or ``[]``."""
     try:
         result = subprocess.run(
-            [mux_program(), "list-keys", "-T", "prefix"],
+            ["tmux", "list-keys", "-T", "prefix"],
             capture_output=True,
             text=True,
             check=True,
@@ -480,7 +478,7 @@ def _wrap_binding(binding: SplitBinding, omnigent_argv: list[str]) -> None:
     chooser_cmd = f"run-shell {shlex.quote(chooser_inner)}"
     subprocess.run(
         [
-            mux_program(),
+            "tmux",
             "bind-key",
             "-T",
             "prefix",
@@ -649,7 +647,7 @@ def read_pane_option(pane_id: str, name: str) -> str | None:
     """
     try:
         result = subprocess.run(
-            [mux_program(), "show-options", "-p", "-q", "-v", "-t", pane_id, name],
+            ["tmux", "show-options", "-p", "-q", "-v", "-t", pane_id, name],
             capture_output=True,
             text=True,
             check=True,

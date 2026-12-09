@@ -31,7 +31,6 @@ from omnigent.host.daemon_launch import (
     wait_for_runner_online,
 )
 from omnigent.native._native_resume_hint import echo_native_resume_hint
-from omnigent.native.mux import mux_program
 from omnigent.native.native_coding_agents import native_shell_terminal_spec
 from omnigent.native.native_terminal import (
     DAEMON_HOST_ONLINE_TIMEOUT_S as _DAEMON_HOST_ONLINE_TIMEOUT_S,
@@ -668,7 +667,7 @@ async def _attach_direct_tmux(socket_path: Path, tmux_target: str) -> None:
     env = dict(os.environ)
     env.pop("TMUX", None)
     process = await asyncio.create_subprocess_exec(
-        mux_program(),
+        "tmux",
         "-S",
         str(socket_path),
         "-f",

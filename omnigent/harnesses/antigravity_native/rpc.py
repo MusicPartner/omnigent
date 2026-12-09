@@ -76,8 +76,6 @@ from urllib.parse import urlparse
 import httpx
 import psutil
 
-from omnigent.native.mux import mux_program
-
 _logger = logging.getLogger(__name__)
 
 # connect-RPC service + methods on agy's TLS port.
@@ -1310,7 +1308,7 @@ def _pane_pid(socket_path: Path, tmux_target: str) -> int | None:
     try:
         completed = subprocess.run(
             [
-                mux_program(),
+                "tmux",
                 "-S",
                 str(socket_path),
                 "display-message",

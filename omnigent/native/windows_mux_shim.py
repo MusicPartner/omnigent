@@ -49,6 +49,25 @@ def proxy_asyncio(real_asyncio: Any, flag: Callable[[], bool]) -> Any:
     return _ModuleProxy(real_asyncio, {"create_subprocess_exec": create_subprocess_exec})
 
 
+def proxy_subprocess(real_subprocess: Any, flag: Callable[[], bool]) -> Any:
+    """Return a ``subprocess`` stand-in whose ``run`` of a tmux argv uses the host multiplexer.
+
+    :param real_subprocess: The ``subprocess`` module.
+    :param flag: Reads the owner's Windows flag at call time.
+    """
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        import subprocess
+
+        call_args: tuple[Any, ...] = args
+        if args and isinstance(args[0], list | tuple) and args[0]:
+            call_args = ([_mux_name(args[0][0], flag), *args[0][1:]], *args[1:])
+        real_run: Callable[..., Any] = subprocess.run
+        return real_run(*call_args, **kwargs)
+
+    return _ModuleProxy(real_subprocess, {"run": run})
+
+
 def proxy_shutil(real_shutil: Any, flag: Callable[[], bool]) -> Any:
     """Return a ``shutil`` stand-in whose ``which("tmux")`` finds the host multiplexer.
 
