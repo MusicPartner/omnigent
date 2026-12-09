@@ -2201,6 +2201,29 @@ def _claude_native_tests_use_an_empty_claude_config(
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path_factory.mktemp("claude-config")))
 
 
+# These upstream tests write the user's Claude settings under the ``HOME`` they set, which
+# Windows ignores for ``~``: point Claude's config directory at that home's ``.claude``.
+_HOME_USER_SETTINGS_TESTS = frozenset(
+    {
+        "tests/harnesses/claude_native/test_claude_native.py"
+        "::test_subscription_provider_preserves_claude_configured_auth",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _claude_user_settings_follow_test_home(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make ``$HOME/.claude/settings.json`` the user settings on Windows for the tests above."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _HOME_USER_SETTINGS_TESTS:
+        return
+    # The directory's own fixture clears the variable; this one must run after it.
+    request.getfixturevalue("_ignore_ambient_claude_config_dir")
+    home = request.getfixturevalue("_isolated_provider_config")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
+
+
 # These upstream tests drive the bridge through a fake terminal that already shows a ready
 # prompt, in a bridge directory that has no prompt-ready marker. The fork's first-delivery
 # gate would wait for a prompt the fake never repaints (and skip the occupied-input restore),
