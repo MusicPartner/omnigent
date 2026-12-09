@@ -2484,4 +2484,12 @@ MARKER_ENTRIES = (
         "polls the state file with read_text while the forwarder replaces it; Windows refuses "
         "the read during the replace",
     ),
+    MarkerEntry(
+        "tests/inner/test_codex_hooks_generation.py::"
+        "test_a_codex_cli_without_hook_trust_gets_no_policy_hook",
+        "skip",
+        "fork change on every platform: with policies attached, a Codex too old to trust hooks "
+        "is refused instead of running its tools ungated "
+        "(tests/inner/test_codex_sdk_policy_hook.py pins the refusal)",
+    ),
 )
