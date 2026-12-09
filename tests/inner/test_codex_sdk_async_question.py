@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 from unittest.mock import AsyncMock
@@ -212,4 +213,28 @@ async def test_turn_without_a_reply_completes_normally() -> None:
     events = await _run_turn(session)
 
     assert events[-1].response == "asked"
+    assert request.await_count == 1
+
+
+class _UnansweredOwner:
+    async def _ask_question_handler(self, tool_input: dict[str, Any]) -> Any:
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_interrupted_turn_ends_without_waiting_for_open_questions() -> None:
+    request = AsyncMock(return_value={"result": {"turn": {"id": "turn-1"}}})
+    session = _session(_UnansweredOwner(), request)  # type: ignore[arg-type]
+    for message in (
+        {"method": "item/completed", "params": ASYNC_FRAME},
+        {
+            "method": "turn/completed",
+            "params": {"turn": {"id": "turn-1", "status": "interrupted"}},
+        },
+    ):
+        session._events.put_nowait(message)
+
+    events = await asyncio.wait_for(_run_turn(session), timeout=10)
+
+    assert type(events[-1]).__name__ == "TurnComplete"
     assert request.await_count == 1

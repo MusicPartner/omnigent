@@ -278,3 +278,25 @@ def test_captured_root_reuse_is_refused_before_signaling(monkeypatch: pytest.Mon
         assert process.poll() is None
     finally:
         _cleanup(process)
+
+
+def test_grace_wait_backs_off_from_50_ms_to_one_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A long grace period walks the process tree a few times a second, not 20 times."""
+    clock = [0.0]
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    scope = SimpleNamespace(
+        request=lambda: None, _alive=lambda: [(1, 0.0, 0)], _refused=False, kill=lambda **_: True
+    )
+    monkeypatch.setattr(shutdown, "snapshot_processes", lambda processes: scope)
+    monkeypatch.setattr(shutdown, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+
+    assert shutdown.stop_processes([], grace_seconds=5.0, kill_seconds=0)
+
+    assert [round(value, 2) for value in sleeps[:6]] == [0.05, 0.1, 0.2, 0.4, 0.8, 1.0]
+    assert max(sleeps) == 1.0
+    assert sum(sleeps) == pytest.approx(5.0)

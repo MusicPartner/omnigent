@@ -4282,10 +4282,14 @@ class _CodexAppServerSession:
 
         async_questions = AsyncQuestions.for_session(self)
 
-        async def _start_answer_turn() -> bool:
+        async def _start_answer_turn(*, interrupted: bool = False) -> bool:
             # request_user_input_async returns to the model at once: once the
             # turn is done, the user's answers go to Codex as a follow-up turn.
             nonlocal active_turn_id, observed_turn_id, final_response
+            if interrupted:
+                # A stopped turn must end now, not wait for open cards to be answered.
+                async_questions.cancel()
+                return False
             replies = await async_questions.collect()
             if not replies or self.thread_id is None:
                 return False
@@ -4600,7 +4604,9 @@ class _CodexAppServerSession:
                             message_buffers=message_buffers,
                             final_response=final_response,
                         )
-                    if await _start_answer_turn():
+                    if await _start_answer_turn(
+                        interrupted=_codex_turn_status(turn) == "interrupted"
+                    ):
                         continue
                     turn_usage = self._consume_turn_usage()
                     _notify_usage_from_dict(model=model, usage=turn_usage)

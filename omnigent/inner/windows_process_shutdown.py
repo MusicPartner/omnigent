@@ -278,6 +278,10 @@ class ShutdownProcessScope:
         return not self._alive() and not self._refused
 
 
+_GRACE_POLL_FIRST_SECONDS = 0.05
+_GRACE_POLL_MAX_SECONDS = 1.0
+
+
 def snapshot_processes(
     processes: Sequence[subprocess.Popen | psutil.Process],
 ) -> ShutdownProcessScope:
@@ -298,13 +302,16 @@ def stop_processes(
     except psutil.Error:
         return False
     deadline = time.monotonic() + max(0.0, grace_seconds)
+    # Each pass walks the process tree: poll fast at first, then back off.
+    poll_seconds = _GRACE_POLL_FIRST_SECONDS
     while True:
         scope.request()
         if not scope._alive():
             return not scope._refused
         if time.monotonic() >= deadline:
             break
-        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        time.sleep(min(poll_seconds, max(0.0, deadline - time.monotonic())))
+        poll_seconds = min(poll_seconds * 2, _GRACE_POLL_MAX_SECONDS)
     if not force:
         return False
     return scope.kill(kill_seconds=kill_seconds)
