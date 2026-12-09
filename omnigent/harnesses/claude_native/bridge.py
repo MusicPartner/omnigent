@@ -12618,5 +12618,10 @@ def _write_private_file(path: Path, text: str) -> None:
                 tmp_path.unlink()
 
 
+from omnigent._fork import patches as _fork_patches  # noqa: E402
+
+_fork_patches.apply_main(sys.modules[__name__], "omnigent.harnesses.claude_native.bridge")
+
+
 if __name__ == "__main__":
     main()

@@ -2727,5 +2727,10 @@ _install_signal_handlers = with_windows_shutdown_listener(
 )
 
 
+from omnigent._fork import patches as _fork_patches  # noqa: E402
+
+_fork_patches.apply_main(sys.modules[__name__], "omnigent.runner._entry")
+
+
 if __name__ == "__main__":
     main()

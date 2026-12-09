@@ -584,5 +584,10 @@ async def _list_codex_models(client: CodexAppServerClient) -> list[dict[str, obj
     return rows
 
 
+from omnigent._fork import patches as _fork_patches  # noqa: E402
+
+_fork_patches.apply_main(sys.modules[__name__], "omnigent.harnesses.codex_native.hook")
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

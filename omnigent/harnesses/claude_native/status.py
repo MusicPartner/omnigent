@@ -238,5 +238,10 @@ def _chain(command: str, stdin_payload: str) -> None:
         sys.stderr.write(proc.stderr)
 
 
+from omnigent._fork import patches as _fork_patches  # noqa: E402
+
+_fork_patches.apply_main(sys.modules[__name__], "omnigent.harnesses.claude_native.status")
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

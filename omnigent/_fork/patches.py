@@ -6,8 +6,8 @@ Install is cheap: factories import their Windows leaves lazily when applied.
 
 Blind spot: only the import hook and :func:`apply_main` patch modules. A module run
 as ``python -m`` executes as ``__main__`` and is not patched unless it calls
-:func:`apply_main` itself (only ``omnigent/cli.py`` does), so such a module's
-``main()`` path must not rely on injected names (guarded in
+:func:`apply_main` itself, just before its ``__main__`` guard. A patched module
+whose ``main()`` path reaches a patched name must call it (guarded in
 ``tests/test_fork_patch_guards.py``).
 """
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import functools
 import importlib
+import importlib.util
 import re
 import sys
 import types
@@ -264,6 +265,25 @@ def _main_path_nodes(tree: ast.Module) -> list[ast.AST]:
     return nodes
 
 
+def _names_reachable_from_main(tree: ast.Module) -> set[str]:
+    """Names referenced by ``main`` or the ``__main__`` guard, through module-level definitions."""
+    definitions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+    }
+    pending = _main_path_nodes(tree)
+    visited: set[str] = set()
+    reached: set[str] = set()
+    while pending:
+        for name in _referenced_names(pending.pop()):
+            reached.add(name)
+            if name in definitions and name not in visited:
+                visited.add(name)
+                pending.append(definitions[name])
+    return reached
+
+
 def test_modules_run_with_dash_m_do_not_use_patched_names_in_main() -> None:
     """``python -m`` runs a module as ``__main__``, which the import hook never patches."""
     by_module: dict[str, set[str]] = {}
@@ -271,17 +291,50 @@ def test_modules_run_with_dash_m_do_not_use_patched_names_in_main() -> None:
         by_module.setdefault(patch.module, set()).add(patch.attr.split(".")[0])
     offenders: list[str] = []
     for module_name, patched in by_module.items():
-        source = Path(sys.modules[module_name].__file__ or "").read_text(encoding="utf-8")
+        spec = importlib.util.find_spec(module_name)
+        assert spec is not None and spec.origin, module_name
+        source = Path(spec.origin).read_text(encoding="utf-8")
         if "apply_main(" in source:
             continue
-        tree = ast.parse(source)
-        for node in _main_path_nodes(tree):
-            used = _referenced_names(node) & patched
-            offenders.extend(f"{module_name}: {name}" for name in sorted(used))
+        used = _names_reachable_from_main(ast.parse(source)) & patched
+        offenders.extend(f"{module_name}: {name}" for name in sorted(used))
     assert not offenders, (
         f"main() of a module run with python -m uses patched names {offenders}; call "
         "patches.apply_main in that module or keep the name out of the main path"
     )
+
+
+@pytest.mark.parametrize(
+    ("module_name", "attr"),
+    [
+        ("omnigent.harnesses.claude_native.status", "_write_record_atomic"),
+        ("omnigent.harnesses.claude_native.bridge", "_write_private_file"),
+        ("omnigent.harnesses.codex_native.hook", "hook_payload_to_evaluation_request"),
+    ],
+)
+def test_module_run_with_dash_m_is_patched(module_name: str, attr: str) -> None:
+    """The module's own globals are wrapped when it runs as ``__main__``."""
+    import subprocess
+
+    # runpy._run_module_as_main is what ``python -m`` runs; --help stops main early.
+    script = (
+        "import runpy, sys\n"
+        "sys.argv = ['probe', '--help']\n"
+        "try:\n"
+        f"    runpy._run_module_as_main({module_name!r}, alter_argv=False)\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        f"print(hasattr(sys.modules['__main__'].{attr}, {patches._ORIGINAL_ATTR!r}))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+        cwd=_ROOT,
+    )
+    assert result.stdout.strip().splitlines()[-1] == "True", result.stderr
 
 
 def _count_calls(module_name: str, pattern: str) -> int:
