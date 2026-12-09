@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from omnigent.managed_connections import ManagedConnections
+from omnigent.managed_connections import ManagedConnections, attribution_headers
 
 
 async def resolve_managed_connection(
@@ -47,13 +47,22 @@ async def resolve_managed_connection(
         if secrets is None:
             return None
         connection = secrets.connection
-        return {
+        payload: dict[str, Any] = {
             "connection": connection.id,
             "base_url": connection.base_url,
             "anthropic_base_url": connection.anthropic_base_url,
             "models": connection.delivered_models(),
             "harnesses": list(connection.harnesses),
             "api_key": secrets.api_key,
+            "auth_mode": connection.auth_mode,
         }
+        if store.attribution_headers_enabled and store.session_store is not None:
+            conversation = store.session_store.get_conversation(session_id)
+            payload["headers"] = attribution_headers(
+                connection.backend,
+                project_id=conversation.project_id if conversation else None,
+                session_id=session_id,
+            )
+        return payload
 
     return await asyncio.to_thread(read)

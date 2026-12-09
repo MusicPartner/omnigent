@@ -51,6 +51,7 @@ class CopilotProvider:
     base_url: str
     api_key: str = field(repr=False)
     models: tuple[dict[str, Any], ...] = ()
+    headers: tuple[tuple[str, str], ...] = ()
 
     def model(self, requested: str | None) -> str | None:
         """The model to run: *requested* when the connection offers it, else its default.
@@ -97,24 +98,32 @@ def provider_from_env(environ: Mapping[str, str]) -> CopilotProvider | None:
             "the session was not started on the GitHub Copilot sign-in instead."
         )
     models = tuple(m for m in data.get("models") or () if isinstance(m, dict) and m.get("id"))
-    return CopilotProvider(data["base_url"], key, models)
+    headers = data.get("headers")
+    pairs = (
+        tuple((str(k), str(v)) for k, v in headers.items()) if isinstance(headers, dict) else ()
+    )
+    return CopilotProvider(data["base_url"], key, models, pairs)
 
 
 def provider_handoff_env(
-    base_url: str, api_key: str, models: tuple[dict[str, Any], ...]
+    base_url: str,
+    api_key: str,
+    models: tuple[dict[str, Any], ...],
+    headers: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, str]:
     """The environment the runner gives a Copilot harness for a managed connection.
 
     :param base_url: Gateway URL plus route.
     :param api_key: The project's key.
     :param models: The connection's model entries.
+    :param headers: Reporting headers every gateway call carries, e.g. a session id.
     """
     keep = ("id", "default", "wire_api", "context_window")
     entries = [{k: m[k] for k in keep if k in m} for m in models]
-    return {
-        PROVIDER_ENV: json.dumps({"base_url": base_url, "models": entries}),
-        KEY_ENV: api_key,
-    }
+    handoff: dict[str, Any] = {"base_url": base_url, "models": entries}
+    if headers:
+        handoff["headers"] = dict(headers)
+    return {PROVIDER_ENV: json.dumps(handoff), KEY_ENV: api_key}
 
 
 def sdk_provider_config(provider: CopilotProvider, model: str | None) -> dict[str, Any]:
@@ -132,6 +141,8 @@ def sdk_provider_config(provider: CopilotProvider, model: str | None) -> dict[st
     tokens = provider.max_prompt_tokens(model)
     if tokens is not None:
         config["max_prompt_tokens"] = tokens
+    if provider.headers:
+        config["headers"] = dict(provider.headers)
     return config
 
 
@@ -152,6 +163,9 @@ def cli_provider_env(provider: CopilotProvider, model: str | None) -> dict[str, 
     tokens = provider.max_prompt_tokens(model)
     if tokens is not None:
         env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(tokens)
+    if provider.headers:
+        # A JSON object of header names to values.
+        env["COPILOT_PROVIDER_HEADERS"] = json.dumps(dict(provider.headers))
     return env
 
 

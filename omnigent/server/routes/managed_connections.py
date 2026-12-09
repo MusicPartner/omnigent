@@ -31,7 +31,9 @@ from omnigent.stores.permission_store import PermissionStore
 
 #: Fields whose change sends a running session's harness to a stale key or endpoint;
 #: the backend counts because an empty Archestra route means the model router.
-_CREDENTIAL_FIELDS = frozenset({"api_key", "budget_key", "gateway_url", "backend", "route"})
+_CREDENTIAL_FIELDS = frozenset(
+    {"api_key", "budget_key", "gateway_url", "backend", "route", "auth_mode"}
+)
 
 
 def _not_found() -> OmnigentError:

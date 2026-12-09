@@ -95,7 +95,15 @@ function capabilities(model: DiscoveredModel | undefined): string {
 function gatewayCallsBlocked(
   connection: ManagedConnection | undefined,
   unsaved: boolean,
+  subscription: boolean,
 ): string | null {
+  if (subscription) {
+    return (
+      "A Claude subscription connection cannot Discover or Test from the server: the request " +
+      "needs your own Claude login, which only your host has. Add the Claude model names to " +
+      "offer, or leave the list empty to use Claude Code's own default."
+    );
+  }
   if (!connection) return "Create the connection first: Discover and Test use its stored keys.";
   if (unsaved) return "Save first: Discover and Test use the saved gateway URL, route and keys.";
   return null;
@@ -194,6 +202,7 @@ function ModelTest({
 export function ManagedConnectionModels({
   connection,
   backend,
+  subscription,
   harnesses,
   harnessPicker,
   models,
@@ -203,6 +212,8 @@ export function ManagedConnectionModels({
   /** The saved connection; discovery and tests use its stored key. Absent while creating. */
   connection?: ManagedConnection;
   backend: ConnectionBackend;
+  /** A Claude subscription connection: Discover and Test cannot run from the server. */
+  subscription: boolean;
   harnesses: ConnectionFamily[];
   /** The connection's harness choice, shown at the top of the Models section. */
   harnessPicker: ReactNode;
@@ -217,7 +228,7 @@ export function ManagedConnectionModels({
   const [removed, setRemoved] = useState<string[]>([]);
   const [newModel, setNewModel] = useState("");
   const auto = connection?.auto_models;
-  const blocked = gatewayCallsBlocked(connection, unsaved);
+  const blocked = gatewayCallsBlocked(connection, unsaved, subscription);
 
   const runDiscovery = () => {
     if (!connection) return;

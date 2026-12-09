@@ -26,7 +26,15 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.gateway_models import HARNESS_FAMILIES, models_for_family
+from omnigent.gateway_models import (
+    AUTH_MODES,
+    AUTH_SUBSCRIPTION,
+    AUTH_VIRTUAL_KEY,
+    HARNESS_FAMILIES,
+    model_families,
+    models_for_family,
+    served_over_messages,
+)
 from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 
 if TYPE_CHECKING:
@@ -55,6 +63,7 @@ GATEWAY_FIELDS = {
     "budget_key",
     "models",
     "harnesses",
+    "auth_mode",
 }
 #: How long a failed automatic model pick waits before a session or picker retries it.
 _AUTO_RETRY_S = 60.0
@@ -69,6 +78,7 @@ _CREATE_FIELDS = {
     "api_key",
     "budget_key",
     "shared",
+    "auth_mode",
 }
 _MODEL_FIELDS = {
     "id",
@@ -79,6 +89,15 @@ _MODEL_FIELDS = {
     "harnesses",
     "auto",
 }
+_SUBSCRIPTION_NO_DISCOVERY = (
+    "A Claude subscription connection has no model list to discover: the gateway forwards your "
+    "own Claude login, which the server does not hold. List the Claude model names to offer, "
+    "or leave the list empty to use Claude Code's own default."
+)
+_SUBSCRIPTION_NO_TEST = (
+    "A Claude subscription connection cannot be tested from the server: the request needs your "
+    "own Claude login, which only your host has. Start a session to check it."
+)
 _MAX_KEY = 4096
 _MAX_MODELS = 64
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
@@ -154,6 +173,30 @@ def anthropic_model_name(backend: str, model_id: str) -> str:
     return model_id.rpartition(":")[2] if backend == "archestra" else model_id
 
 
+def attribution_headers(
+    backend: str, *, project_id: str | None, session_id: str
+) -> dict[str, str]:
+    """Reporting headers for a session's gateway calls, from server-owned ids only.
+
+    LiteLLM: one tag per project (the header splits on commas) and the session id.
+    Archestra: the session id only; its agent attribution (``X-Archestra-Agent-Id``,
+    ``X-Archestra-Meta``) is left to the gateway's own client detection, and project
+    grouping there is a per-connection profile route. Other gateways get none.
+
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param project_id: The session's project, or ``None``.
+    :param session_id: The session making the call.
+    """
+    if backend == "litellm":
+        headers = {"x-litellm-session-id": session_id}
+        if project_id:
+            headers["x-litellm-tags"] = f"omnigent-project:{project_id}"
+        return headers
+    if backend == "archestra":
+        return {"X-Archestra-Session-Id": session_id}
+    return {}
+
+
 def mask_secret(value: str | None) -> str | None:
     """A display form of a key that does not reveal it, or ``None`` when unset.
 
@@ -198,6 +241,12 @@ class ManagedConnection:
     created_at: int | None = None
     updated_at: int | None = None
     auto_models: dict[str, Any] | None = None
+    auth_mode: str = AUTH_VIRTUAL_KEY
+
+    @property
+    def subscription(self) -> bool:
+        """Whether Claude Code keeps its own claude.ai login and the key only names the person."""
+        return self.auth_mode == AUTH_SUBSCRIPTION
 
     @property
     def base_url(self) -> str:
@@ -224,7 +273,12 @@ class ManagedConnection:
         return tuple(m for m in self.models if not m.get("auto"))
 
     def unserved_families(self, models: Sequence[Mapping[str, Any]]) -> list[str]:
-        """The connection's harness families *models* offer nothing to."""
+        """The connection's harness families *models* offer nothing to.
+
+        A subscription connection has no model list to fill: Claude Code uses its own default.
+        """
+        if self.subscription:
+            return []
         return [f for f in self.harnesses if not models_for_family(models, f)]
 
     def to_response(self) -> dict[str, Any]:
@@ -243,6 +297,7 @@ class ManagedConnection:
             "api_key": self.api_key_masked,
             "budget_key": self.budget_key_masked,
             "auto_models": dict(self.auto_models) if self.auto_models else None,
+            "auth_mode": self.auth_mode,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -400,7 +455,52 @@ def _validate_fields(body: Mapping[str, Any], *, partial: bool) -> dict[str, Any
         fields["models"] = _validate_models(body.get("models"))
     if not partial or "harnesses" in body:
         fields["harnesses"] = _validate_harnesses(body.get("harnesses"))
+    if "auth_mode" in body:
+        if body["auth_mode"] not in AUTH_MODES:
+            raise ManagedConnectionError(f"auth_mode must be one of {list(AUTH_MODES)}")
+        fields["auth_mode"] = body["auth_mode"]
     return fields
+
+
+def _require_auth_mode_fits(
+    auth_mode: str, *, backend: str, shared: bool, harnesses: Sequence[str]
+) -> None:
+    """A subscription connection is a person's own, on Archestra, for Claude only.
+
+    The passthrough key belongs to one person, only Archestra reads it from
+    ``X-Archestra-Virtual-Key``, and Codex and Copilot send the key itself as
+    their bearer, which a passthrough key cannot serve.
+    """
+    if auth_mode != AUTH_SUBSCRIPTION:
+        return
+    if shared:
+        raise ManagedConnectionError(
+            "A Claude subscription connection is personal: its key belongs to one person"
+        )
+    if backend != "archestra":
+        raise ManagedConnectionError(
+            "A Claude subscription connection needs an Archestra gateway (passthrough virtual key)"
+        )
+    if tuple(harnesses) != ("claude",):
+        raise ManagedConnectionError(
+            'A Claude subscription connection serves Claude only: set harnesses to ["claude"]'
+        )
+
+
+def _without_unserved_claude(backend: str, raw: Sequence[Any]) -> tuple[dict[str, Any], ...]:
+    """Entries as stored, except a model with no ``harnesses`` list that the gateway
+    does not serve over Messages is no longer offered to Claude (same rule as discovery).
+
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param raw: The stored model entries.
+    """
+    models: list[dict[str, Any]] = []
+    for entry in raw:
+        entry = dict(entry)
+        if not entry.get("harnesses") and not served_over_messages(backend, str(entry.get("id"))):
+            entry["harnesses"] = [f for f in model_families(entry) if f != "claude"]
+        models.append(entry)
+    return tuple(models)
 
 
 def _owner_key(user_id: str | None) -> str:
@@ -421,6 +521,8 @@ class ManagedConnections:
         self.project_store: Any | None = None
         #: Set by the app; the conversation store, to find a session's host and project.
         self.session_store: Any | None = None
+        #: Set by the app from the ``connection_attribution_headers`` release feature.
+        self.attribution_headers_enabled: bool = False
         #: Set by the app from the server config: the gateways the server may call.
         self.gateway_policy: GatewayPolicy = GatewayPolicy()
         #: Tests inject a fake gateway here.
@@ -474,15 +576,17 @@ class ManagedConnections:
     ) -> ManagedConnection:
         shared = owner == SHARED_OWNER
         secret = secret or {}
+        backend = str(metadata.get("backend", "generic"))
         return ManagedConnection(
             id=connection_id,
             name=str(metadata.get("name", "")),
             shared=shared,
             owner=None if shared else owner,
             gateway_url=str(metadata.get("gateway_url", "")),
-            backend=str(metadata.get("backend", "generic")),
+            backend=backend,
+            auth_mode=str(metadata.get("auth_mode") or AUTH_VIRTUAL_KEY),
             route=str(metadata.get("route", "")),
-            models=tuple(metadata.get("models") or ()),
+            models=_without_unserved_claude(backend, metadata.get("models") or ()),
             harnesses=tuple(metadata.get("harnesses") or HARNESS_FAMILIES),
             api_key_masked=mask_secret(secret.get("api_key")),
             budget_key_masked=mask_secret(secret.get("budget_key")),
@@ -551,6 +655,14 @@ class ManagedConnections:
         shared = body.get("shared", False)
         if not isinstance(shared, bool):
             raise ManagedConnectionError("shared must be true or false")
+        if fields.get("auth_mode") == AUTH_SUBSCRIPTION and "harnesses" not in body:
+            fields["harnesses"] = ("claude",)
+        _require_auth_mode_fits(
+            fields.get("auth_mode", AUTH_VIRTUAL_KEY),
+            backend=fields["backend"],
+            shared=shared,
+            harnesses=fields["harnesses"],
+        )
         if shared and not allow_shared:
             raise ManagedConnectionError(
                 "Only server administrators can create shared connections",
@@ -591,6 +703,14 @@ class ManagedConnections:
         current, secret = found
         self._require_writable(current, is_admin=is_admin)
         fields = _validate_fields(body, partial=True)
+        if fields.get("auth_mode") == AUTH_SUBSCRIPTION and "harnesses" not in body:
+            fields["harnesses"] = ("claude",)
+        _require_auth_mode_fits(
+            fields.get("auth_mode", current.auth_mode),
+            backend=fields.get("backend", current.backend),
+            shared=current.shared,
+            harnesses=fields.get("harnesses", current.harnesses),
+        )
         if "gateway_url" in fields:
             self._require_allowed_gateway(fields["gateway_url"])
         if "models" in fields:
@@ -685,6 +805,8 @@ class ManagedConnections:
         from omnigent.gateway_discovery import GatewayError, discover_models, pick_default
 
         connection = self.get(connection_id, user_id=user_id)
+        if connection is not None and connection.subscription:
+            raise ManagedConnectionError(_SUBSCRIPTION_NO_DISCOVERY)
         target = self._target(connection_id, user_id)
         if connection is None or target is None:
             return None
@@ -722,6 +844,9 @@ class ManagedConnections:
         """
         from omnigent.gateway_discovery import GatewayError, run_model_test
 
+        connection = self.get(connection_id, user_id=user_id)
+        if connection is not None and connection.subscription:
+            raise ManagedConnectionError(_SUBSCRIPTION_NO_TEST)
         target = self._target(connection_id, user_id)
         if target is None:
             return None

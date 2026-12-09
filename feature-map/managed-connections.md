@@ -44,7 +44,35 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   `/<profile UUID>` when the route is `/v1/model-router/<profile UUID>`) and the
   bare model name (`claude-haiku-5-5`); only `anthropic:` models are offered to
   Claude. LiteLLM and generic: the gateway root and the id unchanged
-  (`heroma/claude-haiku-5-5`); leave the LiteLLM route empty.
+  (`heroma/claude-haiku-5-5`); leave the LiteLLM route empty. A hand-made
+  Archestra model entry with no `harnesses` list follows the same rule as
+  discovery: only `anthropic:` (or unprefixed) ids are offered to Claude, so
+  `github-copilot:claude-x` goes to Copilot only (`served_over_messages` in
+  `omnigent/gateway_models.py`).
+- `auth-mode`: **Claude access** (Archestra, personal connections only) is
+  **API key** (default, `auth_mode: virtual_key`: the key is the inference key
+  mapped to an Anthropic API key) or **Claude subscription (your own login)**
+  (`auth_mode: subscription_passthrough`). A subscription connection stores only
+  the person's Archestra passthrough key (the `api_key` field), serves Claude
+  only and delivers `ANTHROPIC_BASE_URL` plus
+  `ANTHROPIC_CUSTOM_HEADERS: X-Archestra-Virtual-Key: <key>` and no token, so
+  Claude Code keeps its own claude.ai login (the runner keeps the host's Claude
+  config directory and `CLAUDE_CODE_OAUTH_TOKEN`, and strips every other
+  credential). Omnigent never stores or delivers a claude.ai OAuth or setup
+  token. The session's private settings file pins the headers (including the
+  passthrough key, which only names the person) so no user or repository
+  settings file can change them. Discover and Test return a message instead of
+  calling the gateway: they would need the person's login. Leave the model list
+  empty to use Claude Code's own default, or list Claude model names.
+- `attribution`: with the `connection_attribution_headers` release feature on,
+  the broker returns server-owned reporting headers, delivered to every harness:
+  LiteLLM `x-litellm-tags: omnigent-project:<project id>` and
+  `x-litellm-session-id: <session id>`; Archestra `X-Archestra-Session-Id: <session id>`
+  only (its agent attribution is left to its own client detection; group projects
+  with a per-connection profile route). Claude gets them in
+  `ANTHROPIC_CUSTOM_HEADERS`, Codex in the provider's `http_headers`, the Copilot
+  SDK in provider `headers` and the Copilot CLI in `COPILOT_PROVIDER_HEADERS`
+  (JSON). They are labels for reporting: a key holder can fake them.
 - `errors`: Discover and Test failures say what to fix and quote the gateway's
   own error message, scrubbed of keys and cut to 300 characters. 401 or 403:
   "The gateway rejected the inference API key (HTTP 401)"; on Archestra it adds

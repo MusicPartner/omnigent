@@ -35,19 +35,25 @@ import {
   useUpdateManagedConnection,
 } from "@/hooks/useConnections";
 import {
+  CONNECTION_AUTH_MODES,
   CONNECTION_BACKENDS,
   CONNECTION_FAMILIES,
   COPILOT_CONNECTION_NOTE,
   FAMILY_LABELS,
+  type ConnectionAuthMode,
   type ConnectionBackend,
   type ManagedConnection,
   sessionsNotice,
 } from "@/lib/connectionsApi";
 import {
   ARCHESTRA_ROUTE,
+  AUTH_MODE_HINTS,
+  AUTH_MODE_LABELS,
   INFERENCE_KEY_HINT,
   INFERENCE_KEY_LABEL,
   type ManagedConnectionDraft,
+  PASSTHROUGH_KEY_HINT,
+  PASSTHROUGH_KEY_LABEL,
   REPORTING_KEY_LABEL,
   buildCreateBody,
   buildPatchBody,
@@ -58,6 +64,7 @@ import {
   gatewayHostChanged,
   managedDraftProblem,
   reportingKeyHint,
+  withAuthMode,
   withBackend,
 } from "@/lib/connectionsForm";
 import { ManagedConnectionModels } from "./ManagedConnectionModels";
@@ -184,6 +191,7 @@ function ManagedConnectionForm({
   // Another gateway host gets neither stored key: the user enters its own.
   const keysReset = connection !== undefined && gatewayHostChanged(connection, draft);
   const pending = create.isPending || update.isPending;
+  const subscription = draft.authMode === "subscription_passthrough";
 
   const submit = () => {
     if (problem) return;
@@ -196,14 +204,21 @@ function ManagedConnectionForm({
     };
     const onError = (error: unknown) => toast.error(errorMessage(error));
     if (connection) {
-      update.mutate({ id: connection.id, body: buildPatchBody(draft) }, { onSuccess, onError });
+      update.mutate(
+        { id: connection.id, body: buildPatchBody(draft, connection) },
+        { onSuccess, onError },
+      );
     } else {
       create.mutate(buildCreateBody(draft), { onSuccess, onError });
     }
   };
 
   const unsaved = connection !== undefined && gatewayDraftUnsaved(connection, draft);
-  const harnessPicker = (
+  const harnessPicker = subscription ? (
+    <Row label="Harnesses" hint="A Claude subscription connection serves Claude only.">
+      <span className="text-ui">{FAMILY_LABELS.claude}</span>
+    </Row>
+  ) : (
     <Row label="Harnesses" hint="Which harnesses a project may use this connection with.">
       <div className="flex gap-4">
         {CONNECTION_FAMILIES.map((family) => (
@@ -321,6 +336,31 @@ function ManagedConnectionForm({
               Discover, Test and sessions call <code>{draftInferenceUrl(draft)}</code>
             </p>
           )}
+          {draft.backend === "archestra" && !draft.shared && (
+            <Row
+              label="Claude access"
+              htmlFor="mc-auth-mode"
+              hint={AUTH_MODE_HINTS[draft.authMode]}
+            >
+              <Select
+                value={draft.authMode}
+                onValueChange={(v) =>
+                  setDraft((prev) => withAuthMode(prev, v as ConnectionAuthMode))
+                }
+              >
+                <SelectTrigger id="mc-auth-mode" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CONNECTION_AUTH_MODES.map((authMode) => (
+                    <SelectItem key={authMode} value={authMode}>
+                      {AUTH_MODE_LABELS[authMode]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Row>
+          )}
           {canShare && !connection && (
             <label className="flex items-center justify-between gap-4">
               <span className="flex flex-col">
@@ -342,11 +382,11 @@ function ManagedConnectionForm({
         <div className="flex flex-col gap-4">
           <SecretField
             id="mc-api-key"
-            label={INFERENCE_KEY_LABEL}
+            label={subscription ? PASSTHROUGH_KEY_LABEL : INFERENCE_KEY_LABEL}
             hint={
               keysReset
-                ? "The gateway is on another host: enter the inference API key for that gateway."
-                : `${INFERENCE_KEY_HINT} Stored encrypted on the server and never shown again.`
+                ? "The gateway is on another host: enter the key for that gateway."
+                : `${subscription ? PASSTHROUGH_KEY_HINT : INFERENCE_KEY_HINT} Stored encrypted on the server and never shown again.`
             }
             masked={keysReset ? null : (connection?.api_key ?? null)}
             value={draft.apiKey}
@@ -367,6 +407,7 @@ function ManagedConnectionForm({
       <ManagedConnectionModels
         connection={connection}
         backend={draft.backend}
+        subscription={subscription}
         harnesses={draft.harnesses}
         harnessPicker={harnessPicker}
         models={draft.models}

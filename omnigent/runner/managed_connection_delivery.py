@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,7 +30,14 @@ from urllib.parse import quote
 
 import httpx
 
-from omnigent.gateway_models import default_model_for, models_for_family
+from omnigent.gateway_models import (
+    AUTH_MODES,
+    AUTH_SUBSCRIPTION,
+    AUTH_VIRTUAL_KEY,
+    PASSTHROUGH_KEY_HEADER,
+    default_model_for,
+    models_for_family,
+)
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.project_connections import ProjectConnectionError, split_settings_args
 from omnigent.runner.identity import (
@@ -57,6 +65,9 @@ class DeliveredConnection:
         ``anthropic_id``, the name Claude Code sends.
     :param anthropic_base_url: The base URL Claude Code calls; empty from an older
         server, which serves ``base_url`` for every harness.
+    :param auth_mode: ``virtual_key`` (``api_key`` is the inference key) or
+        ``subscription_passthrough`` (``api_key`` only names the person).
+    :param headers: Reporting headers the server asks every gateway call to carry.
     """
 
     connection_id: str
@@ -64,6 +75,13 @@ class DeliveredConnection:
     api_key: str = field(repr=False)
     models: tuple[dict[str, Any], ...] = ()
     anthropic_base_url: str = ""
+    auth_mode: str = AUTH_VIRTUAL_KEY
+    headers: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def subscription(self) -> bool:
+        """Whether Claude Code keeps its own claude.ai login (no token is delivered)."""
+        return self.auth_mode == AUTH_SUBSCRIPTION
 
     def default_model(self, family: str) -> dict[str, Any] | None:
         """The model *family* runs by default, else ``None`` (the harness's own default).
@@ -168,12 +186,37 @@ async def fetch_managed_connection(
         raise _unavailable("it is deleted, not visible to the session owner, or not bound")
     models = tuple(m for m in data.get("models") or () if isinstance(m, dict))
     anthropic_url = data.get("anthropic_base_url")
+    auth_mode = data.get("auth_mode")
     return DeliveredConnection(
         connection_id,
         data["base_url"],
         data["api_key"],
         models,
         anthropic_url if isinstance(anthropic_url, str) else "",
+        auth_mode if auth_mode in AUTH_MODES else AUTH_VIRTUAL_KEY,
+        _header_pairs(data.get("headers")),
+    )
+
+
+_HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
+_HEADER_VALUE = re.compile(r"^[A-Za-z0-9._:/@+=-]{1,256}$")
+
+
+def _header_pairs(raw: object) -> tuple[tuple[str, str], ...]:
+    """The server's reporting headers that are safe to place in an env block or TOML.
+
+    A name or value with a space, newline or quote is dropped, so a header can never
+    add a line to ``ANTHROPIC_CUSTOM_HEADERS`` or break out of a provider table.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    return tuple(
+        (name, value)
+        for name, value in raw.items()
+        if isinstance(name, str)
+        and isinstance(value, str)
+        and _HEADER_NAME.match(name)
+        and _HEADER_VALUE.match(value)
     )
 
 
@@ -182,19 +225,35 @@ def _model_id(connection: DeliveredConnection) -> str | None:
     return str(model.get("anthropic_id") or model["id"]) if model else None
 
 
+def claude_custom_headers(connection: DeliveredConnection) -> str:
+    """Claude Code's ``ANTHROPIC_CUSTOM_HEADERS`` block: newline-separated ``Name: value``.
+
+    The passthrough key of a subscription connection first, then the server's reporting headers.
+    The Databricks attribution helper does not apply: these gateways take no such headers.
+    """
+    pairs = [(PASSTHROUGH_KEY_HEADER, connection.api_key)] if connection.subscription else []
+    return "\n".join(f"{name}: {value}" for name, value in [*pairs, *connection.headers])
+
+
 def claude_env(connection: DeliveredConnection) -> dict[str, str]:
     """Environment that points Claude Code at the gateway with the project's key.
 
     ``ANTHROPIC_API_KEY`` is set empty so no other key wins; every model tier maps
     to the connection's default Claude model, the one the gateway is known to serve.
 
+    A subscription connection delivers no token: Claude Code keeps its own claude.ai
+    login (any token variable would switch it to per-token billing) and the person's
+    passthrough key travels in ``ANTHROPIC_CUSTOM_HEADERS``.
+
     :param connection: The fetched connection.
     """
-    env = {
-        "ANTHROPIC_BASE_URL": connection.anthropic_base_url or connection.base_url,
-        "ANTHROPIC_AUTH_TOKEN": connection.api_key,
-        "ANTHROPIC_API_KEY": "",
-    }
+    env = {"ANTHROPIC_BASE_URL": connection.anthropic_base_url or connection.base_url}
+    if not connection.subscription:
+        env["ANTHROPIC_AUTH_TOKEN"] = connection.api_key
+        env["ANTHROPIC_API_KEY"] = ""
+    headers = claude_custom_headers(connection)
+    if headers:
+        env["ANTHROPIC_CUSTOM_HEADERS"] = headers
     model = _model_id(connection)
     if model:
         env["ANTHROPIC_MODEL"] = model
@@ -206,7 +265,6 @@ def claude_env(connection: DeliveredConnection) -> dict[str, str]:
 
 # Claude Code reads "0" as off for a provider switch; empty headers add none.
 _CLAUDE_ENDPOINT_PINS = {
-    "ANTHROPIC_CUSTOM_HEADERS": "",
     "CLAUDE_CODE_USE_BEDROCK": "0",
     "CLAUDE_CODE_USE_VERTEX": "0",
     "CLAUDE_CODE_USE_FOUNDRY": "0",
@@ -218,13 +276,20 @@ def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
 
     Pinned in the ``env`` of the session's ``--settings`` file, so a user or
     repository settings file cannot point the session's key at another endpoint
-    or provider. The key itself stays in the process environment.
+    or provider. The inference key itself stays in the process environment. The
+    custom headers are pinned too (empty when none), so a settings file cannot add
+    or replace one; a subscription connection's passthrough key, which only names
+    the person, is in them and so in the session's private settings file.
 
     :param connection: The fetched connection.
     """
     env = claude_env(connection)
-    del env["ANTHROPIC_AUTH_TOKEN"]
-    return {**env, **_CLAUDE_ENDPOINT_PINS}
+    env.pop("ANTHROPIC_AUTH_TOKEN", None)
+    return {
+        **env,
+        **_CLAUDE_ENDPOINT_PINS,
+        "ANTHROPIC_CUSTOM_HEADERS": claude_custom_headers(connection),
+    }
 
 
 def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) -> None:
@@ -256,6 +321,14 @@ def codex_env(connection: DeliveredConnection) -> dict[str, str]:
     return {CODEX_KEY_ENV: connection.api_key}
 
 
+def _http_headers_toml(headers: Sequence[tuple[str, str]]) -> str:
+    """The ``http_headers={...},`` entry of Codex's provider table; empty without headers."""
+    if not headers:
+        return ""
+    body = ",".join(f"{json.dumps(name)}={json.dumps(value)}" for name, value in headers)
+    return f"http_headers={{{body}}},"
+
+
 def codex_config_overrides(
     connection: DeliveredConnection, *, model_pick: str | None = None
 ) -> list[str]:
@@ -280,6 +353,7 @@ def codex_config_overrides(
         '{name="Omnigent managed connection",'
         f"base_url={json.dumps(connection.base_url)},"
         f"env_key={json.dumps(CODEX_KEY_ENV)},"
-        f'wire_api="{wire_api}"}}'
+        + _http_headers_toml(connection.headers)
+        + f'wire_api="{wire_api}"}}'
     )
     return overrides

@@ -23,6 +23,13 @@ export const COPILOT_CONNECTION_NOTE =
 export const CONNECTION_BACKENDS = ["generic", "litellm", "archestra"] as const;
 export type ConnectionBackend = (typeof CONNECTION_BACKENDS)[number];
 
+/**
+ * What the connection's key is: the inference key, or (Archestra, personal, Claude only)
+ * a passthrough key that only names the person while Claude Code keeps its own login.
+ */
+export const CONNECTION_AUTH_MODES = ["virtual_key", "subscription_passthrough"] as const;
+export type ConnectionAuthMode = (typeof CONNECTION_AUTH_MODES)[number];
+
 export type WireApi = "chat" | "responses";
 
 export interface ManagedConnectionModel {
@@ -123,6 +130,8 @@ export interface ManagedConnection {
   api_key: string | null;
   /** The masked reporting API key (model details and usage only), or `null`. */
   budget_key: string | null;
+  /** Absent from an older server, which only knows `virtual_key`. */
+  auth_mode?: ConnectionAuthMode;
   auto_models?: AutoModelsStatus | null;
   /** Present after a key or gateway change: the sessions that used the old key. */
   sessions?: ConnectionSessionCounts;
@@ -138,6 +147,7 @@ export interface ManagedConnectionCreate {
   harnesses?: ConnectionFamily[];
   budget_key?: string;
   shared?: boolean;
+  auth_mode?: ConnectionAuthMode;
 }
 
 /** A partial update: a key left out is kept, `budget_key: null` clears it. */

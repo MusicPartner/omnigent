@@ -70,6 +70,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_gateway_models.py',
     'tests/test_gateway_discovery.py',
     'tests/test_managed_connection_auto_models.py',
+    'tests/test_managed_connection_headers.py',
     'tests/server/routes/test_managed_connection_discovery_api.py',
     'tests/runner/test_managed_connection_delivery.py',
     'tests/server/test_managed_connection_broker.py',

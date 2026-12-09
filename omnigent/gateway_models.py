@@ -28,6 +28,14 @@ WireApi = Literal["responses", "chat"]
 
 HARNESS_FAMILIES = ("claude", "codex", "copilot")
 
+#: A connection's key is the inference key (default), or a personal Archestra passthrough
+#: key that only names the person while Claude Code keeps its own claude.ai login.
+AUTH_VIRTUAL_KEY = "virtual_key"
+AUTH_SUBSCRIPTION = "subscription_passthrough"
+AUTH_MODES = (AUTH_VIRTUAL_KEY, AUTH_SUBSCRIPTION)
+#: Where Archestra reads a passthrough key; the bearer stays Claude Code's own login.
+PASSTHROUGH_KEY_HEADER = "X-Archestra-Virtual-Key"
+
 _OPENAI = re.compile(r"^(gpt-|chatgpt-|o\d+(-|$)|codex-)", re.IGNORECASE)
 # Name tokens of a provider's small, cheap tier.
 _CHEAP_TOKENS = frozenset({"haiku", "mini", "luna"})
@@ -102,6 +110,18 @@ def suited_harnesses(vendor: VendorFamily, wire_api: WireApi | None) -> tuple[st
     if wire_api is not None:
         suited.append("copilot")
     return tuple(suited)
+
+
+def served_over_messages(backend: str, model_id: str) -> bool:
+    """Whether the gateway serves *model_id* over the Anthropic Messages API (Claude Code).
+
+    Archestra's Anthropic proxy serves only the ``anthropic:`` provider, not
+    ``github-copilot:claude-*`` or other prefixed ids; other gateways serve any id.
+
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param model_id: e.g. ``"anthropic:claude-haiku-5-5"`` or ``"github-copilot:claude-x"``.
+    """
+    return backend != "archestra" or ":" not in model_id or model_id.startswith("anthropic:")
 
 
 def is_cheap_tier(model_id: str) -> bool:

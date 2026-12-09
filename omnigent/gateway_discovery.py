@@ -31,6 +31,7 @@ from omnigent.gateway_models import (
     WireApi,
     backing_name,
     is_cheap_tier,
+    served_over_messages,
     suited_harnesses,
     vendor_family,
     wire_api_for,
@@ -433,7 +434,7 @@ def _discover_archestra(gateway: _Gateway, target: GatewayTarget) -> Discovery:
     models: list[DiscoveredModel] = []
     for model in listed:
         # Only the anthropic: provider is served over Messages, not github-copilot:claude-*.
-        messages_api = ":" not in model.id or model.id.startswith("anthropic:")
+        messages_api = served_over_messages("archestra", model.id)
         entry = _archestra_entry(model.id, catalog)
         if entry is None:
             models.append(replace(model, messages_api=messages_api))

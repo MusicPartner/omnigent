@@ -2785,6 +2785,9 @@ def create_app(
 
         managed_connections.project_store = project_store
         managed_connections.session_store = conversation_store
+        managed_connections.attribution_headers_enabled = resolved_feature_flags.enabled(
+            Feature.CONNECTION_ATTRIBUTION_HEADERS
+        )
         managed_connections.gateway_policy = gateway_policy_from_config(resolved_server_config)
     app.state.runner_tunnel_tokens = runner_tunnel_tokens
 

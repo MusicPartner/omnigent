@@ -34,6 +34,7 @@ class Feature(StrEnum):
     CODEX_PLAN_AT_LAUNCH = "codex_plan_at_launch"
     USAGE_PAGE = "usage_page"
     PROJECT_CONNECTIONS = "project_connections"
+    CONNECTION_ATTRIBUTION_HEADERS = "connection_attribution_headers"
     ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
     RUNNER_POOL = "runner_pool"
     AZURE_DEVOPS_SERVER = "azure_devops_server"
@@ -224,6 +225,16 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         ),
         owner="server",
         review_by_release="0.27.0",
+    ),
+    FeatureDefinition(
+        feature=Feature.CONNECTION_ATTRIBUTION_HEADERS,
+        description=(
+            "Send the project and session ids to a managed connection's gateway as "
+            "reporting headers (LiteLLM tags and session id, Archestra session id)"
+        ),
+        owner="server",
+        review_by_release="0.27.0",
+        frontend_visible=False,
     ),
     FeatureDefinition(
         feature=Feature.ACP_POLICY_ALL_TOOLS,

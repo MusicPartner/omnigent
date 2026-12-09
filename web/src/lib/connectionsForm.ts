@@ -2,6 +2,7 @@
 // project config into drafts. Kept out of the components so it is unit-testable.
 
 import type {
+  ConnectionAuthMode,
   ConnectionBackend,
   ConnectionFamily,
   DiscoveredModel,
@@ -180,6 +181,23 @@ export function mergeDiscovery(
   return { rows: kept, removed: removed.map((row) => row.id) };
 }
 
+export const AUTH_MODE_LABELS: Record<ConnectionAuthMode, string> = {
+  virtual_key: "API key",
+  subscription_passthrough: "Claude subscription (your own login)",
+};
+export const AUTH_MODE_HINTS: Record<ConnectionAuthMode, string> = {
+  virtual_key:
+    "The server holds an inference key mapped to an Anthropic API key (or other providers).",
+  subscription_passthrough:
+    "Claude Code keeps your own claude.ai login on your host; the server holds only your " +
+    "personal Archestra passthrough key, which names you. Claude only; Discover and Test " +
+    "cannot run from the server.",
+};
+export const PASSTHROUGH_KEY_LABEL = "Passthrough virtual key";
+export const PASSTHROUGH_KEY_HINT =
+  "Your personal Archestra passthrough virtual key. It identifies you to Archestra and is not " +
+  "a Claude credential; your claude.ai login never reaches Omnigent.";
+
 export const INFERENCE_KEY_LABEL = "Inference API key";
 export const REPORTING_KEY_LABEL = "Reporting API key";
 export const INFERENCE_KEY_HINT =
@@ -270,8 +288,19 @@ export function withBackend(
   return { ...draft, backend };
 }
 
+/** The draft after an auth mode change: a subscription connection serves Claude only. */
+export function withAuthMode(
+  draft: ManagedConnectionDraft,
+  authMode: ConnectionAuthMode,
+): ManagedConnectionDraft {
+  return authMode === "subscription_passthrough"
+    ? { ...draft, authMode, harnesses: ["claude"] }
+    : { ...draft, authMode };
+}
+
 export interface ManagedConnectionDraft {
   name: string;
+  authMode: ConnectionAuthMode;
   gatewayUrl: string;
   backend: ConnectionBackend;
   route: string;
@@ -290,6 +319,7 @@ export interface ManagedConnectionDraft {
 export function emptyManagedDraft(): ManagedConnectionDraft {
   return {
     name: "",
+    authMode: "virtual_key",
     gatewayUrl: "",
     backend: "generic",
     route: "",
@@ -311,6 +341,7 @@ export function draftFromConnection(connection: ManagedConnection): ManagedConne
     : { route: connection.route, agentId: "" };
   return {
     name: connection.name,
+    authMode: connection.auth_mode ?? "virtual_key",
     gatewayUrl: connection.gateway_url,
     backend: connection.backend,
     route,
@@ -359,7 +390,15 @@ export function managedDraftProblem(
     return `An agent ID needs the ${ARCHESTRA_ROUTE} route.`;
   }
   if (draft.harnesses.length === 0) return "Pick at least one harness.";
-  if (mode === "create" && !draft.apiKey) return "Enter the inference API key.";
+  if (draft.authMode === "subscription_passthrough") {
+    if (draft.backend !== "archestra") return "A Claude subscription connection needs Archestra.";
+    if (draft.shared) return "A Claude subscription connection is personal, not shared.";
+  }
+  if (mode === "create" && !draft.apiKey) {
+    return draft.authMode === "subscription_passthrough"
+      ? "Enter your passthrough virtual key."
+      : "Enter the inference API key.";
+  }
   if (original && !draft.apiKey && gatewayHostChanged(original, draft)) {
     return "The gateway is on another host: enter its inference API key.";
   }
@@ -379,11 +418,16 @@ export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectio
   };
   if (draft.budgetKey) body.budget_key = draft.budgetKey;
   if (draft.shared) body.shared = true;
+  // Sent only when set, so a server without the field still accepts a plain create.
+  if (draft.authMode !== "virtual_key") body.auth_mode = draft.authMode;
   return body;
 }
 
 /** The update body. Keys are sent only when replaced or removed; `shared` is never sent. */
-export function buildPatchBody(draft: ManagedConnectionDraft): ManagedConnectionPatch {
+export function buildPatchBody(
+  draft: ManagedConnectionDraft,
+  original?: ManagedConnection,
+): ManagedConnectionPatch {
   const body: ManagedConnectionPatch = {
     name: draft.name.trim(),
     gateway_url: draft.gatewayUrl.trim(),
@@ -395,6 +439,7 @@ export function buildPatchBody(draft: ManagedConnectionDraft): ManagedConnection
   if (draft.apiKey) body.api_key = draft.apiKey;
   if (draft.budgetKey) body.budget_key = draft.budgetKey;
   else if (draft.clearBudgetKey) body.budget_key = null;
+  if (draft.authMode !== (original?.auth_mode ?? "virtual_key")) body.auth_mode = draft.authMode;
   return body;
 }
 

@@ -121,7 +121,10 @@ def harness_env(session_id: str, harness: str) -> dict[str, str]:
         )
     delivered = route.delivered
     return provider_handoff_env(
-        delivered.base_url, delivered.api_key, models_for_family(delivered.models, _FAMILY)
+        delivered.base_url,
+        delivered.api_key,
+        models_for_family(delivered.models, _FAMILY),
+        delivered.headers,
     )
 
 

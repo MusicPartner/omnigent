@@ -10469,18 +10469,23 @@ async def _auto_create_claude_terminal(
     # A managed connection's key is fetched here and reaches only this terminal's env.
     managed_claude_env: dict[str, str] = {}
     managed_settings_env: dict[str, str] = {}
+    # A subscription connection runs on the host's own Claude login: keep its config
+    # directory and its login token variable, and strip every other credential.
+    managed_subscription = False
     if launch_metadata.managed_connection:
         delivered = await fetch_managed_connection(
             launch_metadata.managed_connection, session_id=session_id, server_url=server_url
         )
         managed_claude_env = claude_env(delivered)
         managed_settings_env = claude_settings_env(delivered)
+        managed_subscription = delivered.subscription
     claude_terminal_env_unset = [
         *_claude_terminal_env_unset(claude_config),
         *(
             name
             for name in ambient_credentials_to_strip(launch_metadata.project_connection)
             if name not in managed_claude_env
+            and not (managed_subscription and name == "CLAUDE_CODE_OAUTH_TOKEN")
         ),
     ]
 
@@ -10607,6 +10612,7 @@ async def _auto_create_claude_terminal(
             **(
                 await asyncio.to_thread(claude_config_dir_env, bridge_dir)
                 if split_routing_label(launch_metadata.project_connection) == ("claude", True)
+                and not managed_subscription
                 else {}
             ),
             **managed_claude_env,
