@@ -510,6 +510,17 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_launch_windows.py
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
+          tests/test_windows_test_triage_fork.py
+          tests/server/scheduled/test_run_sharing.py
+          tests/runner/test_runner_entry.py
+          tests/git_providers/test_code_host_instances.py
+          tests/git_providers/test_github_descriptor.py
+          tests/git_providers/test_stdlib_imports.py
+          tests/repl/test_tmux_pane.py
+          tests/harnesses/pi_native/test_pi_native_credentials.py
+          tests/harnesses/pi_native/test_pi_native_bridge.py
+          tests/harnesses/pi_native/test_pi_native_extension.py
+          tests/harnesses/pi_native/test_pi_native_resume.py
           tests/harnesses/codex_native/test_codex_native_fork.py
           tests/server/integration/test_mock_anthropic_messages_fork.py
           tests/server/routes/test_terminal_attach_fork.py
@@ -909,6 +920,17 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_launch_windows.py
           tests/harnesses/claude_native/test_bridge_windows.py
           tests/test_fork_platform_markers.py
+          tests/test_windows_test_triage_fork.py
+          tests/server/scheduled/test_run_sharing.py
+          tests/runner/test_runner_entry.py
+          tests/git_providers/test_code_host_instances.py
+          tests/git_providers/test_github_descriptor.py
+          tests/git_providers/test_stdlib_imports.py
+          tests/repl/test_tmux_pane.py
+          tests/harnesses/pi_native/test_pi_native_credentials.py
+          tests/harnesses/pi_native/test_pi_native_bridge.py
+          tests/harnesses/pi_native/test_pi_native_extension.py
+          tests/harnesses/pi_native/test_pi_native_resume.py
           tests/harnesses/codex_native/test_codex_native_fork.py
           tests/server/integration/test_mock_anthropic_messages_fork.py
           tests/server/routes/test_terminal_attach_fork.py

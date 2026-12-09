@@ -31,6 +31,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import posixpath
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -224,7 +225,9 @@ def workspace_sharing_blocked(workspace: str | None) -> bool:
     """
     if not workspace:
         return False
-    path = os.path.normpath(workspace)
+    # POSIX rules on every host: the runner's path shape is what matters, and
+    # Windows normpath would turn "/home/alice" into "\home\alice".
+    path = posixpath.normpath(workspace)
     if path in _BLOCKED_WORKSPACE_ROOTS:
         return True
     parent, _, leaf = path.rpartition("/")

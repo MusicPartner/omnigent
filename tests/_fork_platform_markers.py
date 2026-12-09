@@ -6,8 +6,10 @@ parametrized case (``file::name[id]``) or every test in a class (``file::Class``
 
 from __future__ import annotations
 
+import functools
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -1923,7 +1925,8 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
         relative = collection_path.relative_to(config.rootpath).as_posix()
     except ValueError:
         return None
-    return True if relative in _POSIX_ONLY_MODULES else None
+    skipped = relative in _POSIX_ONLY_MODULES or relative in _WINDOWS_COLLECTION_ERRORS
+    return True if skipped else None
 
 
 # W-315: Windows bundles local agent configs through a fork leaf instead of refusing.
@@ -1937,3 +1940,221 @@ MARKER_ENTRIES = (
         "(tests/runner/test_windows_agent_bundle_fork.py)",
     ),
 )
+
+
+# Windows test triage: upstream tests that assume POSIX paths, mode bits, quoting or tools.
+_POSIX_PATH_LITERALS = (
+    "asserts POSIX path literals; Windows paths use backslashes and drive letters"
+)
+_HOME_ONLY = "sets only HOME; Windows expanduser reads USERPROFILE"
+_MODE_BITS = "asserts POSIX owner-only mode bits, which Windows does not report"
+_TOML_BACKSLASH = "writes the Windows CLI path unescaped into a TOML basic string"
+_PI = "tests/harnesses/pi_native/"
+_PI_CREDENTIALS = f"{_PI}test_pi_native_credentials.py::"
+
+# Module files that cannot be collected on Windows without a UTF-8 locale.
+_WINDOWS_COLLECTION_ERRORS = ("tests/scripts/test_open_code_review_workflow.py",)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        _WINDOWS_COLLECTION_ERRORS[0],
+        "posix_only",
+        "reads a UTF-8 workflow file with the locale encoding at import (fails collection "
+        "without PYTHONUTF8) and runs bash scripts that need a POSIX bash and jq",
+    ),
+    *(
+        MarkerEntry(f"tests/repl/test_tmux_pane.py::{name}", "posix_only", _POSIX_PATH_LITERALS)
+        for name in (
+            "test_resolve_argv_uses_abspath_when_argv0_is_path_shaped",
+            "test_resolve_argv_uses_which_when_argv0_is_bare_name",
+            "test_register_pane_advertises_options_and_wraps_bindings",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_PI}test_pi_native_bridge.py::{name}", "posix_only", _MODE_BITS)
+        for name in (
+            "test_write_agent_instructions_replaces_symlink_and_clears_stale_text",
+            "test_prepare_bridge_dir_is_owner_only",
+        )
+    ),
+    MarkerEntry(
+        f"{_PI_CREDENTIALS}test_write_models_config_is_owner_only", "posix_only", _MODE_BITS
+    ),
+    MarkerEntry(
+        f"{_PI_CREDENTIALS}test_run_auth_command_timeout_kills_the_helper",
+        "posix_only",
+        "quotes the helper command with shlex for a POSIX shell; Windows runs it through cmd",
+    ),
+    *(
+        MarkerEntry(f"{_PI_CREDENTIALS}{name}", "posix_only", _HOME_ONLY)
+        for name in (
+            "test_cli_config_databricks_resolves_to_anthropic_gateway",
+            "test_cli_config_databricks_respects_model_override",
+            "test_real_gateway_still_resolves_after_hardening",
+            "test_cli_config_preserves_auth_refresh_settings",
+            "test_cli_config_databricks_as_sole_default_selected_for_pi",
+            "test_explicit_pi_pin_selects_cli_config_databricks_over_anthropic_key",
+            "test_cli_config_databricks_registers_gpt_provider",
+            "test_cli_config_pi_provider_uses_live_discovery_over_catalog_default",
+            "test_cli_config_pi_provider_explicit_override_wins_over_discovery",
+            "test_cli_config_pi_provider_discovery_failure_falls_back_to_catalog_default",
+        )
+    ),
+    MarkerEntry(
+        f"{_PI}test_pi_native_extension.py::test_text_deltas_post_incrementally_with_stable_id",
+        "posix_only",
+        "hands node a /tmp config path that does not exist on Windows",
+    ),
+    MarkerEntry(
+        f"{_PI}test_pi_native_resume.py::test_records_header_first_and_well_formed",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    *(
+        MarkerEntry(f"tests/runner/test_runner_entry.py::{name}", "posix_only", reason)
+        for name, reason in (
+            (
+                "test_host_interactive_shells_from_env_normalizes_inventory",
+                "lists the zsh shell, which Windows does not have",
+            ),
+            (
+                "test_apply_host_interactive_shells_only_replaces_native_wrappers",
+                "lists the zsh shell, which Windows does not have",
+            ),
+            (
+                "test_apply_host_sandbox_grants_extends_every_declared_sandbox",
+                "grants /srv paths, which are not absolute on Windows",
+            ),
+            (
+                "test_apply_host_sandbox_grants_leaves_unlisted_grant_kind_unset",
+                "grants /srv paths, which are not absolute on Windows",
+            ),
+            (
+                "test_load_runner_sandbox_grants_reads_absolute_paths",
+                "grants /srv paths, which are not absolute on Windows",
+            ),
+            (
+                "test_resolve_agent_spec_from_server_applies_host_sandbox_grants",
+                "grants /srv paths, which are not absolute on Windows",
+            ),
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"tests/server/scheduled/test_claimed_fire.py::"
+            f"test_sandbox_that_never_registers_is_abandoned_and_torn_down[{outcome}]",
+            "posix_only",
+            "waits 10 ms for a recovery-hint thread, which Windows thread start exceeds",
+        )
+        for outcome in ("hint", "none", "empty", "raises", "blocked")
+    ),
+    *(
+        MarkerEntry(
+            f"tests/git_providers/test_code_host_instances.py::{name}",
+            "posix_only",
+            _TOML_BACKSLASH,
+        )
+        for name in (
+            "test_an_instance_loads_with_its_resolved_command_and_ceiling",
+            "test_instances_are_found_by_provider_and_host",
+            "test_instances_cannot_share_an_id_or_a_host",
+            "test_instance_records_cannot_change_after_loading",
+            "test_arguments_stay_literal_with_no_shell",
+            "test_one_broken_instance_refuses_every_instance",
+            "test_ordinary_code_gets_instance_records_only_from_the_loader",
+            "test_a_broken_rule_refuses_the_file",
+        )
+    ),
+    *(
+        MarkerEntry(
+            target,
+            "posix_only",
+            "the fork's patch hook imports omnigent._fork in every interpreter, so the "
+            "subprocess import list is not stdlib-only",
+        )
+        for target in (
+            "tests/git_providers/test_stdlib_imports.py::test_descriptors_import_only_the_standard_library",
+            "tests/git_providers/test_code_host_instances.py::"
+            "test_the_instance_modules_import_only_the_standard_library",
+        )
+    ),
+    MarkerEntry(
+        "tests/git_providers/test_github_descriptor.py::"
+        "test_a_cached_hosts_file_does_not_answer_for_another_config_dir",
+        "posix_only",
+        "fakes os.name as posix, which Windows path handling ignores",
+    ),
+)
+
+
+_AMBIENT_RUNNER_ENV = ("OMNIGENT_SERVER_AZURE_DEVOPS_SERVER",)
+
+
+def scrub_ambient_runner_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop values a runner stamps into its children, as a test run inside one inherits them."""
+    for name in _AMBIENT_RUNNER_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_runner_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep a developer's own Omnigent runner session from changing test outcomes."""
+    scrub_ambient_runner_env(monkeypatch)
+
+
+# The shell-script tests of the merge gate run bare ``bash`` and need ``jq``. On Windows bare
+# ``bash`` is the WSL launcher unless Git Bash is first on PATH, and jq is rarely installed.
+_POSIX_SHELL_GATE_TESTS = frozenset(
+    f"tests/scripts/test_dependency_ci.py::{name}"
+    for name in (
+        "test_changed_npm_peer_gate_uses_candidate_lock_and_npm_semver",
+        "test_configured_container_manifests_have_consumer_coverage",
+        "test_matrix_skip_output_matches_job_guard",
+        "test_merge_diff_selects_union_and_drives_existing_matrices",
+        "test_merge_gate_ages_selected_check_suite_not_newest_workflow",
+        "test_merge_gate_blocks_each_failed_eight_shard_check",
+        "test_merge_gate_does_not_expire_dco_or_intentionally_skipped_checks",
+        "test_merge_gate_emits_freshness_failure_when_api_read_fails",
+        "test_merge_gate_expires_original_workflow_after_24_hours",
+        "test_merge_gate_expiry_includes_workflows_vouching_for_absent_checks",
+        "test_merge_gate_fails_closed_without_valid_workflow_provenance",
+        "test_merge_gate_follows_the_newest_workflow_run_when_rereading",
+        "test_merge_gate_reports_red_after_the_lag_rereads_run_out",
+        "test_merge_gate_reports_red_without_rereading_when_a_red_check_is_not_lagging",
+        "test_merge_gate_requires_successful_workflow_for_empty_integration",
+        "test_merge_gate_rereads_a_check_that_lags_its_completed_workflow",
+        "test_merge_gate_skip_membership_with_a_large_check_list",
+        "test_merge_gate_stale_workflow_cannot_vouch_for_absent_checks",
+        "test_merge_gate_waits_for_selected_rust_checks",
+        "test_ui_snapshot_detect_renders_web_dependency_bumps",
+        "test_workflows_connect_selection_to_jobs",
+    )
+)
+
+
+@functools.cache
+def posix_shell_gate_toolchain_missing() -> bool:
+    """Whether bare ``bash`` fails to pass its environment on, or ``jq`` is not on PATH."""
+    if shutil.which("jq") is None:
+        return True
+    try:
+        probe = subprocess.run(
+            ["bash", "-c", 'test "$FORK_BASH_PROBE" = 1'],
+            env={**os.environ, "FORK_BASH_PROBE": "1"},
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return probe.returncode != 0
+
+
+@pytest.fixture(autouse=True)
+def _posix_shell_toolchain_for_merge_gate_tests(request: pytest.FixtureRequest) -> None:
+    """Skip the merge-gate shell tests where the host has no usable bash and jq."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _POSIX_SHELL_GATE_TESTS:
+        return
+    if posix_shell_gate_toolchain_missing():
+        pytest.skip("needs a POSIX bash that passes its environment on (Git Bash) and jq on PATH")

@@ -934,7 +934,8 @@ def _run_auth_command(auth_command: str, *, timeout: float = 15.0) -> str | None
         return None
     if process.returncode != 0:
         return None
-    return stdout.strip() or None
+    # Windows: undecodable output ends the pipe reader and communicate() returns None.
+    return (stdout or "").strip() or None
 
 
 # Entries at or below this need no probe: Pi's own default ceiling is lower, so
