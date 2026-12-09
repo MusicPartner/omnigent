@@ -18,12 +18,7 @@ function useRefetchWorkspace(conversationId: string) {
   );
 }
 
-/**
- * Wake a sleeping session's runner without sending a message.
- *
- * The workspace panels refetch once the launch call returns and again when the
- * runner-online state flips to connected, so the panel fills in on its own.
- */
+/** Wakes a sleeping session's runner without sending a message. */
 export function useWakeRunner(conversationId: string) {
   const refetchWorkspace = useRefetchWorkspace(conversationId);
   const runnerOnline = useSessionRunnerOnline(conversationId);

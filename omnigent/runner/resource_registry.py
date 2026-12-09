@@ -1026,7 +1026,7 @@ class SessionResourceRegistry:
         """
         self._set_session_status_memo(session_id, "running")
         self._note_terminal_status(session_id, "running", "runner_turn_start")
-        # A cold-started TUI reports idle before the message is pasted (W-203).
+        # A cold-started TUI reports idle before the message is pasted.
         with contextlib.suppress(Exception):
             from omnigent._fork import claude_native_turn_end as turn_end
             from omnigent.harnesses.claude_native.bridge import (
@@ -1960,7 +1960,7 @@ class SessionResourceRegistry:
                     )
 
         # An ``idle`` report between a tool result and the model's next request
-        # is held until the transcript shows the turn ended (OPEN-WORK W-203).
+        # is held until the transcript shows the turn ended.
         idle_hold: dict[str, float | int | None] = {"token": 0, "since": None}
 
         def _hold_idle(

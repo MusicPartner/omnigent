@@ -5211,7 +5211,7 @@ def inject_user_message(
 def _submit_with_turn_mark(
     bridge_dir: Path, socket_path: str, tmux_target: str, *, text: str, needle: str
 ) -> None:
-    """Deliver *text* and mark the turn open until the transcript shows the prompt (W-203)."""
+    """Deliver *text* and mark the turn open until the transcript shows the prompt."""
     from omnigent._fork import claude_native_turn_end as turn_end
 
     key = str(bridge_dir)

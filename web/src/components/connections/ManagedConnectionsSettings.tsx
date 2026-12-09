@@ -81,8 +81,7 @@ function Row({
 }
 
 /**
- * A write-only key field. While a key is stored it shows the mask and a "Replace key"
- * action; typing a new key replaces it, and the stored key is never shown.
+ * Write-only key field: a stored key shows as a mask with a "Replace key" action.
  */
 export function SecretField({
   id,

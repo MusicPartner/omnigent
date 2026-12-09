@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { isWindowsDriveRoot } from "./hostPaths";
 import {
   isHostAbsolutePath,
   isNavigablePath,
@@ -8,8 +9,7 @@ import {
   normalizeTypedPath,
   parentOf,
   resolveWorkspacePath,
-  upTargetOf,
-} from "./hostPaths";
+} from "./WorkspacePicker";
 
 describe("host path helpers", () => {
   it("preserves drive roots, separator style, and Windows case-insensitive matching", () => {
@@ -19,12 +19,12 @@ describe("host path helpers", () => {
     expect(listingFilter("c:\\users\\alice\\pro", "C:\\Users\\Alice")).toBe("pro");
   });
 
-  it("goes up from a Windows drive root to the drive list", () => {
-    expect(upTargetOf("C:\\")).toBe("/");
-    expect(upTargetOf("D:/")).toBe("/");
-    expect(upTargetOf("C:\\Users")).toBe("C:\\");
-    expect(upTargetOf("/")).toBeNull();
-    expect(upTargetOf("/home/me")).toBe("/home");
+  it("recognizes only bare Windows drive roots", () => {
+    expect(isWindowsDriveRoot("C:\\")).toBe(true);
+    expect(isWindowsDriveRoot("D:/")).toBe(true);
+    expect(isWindowsDriveRoot("C:")).toBe(true);
+    expect(isWindowsDriveRoot("C:\\Users")).toBe(false);
+    expect(isWindowsDriveRoot("/")).toBe(false);
   });
 
   it("keeps POSIX backslashes as characters and comparisons case-sensitive", () => {

@@ -1,7 +1,4 @@
-/**
- * Fork feature (upstream candidate): host model catalogs for the picker's SDK and ACP harness
- * entries (built-in Copilot, host-advertised `acp:<slug>` agents), which have no native CLI.
- */
+/** Host model catalogs for picker entries with no native CLI (Copilot, `acp:<slug>` agents). */
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import { useQuery } from "@tanstack/react-query";
 
@@ -78,13 +75,7 @@ export function pickerHarnessEffortOptions(
   }));
 }
 
-/**
- * Loads the selected entry's host model catalog and effort ladder.
- *
- * @param agent - Selected picker entry.
- * @param hostId - Selected host, or null.
- * @param enabled - Whether the host is online and eligible.
- */
+/** Loads the entry's host model catalog and effort ladder; `enabled` is false for offline hosts. */
 export function usePickerHarnessModels(
   agent: PickerAgent | null | undefined,
   hostId: string | null,

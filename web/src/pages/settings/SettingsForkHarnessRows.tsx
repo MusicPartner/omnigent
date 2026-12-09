@@ -1,7 +1,5 @@
 /**
- * Fork feature (upstream candidate): read-only Settings → Harnesses cards for the Copilot SDK
- * harness and the ACP agents hosts report. Setup runs on the host (the hint says how), so the
- * cards carry no button that would open the native install/sign-in dialog.
+ * Read-only Settings cards for Copilot and host-reported ACP agents; setup runs on the host.
  */
 import { useMemo } from "react";
 import { CheckCircle2Icon, TriangleAlertIcon } from "lucide-react";
@@ -60,15 +58,7 @@ function ForkHarnessCard({ row, host }: { row: ForkHarnessRow; host: Host | null
   );
 }
 
-/**
- * Copilot and ACP cards under the native grid.
- *
- * @param hosts - Every host the page lists; ACP agents any online host reports get a card.
- * @param host - The selected host the cards' status is read from.
- * @param query - The page's search text, matched against name and description.
- * @param configuredOnly - Show only rows that are ready on the selected host.
- * @param curatedOut - Harness ids the deployment hides.
- */
+/** Copilot and ACP cards under the native grid. `curatedOut` lists ids the deployment hides. */
 export function SettingsForkHarnessRows({
   hosts,
   host,

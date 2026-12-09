@@ -23,12 +23,9 @@ from omnigent import _platform
 
 _logger = logging.getLogger(__name__)
 
-# Vendor PowerShell installers, keyed by CLI binary name. Only CLIs whose
-# install spec already runs a curl installer appear here; the others (Cursor,
-# Kiro, Devin, Kimi, Antigravity) have no verified Windows installer and keep
-# their current behaviour.
-# Claude Code: https://code.claude.com/docs/en/setup
-# Hermes Agent: https://github.com/NousResearch/hermes-agent (README)
+# Vendor PowerShell installers by CLI binary name; CLIs without a verified Windows
+# installer (Cursor, Kiro, Devin, Kimi, Antigravity) are omitted. Sources: Claude Code
+# setup docs (code.claude.com/docs/en/setup) and the Hermes Agent README.
 _WINDOWS_INSTALL_SCRIPTS: dict[str, str] = {
     "claude": "irm https://claude.ai/install.ps1 | iex",
     "hermes": "irm https://hermes-agent.nousresearch.com/install.ps1 | iex",

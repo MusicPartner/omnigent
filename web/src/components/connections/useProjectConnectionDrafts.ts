@@ -33,10 +33,7 @@ export interface ProjectConnectionDrafts {
   saveAll: () => Promise<void>;
 }
 
-/**
- * @param config The project's stored config; the drafts follow its bindings.
- * @param resetKey Changing it (the dialog opening) drops unsaved edits.
- */
+/** Drafts follow the project's stored config; changing `resetKey` (dialog opens) drops edits. */
 export function useProjectConnectionDrafts(
   projectId: string | null,
   config: object | undefined,

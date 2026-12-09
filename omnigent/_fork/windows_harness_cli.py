@@ -1,4 +1,4 @@
-"""Harness CLI install, discovery and probe hygiene (OPEN-WORK W-224, W-228)."""
+"""Harness CLI install, discovery and probe hygiene on Windows."""
 
 from __future__ import annotations
 

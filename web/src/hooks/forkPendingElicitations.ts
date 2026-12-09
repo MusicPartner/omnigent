@@ -5,10 +5,7 @@ import type { SessionUpdatesFrame } from "@/lib/sessionUpdatesSocket";
 /** Last streamed pending-question count per watched session. */
 export type PendingElicitationCounts = Map<string, number>;
 
-/**
- * The inbox snapshot query is keyed by the count, but an explicit invalidation
- * also covers frames that arrive while the row is cached.
- */
+/** Inbox snapshot queries are keyed by count; explicit invalidation also covers cached rows. */
 export function observePendingElicitationCounts(
   counts: PendingElicitationCounts,
   queryClient: QueryClient,

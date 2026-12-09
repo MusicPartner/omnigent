@@ -34,10 +34,7 @@ export function useCanManageShared(): boolean {
   return isAdmin || isSingleUserMode(info);
 }
 
-/**
- * The viewer's managed connections. `data` is `null` when the server does not offer them
- * (no credential cipher); `undefined` while loading or off.
- */
+/** The viewer's managed connections; `null` if none are offered, `undefined` while loading. */
 export function useManagedConnections(enabled = true) {
   return useQuery<ManagedConnection[] | null>({
     queryKey: MANAGED_CONNECTIONS_KEY,

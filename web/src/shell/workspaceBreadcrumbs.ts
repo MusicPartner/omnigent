@@ -1,4 +1,4 @@
-import { basename, isWindowsDrivePath, separatorOf } from "./hostPaths";
+import { isWindowsDrivePath, separatorOf } from "./hostPaths";
 
 export interface WorkspaceBreadcrumbItem {
   label: string;
@@ -14,6 +14,7 @@ export function workspaceBreadcrumbSeparator(path: string): "/" | "\\" {
 export function workspaceBreadcrumbItems(
   currentAbsolute: string,
   resolvedHome: string | null,
+  homeLabel: string,
 ): WorkspaceBreadcrumbItem[] {
   if (currentAbsolute === "") {
     return [{ label: "~", path: "" }];
@@ -39,7 +40,7 @@ export function workspaceBreadcrumbItems(
       const sep = separatorOf(resolvedHome);
       const home = resolvedHome.replace(/[\\/]$/, "");
       return [
-        { label: basename(resolvedHome), path: resolvedHome },
+        { label: homeLabel, path: resolvedHome },
         ...relativeParts.map((label, index) => ({
           label,
           path: `${home}${sep}${relativeParts.slice(0, index + 1).join(sep)}`,

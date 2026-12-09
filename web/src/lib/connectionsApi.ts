@@ -1,9 +1,5 @@
-// Typed client for project connections and managed connections (fork feature, behind the
-// `project_connections` release flag). Keys are write-only: they are sent on create or
-// update and come back only masked (`api_key`, `budget_key`).
-//
-// Server side: `omnigent/server/routes/managed_connections.py` and the
-// `/v1/projects/{id}/connections/{family}` routes in `omnigent/server/routes/projects.py`.
+// Typed client for project and managed connections (behind the `project_connections`
+// release flag). Keys are write-only: sent on create or update, returned only masked.
 
 import { authenticatedFetch } from "./identity";
 import type { Project } from "./projectsApi";
@@ -69,12 +65,7 @@ export type ManagedConnectionPatch = Partial<
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-/**
- * The caller's own connections and every shared one.
- *
- * @returns `null` when the server does not offer the routes: the flag is off, or the
- *   server has no credential cipher to encrypt keys with.
- */
+/** The caller's own and shared connections; `null` when the server offers no routes or cipher. */
 export async function listManagedConnections(): Promise<ManagedConnection[] | null> {
   const res = await authenticatedFetch("/v1/managed-connections");
   if (res.status === 404) return null;

@@ -1,7 +1,6 @@
-// Project settings › Connections: one block per harness family (Claude, Codex, Copilot)
-// showing the project's binding and letting its owner change or clear it (choose None).
-// Copilot binds only managed connections. The drafts live in `useProjectConnectionDrafts`;
-// the dialog's one Save writes them.
+// Project settings Connections: one block per harness family (Claude, Codex, Copilot) to change
+// or clear the project's binding. Copilot binds only managed connections. Drafts live in
+// `useProjectConnectionDrafts`; the dialog's Save writes them.
 
 import { Input } from "@/components/ui/input";
 import {
@@ -237,10 +236,7 @@ function FamilyConnection({
   );
 }
 
-/**
- * The Connections section of project settings. Renders nothing while the release flag is
- * off or for a folder with no stored project yet (`projectId` is `null`).
- */
+/** Project settings Connections section. Renders nothing when the flag is off or no project. */
 export function ProjectConnectionsSection({
   projectId,
   config,

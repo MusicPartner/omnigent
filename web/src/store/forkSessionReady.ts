@@ -68,10 +68,8 @@ export function failStreamReadiness(controller: AbortController, reason: unknown
 export async function waitForStreamReady(controller: AbortController): Promise<void> {
   const readiness = streamReadinessByController.get(controller);
   if (readiness === undefined) return;
-  // Preserve the existing graceful-degradation path: if the stream endpoint
-  // is currently returning HTTP/network failures, the message may still post
-  // while the pump retries. Once a valid SSE response exists, the send waits
-  // for its ready frame so the live tail cannot miss the turn.
+  // On network failure the message may still post while the pump retries. A valid SSE response
+  // makes the send wait for its ready frame, so the live tail cannot miss the turn.
   if (readiness.state === "failed") return;
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -98,10 +96,7 @@ export async function waitForBoundStreamReady(
   if (controller !== null && controller !== undefined) await waitForStreamReady(controller);
 }
 
-/**
- * Pass bytes through unchanged and mark the stream ready on the first complete
- * `event:`/`data:` pair, matching the SSE parser's own acknowledgement rule.
- */
+/** Passes bytes through and marks the stream ready on the first complete `event:`/`data:` pair. */
 export function tapStreamReady(
   controller: AbortController,
   body: ReadableStream<Uint8Array>,
@@ -149,12 +144,7 @@ export function tapStreamReady(
   );
 }
 
-/**
- * Open one stream attempt and record its outcome for `waitForStreamReady`:
- * connecting while pending, failed on a network error or a non-SSE answer,
- * awaiting the ready frame once a valid SSE response arrives. An aborted
- * attempt leaves the state untouched; the pump settles readiness on exit.
- */
+/** Opens one stream attempt; an aborted attempt leaves readiness state untouched. */
 export async function trackStreamOpen(
   controller: AbortController,
   open: () => Promise<Response>,

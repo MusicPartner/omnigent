@@ -20,10 +20,7 @@ export function parseModelIds(text: string): string[] {
   return [...new Set(ids)];
 }
 
-/**
- * Model entries for a managed connection. An entry that already exists keeps its other
- * fields (display name, wire API, context window); the default flag follows `defaultId`.
- */
+/** Model entries for a managed connection; existing entries keep their other fields. */
 export function buildModels(
   ids: readonly string[],
   defaultId: string | null,
@@ -104,10 +101,7 @@ function gatewayOrigin(url: string): string {
   }
 }
 
-/**
- * Whether an edit points the connection at another gateway host. The server then needs
- * that gateway's API key and drops the stored budget key, so neither is sent elsewhere.
- */
+/** Whether an edit moves the connection to another gateway host, which needs that host's key. */
 export function gatewayHostChanged(original: ManagedConnection, draft: ManagedConnectionDraft) {
   return gatewayOrigin(original.gateway_url) !== gatewayOrigin(draft.gatewayUrl);
 }
@@ -149,10 +143,7 @@ export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectio
   return body;
 }
 
-/**
- * The update request. Keys go only when replaced (or the budget key is removed); the
- * scope of an existing connection cannot change, so `shared` is never sent.
- */
+/** The update body. Keys are sent only when replaced or removed; `shared` is never sent. */
 export function buildPatchBody(
   draft: ManagedConnectionDraft,
   original: ManagedConnection,

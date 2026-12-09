@@ -1,9 +1,4 @@
-/**
- * Fork feature (upstream candidate): Settings → Harnesses rows for the Copilot SDK harness and
- * the `acp:<slug>` agents hosts report. They have no native CLI, so they are not in
- * `NATIVE_CODING_AGENTS`; their readiness is the host's `configured_harnesses` entry
- * (`copilot`, `acp:<slug>`), the same source the agent picker reads.
- */
+/** Settings rows for Copilot and `acp:<slug>` agents; readiness from `configured_harnesses`. */
 import type { Host } from "@/hooks/useHosts";
 import { capitalizeAgentName } from "@/lib/agentLabels";
 import { harnessStatus } from "@/lib/harnessFix";
@@ -55,11 +50,7 @@ export function advertisedAcpSlugs(host: Pick<Host, "configured_harnesses">): st
   return [...slugs].sort();
 }
 
-/**
- * Rows to list: Copilot first, then each ACP agent any online host reports.
- *
- * @param hosts - Hosts the user can see; offline hosts add no rows.
- */
+/** Lists Copilot first, then each ACP agent any online host reports. Offline hosts add none. */
 export function buildForkHarnessRows(hosts: readonly Host[]): ForkHarnessRow[] {
   const slugs = new Set<string>();
   for (const host of hosts) {
