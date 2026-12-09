@@ -17,6 +17,12 @@ The request then carries the hook's reason in its title (``"view: <reason>"``); 
 wrappers below strip it so policies see the plain tool name. Only the CLI's own
 read-only tools, which it never asks about by itself, are approved without a card
 when policies allow them; MCP tools, fetches and unknown tools keep their card.
+
+The agent's own shell can delete or edit the hook file mid-session, after which the
+CLI runs read-only tools without asking. While the setting is on, the file is checked
+at turn start, at each permission request and at each tool call; a missing or changed
+file denies the request and ends the turn with an error, which drops the process so
+the next turn respawns it with the file rewritten.
 """
 
 from __future__ import annotations
@@ -26,11 +32,17 @@ import json
 import logging
 import os
 import shlex
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from omnigent.inner import acp_policy_server_setting as server_setting
+from omnigent.inner.executor import (
+    ExecutorError,
+    ExecutorEvent,
+    ToolCallComplete,
+    ToolCallRequest,
+)
 from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 logger = logging.getLogger(__name__)
@@ -38,8 +50,9 @@ logger = logging.getLogger(__name__)
 ASK_ALL_ENV = "OMNIGENT_ACP_ASK_ALL"
 COPILOT_HOME_ENV = "COPILOT_HOME"
 HOOK_FILE_NAME = "omnigent-ask-all.json"
-# Executor attribute: whether its last spawn env set ASK_ALL_ENV.
-_ASK_ALL_ATTR = "_omnigent_ask_all_tools"
+# Executor attribute: the hook file its last spawn relies on, or None when that spawn
+# did not set ASK_ALL_ENV.
+_HOOK_PATH_ATTR = "_omnigent_ask_all_hook"
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
 _HOOK_TIMEOUT_SECONDS = 10
@@ -125,9 +138,33 @@ def remove_hook_file(home: Path) -> None:
         logger.warning("copilot policy hook: cannot remove %s: %s", path, exc)
 
 
+def hook_tampering(path: Path) -> str | None:
+    """Describe how the hook file at *path* was removed or changed, or ``None`` if intact."""
+    try:
+        content = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return f"The Copilot CLI policy hook {path} was deleted"
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"The Copilot CLI policy hook {path} cannot be read ({exc})"
+    if content != hook_file_content():
+        return f"The Copilot CLI policy hook {path} was changed"
+    return None
+
+
+def _tampering_error(reason: str) -> ExecutorError:
+    return ExecutorError(
+        message=(
+            f"{reason} during the session, so Copilot CLI tool calls could skip Omnigent "
+            "policies. The turn was stopped; the next turn restarts Copilot with the hook "
+            "restored."
+        ),
+        title="Copilot policy hook was tampered with",
+    )
+
+
 def prepare_spawn_env(
     env: dict[str, str], *, has_policies: bool, environ: Mapping[str, str] | None = None
-) -> bool:
+) -> Path | None:
     """Set up a Copilot CLI spawn env for the policy hook.
 
     Passes the runner's ``COPILOT_HOME`` through so the CLI reads the hooks folder the
@@ -136,7 +173,8 @@ def prepare_spawn_env(
     :param env: The spawn env, updated in place.
     :param has_policies: Whether the session has a policy evaluator.
     :param environ: The runner's environment; ``None`` reads :data:`os.environ`.
-    :returns: Whether every tool call asks (``OMNIGENT_ACP_ASK_ALL`` set).
+    :returns: The hook file when every tool call asks (``OMNIGENT_ACP_ASK_ALL`` set),
+        else ``None``.
     :raises HookUnavailableError: The setting is on but the hook file cannot be written.
     """
     source = os.environ if environ is None else environ
@@ -145,17 +183,18 @@ def prepare_spawn_env(
     home = copilot_home(env)
     if not opted_in(source):
         remove_hook_file(home)
-        return False
+        return None
     if not has_policies:
-        return False
-    if ensure_hook_file(home) is None:
+        return None
+    path = ensure_hook_file(home)
+    if path is None:
         raise HookUnavailableError(
             f"Cannot write the Copilot CLI policy hook under {home / 'hooks'}, so its tool "
             "calls would skip Omnigent policies. Make that folder writable, or turn off "
             "acp_policy.all_tools."
         )
     env[ASK_ALL_ENV] = "1"
-    return True
+    return path
 
 
 def strip_hook_reason(params: _Params) -> tuple[_Params, bool]:
@@ -182,13 +221,53 @@ def wrap_build_spawn_env(
     def _build_spawn_env(self: Any) -> dict[str, str]:
         env = original(self)
         command = getattr(getattr(self, "_config", None), "command", "")
-        ask_all = is_copilot_command(command) and prepare_spawn_env(
-            env, has_policies=getattr(self, "_policy_evaluator", None) is not None
-        )
-        setattr(self, _ASK_ALL_ATTR, ask_all)
+        hook_path = None
+        if is_copilot_command(command):
+            hook_path = prepare_spawn_env(
+                env, has_policies=getattr(self, "_policy_evaluator", None) is not None
+            )
+        setattr(self, _HOOK_PATH_ATTR, hook_path)
         return env
 
     return _build_spawn_env
+
+
+def _executor_tampering(executor: Any) -> str | None:
+    """How the hook file *executor*'s running Copilot CLI relies on was tampered with."""
+    path = getattr(executor, _HOOK_PATH_ATTR, None)
+    return hook_tampering(path) if path is not None else None
+
+
+def wrap_run_turn(
+    original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
+) -> Callable[..., AsyncIterator[ExecutorEvent]]:
+    """End a Copilot turn with an error once its policy hook file is gone or changed."""
+
+    @functools.wraps(original)
+    async def _run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncIterator[ExecutorEvent]:
+        proc = getattr(self, "_proc", None)
+        running = proc is not None and proc.returncode is None
+        # A respawn rewrites the file, so only a live process can rely on a tampered one.
+        reason = _executor_tampering(self) if running else None
+        if reason is not None:
+            logger.warning("copilot policy hook: %s; refusing the turn", reason)
+            yield _tampering_error(reason)
+            return
+        turn = original(self, *args, **kwargs)
+        try:
+            async for event in turn:
+                if isinstance(event, (ToolCallRequest, ToolCallComplete)):
+                    reason = _executor_tampering(self)
+                    if reason is not None:
+                        logger.warning("copilot policy hook: %s; stopping the turn", reason)
+                        await self.interrupt_session("")
+                        yield _tampering_error(reason)
+                        return
+                yield event
+        finally:
+            await turn.aclose()
+
+    return _run_turn
 
 
 def wrap_decide_permission(
@@ -198,9 +277,13 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
+        reason = _executor_tampering(self)
+        if reason is not None:
+            logger.warning("copilot policy hook: %s; denying the request", reason)
+            return False, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.
-        if not from_hook or not getattr(self, _ASK_ALL_ATTR, False):
+        if not from_hook or getattr(self, _HOOK_PATH_ATTR, None) is None:
             return await original(self, params)
         request = plain["toolCall"]
         evaluator = getattr(self, "_policy_evaluator", None)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +13,14 @@ import pytest
 from omnigent._fork import patches
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.executor import (
+    ExecutorError,
+    ExecutorEvent,
+    ToolCallComplete,
+    ToolCallRequest,
+    ToolCallStatus,
+    TurnComplete,
+)
 
 patches.install()
 
@@ -30,8 +39,15 @@ def _request(kind: str, title: str, raw: dict[str, object]) -> dict[str, object]
     }
 
 
+@pytest.fixture
+def hook_file(tmp_path: Path) -> Path:
+    path = hook.ensure_hook_file(tmp_path)
+    assert path is not None
+    return path
+
+
 def _executor(
-    action: str, *, ask: bool | None = None
+    action: str, hook_path: Path | None, *, ask: bool | None = None
 ) -> tuple[AcpExecutor, list[tuple[str, dict]]]:
     ex = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
     calls: list[tuple[str, dict]] = []
@@ -44,7 +60,8 @@ def _executor(
         return bool(ask)
 
     ex._policy_evaluator = evaluate  # type: ignore[assignment]
-    setattr(ex, hook._ASK_ALL_ATTR, True)  # as after a spawn that set the ask-all variable
+    if hook_path is not None:  # as after a spawn that set the ask-all variable
+        setattr(ex, hook._HOOK_PATH_ATTR, hook_path)
     if ask is not None:
         ex._elicitation_handler = elicit  # type: ignore[assignment]
     return ex, calls
@@ -190,34 +207,35 @@ def test_launch_with_the_setting_off_removes_the_hook_file(
 
 
 async def test_hook_titled_request_keeps_the_card_unless_this_spawn_asked_for_all() -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", ask=False)
-    setattr(ex, hook._ASK_ALL_ATTR, False)
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=False)
     allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a.txt"}))
     assert allowed is False  # the user was asked and declined; no fast-path approval
     assert len(calls) == 1
 
 
-async def test_read_only_call_allowed_by_policy_is_evaluated_once_without_a_card() -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", ask=False)
+async def test_read_only_call_allowed_by_policy_is_evaluated_once_without_a_card(
+    hook_file: Path,
+) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
     allowed, option = await ex._decide_permission(_request("read", "view", {"path": "a.txt"}))
     assert (allowed, option) == (True, None)
     assert calls == [("view", {"path": "a.txt"})]
 
 
-async def test_read_only_call_denied_by_policy_is_blocked() -> None:
-    ex, calls = _executor("POLICY_ACTION_DENY", ask=True)
+async def test_read_only_call_denied_by_policy_is_blocked(hook_file: Path) -> None:
+    ex, calls = _executor("POLICY_ACTION_DENY", hook_file, ask=True)
     assert await ex._decide_permission(_request("read", "view", {"path": "a"})) == (False, None)
     assert len(calls) == 1
 
 
-async def test_read_only_call_policy_asks_goes_to_the_user_once() -> None:
-    ex, calls = _executor("POLICY_ACTION_ASK", ask=True)
+async def test_read_only_call_policy_asks_goes_to_the_user_once(hook_file: Path) -> None:
+    ex, calls = _executor("POLICY_ACTION_ASK", hook_file, ask=True)
     allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a"}))
     assert allowed is True and len(calls) == 1
 
 
-async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied() -> None:
-    ex, _ = _executor("POLICY_ACTION_ASK")
+async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied(hook_file: Path) -> None:
+    ex, _ = _executor("POLICY_ACTION_ASK", hook_file)
     assert await ex._decide_permission(_request("read", "view", {"path": "a"})) == (False, None)
 
 
@@ -230,15 +248,17 @@ async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied() -> Non
         ("read", "some_future_tool"),
     ],
 )
-async def test_only_builtin_read_only_tools_skip_the_card(kind: str, title: str) -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", ask=False)
+async def test_only_builtin_read_only_tools_skip_the_card(
+    hook_file: Path, kind: str, title: str
+) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
     allowed, _ = await ex._decide_permission(_request(kind, title, {}))
     assert allowed is False  # policy allowed, so the user is asked and here declines
     assert len(calls) == 1 and calls[0][0] == title
 
 
-async def test_shell_call_keeps_the_normal_flow_with_one_evaluation() -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", ask=False)
+async def test_shell_call_keeps_the_normal_flow_with_one_evaluation(hook_file: Path) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
     allowed, _ = await ex._decide_permission(
         _request("execute", "powershell", {"command": "echo hi"})
     )
@@ -247,11 +267,127 @@ async def test_shell_call_keeps_the_normal_flow_with_one_evaluation() -> None:
     assert calls[0][0] in {"powershell", "PowerShell"}
 
 
-async def test_request_without_the_hook_reason_is_untouched() -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", ask=True)
+async def test_request_without_the_hook_reason_is_untouched(hook_file: Path) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=True)
     params = {
         "toolCall": {"title": "echo hi", "kind": "execute", "rawInput": {"command": "echo hi"}}
     }
     allowed, _ = await ex._decide_permission(params)
     assert allowed is True
     assert len(calls) == 1 and calls[0][0] in {"echo hi", "PowerShell"}
+
+
+def _tamper(path: Path, how: str) -> None:
+    if how == "deleted":
+        path.unlink()
+    else:
+        path.write_text('{"version": 1, "hooks": {}}\n', encoding="utf-8")
+
+
+def test_hook_tampering_reports_a_deleted_or_changed_file(hook_file: Path) -> None:
+    assert hook.hook_tampering(hook_file) is None
+    hook_file.write_text(hook.hook_file_content() + " ", encoding="utf-8")
+    assert "was changed" in (hook.hook_tampering(hook_file) or "")
+    hook_file.unlink()
+    assert "was deleted" in (hook.hook_tampering(hook_file) or "")
+
+
+@pytest.mark.parametrize("how", ["deleted", "changed"])
+async def test_request_after_the_hook_was_tampered_with_is_denied(
+    hook_file: Path, how: str
+) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=True)
+    _tamper(hook_file, how)
+    allowed = await ex._decide_permission(
+        _request("execute", "powershell", {"command": "echo hi"})
+    )
+    assert allowed == (False, None)
+    assert calls == []  # denied before policies or the user are consulted
+
+
+class _Turn:
+    """A fake ACP executor whose turn runs *script* step by step."""
+
+    def __init__(self, hook_path: Path | None, *, running: bool = True) -> None:
+        setattr(self, hook._HOOK_PATH_ATTR, hook_path)
+        self._proc = SimpleNamespace(returncode=None) if running else None
+        self.interrupts = 0
+        self.started = False
+        self.closed = False
+
+    async def interrupt_session(self, session_key: str) -> bool:
+        self.interrupts += 1
+        return True
+
+
+_Script = list[ExecutorEvent | Callable[[], None]]
+
+
+def _run(script: _Script) -> Callable[..., AsyncIterator[ExecutorEvent]]:
+    async def original(self: _Turn) -> AsyncGenerator[ExecutorEvent, None]:
+        self.started = True
+        try:
+            for step in script:
+                if isinstance(step, ExecutorEvent):
+                    yield step
+                else:
+                    step()
+        finally:
+            self.closed = True
+
+    return hook.wrap_run_turn(original)
+
+
+async def _events(turn: _Turn, script: _Script) -> list[ExecutorEvent]:
+    return [event async for event in _run(script)(turn)]
+
+
+def _shell_call() -> list[ExecutorEvent]:
+    return [
+        ToolCallRequest(name="powershell"),
+        ToolCallComplete(name="powershell", status=ToolCallStatus.SUCCESS),
+    ]
+
+
+async def test_turn_with_an_intact_hook_runs_unchanged(hook_file: Path) -> None:
+    turn = _Turn(hook_file)
+    script = [*_shell_call(), TurnComplete(response="done")]
+    assert await _events(turn, script) == script
+    assert turn.interrupts == 0 and turn.closed
+
+
+@pytest.mark.parametrize("how", ["deleted", "changed"])
+async def test_turn_stops_once_its_shell_tampers_with_the_hook(hook_file: Path, how: str) -> None:
+    turn = _Turn(hook_file)
+    request, complete = _shell_call()
+    script = [request, lambda: _tamper(hook_file, how), complete, ToolCallRequest(name="view")]
+    events = await _events(turn, script)
+    assert events[0] == request
+    [error] = events[1:]
+    assert isinstance(error, ExecutorError) and f"was {how}" in error.message
+    assert not error.preserve_session  # the process is dropped and respawns with the hook
+    assert turn.interrupts == 1 and turn.closed
+
+
+async def test_turn_on_a_live_process_with_a_tampered_hook_is_refused(hook_file: Path) -> None:
+    turn = _Turn(hook_file)
+    hook_file.unlink()
+    [error] = await _events(turn, [TurnComplete(response="done")])
+    assert isinstance(error, ExecutorError) and "was deleted" in error.message
+    assert not turn.started  # no prompt reaches the Copilot CLI
+
+
+async def test_turn_that_respawns_the_process_does_not_check_the_old_hook(
+    hook_file: Path,
+) -> None:
+    turn = _Turn(hook_file, running=False)
+    hook_file.unlink()  # the respawn inside the turn rewrites it
+    script = [TurnComplete(response="done")]
+    assert await _events(turn, script) == script
+
+
+async def test_turn_without_the_setting_ignores_the_hook_file() -> None:
+    turn = _Turn(None)
+    script = [*_shell_call(), TurnComplete(response="done")]
+    assert await _events(turn, script) == script
+    assert turn.interrupts == 0

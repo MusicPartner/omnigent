@@ -38,6 +38,23 @@ register(
         "ask for every Copilot CLI tool call so each one reaches TOOL_CALL policies",
     )
 )
+
+
+def _run_turn(original: Any, module: Any) -> Any:
+    from omnigent.inner import acp_copilot_policy_hook
+
+    return acp_copilot_policy_hook.wrap_run_turn(original)
+
+
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor.run_turn",
+        _run_turn,
+        "cd72dd47dca958a9",
+        "stop a Copilot turn whose policy hook file the agent deleted or changed",
+    )
+)
 register(
     Patch(
         _EXECUTOR,
