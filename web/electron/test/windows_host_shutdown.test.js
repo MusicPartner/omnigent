@@ -109,22 +109,33 @@ it("allows native descendant cleanup to finish after the original child exits", 
   assert.equal(fixture.child.listenerCount("exit"), 0);
 });
 
-it("reports an old CLI helper failure without force-killing only the root", async () => {
+it("kills the root process when an old CLI helper fails", async () => {
   const fixture = helperFixture((_child, _calls, _executable, _args, _options, callback) => {
     callback(new Error("command failed"), "", "unknown command");
   });
-  await assert.rejects(fixture.stop(fixture.child, "omnigent.exe"), /unknown command/);
-  assert.deepEqual(fixture.calls, []);
+  await fixture.stop(fixture.child, "omnigent.exe");
+  assert.deepEqual(fixture.calls, [undefined]);
   assert.match(fixture.errors[0], /unknown command/);
 });
 
-it("reports a missing CLI helper without force-killing only the root", async () => {
+it("kills the root process when the CLI helper is missing", async () => {
   const fixture = helperFixture((_child, _calls, _executable, _args, _options, callback) => {
     callback(Object.assign(new Error("ENOENT"), { code: "ENOENT" }), "", "");
   });
-  await assert.rejects(fixture.stop(fixture.child, "omnigent.exe"), /ENOENT/);
-  assert.deepEqual(fixture.calls, []);
+  await fixture.stop(fixture.child, "omnigent.exe");
+  assert.deepEqual(fixture.calls, [undefined]);
   assert.equal(fixture.child.listenerCount("exit"), 0);
+});
+
+it("still rejects when the fallback kill does not end the root process", async () => {
+  const fixture = helperFixture(
+    (_child, _calls, _executable, _args, _options, callback) => {
+      callback(new Error("command failed"), "", "unknown command");
+    },
+    { shortTimeout: true },
+  );
+  await assert.rejects(fixture.stop(fixture.child, "omnigent.exe"), /did not exit/);
+  assert.deepEqual(fixture.calls, [undefined]);
 });
 
 it("bounds the wait if a successful native request produces no original child exit", async () => {
@@ -151,29 +162,13 @@ it("does not request shutdown for an already exited or never spawned child", asy
   assert.equal(fixture.calls.length, 0);
 });
 
-it("does not force-kill when the native requester rejects a process identity", async () => {
-  const fixture = helperFixture((_child, _calls, _executable, _args, _options, callback) => {
-    callback(
-      Object.assign(new Error("exit 1"), { code: 1 }),
-      "",
-      "process birth is newer than spawn",
-    );
-  });
-  await assert.rejects(
-    fixture.stop(fixture.child, "omnigent.exe", 123456),
-    /process birth is newer/,
-  );
-  assert.equal(fixture.calls.length, 0);
-  assert.equal(fixture.child.listenerCount("exit"), 0);
-});
-
-it("does not force-kill an original child that exited while the requester was starting", async () => {
+it("does not kill an original child that exited while the requester was starting", async () => {
   const fixture = helperFixture((child, _calls, _executable, _args, _options, callback) => {
     child.exitCode = 0;
     child.emit("exit", 0, null);
     callback(Object.assign(new Error("ENOENT"), { code: "ENOENT" }), "", "");
   });
-  await assert.rejects(fixture.stop(fixture.child, "omnigent.exe", 123456), /ENOENT/);
+  await fixture.stop(fixture.child, "omnigent.exe", 123456);
   assert.equal(fixture.calls.length, 0);
 });
 

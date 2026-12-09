@@ -257,7 +257,12 @@ async function connectHost(cliCommand, serverUrl, key) {
     // Await cleanup so a failed connect cannot leave a live host behind.
     // Windows uses native tree cleanup; POSIX escalates after a grace period.
     // An already exited child needs no cleanup.
-    await stopChild(spawned.child);
+    let cleanupError;
+    try {
+      await stopChild(spawned.child);
+    } catch (error) {
+      cleanupError = error instanceof Error ? error.message : String(error);
+    }
     // The CLI refuses to start a second daemon for a target already served by
     // one (e.g. a local-mode daemon our pre-check couldn't match). That means a
     // host is in fact already connected — adopt it rather than report failure.
@@ -267,7 +272,7 @@ async function connectHost(cliCommand, serverUrl, key) {
     return {
       ok: false,
       ownedByDesktop: false,
-      error: spawned.error,
+      error: cleanupError ? `${spawned.error} (${cleanupError})` : spawned.error,
       authError: isAuthError(spawned.error),
     };
   }
@@ -477,6 +482,9 @@ function stopChild(child) {
       owned?.createdBeforeMs,
     );
     stoppingChildren.set(child, stopping);
+    // A rejected stop must not be replayed to every later caller.
+    const forget = () => stoppingChildren.delete(child);
+    stopping.then(forget, forget);
     return stopping;
   }
   return new Promise((resolve) => {

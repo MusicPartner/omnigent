@@ -27,6 +27,7 @@ function windowsManager({
   autoConnect = true,
   failSpawn = false,
   serverStops = [],
+  rejectStop = false,
 } = {}) {
   const children = [];
   const requests = [];
@@ -65,6 +66,10 @@ function windowsManager({
       if (name === "./windows_host_shutdown") {
         return {
           stopOwnedHost(child, ownCommand, createdBeforeMs) {
+            if (rejectStop) {
+              requests.push({ child, command: ownCommand, createdBeforeMs });
+              return Promise.reject(new Error("Windows host did not exit"));
+            }
             if (!child || child.exitCode !== null || !child.pid) return Promise.resolve();
             let finish;
             const promise = new Promise((resolve) => {
@@ -165,6 +170,13 @@ describe("Windows desktop-owned host shutdown", () => {
     assert.equal(result.ok, false);
     await fixture.manager.shutdown(null);
     assert.equal(fixture.requests.length, 0);
+  });
+
+  it("returns a failed connect result when cleanup of the failed host rejects", async () => {
+    const fixture = windowsManager({ failSpawn: true, rejectStop: true });
+    const result = await fixture.manager.ensureHostConnected(fixture.command, SERVER);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /ENOENT.*did not exit/);
   });
 
   it("reports a failed server stop and retains ownership until a successful retry", async () => {

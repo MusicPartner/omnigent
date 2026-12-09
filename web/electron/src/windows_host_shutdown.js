@@ -48,8 +48,10 @@ async function stopOwnedHost(child, command, createdBeforeMs) {
         );
       });
     } catch (error) {
+      // Old or missing CLI helper: stop the root process so a failed connect
+      // does not leave a live host behind.
       console.error(error);
-      throw error;
+      if (!hasExited(child)) child.kill();
     }
     if (!hasExited(child)) {
       let timer;
