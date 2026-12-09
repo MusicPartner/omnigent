@@ -30,7 +30,10 @@ _SEAMS: dict[str, Counter[str]] = {
     "server/routes/hosts.py": Counter({"omnigent._fork.signin_hygiene": 1}),
     "server/routes/projects.py": Counter({"omnigent._fork.project_connection_routes": 1}),
     "server/routes/sessions/routes_core.py": Counter(
-        {"omnigent._fork.project_connection_create": 1}
+        {
+            "omnigent._fork.project_connection_create": 1,
+            "omnigent._fork.project_connection_fork": 1,
+        }
     ),
     "server/routes/sessions/routes_resources.py": Counter(
         {"omnigent._fork.windows_browse_path": 1}

@@ -206,9 +206,9 @@ def wrap_acp_spawn_env(
     def _build_spawn_env(self: Any) -> dict[str, str]:
         env = original(self)
         command = getattr(getattr(self, "_config", None), "command", "")
-        if not is_copilot_command(command):
-            return env
-        provider = provider_from_env(os.environ)
+        provider = provider_from_env(os.environ) if is_copilot_command(command) else None
+        # The handoff itself never reaches the agent; the CLI gets only its own provider variables.
+        remove_env_names(env, [KEY_ENV, PROVIDER_ENV])
         if provider is None:
             return env
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)

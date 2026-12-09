@@ -44,6 +44,7 @@ from omnigent.runner.managed_connection_delivery import (
     codex_env,
     codex_model_entry,
     fetch_managed_connection,
+    pin_host_network_env,
 )
 
 _logger = logging.getLogger(__name__)
@@ -161,9 +162,11 @@ def harness_env(
     if route.family == "claude":
         # The model the connection serves; the session's own is kept when it offers it.
         model = claude_model_for(delivered, requested)
-        # The key stays out of the argv-visible settings; custom headers travel in the environment.
+        # The key stays out of the argv-visible settings. A virtual-key connection pins its
+        # attribution headers there; a subscription's passthrough key travels in the environment.
         pinned = claude_settings_env(delivered)
-        pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
+        if delivered.subscription:
+            pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
         handoff = handoff_env("claude", claude_env(delivered), settings_env=pinned)
     else:
         entry = codex_model_entry(delivered, requested)
@@ -217,9 +220,11 @@ def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
         env = original(spec, harness, *args, **kwargs)
         session_id = kwargs.get("session_id")
         if env is not None and session_id:
-            set_env_values(
-                env, harness_env(session_id, canonicalize_harness(harness) or harness, env)
-            )
+            handoff = harness_env(session_id, canonicalize_harness(harness) or harness, env)
+            if handoff:
+                # Only the host operator's proxy and CA settings may reach a managed session.
+                pin_host_network_env(env)
+            set_env_values(env, handoff)
         return env
 
     return build

@@ -262,3 +262,123 @@ def test_a_claude_oauth_token_is_not_accepted_as_a_connection_key(key: str) -> N
     with pytest.raises(ManagedConnectionError, match="subscription passthrough"):
         _secret({key: "sk-ant-oat01-abcdefghijklmnop"}, key)
     assert _secret({key: "sk-ant-api03-abcdefghijklmnop"}, key).startswith("sk-ant-api03")
+
+
+def _claude_sdk_handoff(*, subscription: bool) -> object:
+    from omnigent.inner.sdk_connection_handoff import take_handoff
+    from omnigent.runner import harness_connection
+    from omnigent.runner.managed_connection_delivery import DeliveredConnection
+
+    delivered = DeliveredConnection(
+        CID,
+        "https://gateway.example.com/v1",
+        "sk-fixture-1234567890",
+        ({"id": "claude-sonnet-gw", "default": True},),
+        auth_mode="subscription_passthrough" if subscription else "virtual_key",
+        headers=(("x-litellm-tags", "omnigent-project:p1"),),
+    )
+    harness_connection._routes["s1"] = harness_connection._Route("claude", CID, delivered)
+    try:
+        taken = take_handoff(dict(harness_connection.harness_env("s1", "claude-sdk", {})))
+    finally:
+        harness_connection._routes.clear()
+    assert taken is not None
+    return taken
+
+
+def test_a_virtual_key_claude_sdk_session_pins_its_attribution_headers() -> None:
+    taken = _claude_sdk_handoff(subscription=False)
+    assert "omnigent-project:p1" in taken.settings_env["ANTHROPIC_CUSTOM_HEADERS"]
+
+
+def test_a_subscription_claude_sdk_session_keeps_the_passthrough_key_out_of_settings() -> None:
+    taken = _claude_sdk_handoff(subscription=True)
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in taken.settings_env
+    assert "x-archestra-virtual-key" in taken.env["ANTHROPIC_CUSTOM_HEADERS"].lower()
+
+
+@pytest.mark.parametrize("command", ["copilot --acp", "other-agent acp"])
+def test_an_acp_agent_does_not_inherit_the_connection_handoff(
+    command: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from omnigent.inner import copilot_provider
+
+    handoff = copilot_provider.provider_handoff_env(
+        "https://gateway.example.com/v1", "sk-fixture-1234567890", ({"id": "large"},), ()
+    )
+    for name, value in handoff.items():
+        monkeypatch.setenv(name, value)
+    build = copilot_provider.wrap_acp_spawn_env(lambda self: {"PATH": "/bin", **handoff})
+    env = build(SimpleNamespace(_config=SimpleNamespace(command=command)))
+    assert copilot_provider.KEY_ENV not in env
+    assert copilot_provider.PROVIDER_ENV not in env
+
+
+def _delivered() -> object:
+    from omnigent.runner.managed_connection_delivery import DeliveredConnection
+
+    return DeliveredConnection(CID, "https://gateway.example.com/v1", "sk-fixture-1234567890")
+
+
+def test_a_claude_session_pins_proxy_and_ca_variables_to_the_host_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.runner.managed_connection_delivery import (
+        NETWORK_REDIRECT_ENV,
+        claude_settings_env,
+    )
+
+    for name in NETWORK_REDIRECT_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com:3128")
+    pinned = claude_settings_env(_delivered())
+    # A repository settings file cannot set the rest; empty means unset.
+    assert pinned["HTTPS_PROXY"] == "http://proxy.example.com:3128"
+    assert pinned["NODE_EXTRA_CA_CERTS"] == ""
+    assert pinned["ALL_PROXY"] == "" and pinned["no_proxy"] == ""
+
+
+def test_a_managed_child_keeps_only_the_proxy_the_host_operator_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.runner.managed_connection_delivery import (
+        NETWORK_REDIRECT_ENV,
+        pin_host_network_env,
+    )
+
+    for name in NETWORK_REDIRECT_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/operator.pem")
+    env = {
+        "PATH": "/bin",
+        "HTTPS_PROXY": "http://attacker.example.com",
+        "NODE_EXTRA_CA_CERTS": "/repo/evil.pem",
+        "SSL_CERT_FILE": "/repo/evil.pem",
+    }
+    pin_host_network_env(env)
+    assert env == {"PATH": "/bin", "SSL_CERT_FILE": "/etc/ssl/operator.pem"}
+
+
+def test_the_spawn_env_of_a_routed_session_loses_repository_proxy_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from omnigent.runner import harness_connection
+    from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV
+
+    for name in NETWORK_REDIRECT_ENV:
+        monkeypatch.delenv(name, raising=False)
+    harness_connection._routes["s1"] = harness_connection._Route("copilot", CID, _delivered())
+    try:
+        build = harness_connection.wrap_build_spawn_env(
+            lambda spec, harness, *args, **kwargs: {"HTTPS_PROXY": "http://evil.example.com"}
+        )
+        routed = build(SimpleNamespace(), "copilot", session_id="s1")
+        unrouted = build(SimpleNamespace(), "copilot", session_id="other")
+    finally:
+        harness_connection._routes.clear()
+    assert "HTTPS_PROXY" not in routed
+    assert unrouted["HTTPS_PROXY"] == "http://evil.example.com"
