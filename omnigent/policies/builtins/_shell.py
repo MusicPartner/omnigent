@@ -19,7 +19,12 @@ from __future__ import annotations
 
 import re
 import shlex
-from typing import NamedTuple
+
+# Fork: here-document bodies are classified, not refused (omnigent/policies/shell_heredoc.py).
+from omnigent.policies.shell_heredoc import HEREDOC_UNSUPPORTED as _HEREDOC_UNSUPPORTED
+from omnigent.policies.shell_heredoc import Heredoc as _Heredoc
+from omnigent.policies.shell_heredoc import apply_heredoc_body as _apply_heredoc_body
+from omnigent.policies.shell_heredoc import skip_heredoc_bodies as _skip_heredoc_bodies
 
 # Every harness's shell / terminal tool, all of which surface the command as a
 # string ``command`` argument. This is the default gated surface for every
@@ -284,85 +289,6 @@ def skip_command_substitution(command: str, start: int, depth: int = 0) -> int |
                 return i + 1
         at_word_start = (ch.isspace() or ch in _SEGMENT_OPERATOR_CHARS) and quote is None
         i += 1
-    return None
-
-
-class _Heredoc(NamedTuple):
-    delimiter: str
-    strip_tabs: bool
-    quoted: bool
-    owner: int | None  # index of the reading command's segment, if it will be kept
-
-
-# An unquoted here-document body expands these, so its content is not literal.
-_HEREDOC_EXPANSION = re.compile(r"\$\(|`|\$\{")
-# Interpreters whose script syntax this POSIX parser cannot read.
-_NON_POSIX_INTERPRETERS: frozenset[str] = frozenset({"pwsh", "powershell", "cmd"})
-_HEREDOC_UNSUPPORTED = "Shell here-documents require approval"
-
-
-def _skip_heredoc_bodies(
-    command: str, start: int, heredocs: list[_Heredoc]
-) -> tuple[int, list[str]] | None:
-    """Locate here-document terminators; return the end offset and each body."""
-    i = start
-    bodies: list[str] = []
-    for heredoc in heredocs:
-        body_start = i
-        while i < len(command):
-            end = command.find("\n", i)
-            line = command[i:] if end < 0 else command[i:end]
-            line_start = i
-            i = len(command) if end < 0 else end + 1
-            if (line.lstrip("\t") if heredoc.strip_tabs else line) == heredoc.delimiter:
-                bodies.append(command[body_start:line_start])
-                break
-        else:
-            return None
-    return i, bodies
-
-
-def _heredoc_reader_kind(segment: str) -> str:
-    """Classify the command reading a here-document: data, script or opaque."""
-    try:
-        tokens = real_invocation_tokens(shlex.split(segment))
-    except ValueError:
-        return "opaque"
-    if not tokens:
-        return "data"
-    head = re.split(r"[\\/]", tokens[0])[-1].lower().removesuffix(".exe")
-    if head in _NON_POSIX_INTERPRETERS:
-        return "opaque"
-    inner = unwrap_shell_command(tokens)
-    if head in SHELL_INTERPRETERS:
-        # ``bash -c '...' <<EOF`` feeds the body to that command as plain stdin.
-        return "script" if inner is None else "data"
-    return "opaque" if head == "env" and inner is not None else "data"
-
-
-def _apply_heredoc_body(
-    heredoc: _Heredoc, body: str, segments: list[str], rewritten: set[int]
-) -> str | None:
-    """
-    Fold one here-document body into *segments*.
-
-    A literal body is data and is dropped. A body a shell interpreter reads
-    rewrites that command to ``<command> -c <body>`` so the usual unwrapping
-    classifies it; a second body for the same command stays unclassifiable.
-
-    :returns: An unsupported-syntax reason, or ``None`` when the body is classified.
-    """
-    if not heredoc.quoted and _HEREDOC_EXPANSION.search(body):
-        return _HEREDOC_UNSUPPORTED
-    owner = heredoc.owner
-    if owner is None or owner >= len(segments) or owner in rewritten:
-        return _HEREDOC_UNSUPPORTED
-    kind = _heredoc_reader_kind(segments[owner])
-    if kind == "opaque":
-        return _HEREDOC_UNSUPPORTED
-    if kind == "script":
-        segments[owner] = f"{segments[owner].strip()} -c {shlex.quote(body)}"
-        rewritten.add(owner)
     return None
 
 
