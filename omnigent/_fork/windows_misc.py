@@ -37,6 +37,21 @@ def _private_tokens_file(original: Any, module: Any) -> Any:
     return windows_auth_tokens.wrap_write_tokens_file(original)
 
 
+def _local_key_file(original: Any, module: Any) -> Any:
+    import functools
+    import os
+
+    @functools.wraps(original)
+    def wrapper(path: Any) -> Any:
+        if os.name == "nt":
+            from omnigent.stores.credential_store import windows_local_key
+
+            return windows_local_key.read_key_file(path, module)
+        return original(path)
+
+    return wrapper
+
+
 def _copilot_policy_input(original: Any, module: Any) -> Any:
     from omnigent.inner.windows_copilot_policy import wrap_permission_policy_input
 
@@ -238,5 +253,14 @@ register(
         _acp_tool_call,
         "5a345ffeaa3987b7",
         "name an ACP agent's command execution PowerShell so shell policies judge it",
+    )
+)
+register(
+    Patch(
+        "omnigent.stores.credential_store.local_cipher",
+        "_read_key_file",
+        _local_key_file,
+        "53ba24c4ef4a7d17",
+        "create the credential key file owner-only and read a racing creator's key",
     )
 )
