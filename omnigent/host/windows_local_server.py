@@ -9,6 +9,8 @@ from typing import Any
 
 import click
 
+from omnigent import windows_utf8_mode
+
 _PIDFILE_TRACKED: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "local_server_pidfile_tracked", default=False
 )
@@ -30,19 +32,15 @@ def server_birth(module: Any, pid: int, *, created_before: float | None = None) 
         return None
     executable = PureWindowsPath(arguments[0]).name.casefold() if arguments else ""
     python_executable = executable.startswith(("python", "pypy")) or executable in {"py", "py.exe"}
-    module_server = python_executable and any(
-        all(argument.startswith("-") for argument in arguments[1:index])
-        and arguments[index : index + 3]
-        in (["-m", "omnigent.cli", "server"], ["-m", "omnigent", "server"])
-        for index in range(1, len(arguments) - 2)
-    )
+    # Covers the UTF-8 re-exec shape: python.exe -X utf8 <scripts>\omni.EXE server
+    cli_arguments = windows_utf8_mode.cli_arguments(arguments) if python_executable else None
+    interpreted_server = cli_arguments is not None and cli_arguments[:1] == ["server"]
     executable_server = (
         len(arguments) >= 2
-        and PureWindowsPath(arguments[0]).name.casefold()
-        in {"omni", "omni.exe", "omnigent", "omnigent.exe"}
+        and executable in {"omni", "omni.exe", "omnigent", "omnigent.exe"}
         and arguments[1] == "server"
     )
-    if not module_server and not executable_server:
+    if not interpreted_server and not executable_server:
         module._logger.warning("Skipping unrelated local server PID %s", pid)
         return None
     return birth

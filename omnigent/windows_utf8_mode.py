@@ -8,6 +8,7 @@ code. Set ``OMNIGENT_NO_UTF8_REEXEC=1`` to skip it.
 
 from __future__ import annotations
 
+import ntpath
 import os
 import subprocess
 import sys
@@ -21,24 +22,36 @@ _CLI_MODULES = frozenset({"omnigent", "omnigent.cli", "omnigent.__main__"})
 _OPTIONS_WITH_VALUE = frozenset({"-X", "-W"})
 
 
-def is_cli_invocation(orig_argv: list[str]) -> bool:
-    """Whether the interpreter was started for the ``omni``/``omnigent`` command line."""
+def cli_arguments(orig_argv: list[str]) -> list[str] | None:
+    """The CLI arguments of an interpreter command line that runs ``omni``/``omnigent``.
+
+    ``None`` when the interpreter runs anything else.
+    """
     index = 1
     while index < len(orig_argv):
         token = orig_argv[index]
         if token == "-m":
-            return index + 1 < len(orig_argv) and orig_argv[index + 1] in _CLI_MODULES
+            if index + 1 < len(orig_argv) and orig_argv[index + 1] in _CLI_MODULES:
+                return orig_argv[index + 2 :]
+            return None
         if token == "-c":
-            return False
+            return None
         if token in _OPTIONS_WITH_VALUE:
             index += 2
             continue
         if token.startswith("-"):
             index += 1
             continue
-        stem = os.path.splitext(os.path.basename(token))[0].lower()
-        return stem.removesuffix("-script") in _CLI_NAMES
-    return False
+        stem = os.path.splitext(ntpath.basename(token))[0].lower()
+        if stem.removesuffix("-script") in _CLI_NAMES:
+            return orig_argv[index + 1 :]
+        return None
+    return None
+
+
+def is_cli_invocation(orig_argv: list[str]) -> bool:
+    """Whether the interpreter was started for the ``omni``/``omnigent`` command line."""
+    return cli_arguments(orig_argv) is not None
 
 
 def utf8_command(orig_argv: list[str], executable: str) -> list[str]:

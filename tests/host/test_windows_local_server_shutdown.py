@@ -89,6 +89,9 @@ def test_failed_pinned_cleanup_keeps_record(
     "arguments",
     [
         [r"C:\Python\python.exe", "-m", "omnigent", "server"],
+        [r"C:\Python\python.exe", "-X", "utf8", r"C:\Tools\Scripts\omni.EXE", "server"],
+        [r"C:\Python\python.exe", "-X", "utf8", "-m", "omnigent.cli", "server"],
+        [r"C:\Python\python.exe", "-I", r"C:\Tools\Scripts\omnigent-script.py", "server"],
         [r"C:\Tools\omni.exe", "server", "--port", "8123"],
         [r"C:\Tools\omnigent.exe", "server"],
     ],
@@ -108,6 +111,9 @@ def test_installed_server_commands_are_recognized(
         [r"C:\Tools\other.exe", "-m", "omnigent.cli", "server"],
         [r"C:\Tools\omni.exe", "host", "--server", "http://127.0.0.1:8123"],
         [r"C:\Python\python.exe", "-m", "omnigent.cli", "host"],
+        [r"C:\Python\python.exe", "-X", "utf8", r"C:\Tools\Scripts\omni.EXE", "host"],
+        [r"C:\Python\python.exe", "-X", "utf8", r"C:\Tools\Scripts\omni.EXE"],
+        [r"C:\Python\python.exe", "-c", "pass", "-m", "omnigent", "server"],
     ],
 )
 def test_unrelated_command_arguments_do_not_grant_server_ownership(

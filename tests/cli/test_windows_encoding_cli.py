@@ -54,6 +54,21 @@ def test_cli_invocation_detection(orig_argv: list[str], expected: bool) -> None:
     assert windows_utf8_mode.is_cli_invocation(orig_argv) is expected
 
 
+@pytest.mark.parametrize(
+    ("orig_argv", "expected"),
+    [
+        (["python.exe", "-X", "utf8", r"C:\x\Scripts\omni.EXE", "server", "-p"], ["server", "-p"]),
+        (["python", "-X", "utf8", "-m", "omnigent.cli", "server"], ["server"]),
+        (["python", "-m", "omnigent"], []),
+        (["python", "-m", "pytest", "server"], None),
+    ],
+)
+def test_cli_arguments_follow_the_script_or_module(
+    orig_argv: list[str], expected: list[str] | None
+) -> None:
+    assert windows_utf8_mode.cli_arguments(orig_argv) == expected
+
+
 def test_utf8_command_keeps_every_original_argument() -> None:
     command = windows_utf8_mode.utf8_command(["python", "-I", "omni.exe", "a b", SWEDISH], "py")
     assert command == ["py", "-X", "utf8", "-I", "omni.exe", "a b", SWEDISH]
