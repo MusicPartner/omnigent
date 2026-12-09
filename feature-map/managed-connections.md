@@ -40,7 +40,15 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   (`affected`, `restarted`, `stopped`, `kept_running`); the project connection routes carry
   `connection_sessions`.
 
-## Configure a managed connection
+## How to get to it (user POV)
+
+- `settings`: Settings > Connections (`/settings/connections`).
+- `project`: project settings > Connections, per harness.
+- `api`: `POST /v1/managed-connections/{id}/discover` and
+  `POST /v1/managed-connections/{id}/test` with
+  `{"model", "api": "responses"|"chat"|"messages", "confirm": true}`.
+
+### Configure a managed connection
 
 Manual setup works; Discover lets you choose.
 
@@ -74,25 +82,11 @@ User:
    Anthropic API for a Claude connection.
 4. Open the project's settings > Connections and bind the connection per harness.
 
-When a turn fails:
+## Driving it with the repro environment
 
-- The connection row says "No automatic model for ...": the gateway was not
-  reachable or not allowed when the pick ran; the harness used its own default
-  model, which the gateway may not serve. Fix the gateway or allow-list, or
-  choose models by hand.
-- Test the model the session ran. `access` (403) means the key may not use that
-  model; `not_served` (404) means the route does not serve that API; `auth`
-  (401) means the key is wrong.
-
-## How to get to it (user POV)
-
-- `settings`: Settings > Connections (`/settings/connections`).
-- `project`: project settings > Connections, per harness.
-- `api`: `POST /v1/managed-connections/{id}/discover` and
-  `POST /v1/managed-connections/{id}/test` with
-  `{"model", "api": "responses"|"chat"|"messages", "confirm": true}`.
-
-## Tests
+Preconditions: a local stack with `project_connections` on, the credential cipher configured, and an
+example gateway origin in `managed_connections.allowed_gateway_origins`; then follow the user steps above.
+Unit coverage:
 
 - Classification and per-harness defaults: `tests/test_gateway_models.py`.
 - Discovery per backend, allow-list, redirects, model tests:
@@ -104,3 +98,15 @@ When a turn fails:
   `tests/server/routes/test_fork_connection_session_sweep.py`.
 - Form flow: `web/src/components/connections/connections.test.tsx`,
   `web/src/lib/connectionsForm.test.ts`.
+
+## Gotchas
+
+When a turn fails:
+
+- The connection row says "No automatic model for ...": the gateway was not
+  reachable or not allowed when the pick ran; the harness used its own default
+  model, which the gateway may not serve. Fix the gateway or allow-list, or
+  choose models by hand.
+- Test the model the session ran. `access` (403) means the key may not use that
+  model; `not_served` (404) means the route does not serve that API; `auth`
+  (401) means the key is wrong.
