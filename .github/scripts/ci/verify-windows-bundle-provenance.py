@@ -184,6 +184,10 @@ def inspect_bundle(
         f"{entry['sha256']}  {Path(entry['path']).name}\n"
         for entry in inventory
         if entry["path"].startswith("wheels/") and entry["path"].endswith(".whl")
+    ) + "".join(
+        f"{entry['sha256']}  {entry['path']}\n"
+        for entry in inventory
+        if entry["path"] == "constraints.txt"
     )
     if sums != expected_sums:
         raise ProvenanceError("Existing wheel checksums do not match inspected bytes")

@@ -931,6 +931,66 @@ def test_bundle_assembly_preserves_template_bytes_layout_and_wheel_checksums(
     assert (output / "SHA256SUMS.txt").read_bytes() == expected_sums.encode("ascii")
 
 
+def test_bundle_assembly_ships_checksummed_constraints_after_the_wheels(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    for source_name in _bundle_assembler.BUNDLE_FILES:
+        source = repository / source_name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("source\n", encoding="utf-8")
+    wheels = tmp_path / "dist"
+    wheels.mkdir()
+    (wheels / "first.whl").write_bytes(b"first")
+    constraints = tmp_path / "constraints-source.txt"
+    constraints.write_text("requests==2.0.0\n", encoding="utf-8")
+    output = tmp_path / "bundle"
+    sha = "e1714c416d2608f7bfd5bf4ea93ee81b108d7311"
+
+    _bundle_assembler.assemble_bundle(
+        repository,
+        wheels,
+        output,
+        expected_version="0.20.0",
+        source_sha=sha,
+        constraints_file=constraints,
+    )
+    shipped = (output / "constraints.txt").read_bytes()
+    assert shipped == b"requests==2.0.0\r\n"
+    lines = (output / "SHA256SUMS.txt").read_bytes().decode("ascii").splitlines()
+    assert lines[-1] == f"{hashlib.sha256(shipped).hexdigest()}  constraints.txt"
+    assert len(lines) == 2
+
+    empty = tmp_path / "empty-constraints.txt"
+    empty.write_text("\n", encoding="utf-8")
+    with pytest.raises(_bundle_assembler.BundleAssemblyError, match="Constraints file is empty"):
+        _bundle_assembler.assemble_bundle(
+            repository,
+            wheels,
+            tmp_path / "other",
+            expected_version="0.20.0",
+            source_sha=sha,
+            constraints_file=empty,
+        )
+
+
+def test_bundle_installer_pins_uv_psmux_and_dependency_constraints() -> None:
+    installer = (ROOT / "scripts" / "install_windows_bundle.ps1").read_text(encoding="utf-8")
+    assert '$script:UvVersion = "0.13.4"' in installer
+    assert '$script:PsmuxVersion = "3.4.0"' in installer
+    assert "Astral-sh.Uv -e --version $script:UvVersion" in installer
+    assert "marlocarlo.psmux -e --version $script:PsmuxVersion" in installer
+    assert "--constraints $constraintsFile" in installer
+    assert installer.index("Assert-OmnigentBundleChecksums") < installer.index(
+        "& $uv tool install"
+    )
+
+
+def test_docker_publish_image_tag_is_required_without_a_default() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/docker-build.yml").read_text("utf-8"))
+    image_tag = workflow[True]["workflow_dispatch"]["inputs"]["image_tag"]
+    assert image_tag["required"] is True
+    assert "default" not in image_tag
+
+
 def test_provenance_gates_record_then_verify_before_upload_without_changing_policy() -> None:
     workflow = _load_workflow()
     steps = workflow["jobs"]["build-windows-artifact"]["steps"]

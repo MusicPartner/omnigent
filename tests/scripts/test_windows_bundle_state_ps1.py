@@ -520,24 +520,116 @@ catch { $failure = $_.Exception.Message }
     assert "reparse" in result["failure"].lower()
 
 
-def test_missing_items_are_install_failure_but_uninstall_state_allows_them(tmp_path: Path) -> None:
+def test_reinstall_and_uninstall_allow_items_missing_after_a_failed_install(
+    tmp_path: Path,
+) -> None:
     prefix, _ = _valid_receipt(tmp_path)
     (prefix / "tools" / "omnigent.exe").unlink()
     result = run_state(
         r"""
-$installFailure = $null
-try { Get-OmnigentBundleState $env:TEST_PREFIX -ForInstall | Out-Null }
-catch { $installFailure = $_.Exception.Message }
+$install = Get-OmnigentBundleState $env:TEST_PREFIX -ForInstall
 $uninstall = Get-OmnigentBundleState $env:TEST_PREFIX
 @{
-    install_failure = $installFailure
+    install_present = $install.Present
     uninstall_present = $uninstall.Present
 } | ConvertTo-Json -Compress
 """,
         tmp_path,
     )
-    assert "recorded bundle item is missing" in result["install_failure"]
+    assert result["install_present"] is True
     assert result["uninstall_present"] is True
+
+
+def test_reinstall_still_refuses_unexpected_items(tmp_path: Path) -> None:
+    prefix, _ = _valid_receipt(tmp_path)
+    (prefix / "tools" / "omnigent.exe").unlink()
+    (prefix / "tools" / "stray.txt").write_text("x", encoding="utf-8")
+    result = run_state(
+        r"""
+$failure = $null
+try { Get-OmnigentBundleState $env:TEST_PREFIX -ForInstall | Out-Null }
+catch { $failure = $_.Exception.Message }
+@{ failure = $failure } | ConvertTo-Json -Compress
+""",
+        tmp_path,
+    )
+    assert "Unexpected item appeared" in result["failure"]
+
+
+def test_running_process_from_the_prefix_blocks_install(tmp_path: Path) -> None:
+    result = run_state(
+        r"""
+$prefix = $env:TEST_PREFIX
+$inside = [pscustomobject]@{ Id = 4242; Path = (Join-Path $prefix 'bin\omni.exe') }
+$outside = [pscustomobject]@{ Id = 7; Path = 'C:\Elsewhere\omni.exe' }
+$noPath = [pscustomobject]@{ Id = 8; Path = $null }
+Assert-OmnigentNoRunningBundleProcess $prefix @($outside, $noPath)
+$failure = $null
+try { Assert-OmnigentNoRunningBundleProcess $prefix @($outside, $inside) }
+catch { $failure = $_.Exception.Message }
+@{ failure = $failure } | ConvertTo-Json -Compress
+""",
+        tmp_path,
+    )
+    assert "running" in result["failure"] and "4242" in result["failure"]
+
+
+def _write_bundle(tmp_path: Path, *, constraints: bool = True, name: str = "bundle-src") -> Path:
+    import hashlib
+
+    root = tmp_path / name
+    (root / "wheels").mkdir(parents=True)
+    lines = []
+    for relative, data in (
+        ("wheels/omnigent-1.0-py3-none-any.whl", b"core"),
+        ("constraints.txt", b"requests==2.0\n"),
+    ):
+        if relative == "constraints.txt" and not constraints:
+            continue
+        (root / relative).write_bytes(data)
+        lines.append(f"{hashlib.sha256(data).hexdigest()}  {Path(relative).name}\r\n")
+    (root / "SHA256SUMS.txt").write_bytes("".join(lines).encode("ascii"))
+    return root
+
+
+def _checksum_failure(tmp_path: Path, root: Path) -> str | None:
+    result = run_state(
+        r"""
+$failure = $null
+try { Assert-OmnigentBundleChecksums $env:TEST_BUNDLE_ROOT }
+catch { $failure = $_.Exception.Message }
+@{ failure = $failure } | ConvertTo-Json -Compress
+""",
+        tmp_path,
+        TEST_BUNDLE_ROOT=str(root),
+    )
+    return result["failure"]
+
+
+def test_bundle_checksums_accept_an_intact_bundle(tmp_path: Path) -> None:
+    assert _checksum_failure(tmp_path, _write_bundle(tmp_path)) is None
+
+
+def test_bundle_checksums_refuse_a_modified_wheel_or_constraints(tmp_path: Path) -> None:
+    root = _write_bundle(tmp_path)
+    (root / "constraints.txt").write_bytes(b"requests==9.9\n")
+    assert "Checksum mismatch for constraints.txt" in _checksum_failure(tmp_path, root)
+    root = _write_bundle(tmp_path, name="b1")
+    (root / "wheels" / "omnigent-1.0-py3-none-any.whl").write_bytes(b"tampered")
+    assert "Checksum mismatch" in _checksum_failure(tmp_path, root)
+
+
+def test_bundle_checksums_refuse_missing_sums_constraints_or_unlisted_wheel(
+    tmp_path: Path,
+) -> None:
+    root = _write_bundle(tmp_path)
+    (root / "SHA256SUMS.txt").unlink()
+    assert "checksum file not found" in _checksum_failure(tmp_path, root)
+    root = _write_bundle(tmp_path, constraints=False, name="b2")
+    assert "constraints file not found" in _checksum_failure(tmp_path, root)
+    root = _write_bundle(tmp_path, name="b3")
+    (root / "wheels" / "extra-1.0-py3-none-any.whl").write_bytes(b"extra")
+    assert "does not list extra-1.0-py3-none-any.whl" in _checksum_failure(tmp_path, root)
 
 
 def test_live_item_type_change_is_refused(tmp_path: Path) -> None:

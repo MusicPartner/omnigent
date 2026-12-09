@@ -1063,7 +1063,10 @@ jobs:
         run: |
           $expectedVersion = python -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])"
           if ($LASTEXITCODE -ne 0) { throw "Could not resolve bundle version" }
-          python .github/scripts/ci/assemble-windows-bundle.py --repository-root . --wheels-dir dist --output-dir windows-bundle --expected-version $expectedVersion --source-sha $env:GITHUB_SHA
+          # Pin the bundle's dependency resolution to uv.lock.
+          uv export --frozen --format requirements-txt --no-hashes --no-emit-workspace --no-emit-project --extra all --no-default-groups -o windows-bundle-constraints.txt
+          if ($LASTEXITCODE -ne 0) { throw "Could not export bundle constraints from uv.lock" }
+          python .github/scripts/ci/assemble-windows-bundle.py --repository-root . --wheels-dir dist --output-dir windows-bundle --expected-version $expectedVersion --source-sha $env:GITHUB_SHA --constraints-file windows-bundle-constraints.txt
           if ($LASTEXITCODE -ne 0) { throw "Windows bundle assembly failed" }
 
       - name: Record inspected Windows bundle provenance

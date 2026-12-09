@@ -28,6 +28,9 @@ $InstallDir = $bundleState.Prefix
 $script:PythonVersion = "3.12"
 $script:BundleRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:WheelDir = Join-Path $script:BundleRoot "wheels"
+# Same versions as the MSI and CI use.
+$script:UvVersion = "0.13.4"
+$script:PsmuxVersion = "3.4.0"
 
 function Write-Step([string]$Message) {
     Write-Host "==> $Message"
@@ -48,7 +51,7 @@ function Resolve-Uv {
     }
 
     Write-Step "Installing uv with winget"
-    & winget install --id Astral-sh.Uv -e --accept-package-agreements --accept-source-agreements --disable-interactivity
+    & winget install --id Astral-sh.Uv -e --version $script:UvVersion --accept-package-agreements --accept-source-agreements --disable-interactivity
     if ($LASTEXITCODE -ne 0) {
         throw "winget could not install uv (exit code $LASTEXITCODE)."
     }
@@ -83,7 +86,7 @@ function Ensure-Psmux {
     }
 
     Write-Step "Installing psmux for native managed terminals"
-    & winget install --id marlocarlo.psmux -e --accept-package-agreements --accept-source-agreements --disable-interactivity
+    & winget install --id marlocarlo.psmux -e --version $script:PsmuxVersion --accept-package-agreements --accept-source-agreements --disable-interactivity
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "psmux installation failed (exit code $LASTEXITCODE). The server can still run, but native managed terminals may be unavailable."
         return
@@ -130,6 +133,10 @@ $coreWheel = $coreWheels[0].FullName
 $clientWheel = $clientWheels[0].FullName
 $uiWheel = $uiWheels[0].FullName
 
+Assert-OmnigentBundleChecksums $script:BundleRoot
+$constraintsFile = Join-Path $script:BundleRoot "constraints.txt"
+Assert-OmnigentNoRunningBundleProcess $InstallDir
+
 $uv = Resolve-Uv
 $toolDir = Join-Path $InstallDir "tools"
 $binDir = Join-Path $InstallDir "bin"
@@ -143,7 +150,7 @@ try {
     $env:UV_TOOL_DIR = $toolDir
     $env:UV_TOOL_BIN_DIR = $binDir
     $env:UV_SYSTEM_CERTS = if ($NoSystemCertificates) { "false" } else { "true" }
-    & $uv tool install --force --python $script:PythonVersion --with $clientWheel --with $uiWheel $coreWheel
+    & $uv tool install --force --python $script:PythonVersion --constraints $constraintsFile --with $clientWheel --with $uiWheel $coreWheel
     $uvInstallExitCode = $LASTEXITCODE
 }
 finally {

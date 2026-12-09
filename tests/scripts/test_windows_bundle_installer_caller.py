@@ -7,6 +7,7 @@ It does not prove real uv wheel installation or the native CLI executables.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -24,6 +25,8 @@ def _run_installer(
     tmp_path: Path,
     *,
     existing_receipt: bool = False,
+    delete_owned: bool = False,
+    tamper_wheel: bool = False,
     foreign_file: bool = False,
     no_path: bool = True,
     uv_outcome: str = "success",
@@ -40,7 +43,15 @@ def _run_installer(
         "omnigent_client-1.0-py3-none-any.whl",
         "omnigent_ui_sdk-1.0-py3-none-any.whl",
     ):
-        (wheels / wheel_name).touch()
+        (wheels / wheel_name).write_bytes(wheel_name.encode())
+    (bundle / "constraints.txt").write_text("requests==2.0.0\n", encoding="utf-8")
+    sums = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\r\n"
+        for path in (*sorted(wheels.glob("*.whl")), bundle / "constraints.txt")
+    ]
+    (bundle / "SHA256SUMS.txt").write_bytes("".join(sums).encode("ascii"))
+    if tamper_wheel:
+        (wheels / "omnigent-1.0-py3-none-any.whl").write_bytes(b"tampered")
 
     uv_script = tmp_path / "fake-uv.ps1"
     uv_script.write_text(
@@ -72,6 +83,7 @@ def _run_installer(
         "TEST_USER_PATH": "prior-bin;unrelated-bin",
         "TEST_PROCESS_PATH": "process-bin;unrelated-bin",
         "TEST_EXISTING_RECEIPT": str(existing_receipt).lower(),
+        "TEST_DELETE_OWNED": str(delete_owned).lower(),
         "TEST_FOREIGN_FILE": str(foreign_file).lower(),
         "TEST_NO_PATH": str(no_path).lower(),
         # The state helper rejects installs under the real temp or Windows roots.
@@ -207,6 +219,9 @@ if ($env:TEST_EXISTING_RECEIPT -eq 'true') {
     [IO.File]::WriteAllText((Join-Path $env:TEST_PREFIX 'tools/old-owned.txt'), 'old')
     [IO.File]::WriteAllText((Join-Path $env:TEST_PREFIX 'bin/old-owned.exe'), 'old')
     Write-OmnigentBundleReceipt $env:TEST_PREFIX
+    if ($env:TEST_DELETE_OWNED -eq 'true') {
+        Remove-Item -LiteralPath (Join-Path $env:TEST_PREFIX 'tools/old-owned.txt')
+    }
 }
 if ($env:TEST_FOREIGN_FILE -eq 'true') {
     New-Item -ItemType Directory -Force -Path $env:TEST_PREFIX | Out-Null
@@ -299,6 +314,8 @@ def test_fresh_install_writes_receipt_and_restores_uv_without_path_write(
         "--force",
         "--python",
         "3.12",
+        "--constraints",
+        str(tmp_path / "synthetic-bundle" / "constraints.txt"),
         "--with",
         str(tmp_path / "synthetic-bundle" / "wheels" / "omnigent_client-1.0-py3-none-any.whl"),
         "--with",
@@ -333,6 +350,23 @@ def test_valid_reinstall_replaces_receipt_and_prioritizes_user_path(tmp_path: Pa
     receipt = json.loads((tmp_path / "bundle" / ".omnigent-bundle-receipt.json").read_text())
     assert "tools/tool-owned.txt" in {entry["path"] for entry in receipt["inventory"]}
     assert not list((tmp_path / "bundle").glob(".*.tmp"))
+
+
+def test_reinstall_after_a_failed_install_rebuilds_the_missing_items(tmp_path: Path) -> None:
+    observed = _run_installer(tmp_path, existing_receipt=True, delete_owned=True)
+
+    assert observed["failure"] is None
+    assert observed["uv_called"] is True
+    receipt = json.loads((tmp_path / "bundle" / ".omnigent-bundle-receipt.json").read_text())
+    assert "tools/tool-owned.txt" in {entry["path"] for entry in receipt["inventory"]}
+
+
+def test_corrupt_bundle_is_refused_before_uv_runs(tmp_path: Path) -> None:
+    observed = _run_installer(tmp_path, tamper_wheel=True)
+
+    assert "Checksum mismatch" in observed["failure"]
+    assert observed["uv_called"] is False
+    assert observed["receipt_exists"] is False
 
 
 def test_cli_smoke_failure_does_not_write_receipt_or_user_path(tmp_path: Path) -> None:

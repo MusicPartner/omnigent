@@ -38,6 +38,25 @@ def test_inspection_binds_actual_metadata_commit_resource_and_all_files(tmp_path
     assert "not-trusted-attestation" in report["source_basis"]
 
 
+def test_inspection_expects_shipped_constraints_in_the_checksums(tmp_path: Path) -> None:
+    import hashlib
+
+    bundle = make_bundle(tmp_path / "bundle")
+    constraints = bundle / "constraints.txt"
+    constraints.write_bytes(b"requests==2.0.0\r\n")
+    with pytest.raises(CHECKER.ProvenanceError, match="checksums do not match"):
+        CHECKER.inspect_bundle(bundle, expected_version=VERSION, source_sha=SOURCE_SHA)
+    sums = bundle / "SHA256SUMS.txt"
+    sums.write_bytes(
+        sums.read_bytes()
+        + f"{hashlib.sha256(constraints.read_bytes()).hexdigest()}  constraints.txt\r\n".encode(
+            "ascii"
+        )
+    )
+    report = CHECKER.inspect_bundle(bundle, expected_version=VERSION, source_sha=SOURCE_SHA)
+    assert any(entry["path"] == "constraints.txt" for entry in report["files"])
+
+
 @pytest.mark.parametrize(
     ("version", "commit", "failure"),
     [("0.19.0", SOURCE_SHA, "version mismatch"), (VERSION, "b" * 40, "COMMIT_SHA")],

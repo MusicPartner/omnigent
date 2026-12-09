@@ -178,6 +178,7 @@ $binDir = 'C:\Install\bin'
 $coreWheel = 'core.whl'
 $clientWheel = 'client.whl'
 $uiWheel = 'ui.whl'
+$constraintsFile = 'constraints.txt'
 $NoSystemCertificates = $env:TEST_CERT_OPT_OUT -eq 'true'
 $install = $ast.Find({ param($node)
     $node -is [System.Management.Automation.Language.TryStatementAst] -and

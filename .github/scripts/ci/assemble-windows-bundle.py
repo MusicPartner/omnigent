@@ -20,6 +20,9 @@ BUNDLE_FILES = {
 }
 
 
+CONSTRAINTS_NAME = "constraints.txt"
+
+
 class BundleAssemblyError(RuntimeError):
     """The Windows release bundle could not be assembled faithfully."""
 
@@ -37,6 +40,7 @@ def assemble_bundle(
     expected_version: str,
     source_sha: str,
     template_directory: Path = TEMPLATE_DIRECTORY,
+    constraints_file: Path | None = None,
 ) -> Path:
     if not expected_version or any(character in expected_version for character in "\r\n"):
         raise BundleAssemblyError("An explicit expected version is required.")
@@ -74,6 +78,16 @@ def assemble_bundle(
         f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {wheel.name}"
         for wheel in sorted(bundle_wheels.glob("*.whl"), key=lambda path: path.name)
     ]
+    if constraints_file is not None:
+        # The installer pins dependencies to the lock with this file.
+        constraints_text = constraints_file.read_text(encoding="utf-8")
+        if not constraints_text.strip():
+            raise BundleAssemblyError(f"Constraints file is empty: {constraints_file}")
+        constraints_bytes = constraints_text.replace("\r\n", "\n").replace("\n", "\r\n").encode()
+        (output_directory / CONSTRAINTS_NAME).write_bytes(constraints_bytes)
+        checksum_lines.append(
+            f"{hashlib.sha256(constraints_bytes).hexdigest()}  {CONSTRAINTS_NAME}"
+        )
     checksums = "\r\n".join(checksum_lines)
     if checksum_lines:
         checksums += "\r\n"
@@ -89,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--constraints-file", type=Path, default=None)
     arguments = parser.parse_args(argv)
     try:
         assemble_bundle(
@@ -97,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             arguments.output_dir,
             expected_version=arguments.expected_version,
             source_sha=arguments.source_sha,
+            constraints_file=arguments.constraints_file,
         )
     except (OSError, BundleAssemblyError) as error:
         print(f"Windows bundle assembly failed: {error}", file=sys.stderr)

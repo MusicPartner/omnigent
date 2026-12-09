@@ -355,12 +355,62 @@ function Get-OmnigentBundleState([string]$Prefix, [switch]$ForInstall) {
                 throw "The bundle prefix has no ownership receipt: $canonicalPrefix"
             }
         } else {
-            $null = Assert-OmnigentLiveInventoryMatches $canonicalPrefix $receipt -AllowMissing:(-not $ForInstall.IsPresent)
+            # A failed upgrade can leave recorded items missing; a reinstall
+            # rebuilds them, so only unexpected or retyped items are refused.
+            $null = Assert-OmnigentLiveInventoryMatches $canonicalPrefix $receipt -AllowMissing
         }
     } elseif (-not $ForInstall) {
         return [pscustomobject]@{ Prefix = $canonicalPrefix; Present = $false; Receipt = $null }
     }
     return [pscustomobject]@{ Prefix = $canonicalPrefix; Present = $present; Receipt = $receipt }
+}
+
+function Assert-OmnigentNoRunningBundleProcess([string]$Prefix, $Processes = $null) {
+    if ($null -eq $Processes) {
+        $Processes = @(Get-Process -Name omni, omnigent -ErrorAction SilentlyContinue)
+    }
+    $running = @($Processes | Where-Object {
+        $path = $null
+        try { $path = $_.Path } catch { }
+        -not [string]::IsNullOrEmpty($path) -and (Test-OmnigentPathEqualOrBeneath $path $Prefix)
+    })
+    if ($running.Count -gt 0) {
+        $ids = ($running | ForEach-Object { $_.Id }) -join ', '
+        throw "Omnigent is running from $Prefix (process id $ids). Close it (stop 'omni server' and 'omni host') and rerun."
+    }
+}
+
+function Assert-OmnigentBundleChecksums([string]$BundleRoot) {
+    $sumsPath = Join-Path $BundleRoot 'SHA256SUMS.txt'
+    if (-not (Test-Path -LiteralPath $sumsPath -PathType Leaf)) {
+        throw "Bundle checksum file not found: $sumsPath"
+    }
+    $listed = @{}
+    foreach ($line in @(Get-Content -LiteralPath $sumsPath -Encoding ASCII)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line -notmatch '^([0-9a-fA-F]{64})  ([^\\/]+)$') {
+            throw "Malformed line in SHA256SUMS.txt: $line"
+        }
+        $name = $Matches[2]
+        $candidates = @((Join-Path $BundleRoot ('wheels\' + $name)), (Join-Path $BundleRoot $name))
+        $file = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if ($null -eq $file) { throw "A file listed in SHA256SUMS.txt is missing: $name" }
+        $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        if (-not [string]::Equals($actual, $Matches[1], [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Checksum mismatch for $name; the bundle is corrupt or was modified."
+        }
+        $listed[$name] = $true
+    }
+    $required = @(Get-ChildItem -LiteralPath (Join-Path $BundleRoot 'wheels') -Filter '*.whl' -File |
+        ForEach-Object { $_.Name })
+    $constraints = Join-Path $BundleRoot 'constraints.txt'
+    if (-not (Test-Path -LiteralPath $constraints -PathType Leaf)) {
+        throw "Bundle constraints file not found: $constraints"
+    }
+    $required += 'constraints.txt'
+    foreach ($name in $required) {
+        if (-not $listed.ContainsKey($name)) { throw "SHA256SUMS.txt does not list $name" }
+    }
 }
 
 function Write-OmnigentBundleReceipt([string]$Prefix) {
