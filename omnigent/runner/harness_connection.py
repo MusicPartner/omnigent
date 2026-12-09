@@ -181,7 +181,7 @@ def forget_session(session_id: str) -> None:
     _routes.pop(session_id, None)
 
 
-# -- wrappers registered in omnigent._fork.copilot_connections ---------------
+# -- wrappers registered in omnigent._fork.harness_connections ---------------
 
 
 def wrap_parse_envelope(original: Callable[..., Any]) -> Callable[..., Any]:

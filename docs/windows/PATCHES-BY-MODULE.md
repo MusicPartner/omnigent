@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-303 patches on 130 upstream modules.
+306 patches on 132 upstream modules.
 
 ## `omnigent._platform`
 
@@ -421,6 +421,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_find_system_claude` | `windows_launch.py` | prefer a native claude.exe over npm shims |
+| `_claude_settings_payload` | `harness_connections.py` | pin a routed Claude SDK session's endpoint over any user settings file |
+
+## `omnigent.inner.claude_sdk_harness`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_build_claude_sdk_executor` | `harness_connections.py` | run a Claude SDK session on its project's managed connection |
 
 ## `omnigent.inner.codex_executor`
 
@@ -438,6 +445,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `prepare_codex_worker` | `codex_sdk_policy.py` | register the policy hook once the worker's network reach is known |
 | `_CodexAppServerSession._note_native_activity` | `codex_sdk_question.py` | reply to the app-server's user-input and unknown requests |
 
+## `omnigent.inner.codex_harness`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_build_codex_executor` | `harness_connections.py` | run a Codex SDK session on its project's managed connection |
+
 ## `omnigent.inner.copilot_executor`
 
 | Name | Topic | Reason |
@@ -450,7 +463,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `_build_copilot_executor` | `copilot_connections.py` | run a Copilot SDK session on its project's managed connection (BYOK provider) |
+| `_build_copilot_executor` | `harness_connections.py` | run a Copilot SDK session on its project's managed connection (BYOK provider) |
 
 ## `omnigent.inner.model_auth`
 
@@ -676,10 +689,10 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_spec_resolve_error_detail` | `server_sessions.py` | log a deleted session's missing agent as one line instead of a traceback |
-| `parse_runner_session_init_envelope` | `copilot_connections.py` | remember whether a session init routes Copilot through a managed connection |
-| `_ensure_session_subagent_router` | `copilot_connections.py` | fetch a routed Copilot session's managed connection key at session init |
-| `_build_spawn_env_from_spec` | `copilot_connections.py` | hand a routed Copilot session's harness its managed connection as a BYOK provider |
-| `forget_session_routing_class` | `copilot_connections.py` | drop a closed session's Copilot connection |
+| `parse_runner_session_init_envelope` | `harness_connections.py` | remember whether a session init routes Copilot through a managed connection |
+| `_ensure_session_subagent_router` | `harness_connections.py` | fetch a routed Copilot session's managed connection key at session init |
+| `_build_spawn_env_from_spec` | `harness_connections.py` | hand a routed Copilot session's harness its managed connection as a BYOK provider |
+| `forget_session_routing_class` | `harness_connections.py` | drop a closed session's Copilot connection |
 
 ## `omnigent.runner.content_search`
 
