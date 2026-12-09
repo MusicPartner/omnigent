@@ -106,7 +106,7 @@ register(
         "omnigent.server.app",
         "create_app",
         _create_app,
-        "2ee259656e80b07c",
+        "dc24daa313fa7aef",
         "record whether project connections are on for runner launches",
     )
 )
