@@ -17,10 +17,15 @@ import os
 import stat
 from ctypes import wintypes
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 from omnigent.inner.windows_private_path import protect_private_path
+from omnigent.native.windows_mux_shim import _ModuleProxy
 from omnigent.windows_reparse import is_link_or_reparse
+
+_POSIX_ONLY_FLAGS = ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 _GENERIC_READ = 0x80000000
@@ -46,10 +51,6 @@ def open_directory(path: Path) -> Path:
         raise OSError(f"Diagnostic directory {path.name} is not a directory")
     _WindowsOwnerAcl().verify(path, directory=True)
     return path
-
-
-def close_directory(directory: Path) -> None:
-    """Release a directory handle; a Windows handle is a plain ``Path``."""
 
 
 def prepare_directory(path: Path) -> None:
@@ -110,11 +111,19 @@ def open_file(directory: Path, filename: str) -> int:
     return fd
 
 
-def create_file(directory: Path, filename: str) -> None:
-    """Create an empty owner-only file; fail if the name already exists (even as a link)."""
+def create_file(directory: Path, filename: str) -> int:
+    """Create an empty owner-only file and return a write fd for it.
+
+    :raises OSError: When the name already exists, even as a link.
+    """
     path = directory / filename
-    os.close(_create_file_handle(path, write=True))
-    protect_private_path(path, directory=False)
+    fd = _create_file_handle(path, write=True)
+    try:
+        protect_private_path(path, directory=False)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def stat_entry(directory: Path, filename: str) -> os.stat_result:
@@ -125,3 +134,39 @@ def stat_entry(directory: Path, filename: str) -> os.stat_result:
 def unlink_entry(directory: Path, filename: str) -> None:
     """Remove an entry by name; a link is removed itself, never its target."""
     os.unlink(directory / filename)
+
+
+def proxy_os(real_os: ModuleType) -> Any:
+    """Return an ``os`` stand-in for the upstream capture code.
+
+    The capture passes the directory handle from :func:`open_directory` (a ``Path``)
+    as ``dir_fd``. Calls that carry a ``Path`` there use the link-safe helpers above,
+    closing that handle does nothing, and the POSIX-only open flags read as ``0``.
+    Every other call reaches the real module.
+    """
+
+    def open_(path: Any, flags: int, mode: int = 0o777, *, dir_fd: Any = None) -> int:
+        if not isinstance(dir_fd, Path):
+            return real_os.open(path, flags, mode, dir_fd=dir_fd)
+        if flags & real_os.O_CREAT:
+            return create_file(dir_fd, path)
+        return open_file(dir_fd, path)
+
+    def stat_(path: Any, *, dir_fd: Any = None, follow_symlinks: bool = True) -> os.stat_result:
+        if isinstance(dir_fd, Path):
+            return stat_entry(dir_fd, path)
+        return real_os.stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    def unlink_(path: Any, *, dir_fd: Any = None) -> None:
+        if isinstance(dir_fd, Path):
+            unlink_entry(dir_fd, path)
+        else:
+            real_os.unlink(path, dir_fd=dir_fd)
+
+    def close_(fd: Any) -> None:
+        if not isinstance(fd, Path):
+            real_os.close(fd)
+
+    overrides: dict[str, Any] = {name: getattr(real_os, name, 0) for name in _POSIX_ONLY_FLAGS}
+    overrides.update(open=open_, stat=stat_, unlink=unlink_, close=close_)
+    return _ModuleProxy(real_os, overrides)

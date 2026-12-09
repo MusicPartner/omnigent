@@ -37,11 +37,7 @@ class _Capture:
     launch_id: str
 
 
-# A POSIX directory fd; the Windows fork replaces the seams below and passes a Path.
-_DirectoryHandle = int | Path
-
-
-def _open_directory(path: Path) -> _DirectoryHandle:
+def _open_directory(path: Path) -> int:
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     info = os.fstat(fd)
     if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
@@ -50,34 +46,8 @@ def _open_directory(path: Path) -> _DirectoryHandle:
     return fd
 
 
-def _close_directory(directory: _DirectoryHandle) -> None:
-    os.close(cast("int", directory))
-
-
-def _stat_entry(directory: _DirectoryHandle, filename: str) -> os.stat_result:
-    return os.stat(filename, dir_fd=cast("int", directory), follow_symlinks=False)
-
-
-def _unlink_entry(directory: _DirectoryHandle, filename: str) -> None:
-    os.unlink(filename, dir_fd=cast("int", directory))
-
-
-def _create_entry(directory: _DirectoryHandle, filename: str) -> None:
-    fd = os.open(
-        filename,
-        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-        0o600,
-        dir_fd=cast("int", directory),
-    )
-    os.close(fd)
-
-
-def _open_file(directory_fd: _DirectoryHandle, filename: str) -> int:
-    fd = os.open(
-        filename,
-        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-        dir_fd=cast("int", directory_fd),
-    )
+def _open_file(directory_fd: int, filename: str) -> int:
+    fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
         os.close(fd)
@@ -85,7 +55,7 @@ def _open_file(directory_fd: _DirectoryHandle, filename: str) -> int:
     return fd
 
 
-def _read_capture(directory_fd: _DirectoryHandle) -> _Capture | None:
+def _read_capture(directory_fd: int) -> _Capture | None:
     try:
         fd = _open_file(directory_fd, CLAUDE_DEBUG_LOG_MARKER)
     except FileNotFoundError:
@@ -106,22 +76,22 @@ def _read_capture(directory_fd: _DirectoryHandle) -> _Capture | None:
     return _Capture(filename, launch_id) if payload.get("filename") == filename else None
 
 
-def _clear_capture(directory_fd: _DirectoryHandle) -> None:
+def _clear_capture(directory_fd: int) -> None:
     with contextlib.suppress(OSError, ValueError):
         capture = _read_capture(directory_fd)
         if capture is not None:
             for filename in (capture.filename, capture.filename + ".1"):
                 with contextlib.suppress(FileNotFoundError):
-                    _unlink_entry(directory_fd, filename)
+                    os.unlink(filename, dir_fd=directory_fd)
     with contextlib.suppress(FileNotFoundError):
-        _unlink_entry(directory_fd, CLAUDE_DEBUG_LOG_MARKER)
+        os.unlink(CLAUDE_DEBUG_LOG_MARKER, dir_fd=directory_fd)
 
 
 def augment_claude_debug_args(args: list[str], bridge_dir: Path) -> list[str]:
     """Add a fresh owned debug file when opted in, preserving explicit user flags."""
     if not harness_stderr_capture_enabled():
         return args
-    directory_fd: _DirectoryHandle | None = None
+    directory_fd: int | None = None
     created: Path | None = None
     try:
         from omnigent.harnesses.claude_native.bridge import _ensure_secure_dir, _write_json_file
@@ -136,7 +106,13 @@ def augment_claude_debug_args(args: list[str], bridge_dir: Path) -> list[str]:
             return args
         launch_id = uuid.uuid4().hex
         filename = f"claude-debug-{launch_id}.log"
-        _create_entry(directory_fd, filename)
+        fd = os.open(
+            filename,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory_fd,
+        )
+        os.close(fd)
         created = bridge_dir / filename
         _write_json_file(
             bridge_dir / CLAUDE_DEBUG_LOG_MARKER,
@@ -150,7 +126,7 @@ def augment_claude_debug_args(args: list[str], bridge_dir: Path) -> list[str]:
         return args
     finally:
         if directory_fd is not None:
-            _close_directory(directory_fd)
+            os.close(directory_fd)
 
 
 class ClaudeDebugLogFollower:
@@ -225,7 +201,7 @@ class ClaudeDebugLogFollower:
         omitted_bytes = 0
         try:
             try:
-                _stat_entry(directory_fd, CLAUDE_DEBUG_LOG_MARKER)
+                os.stat(CLAUDE_DEBUG_LOG_MARKER, dir_fd=directory_fd, follow_symlinks=False)
             except FileNotFoundError:
                 self._marker_present = False
             else:
@@ -279,7 +255,7 @@ class ClaudeDebugLogFollower:
         finally:
             if candidate is not None:
                 os.close(candidate)
-            _close_directory(directory_fd)
+            os.close(directory_fd)
 
     def _feed(self, raw: bytes) -> tuple[list[str], int, int]:
         records: list[str] = []
@@ -339,7 +315,7 @@ class ClaudeDebugLogFollower:
         finally:
             if candidate is not None:
                 os.close(candidate)
-            _close_directory(directory_fd)
+            os.close(directory_fd)
 
     def _emit(
         self,

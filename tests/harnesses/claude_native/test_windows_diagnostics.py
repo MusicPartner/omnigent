@@ -117,7 +117,7 @@ def test_create_file_is_exclusive_and_never_follows_a_junction(
 ) -> None:
     from omnigent.harnesses.claude_native import windows_diagnostics
 
-    windows_diagnostics.create_file(capture_dir, "log")
+    os.close(windows_diagnostics.create_file(capture_dir, "log"))
     assert (capture_dir / "log").stat().st_size == 0
     with pytest.raises(OSError):
         windows_diagnostics.create_file(capture_dir, "log")
@@ -144,6 +144,23 @@ def test_stat_and_unlink_entry_do_not_follow_junctions(capture_dir: Path, tmp_pa
     windows_diagnostics.unlink_entry(capture_dir, "trap")
     assert not (capture_dir / "trap").exists()
     assert (target / "keep").exists()
+
+
+def test_proxy_os_routes_calls_on_a_path_handle(capture_dir: Path) -> None:
+    from omnigent.harnesses.claude_native import windows_diagnostics
+
+    proxy = windows_diagnostics.proxy_os(os)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | proxy.O_NOFOLLOW
+    proxy.close(proxy.open("log", flags, 0o600, dir_fd=capture_dir))
+    proxy.close(capture_dir)
+
+    assert proxy.stat("log", dir_fd=capture_dir, follow_symlinks=False).st_size == 0
+    reader = proxy.open("log", os.O_RDONLY | proxy.O_NONBLOCK, dir_fd=capture_dir)
+    proxy.close(reader)
+    proxy.unlink("log", dir_fd=capture_dir)
+    assert not (capture_dir / "log").exists()
+    assert proxy.O_DIRECTORY == 0
+    assert proxy.getpid() == os.getpid()
 
 
 def test_augment_creates_owned_capture_and_follower_reads_it(

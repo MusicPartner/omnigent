@@ -48,47 +48,40 @@ def _augment_claude_debug_args(original: Callable[..., Any], module: Any) -> Any
     return wrapper
 
 
+def _diagnostics_os(original: Any, module: Any) -> Any:
+    if os.name != "nt":
+        return original
+    from omnigent.harnesses.claude_native import windows_diagnostics
+
+    return windows_diagnostics.proxy_os(original)
+
+
+register(
+    Patch(
+        _DIAGNOSTICS,
+        "os",
+        _diagnostics_os,
+        None,  # module proxy; its call sites are pinned in tests/test_fork_patch_guards.py
+        "route dir_fd calls on the Windows directory handle through link-safe helpers",
+    )
+)
 for _attr, _factory, _fingerprint, _reason in (
     (
         "_open_directory",
         _windows_or_original("open_directory"),
-        "f8be4e8654f1b81d",
+        "6b7beeb1b3eacd06",
         "refuse links and junctions; require an owner-only ACL",
     ),
     (
         "_open_file",
         _windows_or_original("open_file"),
-        "d84aa558237667f2",
+        "2fac55eb8ec275ec",
         "open without following links; require a plain regular file",
-    ),
-    (
-        "_stat_entry",
-        _windows_or_original("stat_entry"),
-        "92d1d0e2b62b3de5",
-        "no dir_fd on Windows; lstat the entry",
-    ),
-    (
-        "_unlink_entry",
-        _windows_or_original("unlink_entry"),
-        "c961c0141b344c6b",
-        "no dir_fd on Windows; unlink the entry",
-    ),
-    (
-        "_create_entry",
-        _windows_or_original("create_file"),
-        "80c3f4eac864bdcd",
-        "exclusive owner-only create without following links",
-    ),
-    (
-        "_close_directory",
-        _windows_or_original("close_directory"),
-        "56417d29ad94eb61",
-        "a Windows directory handle is a Path with nothing to close",
     ),
     (
         "augment_claude_debug_args",
         _augment_claude_debug_args,
-        "ea5584fe3e25fb52",
+        "8fc53146fc97ba55",
         "make the capture directory owner-only before opting in",
     ),
 ):
