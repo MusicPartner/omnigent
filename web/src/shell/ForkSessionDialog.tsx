@@ -10,6 +10,7 @@ import {
 import { isImeCompositionKeyEvent } from "@/lib/ime";
 import { managedSandboxHostId } from "@/lib/managedSandboxHost";
 import { useNavigate } from "@/lib/routing";
+import { windowsDriveSpelling } from "@/lib/windowsPathLinks";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangleIcon,
@@ -213,19 +214,6 @@ export function HostLabel({ host }: { host: Host }) {
  * ``/Users/a/proj-worktrees/fix`` → repo ``/Users/a/proj``,
  * branchDir ``fix``.
  */
-/**
- * Forward-slash form of a Windows drive path that keeps its letter case, so a
- * path can be submitted in the spelling its owner used while
- * ``normalizeWorkspacePath`` stays the comparison key. Other paths pass
- * through ``normalizeWorkspacePath`` unchanged.
- */
-export function workspacePathSpelling(path: string): string | null {
-  const trimmed = path.trim();
-  if (!/^[A-Za-z]:[\\/]/.test(trimmed)) return normalizeWorkspacePath(path);
-  const forward = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
-  return forward.endsWith(":") ? `${forward}/` : forward;
-}
-
 function splitWorktreePath(workspace: string): { repo: string; branchDir: string } | null {
   const slash = workspace.lastIndexOf("/");
   if (slash <= 0 || slash === workspace.length - 1) return null;
@@ -1075,7 +1063,9 @@ function SupportedForkSessionForm({
   const sourceRepo = sourceWorktree?.repo ?? null;
   // Same paths in the source's own spelling: submitted and prefilled, while
   // the normalized forms above are only comparison keys.
-  const sourceWorkspaceSpelled = sourceWorkspace ? workspacePathSpelling(sourceWorkspace) : null;
+  const sourceWorkspaceSpelled = sourceWorkspace
+    ? (windowsDriveSpelling(sourceWorkspace) ?? normalizeWorkspacePath(sourceWorkspace))
+    : null;
   const sourceRepoSpelled =
     !workspaceRecovery && sourceWorkspaceSpelled !== null
       ? (splitWorktreePath(sourceWorkspaceSpelled)?.repo ?? null)

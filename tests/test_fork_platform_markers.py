@@ -259,3 +259,10 @@ def test_stale_home_data_dirs_are_swept_and_fresh_ones_kept(
     assert not stale.exists()
     assert fresh.exists()
     assert other.exists()
+
+
+def test_every_windows_collection_error_module_has_a_recorded_reason() -> None:
+    entries = {e.target: e for e in registry.MARKER_ENTRIES}
+    for module in registry._WINDOWS_COLLECTION_ERRORS:
+        assert module in entries, f"{module} is skipped at collection without a recorded reason"
+        assert entries[module].reason.strip()

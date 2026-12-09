@@ -89,3 +89,44 @@ def test_gate_toolchain_probe_follows_the_bash_exit_code(monkeypatch: pytest.Mon
             assert markers.posix_shell_gate_toolchain_missing() is missing
     finally:
         markers.posix_shell_gate_toolchain_missing.cache_clear()
+
+
+def test_geteuid_shim_gives_a_non_root_id_only_inside_the_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    monkeypatch.delattr(os, "geteuid", raising=False)
+
+    with markers.windows_geteuid_shim():
+        assert os.geteuid() != 0
+    assert not hasattr(os, "geteuid")
+
+
+def test_geteuid_shim_leaves_a_real_geteuid_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+
+    with markers.windows_geteuid_shim():
+        assert os.geteuid() == 0
+    assert os.geteuid() == 0
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_git_bash_probe_follows_the_status_line_lookup(
+    monkeypatch: pytest.MonkeyPatch, found: bool
+) -> None:
+    from omnigent.harnesses.claude_native import windows_hooks
+
+    def lookup(_command: str) -> list[str]:
+        if not found:
+            raise FileNotFoundError("Claude status-line chaining requires Git Bash")
+        return ["bash", "-c", _command]
+
+    monkeypatch.setattr(windows_hooks, "status_shell_command", lookup)
+    markers.git_bash_missing.cache_clear()
+    try:
+        assert markers.git_bash_missing() is (not found)
+    finally:
+        markers.git_bash_missing.cache_clear()

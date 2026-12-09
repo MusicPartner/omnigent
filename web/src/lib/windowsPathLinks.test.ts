@@ -15,6 +15,7 @@ import {
   relativeToWindowsRoot,
   resolveWindowsChatPath,
   uncBrowseSegment,
+  windowsDriveSpelling,
   windowsParentLocation,
 } from "./windowsPathLinks";
 
@@ -199,5 +200,19 @@ describe("rewriteFileUriLinks with Windows file URIs", () => {
 
   it("keeps a POSIX file URI as its path", () => {
     expect(rewrite("file:///home/u/a.py")).toBe("/home/u/a.py");
+  });
+});
+
+describe("windowsDriveSpelling", () => {
+  it("keeps the case of a drive path and uses forward slashes", () => {
+    expect(windowsDriveSpelling("C:\\Users\\Alice\\Repo-worktrees\\Fix\\")).toBe(
+      "C:/Users/Alice/Repo-worktrees/Fix",
+    );
+    expect(windowsDriveSpelling("D:\\")).toBe("D:/");
+  });
+
+  it("returns null for paths that are not drive paths", () => {
+    expect(windowsDriveSpelling("/Users/Alice/Repo/")).toBeNull();
+    expect(windowsDriveSpelling("  ")).toBeNull();
   });
 });

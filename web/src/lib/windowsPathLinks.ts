@@ -55,3 +55,14 @@ export function windowsParentLocation(path: string): string {
   const parent = path.slice(0, path.lastIndexOf("/"));
   return /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent;
 }
+
+/**
+ * Forward-slash form of a Windows drive path that keeps its letter case, so a path can be
+ * submitted in the spelling its owner used. Null for any other path.
+ */
+export function windowsDriveSpelling(path: string): string | null {
+  const trimmed = path.trim();
+  if (!/^[A-Za-z]:[\\/]/.test(trimmed)) return null;
+  const forward = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
+  return forward.endsWith(":") ? `${forward}/` : forward;
+}

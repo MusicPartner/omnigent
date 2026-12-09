@@ -6,11 +6,13 @@ parametrized case (``file::name[id]``) or every test in a class (``file::Class``
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -2042,15 +2044,6 @@ MARKER_ENTRIES = (
     ),
     *(
         MarkerEntry(
-            f"tests/server/scheduled/test_claimed_fire.py::"
-            f"test_sandbox_that_never_registers_is_abandoned_and_torn_down[{outcome}]",
-            "posix_only",
-            "waits 10 ms for a recovery-hint thread, which Windows thread start exceeds",
-        )
-        for outcome in ("hint", "none", "empty", "raises", "blocked")
-    ),
-    *(
-        MarkerEntry(
             f"tests/git_providers/test_code_host_instances.py::{name}",
             "posix_only",
             _TOML_BACKSLASH,
@@ -2158,6 +2151,71 @@ def _posix_shell_toolchain_for_merge_gate_tests(request: pytest.FixtureRequest) 
         return
     if posix_shell_gate_toolchain_missing():
         pytest.skip("needs a POSIX bash that passes its environment on (Git Bash) and jq on PATH")
+
+
+_GIT_BASH_TESTS = frozenset(
+    {
+        "tests/harnesses/claude_native/test_claude_native_bridge.py::"
+        "test_statusline_shell_command_captures_and_chains",
+    }
+)
+
+
+@functools.cache
+def git_bash_missing() -> bool:
+    """Whether Claude's Git Bash consumer cannot be located the way the status line finds it."""
+    from omnigent.harnesses.claude_native.windows_hooks import status_shell_command
+
+    try:
+        status_shell_command("true")
+    except FileNotFoundError:
+        return True
+    return False
+
+
+@pytest.fixture(autouse=True)
+def _git_bash_for_status_line_chain_tests(request: pytest.FixtureRequest) -> None:
+    """Skip the status-line chaining test where the host exposes no Git Bash."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _GIT_BASH_TESTS:
+        return
+    if git_bash_missing():
+        pytest.skip("chains the status line through Git Bash, which this host does not expose")
+
+
+_RECOVERY_HINT_FLOOR_S = 0.5
+_RECOVERY_HINT_TIMEOUT_TESTS = frozenset(
+    {
+        "tests/server/scheduled/test_claimed_fire.py::"
+        "test_sandbox_that_never_registers_is_abandoned_and_torn_down",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _recovery_hint_timeout_covers_a_windows_thread_start(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep a test's 10 ms recovery-hint wait from expiring before a Windows thread starts."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _RECOVERY_HINT_TIMEOUT_TESTS:
+        return
+    from omnigent.server import managed_hosts
+
+    read_hint = managed_hosts.read_provider_recovery_hint
+
+    async def read_with_floor(hint):
+        current = managed_hosts.PROVIDER_RECOVERY_HINT_TIMEOUT_S
+        monkeypatch.setattr(
+            managed_hosts,
+            "PROVIDER_RECOVERY_HINT_TIMEOUT_S",
+            max(current, _RECOVERY_HINT_FLOOR_S),
+        )
+        return await read_hint(hint)
+
+    # fire imports the reader by name, so it needs its own patch.
+    from omnigent.server.scheduled import fire
+
+    monkeypatch.setattr(managed_hosts, "read_provider_recovery_hint", read_with_floor)
+    monkeypatch.setattr(fire, "read_provider_recovery_hint", read_with_floor)
 
 
 # A test run inside an Omnigent-routed Claude session inherits the gateway the session talks
@@ -2384,12 +2442,6 @@ MARKER_ENTRIES = (
             "test_message_display_shell_command_round_trips",
         )
     ),
-    MarkerEntry(
-        f"{_CN_BRIDGE}test_statusline_shell_command_captures_and_chains",
-        "posix_only",
-        "chains the status line through Git Bash, which the test host may not expose "
-        "(ProgramFiles unset)",
-    ),
     *(
         MarkerEntry(f"{_CN_BRIDGE}{name}", "posix_only", _CN_STDIO_SOCKET)
         for name in (
@@ -2479,7 +2531,40 @@ _CN_FORWARDER = f"{_CN}forwarder/"
 _CN_CRLF = (
     "writes its transcript in text mode, so Windows adds a CR to every line and shifts offsets"
 )
-_WINDOWS_COLLECTION_ERRORS = (*_WINDOWS_COLLECTION_ERRORS, f"{_CN_FORWARDER}test_diagnostics.py")
+
+# Modules whose skipif decorators call os.geteuid() at import, which Windows lacks.
+_GETEUID_AT_IMPORT_MODULES = (f"{_CN_FORWARDER}test_diagnostics.py",)
+
+
+@contextlib.contextmanager
+def windows_geteuid_shim() -> Iterator[None]:
+    """Give ``os`` a non-root ``geteuid`` while one test module is imported on Windows."""
+    if hasattr(os, "geteuid"):
+        yield
+        return
+    os.geteuid = lambda: 1000  # type: ignore[attr-defined]
+    try:
+        yield
+    finally:
+        del os.geteuid  # type: ignore[attr-defined]
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, object, object]:
+    """Import the listed modules with the ``geteuid`` shim in place, so they collect on Windows."""
+    path = getattr(collector, "path", None)
+    listed = False
+    if sys.platform == "win32" and isinstance(collector, pytest.Module) and path is not None:
+        try:
+            relative = path.relative_to(collector.config.rootpath).as_posix()
+        except ValueError:
+            relative = ""
+        listed = relative in _GETEUID_AT_IMPORT_MODULES
+    if not listed:
+        return (yield)
+    with windows_geteuid_shim():
+        return (yield)
+
 
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
@@ -2533,5 +2618,28 @@ MARKER_ENTRIES = (
             "test_claude_terminal_request_without_helper_preserves_credentials",
             "test_claude_terminal_request_preserves_user_model_arg",
         )
+    ),
+)
+
+# forwarder/test_diagnostics.py collects through the geteuid shim; these cases need POSIX
+# permission bits or fifos, which Windows lacks.
+_CN_FORWARDER_DIAGNOSTICS = f"{_CN_FORWARDER}test_diagnostics.py::"
+_CN_DENY_BY_MODE = "denies reads with chmod 0o000, which Windows ignores"
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_CN_FORWARDER_DIAGNOSTICS}{name}", "posix_only", _CN_DENY_BY_MODE)
+        for name in (
+            "test_denied_transcript_read_is_not_cached_as_zero_cost",
+            "test_relocated_unreadable_transcript_keeps_the_saved_cursor",
+            "test_transcript_shape_treats_unsearchable_ancestor_and_unreadable_file_as_unusable",
+        )
+    ),
+    MarkerEntry(
+        f"{_CN_FORWARDER_DIAGNOSTICS}test_transcript_shape_separates_readable_absent_and_unusable"
+        "[fifo-unusable]",
+        "posix_only",
+        "creates a fifo with os.mkfifo, which Windows lacks",
     ),
 )
