@@ -428,13 +428,15 @@ def _analyze_text(
     if depth > _MAX_NESTING:
         analysis.unanalysable.append("the command nests shells too deeply")
         return
-    for pattern, reason in _TEXT_HAZARDS:
-        for match in pattern.finditer(text):
-            message = reason.format(match=match.group(0).rstrip("( \t"))
-            if message not in analysis.unanalysable:
-                analysis.unanalysable.append(message)
     # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
     powershell = emit_all and escape == _POWERSHELL_ESCAPE
+    if escape == _CMD_ESCAPE or powershell:
+        # .NET and PowerShell spellings; in POSIX text they are only words, e.g. a grep pattern.
+        for pattern, reason in _TEXT_HAZARDS:
+            for match in pattern.finditer(text):
+                message = reason.format(match=match.group(0).rstrip("( \t"))
+                if message not in analysis.unanalysable:
+                    analysis.unanalysable.append(message)
     sources: dict[int, list[str]] = {}
     for statement in _split_with_pipes(text, escape=escape):
         tokens = statement.tokens
@@ -571,7 +573,10 @@ def _map_statement(
     if invoked:
         # Dot-sourcing and the call operator run the command that follows.
         tokens = tokens[1:]
-    tokens = _with_literal_head(tokens, analysis)
+    expanded = _with_literal_head(tokens, analysis)
+    # ``G=git; $G push`` reads as ``$G push`` to the upstream policies, so emit it.
+    literal_head = expanded is not tokens
+    tokens = expanded
     if powershell and not invoked and tokens[0].startswith("$"):
         # A PowerShell statement that starts with a variable is an expression, not a
         # command; only an assignment's value can run one (``$x = Remove-Item ...``).
@@ -587,9 +592,12 @@ def _map_statement(
     if tokens[0] == "$" or not name:
         return
     if tokens[0].startswith("$") and "=" not in tokens[0]:
-        analysis.unanalysable.append(f"{tokens[0]} names a command that cannot be checked")
+        # ``& $tool`` in PowerShell; a POSIX ``$PYTHON -m pytest`` is left to the upstream policy.
+        if powershell:
+            analysis.unanalysable.append(f"{tokens[0]} names a command that cannot be checked")
         return
-    if name in _OPAQUE_VERBS:
+    has_path_head = re.search(r"[\\/]", tokens[0]) is not None
+    if name in _OPAQUE_VERBS and not has_path_head:  # ``./start`` is a script, not the alias
         analysis.unanalysable.append(f"{name} runs code that cannot be analysed")
     elif name in _DISK_VERBS or (name == "format" and any(map(_DRIVE_ARGUMENT.match, arguments))):
         analysis.disk_destruction.append(" ".join(tokens))
@@ -609,8 +617,7 @@ def _map_statement(
         _map_shell_interpreter(name, arguments, analysis, depth)
     else:
         converted = _convert_git_paths(arguments, analysis) if name == "git" else arguments
-        translated = name != tokens[0] or converted != arguments
-        has_path_head = re.search(r"[\\/]", tokens[0]) is not None
+        translated = literal_head or name != tokens[0] or converted != arguments
         if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
             analysis.commands.append(shlex.join([name, *converted]))
         _map_indirect_delete(name, arguments, analysis, depth)

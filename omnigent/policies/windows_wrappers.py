@@ -139,8 +139,13 @@ def _shell_evaluator(
     defer_path_heads: bool = False,
     strip_prefixes: bool = False,
     keep_drive: bool = False,
+    ask_unanalysable: bool = True,
 ) -> _Evaluator:
-    """Wrap a shell-gating evaluator so Windows command forms get the POSIX verdict."""
+    """Wrap a shell-gating evaluator so Windows command forms get the POSIX verdict.
+
+    :param ask_unanalysable: ASK when part of the command cannot be analysed; off for a
+        policy configured to never ask (``blast_radius(gate_pushes=False)``).
+    """
 
     @functools.wraps(evaluator)
     def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
@@ -172,6 +177,8 @@ def _shell_evaluator(
                     "reason": "Could not check this shell command. Approve to run it?",
                 },
             )
+        if not ask_unanalysable:
+            analysis.unanalysable = []
         return _fold_analysis(
             verdict, evaluator, event, rest, tool_name, command, analysis, disk_deny_reason
         )
@@ -251,6 +258,7 @@ def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
             disk_deny_reason=str(options["deny_reason"]),
             # blast_radius's own regex split does not see through env, sudo or nohup.
             strip_prefixes=True,
+            ask_unanalysable=bool(options["gate_pushes"]),
         ),
     )
 

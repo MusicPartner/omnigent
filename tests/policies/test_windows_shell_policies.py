@@ -527,7 +527,8 @@ def _strictest_verdict(tool: str, command: str) -> tuple[str, list[str]]:
         ("PowerShell", "& $tool --run", "ASK"),
         # Bash: a variable set to a literal earlier in the same command is known.
         ("Bash", 'R="D:/work/repo"; "$R/.venv/Scripts/python.exe" -m pytest -q', "ALLOW"),
-        ("Bash", '"$UNSET/tool.exe" run', "ASK"),
+        # A Bash variable head is left to the upstream policy, as on Linux.
+        ("Bash", '"$UNSET/tool.exe" run', "ALLOW"),
     ],
 )
 def test_variables_ask_only_when_they_hide_what_runs(

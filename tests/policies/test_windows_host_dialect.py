@@ -39,13 +39,14 @@ def test_a_powershell_host_session_reads_variables_as_powershell() -> None:
 
 
 @pytest.mark.usefixtures("server_side")
-@pytest.mark.parametrize("conversation_id", ["conv_bash", "conv_unknown"])
-def test_other_sessions_keep_the_bash_analysis(conversation_id: str) -> None:
+def test_a_bash_session_reads_the_command_as_bash() -> None:
     windows_host_dialect.record("conv_bash", False)
 
-    verdict = _verdict(_VARIABLES, conversation_id)
+    # In bash ``$x`` names the command, which the upstream policy judges; PowerShell
+    # would run the Remove-Item and deny it.
+    verdict = _verdict("$x = Remove-Item -Recurse -Force C:\\Windows", "conv_bash")
 
-    assert verdict is not None and verdict["result"] == "ASK"
+    assert verdict is None or verdict["result"] == "ALLOW"
 
 
 class _Registry:
