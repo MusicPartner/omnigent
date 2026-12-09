@@ -1337,8 +1337,9 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "tests/server/integration/test_session_worktree_delete.py::"
         "test_windows_sharing_limit_preserves_worktree",
         "skip",
-        "the fork bounds the Windows sharer check by real sharers, so unrelated sessions no "
-        "longer keep a worktree (covered by tests/stores/test_windows_workspace_sharers.py)",
+        "deliberate on every OS: the fork bounds the sharer check for Windows-style workspace "
+        "paths by real sharers, so unrelated sessions no longer keep a worktree; the path, not "
+        "the server OS, selects it (covered by tests/stores/test_windows_workspace_sharers.py)",
     ),
     MarkerEntry(
         "tests/inner/test_copilot_executor.py::test_permission_policy_input_name_and_args",
@@ -1450,7 +1451,8 @@ MARKER_ENTRIES = MARKER_ENTRIES + tuple(
     MarkerEntry(
         case,
         "skip",
-        "upstream pins the old refusal of every here-document "
+        "deliberate on every OS: the fork classifies POSIX here-documents instead of "
+        "refusing them, and upstream pins the refusal "
         "(covered by tests/policies/builtins/test_shell_heredocs_fork.py)",
     )
     for case in _W202_HEREDOC_CASES
@@ -1525,7 +1527,8 @@ MARKER_ENTRIES = (
         "test_a_session_whose_task_was_not_queued_is_still_named"
         "[202-ack0-a policy denied its message]",
         "skip",
-        "a denied first message now deletes the new session instead of naming it "
+        "deliberate on every OS: `session create` deletes the new session when a policy "
+        "denies its first message, and upstream pins keeping and naming it "
         "(covered by tests/cli/test_session_create_fork.py, W-196)",
     ),
     *(
