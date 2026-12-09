@@ -1929,7 +1929,7 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     return True if skipped else None
 
 
-# W-315: Windows bundles local agent configs through a fork leaf instead of refusing.
+# Windows bundles local agent configs through a fork leaf instead of refusing.
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
     MarkerEntry(
@@ -2231,7 +2231,7 @@ def _first_delivery_already_done(
     monkeypatch.setattr(windows_bridge, "PROMPT_READY_FILE", ".")
 
 
-# tests/harnesses/claude_native triage (W-339).
+# tests/harnesses/claude_native triage on Windows.
 _CN = "tests/harnesses/claude_native/"
 _CN_BRIDGE = f"{_CN}test_claude_native_bridge.py::"
 _CN_MAIN = f"{_CN}test_claude_native.py::"
@@ -2249,7 +2249,7 @@ _CN_ENV_WRAPPER_ARGS = (
 )
 _CN_ENV_WRAPPER = (
     "runs the launch through the POSIX env command, which Windows does not have; "
-    "needs a live check of omnigent claude with a subscription provider (W-339)"
+    "needs a live check of omnigent claude with a subscription provider"
 )
 _CN_STDIO_SOCKET = (
     "reads the MCP server's stdio with select on pipes, which Windows only allows on sockets"

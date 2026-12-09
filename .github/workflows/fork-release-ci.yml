@@ -1043,7 +1043,7 @@ jobs:
           tests/harnesses/claude_native/test_claude_native.py
           tests/harnesses/claude_native/test_claude_native_bridge.py
           tests/harnesses/claude_native/forwarder
-          -n 4 -p no:cacheprovider -q
+          -n 4 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
       # Exercise the full selection with native memory diagnostics.
       - name: Broader Windows unit sweep

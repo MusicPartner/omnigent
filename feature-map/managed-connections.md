@@ -78,7 +78,7 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   with a per-connection profile route). Claude gets them in
   `ANTHROPIC_CUSTOM_HEADERS`, Codex in the provider's `http_headers`, the Copilot
   SDK in provider `headers` and the Copilot CLI in `COPILOT_PROVIDER_HEADERS`
-  (JSON). They are labels for reporting: a key holder can fake them.
+  (newline-separated `Name: Value` lines). They are labels for reporting: a key holder can fake them.
 - `sdk`: the Claude SDK (`claude-sdk`) and Codex SDK (`codex`) harnesses take a
   managed connection like the native ones, so an enforcing project no longer
   refuses them. The runner fetches the key at session start and hands the harness

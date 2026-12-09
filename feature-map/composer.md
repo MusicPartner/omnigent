@@ -928,7 +928,7 @@ composer with its prompt`).
   `tests/browser_ui/chat/test_slash_menu.py::test_new_command_project_lookup_error_is_visible_and_retryable`
   covers failed lookup and retry without using a stale project name.
   `tests/browser_ui/chat/test_slash_menu.py::test_new_command_deleted_project_opens_unfiled`
-  covers deleted projects with dangling session membership.
+  covers a session whose project was deleted.
   No running agent is needed.
 - **`slash-menu` (claude-sdk `/clear`) and `slash-rewind`:** the browser
   scenarios select the command from the menu against a real Claude CLI on the

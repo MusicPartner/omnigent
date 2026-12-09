@@ -595,7 +595,8 @@ the folder's name (not its chevron) to edit it in place: Enter or blur saves,
 Escape cancels, and the dialog remains the place to change its emoji. Delete project
 archives every session in the folder; when any of them has an agent working,
 awaiting approval, or running background work, the dialog says how many and
-that deleting stops them, then asks again with Delete anyway.
+that deleting stops them, then asks again with Delete anyway. A session still filed in a
+deleted project (for example one deleted through the API) becomes Unfiled.
 With `quick_pick_palette` on, open a session filed in a project, press
 Cmd/Ctrl+K and type "rename project" to open the same dialog for its project.
 Type "move project" there for the folder menu's Move choices (greyed at the
