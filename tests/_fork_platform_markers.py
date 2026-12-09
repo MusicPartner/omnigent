@@ -2158,3 +2158,330 @@ def _posix_shell_toolchain_for_merge_gate_tests(request: pytest.FixtureRequest) 
         return
     if posix_shell_gate_toolchain_missing():
         pytest.skip("needs a POSIX bash that passes its environment on (Git Bash) and jq on PATH")
+
+
+# A test run inside an Omnigent-routed Claude session inherits the gateway the session talks
+# through, which makes the model catalog treat the endpoint as non-canonical and drop every row,
+# and the tool-env file Claude Code sets, which the launch env keeps instead of its own.
+_AMBIENT_CLAUDE_SESSION_ENV = ("ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_ENV_FILE")
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_claude_session_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the gateway and tool env of the developer's own Claude session out of tests."""
+    for name in _AMBIENT_CLAUDE_SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
+_AMBIENT_USER_SETTINGS_TESTS = frozenset(
+    f"tests/harnesses/claude_native/test_claude_native.py::{name}"
+    for name in (
+        "test_catalog_fingerprint_includes_ambient_gateway_url",
+        "test_resolve_native_claude_config_subscription_uses_cli_login",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _claude_native_tests_use_an_empty_claude_config(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Keep the developer's own ``~/.claude/settings.json`` out of the tests that compare env.
+
+    Upstream tests isolate the home with ``HOME``, which Windows ignores for ``~``; the
+    user's settings then add a gateway URL and its headers to the launch env and the catalog
+    fingerprint. Other tests in the directory rely on the home they set, so only these opt in.
+    """
+    if sys.platform != "win32" or _base_nodeid(request) not in _AMBIENT_USER_SETTINGS_TESTS:
+        return
+    # The directory's own fixture clears the variable; this one must run after it.
+    request.getfixturevalue("_ignore_ambient_claude_config_dir")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path_factory.mktemp("claude-config")))
+
+
+# These upstream tests drive the bridge through a fake terminal that already shows a ready
+# prompt, in a bridge directory that has no prompt-ready marker. The fork's first-delivery
+# gate would wait for a prompt the fake never repaints (and skip the occupied-input restore),
+# so they run as a terminal whose first prompt is already behind it. The first-delivery gate is
+# covered by tests/harnesses/claude_native/test_bridge_patches_windows.py.
+_FIRST_DELIVERY_DONE_FILES = frozenset(
+    f"tests/harnesses/claude_native/{name}"
+    for name in (
+        "test_claude_native_delivery_logging.py",
+        "test_claude_native_exit_on_escape_dialogs.py",
+        "test_claude_native_prompt_refusal_typed.py",
+        "test_claude_native_shell_mode_draft.py",
+        "test_input_guard_diagnostics.py",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _first_delivery_already_done(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Treat every bridge directory as one whose Claude prompt was already seen."""
+    if _base_nodeid(request).partition("::")[0] not in _FIRST_DELIVERY_DONE_FILES:
+        return
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    # ``bridge_dir / "."`` is the bridge directory itself, which always exists.
+    monkeypatch.setattr(windows_bridge, "PROMPT_READY_FILE", ".")
+
+
+# tests/harnesses/claude_native triage (W-339).
+_CN = "tests/harnesses/claude_native/"
+_CN_BRIDGE = f"{_CN}test_claude_native_bridge.py::"
+_CN_MAIN = f"{_CN}test_claude_native.py::"
+_CN_REAL_TMUX = "starts a real tmux server in a directory under /tmp, which Windows does not have"
+_CN_HOOK_EXEC_FORM = (
+    "asserts a POSIX shell hook string; Windows registers an exec-form command with an "
+    "argument array (covered by test_claude_native_windows_hooks.py)"
+)
+_CN_MUX_PATH = "asserts the bare multiplexer name; Windows runs the resolved psmux path"
+_CN_PTY = "needs a POSIX pty, SIGWINCH or loop.add_reader, none of which Windows has"
+_CN_RESUME_HINT = "Windows prints the resume command in PowerShell syntax"
+_CN_ENV_WRAPPER = (
+    "runs the launch through the POSIX env command, which Windows does not have; "
+    "needs a live check of omnigent claude with a subscription provider (W-339)"
+)
+_CN_STDIO_SOCKET = (
+    "reads the MCP server's stdio with select on pipes, which Windows only allows on sockets"
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    # Real tmux sessions under /tmp.
+    MarkerEntry(f"{_CN}test_claude_native_copy_mode.py", "posix_only", _CN_REAL_TMUX),
+    *(
+        MarkerEntry(
+            f"{_CN}test_claude_native_overdrawn_prompt.py::{name}", "posix_only", _CN_REAL_TMUX
+        )
+        for name in (
+            "test_real_overdrawn_composer_is_repainted_before_the_wait_gives_up",
+            "test_pane_liveness_reads_the_requested_pane",
+            "test_repaint_missing_target_does_not_signal_another_pane",
+            "test_repaint_reaches_a_claude_outside_the_pane_tree",
+            "test_a_held_message_repaints_a_claude_outside_the_pane_tree",
+        )
+    ),
+    MarkerEntry(
+        f"{_CN}test_claude_native_readiness_exit.py::test_message_to_real_dead_terminal_reports_exit",
+        "posix_only",
+        _CN_REAL_TMUX,
+    ),
+    *(
+        MarkerEntry(f"{_CN_BRIDGE}{name}", "posix_only", "binds its ingress socket under /tmp")
+        for name in (
+            "test_http_ingress_advertises_absolute_socket_path",
+            "test_http_ingress_authenticates_before_draining_a_bounded_body",
+            "test_http_ingress_defaults_to_unix_socket",
+            "test_http_ingress_reaps_sockets_of_dead_owners",
+            "test_http_ingress_refuses_symlinked_socket_root",
+        )
+    ),
+    # POSIX path literals.
+    *(
+        MarkerEntry(
+            f"{_CN}test_claude_native_billing_notice.py::"
+            f"test_resolves_actual_bridge_from_launch_args[{case}]",
+            "posix_only",
+            "uses /tmp/... as an absolute path, which is relative on Windows",
+        )
+        for case in ("args0-expected0", "args1-expected1")
+    ),
+    MarkerEntry(
+        f"{_CN_MAIN}test_align_working_directory_raises_when_recorded_path_missing",
+        "posix_only",
+        "asserts the path in POSIX form; the message carries the Windows form",
+    ),
+    # Fork behaviour the upstream assertion does not know.
+    MarkerEntry(
+        f"{_CN}test_claude_native_daemon.py::test_run_with_remote_server_detach_prints_resume_hint",
+        "posix_only",
+        _CN_RESUME_HINT,
+    ),
+    MarkerEntry(
+        f"{_CN_MAIN}test_local_run_persists_launch_state_on_fresh_session",
+        "posix_only",
+        _CN_RESUME_HINT,
+    ),
+    MarkerEntry(
+        f"{_CN}test_claude_native_daemon.py::"
+        "test_launch_or_reuse_daemon_runner_reuses_online_runner",
+        "posix_only",
+        "OMNIGENT_SESSION_ENV_PASSTHROUGH is refused on Windows, where the hand-over file "
+        "cannot be restricted to the account",
+    ),
+    *(
+        MarkerEntry(
+            f"{_CN}test_claude_native_router_hook_settings.py::{name}",
+            "posix_only",
+            _CN_HOOK_EXEC_FORM,
+        )
+        for name in (
+            "test_router_hook_registered_when_router_dir_set",
+            "test_both_routing_hooks_coexist_with_the_policy_hooks",
+            "test_the_route_turn_hook_is_registered_above_its_own_request_budget",
+        )
+    ),
+    # test_claude_native_bridge.py: POSIX hook strings, /bin/sh relays and select on pipes.
+    *(
+        MarkerEntry(f"{_CN_BRIDGE}{name}", "posix_only", _CN_HOOK_EXEC_FORM)
+        for name in (
+            "test_augment_claude_args_injects_mcp_and_hooks",
+            "test_augment_claude_args_observes_worktree_moves",
+            "test_augment_claude_args_allows_reading_session_attachments",
+            "test_augment_claude_args_registers_permission_command_hook",
+            "test_augment_claude_args_registers_user_prompt_submit_policy_hook",
+            "test_augment_claude_args_registers_policy_hook_for_failed_tool_calls",
+            "test_framework_context_hook_starts_python_only_for_pending_context",
+            "test_lifecycle_hooks_record_through_the_relay_without_starting_python",
+            "test_lifecycle_hook_runs_python_only_when_the_relay_missed_the_event",
+            "test_lifecycle_hook_runs_python_soon_when_the_relay_accepts_no_connections",
+            "test_lifecycle_hook_runs_python_after_a_timeout_that_sent_nothing",
+            "test_turn_ends_session_rotation_and_a_missing_relay_run_the_python_hook",
+            "test_relay_hook_failures_reach_the_sessions_hook_stderr_file",
+            "test_policy_hook_runs_python_soon_when_the_relay_accepts_no_connections",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_CN_BRIDGE}{name}", "posix_only", _RELAY_SH)
+        for name in (
+            "test_policy_hook_command_answers_inside_no_policy_allow_window",
+            "test_late_no_policy_allow_cannot_reopen_window_after_sys_add_policy",
+            "test_curl_evaluate_policy_command_round_trips",
+            "test_curl_evaluate_policy_command_keeps_the_relay_token_private",
+            "test_message_display_shell_command_round_trips",
+        )
+    ),
+    MarkerEntry(
+        f"{_CN_BRIDGE}test_statusline_shell_command_captures_and_chains",
+        "posix_only",
+        "chains the status line through Git Bash, which the test host may not expose "
+        "(ProgramFiles unset)",
+    ),
+    *(
+        MarkerEntry(f"{_CN_BRIDGE}{name}", "posix_only", _CN_STDIO_SOCKET)
+        for name in (
+            "test_mcp_server_initialize_omits_blocked_channel_capability",
+            "test_channel_server_relays_active_omnigent_tools",
+            "test_serve_mcp_survives_handler_exception_and_keeps_serving",
+            "test_relay_mcp_cancellation_releases_pending_approval[notification]",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_CN_BRIDGE}{name}", "posix_only", _CN_MUX_PATH)
+        for name in (
+            "test_inject_interrupt_sends_escape_keystroke",
+            "test_kill_session_issues_kill_session_on_target",
+            "test_inject_slash_command_clears_draft_pastes_literal_then_enter",
+            "test_usable_composer_height_restores_size_after_delivery[latest-False-None-False-psmux]",
+            "test_usable_composer_height_restores_size_after_delivery[latest-False-failure3-True-psmux]",
+            "test_usable_composer_height_restores_size_after_delivery[latest-True-failure2-False-psmux]",
+            "test_usable_composer_height_restores_size_after_delivery[manual-True-failure1-False-psmux]",
+        )
+    ),
+    MarkerEntry(
+        f"{_CN_BRIDGE}test_background_agent_mark_parses_each_complete_appended_line_once",
+        "posix_only",
+        "its transcript writer opens the file in text mode, so Windows writes CRLF",
+    ),
+    # test_claude_native.py: terminals, pty and the POSIX env wrapper.
+    *(
+        MarkerEntry(f"{_CN_MAIN}{name}", "posix_only", _CN_PTY)
+        for name in (
+            "test_attach_reconnects_through_real_websocket_bounce",
+            "test_attach_exits_on_real_websocket_close_with_4404",
+            "test_read_fd_removes_reader_when_cancelled",
+            "test_read_fd_removes_reader_after_reading",
+            "test_attach_local_terminal_closes_ws_when_terminal_probe_reports_gone",
+            "test_attach_local_terminal_surfaces_terminal_probe_errors",
+            "test_resume_workspace_action_tty_down_enter_selects_move",
+            "test_resume_workspace_action_tty_escape_leaves",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_CN_MAIN}{name}", "posix_only", reason)
+        for name, reason in (
+            (
+                "test_claude_tool_env_gives_heredoc_commands_eof_on_stdin",
+                "runs a bash heredoc through the tool-env script",
+            ),
+            (
+                "test_materialized_session_spec_is_valid_terminal_metadata",
+                "expects a bash terminal; Windows declares PowerShell terminals",
+            ),
+            (
+                "test_run_preflights_local_tmux",
+                "needs a real stdin file descriptor under pytest capture",
+            ),
+            (
+                "test_can_attach_direct_tmux_false_when_tmux_missing",
+                "psmux is found outside PATH on Windows",
+            ),
+            (
+                "test_resume_copy_id_is_fresh_while_a_live_claude_has_the_copy_open",
+                "starts the POSIX sleep command as the live Claude",
+            ),
+            (
+                "test_bedrock_config_for_native_claude_resolves_auth_command",
+                "runs the POSIX printf as the auth command",
+            ),
+            (
+                "test_resolve_native_claude_config_subscription_uses_cli_login",
+                _CN_ENV_WRAPPER,
+            ),
+            (
+                "test_catalog_fingerprint_changes_when_the_cli_is_upgraded[True]",
+                "resolves the wrapped launch through the POSIX env command",
+            ),
+            (
+                "test_can_attach_direct_tmux_true_when_socket_local_and_tmux_present",
+                "puts a fake tmux script on PATH; Windows looks for psmux",
+            ),
+        )
+    ),
+)
+
+# tests/harnesses/claude_native/forwarder: transcripts written in text mode carry CRLF, so the
+# byte offsets the tests compute are off by one per line.
+_CN_FORWARDER = f"{_CN}forwarder/"
+_CN_CRLF = (
+    "writes its transcript in text mode, so Windows adds a CR to every line and shifts offsets"
+)
+_WINDOWS_COLLECTION_ERRORS = (*_WINDOWS_COLLECTION_ERRORS, f"{_CN_FORWARDER}test_diagnostics.py")
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_CN_FORWARDER}test_transcript_cursors.py::{name}", "posix_only", _CN_CRLF)
+        for name in (
+            "test_forwarder_start_at_end_uses_byte_offset_for_new_lines",
+            "test_relocation_during_batch_preserves_unread_result_without_reposting",
+            "test_forwarder_skips_to_end_on_stale_byte_cursor_state",
+            "test_forwarder_skips_to_end_on_out_of_range_byte_cursor_without_fingerprint",
+            "test_forwarder_does_not_replay_after_compaction",
+            "test_validated_transcript_state_preserves_seen_source_ids_on_stale_reset",
+        )
+    ),
+    MarkerEntry(
+        f"{_CN_FORWARDER}test_settlement.py::test_partial_transcript_tail_does_not_promote_pending_settle",
+        "posix_only",
+        _CN_CRLF,
+    ),
+    MarkerEntry(
+        f"{_CN_FORWARDER}test_transport.py::test_forwarder_caps_tool_output_before_request_body_limit",
+        "posix_only",
+        _CN_CRLF,
+    ),
+    MarkerEntry(
+        f"{_CN_FORWARDER}test_subagent_discovery.py::"
+        "test_subagent_watcher_posts_external_subagent_start_for_new_meta",
+        "posix_only",
+        "polls the state file with read_text while the forwarder replaces it; Windows refuses "
+        "the read during the replace",
+    ),
+)
