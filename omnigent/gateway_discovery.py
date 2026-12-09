@@ -64,7 +64,10 @@ def _origin(url: str) -> tuple[str, str, int | None]:
 
 def origin_text(url: str) -> str:
     """The origin of *url* to name in a message, e.g. ``"https://gateway.example.com"``."""
-    scheme, host, port = _origin(url)
+    try:
+        scheme, host, port = _origin(url)
+    except ValueError:
+        return "an invalid URL"
     default = {"https": 443, "http": 80}.get(scheme)
     return f"{scheme}://{host}" if port in (None, default) else f"{scheme}://{host}:{port}"
 
@@ -122,8 +125,11 @@ class GatewayPolicy:
         return bool(self.allowed_origins)
 
     def allows(self, url: str) -> bool:
-        """Whether the server may send a request to *url*."""
-        return _origin(url) in self.allowed_origins
+        """Whether the server may send a request to *url*; false when it cannot be read."""
+        try:
+            return _origin(url) in self.allowed_origins
+        except ValueError:
+            return False
 
     def save_problem(self, gateway_url: str) -> str | None:
         """Why a connection to *gateway_url* cannot be saved, or ``None``."""
@@ -161,7 +167,7 @@ def gateway_policy_from_config(config: Mapping[str, Any]) -> GatewayPolicy:
     for entry in raw:
         if not isinstance(entry, str):
             raise ValueError(f"{ALLOWED_ORIGINS_KEY} entries must be strings")
-        scheme, host, port = _origin(entry)
+        scheme, host, port = _origin(entry.strip())
         path = re.sub(r"^[a-z]+://[^/]*", "", entry.strip(), flags=re.IGNORECASE)
         if scheme not in ("http", "https") or not host or path.strip("/"):
             raise ValueError(
@@ -292,6 +298,8 @@ class _Gateway:
             )
         try:
             response = self._client.request(method, url, headers=dict(headers), json=body)
+        except httpx.InvalidURL:
+            raise GatewayError("The gateway URL is invalid") from None
         except httpx.HTTPError as exc:
             raise GatewayError(f"Cannot reach {origin_text(url)} ({type(exc).__name__})") from None
         if response.is_redirect:

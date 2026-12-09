@@ -192,3 +192,73 @@ async def test_a_fork_of_an_unrouted_session_in_an_enforcing_project_is_routed_o
     assert routed.labels[MANAGED_CONNECTION_LABEL_KEY] == CID
     with pytest.raises(ProjectConnectionError):
         await _fork({}, switching=False, harness="auto", config=_config("codex"))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gateway.example.com:+443/v1",
+        "https://gateway.example.com:4_43/v1",
+        "https://gateway.example.com:４４３/v1",
+        "https://gateway.example.com:99999/v1",
+        "https://gateway.example.com:/v1",
+        "https://gateway.example.com\t/v1",
+        "https://gateway.example.com\x00/v1",
+        "https://gateway.example.com\\@evil.example.com/v1",
+    ],
+)
+def test_a_gateway_url_with_an_odd_port_or_host_is_not_the_allowed_origin(url: str) -> None:
+    from omnigent.gateway_discovery import gateway_policy_from_config
+
+    policy = gateway_policy_from_config(
+        {"managed_connections": {"allowed_gateway_origins": ["https://gateway.example.com"]}}
+    )
+    assert not policy.allows(url)
+    assert policy.allows("https://gateway.example.com:443/v1")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://gateway.example.com",
+        "https://gateway.example.com:+443",
+        "https://gateway.example.com:4_43",
+    ],
+)
+def test_a_gateway_url_must_be_https_with_a_plain_port(url: str) -> None:
+    from omnigent.managed_connections import ManagedConnectionError, _validate_gateway_url
+
+    with pytest.raises(ManagedConnectionError):
+        _validate_gateway_url(url)
+
+
+def test_a_loopback_gateway_may_use_http() -> None:
+    from omnigent.managed_connections import _validate_gateway_url
+
+    assert _validate_gateway_url("http://127.0.0.1:4000/") == "http://127.0.0.1:4000"
+    assert _validate_gateway_url("http://localhost/v1") == "http://localhost/v1"
+
+
+def test_an_invalid_url_from_the_http_client_is_a_gateway_error() -> None:
+    from types import SimpleNamespace
+
+    from omnigent.gateway_discovery import GatewayError, _Gateway
+
+    # A policy that allows every URL lets httpx see the bad one.
+    class _Allow:
+        def allows(self, _url: str) -> bool:
+            return True
+
+    target = SimpleNamespace(api_key="key", reporting_key=None)
+    with _Gateway(target, _Allow(), None, 1.0) as gateway:  # type: ignore[arg-type]
+        with pytest.raises(GatewayError, match="invalid"):
+            gateway.send("GET", "https://gateway.example.com:bad/v1", headers={})
+
+
+@pytest.mark.parametrize("key", ["api_key", "budget_key"])
+def test_a_claude_oauth_token_is_not_accepted_as_a_connection_key(key: str) -> None:
+    from omnigent.managed_connections import ManagedConnectionError, _secret
+
+    with pytest.raises(ManagedConnectionError, match="subscription passthrough"):
+        _secret({key: "sk-ant-oat01-abcdefghijklmnop"}, key)
+    assert _secret({key: "sk-ant-api03-abcdefghijklmnop"}, key).startswith("sk-ant-api03")

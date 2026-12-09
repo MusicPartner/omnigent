@@ -321,6 +321,10 @@ def _text(body: Mapping[str, Any], key: str, *, limit: int) -> str:
     return value.strip()
 
 
+#: Prefix of a Claude.ai subscription OAuth token, which Omnigent never stores.
+_CLAUDE_OAUTH_PREFIX = "sk-ant-oat"
+
+
 def _secret(body: Mapping[str, Any], key: str) -> str:
     value = body.get(key)
     if (
@@ -330,6 +334,11 @@ def _secret(body: Mapping[str, Any], key: str) -> str:
         or any(c.isspace() or ord(c) < 32 for c in value)
     ):
         raise ManagedConnectionError(f"{key} must be a single-line string without spaces")
+    if value.startswith(_CLAUDE_OAUTH_PREFIX):
+        raise ManagedConnectionError(
+            f"{key} must not be a Claude.ai OAuth token; use subscription passthrough "
+            "so Claude Code keeps its own login"
+        )
     return value
 
 
@@ -339,21 +348,59 @@ def gateway_origin(url: str) -> tuple[str, str, int | None]:
     :param url: A gateway URL, e.g. ``"https://Gateway.example.com:443/v1"``.
     :returns: e.g. ``("https", "gateway.example.com", 443)``; a URL without a
         port has its scheme's default port.
+    :raises ValueError: When the URL has control characters, or a port that is
+        not plain ASCII digits in range: the HTTP client could read it differently.
     """
+    if any(ord(char) <= 32 or ord(char) == 127 or char == "\\" for char in url):
+        raise ValueError("gateway URL has control characters, spaces or a backslash")
     parts = urlsplit(url)
-    try:
-        port = parts.port
-    except ValueError:
-        port = None
+    host = parts.hostname or ""
+    if "%" in host:
+        raise ValueError("gateway URL host has an escape")
+    hostport = parts.netloc.rpartition("@")[2]
+    port: int | None = None
+    raw_port: str | None
+    if hostport.startswith("["):
+        # The colons of a bracketed IPv6 host are not a port separator.
+        tail = hostport.partition("]")[2]
+        if tail and not tail.startswith(":"):
+            raise ValueError("gateway URL host is malformed")
+        raw_port = tail[1:] if tail else None
+    elif ":" in hostport:
+        raw_port = hostport.partition(":")[2]
+    else:
+        raw_port = None
+    if raw_port is not None:
+        if not (raw_port.isascii() and raw_port.isdigit()) or not 0 < int(raw_port) < 65536:
+            raise ValueError("gateway URL port must be plain digits in range")
+        port = int(raw_port)
     if port is None:
         port = {"https": 443, "http": 80}.get(parts.scheme.lower())
-    return parts.scheme.lower(), (parts.hostname or "").lower(), port
+    return parts.scheme.lower(), host.lower(), port
+
+
+def _is_loopback(host: str) -> bool:
+    return host == "localhost" or host == "::1" or host.startswith("127.")
+
+
+def _same_gateway(new_url: str, stored_url: str) -> bool:
+    """Whether both URLs name one origin; an unreadable stored URL is a different gateway."""
+    try:
+        return gateway_origin(new_url) == gateway_origin(stored_url)
+    except ValueError:
+        return False
 
 
 def _validate_gateway_url(value: str) -> str:
     parts = urlsplit(value)
-    if parts.scheme not in {"http", "https"} or not parts.hostname:
+    try:
+        scheme, host, _ = gateway_origin(value)
+    except ValueError as exc:
+        raise ManagedConnectionError(f"gateway_url is not a plain URL: {exc}") from exc
+    if scheme not in {"http", "https"} or not host:
         raise ManagedConnectionError("gateway_url must be an http(s) URL")
+    if scheme == "http" and not _is_loopback(host):
+        raise ManagedConnectionError("gateway_url must use https unless it is a loopback address")
     if parts.username or parts.password or parts.query or parts.fragment:
         raise ManagedConnectionError(
             "gateway_url must not carry credentials, a query or a fragment"
@@ -717,8 +764,8 @@ class ManagedConnections:
             # A person's selection replaces theirs; automatic picks stay until refilled.
             chosen = tuple(m for m in fields["models"] if not m.get("auto"))
             fields["models"] = chosen + tuple(m for m in current.models if m.get("auto"))
-        if "gateway_url" in fields and gateway_origin(fields["gateway_url"]) != gateway_origin(
-            current.gateway_url
+        if "gateway_url" in fields and not _same_gateway(
+            fields["gateway_url"], current.gateway_url
         ):
             # The stored keys belong to the old gateway: never send them to a new one.
             if body.get("api_key") is None:

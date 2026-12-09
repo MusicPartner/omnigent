@@ -184,7 +184,7 @@ def test_moving_to_another_gateway_needs_its_key(service: ManagedConnections) ->
     assert same.api_key_masked == "****cdef" and same.budget_key_masked == "****dcba"
     for other in (
         "https://other.example.com",
-        "http://gateway.example.com",
+        "http://127.0.0.1",
         "https://gateway.example.com:8443",
     ):
         with pytest.raises(ManagedConnectionError, match="API key"):
