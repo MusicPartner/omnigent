@@ -430,6 +430,7 @@ jobs:
           tests/server/routes/test_browse_windows_paths_fork.py
           tests/stores/test_local_artifact_store_concurrency_fork.py
           tests/runner/test_transient_failure_logging_fork.py
+          tests/runner/test_windows_agent_bundle_fork.py
           tests/server/routes/test_mcp_declined_retry_fork.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
@@ -825,6 +826,7 @@ jobs:
           tests/server/routes/test_browse_windows_paths_fork.py
           tests/stores/test_local_artifact_store_concurrency_fork.py
           tests/runner/test_transient_failure_logging_fork.py
+          tests/runner/test_windows_agent_bundle_fork.py
           tests/server/routes/test_mcp_declined_retry_fork.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py

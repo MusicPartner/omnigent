@@ -98,6 +98,25 @@ def _run_claude_native(original: Any, module: Any) -> Any:
     return windows_launch.wrap_run_claude_native(original, module)
 
 
+def _windows_agent_bundle(name: str) -> Any:
+    def factory(original: Any, module: Any) -> Any:
+        import functools
+
+        @functools.wraps(original)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            from omnigent._platform import IS_WINDOWS
+
+            if IS_WINDOWS:
+                from omnigent.runner import windows_agent_bundle
+
+                return getattr(windows_agent_bundle, name)(*args, **kwargs)
+            return original(*args, **kwargs)
+
+        return wrapper
+
+    return factory
+
+
 def _delete_bridge_dirs(original: Any, module: Any) -> Any:
     from omnigent.native import windows_bridge_cleanup
 
@@ -226,3 +245,16 @@ register(
         "log the proactor's close-time ConnectionResetError as teardown, not a failure",
     )
 )
+for _attr, _leaf, _fingerprint in (
+    ("_bundle_local_agent_source", "bundle_local_agent_source", "ea338fb0acb8780d"),
+    ("_scan_local_agent_configs", "scan_local_agent_configs", "c1e525060e9e1db4"),
+):
+    register(
+        Patch(
+            "omnigent.runner.tool_dispatch",
+            _attr,
+            _windows_agent_bundle(_leaf),
+            _fingerprint,
+            "walk local agent configs without dir_fd, still refusing links and junctions",
+        )
+    )

@@ -1921,3 +1921,16 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     except ValueError:
         return None
     return True if relative in _POSIX_ONLY_MODULES else None
+
+
+# W-315: Windows bundles local agent configs through a fork leaf instead of refusing.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runner/test_runner_dispatch.py::"
+        "test_local_agent_bundle_refuses_unsupported_platform",
+        "posix_only",
+        "Windows walks agent configs without dir_fd "
+        "(tests/runner/test_windows_agent_bundle_fork.py)",
+    ),
+)

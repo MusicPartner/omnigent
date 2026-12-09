@@ -125,6 +125,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/routes/test_browse_windows_paths_fork.py',
     'tests/stores/test_local_artifact_store_concurrency_fork.py',
     'tests/runner/test_transient_failure_logging_fork.py',
+    'tests/runner/test_windows_agent_bundle_fork.py',
     'tests/server/routes/test_mcp_declined_retry_fork.py',
     'tests/harnesses/codex_native/test_hook_windows_dialect.py',
     'tests/inner/test_acp_executor_windows.py',
