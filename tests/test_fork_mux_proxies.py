@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 from importlib import import_module
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import patches
-from omnigent._fork.mux_proxies import MUX_PROXIED_MODULES
+from omnigent._fork.mux_proxies import MUX_PROXIED_MODULES, MUX_SHUTIL_MODULES
 from omnigent.native import mux as native_mux
 
 _PSMUX = "/opt/bin/psmux"
@@ -76,6 +77,32 @@ def test_proxy_passes_other_programs_through(
     monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", True)
     monkeypatch.setattr(native_mux, "psmux_on_path", lambda: _PSMUX)
     assert _spawned_program(monkeypatch, module_name, library_name, "git") == "git"
+
+
+def _which_lookups(monkeypatch: pytest.MonkeyPatch, module_name: str, command: str) -> list[Any]:
+    lookups: list[Any] = []
+    monkeypatch.setattr(shutil, "which", lambda cmd, *a, **k: lookups.append(cmd))
+    _proxied_module(module_name).shutil.which(command)
+    return lookups
+
+
+@pytest.mark.parametrize("module_name", MUX_SHUTIL_MODULES)
+def test_shutil_proxy_looks_for_the_host_multiplexer_on_windows(
+    monkeypatch: pytest.MonkeyPatch, module_name: str
+) -> None:
+    monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", True)
+    monkeypatch.setattr(native_mux, "psmux_on_path", lambda: _PSMUX)
+    assert _which_lookups(monkeypatch, module_name, "tmux") == [_PSMUX]
+    assert _which_lookups(monkeypatch, module_name, "pi") == ["pi"]
+
+
+@pytest.mark.parametrize("module_name", MUX_SHUTIL_MODULES)
+def test_shutil_proxy_keeps_tmux_off_windows(
+    monkeypatch: pytest.MonkeyPatch, module_name: str
+) -> None:
+    monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", False)
+    monkeypatch.setattr(native_mux, "psmux_on_path", lambda: _PSMUX)
+    assert _which_lookups(monkeypatch, module_name, "tmux") == ["tmux"]
 
 
 def test_subprocess_proxy_leaves_a_command_string_alone(

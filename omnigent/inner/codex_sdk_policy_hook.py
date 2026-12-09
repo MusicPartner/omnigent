@@ -247,8 +247,11 @@ async def _gate_for(module: Any, session: Any) -> CodexPolicyGate | None:
         if identity is not None:
             _VERSION_CACHE[key] = version
     if version is not None and version < _MIN_POLICY_HOOK_CODEX_VERSION:
-        logger.warning("codex policy gate: codex %s cannot trust hooks; tools not gated", version)
-        return None
+        raise RuntimeError(
+            f"Codex {'.'.join(map(str, version))} cannot trust the Omnigent policy hook, so its "
+            f"tools would run without policies. Upgrade Codex to "
+            f"{'.'.join(map(str, _MIN_POLICY_HOOK_CODEX_VERSION))} or newer."
+        )
     gate = CodexPolicyGate(owner)
     await gate.start()
     return gate

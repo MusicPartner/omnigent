@@ -43,6 +43,26 @@ MUX_PROXIED_MODULES: tuple[tuple[str, ProxiedLibrary], ...] = (
 )
 
 
+# Harness launch modules whose preflight gates on ``shutil.which("tmux")``; on Windows the
+# gate finds the host multiplexer (psmux) instead.
+MUX_SHUTIL_MODULES: tuple[str, ...] = tuple(
+    f"{_HARNESSES}.{name}_native.main"
+    for name in (
+        "antigravity",
+        "codex",
+        "cursor",
+        "devin",
+        "goose",
+        "hermes",
+        "kimi",
+        "kiro",
+        "opencode",
+        "pi",
+        "qwen",
+    )
+)
+
+
 def _host_mux_is_windows() -> bool:
     from omnigent.native import mux
 
@@ -61,6 +81,12 @@ def _proxied_subprocess(original: Any, module: Any) -> Any:
     return windows_mux_shim.proxy_subprocess(original, _host_mux_is_windows)
 
 
+def _proxied_shutil(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_mux_shim
+
+    return windows_mux_shim.proxy_shutil(original, _host_mux_is_windows)
+
+
 _FACTORIES = {"asyncio": _proxied_asyncio, "subprocess": _proxied_subprocess}
 
 for _module, _library in MUX_PROXIED_MODULES:
@@ -71,5 +97,12 @@ for _module, _library in MUX_PROXIED_MODULES:
             _FACTORIES[_library],
             None,
             "spawn the host multiplexer for literal tmux argv",
+        )
+    )
+
+for _module in MUX_SHUTIL_MODULES:
+    register(
+        Patch(
+            _module, "shutil", _proxied_shutil, None, "find the host multiplexer for which(tmux)"
         )
     )

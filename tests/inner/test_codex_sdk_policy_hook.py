@@ -249,3 +249,27 @@ def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:
     assert methods == ["hooks/list"]
     assert _decision(while_running) == ("deny", "blocked")  # type: ignore[arg-type]
     assert "unreachable" in _decision(after_exit)[1]  # type: ignore[arg-type, index]
+
+
+@pytest.mark.parametrize(
+    ("version", "refused"), [((0, 128, 9), True), ((0, 129, 0), False), (None, False)]
+)
+def test_a_codex_that_cannot_trust_hooks_refuses_the_session(
+    version: tuple[int, int, int] | None, refused: bool
+) -> None:
+    async def cli_version(_path: str) -> tuple[int, int, int] | None:
+        return version
+
+    executor_module = SimpleNamespace(
+        _codex_binary_identity=lambda _path: None, _codex_cli_version=cli_version
+    )
+    session = SimpleNamespace(_codex_path="codex")
+    attach_policy_owner(session, _Owner("POLICY_ACTION_ALLOW"))
+
+    if refused:
+        with pytest.raises(RuntimeError, match="cannot trust the Omnigent policy hook"):
+            asyncio.run(policy_hook._gate_for(executor_module, session))
+        return
+    gate = asyncio.run(policy_hook._gate_for(executor_module, session))
+    assert gate is not None
+    gate.close()
