@@ -5943,6 +5943,15 @@ async def _auto_create_codex_terminal(
             str(cloned_rollout) if cloned_rollout is not None else None,
             extra={"session_id": session_id},
         )
+        if cloned_rollout is not None and launch_config.managed_connection:
+            from omnigent.harnesses.codex_native.app_server import (
+                _restamp_codex_rollout_model_provider,
+            )
+
+            # The clone keeps the source's provider; Codex refuses a provider change on resume.
+            await asyncio.to_thread(
+                _restamp_codex_rollout_model_provider, cloned_rollout, _session_meta_provider
+            )
         if cloned_rollout is not None:
             # Resume our OWN clone via the existing resume path below.
             launch_config = dataclasses.replace(
