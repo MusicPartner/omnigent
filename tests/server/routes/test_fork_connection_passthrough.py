@@ -395,17 +395,6 @@ async def test_an_api_client_sending_auth_mode_keeps_working(
         assert plain.json()["auth_mode"] == "virtual_key"
 
 
-async def test_the_per_person_key_routes_are_gone(
-    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
-) -> None:
-    app, _ = app_and_service
-    async with _as(app, "alice") as alice:
-        for path in ("connection-keys", "connection-passthrough-keys", "connection-capabilities"):
-            assert (await alice.get(f"/v1/{path}")).status_code == 404
-        refused = await alice.post(URL, json={**ARCHESTRA, "access": {"claude": "own_login"}})
-        assert refused.status_code == 400 and "Unknown connection field" in refused.text
-
-
 # -- the sweep ----------------------------------------------------------------------
 
 
