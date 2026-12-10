@@ -204,7 +204,9 @@ describe("ManagedConnectionsSettings", () => {
   it("titles the page and badges each connection's scope", async () => {
     api.listManagedConnections.mockResolvedValue([CONNECTION, SHARED]);
     renderWithClient(<ManagedConnectionsSettings />);
-    expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Model connections" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(/Model gateway connections that projects can bind/),
     ).toBeInTheDocument();

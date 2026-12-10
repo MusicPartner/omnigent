@@ -304,7 +304,7 @@ export function SettingsSidebarBody({
   const groups = useSettingsNavGroups(harnessesOffered);
   // /settings/connections falls back to General in `section`; keep General from lighting up.
   const onConnections = useIsConnectionsRoute();
-  // Connections follows Harnesses; without Harnesses it closes the first group.
+  // Model connections follows Harnesses; without Harnesses it closes the first group.
   const hasHarnessesItem = groups.some((group) => group.items.some((i) => i.id === "harnesses"));
 
   return (

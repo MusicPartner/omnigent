@@ -27,7 +27,7 @@ afterEach(() => {
   state.features = {};
 });
 
-describe("Connections settings navigation", () => {
+describe("Model connections settings navigation", () => {
   it("hides the link and the route while the flag is off", () => {
     renderAt("/settings/connections");
     expect(screen.queryByTestId("settings-nav-connections")).toBeNull();

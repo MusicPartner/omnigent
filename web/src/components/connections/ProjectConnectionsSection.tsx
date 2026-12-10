@@ -1,4 +1,4 @@
-// Project settings Connections: one block per harness family (Claude, Codex, Copilot) to change
+// Project settings Model connections: one block per harness family (Claude, Codex, Copilot) to change
 // or clear the project's binding. Copilot binds only managed connections. Drafts live in
 // `useProjectConnectionDrafts`; the dialog's Save writes them.
 
@@ -213,7 +213,7 @@ function FamilyConnection({
           </Select>
           {options.length === 0 && (
             <p className="text-muted-foreground text-sm">
-              No managed connection allows {label}. Create one in Settings › Connections.
+              No managed connection allows {label}. Create one in Settings › Model connections.
             </p>
           )}
           <p className="text-muted-foreground text-sm">
@@ -236,7 +236,7 @@ function FamilyConnection({
   );
 }
 
-/** Project settings Connections section. Renders nothing when the flag is off or no project. */
+/** Project settings Model connections section. Renders nothing when the flag is off or no project. */
 export function ProjectConnectionsSection({
   projectId,
   config,
@@ -253,7 +253,7 @@ export function ProjectConnectionsSection({
   return (
     <section className="flex flex-col gap-3" data-testid="project-connections">
       <div className="flex flex-col">
-        <h3 className="font-medium text-ui">Connections</h3>
+        <h3 className="font-medium text-ui">Model connections</h3>
         <span className="text-muted-foreground text-sm">
           Where this project's sessions get their model access, per harness. Saved with the dialog's
           Save.

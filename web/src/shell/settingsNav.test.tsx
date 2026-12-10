@@ -202,7 +202,7 @@ describe("SettingsSidebarBody", () => {
     ).toHaveTextContent("General");
   });
 
-  it("hides Connections while the release flag is off", () => {
+  it("hides Model connections while the release flag is off", () => {
     renderBody();
     expect(screen.queryByTestId("settings-nav-connections")).toBeNull();
   });

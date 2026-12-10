@@ -1,4 +1,4 @@
-// Settings > Connections: the viewer's managed connections (and the shared ones), with create,
+// Settings > Model connections: the viewer's managed connections (and the shared ones), with create,
 // edit and delete. Keys are write-only: a stored key shows masked and is only ever replaced.
 
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
@@ -549,7 +549,7 @@ function ConnectionRow({
   );
 }
 
-/** The Connections settings page. Renders nothing while the release flag is off. */
+/** The Model connections settings page. Renders nothing while the release flag is off. */
 export function ManagedConnectionsSettings() {
   const enabled = useConnectionsEnabled();
   const canShare = useCanManageShared();
@@ -618,7 +618,7 @@ export function ManagedConnectionsSettings() {
 
   return (
     <div data-testid="settings-connections">
-      <h1 className="text-2xl font-medium">Connections</h1>
+      <h1 className="text-2xl font-medium">Model connections</h1>
       <p className="mt-1 text-sm text-muted-foreground max-md:hidden">
         Model gateway connections that projects can bind. Sessions use the stored key without ever
         seeing it.

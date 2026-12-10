@@ -409,12 +409,12 @@ async def test_the_fetched_reply_carries_the_copilot_proxy_and_the_auth_mode() -
         (
             PASSTHROUGH_KEY_MISSING,
             "keeps your own login and needs a passthrough key, and the connection has none",
-            "Add the passthrough key under Settings > Connections",
+            "Add the passthrough key under Settings > Model connections",
         ),
         (
             CONNECTION_KEY_MISSING,
             "needs an Inference API key, and the connection has none",
-            "Add the Inference API key under Settings > Connections",
+            "Add the Inference API key under Settings > Model connections",
         ),
     ],
 )

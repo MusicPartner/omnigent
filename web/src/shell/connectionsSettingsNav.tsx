@@ -1,4 +1,4 @@
-// The Settings › Connections page (`/settings/connections`) for the `project_connections`
+// The Settings › Model connections page (`/settings/connections`) for the `project_connections`
 // release flag. It sits outside `SettingsSectionId` on purpose: the settings search and its
 // audit enumerate every id in that union, and this page has no searchable rows.
 
@@ -11,7 +11,7 @@ import { SIDEBAR_ROW } from "./sidebarStyles";
 
 const CONNECTIONS_PATH = "/settings/connections";
 
-/** Whether the URL is the Connections page and the release flag is on. */
+/** Whether the URL is the Model connections page and the release flag is on. */
 export function useIsConnectionsRoute(): boolean {
   const enabled = useConnectionsEnabled();
   const segments = useLocation().pathname.split("/").filter(Boolean);
@@ -19,7 +19,7 @@ export function useIsConnectionsRoute(): boolean {
   return enabled && idx !== -1 && segments[idx + 1] === "connections";
 }
 
-/** The sidebar row for the Connections page; nothing while the release flag is off. */
+/** The sidebar row for the Model connections page; nothing while the release flag is off. */
 export function ConnectionsNavLink({
   onNavClick,
 }: {
@@ -47,7 +47,7 @@ export function ConnectionsNavLink({
         aria-current={selected ? "page" : undefined}
       >
         <PlugZapIcon className="ui-icon text-muted-foreground" />
-        Connections
+        Model connections
       </Link>
     </Button>
   );

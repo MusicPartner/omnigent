@@ -2,7 +2,7 @@
 
 A managed connection gives a project's sessions model access through a gateway
 whose keys stay on the server. It is behind the `project_connections` release
-flag (default off). Settings > Connections creates and edits connections; a
+flag (default off). Settings > Model connections creates and edits connections; a
 project's settings bind one per harness (Claude, Codex, Copilot).
 
 ## Sub-features
@@ -131,7 +131,7 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   sends is refused at launch, never started on another key or an ambient
   credential. The messages name the key to add: "Claude on this project's
   connection keeps your own login and needs a passthrough key, and the connection
-  has none. Add the passthrough key under Settings > Connections, then start the
+  has none. Add the passthrough key under Settings > Model connections, then start the
   session again." (or "... needs an Inference API key ..."). A Copilot session on
   passthrough on a host with no GitHub Copilot sign-in is refused with a message
   to sign in to GitHub Copilot on this host (run `copilot` and use /login). The
@@ -231,8 +231,8 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 
 ## How to get to it (user POV)
 
-- `settings`: Settings > Connections (`/settings/connections`).
-- `project`: project settings > Connections, per harness.
+- `settings`: Settings > Model connections (`/settings/connections`).
+- `project`: project settings > Model connections, per harness.
 - `api`: `POST /v1/managed-connections/{id}/discover` and
   `POST /v1/managed-connections/{id}/test` with
   `{"model", "api": "responses"|"chat"|"messages", "confirm": true}` and
@@ -268,7 +268,7 @@ Operator (server config, once):
 
 User:
 
-1. Settings > Connections > **New connection**: name, backend, gateway URL,
+1. Settings > Model connections > **New connection**: name, backend, gateway URL,
    route (Archestra prefills `/v1/model-router`; empty on LiteLLM), optional
    Archestra agent ID, the harnesses, which of them use the passthrough key
    (personal Archestra connections only), the Inference API key and the Passthrough
@@ -280,7 +280,7 @@ User:
 3. In **Test**, choose the default of each harness and **Send test**. For Claude, a failed Anthropic Messages
    test means the gateway does not serve Anthropic Messages for this key and
    model (Archestra: map an Anthropic provider to the key).
-4. Open the project's settings > Connections and bind the connection per harness.
+4. Open the project's settings > Model connections and bind the connection per harness.
 
 ## Driving it with the repro environment
 
@@ -326,7 +326,7 @@ When a turn fails:
   personal platform key belongs in Reporting API key.
 - A session refuses to start with "needs a passthrough key" or "needs an Inference
   API key": the connection stores no key of the kind that harness sends. Add the
-  key under Settings > Connections. The other key is never used instead.
+  key under Settings > Model connections. The other key is never used instead.
 - Copilot on passthrough is refused with the GitHub Copilot sign-in message: run
   `copilot` and use /login on that host.
 - Codex on passthrough answers 401 from the gateway: Codex has no login on that

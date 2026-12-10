@@ -139,7 +139,7 @@ def _key_missing(problem: str, family: object) -> ProjectConnectionError:
     harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "This harness")
     return ProjectConnectionError(
         f"{harness} on this project's connection {how}, and the connection has none. "
-        f"Add the {key} key under Settings > Connections, then start the session again. "
+        f"Add the {key} key under Settings > Model connections, then start the session again. "
         "The session was not started on another key or credential."
     )
 
