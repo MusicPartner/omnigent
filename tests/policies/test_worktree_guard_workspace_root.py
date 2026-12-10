@@ -240,3 +240,35 @@ def test_server_records_the_workspace_when_it_builds_the_policy_engine(
 
     assert engine == "engine"
     assert session_workspace._roots == expected
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "expected"),
+    [
+        ("apply_patch", {"input": "*** Add File: Q:\\ws\\repo\\out.txt\n+x\n"}, "ALLOW"),
+        ("apply_patch", {"input": "*** Add File: Q:\\outside\\out.txt\n+x\n"}, "DENY"),
+        ("powershell", {"command": "Set-Content -Path Q:\\ws\\repo\\out.txt -Value x"}, "ALLOW"),
+        ("powershell", {"command": "Set-Content -Path Q:\\outside\\out.txt -Value x"}, "DENY"),
+    ],
+)
+def test_patch_and_shell_writes_use_the_workspace(
+    tool: str, arguments: dict[str, str], expected: str
+) -> None:
+    """A patch or shell write to an absolute path inside the workspace is judged as relative."""
+    assert _verdict(_WINDOWS_ROOT, tool, **arguments) == expected
+
+
+def test_acp_string_raw_input_is_patch_text() -> None:
+    """An ACP agent that sends a bare patch string keeps it as ``input`` for the policies."""
+    from omnigent.inner.windows_acp_policy import patch_text_call
+
+    params = {"toolCall": {"title": "apply_patch", "rawInput": "*** Begin Patch"}}
+    assert patch_text_call(params, ("apply_patch", {})) == (
+        "apply_patch",
+        {"input": "*** Begin Patch"},
+    )
+    assert patch_text_call(params, ("apply_patch", {"path": "a"})) == (
+        "apply_patch",
+        {"path": "a"},
+    )
+    assert patch_text_call({"toolCall": {"rawInput": ""}}, ("x", {})) == ("x", {})

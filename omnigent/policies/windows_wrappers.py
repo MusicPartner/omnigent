@@ -422,8 +422,8 @@ def _workspace_relative_paths(event: _Event, arguments: dict[str, Any]) -> dict[
 def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
     """Make ``worktree_guard`` accept in-tree ``\\`` paths and gate patch and shell writes.
 
-    A write tool's absolute path inside the session's workspace is judged like the
-    equivalent relative path (Claude Code always sends absolute paths).
+    A write tool's, patch's or shell write's absolute path inside the session's workspace
+    is judged like the equivalent relative path (Claude Code always sends absolute paths).
     """
 
     def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
@@ -435,7 +435,9 @@ def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
             if patch_events is not None:
                 verdict: _Verdict = evaluator(event, *rest)
                 for derived in patch_events:
-                    arguments = _forward_slash_paths(derived["data"]["arguments"])
+                    arguments = _forward_slash_paths(
+                        _workspace_relative_paths(event, derived["data"]["arguments"])
+                    )
                     verdict = _strictest(
                         verdict,
                         evaluator(_derived_event(derived, "Write", arguments), *rest),
@@ -451,7 +453,10 @@ def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
                 # A shell write (redirection, Set-Content, cp) is judged like a Write tool.
                 verdict = evaluator(event, *rest)
                 for path in shell_write_targets(command):
-                    write = _derived_event(event, "Write", _forward_slash_paths({"path": path}))
+                    arguments = _forward_slash_paths(
+                        _workspace_relative_paths(event, {"path": path})
+                    )
+                    write = _derived_event(event, "Write", arguments)
                     verdict = _strictest(verdict, evaluator(write, *rest))
                 return verdict
             arguments = _forward_slash_paths(_workspace_relative_paths(event, call[1]))

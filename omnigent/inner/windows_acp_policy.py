@@ -40,13 +40,31 @@ def shell_tool_call(params: dict[str, Any], tool_call: _ToolCall) -> _ToolCall: 
     return _WINDOWS_SHELL_TOOL, arguments
 
 
+def patch_text_call(params: dict[str, Any], tool_call: _ToolCall) -> _ToolCall:  # type: ignore[explicit-any]
+    """
+    Keep a bare-string ``rawInput`` (an ``apply_patch`` body) as the ``input`` argument.
+
+    The executor reads only a dict ``rawInput``; without this a patch reached the
+    policies with no path and ``worktree_guard`` judged it as a write to ``/``.
+
+    :param params: The ``session/request_permission`` params.
+    :param tool_call: ``(name, arguments)`` the executor extracted.
+    :returns: ``(name, {"input": text})`` for a string ``rawInput``, else ``tool_call``.
+    """
+    request = params.get("toolCall")
+    raw_input = request.get("rawInput") if isinstance(request, dict) else None
+    if tool_call[1] or not isinstance(raw_input, str) or not raw_input:
+        return tool_call
+    return tool_call[0], {"input": raw_input}
+
+
 def wrap_extract_tool_call(
     original: Callable[[Any, dict[str, Any]], _ToolCall],  # type: ignore[explicit-any]
 ) -> Callable[[Any, dict[str, Any]], _ToolCall]:  # type: ignore[explicit-any]
-    """Wrap ``AcpExecutor._extract_tool_call`` with :func:`shell_tool_call`."""
+    """Wrap ``AcpExecutor._extract_tool_call`` with the patch-text and shell renames."""
 
     @functools.wraps(original)
     def _extract_tool_call(self: Any, params: dict[str, Any]) -> _ToolCall:  # type: ignore[explicit-any]
-        return shell_tool_call(params, original(self, params))
+        return shell_tool_call(params, patch_text_call(params, original(self, params)))
 
     return _extract_tool_call
