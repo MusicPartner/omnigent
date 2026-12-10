@@ -102,6 +102,7 @@ from omnigent.project_connections import (
 )
 from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
 from omnigent.runner.managed_connection_delivery import (
+    CODEX_PROVIDER_ID,
     claude_env,
     claude_model_for,
     claude_settings_env,
@@ -6270,8 +6271,12 @@ async def _auto_create_codex_terminal(
                             *(launch_config.terminal_launch_args or ()),
                         ],
                         cwd=Path(workspace),
+                        # A managed connection's provider override comes after the
+                        # login's pin, so the resumed thread must run on it too.
                         model_provider=(
-                            _session_meta_provider
+                            CODEX_PROVIDER_ID
+                            if managed_codex is not None
+                            else _session_meta_provider
                             if native_codex_launch_pins_model_provider(_codex_launch)
                             else None
                         ),
