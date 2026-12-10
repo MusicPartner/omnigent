@@ -31,41 +31,49 @@ import {
   useConnectionsEnabled,
   useCreateManagedConnection,
   useDeleteManagedConnection,
+  useDeletePassthroughKey,
   useManagedConnections,
+  usePassthroughKeys,
+  useSetPassthroughKey,
   useUpdateManagedConnection,
 } from "@/hooks/useConnections";
 import {
-  CONNECTION_AUTH_MODES,
   CONNECTION_BACKENDS,
   CONNECTION_FAMILIES,
   COPILOT_CONNECTION_NOTE,
   FAMILY_LABELS,
-  type ConnectionAuthMode,
   type ConnectionBackend,
   type ManagedConnection,
   sessionsNotice,
 } from "@/lib/connectionsApi";
 import {
   ARCHESTRA_ROUTE,
-  AUTH_MODE_HINTS,
-  AUTH_MODE_LABELS,
+  FAMILY_ACCESS_LABELS,
+  type FamilyAccess,
   INFERENCE_KEY_HINT,
   INFERENCE_KEY_LABEL,
   type ManagedConnectionDraft,
   PASSTHROUGH_KEY_HINT,
   PASSTHROUGH_KEY_LABEL,
+  type PassthroughKeyRow,
   REPORTING_KEY_LABEL,
   buildCreateBody,
   buildPatchBody,
   draftFromConnection,
   draftInferenceUrl,
   emptyManagedDraft,
+  familyAccess,
+  familyAccessChoices,
+  familyAccessHint,
+  familyAccessRows,
   gatewayDraftUnsaved,
   gatewayHostChanged,
   managedDraftProblem,
+  passthroughKeyHint,
+  passthroughKeyRows,
   reportingKeyHint,
-  withAuthMode,
   withBackend,
+  withFamilyAccess,
 } from "@/lib/connectionsForm";
 import { ManagedConnectionModels } from "./ManagedConnectionModels";
 
@@ -337,31 +345,35 @@ function ManagedConnectionForm({
               Discover, Test and sessions call <code>{draftInferenceUrl(draft)}</code>
             </p>
           )}
-          {draft.backend === "archestra" && !draft.shared && (
-            <Row
-              label="Claude access"
-              htmlFor="mc-auth-mode"
-              hint={AUTH_MODE_HINTS[draft.authMode]}
-            >
-              <Select
-                value={draft.authMode}
-                onValueChange={(v) =>
-                  setDraft((prev) => withAuthMode(prev, v as ConnectionAuthMode))
-                }
+          {familyAccessRows(draft).map((family) => {
+            const access = familyAccess(draft, family);
+            return (
+              <Row
+                key={family}
+                label={`${FAMILY_LABELS[family]} access`}
+                htmlFor={`mc-access-${family}`}
+                hint={familyAccessHint(access)}
               >
-                <SelectTrigger id="mc-auth-mode" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {CONNECTION_AUTH_MODES.map((authMode) => (
-                    <SelectItem key={authMode} value={authMode}>
-                      {AUTH_MODE_LABELS[authMode]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Row>
-          )}
+                <Select
+                  value={access}
+                  onValueChange={(v) =>
+                    setDraft((prev) => withFamilyAccess(prev, family, v as FamilyAccess))
+                  }
+                >
+                  <SelectTrigger id={`mc-access-${family}`} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {familyAccessChoices(draft, family).map((choice) => (
+                      <SelectItem key={choice} value={choice}>
+                        {FAMILY_ACCESS_LABELS[choice]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Row>
+            );
+          })}
           {canShare && !connection && (
             <label className="flex items-center justify-between gap-4">
               <span className="flex flex-col">
@@ -458,6 +470,9 @@ function ConnectionRow({
           {connection.models.length === 0
             ? "no models"
             : `${new Set(connection.models.map((m) => m.id)).size} models`}
+          {connection.own_login?.length
+            ? ` · own login: ${connection.own_login.map((f) => FAMILY_LABELS[f]).join(", ")}`
+            : ""}
         </span>
         <span className="text-muted-foreground text-sm" data-testid="mc-row-keys">
           {INFERENCE_KEY_LABEL} <code>{connection.api_key ?? "none"}</code>
@@ -530,6 +545,117 @@ function ConnectionRow({
         </DialogContent>
       </Dialog>
     </li>
+  );
+}
+
+function PassthroughKeyItem({ row }: { row: PassthroughKeyRow }) {
+  const save = useSetPassthroughKey();
+  const remove = useDeletePassthroughKey();
+  const [value, setValue] = useState("");
+  const pending = save.isPending || remove.isPending;
+  const onError = (error: unknown) => toast.error(errorMessage(error));
+  const missing = row.stored === null && row.connections.length > 0;
+  return (
+    <li className="flex flex-col gap-2 py-3" data-testid={`passthrough-key-${row.origin}`}>
+      <SecretField
+        // A saved key shows masked again, with an empty input.
+        key={row.stored?.key ?? "none"}
+        id={`pk-${row.origin}`}
+        label={row.origin}
+        masked={row.stored?.key ?? null}
+        value={value}
+        onChange={setValue}
+      />
+      <p
+        className={
+          missing ? "text-amber-600 text-sm dark:text-amber-400" : "text-muted-foreground text-sm"
+        }
+        data-testid={missing ? "passthrough-key-missing" : undefined}
+      >
+        {passthroughKeyHint(row)}
+      </p>
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          size="sm"
+          loading={save.isPending}
+          disabled={!value || pending}
+          onClick={() =>
+            save.mutate(
+              { gatewayUrl: row.origin, key: value },
+              {
+                onSuccess: (saved) => {
+                  setValue("");
+                  toast.success(
+                    ["Passthrough key saved", sessionsNotice(saved.sessions)]
+                      .filter(Boolean)
+                      .join(". "),
+                  );
+                },
+                onError,
+              },
+            )
+          }
+        >
+          Save key
+        </Button>
+        {row.stored && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            loading={remove.isPending}
+            disabled={pending}
+            onClick={() =>
+              remove.mutate(row.stored?.id ?? "", {
+                onSuccess: (sessions) =>
+                  toast.success(
+                    ["Passthrough key removed", sessionsNotice(sessions)]
+                      .filter(Boolean)
+                      .join(". "),
+                  ),
+                onError,
+              })
+            }
+          >
+            <Trash2Icon /> Remove key
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** The viewer's own passthrough keys, one per gateway of an own-login connection. */
+function PassthroughKeysSection({ connections }: { connections: ManagedConnection[] }) {
+  const { data: keys, isError, error } = usePassthroughKeys();
+  const rows = passthroughKeyRows(connections, keys ?? []);
+  return (
+    <SettingsGroup title="Your passthrough keys" testId="passthrough-keys">
+      <div className="flex flex-col gap-2">
+        <p className="text-muted-foreground text-sm">
+          Your personal Archestra passthrough virtual key for each gateway. It only identifies you:
+          your Claude or Codex login stays on your host. Stored encrypted, never shown again, and
+          used only for your own sessions.
+        </p>
+        {isError ? (
+          <p className="text-destructive text-ui" role="alert">
+            {errorMessage(error)}
+          </p>
+        ) : rows.length === 0 ? (
+          <p className="text-muted-foreground text-sm" data-testid="passthrough-keys-empty">
+            No connection you can use runs a harness on your own login, so you need no passthrough
+            key.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {rows.map((row) => (
+              <PassthroughKeyItem key={row.origin} row={row} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </SettingsGroup>
   );
 }
 
@@ -617,6 +743,11 @@ export function ManagedConnectionsSettings() {
           </div>
         </SettingsGroup>
       </div>
+      {data && (
+        <div className="mt-6">
+          <PassthroughKeysSection connections={data} />
+        </div>
+      )}
     </div>
   );
 }

@@ -9,6 +9,10 @@ can manage connections for an external tool. The one route that returns a key,
 host; a managed sandbox fetches the key through the launch-token broker.
 ``discover`` and ``test`` call the connection's gateway from the server, only for
 origins the operator allows (``managed_connections.allowed_gateway_origins``).
+
+``/v1/connection-passthrough-keys`` holds each person's own Archestra passthrough
+keys: only the signed-in person sets, lists (masked) and deletes their own, and a
+scoped connections token does not reach them.
 """
 
 from __future__ import annotations
@@ -24,7 +28,11 @@ from omnigent.managed_connections import GATEWAY_FIELDS, ManagedConnection, Mana
 from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
-from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
+from omnigent.server.connection_session_sweep import (
+    ConnectionChange,
+    SweepResult,
+    apply_connection_change,
+)
 from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.stores.permission_store import PermissionStore
@@ -32,7 +40,7 @@ from omnigent.stores.permission_store import PermissionStore
 #: Fields whose change sends a running session's harness to a stale key or endpoint;
 #: the backend counts because an empty Archestra route means the model router.
 _CREDENTIAL_FIELDS = frozenset(
-    {"api_key", "budget_key", "gateway_url", "backend", "route", "auth_mode"}
+    {"api_key", "budget_key", "gateway_url", "backend", "route", "auth_mode", "own_login"}
 )
 
 
@@ -190,6 +198,7 @@ def create_managed_connections_router(
         )
         if payload is None:
             return {"connected": False}
+        # A refusal (the owner has no passthrough key) carries its own ``connected: false``.
         return {"connected": True, "owner": owner, **payload}
 
     @router.patch("/managed-connections/{connection_id}")
@@ -222,6 +231,72 @@ def create_managed_connections_router(
                 request, ConnectionChange.KEY_CHANGED, connection_id
             )
         return body_out
+
+    async def _sweep_own_login(
+        request: Request, user_id: str | None, gateway_origin: str
+    ) -> dict[str, int]:
+        """Restart *user_id*'s idle sessions that send their passthrough key to *gateway_origin*.
+
+        Only sessions of a family the connection runs on own login use the key; other
+        people's sessions, and this person's sessions on the connection's key, are left alone.
+        """
+        total = SweepResult()
+        for connection in await asyncio.to_thread(connections.list, user_id=user_id):
+            if connection.gateway_origin != gateway_origin:
+                continue
+            for family in connection.own_login:
+                total += await apply_connection_change(
+                    ConnectionChange.KEY_CHANGED,
+                    conversation_store=connections.session_store,
+                    project_store=connections.project_store,
+                    host_registry=getattr(request.app.state, "host_registry", None),
+                    connection_id=connection.id,
+                    family=family,
+                    owned_by=(user_id,),
+                )
+        return total.to_response()
+
+    @router.get("/connection-passthrough-keys")
+    async def list_passthrough_keys(request: Request, response: Response) -> dict[str, Any]:
+        """The caller's own passthrough keys, one per Archestra gateway origin; keys masked."""
+        response.headers["Cache-Control"] = "no-store"
+        user_id = require_user(request, auth_provider)
+        found = await asyncio.to_thread(connections.passthrough_keys.list, user_id=user_id)
+        return {"object": "list", "data": [key.to_response() for key in found]}
+
+    @router.put("/connection-passthrough-keys")
+    async def set_passthrough_key(
+        request: Request, response: Response, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Store or replace the caller's own passthrough key for a gateway.
+
+        :param body: ``{"gateway_url": "https://gateway.example.com", "key": "<key>"}``.
+        :returns: The masked entry, plus ``sessions``: the caller's sessions that used the old key.
+        """
+        response.headers["Cache-Control"] = "no-store"
+        user_id = require_user(request, auth_provider)
+        saved = await asyncio.to_thread(connections.passthrough_keys.set, body, user_id=user_id)
+        return {
+            **saved.to_response(),
+            "sessions": await _sweep_own_login(request, user_id, saved.gateway_origin),
+        }
+
+    @router.delete("/connection-passthrough-keys/{key_id}")
+    async def delete_passthrough_key(request: Request, key_id: str) -> dict[str, Any]:
+        """Delete the caller's own passthrough key. Their idle sessions that used it restart
+        and are refused on their next turn until a key is stored again."""
+        user_id = require_user(request, auth_provider)
+        removed = await asyncio.to_thread(
+            connections.passthrough_keys.delete, key_id, user_id=user_id
+        )
+        if removed is None:
+            raise OmnigentError("Passthrough key not found", code=ErrorCode.NOT_FOUND)
+        return {
+            "id": key_id,
+            "object": "passthrough_key.deleted",
+            "deleted": True,
+            "sessions": await _sweep_own_login(request, user_id, removed.gateway_origin),
+        }
 
     @router.post("/managed-connections/{connection_id}/discover")
     async def discover_models(

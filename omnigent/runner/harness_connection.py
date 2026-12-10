@@ -43,6 +43,7 @@ from omnigent.runner.managed_connection_delivery import (
     codex_config_overrides,
     codex_env,
     codex_model_entry,
+    codex_model_name,
     fetch_managed_connection,
     pin_host_network_env,
 )
@@ -170,7 +171,7 @@ def harness_env(
         handoff = handoff_env("claude", claude_env(delivered), settings_env=pinned)
     else:
         entry = codex_model_entry(delivered, requested)
-        model = str(entry["id"]) if entry else None
+        model = codex_model_name(delivered, entry) if entry else None
         handoff = handoff_env(
             "codex",
             codex_env(delivered),

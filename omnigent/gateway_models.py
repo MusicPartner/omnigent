@@ -28,8 +28,8 @@ WireApi = Literal["responses", "chat"]
 
 HARNESS_FAMILIES = ("claude", "codex", "copilot")
 
-#: A connection's key is the inference key (default), or a personal Archestra passthrough
-#: key that only names the person while Claude Code keeps its own claude.ai login.
+#: A delivered key is the inference key (default), or a personal Archestra passthrough
+#: key that only names the person while the harness keeps its own login.
 AUTH_VIRTUAL_KEY = "virtual_key"
 AUTH_SUBSCRIPTION = "subscription_passthrough"
 AUTH_MODES = (AUTH_VIRTUAL_KEY, AUTH_SUBSCRIPTION)
@@ -38,6 +38,14 @@ PASSTHROUGH_KEY_HEADER = "X-Archestra-Virtual-Key"
 #: Archestra's client id for Claude Code, as its own Claude Code setup sends it; keeps the
 #: requests attributed to Claude Code (Archestra otherwise guesses the client app).
 ARCHESTRA_CLAUDE_CODE_AGENT = ("X-Archestra-Agent-Id", "anthropic_claude_code")
+#: Archestra's client id for the Codex CLI, as its own Codex setup sends it.
+ARCHESTRA_CODEX_AGENT = ("X-Archestra-Agent-Id", "openai_codex")
+#: Harness families that can run on each session owner's own login through Archestra.
+#: Copilot is left out: its CLI documents a custom provider as replacing GitHub
+#: Copilot's model routing, with no way to forward the Copilot sign-in to it.
+OWN_LOGIN_FAMILIES = ("claude", "codex")
+#: Credential reply ``problem``: the session owner stored no passthrough key for the gateway.
+PASSTHROUGH_KEY_MISSING = "passthrough_key_missing"
 
 _OPENAI = re.compile(r"^(gpt-|chatgpt-|o\d+(-|$)|codex-)", re.IGNORECASE)
 # Name tokens of a provider's small, cheap tier.

@@ -6231,10 +6231,11 @@ async def _auto_create_codex_terminal(
     app_server.env.update(resource_registry.client_surface_env(session_id))
     for name in ambient_credentials_to_strip(launch_config.project_connection):
         app_server.env.pop(name, None)
+    # A connection on own login needs the Codex login the isolated home links to.
     app_server.drop_credential_files = split_routing_label(launch_config.project_connection) == (
         "codex",
         True,
-    )
+    ) and not (managed_codex is not None and managed_codex.subscription)
     if managed_codex is not None:
         app_server.env.update(codex_env(managed_codex))
     # First-message model routing. Advertised in the same bridge dir the

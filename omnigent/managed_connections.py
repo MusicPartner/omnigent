@@ -9,6 +9,10 @@ everything else as metadata. A *personal* connection belongs to its creator; a
 *shared* connection is created by a server admin and can be bound by any
 user's project.
 
+An Archestra connection can run Claude or Codex on each session owner's own
+login (``own_login``): those sessions send that person's own passthrough key
+(:mod:`omnigent.passthrough_keys`) instead of the connection's key.
+
 Keys are accepted on create and update and never returned: callers see
 :func:`mask_secret` output only. :meth:`ManagedConnections.secrets` is the one
 read of the plaintext, used by the credential broker at harness start.
@@ -32,6 +36,7 @@ from omnigent.gateway_models import (
     AUTH_SUBSCRIPTION,
     AUTH_VIRTUAL_KEY,
     HARNESS_FAMILIES,
+    OWN_LOGIN_FAMILIES,
     model_families,
     models_for_family,
     served_over_messages,
@@ -65,6 +70,7 @@ GATEWAY_FIELDS = {
     "models",
     "harnesses",
     "auth_mode",
+    "own_login",
 }
 #: How long a failed automatic model pick waits before a session or picker retries it.
 _AUTO_RETRY_S = 60.0
@@ -80,6 +86,7 @@ _CREATE_FIELDS = {
     "budget_key",
     "shared",
     "auth_mode",
+    "own_login",
 }
 _MODEL_FIELDS = {
     "id",
@@ -133,8 +140,11 @@ def effective_route(backend: str, gateway_url: str, route: str) -> str:
 _GATEWAY_ROUTE = re.compile(r"/v1(/.*)?$")
 #: Archestra's Anthropic proxy, below the gateway root; Claude Code appends ``/v1/messages``.
 ARCHESTRA_ANTHROPIC_ROUTE = "/v1/anthropic"
+#: Archestra's OpenAI proxy, which a Codex session on its own login calls (``/responses``).
+ARCHESTRA_OPENAI_ROUTE = "/v1/openai"
 _ARCHESTRA_PROFILE_ROUTE = re.compile(
-    r"/v1/(?:model-router|anthropic)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
+    r"/v1/(?:model-router|anthropic|openai)/"
+    r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
     re.IGNORECASE,
 )
 
@@ -157,11 +167,34 @@ def anthropic_base_url(backend: str, gateway_url: str, route: str) -> str:
     :param route: The stored route, e.g. ``""`` or ``"/v1/model-router/<agent UUID>"``.
     """
     full = gateway_url.rstrip("/") + effective_route(backend, gateway_url, route)
-    root = gateway_root(full)
     if backend != "archestra":
-        return root
-    profile = _ARCHESTRA_PROFILE_ROUTE.search(full)
-    return f"{root}{ARCHESTRA_ANTHROPIC_ROUTE}" + (f"/{profile.group(1)}" if profile else "")
+        return gateway_root(full)
+    return _archestra_provider_url(full, ARCHESTRA_ANTHROPIC_ROUTE)
+
+
+def _archestra_provider_url(full_url: str, provider_route: str) -> str:
+    """An Archestra provider proxy below the gateway root, keeping the profile of *full_url*."""
+    profile = _ARCHESTRA_PROFILE_ROUTE.search(full_url)
+    return f"{gateway_root(full_url)}{provider_route}" + (
+        f"/{profile.group(1)}" if profile else ""
+    )
+
+
+def openai_base_url(backend: str, gateway_url: str, route: str) -> str:
+    """The base URL a Codex session on its own login calls; empty off Archestra.
+
+    Archestra's model router takes only its own virtual keys; a harness that sends its
+    own OpenAI or ChatGPT login goes to the OpenAI proxy, ``<root>/v1/openai`` (with
+    ``/<profile id>`` when the route names one), as Archestra's Codex setup configures.
+
+    :param backend: ``generic``, ``litellm`` or ``archestra``.
+    :param gateway_url: e.g. ``"https://gateway.example.com"``.
+    :param route: The stored route, e.g. ``""`` or ``"/v1/model-router/<agent UUID>"``.
+    """
+    if backend != "archestra":
+        return ""
+    full = gateway_url.rstrip("/") + effective_route(backend, gateway_url, route)
+    return _archestra_provider_url(full, ARCHESTRA_OPENAI_ROUTE)
 
 
 def anthropic_model_name(backend: str, model_id: str) -> str:
@@ -244,11 +277,27 @@ class ManagedConnection:
     updated_at: int | None = None
     auto_models: dict[str, Any] | None = None
     auth_mode: str = AUTH_VIRTUAL_KEY
+    #: Harness families that run on each session owner's own login, identified by that
+    #: person's passthrough key; the other families use the connection's key.
+    own_login: tuple[str, ...] = ()
 
     @property
     def subscription(self) -> bool:
         """Whether Claude Code keeps its own claude.ai login and the key only names the person."""
         return self.auth_mode == AUTH_SUBSCRIPTION
+
+    @property
+    def gateway_origin(self) -> str:
+        """The origin a person's passthrough key is stored for; see :func:`gateway_origin_text`."""
+        try:
+            return gateway_origin_text(self.gateway_url)
+        except ValueError:
+            return ""
+
+    @property
+    def openai_base_url(self) -> str:
+        """The base URL Codex calls on its own login; see :func:`openai_base_url`."""
+        return openai_base_url(self.backend, self.gateway_url, self.route)
 
     @property
     def base_url(self) -> str:
@@ -300,6 +349,8 @@ class ManagedConnection:
             "budget_key": self.budget_key_masked,
             "auto_models": dict(self.auto_models) if self.auto_models else None,
             "auth_mode": self.auth_mode,
+            "own_login": list(self.own_login),
+            "gateway_origin": self.gateway_origin,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -379,6 +430,20 @@ def gateway_origin(url: str) -> tuple[str, str, int | None]:
     if port is None:
         port = {"https": 443, "http": 80}.get(parts.scheme.lower())
     return parts.scheme.lower(), host.lower(), port
+
+
+def gateway_origin_text(url: str) -> str:
+    """A gateway URL's origin as text: ``scheme://host[:port]``, without a default port.
+
+    :param url: e.g. ``"https://Gateway.example.com:443/v1/model-router"``.
+    :returns: e.g. ``"https://gateway.example.com"``.
+    :raises ValueError: As :func:`gateway_origin`.
+    """
+    scheme, host, port = gateway_origin(url)
+    default = {"https": 443, "http": 80}.get(scheme)
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{scheme}://{host}" + ("" if port in (None, default) else f":{port}")
 
 
 def _is_loopback(host: str) -> bool:
@@ -513,7 +578,59 @@ def _validate_fields(body: Mapping[str, Any], *, partial: bool) -> dict[str, Any
         if body["auth_mode"] not in AUTH_MODES:
             raise ManagedConnectionError(f"auth_mode must be one of {list(AUTH_MODES)}")
         fields["auth_mode"] = body["auth_mode"]
+    if "own_login" in body:
+        fields["own_login"] = _validate_own_login(body["own_login"])
     return fields
+
+
+_COPILOT_OWN_LOGIN = (
+    "Copilot cannot use own login through a gateway: a custom provider replaces GitHub "
+    "Copilot's model routing, and the Copilot sign-in cannot be forwarded to it. "
+    "Copilot uses the connection's key."
+)
+
+
+def _validate_own_login(raw: object) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        raise ManagedConnectionError(
+            f"own_login must be a list with any of {list(OWN_LOGIN_FAMILIES)}"
+        )
+    if "copilot" in raw:
+        raise ManagedConnectionError(_COPILOT_OWN_LOGIN)
+    if any(item not in OWN_LOGIN_FAMILIES for item in raw):
+        raise ManagedConnectionError(
+            f"own_login must be a list with any of {list(OWN_LOGIN_FAMILIES)}"
+        )
+    return tuple(dict.fromkeys(raw))
+
+
+def _require_own_login_fits(
+    own_login: Sequence[str], *, backend: str, auth_mode: str, harnesses: Sequence[str]
+) -> None:
+    """Own login needs Archestra, which alone reads a person's passthrough key.
+
+    Each own-login family must be one the connection serves, and a connection whose
+    key is itself one person's passthrough key (``subscription_passthrough``) has
+    no per-person keys to choose from.
+    """
+    if not own_login:
+        return
+    if backend != "archestra":
+        raise ManagedConnectionError(
+            "Own login needs an Archestra gateway (each person's passthrough virtual key)"
+        )
+    if auth_mode == AUTH_SUBSCRIPTION:
+        raise ManagedConnectionError(
+            "A Claude subscription connection already runs on its owner's login: use either "
+            "auth_mode subscription_passthrough or own_login, not both"
+        )
+    missing = [family for family in own_login if family not in harnesses]
+    if missing:
+        raise ManagedConnectionError(
+            f"own_login names {missing[0]}, which is not one of the connection's harnesses"
+        )
 
 
 def _require_auth_mode_fits(
@@ -569,8 +686,11 @@ class ManagedConnections:
 
     def __init__(self, store: CredentialStore) -> None:
         from omnigent.gateway_discovery import GatewayPolicy
+        from omnigent.passthrough_keys import PassthroughKeys
 
         self._store = store
+        #: Each person's own passthrough keys, in the same encrypted store.
+        self.passthrough_keys = PassthroughKeys(store)
         #: Set by the app; lets the broker check a session's project binds a connection.
         self.project_store: Any | None = None
         #: Set by the app; the conversation store, to find a session's host and project.
@@ -619,6 +739,17 @@ class ManagedConnections:
         visible = self.get(connection_id, user_id=user_id)
         return visible is not None and family in visible.harnesses
 
+    def session_family(self, session_id: str) -> str | None:
+        """The harness family *session_id* is routed for, from its routing label."""
+        if self.session_store is None:
+            return None
+        from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY, split_routing_label
+
+        conversation = self.session_store.get_conversation(session_id)
+        if conversation is None:
+            return None
+        return split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))[0]
+
     def _entity(
         self,
         connection_id: str,
@@ -639,6 +770,7 @@ class ManagedConnections:
             gateway_url=str(metadata.get("gateway_url", "")),
             backend=backend,
             auth_mode=str(metadata.get("auth_mode") or AUTH_VIRTUAL_KEY),
+            own_login=tuple(metadata.get("own_login") or ()),
             route=str(metadata.get("route", "")),
             models=_without_unserved_claude(backend, metadata.get("models") or ()),
             harnesses=tuple(metadata.get("harnesses") or HARNESS_FAMILIES),
@@ -717,6 +849,12 @@ class ManagedConnections:
             shared=shared,
             harnesses=fields["harnesses"],
         )
+        _require_own_login_fits(
+            fields.get("own_login", ()),
+            backend=fields["backend"],
+            auth_mode=fields.get("auth_mode", AUTH_VIRTUAL_KEY),
+            harnesses=fields["harnesses"],
+        )
         if shared and not allow_shared:
             raise ManagedConnectionError(
                 "Only server administrators can create shared connections",
@@ -763,6 +901,12 @@ class ManagedConnections:
             fields.get("auth_mode", current.auth_mode),
             backend=fields.get("backend", current.backend),
             shared=current.shared,
+            harnesses=fields.get("harnesses", current.harnesses),
+        )
+        _require_own_login_fits(
+            fields.get("own_login", current.own_login),
+            backend=fields.get("backend", current.backend),
+            auth_mode=fields.get("auth_mode", current.auth_mode),
             harnesses=fields.get("harnesses", current.harnesses),
         )
         if "gateway_url" in fields:

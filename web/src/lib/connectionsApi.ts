@@ -30,6 +30,12 @@ export type ConnectionBackend = (typeof CONNECTION_BACKENDS)[number];
 export const CONNECTION_AUTH_MODES = ["virtual_key", "subscription_passthrough"] as const;
 export type ConnectionAuthMode = (typeof CONNECTION_AUTH_MODES)[number];
 
+/**
+ * Families an Archestra connection can run on each person's own login, identified by that
+ * person's passthrough key. Copilot is not one: a custom provider replaces its sign-in.
+ */
+export const OWN_LOGIN_FAMILIES: readonly ConnectionFamily[] = ["claude", "codex"];
+
 export type WireApi = "chat" | "responses";
 
 export interface ManagedConnectionModel {
@@ -132,6 +138,10 @@ export interface ManagedConnection {
   budget_key: string | null;
   /** Absent from an older server, which only knows `virtual_key`. */
   auth_mode?: ConnectionAuthMode;
+  /** Families that run on each session owner's own login; absent from an older server. */
+  own_login?: ConnectionFamily[];
+  /** The origin a person's passthrough key is stored for, such as `https://gateway.example.com`. */
+  gateway_origin?: string;
   auto_models?: AutoModelsStatus | null;
   /** Present after a key or gateway change: the sessions that used the old key. */
   sessions?: ConnectionSessionCounts;
@@ -148,6 +158,7 @@ export interface ManagedConnectionCreate {
   budget_key?: string;
   shared?: boolean;
   auth_mode?: ConnectionAuthMode;
+  own_login?: ConnectionFamily[];
 }
 
 /** A partial update: a key left out is kept, `budget_key: null` clears it. */
@@ -219,6 +230,46 @@ export async function deleteManagedConnection(
   id: string,
 ): Promise<ConnectionSessionCounts | undefined> {
   const res = await authenticatedFetch(`/v1/managed-connections/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await apiErrorFromResponse(res);
+  return ((await res.json()) as { sessions?: ConnectionSessionCounts }).sessions;
+}
+
+/** The signed-in person's own passthrough key for one Archestra gateway; the key is masked. */
+export interface PassthroughKey {
+  id: string;
+  gateway_origin: string;
+  key: string | null;
+  /** Present after a change: the person's own sessions that used the old key. */
+  sessions?: ConnectionSessionCounts;
+}
+
+const PASSTHROUGH_KEYS_URL = "/v1/connection-passthrough-keys";
+
+/** The caller's own passthrough keys; empty when the server does not offer them. */
+export async function listPassthroughKeys(): Promise<PassthroughKey[]> {
+  const res = await authenticatedFetch(PASSTHROUGH_KEYS_URL);
+  if (res.status === 404) return [];
+  if (!res.ok) throw await apiErrorFromResponse(res);
+  return ((await res.json()) as { data: PassthroughKey[] }).data;
+}
+
+/** Store or replace the caller's own passthrough key for a gateway. */
+export async function setPassthroughKey(gatewayUrl: string, key: string): Promise<PassthroughKey> {
+  const res = await authenticatedFetch(PASSTHROUGH_KEYS_URL, {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ gateway_url: gatewayUrl, key }),
+  });
+  if (!res.ok) throw await apiErrorFromResponse(res);
+  return (await res.json()) as PassthroughKey;
+}
+
+export async function deletePassthroughKey(
+  id: string,
+): Promise<ConnectionSessionCounts | undefined> {
+  const res = await authenticatedFetch(`${PASSTHROUGH_KEYS_URL}/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
   if (!res.ok) throw await apiErrorFromResponse(res);

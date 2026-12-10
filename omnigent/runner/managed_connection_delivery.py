@@ -12,6 +12,10 @@ a generated provider block that names an env var (``env_key``), so the key
 stays out of the TOML. Claude's endpoint and model are also pinned in the
 session's ``--settings`` file, which no other settings file overrides.
 
+A harness on own login (``subscription_passthrough``) gets no credential: the
+delivered key is the session owner's Archestra passthrough key, sent only as
+``X-Archestra-Virtual-Key`` while Claude Code or Codex keeps its own login.
+
 When the key cannot be fetched the session refuses to start rather than run on
 another credential.
 """
@@ -32,10 +36,13 @@ import httpx
 
 from omnigent.gateway_models import (
     ARCHESTRA_CLAUDE_CODE_AGENT,
+    ARCHESTRA_CODEX_AGENT,
     AUTH_MODES,
     AUTH_SUBSCRIPTION,
     AUTH_VIRTUAL_KEY,
     PASSTHROUGH_KEY_HEADER,
+    PASSTHROUGH_KEY_MISSING,
+    backing_name,
     default_model_for,
     models_for_family,
 )
@@ -70,6 +77,8 @@ class DeliveredConnection:
     :param auth_mode: ``virtual_key`` (``api_key`` is the inference key) or
         ``subscription_passthrough`` (``api_key`` only names the person).
     :param headers: Reporting headers the server asks every gateway call to carry.
+    :param openai_base_url: The base URL Codex calls on its own login (Archestra's
+        OpenAI proxy); empty when the connection has none.
     """
 
     connection_id: str
@@ -79,10 +88,11 @@ class DeliveredConnection:
     anthropic_base_url: str = ""
     auth_mode: str = AUTH_VIRTUAL_KEY
     headers: tuple[tuple[str, str], ...] = ()
+    openai_base_url: str = ""
 
     @property
     def subscription(self) -> bool:
-        """Whether Claude Code keeps its own claude.ai login (no token is delivered)."""
+        """Whether the harness keeps its own login and ``api_key`` only names the person."""
         return self.auth_mode == AUTH_SUBSCRIPTION
 
     def default_model(self, family: str) -> dict[str, Any] | None:
@@ -97,6 +107,26 @@ def _unavailable(reason: str) -> ProjectConnectionError:
     return ProjectConnectionError(
         f"The project's managed connection cannot be used: {reason}. The project enforces it, "
         "so the session was not started on another credential."
+    )
+
+
+_FAMILY_NAMES = {"claude": "Claude", "codex": "Codex"}
+_ORIGIN = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{1,255}$")
+
+
+def _passthrough_key_missing(family: object, gateway_origin: object) -> ProjectConnectionError:
+    """The refusal for a session whose owner stored no passthrough key for the gateway."""
+    harness = _FAMILY_NAMES.get(family if isinstance(family, str) else "", "this harness")
+    gateway = (
+        f" for {gateway_origin}"
+        if isinstance(gateway_origin, str) and _ORIGIN.match(gateway_origin)
+        else ""
+    )
+    return ProjectConnectionError(
+        f"The project's managed connection runs {harness} on your own login, and you have no "
+        f"passthrough key{gateway}. Add your Archestra passthrough key under Settings > "
+        "Connections > Your passthrough keys, then start the session again. The session was "
+        "not started on the connection's key or another credential."
     )
 
 
@@ -178,6 +208,8 @@ async def fetch_managed_connection(
         data = response.json()
     except ValueError:
         raise _unavailable("the server returned an unreadable answer") from None
+    if isinstance(data, dict) and data.get("problem") == PASSTHROUGH_KEY_MISSING:
+        raise _passthrough_key_missing(data.get("family"), data.get("gateway_origin"))
     if (
         not isinstance(data, dict)
         or not data.get("connected")
@@ -189,6 +221,7 @@ async def fetch_managed_connection(
     models = tuple(m for m in data.get("models") or () if isinstance(m, dict))
     anthropic_url = data.get("anthropic_base_url")
     auth_mode = data.get("auth_mode")
+    openai_url = data.get("openai_base_url")
     return DeliveredConnection(
         connection_id,
         data["base_url"],
@@ -197,6 +230,7 @@ async def fetch_managed_connection(
         anthropic_url if isinstance(anthropic_url, str) else "",
         auth_mode if auth_mode in AUTH_MODES else AUTH_VIRTUAL_KEY,
         _header_pairs(data.get("headers")),
+        openai_url if isinstance(openai_url, str) else "",
     )
 
 
@@ -382,7 +416,11 @@ def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) 
 
 
 def codex_env(connection: DeliveredConnection) -> dict[str, str]:
-    """Environment variable the generated Codex provider block reads the key from."""
+    """Environment variable the generated Codex provider block reads the key from.
+
+    The inference key (``env_key``), or on own login the person's passthrough key,
+    which the provider sends as a header (``env_http_headers``).
+    """
     return {CODEX_KEY_ENV: connection.api_key}
 
 
@@ -403,10 +441,24 @@ def codex_model_entry(
     return picked or connection.default_model("codex")
 
 
+def codex_model_name(connection: DeliveredConnection, model: Mapping[str, Any]) -> str:
+    """The model name Codex sends: on own login the bare name Archestra's OpenAI proxy takes.
+
+    :param connection: The fetched connection.
+    :param model: A model entry, e.g. ``{"id": "openai:gpt-6-luna"}``.
+    """
+    model_id = str(model["id"])
+    return backing_name(model_id) if connection.subscription else model_id
+
+
 def codex_config_overrides(
     connection: DeliveredConnection, *, model_pick: str | None = None
 ) -> list[str]:
     """Codex ``-c`` overrides selecting a generated provider that reads its key from the env.
+
+    A virtual-key connection's provider sends the key as its bearer (``env_key``). On
+    own login the provider is Archestra's OpenAI proxy with ``requires_openai_auth``,
+    so Codex sends its stored login, and the passthrough key travels as a header.
 
     :param connection: The fetched connection.
     :param model_pick: The session's chosen model; used when the connection offers
@@ -416,16 +468,26 @@ def codex_config_overrides(
     wire_api = "responses"  # codex no longer accepts any other wire protocol
     overrides = [f'model_provider="{CODEX_PROVIDER_ID}"']
     if model:
-        overrides.append(f"model={json.dumps(str(model['id']))}")
+        overrides.append(f"model={json.dumps(codex_model_name(connection, model))}")
         window = model.get("context_window")
         if isinstance(window, int) and not isinstance(window, bool) and window > 0:
             overrides.append(f"model_context_window={window}")
+    if connection.subscription:
+        # Own login: Codex authenticates with its stored ChatGPT or API-key login
+        # (requires_openai_auth) and names the person with a header read from the env.
+        access = (
+            f"base_url={json.dumps(connection.openai_base_url or connection.base_url)},"
+            "requires_openai_auth=true,"
+            f"env_http_headers={{{json.dumps(PASSTHROUGH_KEY_HEADER)}={json.dumps(CODEX_KEY_ENV)}}},"
+            + _http_headers_toml([ARCHESTRA_CODEX_AGENT, *connection.headers])
+        )
+    else:
+        access = (
+            f"base_url={json.dumps(connection.base_url)},"
+            f"env_key={json.dumps(CODEX_KEY_ENV)}," + _http_headers_toml(connection.headers)
+        )
     overrides.append(
         f"model_providers.{CODEX_PROVIDER_ID}="
-        '{name="Omnigent managed connection",'
-        f"base_url={json.dumps(connection.base_url)},"
-        f"env_key={json.dumps(CODEX_KEY_ENV)},"
-        + _http_headers_toml(connection.headers)
-        + f'wire_api="{wire_api}"}}'
+        '{name="Omnigent managed connection",' + access + f'wire_api="{wire_api}"}}'
     )
     return overrides

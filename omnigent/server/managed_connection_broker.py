@@ -14,6 +14,7 @@ import asyncio
 import logging
 from typing import Any
 
+from omnigent.gateway_models import AUTH_SUBSCRIPTION, PASSTHROUGH_KEY_MISSING
 from omnigent.managed_connections import ManagedConnections, attribution_headers
 
 _logger = logging.getLogger(__name__)
@@ -31,6 +32,11 @@ async def resolve_managed_connection(
     host_id: str | None = None,
 ) -> dict[str, Any] | None:
     """The connection's base URL, models and key for *user_id*, or ``None``.
+
+    When the connection runs the session's harness family on own login, the key is
+    *user_id*'s own passthrough key for the connection's gateway, with the
+    subscription auth mode. Without such a key the reply is ``{"connected": False,
+    "problem": "passthrough_key_missing", ...}``: the runner refuses the session.
 
     :param user_id: The session owner the launch token resolved to.
     :param store: The connection service.
@@ -65,14 +71,28 @@ async def resolve_managed_connection(
         if secrets is None:
             return None
         connection = secrets.connection
+        api_key, auth_mode = secrets.api_key, connection.auth_mode
+        family = store.session_family(session_id) if connection.own_login else None
+        if family in connection.own_login:
+            # The session owner's own key, never the connection's or another person's.
+            own_key = store.passthrough_keys.key_for(connection.gateway_url, user_id=user_id)
+            if own_key is None:
+                return {
+                    "connected": False,
+                    "problem": PASSTHROUGH_KEY_MISSING,
+                    "family": family,
+                    "gateway_origin": connection.gateway_origin,
+                }
+            api_key, auth_mode = own_key, AUTH_SUBSCRIPTION
         payload: dict[str, Any] = {
             "connection": connection.id,
             "base_url": connection.base_url,
             "anthropic_base_url": connection.anthropic_base_url,
+            "openai_base_url": connection.openai_base_url,
             "models": connection.delivered_models(),
             "harnesses": list(connection.harnesses),
-            "api_key": secrets.api_key,
-            "auth_mode": connection.auth_mode,
+            "api_key": api_key,
+            "auth_mode": auth_mode,
         }
         if store.attribution_headers_enabled and store.session_store is not None:
             conversation = store.session_store.get_conversation(session_id)

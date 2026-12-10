@@ -10,8 +10,10 @@ import type {
   ManagedConnectionCreate,
   ManagedConnectionModel,
   ManagedConnectionPatch,
+  PassthroughKey,
   ProjectConnectionBody,
 } from "./connectionsApi";
+import { FAMILY_LABELS, OWN_LOGIN_FAMILIES } from "./connectionsApi";
 
 /** Model ids from a text box: one per line or comma separated, blanks and repeats dropped. */
 export function parseModelIds(text: string): string[] {
@@ -196,6 +198,124 @@ export const AUTH_MODE_HINTS: Record<ConnectionAuthMode, string> = {
     "personal Archestra passthrough key, which names you. Claude only; Discover and Test " +
     "cannot run from the server.",
 };
+/**
+ * How one harness gets model access on an Archestra connection: the connection's key, each
+ * person's own login (their passthrough key), or for Claude on a personal connection the
+ * stored form where the connection's key is its owner's passthrough key.
+ */
+export type FamilyAccess = "virtual_key" | "own_login" | "subscription_passthrough";
+export const FAMILY_ACCESS_LABELS: Record<FamilyAccess, string> = {
+  virtual_key: "API key (the connection's key)",
+  own_login: "Own login (each person's passthrough key)",
+  subscription_passthrough: "Claude subscription (your key on this connection)",
+};
+export const OWN_LOGIN_HINT =
+  "Each person's sessions keep that person's own login on their host. Archestra identifies " +
+  "them by the passthrough key they store under Your passthrough keys; a person without " +
+  "one cannot start a session.";
+
+/** What the access choice of *family* means, shown under its select. */
+export function familyAccessHint(access: FamilyAccess): string {
+  if (access === "own_login") return OWN_LOGIN_HINT;
+  return AUTH_MODE_HINTS[access];
+}
+
+/** The choices offered for *family*: the stored-key subscription form is Claude, personal only. */
+export function familyAccessChoices(
+  draft: ManagedConnectionDraft,
+  family: ConnectionFamily,
+): FamilyAccess[] {
+  const choices: FamilyAccess[] = ["virtual_key", "own_login"];
+  if (family === "claude" && !draft.shared) choices.push("subscription_passthrough");
+  return choices;
+}
+
+/** The families whose access the form asks about: own-login capable ones the draft serves. */
+export function familyAccessRows(draft: ManagedConnectionDraft): ConnectionFamily[] {
+  if (draft.backend !== "archestra") return [];
+  return OWN_LOGIN_FAMILIES.filter((family) => draft.harnesses.includes(family));
+}
+
+export function familyAccess(
+  draft: ManagedConnectionDraft,
+  family: ConnectionFamily,
+): FamilyAccess {
+  if (family === "claude" && draft.authMode === "subscription_passthrough") {
+    return "subscription_passthrough";
+  }
+  return draft.ownLogin.includes(family) ? "own_login" : "virtual_key";
+}
+
+/** The draft after an access change of one family. */
+export function withFamilyAccess(
+  draft: ManagedConnectionDraft,
+  family: ConnectionFamily,
+  access: FamilyAccess,
+): ManagedConnectionDraft {
+  if (access === "subscription_passthrough") {
+    return { ...withAuthMode(draft, "subscription_passthrough"), ownLogin: [] };
+  }
+  const others = draft.ownLogin.filter((f) => f !== family);
+  return {
+    ...draft,
+    authMode: family === "claude" ? "virtual_key" : draft.authMode,
+    ownLogin: access === "own_login" ? [...others, family] : others,
+  };
+}
+
+/** The own-login families a save sends: only ones the draft still serves, on Archestra. */
+export function draftOwnLogin(draft: ManagedConnectionDraft): ConnectionFamily[] {
+  if (draft.backend !== "archestra" || draft.authMode === "subscription_passthrough") return [];
+  return OWN_LOGIN_FAMILIES.filter(
+    (family) => draft.ownLogin.includes(family) && draft.harnesses.includes(family),
+  );
+}
+
+/** One gateway the viewer has, or needs, a passthrough key for. */
+export interface PassthroughKeyRow {
+  origin: string;
+  /** The stored key, or `null` when the viewer has none for this gateway. */
+  stored: PassthroughKey | null;
+  /** Names of the connections that run a harness on own login through this gateway. */
+  connections: string[];
+  families: ConnectionFamily[];
+}
+
+/** The gateways of own-login connections the viewer can use, then any other stored keys. */
+export function passthroughKeyRows(
+  connections: readonly ManagedConnection[],
+  keys: readonly PassthroughKey[],
+): PassthroughKeyRow[] {
+  const rows = new Map<string, PassthroughKeyRow>();
+  const row = (origin: string) => {
+    const found = rows.get(origin) ?? { origin, stored: null, connections: [], families: [] };
+    rows.set(origin, found);
+    return found;
+  };
+  for (const connection of connections) {
+    const ownLogin = connection.own_login ?? [];
+    if (ownLogin.length === 0 || !connection.gateway_origin) continue;
+    const entry = row(connection.gateway_origin);
+    entry.connections.push(connection.name);
+    entry.families = OWN_LOGIN_FAMILIES.filter(
+      (family) => entry.families.includes(family) || ownLogin.includes(family),
+    );
+  }
+  for (const key of keys) row(key.gateway_origin).stored = key;
+  return [...rows.values()].sort((a, b) => a.origin.localeCompare(b.origin));
+}
+
+/** What a person is told about one gateway's key: who needs it, and what happens without it. */
+export function passthroughKeyHint(row: PassthroughKeyRow): string {
+  if (row.connections.length === 0) return "No connection you can use needs this key now.";
+  const harnesses = row.families.map((family) => FAMILY_LABELS[family]).join(" and ");
+  const names = row.connections.join(", ");
+  const needed = `${names} runs ${harnesses} on your own login.`;
+  return row.stored
+    ? needed
+    : `${needed} Add your Archestra passthrough key for this gateway: without it those sessions are refused.`;
+}
+
 export const PASSTHROUGH_KEY_LABEL = "Passthrough virtual key";
 export const PASSTHROUGH_KEY_HINT =
   "Your personal Archestra passthrough virtual key. It identifies you to Archestra and is not " +
@@ -286,7 +406,8 @@ export function withBackend(
   }
   if (backend !== "archestra" && draft.backend === "archestra") {
     const route = draft.route.trim() === ARCHESTRA_ROUTE ? "" : draft.route;
-    return { ...draft, backend, route, agentId: "" };
+    // Only Archestra reads a person's passthrough key.
+    return { ...draft, backend, route, agentId: "", ownLogin: [] };
   }
   return { ...draft, backend };
 }
@@ -304,6 +425,8 @@ export function withAuthMode(
 export interface ManagedConnectionDraft {
   name: string;
   authMode: ConnectionAuthMode;
+  /** Families that run on each person's own login (Archestra only). */
+  ownLogin: ConnectionFamily[];
   gatewayUrl: string;
   backend: ConnectionBackend;
   route: string;
@@ -323,6 +446,7 @@ export function emptyManagedDraft(): ManagedConnectionDraft {
   return {
     name: "",
     authMode: "virtual_key",
+    ownLogin: [],
     gatewayUrl: "",
     backend: "generic",
     route: "",
@@ -345,6 +469,7 @@ export function draftFromConnection(connection: ManagedConnection): ManagedConne
   return {
     name: connection.name,
     authMode: connection.auth_mode ?? "virtual_key",
+    ownLogin: [...(connection.own_login ?? [])],
     gatewayUrl: connection.gateway_url,
     backend: connection.backend,
     route,
@@ -423,6 +548,8 @@ export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectio
   if (draft.shared) body.shared = true;
   // Sent only when set, so a server without the field still accepts a plain create.
   if (draft.authMode !== "virtual_key") body.auth_mode = draft.authMode;
+  const ownLogin = draftOwnLogin(draft);
+  if (ownLogin.length > 0) body.own_login = ownLogin;
   return body;
 }
 
@@ -442,6 +569,12 @@ export function buildPatchBody(
   if (draft.apiKey) body.api_key = draft.apiKey;
   if (draft.budgetKey) body.budget_key = draft.budgetKey;
   else if (draft.clearBudgetKey) body.budget_key = null;
+  const ownLogin = draftOwnLogin(draft);
+  const stored = original?.own_login ?? [];
+  // Sent when changed, also emptied: the server refuses it next to the subscription form.
+  if (ownLogin.join() !== OWN_LOGIN_FAMILIES.filter((f) => stored.includes(f)).join()) {
+    body.own_login = ownLogin;
+  }
   if (draft.authMode !== (original?.auth_mode ?? "virtual_key")) body.auth_mode = draft.authMode;
   return body;
 }

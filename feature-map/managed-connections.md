@@ -52,10 +52,82 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   discovery: only `anthropic:` (or unprefixed) ids are offered to Claude, so
   `github-copilot:claude-x` goes to Copilot only (`served_over_messages` in
   `omnigent/gateway_models.py`).
-- `auth-mode`: **Claude access** (Archestra, personal connections only) is
-  **API key** (default, `auth_mode: virtual_key`: the key is the inference key
-  mapped to an Anthropic API key) or **Claude subscription (your own login)**
-  (`auth_mode: subscription_passthrough`). A subscription connection stores only
+- `own-login`: on an Archestra connection, shared or personal, each of **Claude
+  access** and **Codex access** is **API key (the connection's key)** (default)
+  or **Own login (each person's passthrough key)**, stored as `own_login`, a
+  list with any of `claude` and `codex`. The other harnesses of the same
+  connection keep its key, so one shared connection can serve Codex and Copilot
+  with its virtual key and Claude with each person's own login. The server
+  refuses `own_login` off Archestra, for a harness the connection does not
+  serve, next to `auth_mode: subscription_passthrough`, and for `copilot`.
+  When a session's family is on own login, the session-credential reply carries
+  the session owner's own passthrough key for the connection's gateway origin
+  with `auth_mode: subscription_passthrough`, never the connection's key or
+  another person's; the connection's key is still what Discover, Test and the
+  other harnesses use. An owner without a key gets
+  `{"connected": false, "problem": "passthrough_key_missing"}` and the runner
+  refuses the launch: "...you have no passthrough key for `<gateway>`. Add your
+  Archestra passthrough key under Settings > Connections > Your passthrough
+  keys..." (`omnigent/server/managed_connection_broker.py`,
+  `fetch_managed_connection`). Per harness, each following the setup Archestra
+  generates for that client and the harness's own documentation:
+  - Claude (native and SDK): exactly the `auth-mode` subscription delivery
+    below. Archestra: `claudeCustomHeaders` in
+    `platform/backend/src/services/agent-connection-setup/agents/claude-code.ts`;
+    Claude Code: "Subscriptions and gateways" in
+    https://code.claude.com/docs/en/llm-gateway.
+  - Codex (native and SDK): the generated provider `omnigent_managed` with
+    `base_url = <root>/v1/openai` (plus `/<profile UUID>` when the route names
+    one; `openai_base_url`), `wire_api = "responses"`,
+    `requires_openai_auth = true`, no `env_key`, `http_headers` with
+    `X-Archestra-Agent-Id: openai_codex`, and the passthrough key in
+    `env_http_headers` (`X-Archestra-Virtual-Key` read from
+    `OMNIGENT_MANAGED_CONNECTION_KEY`), so the key is in the process environment
+    and not in a launch argument. The model is sent by its bare name
+    (`openai:gpt-x` as `gpt-x`). Codex then authenticates with its own stored
+    login (ChatGPT or API key): an isolated session keeps the login files it
+    otherwise drops. Archestra: `codexBashSections` and
+    `codexAttributionHeaderLines` in
+    `platform/backend/src/services/agent-connection-setup/agents/codex.ts`
+    (same provider shape, with the key in `http_headers`). Codex:
+    `requires_openai_auth`, `http_headers` and `env_http_headers` of
+    `ModelProviderInfo` in `codex-rs/model-provider-info/src/lib.rs`, and
+    `resolve_provider_auth` in `codex-rs/model-provider/src/auth.rs`
+    (github.com/openai/codex): a provider with `requires_openai_auth` and no
+    `env_key` sends the stored login.
+  - Copilot: not offered. `copilot help providers-env` and
+    `copilot help environment` (Copilot CLI 1.0.124) document a custom provider
+    as used "instead of GitHub Copilot's model routing" with "GitHub
+    authentication isn't required", and no setting forwards the Copilot sign-in
+    to a provider. Archestra's Copilot passthrough (`copilotGithubLinkBash` in
+    `.../agents/copilot-cli.ts`) instead puts a GitHub OAuth token in the
+    provider API key, taken from another tool's token file
+    (`~/.config/github-copilot/apps.json`) or a device flow under a VS Code
+    client identity; Omnigent has no such credential handling, so Copilot
+    keeps using the connection's key.
+- `passthrough-keys`: **Your passthrough keys** on Settings > Connections lists
+  the gateway of every connection the person can use that has a harness on own
+  login, and any other key they stored. Each row takes the person's Archestra
+  passthrough virtual key for that gateway origin (`scheme://host[:port]`),
+  with **Save key**, **Replace key** and **Remove key**; a gateway without a
+  key says its sessions are refused. Archestra's docs
+  (`docs/pages/llm-proxy/authentication/index.md`, "Passthrough Virtual Keys"):
+  the key "only says who you are" and "belongs to one person". Keys are stored
+  in the encrypted credential store under the person's own user id
+  (`omnigent/passthrough_keys.py`), returned only masked, and read only for
+  that person's own sessions: no other user and no admin can list, use or
+  delete them, and a scoped connections API token does not reach the routes.
+  Saving or removing a key restarts that person's idle sessions that sent it
+  (own-login families of connections on that gateway); a session mid-turn
+  finishes on the old key, and other people's sessions are untouched.
+- `auth-mode`: the stored-key form of Claude own login, kept for connections
+  created before `own-login` and for API clients that send `auth_mode`:
+  **Claude subscription (your key on this connection)**, personal Archestra
+  connections only (`auth_mode: subscription_passthrough`; default
+  `auth_mode: virtual_key`). It behaves as `own_login: ["claude"]` whose
+  passthrough key is the connection's own `api_key` instead of a key under
+  Your passthrough keys, so it keeps working unchanged after an upgrade and
+  reports `own_login: []`. A subscription connection stores only
   the person's Archestra passthrough key (the `api_key` field), serves Claude
   only and delivers `ANTHROPIC_BASE_URL` plus `ANTHROPIC_CUSTOM_HEADERS`
   (`X-Archestra-Agent-Id: anthropic_claude_code` and
@@ -147,6 +219,10 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 - `api`: `POST /v1/managed-connections/{id}/discover` and
   `POST /v1/managed-connections/{id}/test` with
   `{"model", "api": "responses"|"chat"|"messages", "confirm": true}`.
+  `own_login` on `POST` and `PATCH /v1/managed-connections`. A person's own
+  keys: `GET /v1/connection-passthrough-keys`, `PUT` with
+  `{"gateway_url", "key"}` and `DELETE /v1/connection-passthrough-keys/{id}`;
+  `PUT` and `DELETE` carry `sessions`.
 
 ### Configure a managed connection
 
@@ -203,6 +279,10 @@ Unit coverage:
 - Routes and the release flag: `tests/server/routes/test_managed_connection_discovery_api.py`.
 - Session restart and stop on key change, delete and unbind:
   `tests/server/routes/test_fork_connection_session_sweep.py`.
+- Own login and passthrough keys (store, isolation between users, validation,
+  credential reply, stored subscription connections, sweep, Codex delivery):
+  `tests/server/routes/test_fork_passthrough_keys.py`,
+  `web/src/lib/connectionsOwnLogin.test.ts`.
 - Form flow: `web/src/components/connections/connections.test.tsx`,
   `web/src/lib/connectionsForm.test.ts`.
 
@@ -221,6 +301,12 @@ When a turn fails:
   inference field holds a personal platform API key, or a virtual key with no
   providers or subscriptions mapped. Put the virtual chat key there; the
   personal platform key belongs in Reporting API key.
+- A session refuses to start with "you have no passthrough key for
+  `<gateway>`": the connection runs that harness on own login. The session
+  owner adds their own key under Settings > Connections > Your passthrough
+  keys; the connection's key and other people's keys are never used instead.
+- Codex on own login answers 401 from the gateway: Codex has no login on that
+  host (`codex login`), or Archestra rejected the passthrough key.
 - A Claude test on Archestra fails with `not_served` or an auth error: the key
   has no Anthropic provider mapped. Claude calls `<root>/v1/anthropic`, not the
   model router.

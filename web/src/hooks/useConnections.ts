@@ -8,14 +8,18 @@ import {
   type ConnectionFamily,
   type ManagedConnection,
   type ModelTestApi,
+  type PassthroughKey,
   type ManagedConnectionCreate,
   type ManagedConnectionPatch,
   type ProjectConnectionBody,
   clearProjectConnection,
   createManagedConnection,
   deleteManagedConnection,
+  deletePassthroughKey,
   discoverManagedConnectionModels,
   listManagedConnections,
+  listPassthroughKeys,
+  setPassthroughKey,
   setProjectConnection,
   testManagedConnectionModel,
   updateManagedConnection,
@@ -69,6 +73,35 @@ export function useDeleteManagedConnection() {
   return useMutation({
     mutationFn: (id: string) => deleteManagedConnection(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: MANAGED_CONNECTIONS_KEY }),
+  });
+}
+
+export const PASSTHROUGH_KEYS_KEY = ["connection-passthrough-keys"] as const;
+
+/** The viewer's own passthrough keys, one per Archestra gateway. */
+export function usePassthroughKeys(enabled = true) {
+  return useQuery<PassthroughKey[]>({
+    queryKey: PASSTHROUGH_KEYS_KEY,
+    queryFn: listPassthroughKeys,
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useSetPassthroughKey() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ gatewayUrl, key }: { gatewayUrl: string; key: string }) =>
+      setPassthroughKey(gatewayUrl, key),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PASSTHROUGH_KEYS_KEY }),
+  });
+}
+
+export function useDeletePassthroughKey() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deletePassthroughKey(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PASSTHROUGH_KEYS_KEY }),
   });
 }
 
