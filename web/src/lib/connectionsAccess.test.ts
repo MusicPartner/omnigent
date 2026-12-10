@@ -9,6 +9,7 @@ import {
 } from "./connectionsApi";
 import {
   accessHint,
+  autoModelFamilies,
   accessSummary,
   allowedAccessModes,
   buildCreateBody,
@@ -371,5 +372,20 @@ describe("your keys", () => {
     expect(accessHint("personal_key", "Gemini", "gemini" as never)).toMatch(
       /providers and subscriptions mapped to it/,
     );
+  });
+});
+
+describe("autoModelFamilies", () => {
+  it("drops families that moved off the connection key since the stored result", () => {
+    const connection: ManagedConnection = {
+      ...stored,
+      auto_models: {
+        status: "failed",
+        families: ["claude", "codex", "copilot"],
+        message: "x",
+        checked_at: 0,
+      },
+    };
+    expect(autoModelFamilies(connection)).toEqual(["codex"]);
   });
 });

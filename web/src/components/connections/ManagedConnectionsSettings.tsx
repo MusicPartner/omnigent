@@ -67,6 +67,7 @@ import {
   connectionKeyFamilies,
   draftAccess,
   draftFromConnection,
+  autoModelFamilies,
   draftInferenceUrl,
   emptyManagedDraft,
   familyLabel,
@@ -554,13 +555,17 @@ function ConnectionRow({
             </>
           ) : null}
         </span>
-        {connection.auto_models && connection.auto_models.status !== "ok" && (
-          <span className="text-amber-600 text-sm dark:text-amber-400">
-            No automatic model for{" "}
-            {connection.auto_models.families.map((f) => familyLabel(capabilities, f)).join(", ")}:{" "}
-            {connection.auto_models.message}
-          </span>
-        )}
+        {connection.auto_models &&
+          connection.auto_models.status !== "ok" &&
+          autoModelFamilies(connection).length > 0 && (
+            <span className="text-amber-600 text-sm dark:text-amber-400">
+              No automatic model for{" "}
+              {autoModelFamilies(connection)
+                .map((f) => familyLabel(capabilities, f))
+                .join(", ")}
+              : {connection.auto_models.message}
+            </span>
+          )}
       </div>
       {canChange && (
         <div className="flex shrink-0 gap-1">

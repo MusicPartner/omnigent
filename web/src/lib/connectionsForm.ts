@@ -292,6 +292,14 @@ export function draftAccessBody(
   return access;
 }
 
+/** The automatic-model families still on the connection key; a stored result can predate an access change. */
+export function autoModelFamilies(connection: ManagedConnection): ConnectionFamily[] {
+  const families = connection.auto_models?.families ?? [];
+  return families.filter(
+    (family) => (connection.access?.[family] ?? "connection_key") === "connection_key",
+  );
+}
+
 /** The served families whose sessions send the connection's own Inference API key. */
 export function connectionKeyFamilies(draft: ManagedConnectionDraft): ConnectionFamily[] {
   if (draft.storedPassthroughKey) return [];

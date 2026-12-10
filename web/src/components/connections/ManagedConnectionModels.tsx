@@ -28,6 +28,7 @@ import type {
   ModelTestResult,
 } from "@/lib/connectionsApi";
 import {
+  autoModelFamilies,
   ACCESS_MODE_LABELS,
   type DraftModel,
   type FamilyModelSource,
@@ -274,6 +275,7 @@ export function ManagedConnectionModels({
   const [removed, setRemoved] = useState<string[]>([]);
   const [newModel, setNewModel] = useState("");
   const auto = connection?.auto_models;
+  const autoFamilies = connection ? autoModelFamilies(connection) : [];
   const blocked = gatewayCallsBlocked(connection, unsaved);
   const canDiscover = sources.some((source) => source.usable);
   // The harnesses whose key listed models in the last discovery.
@@ -352,14 +354,13 @@ export function ManagedConnectionModels({
             {blocked && (canDiscover || !connection) && (
               <p className="text-muted-foreground text-sm">{blocked}</p>
             )}
-            {auto && auto.status !== "ok" && (
+            {auto && auto.status !== "ok" && autoFamilies.length > 0 && (
               <p
                 className="text-amber-600 text-sm dark:text-amber-400"
                 data-testid="mc-auto-status"
               >
-                No automatic model for {auto.families.map((f) => familyLabel(labels, f)).join(", ")}
-                : {auto.message.replace(/\.?$/, ".")} Those harnesses run on their own default
-                model.
+                No automatic model for {autoFamilies.map((f) => familyLabel(labels, f)).join(", ")}:{" "}
+                {auto.message.replace(/\.?$/, ".")} Those harnesses run on their own default model.
               </p>
             )}
             {auto && auto.status === "ok" && auto.message && (
