@@ -143,6 +143,19 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "its fake Popen spawns the POSIX sleep command",
     ),
     MarkerEntry(
+        "tests/host/test_connect.py::test_handle_stop_closes_chrome_tabs_only_when_the_session_ends",
+        "posix_only",
+        "its fake runner is the POSIX sleep command, which the Windows process-tree stop "
+        "waits 30 s on; the thread timeout then kills the whole pytest process",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::"
+        "test_initial_runner_poll_keeps_loop_responsive_and_cancellation_safe",
+        "posix_only",
+        "its fake runner is the POSIX sleep command, which the Windows process-tree stop "
+        "waits 30 s on; the thread timeout then kills the whole pytest process",
+    ),
+    MarkerEntry(
         "tests/host/test_connect.py::test_handle_runner_status_alive_for_running_process",
         "posix_only",
         "its fake Popen spawns the POSIX sleep command",
@@ -2330,6 +2343,7 @@ _FIRST_DELIVERY_DONE_FILES = frozenset(
         "test_claude_native_prompt_refusal_typed.py",
         "test_claude_native_shell_mode_draft.py",
         "test_input_guard_diagnostics.py",
+        "test_claude_native_slow_ready.py",
     )
 )
 
@@ -2676,5 +2690,29 @@ MARKER_ENTRIES = (
         "[fifo-unusable]",
         "posix_only",
         "creates a fifo with os.mkfifo, which Windows lacks",
+    ),
+    MarkerEntry(
+        f"{_CN}test_caller_settings.py::"
+        "test_merge_keeps_order_bridge_controls_and_caller_status_metadata",
+        "posix_only",
+        "asserts the POSIX status-line shim, which Windows rewrites to a python -I -m argv",
+    ),
+    MarkerEntry(
+        f"{_CN}test_caller_settings.py::"
+        "test_terminal_composition_keeps_baseline_and_isolates_outputs",
+        "posix_only",
+        "asserts POSIX mode 0o600, a #! script, os.openpty and a backslash path in `env -S`",
+    ),
+    MarkerEntry(
+        f"{_CN}test_claude_native_settings_validation.py::"
+        "test_validator_preserves_selected_environment_wrapper_and_policy",
+        "posix_only",
+        "models POSIX `env` wrappers, /bin and /opt executables and a `/` read root; "
+        "Windows launches Claude directly",
+    ),
+    MarkerEntry(
+        "tests/terminals/test_registry.py::test_stale_liveness_cleanup_preserves_real_replacement",
+        "posix_only",
+        "asserts the tmux socket file exists; a psmux socket is never a file",
     ),
 )

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from asyncio import wait_for
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -309,6 +310,7 @@ class PsmuxTerminalInstance(TerminalInstance):
             config_path = self.private_dir / "psmux.conf"
             config_path.write_text("set-option -gq remain-on-exit on\n", encoding="utf-8")
             base_cmd = [psmux_executable(), "-f", str(config_path), "-S", str(self.socket_path)]
+        exec_started_at = time.monotonic()
         proc = await asyncio.create_subprocess_exec(
             *base_cmd,
             *launch,
@@ -327,6 +329,7 @@ class PsmuxTerminalInstance(TerminalInstance):
             raise RuntimeError(
                 f"psmux launch timed out after {_PSMUX_LAUNCH_TIMEOUT_S:.0f}s"
             ) from None
+        self.tmux_exec_ms = round((time.monotonic() - exec_started_at) * 1000)
         if proc.returncode != 0:
             raise RuntimeError(
                 f"psmux launch failed (rc={proc.returncode}): "

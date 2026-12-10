@@ -48,6 +48,7 @@ def test_relay_close_unlinks_only_for_the_owning_token(
         relay_info={"url": "http://h:1", "token": "mine"},
         tool_executor=lambda *_a, **_k: None,  # type: ignore[arg-type]
         closed=threading.Event(),
+        managed_memory_tools=frozenset(),
     )
     relay.close()
     assert relay_file.exists() is kept

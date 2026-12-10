@@ -224,12 +224,18 @@ def test_post_pass_rewrites_the_memory_permission_hook_to_argv(
     """The curl-only grant hook under PreToolUse must not trip the fail-closed gate."""
     bridge_dir = tmp_path / "bridge dir"
     posix = _build(bridge_dir, monkeypatch, windows=False, chain=None)
-    [posix_group] = [group for group in posix["hooks"]["PreToolUse"] if "matcher" in group]
+    [posix_group] = [
+        group for group in posix["hooks"]["PreToolUse"] if "memory_" in group.get("matcher", "")
+    ]
     assert "/hook/claude/memory-permission" in posix_group["hooks"][0]["command"]
 
     result = windows_hook_settings(posix, python=_PYTHON, bridge_dir=bridge_dir)
 
-    [group] = [group for group in result["hooks"]["PreToolUse"] if "matcher" in group]
+    [group] = [
+        group
+        for group in result["hooks"]["PreToolUse"]
+        if group.get("matcher") == posix_group["matcher"]
+    ]
     assert group["matcher"] == posix_group["matcher"]
     assert group["hooks"] == [
         command_hook(
