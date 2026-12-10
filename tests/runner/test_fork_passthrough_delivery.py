@@ -246,6 +246,12 @@ def test_codex_native_on_passthrough_keeps_its_login_and_sends_the_key_as_a_head
     assert codex_env(connection) == {CODEX_KEY_ENV: PASS}
 
 
+def test_codex_on_passthrough_without_an_openai_proxy_is_refused() -> None:
+    # Never fall back to the model router with the person's own Codex login.
+    with pytest.raises(ProjectConnectionError, match="no OpenAI proxy"):
+        codex_config_overrides(_delivered(passthrough=True, openai_base_url=""))
+
+
 def test_codex_native_on_the_inference_key_sends_the_key_as_its_bearer() -> None:
     connection = _delivered(passthrough=False)
     _assert_codex_inference(codex_config_overrides(connection))

@@ -50,7 +50,7 @@ def _token_in(path: Path) -> str | None:
     """The ``oauth_token`` of the first ``github.com`` entry of *path* that has one."""
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None

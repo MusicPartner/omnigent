@@ -272,3 +272,10 @@ def test_acp_string_raw_input_is_patch_text() -> None:
         {"path": "a"},
     )
     assert patch_text_call({"toolCall": {"rawInput": ""}}, ("x", {})) == ("x", {})
+
+
+def test_only_ascii_letters_fold_case() -> None:
+    """NTFS keeps a non-ASCII look-alike apart: the Kelvin sign is not ``k``."""
+    root = "Q:\\work\\repo"
+    assert session_workspace.relative_path_inside(root, "q:\\WORK\\repo\\a.txt") == "a.txt"
+    assert session_workspace.relative_path_inside(root, "Q:\\wor\u212a\\repo\\a.txt") is None

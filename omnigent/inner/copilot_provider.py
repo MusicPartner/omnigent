@@ -172,12 +172,16 @@ def cli_provider_env(provider: CopilotProvider, model: str | None) -> dict[str, 
 
 
 def take_provider(environ: MutableMapping[str, str]) -> CopilotProvider | None:
-    """Read the provider handoff and remove the key from *environ*.
+    """Read the provider handoff and remove it from *environ*.
+
+    Both variables go: the headers can carry a passthrough key, and the harness hands its
+    environment to the CLI and the agent's tools.
 
     :param environ: The harness process environment (``os.environ``).
     """
     provider = provider_from_env(environ)
     environ.pop(KEY_ENV, None)
+    environ.pop(PROVIDER_ENV, None)
     return provider
 
 

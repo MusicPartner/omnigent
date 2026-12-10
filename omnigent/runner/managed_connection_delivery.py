@@ -500,8 +500,11 @@ def codex_config_overrides(
     if connection.subscription:
         # Own login: Codex authenticates with its stored ChatGPT or API-key login
         # (requires_openai_auth) and names the person with a header read from the env.
+        if not connection.openai_base_url:
+            # Never send the person's own login to the model router instead.
+            raise _unavailable("the server named no OpenAI proxy for it")
         access = (
-            f"base_url={json.dumps(connection.openai_base_url or connection.base_url)},"
+            f"base_url={json.dumps(connection.openai_base_url)},"
             "requires_openai_auth=true,"
             f"env_http_headers={{{json.dumps(PASSTHROUGH_KEY_HEADER)}={json.dumps(CODEX_KEY_ENV)}}},"
             + _http_headers_toml([ARCHESTRA_CODEX_AGENT, *connection.headers])

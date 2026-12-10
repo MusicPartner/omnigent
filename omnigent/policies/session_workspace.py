@@ -80,17 +80,22 @@ def _posix_parts(path: str) -> list[str] | None:
     return [part for part in posixpath.normpath(path).split("/") if part]
 
 
+def _ascii_fold(part: str) -> str:
+    """Lower-case ASCII letters only: NTFS keeps non-ASCII look-alikes (the Kelvin sign) apart."""
+    return "".join(ch.lower() if ch.isascii() else ch for ch in part)
+
+
 def _relative(root: str, path: str, *, windows: bool) -> str | None:
     """Lexically express *path* relative to *root* with ``/``; ``None`` when outside."""
     if windows:
         root_split, path_split = _windows_parts(root), _windows_parts(path)
         if root_split is None or path_split is None:
             return None
-        if root_split[0].lower() != path_split[0].lower():
+        if _ascii_fold(root_split[0]) != _ascii_fold(path_split[0]):
             return None
         root_parts, path_parts = root_split[1], path_split[1]
-        folded = [part.lower() for part in path_parts[: len(root_parts)]]
-        inside = folded == [part.lower() for part in root_parts]
+        folded = [_ascii_fold(part) for part in path_parts[: len(root_parts)]]
+        inside = folded == [_ascii_fold(part) for part in root_parts]
     else:
         posix_root, posix_path = _posix_parts(root), _posix_parts(path)
         if posix_root is None or posix_path is None:

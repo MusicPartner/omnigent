@@ -95,10 +95,11 @@ def test_the_cli_environment_names_the_gateway_and_model() -> None:
     }
 
 
-def test_taking_the_provider_removes_the_key_from_the_environment() -> None:
+def test_taking_the_provider_removes_the_whole_handoff_from_the_environment() -> None:
+    # The headers can carry a passthrough key; the SDK hands its environment to its tools.
     environ = _handoff()
     assert take_provider(environ) is not None
-    assert KEY_ENV not in environ
+    assert KEY_ENV not in environ and PROVIDER_ENV not in environ
 
 
 async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
