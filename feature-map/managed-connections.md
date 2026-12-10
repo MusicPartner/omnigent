@@ -1,7 +1,7 @@
 # Managed connections (Windows fork)
 
 A managed connection gives a project's sessions model access through a gateway
-whose key stays on the server. It is behind the `project_connections` release
+whose keys stay on the server. It is behind the `project_connections` release
 flag (default off). Settings > Connections creates and edits connections; a
 project's settings bind one per harness (Claude, Codex, Copilot).
 
@@ -9,49 +9,41 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 
 - `save`: the form's sections, in order. **Connection**: name, backend
   (`generic`, `litellm`, `archestra`), gateway URL, route and, for Archestra, an
-  optional agent ID; it shows the URL sessions call. **Access**: see `access`.
-  **Keys**: the **Inference API key** (a virtual chat key used for model
-  discovery and inference, not a personal platform key), shown and required only
-  while a harness uses the connection key; otherwise the group says the
-  connection stores none and the server does not ask for `api_key`. **Models**
-  and **Test** follow, then **Usage reporting (optional)** (see `reporting`) and
-  the Save and Cancel buttons, which are the form's last element. Keys are
-  write-only and shown masked; the connection row shows each harness's access
-  ("Claude: own login · Codex: connection key · Copilot: personal chat key") and
-  names each key. The API keeps the field names `api_key` (inference) and
-  `budget_key` (reporting) and adds read-only `base_url`, `access` and
-  `api_key_kind`.
+  optional agent ID; it shows the URL sessions call. **Harnesses**: the harnesses
+  the connection serves, and on a personal Archestra connection which of them are
+  passthrough (see `passthrough`). **Keys**: the **Inference API key** (`api_key`,
+  a virtual chat key used for model discovery, tests and inference, not a personal
+  platform key) and the **Passthrough key** (`passthrough_key`). Each key is shown
+  and required only while a selected harness sends it; a stored key that no
+  harness sends is kept and never sent. **Models** and **Test** follow, then
+  **Usage reporting (optional)** (see `reporting`) and the Save and Cancel buttons,
+  which are the form's last element. Keys are write-only and shown masked. The
+  API keeps the field names `api_key`, `passthrough_key` (inference and
+  passthrough, masked on read) and `budget_key` (reporting), and adds read-only
+  `base_url` and `passthrough_families`.
 - `reporting`: the **Reporting API key** sits in a collapsed **Usage reporting
   (optional)** area, not next to the required key. The server reads it in one
-  place: Archestra model details during Discover
-  (`_archestra_catalog` in `omnigent/gateway_discovery.py`), whichever key lists
-  the models, so it also serves harnesses on personal chat keys. On LiteLLM the
-  key is stored and never read by the server. The area shows for Archestra while
-  a harness can be discovered (connection key or personal chat key), for LiteLLM
-  while a harness uses the connection key, and never for a generic gateway or a
-  connection whose harnesses are all on own login.
+  place: Archestra model details during Discover (`_archestra_catalog` in
+  `omnigent/gateway_discovery.py`). On LiteLLM the key is stored and never read by
+  the server. The area shows only while a harness uses the Inference API key, and
+  never for a generic gateway.
 - `archestra-route`: an empty route on an `archestra` connection means
   `/v1/model-router` on the server, for discovery, tests and sessions, unless
   the gateway URL already ends in a `/v1` path. The form prefills that route.
   An agent ID is stored in the route as `/v1/model-router/<agent ID>`, so the
   API and stored connections stay compatible.
-- `discover`: models are per harness, and each harness is listed with the key
-  its sessions send. **Discover models** makes one gateway call per distinct
-  key: the connection's Inference API key for the harnesses on it, and the
-  signed-in person's own personal chat key for each harness on personal keys. A
-  harness on own login is not listed (the server holds no login), nor one whose
-  personal chat key the person has not stored; the form says so per harness and
-  model names can be added by hand. A model is offered only to the harnesses
-  whose key listed it: a model the connection key lists cannot be ticked for a
-  harness that was listed with another key. The reply's `sources` names, per
-  harness, the key used (`connection` or `personal`) or why none was. Discover
-  is hidden when the person has no key for any harness. Discover and Test use
-  the saved connection, so they are off until a changed URL, route, agent ID,
-  key or access is saved. Each model shows its vendor family, wire API
-  (Responses or Chat Completions), tools, vision and reasoning, and the
-  harnesses it suits: Codex takes Responses models, Claude takes `claude-*`
-  models, Copilot takes any model with a known API. Discovery reads metadata
-  only.
+- `discover`: models are listed with the Inference API key, for the harnesses
+  that send it. **Discover models** makes one gateway call with `api_key`. A
+  harness on passthrough is not listed (the server holds no login for it, and the
+  passthrough key only names the person), and a connection with no harness on the
+  Inference API key has no list to discover. A model is offered only to the
+  harnesses the listing covers; a model added by hand for a passthrough harness is
+  not reported as gone. Discover and Test use the saved connection, so they are
+  off until a changed URL, route, agent ID, key or harness set is saved. Each
+  model shows its vendor family, wire API (Responses or Chat Completions), tools,
+  vision and reasoning, and the harnesses it suits: Codex takes Responses models,
+  Claude takes `claude-*` models, Copilot takes any model with a known API.
+  Discovery reads metadata only.
 - `select`: tick the models each harness may use and pick each harness's
   default. Save stores them in the connection's `models`. A rediscovery keeps
   the selection and drops models the gateway no longer lists, after a
@@ -59,11 +51,10 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   listed stays.
 - `test`: the **Test** section sends one short prompt to the chosen model over the
   chosen API when you press **Send test** (it may cost tokens). It tests as one
-  harness (`family` in the request) with the key that harness sends, names that
-  key before sending and in the result ("Tested with your personal chat key"),
-  and is off for a harness on own login or without a key of the person's. For a
-  Claude model the default is the Anthropic Messages call Claude Code makes, at
-  `<anthropic base URL>/v1/messages` (see `claude-endpoint`).
+  harness (`family` in the request) with the Inference API key, and is off for a
+  harness on passthrough. For a Claude model the default is the Anthropic Messages
+  call Claude Code makes, at `<anthropic base URL>/v1/messages` (see
+  `claude-endpoint`).
 - `claude-endpoint`: Claude Code gets its own base URL and model name from the
   server (`anthropic_base_url` and each model's `anthropic_id` in the delivered
   connection; `anthropic_base_url` and `anthropic_model_name` in
@@ -79,67 +70,32 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   discovery: only `anthropic:` (or unprefixed) ids are offered to Claude, so
   `github-copilot:claude-x` goes to Copilot only (`served_over_messages` in
   `omnigent/gateway_models.py`).
-- `access`: the **Access** block has one row per harness family the server
-  lists: a checkbox (the connection serves it) and a select with only the access
-  modes the server allows, each with a one-line hint for that harness. The modes,
-  stored per family in `access`:
-  - `connection_key` (default): the harness sends the connection's Inference
-    API key.
-  - `own_login`: the harness keeps each person's own login on their host, and
-    that person's passthrough key only identifies them to Archestra. Claude and
-    Codex on Archestra; delivery below.
-  - `personal_key`: the harness sends the session owner's own personal chat key
-    as its inference key, delivered exactly like a connection key
-    (`ANTHROPIC_AUTH_TOKEN`, the Codex provider's `env_key`, the Copilot
-    provider key for the SDK and the CLI). The gateway then uses the providers
-    and subscriptions mapped to that person's key: an Anthropic key or
-    subscription, a ChatGPT/Codex subscription, a GitHub Copilot subscription.
-    This is how Copilot runs on a person's own subscription. Source: the
-    organisation's LLM Manager documentation ("Personal chat key and Centrally
-    supplied chat key follow the same flow", "configure the virtual chat key's
-    explicit subscription mappings", and the glossary entries Inference API key
-    and Provider subscription credential): a person imports their local GitHub
-    Copilot or ChatGPT/Codex sign-in into the gateway as their subscription
-    credential, mapped to their personal virtual chat key, and a client that
-    sends that key as its normal inference key runs on that subscription.
-  The server owns the matrix (`ACCESS_CAPABILITIES` in
-  `omnigent/gateway_models.py`) and serves it at `GET /v1/connection-capabilities`
-  (families with labels, modes, the key kind each mode needs, and per backend
-  and family the allowed modes), so the form renders whatever it reports and a
-  new harness or mode is a server change:
-
-  | Backend | Claude | Codex | Copilot |
-  | --- | --- | --- | --- |
-  | `generic` | connection key | connection key | connection key |
-  | `litellm` | connection key, personal key | connection key, personal key | connection key, personal key |
-  | `archestra` | connection key, own login, personal key | connection key, own login, personal key | connection key, personal key |
-
-  LiteLLM takes `personal_key` because a LiteLLM per-person virtual key is
-  delivered the same way; a generic gateway has no per-person key the server
-  knows of. The server refuses a mode outside the matrix, and a mode for a
-  harness the connection does not serve. `access` in a request names every
-  served family's mode (one left out uses the connection key). Older clients
-  keep working: `own_login` (a list) sets the own-login families and keeps the
-  personal-key ones, the reply still carries `own_login`, and a connection
-  stored with only `own_login` reads as that access.
-  When a session's family is on a personal mode, the session-credential reply
-  carries the session owner's own key for that family and the connection's
-  gateway origin, never the connection's key or another person's: with
-  `auth_mode: subscription_passthrough` on own login, `virtual_key` on personal
-  keys. An owner without the key gets `{"connected": false, "problem":
-  "passthrough_key_missing" | "personal_key_missing"}` and the runner refuses
-  the launch (see `refusal`) (`omnigent/server/managed_connection_broker.py`,
-  `fetch_managed_connection`). Own-login delivery per harness, each following
-  the setup Archestra generates for that client and the harness's own
-  documentation:
-  - Claude (native and SDK): exactly the `auth-mode` subscription delivery
-    below. Archestra: `claudeCustomHeaders` in
+- `passthrough`: a personal Archestra connection can name passthrough harnesses
+  (`passthrough_families`, a subset of `harnesses`). A passthrough harness keeps
+  its own login on the host and sends the connection's `passthrough_key` only to
+  name the person to Archestra (`X-Archestra-Virtual-Key`). Claude, Codex and
+  Copilot are the only harnesses that can take it, and only on a personal
+  Archestra connection: a shared connection cannot hold one because the key names
+  one person, and LiteLLM and generic gateways take none. Every other harness
+  sends the Inference API key (`api_key`). The two keys are never used in each
+  other's place. A save is refused for passthrough on a shared or non-Archestra
+  connection, for a family not in `harnesses`, and for a required key left out
+  ("passthrough_key is required: ..." or "api_key is required: ...")
+  (`omnigent/managed_connections.py`). Delivery per primary harness:
+  - Claude (native and SDK): keeps its claude.ai login. `ANTHROPIC_BASE_URL` is
+    the Archestra Anthropic endpoint and `ANTHROPIC_CUSTOM_HEADERS` carries
+    `X-Archestra-Agent-Id: anthropic_claude_code` and
+    `X-Archestra-Virtual-Key: <passthrough key>`; no token is set. Archestra:
+    `claudeCustomHeaders` in
     `platform/backend/src/services/agent-connection-setup/agents/claude-code.ts`;
     Claude Code: "Subscriptions and gateways" in
-    https://code.claude.com/docs/en/llm-gateway.
-  - Codex (native and SDK): the generated provider `omnigent_managed` with
-    `base_url = <root>/v1/openai` (plus `/<profile UUID>` when the route names
-    one; `openai_base_url`), `wire_api = "responses"`,
+    https://code.claude.com/docs/en/llm-gateway (a base URL alone keeps the
+    subscription). The header block and endpoint are pinned in the session's
+    private `--settings` file (`claude_settings_env` in
+    `omnigent/runner/managed_connection_delivery.py`).
+  - Codex (native and SDK): keeps its own login through the generated provider
+    `omnigent_managed` with `base_url = <root>/v1/openai` (plus `/<profile UUID>`
+    when the route names one; `openai_base_url`), `wire_api = "responses"`,
     `requires_openai_auth = true`, no `env_key`, `http_headers` with
     `X-Archestra-Agent-Id: openai_codex`, and the passthrough key in
     `env_http_headers` (`X-Archestra-Virtual-Key` read from
@@ -149,80 +105,56 @@ project's settings bind one per harness (Claude, Codex, Copilot).
     login (ChatGPT or API key): an isolated session keeps the login files it
     otherwise drops. Archestra: `codexBashSections` and
     `codexAttributionHeaderLines` in
-    `platform/backend/src/services/agent-connection-setup/agents/codex.ts`
-    (same provider shape, with the key in `http_headers`). Codex:
-    `requires_openai_auth`, `http_headers` and `env_http_headers` of
+    `platform/backend/src/services/agent-connection-setup/agents/codex.ts`.
+    Codex: `requires_openai_auth`, `http_headers` and `env_http_headers` of
     `ModelProviderInfo` in `codex-rs/model-provider-info/src/lib.rs`, and
     `resolve_provider_auth` in `codex-rs/model-provider/src/auth.rs`
     (github.com/openai/codex): a provider with `requires_openai_auth` and no
     `env_key` sends the stored login.
-  - Copilot: own login is not offered. `copilot help providers-env` and
-    `copilot help environment` (Copilot CLI 1.0.124) document a custom provider
-    as used "instead of GitHub Copilot's model routing" with "GitHub
-    authentication isn't required", and no setting forwards the Copilot sign-in
-    to a provider. Archestra's Copilot passthrough (`copilotGithubLinkBash` in
-    `.../agents/copilot-cli.ts`) instead puts a GitHub OAuth token in the
-    provider API key, taken from another tool's token file
-    (`~/.config/github-copilot/apps.json`) or a device flow under a VS Code
-    client identity; Omnigent has no such credential handling. A person's
-    Copilot subscription is reached with `personal_key` instead.
-- `your-keys`: **Your keys** on Settings > Connections holds the person's own
-  keys, keyed by gateway origin (`scheme://host[:port]`), harness family and
-  kind: a **passthrough key** (own login) or a **personal chat key**. It shows
-  one key field per harness that a connection the person can use runs on a
-  personal mode, with **Save key**, **Replace key** and **Remove key**, plus any
-  other key they stored; a key that is missing says its sessions are refused.
-  **Add a key** stores one ahead of time: the gateway is chosen from the
-  Archestra and LiteLLM connections the person can see, or typed as a URL, then
-  the harness and the key kind that harness takes there. Archestra's docs
-  (`docs/pages/llm-proxy/authentication/index.md`, "Passthrough Virtual Keys"):
-  a passthrough key "only says who you are" and "belongs to one person". Keys
-  are stored in the encrypted credential store under the person's own user id
-  (`omnigent/person_keys.py`), returned only masked, and read only for that
-  person's own sessions, discovery and tests: no other user and no admin can
-  list, use or delete them, and a scoped connections API token does not reach
-  the routes. A passthrough key stored before per-harness keys (one per gateway,
-  no family) is not migrated: it keeps serving every harness on own login at
-  that gateway until the person stores a key for that harness, and the section
-  shows it with **Remove key**. Saving or removing a key restarts only that
-  person's idle sessions that send it (the family and mode it serves, on
-  connections at that gateway); a session mid-turn finishes on the old key, and
-  other people's sessions are untouched.
-- `refusal`: a session whose owner lacks the key its access mode needs is
-  refused at launch, never started on the connection's key or an ambient
-  credential: "Codex on this project's connection uses your personal chat key,
-  and you have no personal chat key for `<gateway>`. Add your Codex personal
-  chat key under Settings > Connections > Your keys...". The message reaches the
+  - Copilot (SDK and CLI): the provider is Archestra's GitHub Copilot route,
+    `<root>/v1/github-copilot` (with `/<profile UUID>` when the route names one;
+    `copilot_base_url`). The provider key is the host's own GitHub Copilot OAuth
+    token, and the headers are `X-Archestra-Agent-Id: github_copilot_cli` and
+    `X-Archestra-Virtual-Key: <passthrough key>`. The runner reads the token only
+    from the `github.com` entry of `apps.json` (or `hosts.json`) in the
+    `github-copilot` config directory (`%LOCALAPPDATA%` on Windows,
+    `~/.config` elsewhere) when the harness starts. It goes only into that
+    harness's environment: the server never receives, stores or logs it
+    (`omnigent/runner/copilot_github_token.py`,
+    `copilot_passthrough_provider` in `omnigent/runner/managed_connection_delivery.py`).
+    Archestra: `copilotGithubLinkBash` in
+    `platform/backend/src/services/agent-connection-setup/agents/copilot-cli.ts`;
+    Copilot CLI: `copilot help providers-env` (Copilot CLI 1.0.124).
+  - Every other harness (Claude, Codex, Copilot not on passthrough) sends the
+    Inference API key as before.
+- `refusal`: a session whose connection stores no key of the kind its harness
+  sends is refused at launch, never started on another key or an ambient
+  credential. The messages name the key to add: "Claude on this project's
+  connection keeps your own login and needs a passthrough key, and the connection
+  has none. Add the passthrough key under Settings > Connections, then start the
+  session again." (or "... needs an Inference API key ..."). A Copilot session on
+  passthrough on a host with no GitHub Copilot sign-in is refused with a message
+  to sign in to GitHub Copilot on this host (run `copilot` and use /login). The
+  credential reply carries `{"connected": false, "problem":
+  "passthrough_key_missing" | "connection_key_missing"}` and the runner refuses
+  the launch (`omnigent/server/managed_connection_broker.py`,
+  `omnigent/runner/managed_connection_delivery.py`). The message reaches the
   session for every harness: an SDK harness publishes it as the failed turn's
   error; a native launch puts it in the start failure (instead of a pointer to
   the runner log) and the server keeps it as the session's `last_task_error`
   (`omnigent/_fork/project_connection_refusal.py`).
-- `auth-mode`: the stored-key form of Claude own login, kept for connections
-  created before `access` and for API clients that send `auth_mode`: personal
-  Archestra connections only (`auth_mode: subscription_passthrough`; default
-  `auth_mode: virtual_key`). It behaves as Claude on own login whose
-  passthrough key is the connection's own `api_key` instead of a key under
-  Your keys, so it keeps working unchanged after an upgrade. It reports
-  `access: {"claude": "own_login"}`, `own_login: []` and
-  `api_key_kind: "passthrough"`; the form and the row label its key
-  **Passthrough key**, and choosing an access mode for Claude in the form moves
-  it to the per-person form (`auth_mode: virtual_key` with `access`). A subscription connection stores only
-  the person's Archestra passthrough key (the `api_key` field), serves Claude
-  only and delivers `ANTHROPIC_BASE_URL` plus `ANTHROPIC_CUSTOM_HEADERS`
-  (`X-Archestra-Agent-Id: anthropic_claude_code` and
-  `X-Archestra-Virtual-Key: <key>`, as Archestra's own Claude Code setup sends
-  them) and no token, so Claude Code keeps its own claude.ai login: per Claude
-  Code's gateway docs (https://code.claude.com/docs/en/llm-gateway, "Subscriptions
-  and gateways"), a base URL alone keeps the subscription, while a gateway
-  credential variable or `apiKeyHelper` replaces it with per-token billing. A
-  session in a project without such a connection keeps the host's own Claude
-  settings unchanged (the runner keeps the host's Claude
-  config directory and `CLAUDE_CODE_OAUTH_TOKEN`, and strips every other
-  credential). Omnigent never stores or delivers a claude.ai OAuth or setup
-  token. The session's private settings file pins the headers (including the
-  passthrough key, which only names the person) so no user or repository
-  settings file can change them. Discover and Test return a message instead of
-  calling the gateway: they would need the person's login. Leave the model list
+- `compat`: a connection stored with `auth_mode: subscription_passthrough` (before
+  `passthrough_families`) reads as passthrough for Claude, and its `api_key` is
+  the passthrough key; it has no Inference API key. A request that still sends
+  `auth_mode` is read as the current fields: `subscription_passthrough` becomes
+  `passthrough_families: ["claude"]` with the key as `passthrough_key`, and
+  `virtual_key` clears the passthrough families (`without_auth_mode` in
+  `omnigent/managed_connections.py`). Claude Code keeps its own claude.ai login:
+  a gateway credential variable or `apiKeyHelper` would replace it with per-token
+  billing. A session in a project without such a connection keeps the host's own
+  Claude settings unchanged (the runner keeps the host's Claude config directory
+  and `CLAUDE_CODE_OAUTH_TOKEN`, and strips every other credential). Omnigent
+  never stores or delivers a claude.ai OAuth or setup token. Leave the model list
   empty to use Claude Code's own default, or list Claude model names.
 - `attribution`: with the `connection_attribution_headers` release feature on,
   the broker returns server-owned reporting headers, delivered to every harness:
@@ -241,8 +173,8 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   connection's own (the Claude endpoint is also pinned in the CLI's `--settings`,
   over a user settings file). The key is only in the environment: Claude's CLI gets
   `ANTHROPIC_AUTH_TOKEN`, Codex a generated provider that reads it from an env var.
-  A subscription connection runs the Claude SDK on the host's claude.ai login, as
-  the native harness does. A session whose model the connection does not offer runs
+  A Claude SDK session on passthrough keeps its claude.ai login, as the native
+  harness does. A session whose model the connection does not offer runs
   its default. A harness-native binding (Codex profile, Claude settings file) still
   refuses these two harnesses under enforce: they have no launch flag for it.
 - `enforce coverage`: enforce covers every session in the project. Harness aliases
@@ -263,11 +195,10 @@ project's settings bind one per harness (Claude, Codex, Copilot).
   the gateway: <path>" (Archestra: use `/v1/model-router`). No connection:
   "Cannot reach <origin>". An origin outside the allow-list names
   `managed_connections.allowed_gateway_origins`.
-- `auto`: a harness on the connection key that no configured model covers is
+- `auto`: a harness on the Inference API key that no configured model covers is
   offered every discovered model that suits it, marked **auto**, on save. A
-  harness on own login or personal keys gets no automatic models (one person's
-  key must not choose a shared connection's models): it runs the models listed
-  for it, else its own default. The
+  passthrough harness gets no automatic models: discovery does not list it, so it
+  runs the models listed for it, else its own default. The
   cheapest suitable one (a small tier such as haiku, mini or luna, else the
   first) is that harness's default. Choosing models for a harness replaces its
   automatic list; the next pick drops models the gateway no longer lists. A
@@ -278,10 +209,14 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 - `picker`: a session in a bound project lists the connection's models for its
   harness, default first and preselected. Codex runs the picked model; Claude
   maps every tier to the connection's default Claude model.
-- `sweep`: a changed key, gateway URL or route, a deleted connection, or a project that
-  drops or replaces its binding ends the runner of the sessions using the connection
-  (their `omnigent.managed_connection` label). A changed key restarts idle sessions, so
-  their next turn fetches it; a session mid-turn finishes on its old key. A deleted or
+- `sweep`: a changed gateway URL, backend or route, a deleted connection, or a
+  project that drops or replaces its binding ends the runner of the sessions using
+  the connection (their `omnigent.managed_connection` label). A changed
+  `passthrough_key` restarts the idle sessions of the passthrough harnesses, a
+  changed `api_key` restarts the idle sessions of the others, and a harness moved
+  between the two restarts its sessions, so their next turn fetches the new key; a
+  session mid-turn finishes on its old key. A gateway change touches every session
+  of the connection. A deleted or
   unbound connection stops sessions whose project enforced it, with a note on the
   session (written once the runner has ended), and restarts the rest on the host's own
   login: both routing labels are cleared. A deleted project does the same, with its own
@@ -301,15 +236,12 @@ project's settings bind one per harness (Claude, Codex, Copilot).
 - `api`: `POST /v1/managed-connections/{id}/discover` and
   `POST /v1/managed-connections/{id}/test` with
   `{"model", "api": "responses"|"chat"|"messages", "confirm": true}` and
-  optional `"family"`. `GET /v1/connection-capabilities`. `access` (and the
-  older `own_login`) on `POST` and `PATCH /v1/managed-connections`; `api_key`
-  only while a family uses the connection key. A person's own keys:
-  `GET /v1/connection-keys`, `PUT` with
-  `{"gateway_url", "kind": "passthrough"|"personal_chat", "family", "key"}` and
-  `DELETE /v1/connection-keys/{id}`; `PUT` and `DELETE` carry `sessions`. The
-  older `/v1/connection-passthrough-keys` routes stay: `PUT` with
-  `{"gateway_url", "key"}` stores a passthrough key for every family at the
-  gateway, and `GET` lists only those.
+  optional `"family"`. `POST` and `PATCH /v1/managed-connections` take `harnesses`,
+  `passthrough_families`, `api_key` and `passthrough_key`; a key left out is kept
+  and `null` removes it. A runner fetches a session's key with
+  `GET /v1/managed-connections/{id}/session-credential`. There are no per-person
+  key routes: `/v1/connection-keys`, `/v1/connection-passthrough-keys` and
+  `/v1/connection-capabilities` are removed.
 
 ### Configure a managed connection
 
@@ -338,9 +270,10 @@ User:
 
 1. Settings > Connections > **New connection**: name, backend, gateway URL,
    route (Archestra prefills `/v1/model-router`; empty on LiteLLM), optional
-   Archestra agent ID, the harnesses and each one's access, the Inference API
-   key when a harness uses it, optional Reporting API key. **Create
-   connection**. Harnesses on the connection key without models are offered
+   Archestra agent ID, the harnesses, which of them use the passthrough key
+   (personal Archestra connections only), the Inference API key and the Passthrough
+   key when a harness uses each, optional Reporting API key. **Create
+   connection**. Harnesses on the Inference API key without models are offered
    every suitable model, the cheapest as default.
 2. **Edit** > **Discover models**, tick models per harness, pick defaults,
    **Save changes**.
@@ -367,16 +300,13 @@ Unit coverage:
 - Routes and the release flag: `tests/server/routes/test_managed_connection_discovery_api.py`.
 - Session restart and stop on key change, delete and unbind:
   `tests/server/routes/test_fork_connection_session_sweep.py`.
-- Access modes (capability matrix, validation, optional connection key, keys per
-  harness with isolation and masking, credential reply per mode and family,
-  Copilot SDK and CLI on a personal chat key, sweep, discovery and tests per
-  family, refusal visibility): `tests/server/routes/test_fork_connection_access.py`.
-- Compatibility with the first own-login version (`own_login`, gateway-wide
-  passthrough keys, stored subscription connections, Codex delivery):
-  `tests/server/routes/test_fork_passthrough_keys.py`.
+- Passthrough (key requirements and masking, per-harness delivery, the Copilot
+  provider and sign-in refusal, key-change restarts, discovery and test
+  refusals, `auth_mode` compatibility, removed per-person routes):
+  `tests/server/routes/test_fork_connection_passthrough.py`,
+  `tests/runner/test_fork_passthrough_delivery.py`.
 - Form flow: `web/src/components/connections/connections.test.tsx`,
-  `web/src/components/connections/connectionAccess.test.tsx` (Access block,
-  keys, usage reporting, models per harness, Your keys),
+  `web/src/components/connections/connectionAccess.test.tsx`,
   `web/src/lib/connectionsForm.test.ts`, `web/src/lib/connectionsAccess.test.ts`.
 
 ## Gotchas
@@ -394,20 +324,15 @@ When a turn fails:
   inference field holds a personal platform API key, or a virtual key with no
   providers or subscriptions mapped. Put the virtual chat key there; the
   personal platform key belongs in Reporting API key.
-- A session refuses to start with "you have no passthrough key for
-  `<gateway>`" or "you have no personal chat key for `<gateway>`": the
-  connection runs that harness on own login or on personal chat keys. The
-  session owner adds their own key for that harness under Settings > Connections
-  > Your keys; the connection's key and other people's keys are never used
-  instead.
-- A session on a personal chat key answers 401 or 403 from the gateway: the
-  person's key has no provider or subscription mapped for that harness's
-  models. Map it in the gateway, then test as that harness in the form.
-- A harness on own login or personal keys has no models and its default model
-  is not served: list model names for it by hand in the connection, or discover
-  them with your own personal chat key for that harness.
-- Codex on own login answers 401 from the gateway: Codex has no login on that
+- A session refuses to start with "needs a passthrough key" or "needs an Inference
+  API key": the connection stores no key of the kind that harness sends. Add the
+  key under Settings > Connections. The other key is never used instead.
+- Copilot on passthrough is refused with the GitHub Copilot sign-in message: run
+  `copilot` and use /login on that host.
+- Codex on passthrough answers 401 from the gateway: Codex has no login on that
   host (`codex login`), or Archestra rejected the passthrough key.
+- A harness on passthrough has no discovered models, and its default model
+  is not served: list model names for it by hand in the connection.
 - A Claude test on Archestra fails with `not_served` or an auth error: the key
   has no Anthropic provider mapped. Claude calls `<root>/v1/anthropic`, not the
   model router.
