@@ -72,7 +72,9 @@ from omnigent.models.codex_model_vocabulary import (
     EXTENDED_MODEL_INPUT_MODALITIES,
 )
 from omnigent.models.model_fallbacks import CODEX_CATALOG_CLONE_SOURCE_SLUG
+from omnigent.models.model_override import is_databricks_model_id
 from omnigent.native import _native_forwarder_health as native_forwarder_health
+from omnigent.onboarding.ambient import codex_config_uses_databricks_gateway
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.spec.repo_scope import repo_scope_dirs
 from omnigent.spec.types import RetryPolicy
@@ -3233,8 +3235,33 @@ class _CodexAppServerSession:
                 raise
             self._signer_exited = False
             self._signer_watch_task = asyncio.create_task(self._watch_signer())
-        self._stage_codex_home()
-        assert self._codex_home_dir is not None
+        codex_home_root = Path(tempfile.gettempdir())
+        if self._signer is not None:
+            root_stat = codex_home_root.lstat()
+            unsafe_writable = bool(root_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+            if (
+                not stat.S_ISDIR(root_stat.st_mode)
+                or codex_home_root.is_symlink()
+                or (unsafe_writable and not root_stat.st_mode & stat.S_ISVTX)
+            ):
+                raise OSError("unsafe signer session temp root")
+        # Stage outside the workspace, falling back to a private temp home
+        # when the shared staging root is unavailable.
+        with suppress(OSError):
+            codex_home_root = codex_home_staging_root()
+        self._codex_home_dir = Path(
+            tempfile.mkdtemp(prefix=CODEX_HOME_PREFIX, dir=str(codex_home_root))
+        )
+        home_stat = self._codex_home_dir.lstat()
+        self._codex_home_identity = (home_stat.st_dev, home_stat.st_ino)
+        os.chmod(self._codex_home_dir, 0o700)
+        home_stat = self._codex_home_dir.lstat()
+        # Windows chmod cannot set POSIX modes; unsigned homes rely on per-user temp ACLs.
+        require_private_mode = hasattr(os, "getuid") or self._signer is not None
+        if not stat.S_ISDIR(home_stat.st_mode) or (
+            require_private_mode and stat.S_IMODE(home_stat.st_mode) != 0o700
+        ):
+            raise OSError("unsafe signer CODEX_HOME")
         # The runner grants only this session's skills directory to its tools.
         # Keep its inode stable so cached sandbox mounts survive worker restarts.
         if self._skills_dir is None:
@@ -5530,14 +5557,19 @@ class CodexExecutor(Executor):
             self._brokered_version_identity = validated_identity
         session_key = _session_key(messages)
         state = self._session_states.setdefault(session_key, _CodexSessionState())
-        # cfg.model (per-request /model override) wins over the spec default.
-        # On the cli-config path (model_provider_override set) and on codex's
-        # own login (ChatGPT account / API key), codex owns its model list, so
-        # an unset model reaches thread/start as null and codex starts on its
-        # own configured or catalog default.
+        # Per-request selection wins over the spec default. Native aliases on
+        # CLI-config providers still defer to the CLI's configured model.
         model = cfg.model or self._model_override
         if self._model_provider_override is not None:
-            model = None
+            if not (
+                model is not None
+                and is_databricks_model_id(model)
+                and codex_config_uses_databricks_gateway(
+                    _codex_home_config_source_from_env() / "config.toml",
+                    self._model_provider_override,
+                )
+            ):
+                model = None
         elif model is None and self._gateway_uses_databricks_profile:
             resolution = await run_sync_on_thread(
                 model_catalog.resolve_catalog_model,

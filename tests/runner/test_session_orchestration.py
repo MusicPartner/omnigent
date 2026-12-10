@@ -45,6 +45,76 @@ def test_hosts_advertise_long_session_messages():
     assert CAP_LONG_SESSION_MESSAGES in HOST_CAPABILITIES
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias", ["lead", "orchestrator"])
+@pytest.mark.parametrize("registered", [False, True])
+async def test_message_alias_is_resolved_by_server_and_preserves_unsupported_result(
+    alias, registered
+):
+    requests = []
+    invalid = "Provide a valid session_id (UUID or numeric managed ID)"
+
+    def respond(request):
+        requests.append(request)
+        if registered:
+            return httpx.Response(202, json={"queued": True})
+        return httpx.Response(400, json={"error": {"code": "invalid_input", "message": invalid}})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="http://server"
+    ) as client:
+        result = json.loads(
+            await execute_tool(
+                tool_name="sys_session_message",
+                arguments=json.dumps({"session_id": alias, "message": "Slack request"}),
+                server_client=client,
+                conversation_id="manager",
+            )
+        )
+    assert [str(request.url) for request in requests] == [
+        f"http://server/v1/sessions/{alias}/events"
+    ]
+    assert requests[0].headers[ORCHESTRATION_SOURCE_HEADER] == "manager"
+    assert result == (
+        {"queued": True} if registered else {"error": invalid, "delivery": "refused"}
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias", ["lead", "orchestrator"])
+async def test_alias_routing_refusal_retries_without_caching_a_destination(alias):
+    from omnigent.cli_auth import OMNIGENT_SLICE_KEY_HEADER
+
+    requests = []
+
+    def respond(request):
+        requests.append((str(request.url), request.headers.get(OMNIGENT_SLICE_KEY_HEADER)))
+        if len(requests) % 2:
+            return httpx.Response(
+                400, json={"error": {"code": "wrong_replica", "slice_key": "router-host"}}
+            )
+        return httpx.Response(202, json={"queued": True})
+
+    async with httpx.AsyncClient(
+        transport=SessionRoutingTransport(transport=httpx.MockTransport(respond)),
+        base_url="http://server",
+    ) as client:
+        for _ in range(2):
+            result = json.loads(
+                await execute_tool(
+                    tool_name="sys_session_message",
+                    arguments=json.dumps({"session_id": alias, "message": "Slack request"}),
+                    server_client=client,
+                    conversation_id="manager",
+                )
+            )
+            assert result == {"queued": True}
+    assert requests == [
+        (f"http://server/v1/sessions/{alias}/events", key)
+        for key in (None, "router-host", None, "router-host")
+    ]
+
+
 def test_create_schema_exposes_project_name_and_permission_mode():
     schemas = build_native_relay_tool_schemas(AgentSpec(spec_version=1, spawn=True))
     schema = next(s for s in schemas if s["name"] == "sys_session_create")
@@ -581,8 +651,8 @@ async def test_independent_creation_uncertain_result_is_not_retried(
         assert "host_id" not in result
     assert "conversation_id" not in result
     assert len(requests) == 1
-    # A managed create outwaits a slow server before calling the result uncertain.
-    assert requests[0].extensions["timeout"]["read"] == (120.0 if placement == "managed" else 30.0)
+    # A create outwaits a slow server before calling the result uncertain.
+    assert requests[0].extensions["timeout"]["read"] == 120.0
 
 
 @pytest.mark.asyncio
@@ -1518,7 +1588,9 @@ async def test_pr_link_routes_to_target_and_requires_capability(
         assert "unavailable" in result["error"]
         assert not posts
         return
-    assert result == {"prs": []}
+    url = "https://github.com/example/repo/pull/1"
+    linked = {"linked": url} if action == "attach" else {"unlinked": url}
+    assert result == {**linked, "linked_count": 0}
     assert len(delivered) == 1
     # The first attempt uses the runner's key. A refusal re-resolves the host, and a
     # legacy replica takes the unkeyed retry.
@@ -1733,3 +1805,51 @@ async def _outage_server(monkeypatch, failure, persistent, hint):
             listener.close()
         if handlers:
             await asyncio.gather(*handlers)
+
+
+_LINKED_PR = "https://github.com/example/repo/pull/1"
+_OTHER_PR = "https://github.com/example/repo/pull/2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {
+            "reply": "association",
+            "selected_pr_url": _LINKED_PR,
+            "prs": [{"url": _LINKED_PR, "title": "Fix", "state": "OPEN"}, {"url": _OTHER_PR}],
+        },
+        {
+            "selected_pr_url": _LINKED_PR,
+            "prs": [{"url": _LINKED_PR, "title": "Fix"}, {"url": _OTHER_PR}],
+            "pr": {"title": "Fix", "state": "OPEN", "body": "x" * 100_000, "comments": []},
+        },
+    ],
+    ids=["new_server", "old_server_full_panel"],
+)
+async def test_pr_link_tool_answers_with_a_short_summary(answer: dict[str, object]) -> None:
+    """The agent gets the PR, its title and state and the count, not the whole panel."""
+    from omnigent.runner.session_link_pr import execute_link_pr_tool
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/info":
+            return httpx.Response(200, json={"scripted_sessions": True})
+        return httpx.Response(200, json=answer)
+
+    source = uuid4().hex
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="http://server"
+    ) as client:
+        linked = await execute_link_pr_tool({"url": _LINKED_PR}, client, source)
+        unlinked = await execute_link_pr_tool(
+            {"url": _OTHER_PR, "action": "remove"}, client, source
+        )
+    assert json.loads(linked) == {
+        "linked": _LINKED_PR,
+        "title": "Fix",
+        "state": "OPEN",
+        "linked_count": 2,
+    }
+    assert json.loads(unlinked) == {"unlinked": _OTHER_PR, "linked_count": 2}
+    assert len(linked) < 200

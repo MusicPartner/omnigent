@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { elementScroll, measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import { useStickToBottomContext } from "use-stick-to-bottom";
 import {
@@ -38,6 +38,7 @@ import { TranscriptScrollbar } from "@/pages/TranscriptScrollbar";
 import { TurnRail, type Turn } from "@/pages/TurnRail";
 import { FloatingBannerStack, StreamBudgetBanner } from "@/components/StreamBudgetBanner";
 import { useSessionTasks } from "@/hooks/useSessionTasks";
+import { FactorySessionIdentity } from "@/projectHome/FactorySessionIdentity";
 import { useSearchParams } from "@/lib/routing";
 import { MESSAGE_QUERY_PARAM } from "@/lib/messageDeepLink";
 import { onFindOpened } from "@/lib/nativeBridge";
@@ -46,6 +47,7 @@ import { useMessageNavHotkeys } from "@/hooks/useMessageNavHotkeys";
 import { useUserMessageNav } from "@/hooks/useUserMessageNav";
 import { useQuickPickPaletteEnabled } from "@/shell/screenCommands/useQuickPickPaletteCommands";
 import { ChatTasksPreview, hasTaskPreview } from "@/shell/ChatTasksPreview";
+import { setChatPaneTasksShown, useChatPaneTasksHost } from "@/shell/chatPaneToolbarHost";
 import {
   RunnerStartingIndicator,
   McpStartupIndicator,
@@ -264,7 +266,16 @@ function TranscriptImpl({
   const subagentRoutingOverride = useChatStore((s) => s.subagentRoutingOverride);
   const mcpStartupActive = useChatStore((s) => s.mcpStartup !== null);
   const conversationId = useChatStore((s) => s.conversationId);
+  const loadingConversation = useChatStore((s) => s.loadingConversation);
   const tasks = useSessionTasks(conversationId ?? undefined, true);
+  const tasksToolbarHost = useChatPaneTasksHost(conversationId);
+  // A strip showing the preview keeps room for it as its pane narrows.
+  const tasksInStrip = !!tasksToolbarHost && hasTaskPreview(tasks);
+  useLayoutEffect(() => {
+    if (!conversationId || !tasksInStrip) return;
+    setChatPaneTasksShown(conversationId, true);
+    return () => setChatPaneTasksShown(conversationId, false);
+  }, [conversationId, tasksInStrip]);
   const hasTasks = hasTaskPreview(tasks);
   // Task markers link to the tasks in the Tasks tab now; keyed by their IDs so
   // the markers re-render only when that list changes.
@@ -459,16 +470,22 @@ function TranscriptImpl({
   const hasPinnedBanner = display.hasTasks;
   return (
     <TaskMarkersProvider value={taskMarkers}>
-      {/* Task preview pinned above the thread. Sibling of the viewport (not an
-      overlay) so it shrinks the scroll area rather than covering messages.
-      Self-hides with no tasks. */}
-      {conversationId && (
-        <ChatTasksPreview
-          conversationId={conversationId}
-          tasks={tasks}
-          className="mt-14 md:mt-12"
-        />
-      )}
+      {/* Task preview pinned above the thread, or in the chat card's own toolbar row when it
+      has one. Sibling of the viewport (not an overlay) so it shrinks the scroll area rather than
+      covering messages. Self-hides with no tasks. */}
+      {conversationId &&
+        (tasksToolbarHost ? (
+          createPortal(
+            <ChatTasksPreview conversationId={conversationId} tasks={tasks} inToolbar />,
+            tasksToolbarHost,
+          )
+        ) : (
+          <ChatTasksPreview
+            conversationId={conversationId}
+            tasks={tasks}
+            className="mt-14 md:mt-12"
+          />
+        ))}
       {/* Wrapper div gives us a ref to scope the SelectionPopup to the
       conversation area without requiring Conversation to forward refs. */}
       <div
@@ -499,6 +516,9 @@ function TranscriptImpl({
               scrollElement={scroller?.el ?? null}
               rowCount={display.streamBubbles.length}
             />
+            {!hasMoreHistory && !loadingConversation && conversationId && (
+              <FactorySessionIdentity sessionId={conversationId} />
+            )}
             {display.bubbles.length === 0 && !showWorkingIndicator && !display.mcpStartupActive ? (
               sandboxLaunching || sandboxFailed ? (
                 <RunnerStartingIndicator variant="hero" />

@@ -256,10 +256,12 @@ def test_session_start_hook_maps_workspace_hosted_server_to_ui_mount(
     }
 
 
+@pytest.mark.parametrize("as_role", [False, True], ids=["ordinary", "role"])
 def test_clear_session_start_hook_rotates_before_printing_conversation_url(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    as_role: bool,
 ) -> None:
     """
     ``/clear`` SessionStart prints the URL for the replacement Omnigent session.
@@ -269,6 +271,15 @@ def test_clear_session_start_hook_rotates_before_printing_conversation_url(
     regresses to the launch conversation URL after ``/clear``, or if the
     replacement loses the old session's title or project.
     """
+    role_labels = (
+        {
+            "omnigent.project_identity_id": "identity_role",
+            "omnigent.role_approval_required": "1",
+            "omnigent.role_continuation_source": "conv_old",
+        }
+        if as_role
+        else {}
+    )
     requests: list[tuple[str, str, dict[str, object] | None]] = []
 
     class _FakeHttpxClient:
@@ -327,7 +338,10 @@ def test_clear_session_start_hook_rotates_before_printing_conversation_url(
                     "id": "conv_old",
                     "agent_id": "ag_claude",
                     "runner_id": "runner_one",
-                    "labels": {"omnigent.claude_native.bridge_id": "bridge_shared"},
+                    "labels": {
+                        "omnigent.claude_native.bridge_id": "bridge_shared",
+                        **role_labels,
+                    },
                     "title": "Fix login flow",
                     "project_id": "proj_alpha",
                 },
@@ -409,7 +423,10 @@ def test_clear_session_start_hook_rotates_before_printing_conversation_url(
             "http://127.0.0.1:8787/v1/sessions",
             {
                 "agent_id": "ag_claude",
-                "labels": {"omnigent.claude_native.bridge_id": "bridge_shared"},
+                "labels": {
+                    "omnigent.claude_native.bridge_id": "bridge_shared",
+                    **role_labels,
+                },
                 "title": "Fix login flow",
                 "project_id": "proj_alpha",
                 "workspace": None,
@@ -1746,12 +1763,8 @@ def test_build_hook_settings_registers_policy_hooks_when_omnigent_server_url_set
         "PreToolUse hook not registered — native tools bypass TOOL_CALL policy evaluation"
     )
     assert "PermissionRequest" in hooks
-    # PreToolUse carries only the catch-all policy hook. AskUserQuestion rides
-    # the PermissionRequest hook; a dedicated PreToolUse forwarder parked a
-    # second elicitation for the same question and the web showed two cards.
-    assert len(hooks["PreToolUse"]) == 1, (
-        f"Expected 1 PreToolUse entry (catch-all policy), got {len(hooks['PreToolUse'])}"
-    )
+    # Only one hook handles all tools. AskUserQuestion goes through PermissionRequest.
+    assert len([entry for entry in hooks["PreToolUse"] if "matcher" not in entry]) == 1
     assert not any(
         "ask-user-question" in str(hook.get("command", ""))
         for groups in hooks.values()
@@ -2827,7 +2840,10 @@ def test_generated_policy_command_delivers_its_verdict_through_the_fast_exit(
             ap_auth_headers={"Authorization": "Bearer test-token"},
         )
         [command] = [
-            hook["command"] for group in settings["hooks"]["PreToolUse"] for hook in group["hooks"]
+            hook["command"]
+            for group in settings["hooks"]["PreToolUse"]
+            if "matcher" not in group
+            for hook in group["hooks"]
         ]
         env = os.environ.copy()
         if mode == "late_relay_failure":

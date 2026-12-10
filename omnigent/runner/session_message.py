@@ -9,7 +9,9 @@ from omnigent.errors import ErrorCode
 from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER
 from omnigent.session_host import normalize_session_id
 from omnigent.tools.builtins.session_message import (
+    INVALID_SESSION_MESSAGE_TARGET,
     SESSION_MESSAGE_MAX_CHARS,
+    SESSION_MESSAGE_ROUTER_ALIASES,
     peer_session_messaging_enabled,
 )
 from omnigent.util.http_retry import clearly_unaccepted, retry_unaccepted
@@ -77,10 +79,12 @@ async def execute_message_tool(
     :returns: The server's acknowledgement JSON (a boolean ``queued``) when it accepted
         the message, else an ``error`` with ``delivery`` saying whether it may be queued.
     """
+    raw_target = args.get("session_id")
+    alias = isinstance(raw_target, str) and raw_target.strip() in SESSION_MESSAGE_ROUTER_ALIASES
     try:
-        target = normalize_session_id(args.get("session_id"))
+        target = raw_target.strip() if alias else normalize_session_id(raw_target)
     except ValueError:
-        return _failed_send("Provide a valid session_id (UUID or numeric managed ID)", "refused")
+        return _failed_send(INVALID_SESSION_MESSAGE_TARGET, "refused")
     message = args.get("message")
     if (
         not isinstance(message, str)
@@ -137,6 +141,16 @@ async def execute_message_tool(
     except (TimeoutError, ValueError):
         return _failed_send(_UNCONFIRMED_ERROR, "unconfirmed")
     if response.is_error:
+        if alias and response.status_code == 400:
+            try:
+                error = response.json().get("error", {})
+                if (
+                    error.get("code") == "invalid_input"
+                    and error.get("message") == INVALID_SESSION_MESSAGE_TARGET
+                ):
+                    return _failed_send(INVALID_SESSION_MESSAGE_TARGET, "refused")
+            except (ValueError, AttributeError):
+                pass
         return _failed_send("Session message refused", "refused", detail=response.text[:1000])
     try:
         acknowledgement = response.json()

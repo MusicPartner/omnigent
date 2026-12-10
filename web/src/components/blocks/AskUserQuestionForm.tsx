@@ -7,7 +7,7 @@
 // Unsent answers are restored on remount (see ``@/lib/askUserQuestionDrafts``).
 
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { DisabledActionTooltip } from "@/components/DisabledActionTooltip";
 import { ENTER_KEY } from "@/components/KeyboardShortcut";
 import { Button } from "@/components/ui/button";
@@ -134,6 +134,9 @@ export function AskUserQuestionForm({
   onReject,
 }: AskUserQuestionFormProps) {
   // Form state belongs to the first questions; ApprovalCard remounts the form for new ones.
+  // The same question can show twice at once (in the chat and in a space's answer popover), so
+  // input IDs and radio groups are scoped to this form.
+  const formId = useId();
   const [draftQuestions] = useState(questions);
   const [signature] = useState(() => askUserQuestionSignature(questions));
   const [draft] = useState(() => getAskUserQuestionDraft(elicitationId, signature));
@@ -380,7 +383,8 @@ export function AskUserQuestionForm({
     // An open overlay keeps the keys even when focus wandered back into the form behind it.
     if (isKeyOwningOverlayOpen(rootRef.current)) return;
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (isImeCompositionKeyEvent({ nativeEvent: event }) || isFocusInDialogOrMenu()) return;
+    if (isImeCompositionKeyEvent({ nativeEvent: event }) || isFocusInDialogOrMenu(rootRef.current))
+      return;
     // An open /btw side answer keeps every key.
     if (document.querySelector("[data-btw-overlay]") !== null) return;
 
@@ -469,7 +473,8 @@ export function AskUserQuestionForm({
   );
 
   const allowCustomInput = current.isOther !== false;
-  const customRowId = `${currentKey}__custom`;
+  const groupName = `${formId}-${currentKey}`;
+  const customRowId = `${groupName}__custom`;
   const customRowChecked = customSelected[currentKey] ?? false;
   const customRowValue = customInputs[currentKey] ?? "";
 
@@ -511,7 +516,7 @@ export function AskUserQuestionForm({
         </legend>
         <div className="flex flex-col gap-2">
           {current.options.map((opt, optionIndex) => {
-            const inputId = `${currentKey}-${opt.label}`;
+            const inputId = `${groupName}-${opt.label}`;
             const keyHint =
               showKeyHints && optionIndex < DIGIT_SHORTCUT_COUNT ? (
                 <CompactShortcutKeys keys={[String(optionIndex + 1)]} className="mt-0.5" />
@@ -554,7 +559,7 @@ export function AskUserQuestionForm({
                   <input
                     type="radio"
                     id={inputId}
-                    name={currentKey}
+                    name={groupName}
                     checked={checked}
                     onChange={() => handleSingleSelect(currentKey, opt.label)}
                     // Clicking the preselected option fires no change, but it is still a choice.
@@ -585,7 +590,7 @@ export function AskUserQuestionForm({
                 <input
                   type={current.multiSelect ? "checkbox" : "radio"}
                   id={customRowId}
-                  name={current.multiSelect ? undefined : currentKey}
+                  name={current.multiSelect ? undefined : groupName}
                   checked={customRowChecked}
                   onChange={() => {
                     if (current.multiSelect) handleCustomToggleMulti(currentKey);

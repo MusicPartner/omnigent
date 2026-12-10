@@ -467,6 +467,7 @@ beforeEach(() => {
     blocks: [],
     pendingUserMessages: [],
     settledShellInputs: [],
+    settledCommandIds: [],
     queuedMessages: [],
     activeResponse: null,
     status: "idle",
@@ -533,7 +534,7 @@ function seedPendingElicitations(id: string, events: Record<string, unknown>[]):
 
 function seedPendingInputs(
   id: string,
-  inputs: { pending_id: string; content: unknown[]; created_by?: string }[],
+  inputs: { pending_id: string; content: unknown[]; created_by?: string; origin?: string }[],
 ): void {
   sessionPendingInputs.set(id, inputs);
 }

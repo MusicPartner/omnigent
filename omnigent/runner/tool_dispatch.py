@@ -57,6 +57,10 @@ if TYPE_CHECKING:
 import httpx
 
 from omnigent.debug_logging import runner_primary_session_id
+from omnigent.entities.scheduled_task import (
+    DEFAULT_AUTOMATION_PROJECT_NAME,
+    create_uses_default_automation_project,
+)
 from omnigent.harness_aliases import (
     canonicalize_harness,
     is_native_harness,
@@ -73,7 +77,6 @@ from omnigent.models.model_override import (
 )
 from omnigent.native.native_coding_agents import public_agent_name
 from omnigent.policies.builtins.safety import scheduled_task_review_error
-from omnigent.runner.gadget_tools import GADGET_TOOL_NAMES, execute_gadget_tool
 from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER
 from omnigent.runner.journal_tools import (
     JOURNAL_TOOL_NAMES,
@@ -81,6 +84,7 @@ from omnigent.runner.journal_tools import (
     server_workflows_enabled,
 )
 from omnigent.runner.session_requests import remember_session_host
+from omnigent.runner.space_tools import SPACE_TOOL_NAMES, execute_space_tool
 from omnigent.runtime.mcp_tool_result import encode_mcp_image_result, native_image_payload
 from omnigent.spec.types import MEMORY_TOOL_NAMES
 from omnigent.tools import ToolManager
@@ -262,9 +266,11 @@ _SESSION_WRAPPER_LABEL_KEY = "omnigent.wrapper"
 # still fails out promptly. Guarded by tests/test_ask_timeout_infinite.py.
 _ASK_GATE_DELIVERY_READ_TIMEOUT_S: float = 86400.0
 _ASK_GATE_DELIVERY_TIMEOUT = httpx.Timeout(_ASK_GATE_DELIVERY_READ_TIMEOUT_S, connect=30.0)
-# A managed create returns once its session is stored and provisions the sandbox
-# afterwards, but a loaded server can take longer than 30s to store it.
-_MANAGED_SESSION_CREATE_TIMEOUT = httpx.Timeout(120.0, connect=30.0)
+# A busy server can take over 30s to create a session, and giving up first may
+# strand it with no safe retry. Managed sandboxes are provisioned after the
+# response, so this covers only the server's own create work.
+_SESSION_CREATE_READ_TIMEOUT_S = 120.0
+_SESSION_CREATE_TIMEOUT = httpx.Timeout(30.0, read=_SESSION_CREATE_READ_TIMEOUT_S)
 
 # Read timeouts for the two MCP-proxy hops that carry a tool call back to the
 # runner (runner → Omnigent server → runner). ``sys_os_shell`` accepts caller-provided
@@ -500,9 +506,9 @@ _SCHEDULED_TASK_TOOLS = frozenset(
 # Priority 5l.2: The session journal — the runner proxies the server's
 # /v1/sessions/{id}/journal routes (see omnigent/runner/journal_tools.py).
 _JOURNAL_TOOLS = JOURNAL_TOOL_NAMES
-# Gadgets: the runner proxies the server's /v1/gadgets routes
-# (see omnigent/runner/gadget_tools.py). Registered when the server enables gadgets.
-_GADGET_TOOLS = GADGET_TOOL_NAMES
+# Spaces: the runner proxies the server's /v1/spaces routes
+# (see omnigent/runner/space_tools.py). Registered when the server enables spaces.
+_SPACE_TOOLS = SPACE_TOOL_NAMES
 # Priority 5l.2: Owner Inbox — the runner proxies /v1/inbox/items. Registered
 # only for agents that opt into ``tool_groups.user_inbox``.
 _USER_INBOX_TOOLS = frozenset({"sys_user_inbox_post", "sys_user_inbox_list"})
@@ -576,7 +582,7 @@ _NATIVE_RELAY_BUILTIN_TOOLS = (
     | _POLICY_TOOLS
     | _SCHEDULED_TASK_TOOLS
     | _JOURNAL_TOOLS
-    | _GADGET_TOOLS
+    | _SPACE_TOOLS
     | _USER_INBOX_TOOLS
     | _MEMORY_TOOLS
     | _TERMINAL_TOOLS
@@ -1102,7 +1108,7 @@ _ALL_LOCAL_TOOLS = (
     | _POLICY_TOOLS
     | _SCHEDULED_TASK_TOOLS
     | _JOURNAL_TOOLS
-    | _GADGET_TOOLS
+    | _SPACE_TOOLS
     | _USER_INBOX_TOOLS
     | _MEMORY_TOOLS
 )
@@ -4132,10 +4138,12 @@ async def _execute_session_create(
                 host_id=host_id,
                 json=body,
                 headers=headers,
-                timeout=_MANAGED_SESSION_CREATE_TIMEOUT if placement == "managed" else 30.0,
+                timeout=_SESSION_CREATE_TIMEOUT,
             )
         else:
-            resp = await server_client.post(endpoint, json=body, headers=headers, timeout=30.0)
+            resp = await server_client.post(
+                endpoint, json=body, headers=headers, timeout=_SESSION_CREATE_TIMEOUT
+            )
     except Exception as exc:  # noqa: BLE001
         if placement != "child" and create_requested:
             return json.dumps(unconfirmed_creation)
@@ -5524,6 +5532,8 @@ _SCHEDULED_TASK_CREATE_FIELDS = (
     "reasoning_effort",
     "permission_mode",
     "max_cost_usd",
+    "max_retries",
+    "overlap_mode",
     "mcp_services",
     "session_mode",
     "session_id",
@@ -5546,6 +5556,8 @@ _SCHEDULED_TASK_UPDATE_FIELDS = (
     "permission_mode",
     "mcp_services",
     "max_cost_usd",
+    "max_retries",
+    "overlap_mode",
     "session_mode",
     "session_id",
     "workspace",
@@ -5559,6 +5571,10 @@ _SCHEDULED_TASK_UPDATE_FIELDS = (
 _SCHEDULED_TASK_UUID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 # IDs a deployment allocates in another form, limited to characters safe in one path segment.
 _SCHEDULED_TASK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_RETRIES_TURNED_OFF = (
+    "has automatic retries turned off; omit max_retries, or send 0, which on an update "
+    "clears the number the task has saved"
+)
 # Optional fields an older server forbids, the ``/v1/info`` flag that admits
 # them, and how to retry without them.
 _SCHEDULED_TASK_GATED_FIELDS = (
@@ -5580,7 +5596,18 @@ _SCHEDULED_TASK_GATED_FIELDS = (
         "exactly '/workflow Run the saved workflow \"<name>\" (ID <id>).', optionally "
         "followed by a blank line and this run's details",
     ),
+    (
+        ("max_retries",),
+        "scheduled_task_retries",
+        "does not support max_retries; omit it: a new task then runs without automatic "
+        "retries, and an update keeps the number the task has",
+    ),
 )
+
+
+# Optional fields whose values an older server may not accept, and the ``/v1/info`` list
+# of the values it does.
+_SCHEDULED_TASK_GATED_VALUES = (("overlap_mode", "scheduled_task_overlap_modes"),)
 
 
 async def _scheduled_task_session_fields_refusal(
@@ -5599,13 +5626,38 @@ async def _scheduled_task_session_fields_refusal(
         for fields, capability, reason in _SCHEDULED_TASK_GATED_FIELDS
         if any(field in payload for field in fields)
     ]
-    if not gated:
+    gated_values = [
+        (field, capability)
+        for field, capability in _SCHEDULED_TASK_GATED_VALUES
+        if field in payload
+    ]
+    if not gated and not gated_values:
         return None
     info = await get_info()
     advertised = info.json() if info.status_code < 400 else {}
     for capability, reason in gated:
-        if advertised.get(capability) is not True:
-            return json.dumps({"error": f"{tool_name}: this Omnigent server {reason}"})
+        if advertised.get(capability) is True:
+            continue
+        if capability == "scheduled_task_retries" and advertised.get(capability) is False:
+            # The server knows the field and has retries turned off: it still takes 0,
+            # which clears the number a task has saved.
+            if type(payload.get("max_retries")) is int and payload["max_retries"] == 0:
+                continue
+            reason = _RETRIES_TURNED_OFF
+        return json.dumps({"error": f"{tool_name}: this Omnigent server {reason}"})
+    for field, capability in gated_values:
+        accepted = advertised.get(capability)
+        if not isinstance(accepted, list) or not accepted:
+            return json.dumps(
+                {"error": f"{tool_name}: this Omnigent server does not support {field}; omit it"}
+            )
+        if payload[field] not in accepted:
+            return json.dumps(
+                {
+                    "error": f"{tool_name}: this Omnigent server does not support {field} "
+                    f"{payload[field]!r}; it accepts {', '.join(map(repr, accepted))}"
+                }
+            )
     return None
 
 
@@ -5634,6 +5686,34 @@ async def _project_id_for_name(
 
     project_id, _created = await resolve_project_id(server_client, name, headers=headers)
     return project_id
+
+
+async def _default_automation_project_id(
+    server_client: httpx.AsyncClient,
+    get_info: Callable[[], Awaitable[httpx.Response]],
+    *,
+    headers: dict[str, str] | None,
+) -> str | None:
+    """
+    Return the default automation project's id for a create that names no project.
+
+    :param server_client: HTTP client pointed at the Omnigent server.
+    :param get_info: Reads the server's cached ``/v1/info`` response.
+    :param headers: Extra headers for the create request, e.g. the orchestration source.
+    :returns: The project id, creating the project if missing, or ``None`` when the
+        server files no automations into projects.
+    :raises ValueError: If the project can't be resolved.
+    """
+    try:
+        info = await get_info()
+        advertised = info.json() if info.status_code < 400 else {}
+    except (httpx.HTTPError, ValueError):
+        return None
+    if not isinstance(advertised, dict) or advertised.get("scheduled_task_projects") is not True:
+        return None
+    return await _project_id_for_name(
+        server_client, DEFAULT_AUTOMATION_PROJECT_NAME, headers=headers
+    )
 
 
 def _reminder_may_exist(tool_name: str, problem: str, *, details: str | None = None) -> str:
@@ -5867,19 +5947,32 @@ async def _execute_scheduled_task_tool(
             {"error": f"{tool_name}: project_name must be a string; use project_id: null to clear"}
         )
     project_name = raw_project_name if isinstance(raw_project_name, str) else None
-    wants_project = tool_name in ("sys_scheduled_task_create", "sys_scheduled_task_update") and (
-        "project_name" in args or "project_id" in args
+    # A create's null project_id only opts out of the default project, which any server accepts.
+    create_without_project = (
+        tool_name == "sys_scheduled_task_create"
+        and "project_id" in args
+        and args["project_id"] is None
+    )
+    wants_project = (
+        tool_name in ("sys_scheduled_task_create", "sys_scheduled_task_update")
+        and ("project_name" in args or "project_id" in args)
+        and not create_without_project
     )
     mutation_headers = (
         {ORCHESTRATION_SOURCE_HEADER: conversation_id} if conversation_id is not None else None
     )
 
-    info: httpx.Response | None = None
+    info: httpx.Response | httpx.HTTPError | None = None
 
     async def get_server_info() -> httpx.Response:
         nonlocal info
         if info is None:
-            info = await server_client.get("/v1/info", timeout=30.0)
+            try:
+                info = await server_client.get("/v1/info", timeout=30.0)
+            except httpx.HTTPError as exc:
+                info = exc
+        if isinstance(info, httpx.HTTPError):
+            raise info
         return info
 
     try:
@@ -5924,7 +6017,27 @@ async def _execute_scheduled_task_tool(
                     # Older servers reject null; retain their omitted-field UTC default.
                     payload.pop("timezone", None)
             if project_name is not None:
-                payload["project_id"] = await _project_id_for_name(server_client, project_name)
+                payload["project_id"] = await _project_id_for_name(
+                    server_client, project_name, headers=mutation_headers
+                )
+            elif create_without_project:
+                payload.pop("project_id")
+            elif create_uses_default_automation_project(args):
+                try:
+                    default_project = await _default_automation_project_id(
+                        server_client, get_server_info, headers=mutation_headers
+                    )
+                except (httpx.HTTPError, ValueError) as exc:
+                    return json.dumps(
+                        {
+                            "error": f"{tool_name}: could not file it into the default "
+                            f"{DEFAULT_AUTOMATION_PROJECT_NAME!r} project ({exc}). Nothing "
+                            "was scheduled. Retry with project_name, or with project_id: "
+                            "null for no project."
+                        }
+                    )
+                if default_project is not None:
+                    payload["project_id"] = default_project
             resp = await server_client.post(
                 "/v1/scheduled-tasks",
                 json=payload,
@@ -5960,7 +6073,7 @@ async def _execute_scheduled_task_tool(
                         resp = existing
                     else:
                         payload["project_id"] = await _project_id_for_name(
-                            server_client, project_name
+                            server_client, project_name, headers=mutation_headers
                         )
                 if resp is None:
                     resp = await server_client.patch(
@@ -8555,7 +8668,7 @@ async def execute_tool(
     :param call_id: The harness's tool call ID, when the caller has one; the
         journal tools key their writes on it.
     :param invocation_id: The harness's output item ID for this call (see
-        :func:`get_item_id`), when the caller has one; the gadget tools key derived
+        :func:`get_item_id`), when the caller has one; the space tools key derived
         operation IDs on it.
     :param session_workspace: The session's own server-stored workspace, e.g.
         ``Path("/repo")``; ``None`` when it has none, or
@@ -8850,8 +8963,8 @@ async def execute_tool(
                 call_id=call_id,
                 publish_event=publish_event,
             )
-        elif tool_name in _GADGET_TOOLS:
-            output = await execute_gadget_tool(
+        elif tool_name in _SPACE_TOOLS:
+            output = await execute_space_tool(
                 tool_name,
                 arguments,
                 server_client=server_client,
@@ -9402,6 +9515,7 @@ async def _execute_os_env_tool(
                         effective_spec,
                         additional_read_roots=additional_read_roots,
                         model_access=model_access,
+                        disposable_shell=tool_name == SysOsShellTool.name(),
                     )
                 )
                 try:
@@ -11276,7 +11390,7 @@ def _execute_skill_tool(
     :param runner_workspace: The runner's workspace path for
         host-scope skill discovery.
     :param workflows_enabled: Whether the server enables workflow skills; the
-        others, such as ``gadget``, follow the spec's tool groups.
+        others, such as ``space``, follow the spec's tool groups.
     :returns: Tool output string.
     """
     from omnigent.spec.skill_sources import framework_skills

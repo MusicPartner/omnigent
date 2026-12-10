@@ -129,11 +129,13 @@ class LocalArtifactStore(ArtifactStore):
         :raises KeyError: If no file exists at the resolved path.
         """
         path = self._resolve(key)
+        if not path.exists():
+            raise KeyError(key)
         try:
             # A read racing a Windows replace gets PermissionError; wait it out.
             return wrap_retry_on_sharing_violation(path.read_bytes)()
-        except FileNotFoundError:
-            raise KeyError(key) from None
+        except FileNotFoundError as exc:
+            raise KeyError(key) from exc
 
     def delete(self, key: str) -> None:
         """

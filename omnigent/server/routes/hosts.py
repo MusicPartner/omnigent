@@ -75,6 +75,7 @@ from omnigent.onboarding.harness_install import (
 from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import token_bound_runner_id
 from omnigent.runtime.agent_cache import AgentCache
+from omnigent.server.agent_session_scope import require_session_scope
 from omnigent.server.auth import AuthProvider
 from omnigent.server.feature_flags import (
     Feature,
@@ -556,7 +557,7 @@ async def _proxy_refresh_harnesses(
 ) -> dict[str, Any]:
     """Forward a forced harness-readiness probe and await its result."""
     request_id = secrets.token_hex(8)
-    return await _proxy_rpc(
+    return await proxy_host_rpc(
         host_registry=host_registry,
         host_conn=host_conn,
         request_id=request_id,
@@ -567,7 +568,7 @@ async def _proxy_refresh_harnesses(
     )
 
 
-async def _proxy_rpc(
+async def proxy_host_rpc(
     *,
     host_registry: HostRegistry,
     host_conn: HostConnection,
@@ -606,7 +607,7 @@ async def _proxy_harness_login_start(
     """Start a host-owned device login and await its public device fields."""
     request_id = secrets.token_hex(8)
     try:
-        return await _proxy_rpc(
+        return await proxy_host_rpc(
             host_registry=host_registry,
             host_conn=host_conn,
             request_id=request_id,
@@ -635,7 +636,7 @@ async def _proxy_harness_login_cancel(
 ) -> dict[str, Any]:
     """Cancel a host-owned device login."""
     request_id = secrets.token_hex(8)
-    return await _proxy_rpc(
+    return await proxy_host_rpc(
         host_registry=host_registry,
         host_conn=host_conn,
         request_id=request_id,
@@ -651,7 +652,7 @@ async def _proxy_harness_logout(
 ) -> dict[str, Any]:
     """Log a harness out on the host and await refreshed account state."""
     request_id = secrets.token_hex(8)
-    return await _proxy_rpc(
+    return await proxy_host_rpc(
         host_registry=host_registry,
         host_conn=host_conn,
         request_id=request_id,
@@ -1296,6 +1297,7 @@ def create_hosts_router(
         # a runner on another user's host. 401 instead.
         user_id = require_user(request, auth_provider)
 
+        await require_session_scope(request, body.session_id)
         # Authorize against BOTH the host and the session before
         # spawning anything (see _host_launch for the threat model).
         target = await asyncio.to_thread(

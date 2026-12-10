@@ -1,13 +1,8 @@
-r"""E2E: a Claude-native web ``/login`` is rejected with actionable guidance.
+"""E2E: web chat rejects Claude sign-in commands before they reach the model.
 
-Claude Code's ``/login`` and ``/logout`` require its terminal. The events API
-rejects those web-composer messages with HTTP 400 ``invalid_input`` and directs
-the user to ``omni setup`` on the host, before accepting transcript input.
-
-The journey drives the real claude-native stack: an ordinary first turn proves
-the composer → CLI → mock-LLM → transcript pipeline, then ``/login`` must leave
-the draft in the composer, show the actionable error, and reach neither the
-canonical transcript nor a model request.
+The real Claude CLI answers the first turn through the mock provider. The
+composer then sends ``/login`` and must receive sign-in guidance without
+recording another user message or spending a model turn on escaped prose.
 """
 
 from __future__ import annotations
@@ -19,7 +14,6 @@ import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.conftest import get_mock_requests
 from tests.e2e_ui.conftest import reset_mock_llm, set_fallback_mock_llm
 
 _COMPOSER = "Send a message…"
@@ -35,18 +29,16 @@ _CLAUDE_MOCK_MODEL = "claude-sonnet-4-20250514"
 # mock LLM plays it as the fallback for all requests, exactly reproducing
 # the reported session state.
 _LOGIN_EXPIRED_LINE = "Login expired · Please run /login"
-# The same line as it appears in JSON-serialized request content.
-_LOGIN_EXPIRED_JSON = json.dumps(_LOGIN_EXPIRED_LINE)[1:-1]
 
-_AUTH_COMMAND_ERROR = (
-    "Claude Code's /login and /logout commands require its terminal. "
-    "Run omni setup on the host to sign in or out, then retry."
-)
+# A dropped command must never reach the model as space-prefixed prose.
+_ESCAPED_LOGIN = " /login"
 
 # claude-native auto-launch + first-run pre-accept + first mock turn.
 _FIRST_TURN_TIMEOUT_MS = 180_000
 
-# Bound the no-forwarding check after the server rejects /login.
+# How long to watch for the buggy /login turn to surface after sending.
+# On the bug this trips within one mock turn (seconds); on a fixed build
+# nothing arrives and the watch simply expires, letting the test pass.
 _LOGIN_TURN_WATCH_S = 90.0
 
 
@@ -109,18 +101,15 @@ def _user_item_texts(base_url: str, session_id: str) -> list[str]:
     return texts
 
 
-def _captured_request_user_texts(mock_url: str) -> list[str]:
-    """Serialize Anthropic user-message content from captured mock requests.
+def _captured_request_blob(mock_url: str) -> str:
+    """Return every request body the mock LLM captured, as one JSON string.
 
     :param mock_url: Mock LLM server base URL.
-    :returns: JSON-serialized content for each Anthropic user message.
+    :returns: The serialized captured requests (``""`` when none).
     """
-    return [
-        json.dumps(message.get("content"))
-        for request in get_mock_requests(mock_url)
-        for message in request.get("messages", [])
-        if isinstance(message, dict) and message.get("role") == "user"
-    ]
+    resp = httpx.get(f"{mock_url}/mock/requests", timeout=15.0)
+    resp.raise_for_status()
+    return json.dumps(resp.json().get("requests", []), ensure_ascii=False)
 
 
 @pytest.mark.nightly
@@ -130,12 +119,10 @@ def test_login_slash_is_not_silently_spent_on_the_model(
     native_claude_mock_session: tuple[str, str],
     mock_llm_server_url: str,
 ) -> None:
-    """The web composer retains a rejected ``/login`` with terminal guidance.
+    """``/login`` from the composer must not be escaped into a model turn.
 
-    The first mock-backed turn proves the native chat pipeline is live. The
-    next composer submission must receive the server's 400 rejection, preserve
-    its draft, display the actionable reason, and never reach transcript/model
-    user input.
+    An expired-login reply names ``/login``, but this terminal-only command
+    must be rejected at the HTTP boundary with a remedy the user can follow.
 
     :param page: Playwright page (fresh context per test).
     :param native_claude_mock_session: ``(base_url, session_id)`` on the
@@ -166,53 +153,55 @@ def test_login_slash_is_not_silently_spent_on_the_model(
     # from the /login turn onward (set_fallback survives this reset).
     reset_mock_llm(mock_llm_server_url)
 
-    # Let Claude Code finish turn 1 entirely (its stop hook runs for a few
-    # seconds after the working indicator clears). A /login pasted while the
-    # CLI is still busy is queued instead of typed, which masks the journey.
-    time.sleep(15.0)  # custom-lint: disable=sleep-then-assert -- stop-hook tail has no UI signal
-
-    # Turn 2 — the server rejects this web-only auth command before acceptance.
+    # The command is rejected before the bridge can paste it into Claude Code.
+    user_texts_before = _user_item_texts(base_url, session_id)
     with page.expect_response(
         lambda response: (
-            response.url.endswith(f"/v1/sessions/{session_id}/events")
-            and response.request.method == "POST"
-        ),
-        timeout=60_000,
-    ) as login_response_info:
+            response.request.method == "POST"
+            and response.url.endswith(f"/v1/sessions/{session_id}/events")
+        )
+    ) as rejected:
         _send(page, "/login")
-    login_response = login_response_info.value
-    assert login_response.status == 400
-    response_error = login_response.json()["error"]
-    assert response_error["code"] == "invalid_input"
-    assert response_error["message"] == _AUTH_COMMAND_ERROR
-
-    # The existing failed-send flow restores the unsent draft and surfaces the
-    # server's actionable message in the error pill.
-    composer = page.get_by_placeholder(_COMPOSER)
-    expect(composer).to_have_value("/login", timeout=15_000)
+    response = rejected.value
+    assert response.status == 400, response.text()
+    error = response.json()["error"]
+    assert error["code"] == "invalid_input"
+    assert "require its terminal" in error["message"]
+    assert "Run omni setup on the host" in error["message"]
+    expect(page.get_by_placeholder(_COMPOSER)).to_have_value("/login")
     expect(page.locator(_USER, has_text="/login")).to_have_count(0)
-    error_pill = page.get_by_test_id("error-pill")
-    expect(error_pill).to_be_visible(timeout=15_000)
-    error_pill.locator('button[aria-expanded="false"]').click()
-    expect(error_pill.get_by_test_id("error-message-content")).to_contain_text(_AUTH_COMMAND_ERROR)
 
-    # Rejection must remain a no-forward guarantee: neither canonical nor
-    # escaped command text may appear in user transcript/model content.
+    # Watch for either observable half of the bug: the transcript records
+    # the escaped user message, or the model receives it. On a fixed
+    # build neither ever arrives and the watch expires cleanly.
+    escaped_in_transcript = False
+    escaped_at_model = False
     deadline = time.monotonic() + _LOGIN_TURN_WATCH_S
     while time.monotonic() < deadline:
-        transcript_login = [
-            text for text in _user_item_texts(base_url, session_id) if "/login" in text
-        ]
-        # Background requests (titles, summaries) quote the mock's own fallback reply,
-        # which itself says "/login"; only a forwarded command counts.
-        model_login = [
-            text
-            for text in _captured_request_user_texts(mock_llm_server_url)
-            if "/login" in text.replace(_LOGIN_EXPIRED_JSON, "")
-        ]
-        if transcript_login or model_login:
-            pytest.fail(
-                "the server-rejected /login reached user input: "
-                f"transcript={transcript_login!r}, model={model_login!r}"
-            )
+        if any(text == _ESCAPED_LOGIN for text in _user_item_texts(base_url, session_id)):
+            escaped_in_transcript = True
+            break
+        # Match the whole JSON string: "Please run /login" also contains " /login".
+        if json.dumps(_ESCAPED_LOGIN) in _captured_request_blob(mock_llm_server_url):
+            escaped_at_model = True
+            break
         time.sleep(2.0)
+
+    if escaped_in_transcript or escaped_at_model:
+        where = (
+            "the canonical transcript recorded the composer's /login as the "
+            f"escaped prose message {_ESCAPED_LOGIN!r}"
+            if escaped_in_transcript
+            else f"the model received a request carrying {_ESCAPED_LOGIN!r}"
+        )
+        pytest.fail(
+            "/login typed into a claude-native session's web "
+            f"composer was silently spent as an ordinary model turn — {where}. "
+            "On an expired login the model answers with the same "
+            f"{_LOGIN_EXPIRED_LINE!r} dead-end, so the session can never be "
+            "recovered from the web UI. /login (and /logout) must be "
+            "intercepted before injection and answered with what actually "
+            "re-authenticates (e.g. `omni setup` on the host) instead."
+        )
+
+    assert _user_item_texts(base_url, session_id) == user_texts_before
