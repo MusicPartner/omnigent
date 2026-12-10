@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-306 patches on 132 upstream modules.
+308 patches on 132 upstream modules.
 
 ## `omnigent._platform`
 
@@ -726,6 +726,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_ensure_orchestrator_skills_in_bundle` | `windows_links.py` | junction framework skills into the bundle without symlink rights |
 | `_fetch_native_launch_snapshot` | `project_connections_topic.py` | a snapshot read ignores routing the server reports off |
 | `_load_legacy_claude_launch_metadata` | `project_connections_topic.py` | a snapshot read ignores routing the server reports off |
+| `_native_terminal_start_error_payload` | `project_connections_topic.py` | a refused project connection shows its own message as the start failure |
 
 ## `omnigent.runner.routing`
 
@@ -837,6 +838,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_persist_session_for_uploaded_agent` | `project_connections_topic.py` | uploaded agents follow the project connection |
 | `_persist_stored_session_bundle` | `project_connections_topic.py` | uploaded agents follow the project connection |
+| `_persist_native_terminal_failure` | `project_connections_topic.py` | a native terminal start failure stays on the session as last_task_error |
 | `_resolve_elicitation` | `request_secret.py` | drop a request_secret answer from the stored verdicts |
 
 ## `omnigent.server.routes._workspace_validation`

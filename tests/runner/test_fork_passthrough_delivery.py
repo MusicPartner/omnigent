@@ -450,7 +450,8 @@ async def test_a_missing_key_refuses_every_harness_with_a_message_on_the_session
         other = native._native_terminal_start_error_payload(
             RuntimeError("x"), label, session_id="s1"
         )
-        assert "see the runner log" in other["message"]
+        # Another failure keeps its own (platform-dependent) wording, never the refusal.
+        assert key not in other["message"] and label + " on this project's" not in other["message"]
         return
     # An SDK or ACP launch: the spawn is refused with the same message.
     harness_connection.note_session_labels(
