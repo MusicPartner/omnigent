@@ -82,16 +82,60 @@ def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> N
         )
 
 
-def test_a_named_other_acp_agent_is_not_a_copilot_session() -> None:
-    assert (
+@pytest.mark.parametrize("family", ["claude", "codex", "copilot"])
+@pytest.mark.parametrize("harness", ["acp", "acp:claude-code", "acp:other"])
+def test_an_acp_agent_without_a_connection_family_is_refused_when_any_connection_enforces(
+    family: str, harness: str
+) -> None:
+    with pytest.raises(ProjectConnectionError, match="ACP agent"):
         apply_connection_to_launch_args(
-            project_config=_config("copilot"),
-            harness="acp:other",
+            project_config=_config(family),
+            harness=harness,
             executor_auth=None,
             launch_args=None,
         )
-        is None
+
+
+def test_an_acp_agent_is_allowed_when_no_connection_enforces_or_it_is_routed() -> None:
+    for config, harness in [
+        (_config("claude", enforce=False), "acp:claude-code"),
+        (_config("claude"), "acp:copilot-cli"),
+    ]:
+        assert (
+            apply_connection_to_launch_args(
+                project_config=config, harness=harness, executor_auth=None, launch_args=None
+            )
+            is None
+        )
+
+
+@pytest.mark.parametrize("harness", ["claude_sdk", "claude-sdk"])
+def test_the_claude_sdk_executor_type_is_routed_and_enforced_like_the_harness(
+    harness: str,
+) -> None:
+    assert harness_family(harness) == "claude"
+    config = _config("claude")
+    args = apply_connection_to_launch_args(
+        project_config=config, harness=harness, executor_auth=None, launch_args=None
     )
+    assert (
+        routed_family(project_config=config, harness=harness, executor_auth=None, launch_args=args)
+        == "claude"
+    )
+
+
+def test_a_fork_copying_model_settings_runs_the_sources_harness_override() -> None:
+    from omnigent._fork.project_connection_fork import fork_harness
+
+    assert fork_harness(None, source_harness_override="claude-sdk", copy_model_settings=True) == (
+        "claude-sdk"
+    )
+    assert (
+        fork_harness(None, source_harness_override="claude-sdk", copy_model_settings=False) is None
+    )
+    assert fork_harness(
+        "codex", source_harness_override="claude-sdk", copy_model_settings=True
+    ) == ("codex")
 
 
 def test_an_unrouted_session_cannot_move_into_an_enforcing_project() -> None:
@@ -147,7 +191,7 @@ async def _fork(
         user_id="alice",
         source_labels=source_labels,
         switching_agent=switching,
-        base_agent=SimpleNamespace(),
+        base_agent=SimpleNamespace(id="agent-1", bundle_location=None),
         agent_cache=None,
         harness=harness,
         launch_args=None,
@@ -232,11 +276,35 @@ def test_a_gateway_url_must_be_https_with_a_plain_port(url: str) -> None:
         _validate_gateway_url(url)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.evil.example.com/v1",
+        "http://127.0.0.1.evil.example.com",
+        "http://localhost.evil.example.com",
+    ],
+)
+def test_a_lookalike_loopback_host_must_use_https(url: str) -> None:
+    from omnigent.managed_connections import ManagedConnectionError, _validate_gateway_url
+
+    with pytest.raises(ManagedConnectionError, match="https"):
+        _validate_gateway_url(url)
+
+
+@pytest.mark.parametrize("url", ["https://[gateway.example.com]", "https://gateway.example.com]"])
+def test_a_malformed_bracketed_gateway_url_is_a_connection_error(url: str) -> None:
+    from omnigent.managed_connections import ManagedConnectionError, _validate_gateway_url
+
+    with pytest.raises(ManagedConnectionError):
+        _validate_gateway_url(url)
+
+
 def test_a_loopback_gateway_may_use_http() -> None:
     from omnigent.managed_connections import _validate_gateway_url
 
     assert _validate_gateway_url("http://127.0.0.1:4000/") == "http://127.0.0.1:4000"
     assert _validate_gateway_url("http://localhost/v1") == "http://localhost/v1"
+    assert _validate_gateway_url("http://[::1]:4000") == "http://[::1]:4000"
 
 
 def test_an_invalid_url_from_the_http_client_is_a_gateway_error() -> None:

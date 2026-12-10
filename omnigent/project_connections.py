@@ -157,12 +157,16 @@ class ProjectConnection:
 
 
 def _resolved_harness(harness: str | None) -> str | None:
-    """The canonical harness id, keeping ``acp:<slug>`` (its slug names the agent)."""
+    """The harness id the runner dispatches, keeping ``acp:<slug>`` (its slug names the agent).
+
+    An executor type such as ``claude_sdk`` runs as ``claude-sdk``, like the runner's dispatch.
+    """
     from omnigent.harness_aliases import canonicalize_harness
+    from omnigent.runner.routing import _EXECUTOR_TYPE_TO_HARNESS
 
     if harness is None or harness.startswith("acp:"):
         return harness
-    return canonicalize_harness(harness)
+    return canonicalize_harness(_EXECUTOR_TYPE_TO_HARNESS.get(harness, harness))
 
 
 def harness_family(harness: str | None) -> HarnessFamily | None:
@@ -710,10 +714,10 @@ def _refuse_unroutable_harness(
 ) -> None:
     """Refuse a harness whose family is unknown while the project enforces a connection.
 
-    An ``auto`` harness may become any family, and a bare ``acp`` agent may run
-    Copilot, so neither can be shown to avoid the host's own login.
+    An ``auto`` harness may become any family, and an ACP agent that takes no managed
+    connection runs on the host's own login, so neither can be shown to avoid it.
 
-    :param harness: The canonical harness, e.g. ``"auto"`` or ``"acp"``.
+    :param harness: The resolved harness, e.g. ``"auto"`` or ``"acp:claude-code"``.
     :param connections: The project's connections by family.
     :raises ProjectConnectionError: When the harness cannot be placed under an enforced connection.
     """
@@ -724,11 +728,16 @@ def _refuse_unroutable_harness(
             "needs a specific harness: automatic or unknown harness selection could run "
             "on the host's own login."
         )
-    if harness == "acp" and "copilot" in enforced:
+    if (
+        enforced
+        and harness is not None
+        and harness.split(":")[0] == "acp"
+        and not harness_family(harness)
+    ):
         raise ProjectConnectionError(
-            "The project enforces its copilot connection, and this ACP agent does not name "
-            "a known agent (use acp:copilot-cli for Copilot CLI), so it could run on the "
-            "host's own Copilot login."
+            f"The project enforces its {', '.join(enforced)} connection, and this ACP agent "
+            "is not one that takes a managed connection (use acp:copilot-cli for Copilot "
+            "CLI), so it could run on the host's own login."
         )
 
 

@@ -123,7 +123,7 @@ def _spec(harness: str) -> SimpleNamespace:
 
 @pytest.mark.parametrize(
     ("declared", "label"),
-    [("acp:copilot-cli", "copilot+isolated"), ("acp:other", None), ("claude-native", None)],
+    [("acp:copilot-cli", "copilot+isolated"), ("claude-native", None)],
 )
 async def test_an_acp_agent_is_routed_by_its_declared_harness_at_create(
     declared: str, label: str | None

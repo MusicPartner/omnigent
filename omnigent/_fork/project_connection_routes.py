@@ -90,6 +90,7 @@ async def sweep_dropped_binding(
         host_registry=getattr(request.app.state, "host_registry", None),
         connection_id=str(dropped.connection_id),
         project_id=project_id,
+        family=family,
         enforced=dropped.enforce,
     )
 
@@ -153,7 +154,7 @@ async def stop_sessions_on_project_delete(
         bindings = connections_from_config(project.config)
     except ProjectConnectionError:
         return
-    for binding in bindings.values():
+    for family, binding in bindings.items():
         if binding.managed:
             await apply_connection_change(
                 ConnectionChange.PROJECT_DELETED,
@@ -162,6 +163,7 @@ async def stop_sessions_on_project_delete(
                 host_registry=getattr(request.app.state, "host_registry", None),
                 connection_id=str(binding.connection_id),
                 project_id=project_id,
+                family=family,
                 enforced=binding.enforce,
             )
 

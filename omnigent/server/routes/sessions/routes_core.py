@@ -5672,7 +5672,7 @@ def register_core_routes(
             await _check_requested_host_id(request, body.host_id, user_id)
 
         # The fork takes the project's connection for its own harness, not its source's.
-        from omnigent._fork.project_connection_fork import fork_connection
+        from omnigent._fork.project_connection_fork import fork_connection, fork_harness
 
         connection = await fork_connection(
             request=request,
@@ -5683,7 +5683,11 @@ def register_core_routes(
             switching_agent=switching_agent,
             base_agent=base_agent,
             agent_cache=agent_cache,
-            harness=continuation_harness,
+            harness=fork_harness(
+                continuation_harness,
+                source_harness_override=source.harness_override,
+                copy_model_settings=copy_model_settings,
+            ),
             launch_args=(
                 override_launch_args
                 if launch_args_set

@@ -35,6 +35,24 @@ class ForkConnection:
     launch_args: list[str] | None = None
 
 
+def fork_harness(
+    continuation_harness: str | None,
+    *,
+    source_harness_override: str | None,
+    copy_model_settings: bool,
+) -> str | None:
+    """The harness a fork runs on when it is known before its agent is resolved.
+
+    A continuation names it; otherwise a fork that copies the source's model
+    settings also copies its ``harness_override``, which the agent spec does not show.
+
+    :returns: The harness, or ``None`` to resolve it from the fork's agent.
+    """
+    if continuation_harness is not None:
+        return continuation_harness
+    return source_harness_override if copy_model_settings else None
+
+
 async def fork_connection(
     *,
     request: Any,

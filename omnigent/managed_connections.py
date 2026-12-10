@@ -16,6 +16,7 @@ read of the plaintext, used by the credential broker at harness start.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import threading
 import time
@@ -381,7 +382,12 @@ def gateway_origin(url: str) -> tuple[str, str, int | None]:
 
 
 def _is_loopback(host: str) -> bool:
-    return host == "localhost" or host == "::1" or host.startswith("127.")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
 
 
 def _same_gateway(new_url: str, stored_url: str) -> bool:
@@ -393,8 +399,8 @@ def _same_gateway(new_url: str, stored_url: str) -> bool:
 
 
 def _validate_gateway_url(value: str) -> str:
-    parts = urlsplit(value)
     try:
+        parts = urlsplit(value)
         scheme, host, _ = gateway_origin(value)
     except ValueError as exc:
         raise ManagedConnectionError(f"gateway_url is not a plain URL: {exc}") from exc

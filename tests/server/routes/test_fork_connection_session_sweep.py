@@ -465,3 +465,47 @@ async def test_patching_a_projects_connections_sweeps_like_the_family_routes(
 
     assert ended_runners == [session]
     assert patched.json()["connection_sessions"]["stopped"] == 1
+
+
+async def _two_family_project(
+    client: httpx.AsyncClient, connection: str, *, codex_enforce: bool
+) -> str:
+    managed = {"source": "managed", "connection_id": connection}
+    config = {
+        "connections": {
+            "claude": {**managed, "enforce": True},
+            "codex": {**managed, "enforce": codex_enforce},
+        }
+    }
+    created = await client.post("/v1/projects", json={"name": "two", "config": config})
+    return created.json()["id"]
+
+
+@pytest.mark.parametrize("codex_enforce", [False, True])
+async def test_unbinding_one_family_leaves_the_other_familys_session_alone(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+    codex_enforce: bool,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post(
+                "/v1/managed-connections", json={**BODY, "harnesses": ["claude", "codex"]}
+            )
+        ).json()["id"]
+        project = await _two_family_project(alice, connection, codex_enforce=codex_enforce)
+        claude_session = _session(
+            service, db_uri, owner="alice", project_id=project, connection_id=connection
+        )
+
+        cleared = await alice.delete(f"/v1/projects/{project}/connections/codex")
+
+    labels = service.session_store.get_conversation(claude_session).labels
+    assert MANAGED_CONNECTION_LABEL_KEY in labels
+    assert PROJECT_CONNECTION_LABEL_KEY in labels
+    assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
+    assert ended_runners == []
+    assert cleared.status_code == 200, cleared.text
