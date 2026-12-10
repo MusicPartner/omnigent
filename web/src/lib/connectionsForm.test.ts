@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { SERVER_CAPABILITIES as CAPS } from "./connectionCapabilitiesFixture";
 import type { DiscoveredModel, ManagedConnection } from "./connectionsApi";
 import {
   ARCHESTRA_ROUTE,
@@ -200,12 +201,14 @@ describe("managed connection bodies", () => {
       gatewayUrl: "https://gateway.example.com ",
       apiKey: "sk-secret",
     };
-    const plain = buildCreateBody(draft);
+    const plain = buildCreateBody(draft, CAPS);
     expect(plain).not.toHaveProperty("shared");
     expect(plain).not.toHaveProperty("budget_key");
     expect(plain.name).toBe("n");
     expect(plain.gateway_url).toBe("https://gateway.example.com");
-    expect(buildCreateBody({ ...draft, shared: true, budgetKey: "bk" })).toMatchObject({
+    expect(
+      buildCreateBody({ ...draft, backend: "litellm", shared: true, budgetKey: "bk" }, CAPS),
+    ).toMatchObject({
       shared: true,
       budget_key: "bk",
     });
@@ -216,7 +219,7 @@ describe("managed connection bodies", () => {
     expect(draft.apiKey).toBe("");
     expect(draft.budgetKey).toBe("");
     expect(draft.models[0].defaults).toEqual(["claude", "codex", "copilot"]);
-    const kept = buildPatchBody(draft);
+    const kept = buildPatchBody(draft, CAPS);
     expect(kept).not.toHaveProperty("api_key");
     expect(kept).not.toHaveProperty("budget_key");
     expect(kept.models?.[0]).toEqual({
@@ -231,11 +234,11 @@ describe("managed connection bodies", () => {
 
   it("sends a replaced key, and null to remove the budget key", () => {
     const draft = draftFromConnection(STORED);
-    expect(buildPatchBody({ ...draft, apiKey: "sk-new" }).api_key).toBe("sk-new");
-    expect(buildPatchBody({ ...draft, clearBudgetKey: true }).budget_key).toBeNull();
-    expect(buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }).budget_key).toBe(
-      "bk2",
-    );
+    expect(buildPatchBody({ ...draft, apiKey: "sk-new" }, CAPS).api_key).toBe("sk-new");
+    expect(buildPatchBody({ ...draft, clearBudgetKey: true }, CAPS).budget_key).toBeNull();
+    expect(
+      buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }, CAPS).budget_key,
+    ).toBe("bk2");
   });
 });
 
@@ -267,15 +270,15 @@ describe("Archestra routing", () => {
 
   it("prefills the model router for Archestra and drops it when leaving", () => {
     const blank = { ...emptyManagedDraft(), gatewayUrl: "https://gateway.example.com" };
-    const archestra = withBackend(blank, "archestra");
+    const archestra = withBackend(blank, "archestra", CAPS);
     expect(archestra.route).toBe(ARCHESTRA_ROUTE);
-    expect(withBackend({ ...archestra, agentId: "a1" }, "litellm")).toMatchObject({
+    expect(withBackend({ ...archestra, agentId: "a1" }, "litellm", CAPS)).toMatchObject({
       backend: "litellm",
       route: "",
       agentId: "",
     });
     // A route the user typed is kept.
-    expect(withBackend({ ...blank, route: "/v1" }, "archestra").route).toBe("/v1");
+    expect(withBackend({ ...blank, route: "/v1" }, "archestra", CAPS).route).toBe("/v1");
   });
 
   it("opens a stored Archestra connection with its route and agent ID", () => {
@@ -285,7 +288,7 @@ describe("Archestra routing", () => {
       route: ARCHESTRA_ROUTE,
       agentId: "agent-7",
     });
-    expect(buildPatchBody(draftFromConnection(agent)).route).toBe("/v1/model-router/agent-7");
+    expect(buildPatchBody(draftFromConnection(agent), CAPS).route).toBe("/v1/model-router/agent-7");
     expect(gatewayDraftUnsaved(ARCHESTRA, draftFromConnection(ARCHESTRA))).toBe(false);
     expect(gatewayDraftUnsaved(agent, { ...draftFromConnection(agent), agentId: "other" })).toBe(
       true,

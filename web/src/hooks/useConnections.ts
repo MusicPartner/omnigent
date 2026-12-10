@@ -5,21 +5,24 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled, isSingleUserMode } from "@/lib/capabilities";
 import {
+  type ConnectionCapabilities,
   type ConnectionFamily,
   type ManagedConnection,
   type ModelTestApi,
-  type PassthroughKey,
+  type PersonKey,
+  type PersonKeyInput,
   type ManagedConnectionCreate,
   type ManagedConnectionPatch,
   type ProjectConnectionBody,
   clearProjectConnection,
   createManagedConnection,
   deleteManagedConnection,
-  deletePassthroughKey,
+  deletePersonKey,
   discoverManagedConnectionModels,
+  getConnectionCapabilities,
   listManagedConnections,
-  listPassthroughKeys,
-  setPassthroughKey,
+  listPersonKeys,
+  setPersonKey,
   setProjectConnection,
   testManagedConnectionModel,
   updateManagedConnection,
@@ -76,35 +79,43 @@ export function useDeleteManagedConnection() {
   });
 }
 
-export const PASSTHROUGH_KEYS_KEY = ["connection-passthrough-keys"] as const;
+/** The server's access matrix: which access modes each harness family may use per backend. */
+export function useConnectionCapabilities(enabled = true) {
+  return useQuery<ConnectionCapabilities>({
+    queryKey: ["connection-capabilities"],
+    queryFn: getConnectionCapabilities,
+    enabled,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
 
-/** The viewer's own passthrough keys, one per Archestra gateway. */
-export function usePassthroughKeys(enabled = true) {
-  return useQuery<PassthroughKey[]>({
-    queryKey: PASSTHROUGH_KEYS_KEY,
-    queryFn: listPassthroughKeys,
+export const PERSON_KEYS_KEY = ["connection-keys"] as const;
+
+/** The viewer's own keys, per gateway, harness family and kind. */
+export function usePersonKeys(enabled = true) {
+  return useQuery<PersonKey[]>({
+    queryKey: PERSON_KEYS_KEY,
+    queryFn: listPersonKeys,
     enabled,
     staleTime: 30_000,
   });
 }
 
-export function useSetPassthroughKey() {
+export function useSetPersonKey() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ gatewayUrl, key }: { gatewayUrl: string; key: string }) =>
-      setPassthroughKey(gatewayUrl, key),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PASSTHROUGH_KEYS_KEY }),
+    mutationFn: (input: PersonKeyInput) => setPersonKey(input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PERSON_KEYS_KEY }),
   });
 }
 
-export function useDeletePassthroughKey() {
+export function useDeletePersonKey() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => deletePassthroughKey(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PASSTHROUGH_KEYS_KEY }),
+    mutationFn: (id: string) => deletePersonKey(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PERSON_KEYS_KEY }),
   });
 }
-
 /** List what a saved connection's gateway serves (an explicit, read-only action). */
 export function useDiscoverModels() {
   return useMutation({ mutationFn: (id: string) => discoverManagedConnectionModels(id) });
@@ -113,8 +124,17 @@ export function useDiscoverModels() {
 /** Send one test prompt to one model (an explicit, confirmed action that may cost tokens). */
 export function useTestModel() {
   return useMutation({
-    mutationFn: ({ id, model, api }: { id: string; model: string; api: ModelTestApi }) =>
-      testManagedConnectionModel(id, model, api),
+    mutationFn: ({
+      id,
+      model,
+      api,
+      family,
+    }: {
+      id: string;
+      model: string;
+      api: ModelTestApi;
+      family?: ConnectionFamily;
+    }) => testManagedConnectionModel(id, model, api, family),
   });
 }
 

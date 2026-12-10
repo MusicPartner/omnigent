@@ -14,7 +14,7 @@ import asyncio
 import logging
 from typing import Any
 
-from omnigent.gateway_models import AUTH_SUBSCRIPTION, PASSTHROUGH_KEY_MISSING
+from omnigent.gateway_models import ACCESS_OWN_LOGIN, AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.managed_connections import ManagedConnections, attribution_headers
 
 _logger = logging.getLogger(__name__)
@@ -33,10 +33,12 @@ async def resolve_managed_connection(
 ) -> dict[str, Any] | None:
     """The connection's base URL, models and key for *user_id*, or ``None``.
 
-    When the connection runs the session's harness family on own login, the key is
-    *user_id*'s own passthrough key for the connection's gateway, with the
-    subscription auth mode. Without such a key the reply is ``{"connected": False,
-    "problem": "passthrough_key_missing", ...}``: the runner refuses the session.
+    The key follows the access mode of the session's harness family: the connection's
+    key; on own login *user_id*'s own passthrough key, with the subscription auth
+    mode; on personal keys *user_id*'s own personal chat key, delivered like a
+    connection key. Without the key the mode needs the reply is ``{"connected":
+    False, "problem": "passthrough_key_missing" | "personal_key_missing", ...}``:
+    the runner refuses the session.
 
     :param user_id: The session owner the launch token resolved to.
     :param store: The connection service.
@@ -71,19 +73,21 @@ async def resolve_managed_connection(
         if secrets is None:
             return None
         connection = secrets.connection
-        api_key, auth_mode = secrets.api_key, connection.auth_mode
-        family = store.session_family(session_id) if connection.own_login else None
-        if family in connection.own_login:
-            # The session owner's own key, never the connection's or another person's.
-            own_key = store.passthrough_keys.key_for(connection.gateway_url, user_id=user_id)
-            if own_key is None:
-                return {
-                    "connected": False,
-                    "problem": PASSTHROUGH_KEY_MISSING,
-                    "family": family,
-                    "gateway_origin": connection.gateway_origin,
-                }
-            api_key, auth_mode = own_key, AUTH_SUBSCRIPTION
+        family = store.session_family(session_id)
+        # A personal mode takes the session owner's own key, never the connection's
+        # or another person's; without one the session is refused.
+        found = store.family_key(secrets, family, user_id=user_id)
+        if found.key is None:
+            return {
+                "connected": False,
+                "problem": found.problem,
+                "family": family,
+                "gateway_origin": connection.gateway_origin,
+            }
+        api_key = found.key
+        # Own login: the key only names the person. A personal chat key is an inference key.
+        own_login = connection.subscription or found.access == ACCESS_OWN_LOGIN
+        auth_mode = AUTH_SUBSCRIPTION if own_login else AUTH_VIRTUAL_KEY
         payload: dict[str, Any] = {
             "connection": connection.id,
             "base_url": connection.base_url,

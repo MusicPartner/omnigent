@@ -13,7 +13,7 @@ from omnigent.managed_connections import (
     gateway_origin_text,
     openai_base_url,
 )
-from omnigent.passthrough_keys import STORE_PROVIDER, passthrough_key_id
+from omnigent.person_keys import STORE_PROVIDER, person_key_id
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -119,12 +119,12 @@ def test_a_key_is_stored_encrypted_masked_and_per_gateway_origin(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
 ) -> None:
     _, service = app_and_service
-    keys = service.passthrough_keys
+    keys = service.person_keys
     saved = keys.set(
         {"gateway_url": "https://Gateway.example.com:443/v1/model-router", "key": ALICE_KEY},
         user_id="alice",
     )
-    assert saved.gateway_origin == GATEWAY and saved.id == passthrough_key_id(GATEWAY)
+    assert saved.gateway_origin == GATEWAY and saved.id == person_key_id(GATEWAY)
     assert saved.to_response()["key"] == "****cdef"
     assert ALICE_KEY not in repr(saved) and ALICE_KEY not in repr(keys.list(user_id="alice"))
     rows = service._store.list_all(provider=STORE_PROVIDER)
@@ -140,7 +140,7 @@ def test_one_person_never_reads_uses_or_deletes_anothers_key(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
 ) -> None:
     _, service = app_and_service
-    keys = service.passthrough_keys
+    keys = service.person_keys
     saved = keys.set({"gateway_url": GATEWAY, "key": ALICE_KEY}, user_id="alice")
     assert keys.list(user_id="bob") == []
     assert keys.get(saved.id, user_id="bob") is None
@@ -166,7 +166,7 @@ def test_an_invalid_key_or_gateway_is_refused(
     body: dict[str, str],
 ) -> None:
     with pytest.raises(ManagedConnectionError):
-        app_and_service[1].passthrough_keys.set(body, user_id="alice")
+        app_and_service[1].person_keys.set(body, user_id="alice")
 
 
 def test_gateway_origin_and_the_openai_proxy_url() -> None:
@@ -245,8 +245,8 @@ async def test_each_owner_gets_their_own_key_and_other_families_the_connection_k
 ) -> None:
     app, service = app_and_service
     connection = await _shared(app, ["claude"])
-    service.passthrough_keys.set({"gateway_url": GATEWAY, "key": ALICE_KEY}, user_id="alice")
-    service.passthrough_keys.set({"gateway_url": GATEWAY, "key": BOB_KEY}, user_id="bob")
+    service.person_keys.set({"gateway_url": GATEWAY, "key": ALICE_KEY}, user_id="alice")
+    service.person_keys.set({"gateway_url": GATEWAY, "key": BOB_KEY}, user_id="bob")
     sessions: dict[tuple[str, str], str] = {}
     for user in ("alice", "bob"):
         async with _as(app, user) as client:
@@ -281,11 +281,11 @@ async def test_an_owner_without_a_key_is_refused_and_never_given_another_key(
     app, service = app_and_service
     connection = await _shared(app, ["claude", "codex"])
     # Bob and the admin have keys; Alice, the session owner, has none.
-    service.passthrough_keys.set({"gateway_url": GATEWAY, "key": BOB_KEY}, user_id="bob")
-    service.passthrough_keys.set(
+    service.person_keys.set({"gateway_url": GATEWAY, "key": BOB_KEY}, user_id="bob")
+    service.person_keys.set(
         {"gateway_url": GATEWAY, "key": "pk-root-1234567890abcdef"}, user_id="root"
     )
-    service.passthrough_keys.set(
+    service.person_keys.set(
         {"gateway_url": "https://other.example.com", "key": ALICE_KEY}, user_id="alice"
     )
     async with _as(app, "alice") as client:
@@ -333,7 +333,7 @@ async def test_a_stored_subscription_connection_keeps_delivering_its_own_key(
         ["claude"],
     )
     # A personal key for the same gateway does not replace the connection's own.
-    service.passthrough_keys.set({"gateway_url": GATEWAY, "key": ALICE_KEY}, user_id="alice")
+    service.person_keys.set({"gateway_url": GATEWAY, "key": ALICE_KEY}, user_id="alice")
     session = _session(
         service, db_uri, owner="alice", project_id=project, connection_id=body["id"]
     )

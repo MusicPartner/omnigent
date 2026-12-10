@@ -2,18 +2,19 @@
 // project config into drafts. Kept out of the components so it is unit-testable.
 
 import type {
-  ConnectionAuthMode,
+  AccessMode,
   ConnectionBackend,
+  ConnectionCapabilities,
   ConnectionFamily,
   DiscoveredModel,
+  KeyKind,
   ManagedConnection,
   ManagedConnectionCreate,
   ManagedConnectionModel,
   ManagedConnectionPatch,
-  PassthroughKey,
+  PersonKey,
   ProjectConnectionBody,
 } from "./connectionsApi";
-import { FAMILY_LABELS, OWN_LOGIN_FAMILIES } from "./connectionsApi";
 
 /** Model ids from a text box: one per line or comma separated, blanks and repeats dropped. */
 export function parseModelIds(text: string): string[] {
@@ -155,19 +156,23 @@ export function addDraftModel(
 /**
  * Rows after a discovery: every listed model appears (unchosen ones unticked), chosen rows
  * keep their choice, and after a non-empty listing chosen rows the gateway no longer lists
- * are dropped and reported, so the next Save removes them.
+ * are dropped and reported, so the next Save removes them. A row chosen for a harness whose
+ * models were not listed (own login, or a key the viewer lacks) was added by hand and stays.
+ *
+ * @param listedFamilies The harnesses whose key listed models; absent means all of them.
  */
 export function mergeDiscovery(
   rows: readonly DraftModel[],
   discovered: readonly DiscoveredModel[],
+  listedFamilies?: readonly ConnectionFamily[],
 ): { rows: DraftModel[]; removed: string[] } {
   const listed = new Map(discovered.map((model) => [model.id, model]));
-  const removed =
-    listed.size > 0
-      ? rows.filter((row) => !row.auto && row.harnesses.length > 0 && !listed.has(row.id))
-      : [];
+  const byHand = (row: DraftModel) =>
+    listedFamilies !== undefined && row.harnesses.some((f) => !listedFamilies.includes(f));
+  const gone = (row: DraftModel) => listed.size > 0 && !listed.has(row.id) && !byHand(row);
+  const removed = rows.filter((row) => !row.auto && row.harnesses.length > 0 && gone(row));
   const kept = rows
-    .filter((row) => listed.size === 0 || listed.has(row.id))
+    .filter((row) => !gone(row))
     .map((row) => {
       const model = listed.get(row.id);
       return model ? { ...row, details: { ...modelDetails(model), ...row.details } } : row;
@@ -186,157 +191,363 @@ export function mergeDiscovery(
   return { rows: kept, removed: removed.map((row) => row.id) };
 }
 
-export const AUTH_MODE_LABELS: Record<ConnectionAuthMode, string> = {
-  virtual_key: "API key",
-  subscription_passthrough: "Claude subscription (your own login)",
+export const ACCESS_MODE_LABELS: Record<AccessMode, string> = {
+  connection_key: "Connection key",
+  own_login: "Own login",
+  personal_key: "Personal chat key",
 };
-export const AUTH_MODE_HINTS: Record<ConnectionAuthMode, string> = {
-  virtual_key:
-    "The server holds an inference key mapped to an Anthropic API key (or other providers).",
-  subscription_passthrough:
-    "Claude Code keeps your own claude.ai login on your host; the server holds only your " +
-    "personal Archestra passthrough key, which names you. Claude only; Discover and Test " +
-    "cannot run from the server.",
+export const KEY_KIND_LABELS: Record<KeyKind, string> = {
+  passthrough: "Passthrough key",
+  personal_chat: "Personal chat key",
 };
-/**
- * How one harness gets model access on an Archestra connection: the connection's key, each
- * person's own login (their passthrough key), or for Claude on a personal connection the
- * stored form where the connection's key is its owner's passthrough key.
- */
-export type FamilyAccess = "virtual_key" | "own_login" | "subscription_passthrough";
-export const FAMILY_ACCESS_LABELS: Record<FamilyAccess, string> = {
-  virtual_key: "API key (the connection's key)",
-  own_login: "Own login (each person's passthrough key)",
-  subscription_passthrough: "Claude subscription (your key on this connection)",
-};
-export const OWN_LOGIN_HINT =
-  "Each person's sessions keep that person's own login on their host. Archestra identifies " +
-  "them by the passthrough key they store under Your passthrough keys; a person without " +
-  "one cannot start a session.";
 
-/** What the access choice of *family* means, shown under its select. */
-export function familyAccessHint(access: FamilyAccess): string {
-  if (access === "own_login") return OWN_LOGIN_HINT;
-  return AUTH_MODE_HINTS[access];
+/** A harness family's name as the server gives it, else its id. */
+export function familyLabel(capabilities: ConnectionCapabilities, family: ConnectionFamily) {
+  return capabilities.families.find((entry) => entry.id === family)?.label ?? family;
 }
 
-/** The choices offered for *family*: the stored-key subscription form is Claude, personal only. */
-export function familyAccessChoices(
-  draft: ManagedConnectionDraft,
+/** The access modes the server accepts for *family* on *backend*; the connection key if unknown. */
+export function allowedAccessModes(
+  capabilities: ConnectionCapabilities,
+  backend: ConnectionBackend,
   family: ConnectionFamily,
-): FamilyAccess[] {
-  const choices: FamilyAccess[] = ["virtual_key", "own_login"];
-  if (family === "claude" && !draft.shared) choices.push("subscription_passthrough");
-  return choices;
+): AccessMode[] {
+  const modes = capabilities.backends[backend]?.[family];
+  return modes && modes.length > 0 ? modes : ["connection_key"];
 }
 
-/** The families whose access the form asks about: own-login capable ones the draft serves. */
-export function familyAccessRows(draft: ManagedConnectionDraft): ConnectionFamily[] {
-  if (draft.backend !== "archestra") return [];
-  return OWN_LOGIN_FAMILIES.filter((family) => draft.harnesses.includes(family));
-}
+// What a personal chat key reaches for each harness, in the gateway's own terms.
+const PERSONAL_KEY_REACH: Partial<Record<ConnectionFamily, string>> = {
+  claude: "the Anthropic key or subscription mapped to it",
+  codex: "the ChatGPT/Codex subscription or OpenAI key mapped to it",
+  copilot: "the GitHub Copilot subscription mapped to it",
+};
 
-export function familyAccess(
-  draft: ManagedConnectionDraft,
-  family: ConnectionFamily,
-): FamilyAccess {
-  if (family === "claude" && draft.authMode === "subscription_passthrough") {
-    return "subscription_passthrough";
+// Which harnesses a family covers, where its name alone does not say.
+const FAMILY_SCOPE: Partial<Record<ConnectionFamily, string>> = {
+  copilot: " Covers the Copilot SDK and the Copilot CLI agent.",
+};
+
+/** One line on what an access mode means for one harness, shown under its select. */
+export function accessHint(mode: AccessMode, label: string, family: ConnectionFamily): string {
+  const scope = FAMILY_SCOPE[family] ?? "";
+  if (mode === "own_login") {
+    return (
+      `${label} keeps each person's own login on their host. Their passthrough key only ` +
+      `identifies them to Archestra; without one their session is refused.${scope}`
+    );
   }
-  return draft.ownLogin.includes(family) ? "own_login" : "virtual_key";
+  if (mode === "personal_key") {
+    const reach = PERSONAL_KEY_REACH[family] ?? "the providers and subscriptions mapped to it";
+    return (
+      `${label} sends each person's personal chat key as the Inference API key, so the ` +
+      `gateway uses ${reach}. Without one their session is refused.${scope}`
+    );
+  }
+  return `${label} sends this connection's Inference API key.${scope}`;
+}
+
+/** The access mode of *family* in the draft: the connection key unless chosen otherwise. */
+export function draftAccess(draft: ManagedConnectionDraft, family: ConnectionFamily): AccessMode {
+  return draft.access[family] ?? "connection_key";
 }
 
 /** The draft after an access change of one family. */
 export function withFamilyAccess(
   draft: ManagedConnectionDraft,
   family: ConnectionFamily,
-  access: FamilyAccess,
+  mode: AccessMode,
 ): ManagedConnectionDraft {
-  if (access === "subscription_passthrough") {
-    return { ...withAuthMode(draft, "subscription_passthrough"), ownLogin: [] };
-  }
-  const others = draft.ownLogin.filter((f) => f !== family);
   return {
     ...draft,
-    authMode: family === "claude" ? "virtual_key" : draft.authMode,
-    ownLogin: access === "own_login" ? [...others, family] : others,
+    access: { ...draft.access, [family]: mode },
+    // Choosing Claude's access leaves the stored form whose key sits on the connection.
+    storedPassthroughKey: draft.storedPassthroughKey && family !== "claude",
   };
 }
 
-/** The own-login families a save sends: only ones the draft still serves, on Archestra. */
-export function draftOwnLogin(draft: ManagedConnectionDraft): ConnectionFamily[] {
-  if (draft.backend !== "archestra" || draft.authMode === "subscription_passthrough") return [];
-  return OWN_LOGIN_FAMILIES.filter(
-    (family) => draft.ownLogin.includes(family) && draft.harnesses.includes(family),
+/** The draft after a harness is turned on or off. */
+export function withHarness(
+  draft: ManagedConnectionDraft,
+  family: ConnectionFamily,
+  on: boolean,
+): ManagedConnectionDraft {
+  const harnesses = on
+    ? [...draft.harnesses.filter((f) => f !== family), family]
+    : draft.harnesses.filter((f) => f !== family);
+  return { ...draft, harnesses };
+}
+
+/** The `access` a save sends: every served family's mode, among those the server allows. */
+export function draftAccessBody(
+  draft: ManagedConnectionDraft,
+  capabilities: ConnectionCapabilities,
+): Partial<Record<ConnectionFamily, AccessMode>> {
+  const access: Partial<Record<ConnectionFamily, AccessMode>> = {};
+  for (const family of draft.harnesses) {
+    const mode = draftAccess(draft, family);
+    const allowed = allowedAccessModes(capabilities, draft.backend, family);
+    access[family] = allowed.includes(mode) ? mode : "connection_key";
+  }
+  return access;
+}
+
+/** The served families whose sessions send the connection's own Inference API key. */
+export function connectionKeyFamilies(draft: ManagedConnectionDraft): ConnectionFamily[] {
+  if (draft.storedPassthroughKey) return [];
+  return draft.harnesses.filter((family) => draftAccess(draft, family) === "connection_key");
+}
+
+/** Whether the connection stores a key of its own: some family uses it, or the stored form. */
+export function needsConnectionKey(draft: ManagedConnectionDraft): boolean {
+  return draft.storedPassthroughKey || connectionKeyFamilies(draft).length > 0;
+}
+
+/** The connection's access per family for a list row: "Claude: own login · Codex: connection key". */
+export function accessSummary(
+  connection: ManagedConnection,
+  capabilities: ConnectionCapabilities,
+): string {
+  return connection.harnesses
+    .map((family) => {
+      const mode = connection.access?.[family] ?? "connection_key";
+      return `${familyLabel(capabilities, family)}: ${ACCESS_MODE_LABELS[mode].toLowerCase()}`;
+    })
+    .join(" · ");
+}
+
+/** The viewer's stored key a session of *family* would send, or `null` when they have none. */
+export function viewerKey(
+  keys: readonly PersonKey[],
+  origin: string,
+  kind: KeyKind,
+  family: ConnectionFamily,
+): PersonKey | null {
+  const here = keys.filter((key) => key.gateway_origin === origin && key.kind === kind);
+  return (
+    here.find((key) => key.family === family) ??
+    (kind === "passthrough" ? (here.find((key) => key.family === null) ?? null) : null)
   );
 }
 
-/** One gateway the viewer has, or needs, a passthrough key for. */
-export interface PassthroughKeyRow {
-  origin: string;
-  /** The stored key, or `null` when the viewer has none for this gateway. */
-  stored: PassthroughKey | null;
-  /** Names of the connections that run a harness on own login through this gateway. */
-  connections: string[];
-  families: ConnectionFamily[];
+/** How one harness family's models can be listed or tested by the viewer. */
+export interface FamilyModelSource {
+  family: ConnectionFamily;
+  access: AccessMode;
+  /** Whether the server holds a key to list or test this family's models for the viewer. */
+  usable: boolean;
+  /** Which key that is, or why there is none. */
+  note: string;
 }
 
-/** The gateways of own-login connections the viewer can use, then any other stored keys. */
-export function passthroughKeyRows(
+/**
+ * Per served family, the key behind its model list: the connection's key, the viewer's own
+ * personal chat key, or none (own login, or a key the viewer has not stored).
+ */
+export function familyModelSources(
+  draft: ManagedConnectionDraft,
+  capabilities: ConnectionCapabilities,
+  keys: readonly PersonKey[],
+  connection?: ManagedConnection,
+): FamilyModelSource[] {
+  const origin = connection?.gateway_origin ?? gatewayOrigin(draft.gatewayUrl);
+  return draft.harnesses.map((family) => {
+    const label = familyLabel(capabilities, family);
+    const access = draftAccess(draft, family);
+    if (draft.storedPassthroughKey || access === "own_login") {
+      return {
+        family,
+        access,
+        usable: false,
+        note:
+          `${label} runs on each person's own login, which the server does not hold: its ` +
+          `models cannot be listed or tested here. Add model names by hand, or leave ${label} ` +
+          "without models to use its own default.",
+      };
+    }
+    if (access === "personal_key") {
+      const key = viewerKey(keys, origin, "personal_chat", family);
+      return {
+        family,
+        access,
+        usable: key !== null,
+        note: key
+          ? `${label} is listed and tested with your personal chat key${key.key ? ` ${key.key}` : ""}.`
+          : `${label} uses each person's personal chat key and you have none for this ` +
+            "gateway. Add yours under Your keys to list its models, or add model names by hand.",
+      };
+    }
+    const stored = Boolean(connection?.api_key);
+    return {
+      family,
+      access,
+      usable: stored,
+      note: stored
+        ? `${label} is listed and tested with the connection's Inference API key.`
+        : `${label} uses the connection's Inference API key; save it first.`,
+    };
+  });
+}
+
+/** One key the viewer has, or needs, for a harness at a gateway. */
+export interface PersonKeyRow {
+  origin: string;
+  family: ConnectionFamily;
+  kind: KeyKind;
+  /** The key stored for this harness, or `null`. */
+  stored: PersonKey | null;
+  /** A gateway-wide passthrough key that serves this harness while it has none of its own. */
+  inherited: PersonKey | null;
+  /** Names of the connections whose access for this harness needs the key. */
+  connections: string[];
+}
+
+export interface PersonKeyGroup {
+  origin: string;
+  rows: PersonKeyRow[];
+  /** A passthrough key stored for every harness at the gateway (before per-harness keys). */
+  wide: PersonKey | null;
+}
+
+/**
+ * The viewer's keys by gateway: one row per harness a connection they can use runs on a
+ * personal mode, then any other key they stored.
+ */
+export function personKeyGroups(
   connections: readonly ManagedConnection[],
-  keys: readonly PassthroughKey[],
-): PassthroughKeyRow[] {
-  const rows = new Map<string, PassthroughKeyRow>();
-  const row = (origin: string) => {
-    const found = rows.get(origin) ?? { origin, stored: null, connections: [], families: [] };
-    rows.set(origin, found);
+  keys: readonly PersonKey[],
+  capabilities: ConnectionCapabilities,
+): PersonKeyGroup[] {
+  const groups = new Map<string, PersonKeyGroup>();
+  const group = (origin: string) => {
+    const found = groups.get(origin) ?? { origin, rows: [], wide: null };
+    groups.set(origin, found);
+    return found;
+  };
+  const row = (origin: string, family: ConnectionFamily, kind: KeyKind) => {
+    const rows = group(origin).rows;
+    let found = rows.find((entry) => entry.family === family && entry.kind === kind);
+    if (!found) {
+      found = { origin, family, kind, stored: null, inherited: null, connections: [] };
+      rows.push(found);
+    }
     return found;
   };
   for (const connection of connections) {
-    const ownLogin = connection.own_login ?? [];
-    if (ownLogin.length === 0 || !connection.gateway_origin) continue;
-    const entry = row(connection.gateway_origin);
-    entry.connections.push(connection.name);
-    entry.families = OWN_LOGIN_FAMILIES.filter(
-      (family) => entry.families.includes(family) || ownLogin.includes(family),
+    // A stored subscription connection holds its owner's key itself.
+    if (!connection.gateway_origin || connection.auth_mode === "subscription_passthrough") continue;
+    for (const family of connection.harnesses) {
+      const kind = capabilities.key_kinds[connection.access?.[family] ?? "connection_key"];
+      if (kind) row(connection.gateway_origin, family, kind).connections.push(connection.name);
+    }
+  }
+  for (const key of keys) {
+    if (key.family === null) group(key.gateway_origin).wide = key;
+    else row(key.gateway_origin, key.family, key.kind).stored = key;
+  }
+  const order = capabilities.families.map((entry) => entry.id);
+  for (const found of groups.values()) {
+    for (const entry of found.rows) {
+      if (entry.kind === "passthrough" && !entry.stored) entry.inherited = found.wide;
+    }
+    found.rows.sort(
+      (a, b) => order.indexOf(a.family) - order.indexOf(b.family) || a.kind.localeCompare(b.kind),
     );
   }
-  for (const key of keys) row(key.gateway_origin).stored = key;
-  return [...rows.values()].sort((a, b) => a.origin.localeCompare(b.origin));
+  return [...groups.values()].sort((a, b) => a.origin.localeCompare(b.origin));
 }
 
-/** What a person is told about one gateway's key: who needs it, and what happens without it. */
-export function passthroughKeyHint(row: PassthroughKeyRow): string {
+/** Whether sessions are refused for want of this key. */
+export function personKeyMissing(row: PersonKeyRow): boolean {
+  return row.connections.length > 0 && !row.stored && !row.inherited;
+}
+
+/** What a person is told about one key: who needs it, and what happens without it. */
+export function personKeyHint(row: PersonKeyRow, label: string): string {
+  const key = KEY_KIND_LABELS[row.kind].toLowerCase();
   if (row.connections.length === 0) return "No connection you can use needs this key now.";
-  const harnesses = row.families.map((family) => FAMILY_LABELS[family]).join(" and ");
-  const names = row.connections.join(", ");
-  const needed = `${names} runs ${harnesses} on your own login.`;
-  return row.stored
-    ? needed
-    : `${needed} Add your Archestra passthrough key for this gateway: without it those sessions are refused.`;
+  const how = row.kind === "passthrough" ? "on your own login" : "on your personal chat key";
+  const needed = `${row.connections.join(", ")} runs ${label} ${how}.`;
+  if (row.stored) return needed;
+  if (row.inherited) {
+    return `${needed} It uses your gateway-wide passthrough key until you add one for ${label}.`;
+  }
+  return `${needed} Add your ${label} ${key}: without it those sessions are refused.`;
 }
 
-export const PASSTHROUGH_KEY_LABEL = "Passthrough virtual key";
+/** The gateways a person can add a key for: those of the connections that take personal keys. */
+export function keyGatewayChoices(
+  connections: readonly ManagedConnection[],
+  capabilities: ConnectionCapabilities,
+): { origin: string; backend: ConnectionBackend; names: string[] }[] {
+  const found = new Map<string, { origin: string; backend: ConnectionBackend; names: string[] }>();
+  for (const connection of connections) {
+    const modes = Object.values(capabilities.backends[connection.backend] ?? {}).flat();
+    if (!connection.gateway_origin || !modes.some((mode) => capabilities.key_kinds[mode])) continue;
+    const entry = found.get(connection.gateway_origin) ?? {
+      origin: connection.gateway_origin,
+      backend: connection.backend,
+      names: [],
+    };
+    entry.names.push(connection.name);
+    found.set(connection.gateway_origin, entry);
+  }
+  return [...found.values()].sort((a, b) => a.origin.localeCompare(b.origin));
+}
+
+/** The key kinds *family* can use, on *backend* or (for a typed gateway URL) on any backend. */
+export function keyKindsFor(
+  capabilities: ConnectionCapabilities,
+  family: ConnectionFamily,
+  backend?: ConnectionBackend,
+): KeyKind[] {
+  const backends = backend ? [backend] : Object.keys(capabilities.backends);
+  const kinds = backends
+    .flatMap((name) => capabilities.backends[name]?.[family] ?? [])
+    .map((mode) => capabilities.key_kinds[mode])
+    .filter((kind): kind is KeyKind => kind !== undefined);
+  return [...new Set(kinds)].sort();
+}
+
+export const PASSTHROUGH_KEY_LABEL = "Passthrough key";
 export const PASSTHROUGH_KEY_HINT =
-  "Your personal Archestra passthrough virtual key. It identifies you to Archestra and is not " +
-  "a Claude credential; your claude.ai login never reaches Omnigent.";
+  "Your personal Archestra passthrough key, stored on this connection. It identifies you to " +
+  "Archestra and is not a Claude credential; your claude.ai login never reaches Omnigent.";
 
 export const INFERENCE_KEY_LABEL = "Inference API key";
 export const REPORTING_KEY_LABEL = "Reporting API key";
-export const INFERENCE_KEY_HINT =
-  "A virtual chat key used for model discovery and inference. It is not a personal platform " +
-  "key. Discover, Test and every session use it.";
+
+/** What the connection's own key is for: the harnesses that send it. */
+export function inferenceKeyHint(users: readonly string[]): string {
+  return (
+    "A virtual chat key used for model discovery and inference. It is not a personal platform " +
+    `key. ${users.join(", ")} sessions, Discover and Test use it.`
+  );
+}
+
+/**
+ * Whether the optional reporting key applies. The server reads it only on Archestra, for the
+ * model details of a discovery, whichever key lists the models; LiteLLM stores it for usage
+ * reporting next to the connection's key. A generic gateway has no use for it.
+ */
+export function reportingKeyApplies(draft: ManagedConnectionDraft): boolean {
+  if (draft.storedPassthroughKey) return false;
+  if (draft.backend === "archestra") {
+    return draft.harnesses.some((family) => draftAccess(draft, family) !== "own_login");
+  }
+  return draft.backend === "litellm" && connectionKeyFamilies(draft).length > 0;
+}
 
 /** What the optional reporting key is on each backend; it never authenticates inference. */
 export function reportingKeyHint(backend: ConnectionBackend): string {
   const never = "It never replaces the inference API key.";
   if (backend === "archestra") {
-    return `Optional. An Archestra personal platform API key, used only for model details and usage. ${never}`;
+    return `An Archestra personal platform API key, used only for model details in Discover. ${never}`;
   }
   if (backend === "litellm") {
-    return `Optional. A LiteLLM user-owned Management key, used only for usage reporting. ${never}`;
+    return `A LiteLLM user-owned Management key, used only for usage reporting. ${never}`;
   }
-  return `Optional. Used only for usage reporting. ${never}`;
+  return `Used only for usage reporting. ${never}`;
 }
 
 /** The Archestra model router; the server also uses it for an empty Archestra route. */
@@ -381,6 +592,14 @@ export function draftInferenceUrl(draft: ManagedConnectionDraft): string {
   return base + route;
 }
 
+function sameAccess(a: ManagedConnectionDraft, b: ManagedConnectionDraft): boolean {
+  return (
+    a.storedPassthroughKey === b.storedPassthroughKey &&
+    [...a.harnesses].sort().join() === [...b.harnesses].sort().join() &&
+    a.harnesses.every((family) => draftAccess(a, family) === draftAccess(b, family))
+  );
+}
+
 /** Whether the draft changes what Discover and Test call, which use the saved connection. */
 export function gatewayDraftUnsaved(
   original: ManagedConnection,
@@ -392,41 +611,46 @@ export function gatewayDraftUnsaved(
     draft.backend !== saved.backend ||
     draftRoute(draft) !== draftRoute(saved) ||
     Boolean(draft.apiKey || draft.budgetKey) ||
-    draft.clearBudgetKey
+    draft.clearBudgetKey ||
+    // Each harness is listed with the key its saved access names.
+    !sameAccess(draft, saved)
   );
 }
 
-/** The draft after a backend change: Archestra prefills its model-router route. */
+/**
+ * The draft after a backend change: Archestra prefills its model-router route, and a harness
+ * whose access mode the new backend does not allow goes back to the connection key.
+ */
 export function withBackend(
   draft: ManagedConnectionDraft,
   backend: ConnectionBackend,
+  capabilities: ConnectionCapabilities,
 ): ManagedConnectionDraft {
+  const access = Object.fromEntries(
+    Object.entries(draft.access).filter(([family, mode]) =>
+      allowedAccessModes(capabilities, backend, family as ConnectionFamily).includes(mode),
+    ),
+  );
   if (backend === "archestra" && !draft.route.trim()) {
-    return { ...draft, backend, route: archestraDefaultRoute(draft.gatewayUrl) };
+    return { ...draft, backend, access, route: archestraDefaultRoute(draft.gatewayUrl) };
   }
   if (backend !== "archestra" && draft.backend === "archestra") {
     const route = draft.route.trim() === ARCHESTRA_ROUTE ? "" : draft.route;
-    // Only Archestra reads a person's passthrough key.
-    return { ...draft, backend, route, agentId: "", ownLogin: [] };
+    // Only Archestra reads a passthrough key.
+    return { ...draft, backend, access, route, agentId: "", storedPassthroughKey: false };
   }
-  return { ...draft, backend };
-}
-
-/** The draft after an auth mode change: a subscription connection serves Claude only. */
-export function withAuthMode(
-  draft: ManagedConnectionDraft,
-  authMode: ConnectionAuthMode,
-): ManagedConnectionDraft {
-  return authMode === "subscription_passthrough"
-    ? { ...draft, authMode, harnesses: ["claude"] }
-    : { ...draft, authMode };
+  return { ...draft, backend, access };
 }
 
 export interface ManagedConnectionDraft {
   name: string;
-  authMode: ConnectionAuthMode;
-  /** Families that run on each person's own login (Archestra only). */
-  ownLogin: ConnectionFamily[];
+  /** The access mode chosen per harness family; a family left out uses the connection key. */
+  access: Partial<Record<ConnectionFamily, AccessMode>>;
+  /**
+   * The stored form from before per-person keys (`auth_mode: subscription_passthrough`): Claude
+   * on own login with the owner's passthrough key held by the connection itself.
+   */
+  storedPassthroughKey: boolean;
   gatewayUrl: string;
   backend: ConnectionBackend;
   route: string;
@@ -445,8 +669,8 @@ export interface ManagedConnectionDraft {
 export function emptyManagedDraft(): ManagedConnectionDraft {
   return {
     name: "",
-    authMode: "virtual_key",
-    ownLogin: [],
+    access: {},
+    storedPassthroughKey: false,
     gatewayUrl: "",
     backend: "generic",
     route: "",
@@ -468,8 +692,8 @@ export function draftFromConnection(connection: ManagedConnection): ManagedConne
     : { route: connection.route, agentId: "" };
   return {
     name: connection.name,
-    authMode: connection.auth_mode ?? "virtual_key",
-    ownLogin: [...(connection.own_login ?? [])],
+    access: { ...(connection.access ?? {}) },
+    storedPassthroughKey: connection.auth_mode === "subscription_passthrough",
     gatewayUrl: connection.gateway_url,
     backend: connection.backend,
     route,
@@ -518,44 +742,44 @@ export function managedDraftProblem(
     return `An agent ID needs the ${ARCHESTRA_ROUTE} route.`;
   }
   if (draft.harnesses.length === 0) return "Pick at least one harness.";
-  if (draft.authMode === "subscription_passthrough") {
-    if (draft.backend !== "archestra") return "A Claude subscription connection needs Archestra.";
-    if (draft.shared) return "A Claude subscription connection is personal, not shared.";
-  }
-  if (mode === "create" && !draft.apiKey) {
-    return draft.authMode === "subscription_passthrough"
-      ? "Enter your passthrough virtual key."
-      : "Enter the inference API key.";
-  }
-  if (original && !draft.apiKey && gatewayHostChanged(original, draft)) {
-    return "The gateway is on another host: enter its inference API key.";
+  const key = draft.storedPassthroughKey ? "passthrough key" : "inference API key";
+  if (!needsConnectionKey(draft) || draft.apiKey) return null;
+  // A key is missing when none is stored, or the stored one belongs to another gateway host.
+  if (mode === "create" || (original !== undefined && !original.api_key))
+    return `Enter the ${key}.`;
+  if (original && gatewayHostChanged(original, draft)) {
+    return `The gateway is on another host: enter its ${key}.`;
   }
   return null;
 }
 
 /** The create request. `shared` is sent only when set, so a non-admin never names it. */
-export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectionCreate {
+export function buildCreateBody(
+  draft: ManagedConnectionDraft,
+  capabilities: ConnectionCapabilities,
+): ManagedConnectionCreate {
   const body: ManagedConnectionCreate = {
     name: draft.name.trim(),
     gateway_url: draft.gatewayUrl.trim(),
-    api_key: draft.apiKey,
     backend: draft.backend,
     route: draftRoute(draft),
     models: buildModelEntries(draft.models, draft.harnesses),
     harnesses: draft.harnesses,
   };
-  if (draft.budgetKey) body.budget_key = draft.budgetKey;
+  // No harness on the connection's key: the connection stores none.
+  if (needsConnectionKey(draft)) body.api_key = draft.apiKey;
+  if (draft.budgetKey && reportingKeyApplies(draft)) body.budget_key = draft.budgetKey;
   if (draft.shared) body.shared = true;
+  const access = draftAccessBody(draft, capabilities);
   // Sent only when set, so a server without the field still accepts a plain create.
-  if (draft.authMode !== "virtual_key") body.auth_mode = draft.authMode;
-  const ownLogin = draftOwnLogin(draft);
-  if (ownLogin.length > 0) body.own_login = ownLogin;
+  if (Object.values(access).some((mode) => mode !== "connection_key")) body.access = access;
   return body;
 }
 
 /** The update body. Keys are sent only when replaced or removed; `shared` is never sent. */
 export function buildPatchBody(
   draft: ManagedConnectionDraft,
+  capabilities: ConnectionCapabilities,
   original?: ManagedConnection,
 ): ManagedConnectionPatch {
   const body: ManagedConnectionPatch = {
@@ -566,16 +790,18 @@ export function buildPatchBody(
     models: buildModelEntries(draft.models, draft.harnesses),
     harnesses: draft.harnesses,
   };
-  if (draft.apiKey) body.api_key = draft.apiKey;
+  if (draft.apiKey && needsConnectionKey(draft)) body.api_key = draft.apiKey;
   if (draft.budgetKey) body.budget_key = draft.budgetKey;
   else if (draft.clearBudgetKey) body.budget_key = null;
-  const ownLogin = draftOwnLogin(draft);
-  const stored = original?.own_login ?? [];
-  // Sent when changed, also emptied: the server refuses it next to the subscription form.
-  if (ownLogin.join() !== OWN_LOGIN_FAMILIES.filter((f) => stored.includes(f)).join()) {
-    body.own_login = ownLogin;
+  // The stored form keeps its auth mode and its key until Claude's access is chosen anew.
+  if (draft.storedPassthroughKey) return body;
+  if (original?.auth_mode === "subscription_passthrough") body.auth_mode = "virtual_key";
+  const access = draftAccessBody(draft, capabilities);
+  const stored = original?.auth_mode === "subscription_passthrough" ? {} : original?.access;
+  // Sent only when a served harness changes mode, so a rename restarts no session.
+  if (draft.harnesses.some((f) => access[f] !== (stored?.[f] ?? "connection_key"))) {
+    body.access = access;
   }
-  if (draft.authMode !== (original?.auth_mode ?? "virtual_key")) body.auth_mode = draft.authMode;
   return body;
 }
 

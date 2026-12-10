@@ -172,3 +172,35 @@ register(
         "a snapshot read ignores routing the server reports off",
     )
 )
+
+
+def _native_terminal_start_error_payload(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_refusal
+
+    return project_connection_refusal.wrap_native_terminal_start_error_payload(original, module)
+
+
+def _persist_native_terminal_failure(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_refusal
+
+    return project_connection_refusal.wrap_persist_native_terminal_failure(original, module)
+
+
+register(
+    Patch(
+        _NATIVE_ORCHESTRATION,
+        "_native_terminal_start_error_payload",
+        _native_terminal_start_error_payload,
+        "9de379ad6ae8c237",
+        "a refused project connection shows its own message as the start failure",
+    )
+)
+register(
+    Patch(
+        _ORCHESTRATION,
+        "_persist_native_terminal_failure",
+        _persist_native_terminal_failure,
+        "b7311b26e846a1b7",
+        "a native terminal start failure stays on the session as last_task_error",
+    )
+)

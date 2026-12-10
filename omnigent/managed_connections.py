@@ -9,9 +9,12 @@ everything else as metadata. A *personal* connection belongs to its creator; a
 *shared* connection is created by a server admin and can be bound by any
 user's project.
 
-An Archestra connection can run Claude or Codex on each session owner's own
-login (``own_login``): those sessions send that person's own passthrough key
-(:mod:`omnigent.passthrough_keys`) instead of the connection's key.
+Each harness family a connection serves has an access mode (``access``), one of
+those the capability matrix in :mod:`omnigent.gateway_models` allows for the
+backend: the connection's own key, the session owner's own login (their
+passthrough key only identifies them) or the session owner's personal chat key
+(:mod:`omnigent.person_keys`). ``api_key`` is needed only while a family uses
+the connection's key.
 
 Keys are accepted on create and update and never returned: callers see
 :func:`mask_secret` output only. :meth:`ManagedConnections.secrets` is the one
@@ -32,11 +35,21 @@ from urllib.parse import urlsplit
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.gateway_models import (
+    ACCESS_CONNECTION_KEY,
+    ACCESS_KEY_KINDS,
+    ACCESS_MODES,
+    ACCESS_OWN_LOGIN,
+    ACCESS_PERSONAL_KEY,
     AUTH_MODES,
     AUTH_SUBSCRIPTION,
     AUTH_VIRTUAL_KEY,
+    CONNECTION_KEY_MISSING,
+    FAMILY_LABELS,
     HARNESS_FAMILIES,
     OWN_LOGIN_FAMILIES,
+    PASSTHROUGH_KEY_MISSING,
+    PERSONAL_KEY_MISSING,
+    allowed_access_modes,
     model_families,
     models_for_family,
     served_over_messages,
@@ -71,6 +84,7 @@ GATEWAY_FIELDS = {
     "harnesses",
     "auth_mode",
     "own_login",
+    "access",
 }
 #: How long a failed automatic model pick waits before a session or picker retries it.
 _AUTO_RETRY_S = 60.0
@@ -87,6 +101,7 @@ _CREATE_FIELDS = {
     "shared",
     "auth_mode",
     "own_login",
+    "access",
 }
 _MODEL_FIELDS = {
     "id",
@@ -255,8 +270,10 @@ class ManagedConnection:
     :param route: Optional path appended to the gateway URL; see :func:`effective_route`.
     :param models: Model entries (``id`` plus optional display and wire fields).
     :param harnesses: Harness families allowed to use it.
-    :param api_key_masked: Masked inference API key.
+    :param api_key_masked: Masked inference API key; ``None`` when no family uses one.
     :param budget_key_masked: Masked reporting API key, or ``None``.
+    :param access: The access mode of each served harness family, e.g.
+        ``{"claude": "own_login", "codex": "connection_key"}``.
     :param auto_models: The last automatic model pick: ``status`` (``ok``,
         ``failed`` or ``unavailable``), ``message`` and ``checked_at``; ``None``
         when every harness has configured models.
@@ -277,14 +294,39 @@ class ManagedConnection:
     updated_at: int | None = None
     auto_models: dict[str, Any] | None = None
     auth_mode: str = AUTH_VIRTUAL_KEY
-    #: Harness families that run on each session owner's own login, identified by that
-    #: person's passthrough key; the other families use the connection's key.
-    own_login: tuple[str, ...] = ()
+    access: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def subscription(self) -> bool:
         """Whether Claude Code keeps its own claude.ai login and the key only names the person."""
         return self.auth_mode == AUTH_SUBSCRIPTION
+
+    def access_for(self, family: str) -> str:
+        """The access mode of *family*, e.g. ``"personal_key"``; the connection key by default."""
+        return self.access.get(family, ACCESS_CONNECTION_KEY)
+
+    @property
+    def own_login(self) -> tuple[str, ...]:
+        """Families on own login that use each person's own passthrough key.
+
+        Empty for a stored subscription connection, whose own key is its owner's
+        passthrough key.
+        """
+        if self.subscription:
+            return ()
+        return tuple(f for f in self.harnesses if self.access_for(f) == ACCESS_OWN_LOGIN)
+
+    @property
+    def connection_key_families(self) -> tuple[str, ...]:
+        """The served families whose sessions send the connection's inference API key."""
+        if self.subscription:
+            return ()
+        return tuple(f for f in self.harnesses if self.access_for(f) == ACCESS_CONNECTION_KEY)
+
+    @property
+    def needs_api_key(self) -> bool:
+        """Whether a session can ask for the connection's own key."""
+        return self.subscription or bool(self.connection_key_families)
 
     @property
     def gateway_origin(self) -> str:
@@ -324,13 +366,12 @@ class ManagedConnection:
         return tuple(m for m in self.models if not m.get("auto"))
 
     def unserved_families(self, models: Sequence[Mapping[str, Any]]) -> list[str]:
-        """The connection's harness families *models* offer nothing to.
+        """The families on the connection's key that *models* offer nothing to.
 
-        A subscription connection has no model list to fill: Claude Code uses its own default.
+        Only those can be filled automatically: the server holds no login for a family on
+        own login, and one person's key must not choose the models of a shared connection.
         """
-        if self.subscription:
-            return []
-        return [f for f in self.harnesses if not models_for_family(models, f)]
+        return [f for f in self.connection_key_families if not models_for_family(models, f)]
 
     def to_response(self) -> dict[str, Any]:
         """The API form; keys appear only masked."""
@@ -346,9 +387,13 @@ class ManagedConnection:
             "models": [dict(m) for m in self.models],
             "harnesses": list(self.harnesses),
             "api_key": self.api_key_masked,
+            # What ``api_key`` is: a stored subscription connection holds its owner's
+            # passthrough key there.
+            "api_key_kind": "passthrough" if self.subscription else "inference",
             "budget_key": self.budget_key_masked,
             "auto_models": dict(self.auto_models) if self.auto_models else None,
             "auth_mode": self.auth_mode,
+            "access": {family: self.access_for(family) for family in self.harnesses},
             "own_login": list(self.own_login),
             "gateway_origin": self.gateway_origin,
             "created_at": self.created_at,
@@ -358,11 +403,33 @@ class ManagedConnection:
 
 @dataclass(frozen=True)
 class ConnectionSecrets:
-    """A connection's plaintext keys; never log or return."""
+    """A connection's plaintext keys; never log or return.
+
+    ``api_key`` is empty for a connection none of whose families uses its own key.
+    """
 
     connection: ManagedConnection
     api_key: str = field(repr=False)
     budget_key: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class FamilyKey:
+    """The key one person's calls for one harness family of a connection carry.
+
+    :param family: e.g. ``"codex"``.
+    :param access: The family's access mode, e.g. ``"personal_key"``.
+    :param key: The plaintext key, or ``None`` when *problem* says why there is none.
+    :param source: ``"connection"`` (the connection's key) or ``"personal"`` (the
+        person's own key).
+    :param problem: A credential reply ``problem``, e.g. ``"personal_key_missing"``.
+    """
+
+    family: str
+    access: str
+    key: str | None = field(repr=False)
+    source: str
+    problem: str | None = None
 
 
 def _text(body: Mapping[str, Any], key: str, *, limit: int) -> str:
@@ -580,56 +647,112 @@ def _validate_fields(body: Mapping[str, Any], *, partial: bool) -> dict[str, Any
         fields["auth_mode"] = body["auth_mode"]
     if "own_login" in body:
         fields["own_login"] = _validate_own_login(body["own_login"])
+    if "access" in body:
+        fields["access"] = _validate_access(body["access"])
     return fields
 
 
-_COPILOT_OWN_LOGIN = (
+COPILOT_OWN_LOGIN = (
     "Copilot cannot use own login through a gateway: a custom provider replaces GitHub "
     "Copilot's model routing, and the Copilot sign-in cannot be forwarded to it. "
-    "Copilot uses the connection's key."
+    "Copilot uses the connection's key or each person's personal chat key."
 )
+_SUBSCRIPTION_ACCESS = {"claude": ACCESS_OWN_LOGIN}
 
 
 def _validate_own_login(raw: object) -> tuple[str, ...]:
+    """The pre-``access`` form: the families on own login, as a list."""
     if raw is None:
         return ()
-    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
-        raise ManagedConnectionError(
-            f"own_login must be a list with any of {list(OWN_LOGIN_FAMILIES)}"
-        )
-    if "copilot" in raw:
-        raise ManagedConnectionError(_COPILOT_OWN_LOGIN)
-    if any(item not in OWN_LOGIN_FAMILIES for item in raw):
+    if (
+        not isinstance(raw, list)
+        or any(not isinstance(item, str) for item in raw)
+        or any(item not in HARNESS_FAMILIES for item in raw)
+    ):
         raise ManagedConnectionError(
             f"own_login must be a list with any of {list(OWN_LOGIN_FAMILIES)}"
         )
     return tuple(dict.fromkeys(raw))
 
 
-def _require_own_login_fits(
-    own_login: Sequence[str], *, backend: str, auth_mode: str, harnesses: Sequence[str]
-) -> None:
-    """Own login needs Archestra, which alone reads a person's passthrough key.
-
-    Each own-login family must be one the connection serves, and a connection whose
-    key is itself one person's passthrough key (``subscription_passthrough``) has
-    no per-person keys to choose from.
-    """
-    if not own_login:
-        return
-    if backend != "archestra":
+def _validate_access(raw: object) -> dict[str, str]:
+    """``access`` as sent: each named family's mode; one left out uses the connection's key."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping) or any(
+        family not in HARNESS_FAMILIES or mode not in ACCESS_MODES for family, mode in raw.items()
+    ):
         raise ManagedConnectionError(
-            "Own login needs an Archestra gateway (each person's passthrough virtual key)"
+            f"access must map any of {list(HARNESS_FAMILIES)} to one of {list(ACCESS_MODES)}"
         )
+    return dict(raw)
+
+
+def _stored_access(metadata: Mapping[str, Any]) -> dict[str, str]:
+    """The personal access modes a stored connection names; ``own_login`` is the older form."""
+    stored = metadata.get("access")
+    if isinstance(stored, Mapping):
+        return {
+            str(family): str(mode)
+            for family, mode in stored.items()
+            if mode in ACCESS_MODES and mode != ACCESS_CONNECTION_KEY
+        }
+    return dict.fromkeys(metadata.get("own_login") or (), ACCESS_OWN_LOGIN)
+
+
+def _requested_access(fields: Mapping[str, Any], current: Mapping[str, str]) -> dict[str, str]:
+    """The personal access modes after a create or update names ``access`` or ``own_login``.
+
+    ``access`` replaces the whole mapping. ``own_login`` (clients from before ``access``)
+    replaces only the own-login families and keeps the personal-key ones.
+
+    :param fields: The validated request fields.
+    :param current: The stored personal modes, e.g. ``{"claude": "own_login"}``.
+    """
+    if "access" in fields:
+        access = {f: m for f, m in fields["access"].items() if m != ACCESS_CONNECTION_KEY}
+        named = {f for f, m in access.items() if m == ACCESS_OWN_LOGIN}
+        if "own_login" in fields and set(fields["own_login"]) != named:
+            raise ManagedConnectionError("access and own_login disagree: send only access")
+        return access
+    if "own_login" in fields:
+        kept = {f: m for f, m in current.items() if m == ACCESS_PERSONAL_KEY}
+        return {**kept, **dict.fromkeys(fields["own_login"], ACCESS_OWN_LOGIN)}
+    return dict(current)
+
+
+def _require_access_fits(
+    access: Mapping[str, str], *, backend: str, auth_mode: str, harnesses: Sequence[str]
+) -> None:
+    """Each personal mode must be one the capability matrix allows for a served family.
+
+    A connection whose key is itself one person's passthrough key
+    (``subscription_passthrough``) has no per-person keys to choose from.
+    """
+    if not access:
+        return
     if auth_mode == AUTH_SUBSCRIPTION:
         raise ManagedConnectionError(
             "A Claude subscription connection already runs on its owner's login: use either "
-            "auth_mode subscription_passthrough or own_login, not both"
+            "auth_mode subscription_passthrough or access, not both"
         )
-    missing = [family for family in own_login if family not in harnesses]
-    if missing:
+    for family, mode in access.items():
+        if family not in harnesses:
+            raise ManagedConnectionError(
+                f"access names {family}, which is not one of the connection's harnesses"
+            )
+        allowed = allowed_access_modes(backend, family)
+        if mode in allowed:
+            continue
+        if mode == ACCESS_OWN_LOGIN and family == "copilot":
+            raise ManagedConnectionError(COPILOT_OWN_LOGIN)
+        if mode == ACCESS_OWN_LOGIN:
+            raise ManagedConnectionError(
+                "Own login needs an Archestra gateway (each person's passthrough virtual key)"
+            )
         raise ManagedConnectionError(
-            f"own_login names {missing[0]}, which is not one of the connection's harnesses"
+            f"{FAMILY_LABELS[family]} cannot use {mode} on a {backend} gateway; "
+            f"it allows {list(allowed)}"
         )
 
 
@@ -674,6 +797,133 @@ def _without_unserved_claude(backend: str, raw: Sequence[Any]) -> tuple[dict[str
     return tuple(models)
 
 
+@dataclass
+class _ModelSource:
+    """Which key lists or tests one family's models for the person asking, or why none can.
+
+    :param status: ``"ok"``, ``"own_login"`` (the server holds no login to list with),
+        ``"key_missing"`` or ``"failed"`` (the gateway call failed).
+    :param key_source: ``"connection"`` or ``"personal"``; ``None`` when no key is used.
+    """
+
+    family: str
+    access: str
+    key: str | None = field(repr=False)
+    key_source: str | None
+    status: str
+    message: str
+    origin: str
+
+    @property
+    def _label(self) -> str:
+        return FAMILY_LABELS.get(self.family, "This connection")
+
+    def fail(self, reason: str) -> None:
+        """Record that the gateway call with this source's key failed."""
+        self.status, self.message = "failed", reason
+
+    def test_problem(self) -> str:
+        """Why a model test cannot run for this family."""
+        if self.status == "own_login":
+            return (
+                f"{self._label} runs on each person's own login, which only their host has: it "
+                "cannot be tested from the server. Start a session to check it."
+            )
+        if self.key_source == "personal":
+            return (
+                f"{self._label} uses each person's personal chat key and you have none for "
+                f"{self.origin}: add yours under Settings > Connections > Your keys to test it."
+            )
+        return (
+            "This connection has no inference API key to test with: choose the harness to "
+            "test, which uses your own key."
+        )
+
+    def to_response(self) -> dict[str, Any]:
+        """The API form; never the key."""
+        return {
+            "family": self.family,
+            "access": self.access,
+            "key": self.key_source,
+            "status": self.status,
+            "message": self.message,
+        }
+
+
+def _model_source(connection: ManagedConnection, found: FamilyKey) -> _ModelSource:
+    """How *found*'s family gets its model list: the key to call with, or the reason for none."""
+    label = FAMILY_LABELS.get(found.family, "This connection")
+    origin = connection.gateway_origin
+
+    def source(key: str | None, key_source: str | None, status: str, message: str) -> _ModelSource:
+        return _ModelSource(found.family, found.access, key, key_source, status, message, origin)
+
+    if found.access == ACCESS_OWN_LOGIN:
+        return source(
+            None,
+            None,
+            "own_login",
+            f"{label} runs on each person's own login, which the server does not hold, so its "
+            f"models cannot be listed. Add model names by hand, or leave {label} without "
+            "models to use its own default.",
+        )
+    if found.key is None and found.source == "personal":
+        return source(
+            None,
+            "personal",
+            "key_missing",
+            f"{label} uses each person's personal chat key and you have none for {origin}. "
+            "Add yours under Settings > Connections > Your keys to list its models, or add "
+            "model names by hand.",
+        )
+    if found.key is None:
+        return source(
+            None, "connection", "key_missing", "The connection has no inference API key."
+        )
+    if found.source == "personal":
+        return source(
+            found.key, "personal", "ok", f"Listed with your personal chat key for {label}."
+        )
+    return source(found.key, "connection", "ok", "Listed with the connection's inference API key.")
+
+
+def _personal_modes(access: Mapping[str, str]) -> dict[str, str]:
+    """The entries of *access* that are not the connection's key."""
+    return {f: m for f, m in access.items() if m != ACCESS_CONNECTION_KEY}
+
+
+def _access_to_store(
+    fields: Mapping[str, Any], current: Mapping[str, str], auth_mode: str
+) -> dict[str, str]:
+    """The personal access modes a create or update stores.
+
+    A subscription connection reports Claude on own login; a client that sends that
+    back unchanged asks for nothing new.
+    """
+    access = _requested_access(fields, current)
+    if (
+        auth_mode == AUTH_SUBSCRIPTION
+        and "own_login" not in fields
+        and access == _SUBSCRIPTION_ACCESS
+    ):
+        return {}
+    return access
+
+
+def _access_metadata(access: Mapping[str, str]) -> dict[str, Any]:
+    """*access* as stored: the mapping, plus ``own_login`` for a server from before ``access``."""
+    ordered = {f: access[f] for f in HARNESS_FAMILIES if f in access}
+    return {
+        "access": ordered,
+        "own_login": [f for f, mode in ordered.items() if mode == ACCESS_OWN_LOGIN],
+    }
+
+
+def _needs_api_key(access: Mapping[str, str], auth_mode: str, harnesses: Sequence[str]) -> bool:
+    """Whether some served family's sessions send the connection's own key."""
+    return auth_mode == AUTH_SUBSCRIPTION or any(family not in access for family in harnesses)
+
+
 def _owner_key(user_id: str | None) -> str:
     return user_id or LOCAL_OWNER
 
@@ -686,11 +936,11 @@ class ManagedConnections:
 
     def __init__(self, store: CredentialStore) -> None:
         from omnigent.gateway_discovery import GatewayPolicy
-        from omnigent.passthrough_keys import PassthroughKeys
+        from omnigent.person_keys import PersonKeys
 
         self._store = store
-        #: Each person's own passthrough keys, in the same encrypted store.
-        self.passthrough_keys = PassthroughKeys(store)
+        #: Each person's own passthrough and personal chat keys, in the same encrypted store.
+        self.person_keys = PersonKeys(store)
         #: Set by the app; lets the broker check a session's project binds a connection.
         self.project_store: Any | None = None
         #: Set by the app; the conversation store, to find a session's host and project.
@@ -762,6 +1012,12 @@ class ManagedConnections:
         shared = owner == SHARED_OWNER
         secret = secret or {}
         backend = str(metadata.get("backend", "generic"))
+        auth_mode = str(metadata.get("auth_mode") or AUTH_VIRTUAL_KEY)
+        harnesses = tuple(metadata.get("harnesses") or HARNESS_FAMILIES)
+        # A stored subscription connection is Claude on own login with its owner's key on it.
+        personal = (
+            _SUBSCRIPTION_ACCESS if auth_mode == AUTH_SUBSCRIPTION else _stored_access(metadata)
+        )
         return ManagedConnection(
             id=connection_id,
             name=str(metadata.get("name", "")),
@@ -769,11 +1025,11 @@ class ManagedConnections:
             owner=None if shared else owner,
             gateway_url=str(metadata.get("gateway_url", "")),
             backend=backend,
-            auth_mode=str(metadata.get("auth_mode") or AUTH_VIRTUAL_KEY),
-            own_login=tuple(metadata.get("own_login") or ()),
+            auth_mode=auth_mode,
+            access={f: personal.get(f, ACCESS_CONNECTION_KEY) for f in harnesses},
             route=str(metadata.get("route", "")),
             models=_without_unserved_claude(backend, metadata.get("models") or ()),
-            harnesses=tuple(metadata.get("harnesses") or HARNESS_FAMILIES),
+            harnesses=harnesses,
             api_key_masked=mask_secret(secret.get("api_key")),
             budget_key_masked=mask_secret(secret.get("budget_key")),
             created_at=created_at,
@@ -835,26 +1091,28 @@ class ManagedConnections:
         fields = _validate_fields(body, partial=False)
         self._require_allowed_gateway(fields["gateway_url"])
         fields["models"] = tuple(m for m in fields["models"] if not m.get("auto"))
-        secret = {"api_key": _secret(body, "api_key")}
-        if body.get("budget_key") is not None:
-            secret["budget_key"] = _secret(body, "budget_key")
         shared = body.get("shared", False)
         if not isinstance(shared, bool):
             raise ManagedConnectionError("shared must be true or false")
-        if fields.get("auth_mode") == AUTH_SUBSCRIPTION and "harnesses" not in body:
+        auth_mode = fields.get("auth_mode", AUTH_VIRTUAL_KEY)
+        if auth_mode == AUTH_SUBSCRIPTION and "harnesses" not in body:
             fields["harnesses"] = ("claude",)
         _require_auth_mode_fits(
-            fields.get("auth_mode", AUTH_VIRTUAL_KEY),
-            backend=fields["backend"],
-            shared=shared,
-            harnesses=fields["harnesses"],
+            auth_mode, backend=fields["backend"], shared=shared, harnesses=fields["harnesses"]
         )
-        _require_own_login_fits(
-            fields.get("own_login", ()),
-            backend=fields["backend"],
-            auth_mode=fields.get("auth_mode", AUTH_VIRTUAL_KEY),
-            harnesses=fields["harnesses"],
+        access = _access_to_store(fields, {}, auth_mode)
+        _require_access_fits(
+            access, backend=fields["backend"], auth_mode=auth_mode, harnesses=fields["harnesses"]
         )
+        fields.update(_access_metadata(access))
+        secret: dict[str, Any] = {}
+        # The connection's own key is needed only while a family's sessions send it.
+        if body.get("api_key") is not None or _needs_api_key(
+            access, auth_mode, fields["harnesses"]
+        ):
+            secret["api_key"] = _secret(body, "api_key")
+        if body.get("budget_key") is not None:
+            secret["budget_key"] = _secret(body, "budget_key")
         if shared and not allow_shared:
             raise ManagedConnectionError(
                 "Only server administrators can create shared connections",
@@ -895,20 +1153,18 @@ class ManagedConnections:
         current, secret = found
         self._require_writable(current, is_admin=is_admin)
         fields = _validate_fields(body, partial=True)
+        auth_mode = fields.get("auth_mode", current.auth_mode)
         if fields.get("auth_mode") == AUTH_SUBSCRIPTION and "harnesses" not in body:
             fields["harnesses"] = ("claude",)
+        backend = fields.get("backend", current.backend)
+        harnesses = fields.get("harnesses", current.harnesses)
         _require_auth_mode_fits(
-            fields.get("auth_mode", current.auth_mode),
-            backend=fields.get("backend", current.backend),
-            shared=current.shared,
-            harnesses=fields.get("harnesses", current.harnesses),
+            auth_mode, backend=backend, shared=current.shared, harnesses=harnesses
         )
-        _require_own_login_fits(
-            fields.get("own_login", current.own_login),
-            backend=fields.get("backend", current.backend),
-            auth_mode=fields.get("auth_mode", current.auth_mode),
-            harnesses=fields.get("harnesses", current.harnesses),
-        )
+        stored = {} if current.subscription else _personal_modes(current.access)
+        access = _access_to_store(fields, stored, auth_mode)
+        _require_access_fits(access, backend=backend, auth_mode=auth_mode, harnesses=harnesses)
+        fields.update(_access_metadata(access))
         if "gateway_url" in fields:
             self._require_allowed_gateway(fields["gateway_url"])
         if "models" in fields:
@@ -920,14 +1176,28 @@ class ManagedConnections:
         ):
             # The stored keys belong to the old gateway: never send them to a new one.
             if body.get("api_key") is None:
-                raise ManagedConnectionError(
-                    "Changing the gateway to another host needs the inference API key "
-                    "for that gateway"
-                )
+                if _needs_api_key(access, auth_mode, harnesses):
+                    raise ManagedConnectionError(
+                        "Changing the gateway to another host needs the inference API key "
+                        "for that gateway"
+                    )
+                secret.pop("api_key", None)
             if "budget_key" not in body:
                 secret.pop("budget_key", None)
-        if "api_key" in body:
+        if body.get("api_key") is not None:
             secret["api_key"] = _secret(body, "api_key")
+        elif "api_key" in body:
+            # ``api_key: null`` removes a key no family uses any more.
+            secret.pop("api_key", None)
+        if not secret.get("api_key") and _needs_api_key(access, auth_mode, harnesses):
+            users = ", ".join(
+                FAMILY_LABELS[f]
+                for f in harnesses
+                if access.get(f) in (None, ACCESS_CONNECTION_KEY)
+            )
+            raise ManagedConnectionError(
+                f"The connection needs an inference API key: {users} use the connection's key"
+            )
         if "budget_key" in body:
             if body["budget_key"] is None:
                 secret.pop("budget_key", None)
@@ -963,97 +1233,190 @@ class ManagedConnections:
     def secrets(self, connection_id: str, *, user_id: str | None) -> ConnectionSecrets | None:
         """The keys of a connection visible to *user_id*, for the credential broker.
 
-        ``None`` when none is visible or its keys cannot be decrypted.
+        ``None`` when none is visible or its keys cannot be decrypted. ``api_key`` is
+        empty for a connection none of whose families uses its own key.
         """
         found = self._find(connection_id, user_id, with_secret=True)
-        if found is None or not found[1].get("api_key"):
+        if found is None:
             return None
         entity, secret = found
-        return ConnectionSecrets(entity, secret["api_key"], secret.get("budget_key"))
+        if entity.needs_api_key and not secret.get("api_key"):
+            return None
+        return ConnectionSecrets(entity, secret.get("api_key") or "", secret.get("budget_key"))
+
+    def family_key(
+        self, secrets: ConnectionSecrets, family: str | None, *, user_id: str | None
+    ) -> FamilyKey:
+        """The key *user_id*'s calls for *family* carry, by the family's access mode.
+
+        The connection's key for a family on it (and for a stored subscription
+        connection, whose key is its owner's passthrough key); otherwise *user_id*'s
+        own key of the kind the mode needs, never the connection's or another person's.
+
+        :param secrets: The connection's keys, from :meth:`secrets`.
+        :param family: The harness family, e.g. ``"claude"``; ``None`` reads as a
+            family on the connection's key.
+        :param user_id: The session owner, or the person discovering or testing.
+        """
+        connection = secrets.connection
+        mode = connection.access_for(family) if family else ACCESS_CONNECTION_KEY
+        if connection.subscription or mode == ACCESS_CONNECTION_KEY:
+            return FamilyKey(
+                family or "",
+                mode,
+                secrets.api_key or None,
+                "connection",
+                None if secrets.api_key else CONNECTION_KEY_MISSING,
+            )
+        key = self.person_keys.key_for(
+            connection.gateway_url, user_id=user_id, kind=ACCESS_KEY_KINDS[mode], family=family
+        )
+        missing = PASSTHROUGH_KEY_MISSING if mode == ACCESS_OWN_LOGIN else PERSONAL_KEY_MISSING
+        return FamilyKey(family or "", mode, key, "personal", None if key else missing)
 
     def _require_allowed_gateway(self, gateway_url: str) -> None:
         problem = self.gateway_policy.save_problem(gateway_url)
         if problem:
             raise ManagedConnectionError(problem, code=ErrorCode.FORBIDDEN)
 
-    def _target(self, connection_id: str, user_id: str | None) -> GatewayTarget | None:
+    @staticmethod
+    def _target(secrets: ConnectionSecrets, api_key: str) -> GatewayTarget:
+        """The gateway of the connection, called with *api_key* as the inference key."""
         from omnigent.gateway_discovery import GatewayTarget
 
-        secrets = self.secrets(connection_id, user_id=user_id)
-        if secrets is None:
-            return None
         connection = secrets.connection
         return GatewayTarget(
             gateway_url=connection.gateway_url,
             base_url=connection.base_url,
             backend=connection.backend,
-            api_key=secrets.api_key,
+            api_key=api_key,
             reporting_key=secrets.budget_key,
             anthropic_base_url=connection.anthropic_base_url,
         )
 
     def discover(self, connection_id: str, *, user_id: str | None) -> dict[str, Any] | None:
-        """List what the connection's gateway serves, for choosing models. Read-only.
+        """List what the connection's gateway serves each harness family. Read-only.
 
-        :returns: ``{"models", "warnings", "unlisted", "suggested_defaults"}``;
-            ``unlisted`` names configured models the gateway no longer lists (only
-            after a non-empty listing). ``None`` when no connection is visible.
-        :raises ManagedConnectionError: When the server may not call the gateway or it fails.
+        Each family is listed with the key its sessions would send: the connection's
+        key, or *user_id*'s own personal chat key for that family. A family on own
+        login, or whose key *user_id* has not stored, is not listed, and a model is
+        offered only to the families whose key listed it.
+
+        :returns: ``{"models", "warnings", "unlisted", "suggested_defaults", "sources"}``;
+            ``sources`` says per family which key listed its models, or why none did;
+            ``unlisted`` names configured models of the listed families that the gateway
+            no longer lists. ``None`` when no connection is visible.
+        :raises ManagedConnectionError: When the server may not call the gateway or
+            every listing fails.
         """
-        from omnigent.gateway_discovery import GatewayError, discover_models, pick_default
-
-        connection = self.get(connection_id, user_id=user_id)
-        if connection is not None and connection.subscription:
-            raise ManagedConnectionError(_SUBSCRIPTION_NO_DISCOVERY)
-        target = self._target(connection_id, user_id)
-        if connection is None or target is None:
-            return None
-        try:
-            discovery = discover_models(
-                target, policy=self.gateway_policy, transport=self.gateway_transport
-            )
-        except GatewayError as exc:
-            raise ManagedConnectionError(str(exc)) from None
-        listed = {m.id for m in discovery.models}
-        unlisted = (
-            [m["id"] for m in connection.configured_models if m["id"] not in listed]
-            if listed
-            else []
+        from omnigent.gateway_discovery import (
+            DiscoveredModel,
+            GatewayError,
+            discover_models,
+            pick_default,
         )
-        suggested = {
-            family: picked.id
+
+        secrets = self.secrets(connection_id, user_id=user_id)
+        if secrets is None:
+            return None
+        connection = secrets.connection
+        if connection.subscription:
+            raise ManagedConnectionError(_SUBSCRIPTION_NO_DISCOVERY)
+        sources = {
+            family: _model_source(connection, self.family_key(secrets, family, user_id=user_id))
             for family in connection.harnesses
-            if (picked := pick_default(discovery.models, family)) is not None
         }
+        # One gateway call per distinct key, however many families share it.
+        by_key: dict[str, list[str]] = {}
+        for family, source in sources.items():
+            if source.key is not None:
+                by_key.setdefault(source.key, []).append(family)
+        models: dict[str, DiscoveredModel] = {}
+        offered: dict[str, list[str]] = {}
+        suggested: dict[str, str] = {}
+        warnings: list[str] = []
+        errors: list[str] = []
+        for key, families in by_key.items():
+            try:
+                discovery = discover_models(
+                    self._target(secrets, key),
+                    policy=self.gateway_policy,
+                    transport=self.gateway_transport,
+                )
+            except GatewayError as exc:
+                errors.append(str(exc))
+                for family in families:
+                    sources[family].fail(str(exc))
+                continue
+            warnings.extend(w for w in discovery.warnings if w not in warnings)
+            for model in discovery.models:
+                models.setdefault(model.id, model)
+                suited = [f for f in families if f in model.harnesses]
+                offered[model.id] = [*offered.get(model.id, []), *suited]
+            for family in families:
+                picked = pick_default(discovery.models, family)
+                if picked is not None:
+                    suggested[family] = picked.id
+        if errors and len(errors) == len(by_key):
+            raise ManagedConnectionError(errors[0])
+        listed_families = {f for f, source in sources.items() if source.status == "ok"}
+        unlisted = [
+            m["id"]
+            for m in connection.configured_models
+            if models and m["id"] not in models and listed_families.intersection(model_families(m))
+        ]
         return {
             "object": "managed_connection.discovery",
-            "models": [m.to_response(connection.harnesses) for m in discovery.models],
-            "warnings": list(discovery.warnings),
+            "models": [models[i].to_response(offered[i]) for i in models],
+            "warnings": warnings,
             "unlisted": unlisted,
             "suggested_defaults": suggested,
+            "sources": [source.to_response() for source in sources.values()],
         }
 
     def run_model_test(
-        self, connection_id: str, model: str, api: ModelTestApi, *, user_id: str | None
+        self,
+        connection_id: str,
+        model: str,
+        api: ModelTestApi,
+        *,
+        user_id: str | None,
+        family: str | None = None,
     ) -> dict[str, Any] | None:
         """Send one fixed prompt to *model* through the connection; ``None`` when not visible.
 
-        :raises ManagedConnectionError: When the server may not call the gateway.
+        The call carries the key *family*'s sessions would send: the connection's key, or
+        *user_id*'s own personal chat key. Without *family* it is the connection's key.
+
+        :param family: The harness family to test as, e.g. ``"copilot"``.
+        :returns: The result, with ``key`` (``"connection"`` or ``"personal"``) and ``family``.
+        :raises ManagedConnectionError: When the server may not call the gateway, or
+            holds no key to test the family with.
         """
         from omnigent.gateway_discovery import GatewayError, run_model_test
 
-        connection = self.get(connection_id, user_id=user_id)
-        if connection is not None and connection.subscription:
-            raise ManagedConnectionError(_SUBSCRIPTION_NO_TEST)
-        target = self._target(connection_id, user_id)
-        if target is None:
+        secrets = self.secrets(connection_id, user_id=user_id)
+        if secrets is None:
             return None
+        connection = secrets.connection
+        if connection.subscription:
+            raise ManagedConnectionError(_SUBSCRIPTION_NO_TEST)
+        if family is not None and family not in connection.harnesses:
+            raise ManagedConnectionError(f"The connection does not serve {family}")
+        source = _model_source(connection, self.family_key(secrets, family, user_id=user_id))
+        if source.key is None:
+            raise ManagedConnectionError(source.test_problem())
         try:
-            return run_model_test(
-                target, model, api, policy=self.gateway_policy, transport=self.gateway_transport
+            result = run_model_test(
+                self._target(secrets, source.key),
+                model,
+                api,
+                policy=self.gateway_policy,
+                transport=self.gateway_transport,
             )
         except GatewayError as exc:
             raise ManagedConnectionError(str(exc), code=ErrorCode.FORBIDDEN) from None
+        return {**result, "key": source.key_source, "family": family}
 
     def fill_auto_models(
         self, connection_id: str, *, user_id: str | None
@@ -1082,12 +1445,15 @@ class ManagedConnections:
         auto: list[dict[str, Any]] = []
         if gaps:
             problem = self.gateway_policy.call_problem(connection.gateway_url)
-            target = None if problem else self._target(connection_id, user_id)
+            secrets = None if problem else self.secrets(connection_id, user_id=user_id)
             try:
-                if problem or target is None:
+                if secrets is None or not secrets.api_key:
                     raise GatewayError(problem or "The connection's key cannot be read")
+                # Only the connection's own key picks models every person then runs.
                 discovery = discover_models(
-                    target, policy=self.gateway_policy, transport=self.gateway_transport
+                    self._target(secrets, secrets.api_key),
+                    policy=self.gateway_policy,
+                    transport=self.gateway_transport,
                 )
             except GatewayError as exc:
                 auto = _kept_auto_models(previous, gaps)

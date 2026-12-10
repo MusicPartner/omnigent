@@ -14,10 +14,13 @@ session's ``--settings`` file, which no other settings file overrides.
 
 A harness on own login (``subscription_passthrough``) gets no credential: the
 delivered key is the session owner's Archestra passthrough key, sent only as
-``X-Archestra-Virtual-Key`` while Claude Code or Codex keeps its own login.
+``X-Archestra-Virtual-Key`` while Claude Code or Codex keeps its own login. A
+harness on personal keys gets the session owner's personal chat key exactly as
+it would get the connection's key.
 
-When the key cannot be fetched the session refuses to start rather than run on
-another credential.
+When the key cannot be fetched, or the session owner has not stored the key the
+access mode needs, the session refuses to start rather than run on another
+credential.
 """
 
 from __future__ import annotations
@@ -40,8 +43,10 @@ from omnigent.gateway_models import (
     AUTH_MODES,
     AUTH_SUBSCRIPTION,
     AUTH_VIRTUAL_KEY,
+    FAMILY_LABELS,
     PASSTHROUGH_KEY_HEADER,
     PASSTHROUGH_KEY_MISSING,
+    PERSONAL_KEY_MISSING,
     backing_name,
     default_model_for,
     models_for_family,
@@ -110,23 +115,37 @@ def _unavailable(reason: str) -> ProjectConnectionError:
     )
 
 
-_FAMILY_NAMES = {"claude": "Claude", "codex": "Codex"}
 _ORIGIN = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{1,255}$")
+#: What a session whose owner lacks the key its access mode needs is told, by reply
+#: ``problem``: how the harness runs, and the key to add. The cause comes first: the
+#: session's error label keeps only the start of a long message.
+_MISSING_KEY = {
+    PASSTHROUGH_KEY_MISSING: ("uses your own login", "passthrough key"),
+    PERSONAL_KEY_MISSING: ("uses your personal chat key", "personal chat key"),
+}
 
 
-def _passthrough_key_missing(family: object, gateway_origin: object) -> ProjectConnectionError:
-    """The refusal for a session whose owner stored no passthrough key for the gateway."""
-    harness = _FAMILY_NAMES.get(family if isinstance(family, str) else "", "this harness")
+def _person_key_missing(
+    problem: str, family: object, gateway_origin: object
+) -> ProjectConnectionError:
+    """The refusal for a session whose owner stored no key of the kind its access mode needs.
+
+    :param problem: ``"passthrough_key_missing"`` or ``"personal_key_missing"``.
+    :param family: The session's harness family from the reply, e.g. ``"codex"``.
+    :param gateway_origin: The gateway from the reply, e.g. ``"https://gateway.example.com"``.
+    """
+    how, key = _MISSING_KEY[problem]
+    harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "This harness")
     gateway = (
         f" for {gateway_origin}"
         if isinstance(gateway_origin, str) and _ORIGIN.match(gateway_origin)
         else ""
     )
     return ProjectConnectionError(
-        f"The project's managed connection runs {harness} on your own login, and you have no "
-        f"passthrough key{gateway}. Add your Archestra passthrough key under Settings > "
-        "Connections > Your passthrough keys, then start the session again. The session was "
-        "not started on the connection's key or another credential."
+        f"{harness} on this project's connection {how}, and you have no {key}{gateway}. "
+        f"Add your {harness} {key} under Settings > Connections > Your keys, then start the "
+        "session again. The session was not started on the connection's key or another "
+        "credential."
     )
 
 
@@ -208,8 +227,8 @@ async def fetch_managed_connection(
         data = response.json()
     except ValueError:
         raise _unavailable("the server returned an unreadable answer") from None
-    if isinstance(data, dict) and data.get("problem") == PASSTHROUGH_KEY_MISSING:
-        raise _passthrough_key_missing(data.get("family"), data.get("gateway_origin"))
+    if isinstance(data, dict) and data.get("problem") in _MISSING_KEY:
+        raise _person_key_missing(data["problem"], data.get("family"), data.get("gateway_origin"))
     if (
         not isinstance(data, dict)
         or not data.get("connected")

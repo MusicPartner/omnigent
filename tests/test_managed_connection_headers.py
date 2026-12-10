@@ -191,7 +191,7 @@ def _broker_service(service: ManagedConnections, *, flag: bool) -> ManagedConnec
     service.attribution_headers_enabled = flag
     service.session_binds = lambda *a, **k: True  # type: ignore[method-assign]
     service.session_store = SimpleNamespace(
-        get_conversation=lambda session_id: SimpleNamespace(project_id="p1")
+        get_conversation=lambda session_id: SimpleNamespace(project_id="p1", labels={})
     )
     return service
 
