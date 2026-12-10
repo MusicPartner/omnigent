@@ -1823,6 +1823,12 @@ async def test_auto_create_codex_terminal_resumes_managed_session_on_managed_pro
         )
         assert [resume["threadId"] for resume in resumes] == [thread_id]
         assert resumes[0]["modelProvider"] == CODEX_PROVIDER_ID
+        # Codex refuses a provider change on resume, so the refreshed rollout names it too.
+        (rollout,) = codex_native_bridge.codex_home_for_bridge_dir(
+            codex_native_bridge.bridge_dir_for_bridge_id(session_id)
+        ).glob(f"sessions/**/rollout-*-{thread_id}.jsonl")
+        session_meta = json.loads(rollout.read_text().splitlines()[0])["payload"]
+        assert session_meta["model_provider"] == CODEX_PROVIDER_ID
     finally:
         runner_app_mod._AUTO_FORWARDER_TASKS.pop(session_id, None)
         runner_app_mod._AUTO_CODEX_APP_SERVERS.pop(session_id, None)

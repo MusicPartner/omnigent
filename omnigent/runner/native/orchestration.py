@@ -5834,7 +5834,13 @@ async def _auto_create_codex_terminal(
             model_reset_notice = (
                 f"{pick_to_reset} isn't available on this host; using {launched_label}."
             )
-    _session_meta_provider = codex_session_meta_model_provider(_codex_launch)
+    # A managed connection's provider override follows the login's pin, so rollouts
+    # and resumes name the managed provider; Codex refuses a provider change on resume.
+    _session_meta_provider = (
+        CODEX_PROVIDER_ID
+        if launch_config.managed_connection
+        else codex_session_meta_model_provider(_codex_launch)
+    )
     # Cancel any surviving forwarder first so its teardown closes the OLD app-server,
     # not the one registered below — and so it can't mirror alongside the new one.
     await _cancel_auto_forwarder_task(session_id)
@@ -6271,13 +6277,10 @@ async def _auto_create_codex_terminal(
                             *(launch_config.terminal_launch_args or ()),
                         ],
                         cwd=Path(workspace),
-                        # A managed connection's provider override comes after the
-                        # login's pin, so the resumed thread must run on it too.
                         model_provider=(
-                            CODEX_PROVIDER_ID
-                            if managed_codex is not None
-                            else _session_meta_provider
-                            if native_codex_launch_pins_model_provider(_codex_launch)
+                            _session_meta_provider
+                            if launch_config.managed_connection
+                            or native_codex_launch_pins_model_provider(_codex_launch)
                             else None
                         ),
                         retain_client=codex_remote_resume_omits_permission_args(
