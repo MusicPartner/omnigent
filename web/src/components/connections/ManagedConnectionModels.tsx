@@ -280,8 +280,11 @@ export function ManagedConnectionModels({
             </div>
             {passthrough.length > 0 && (
               <p className="text-muted-foreground text-sm" data-testid="mc-passthrough-models">
-                {harnessNames(passthrough)} on passthrough: uses its own default model, or add names
-                by hand. Its models cannot be discovered or tested here.
+                {passthrough.some((family) => family !== "copilot") &&
+                  `${harnessNames(passthrough.filter((family) => family !== "copilot"))} on passthrough: uses its own default model, or add names by hand. `}
+                {passthrough.includes("copilot") &&
+                  "Copilot on passthrough needs at least one model name below: it has no default. "}
+                Passthrough models cannot be discovered or tested here.
               </p>
             )}
             {!canDiscover && (

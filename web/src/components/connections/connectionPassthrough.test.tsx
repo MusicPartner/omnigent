@@ -264,6 +264,13 @@ describe("models and test", () => {
     expect(screen.getByTestId("mc-test-group")).toBeInTheDocument();
   });
 
+  it("says Copilot on passthrough needs a model name", async () => {
+    await openForm({ ...MIXED, passthrough_families: ["claude", "copilot"] });
+    const note = screen.getByTestId("mc-passthrough-models");
+    expect(note).toHaveTextContent("Claude on passthrough: uses its own default model");
+    expect(note).toHaveTextContent("Copilot on passthrough needs at least one model name below");
+  });
+
   it("hides Discover and Test when no harness uses the inference key", async () => {
     await openForm({ ...MIXED, passthrough_families: ["claude", "codex", "copilot"] });
     expect(screen.queryByRole("button", { name: "Discover models" })).toBeNull();
