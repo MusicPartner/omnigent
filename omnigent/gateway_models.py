@@ -28,91 +28,43 @@ WireApi = Literal["responses", "chat"]
 
 HARNESS_FAMILIES = ("claude", "codex", "copilot")
 
-#: A delivered key is the inference key (default), or a personal Archestra passthrough
+#: How a delivered key is used: the inference key (default), or an Archestra passthrough
 #: key that only names the person while the harness keeps its own login.
 AUTH_VIRTUAL_KEY = "virtual_key"
 AUTH_SUBSCRIPTION = "subscription_passthrough"
 AUTH_MODES = (AUTH_VIRTUAL_KEY, AUTH_SUBSCRIPTION)
-#: Where Archestra reads a passthrough key; the bearer stays Claude Code's own login.
+#: Where Archestra reads a passthrough key; the bearer stays the harness's own login.
 PASSTHROUGH_KEY_HEADER = "X-Archestra-Virtual-Key"
 #: Archestra's client id for Claude Code, as its own Claude Code setup sends it; keeps the
 #: requests attributed to Claude Code (Archestra otherwise guesses the client app).
 ARCHESTRA_CLAUDE_CODE_AGENT = ("X-Archestra-Agent-Id", "anthropic_claude_code")
 #: Archestra's client id for the Codex CLI, as its own Codex setup sends it.
 ARCHESTRA_CODEX_AGENT = ("X-Archestra-Agent-Id", "openai_codex")
-#: Credential reply ``problem``: the session owner stored no passthrough key for the gateway.
+#: Archestra's client id for the Copilot CLI, as its own Copilot CLI setup sends it.
+ARCHESTRA_COPILOT_AGENT = ("X-Archestra-Agent-Id", "github_copilot_cli")
+#: Credential reply ``problem``: the family uses the passthrough key and none is stored.
 PASSTHROUGH_KEY_MISSING = "passthrough_key_missing"
-#: Credential reply ``problem``: the session owner stored no personal chat key for the gateway.
-PERSONAL_KEY_MISSING = "personal_key_missing"
-#: Credential reply ``problem``: a family uses the connection's key and none is stored.
+#: Credential reply ``problem``: the family uses the inference API key and none is stored.
 CONNECTION_KEY_MISSING = "connection_key_missing"
-
-#: How one harness family of a connection gets model access.
-#: ``connection_key``: the connection's own inference API key.
-#: ``own_login``: the harness keeps the person's own login; that person's passthrough
-#: key only identifies them to the gateway.
-#: ``personal_key``: the session owner's personal chat key is the inference key, so the
-#: gateway uses the providers and subscriptions mapped to that person's key.
-ACCESS_CONNECTION_KEY = "connection_key"
-ACCESS_OWN_LOGIN = "own_login"
-ACCESS_PERSONAL_KEY = "personal_key"
-ACCESS_MODES = (ACCESS_CONNECTION_KEY, ACCESS_OWN_LOGIN, ACCESS_PERSONAL_KEY)
-
-#: The kinds of key a person stores for a gateway and harness family.
-KEY_KIND_PASSTHROUGH = "passthrough"
-KEY_KIND_PERSONAL = "personal_chat"
-KEY_KINDS = (KEY_KIND_PASSTHROUGH, KEY_KIND_PERSONAL)
-#: The person's key kind each access mode needs; the connection key needs none.
-ACCESS_KEY_KINDS = {
-    ACCESS_OWN_LOGIN: KEY_KIND_PASSTHROUGH,
-    ACCESS_PERSONAL_KEY: KEY_KIND_PERSONAL,
-}
 
 FAMILY_LABELS = {"claude": "Claude", "codex": "Codex", "copilot": "Copilot"}
 
-_KEY_ONLY = (ACCESS_CONNECTION_KEY,)
-_KEY_OR_PERSONAL = (ACCESS_CONNECTION_KEY, ACCESS_PERSONAL_KEY)
-_EVERY_MODE = (ACCESS_CONNECTION_KEY, ACCESS_OWN_LOGIN, ACCESS_PERSONAL_KEY)
-#: Backend x harness family -> the access modes the server accepts, default first.
-#: Only Archestra reads a passthrough key, and Copilot cannot forward its sign-in, so
-#: own login is Archestra with Claude or Codex. A personal chat key is delivered exactly
-#: like a connection key, so it fits every family on Archestra and on LiteLLM (a LiteLLM
-#: per-person virtual key). A generic gateway has no per-person key the server knows of.
-ACCESS_CAPABILITIES: dict[str, dict[str, tuple[str, ...]]] = {
-    "generic": dict.fromkeys(HARNESS_FAMILIES, _KEY_ONLY),
-    "litellm": dict.fromkeys(HARNESS_FAMILIES, _KEY_OR_PERSONAL),
-    "archestra": {"claude": _EVERY_MODE, "codex": _EVERY_MODE, "copilot": _KEY_OR_PERSONAL},
-}
-#: Harness families that can run on each session owner's own login on some backend.
-#: Copilot is left out: its CLI documents a custom provider as replacing GitHub
-#: Copilot's model routing, with no way to forward the Copilot sign-in to it.
-OWN_LOGIN_FAMILIES = tuple(
-    family
-    for family in HARNESS_FAMILIES
-    if any(ACCESS_OWN_LOGIN in modes.get(family, ()) for modes in ACCESS_CAPABILITIES.values())
-)
+#: The one backend that reads a passthrough key (``X-Archestra-Virtual-Key``).
+PASSTHROUGH_BACKEND = "archestra"
+#: Harness families that can keep the person's own login next to a passthrough key.
+PASSTHROUGH_FAMILIES = HARNESS_FAMILIES
 
 
-def allowed_access_modes(backend: str, family: str) -> tuple[str, ...]:
-    """The access modes *family* may use on *backend*; empty for an unknown pair.
+def passthrough_capable_families(backend: str, *, shared: bool) -> tuple[str, ...]:
+    """The families a connection may run on the person's own login with a passthrough key.
+
+    A passthrough key names one person, so only a personal connection has one, and
+    only Archestra reads it.
 
     :param backend: ``generic``, ``litellm`` or ``archestra``.
-    :param family: ``"claude"``, ``"codex"`` or ``"copilot"``.
+    :param shared: Whether the connection is shared rather than personal.
     """
-    return ACCESS_CAPABILITIES.get(backend, {}).get(family, ())
-
-
-def access_capabilities_response() -> dict[str, Any]:
-    """The capability matrix as the API returns it, for clients that render the choices."""
-    return {
-        "families": [{"id": f, "label": FAMILY_LABELS[f]} for f in HARNESS_FAMILIES],
-        "modes": list(ACCESS_MODES),
-        "key_kinds": dict(ACCESS_KEY_KINDS),
-        "backends": {
-            backend: {family: list(modes) for family, modes in families.items()}
-            for backend, families in ACCESS_CAPABILITIES.items()
-        },
-    }
+    return PASSTHROUGH_FAMILIES if backend == PASSTHROUGH_BACKEND and not shared else ()
 
 
 _OPENAI = re.compile(r"^(gpt-|chatgpt-|o\d+(-|$)|codex-)", re.IGNORECASE)

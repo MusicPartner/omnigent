@@ -14,7 +14,7 @@ import asyncio
 import logging
 from typing import Any
 
-from omnigent.gateway_models import ACCESS_OWN_LOGIN, AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
+from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.managed_connections import ManagedConnections, attribution_headers
 
 _logger = logging.getLogger(__name__)
@@ -33,12 +33,12 @@ async def resolve_managed_connection(
 ) -> dict[str, Any] | None:
     """The connection's base URL, models and key for *user_id*, or ``None``.
 
-    The key follows the access mode of the session's harness family: the connection's
-    key; on own login *user_id*'s own passthrough key, with the subscription auth
-    mode; on personal keys *user_id*'s own personal chat key, delivered like a
-    connection key. Without the key the mode needs the reply is ``{"connected":
-    False, "problem": "passthrough_key_missing" | "personal_key_missing", ...}``:
-    the runner refuses the session.
+    The key follows the session's harness family: a passthrough family gets the
+    connection's passthrough key with the ``subscription_passthrough`` auth mode (the
+    harness keeps the person's own login); any other family gets the inference API
+    key. When the family's key is not stored the reply is ``{"connected": False,
+    "problem": "passthrough_key_missing" | "connection_key_missing", ...}`` and the
+    runner refuses the session: one key never stands in for the other.
 
     :param user_id: The session owner the launch token resolved to.
     :param store: The connection service.
@@ -74,29 +74,20 @@ async def resolve_managed_connection(
             return None
         connection = secrets.connection
         family = store.session_family(session_id)
-        # A personal mode takes the session owner's own key, never the connection's
-        # or another person's; without one the session is refused.
-        found = store.family_key(secrets, family, user_id=user_id)
+        found = secrets.family_key(family)
         if found.key is None:
-            return {
-                "connected": False,
-                "problem": found.problem,
-                "family": family,
-                "gateway_origin": connection.gateway_origin,
-            }
-        api_key = found.key
-        # Own login: the key only names the person. A personal chat key is an inference key.
-        own_login = connection.subscription or found.access == ACCESS_OWN_LOGIN
-        auth_mode = AUTH_SUBSCRIPTION if own_login else AUTH_VIRTUAL_KEY
+            return {"connected": False, "problem": found.problem, "family": family}
         payload: dict[str, Any] = {
             "connection": connection.id,
             "base_url": connection.base_url,
             "anthropic_base_url": connection.anthropic_base_url,
             "openai_base_url": connection.openai_base_url,
+            "copilot_base_url": connection.copilot_base_url,
             "models": connection.delivered_models(),
             "harnesses": list(connection.harnesses),
-            "api_key": api_key,
-            "auth_mode": auth_mode,
+            "api_key": found.key,
+            # Passthrough: the key only names the person; the harness keeps its own login.
+            "auth_mode": AUTH_SUBSCRIPTION if found.passthrough else AUTH_VIRTUAL_KEY,
         }
         if store.attribution_headers_enabled and store.session_store is not None:
             conversation = store.session_store.get_conversation(session_id)

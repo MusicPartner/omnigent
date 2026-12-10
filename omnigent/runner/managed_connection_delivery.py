@@ -12,14 +12,13 @@ a generated provider block that names an env var (``env_key``), so the key
 stays out of the TOML. Claude's endpoint and model are also pinned in the
 session's ``--settings`` file, which no other settings file overrides.
 
-A harness on own login (``subscription_passthrough``) gets no credential: the
-delivered key is the session owner's Archestra passthrough key, sent only as
-``X-Archestra-Virtual-Key`` while Claude Code or Codex keeps its own login. A
-harness on personal keys gets the session owner's personal chat key exactly as
-it would get the connection's key.
+A harness on a passthrough key (``subscription_passthrough``) gets no inference
+credential: the delivered key is the connection's Archestra passthrough key, sent
+only as ``X-Archestra-Virtual-Key`` while Claude Code or Codex keeps its own login
+and Copilot sends this host's GitHub sign-in (:func:`copilot_passthrough_provider`).
 
-When the key cannot be fetched, or the session owner has not stored the key the
-access mode needs, the session refuses to start rather than run on another
+When the key cannot be fetched, or the connection stores no key of the kind the
+session's harness sends, the session refuses to start rather than run on another
 credential.
 """
 
@@ -40,16 +39,19 @@ import httpx
 from omnigent.gateway_models import (
     ARCHESTRA_CLAUDE_CODE_AGENT,
     ARCHESTRA_CODEX_AGENT,
+    ARCHESTRA_COPILOT_AGENT,
     AUTH_MODES,
     AUTH_SUBSCRIPTION,
     AUTH_VIRTUAL_KEY,
+    CONNECTION_KEY_MISSING,
     FAMILY_LABELS,
     PASSTHROUGH_KEY_HEADER,
     PASSTHROUGH_KEY_MISSING,
-    PERSONAL_KEY_MISSING,
     backing_name,
     default_model_for,
     models_for_family,
+    vendor_family,
+    wire_api_for,
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.inner.secret_env import remove_env_names, set_env_values
@@ -84,6 +86,8 @@ class DeliveredConnection:
     :param headers: Reporting headers the server asks every gateway call to carry.
     :param openai_base_url: The base URL Codex calls on its own login (Archestra's
         OpenAI proxy); empty when the connection has none.
+    :param copilot_base_url: The base URL Copilot calls on its own GitHub sign-in
+        (Archestra's GitHub Copilot proxy); empty when the connection has none.
     """
 
     connection_id: str
@@ -94,6 +98,7 @@ class DeliveredConnection:
     auth_mode: str = AUTH_VIRTUAL_KEY
     headers: tuple[tuple[str, str], ...] = ()
     openai_base_url: str = ""
+    copilot_base_url: str = ""
 
     @property
     def subscription(self) -> bool:
@@ -115,38 +120,37 @@ def _unavailable(reason: str) -> ProjectConnectionError:
     )
 
 
-_ORIGIN = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{1,255}$")
-#: What a session whose owner lacks the key its access mode needs is told, by reply
-#: ``problem``: how the harness runs, and the key to add. The cause comes first: the
-#: session's error label keeps only the start of a long message.
+#: What a session is told when its connection stores no key of the kind its harness
+#: sends, by reply ``problem``: how the harness runs, and the key to add. The cause comes
+#: first: the session's error label keeps only the start of a long message.
 _MISSING_KEY = {
-    PASSTHROUGH_KEY_MISSING: ("uses your own login", "passthrough key"),
-    PERSONAL_KEY_MISSING: ("uses your personal chat key", "personal chat key"),
+    PASSTHROUGH_KEY_MISSING: ("keeps your own login and needs a passthrough key", "passthrough"),
+    CONNECTION_KEY_MISSING: ("needs an Inference API key", "Inference API"),
 }
 
 
-def _person_key_missing(
-    problem: str, family: object, gateway_origin: object
-) -> ProjectConnectionError:
-    """The refusal for a session whose owner stored no key of the kind its access mode needs.
+def _key_missing(problem: str, family: object) -> ProjectConnectionError:
+    """The refusal for a session whose connection stores no key of the kind its harness sends.
 
-    :param problem: ``"passthrough_key_missing"`` or ``"personal_key_missing"``.
+    :param problem: ``"passthrough_key_missing"`` or ``"connection_key_missing"``.
     :param family: The session's harness family from the reply, e.g. ``"codex"``.
-    :param gateway_origin: The gateway from the reply, e.g. ``"https://gateway.example.com"``.
     """
     how, key = _MISSING_KEY[problem]
     harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "This harness")
-    gateway = (
-        f" for {gateway_origin}"
-        if isinstance(gateway_origin, str) and _ORIGIN.match(gateway_origin)
-        else ""
-    )
     return ProjectConnectionError(
-        f"{harness} on this project's connection {how}, and you have no {key}{gateway}. "
-        f"Add your {harness} {key} under Settings > Connections > Your keys, then start the "
-        "session again. The session was not started on the connection's key or another "
-        "credential."
+        f"{harness} on this project's connection {how}, and the connection has none. "
+        f"Add the {key} key under Settings > Connections, then start the session again. "
+        "The session was not started on another key or credential."
     )
+
+
+#: What a Copilot session on a passthrough key is told when this host has no GitHub sign-in.
+COPILOT_SIGN_IN_NEEDED = (
+    "Copilot on this project's connection keeps your own GitHub Copilot sign-in, and this "
+    "host has none. Sign in to GitHub Copilot on this host (run `copilot` and use /login), "
+    "then start the session again. The session was not started on the Inference API key or "
+    "another credential."
+)
 
 
 async def _runner_auth_headers(server_url: str) -> dict[str, str]:
@@ -228,7 +232,7 @@ async def fetch_managed_connection(
     except ValueError:
         raise _unavailable("the server returned an unreadable answer") from None
     if isinstance(data, dict) and data.get("problem") in _MISSING_KEY:
-        raise _person_key_missing(data["problem"], data.get("family"), data.get("gateway_origin"))
+        raise _key_missing(data["problem"], data.get("family"))
     if (
         not isinstance(data, dict)
         or not data.get("connected")
@@ -241,6 +245,7 @@ async def fetch_managed_connection(
     anthropic_url = data.get("anthropic_base_url")
     auth_mode = data.get("auth_mode")
     openai_url = data.get("openai_base_url")
+    copilot_url = data.get("copilot_base_url")
     return DeliveredConnection(
         connection_id,
         data["base_url"],
@@ -250,6 +255,7 @@ async def fetch_managed_connection(
         auth_mode if auth_mode in AUTH_MODES else AUTH_VIRTUAL_KEY,
         _header_pairs(data.get("headers")),
         openai_url if isinstance(openai_url, str) else "",
+        copilot_url if isinstance(copilot_url, str) else "",
     )
 
 
@@ -510,3 +516,35 @@ def codex_config_overrides(
         '{name="Omnigent managed connection",' + access + f'wire_api="{wire_api}"}}'
     )
     return overrides
+
+
+def copilot_passthrough_provider(
+    connection: DeliveredConnection, github_token: str | None
+) -> tuple[str, str, tuple[dict[str, Any], ...], tuple[tuple[str, str], ...]]:
+    """Copilot's BYOK provider for a connection on a passthrough key.
+
+    What Archestra's Copilot CLI setup configures: the provider is Archestra's GitHub
+    Copilot proxy, its key the person's own GitHub OAuth token, and the passthrough key
+    travels as a header next to Archestra's Copilot client id. A model that names no
+    API gets its vendor's (OpenAI models answer only the Responses API there).
+
+    :param connection: The fetched connection; its ``api_key`` is the passthrough key.
+    :param github_token: This host's GitHub token for Copilot, or ``None``.
+    :returns: ``(base_url, provider key, models, headers)``.
+    :raises ProjectConnectionError: When the host has no GitHub Copilot sign-in, or the
+        server named no Copilot proxy.
+    """
+    if not github_token:
+        raise ProjectConnectionError(COPILOT_SIGN_IN_NEEDED)
+    if not connection.copilot_base_url:
+        raise _unavailable("the server named no GitHub Copilot proxy for it")
+    models = tuple(
+        {**m, "wire_api": m.get("wire_api") or wire_api_for(vendor_family(str(m["id"])))}
+        for m in models_for_family(connection.models, "copilot")
+    )
+    headers = (
+        ARCHESTRA_COPILOT_AGENT,
+        (PASSTHROUGH_KEY_HEADER, connection.api_key),
+        *connection.headers,
+    )
+    return connection.copilot_base_url, github_token, models, headers

@@ -208,7 +208,6 @@ async def apply_connection_change(
     project_id: str | None = None,
     family: str | None = None,
     enforced: bool | None = None,
-    owned_by: tuple[str | None] | None = None,
 ) -> SweepResult:
     """Restart or stop the sessions using *connection_id* after *change*.
 
@@ -218,12 +217,10 @@ async def apply_connection_change(
     :param connection_id: The managed connection that changed.
     :param project_id: For ``UNBOUND`` and ``REPLACED``, the project that dropped it;
         other projects' sessions keep running.
-    :param family: For a project's binding change, the family that changed; sessions routed
-        for another family of the same connection are left alone. ``None`` covers all.
+    :param family: The family whose binding or key changed; sessions routed for another
+        family of the same connection are left alone. ``None`` covers all.
     :param enforced: Whether the dropped binding was enforced; ``None`` reads each
         session's project, which is how a deleted connection is handled.
-    :param owned_by: ``(user id,)`` to touch only that person's sessions, as a change
-        of their own passthrough key does; ``None`` covers every owner.
 
     For ``REPLACED`` the project's stored config already holds the new binding; a
     session moves to its managed connection, and is stopped when it cannot.
@@ -242,8 +239,6 @@ async def apply_connection_change(
         owner = await asyncio.to_thread(
             conversation_store.get_session_owner, conversation.id, owner_only=True
         )
-        if owned_by is not None and owner not in owned_by:
-            continue
         moved = False
         if change is ConnectionChange.REPLACED:
             outcome = await asyncio.to_thread(

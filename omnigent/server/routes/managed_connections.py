@@ -9,11 +9,6 @@ can manage connections for an external tool. The one route that returns a key,
 host; a managed sandbox fetches the key through the launch-token broker.
 ``discover`` and ``test`` call the connection's gateway from the server, only for
 origins the operator allows (``managed_connections.allowed_gateway_origins``).
-
-``/v1/connection-keys`` holds each person's own keys per gateway and harness
-family (a passthrough key, a personal chat key): only the signed-in person sets,
-lists (masked) and deletes their own, and a scoped connections token does not
-reach them. ``/v1/connection-passthrough-keys`` is the older path of the same routes.
 """
 
 from __future__ import annotations
@@ -25,14 +20,13 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.gateway_discovery import MODEL_TEST_APIS
-from omnigent.gateway_models import (
-    ACCESS_KEY_KINDS,
-    HARNESS_FAMILIES,
-    KEY_KIND_PASSTHROUGH,
-    access_capabilities_response,
+from omnigent.managed_connections import (
+    GATEWAY_FIELDS,
+    SECRET_FIELDS,
+    ManagedConnection,
+    ManagedConnections,
+    without_auth_mode,
 )
-from omnigent.managed_connections import GATEWAY_FIELDS, ManagedConnection, ManagedConnections
-from omnigent.person_keys import PersonKey, person_key_id
 from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
@@ -45,16 +39,9 @@ from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.stores.permission_store import PermissionStore
 
-#: Fields whose change sends a running session's harness to a stale key or endpoint;
+#: Fields whose change sends every running session's harness to a stale key or endpoint;
 #: the backend counts because an empty Archestra route means the model router.
-_CREDENTIAL_FIELDS = frozenset(
-    {"api_key", "budget_key", "gateway_url", "backend", "route", "auth_mode", "access"}
-)
-
-
-_SECRET_FIELDS = ("api_key", "budget_key")
-_KEYS_PATH = "/connection-keys"
-_LEGACY_KEYS_PATH = "/connection-passthrough-keys"
+_ENDPOINT_FIELDS = frozenset({"gateway_url", "backend", "route", "budget_key"})
 
 
 def _changed_fields(
@@ -64,16 +51,40 @@ def _changed_fields(
 
     :param before: The connection as stored before the update.
     :param after: The connection as stored after it.
-    :param body: The request body.
+    :param body: The request body, without ``auth_mode`` (see ``without_auth_mode``).
     """
-    changed = {field for field in _SECRET_FIELDS if field in body}
+    changed = {field for field in SECRET_FIELDS if field in body}
     if before is None:
         return changed | body.keys()
     return changed | {
         field
-        for field in GATEWAY_FIELDS.difference(_SECRET_FIELDS)
+        for field in GATEWAY_FIELDS.difference(SECRET_FIELDS)
         if getattr(before, field) != getattr(after, field)
     }
+
+
+def families_to_restart(
+    before: ManagedConnection | None, after: ManagedConnection, changed: set[str]
+) -> set[str] | None:
+    """The harness families whose running sessions hold a stale key after an update.
+
+    A new passthrough key reaches only the passthrough families and a new inference API
+    key only the others; a family moved between the two changes key as well.
+
+    :param changed: The changed fields, from :func:`_changed_fields`.
+    :returns: The families, or ``None`` for every session of the connection (its
+        gateway, backend or route changed).
+    """
+    if before is None or _ENDPOINT_FIELDS & changed:
+        return None
+    families: set[str] = set()
+    if "api_key" in changed:
+        families.update(before.inference_families, after.inference_families)
+    if "passthrough_key" in changed:
+        families.update(before.passthrough_families, after.passthrough_families)
+    if "passthrough_families" in changed:
+        families.update(set(before.passthrough_families) ^ set(after.passthrough_families))
+    return families
 
 
 def _not_found() -> OmnigentError:
@@ -101,17 +112,26 @@ def create_managed_connections_router(
     router = APIRouter(dependencies=[Depends(_require_enabled)])
 
     async def _sweep(
-        request: Request, change: ConnectionChange, connection_id: str
+        request: Request,
+        change: ConnectionChange,
+        connection_id: str,
+        families: set[str] | None = None,
     ) -> dict[str, int]:
-        """Restart or stop the sessions using the connection; the counts for the caller."""
-        result = await apply_connection_change(
-            change,
-            conversation_store=connections.session_store,
-            project_store=connections.project_store,
-            host_registry=getattr(request.app.state, "host_registry", None),
-            connection_id=connection_id,
-        )
-        return result.to_response()
+        """Restart or stop the sessions using the connection; the counts for the caller.
+
+        :param families: Only sessions of these harness families; ``None`` covers all.
+        """
+        total = SweepResult()
+        for family in [None] if families is None else sorted(families):
+            total += await apply_connection_change(
+                change,
+                conversation_store=connections.session_store,
+                project_store=connections.project_store,
+                host_registry=getattr(request.app.state, "host_registry", None),
+                connection_id=connection_id,
+                family=family,
+            )
+        return total.to_response()
 
     async def _is_admin(user_id: str | None) -> bool:
         if permission_store is None or local_single_user_enabled() or user_id is None:
@@ -126,23 +146,18 @@ def create_managed_connections_router(
         found = await asyncio.to_thread(connections.list, user_id=user_id)
         return {"object": "list", "data": [c.to_response() for c in found]}
 
-    @router.get("/connection-capabilities")
-    async def connection_capabilities(request: Request) -> dict[str, Any]:
-        """The access matrix: per backend and harness family, the access modes the server
-        accepts. A client renders these, so a new family or mode is a server change only."""
-        require_user(request, auth_provider)
-        return {"object": "connection_capabilities", **access_capabilities_response()}
-
     @router.post("/managed-connections")
     async def create_connection(
         request: Request, response: Response, body: dict[str, Any]
     ) -> dict[str, Any]:
         """Create a connection.
 
-        :param body: ``name`` and ``gateway_url`` are required, and ``api_key`` while a
-            harness family uses the connection's key; optional ``backend``, ``route``,
-            ``models``, ``harnesses``, ``access`` (family to access mode),
-            ``budget_key`` and ``shared`` (admins only).
+        :param body: ``name`` and ``gateway_url`` are required; optional ``backend``,
+            ``route``, ``models``, ``harnesses``, ``budget_key`` and ``shared`` (admins
+            only). ``passthrough_families`` (personal Archestra connections) names the
+            harnesses that keep the person's own login and send ``passthrough_key``;
+            every other harness sends ``api_key``. Each key is required while a harness
+            sends it.
         """
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
@@ -216,7 +231,7 @@ def create_managed_connections_router(
         )
         if payload is None:
             return {"connected": False}
-        # A refusal (the owner lacks the key the access mode needs) carries its own
+        # A refusal (the key the session's harness sends is not stored) carries its own
         # ``connected: false``.
         return {"connected": True, "owner": owner, **payload}
 
@@ -224,9 +239,14 @@ def create_managed_connections_router(
     async def update_connection(
         request: Request, response: Response, connection_id: str, body: dict[str, Any]
     ) -> dict[str, Any]:
-        """Change fields or keys; a key left out is kept, ``budget_key: null`` clears it."""
+        """Change fields or keys; a key left out is kept, ``null`` removes it.
+
+        Idle sessions holding a changed key restart: a new ``passthrough_key`` restarts
+        the passthrough harnesses' sessions, a new ``api_key`` the others.
+        """
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
+        body = without_auth_mode(body)
         before = await asyncio.to_thread(connections.get, connection_id, user_id=user_id)
         updated = await asyncio.to_thread(
             connections.update,
@@ -245,111 +265,22 @@ def create_managed_connections_router(
             )
             updated = filled or updated
         body_out = updated.to_response()
-        if _CREDENTIAL_FIELDS & changed:
+        families = families_to_restart(before, updated, changed)
+        if families is None or families:
             body_out["sessions"] = await _sweep(
-                request, ConnectionChange.KEY_CHANGED, connection_id
+                request, ConnectionChange.KEY_CHANGED, connection_id, families
             )
         return body_out
-
-    async def _sweep_person_key(
-        request: Request, user_id: str | None, key: PersonKey
-    ) -> dict[str, int]:
-        """Restart *user_id*'s idle sessions that send *key*.
-
-        Those are their sessions of a family whose access mode takes this kind of key,
-        on a connection at the key's gateway. A gateway-wide passthrough key is not sent
-        for a family the person stored its own key for. Other people's sessions, and this
-        person's sessions on another key, are left alone.
-        """
-        total = SweepResult()
-        keys = connections.person_keys
-        for connection in await asyncio.to_thread(connections.list, user_id=user_id):
-            if connection.gateway_origin != key.gateway_origin or connection.subscription:
-                continue
-            for family in connection.harnesses:
-                if ACCESS_KEY_KINDS.get(connection.access_for(family)) != key.kind:
-                    continue
-                if key.family is not None and key.family != family:
-                    continue
-                own_id = person_key_id(key.gateway_origin, key.kind, family)
-                if key.family is None and await asyncio.to_thread(
-                    keys.get, own_id, user_id=user_id
-                ):
-                    continue
-                total += await apply_connection_change(
-                    ConnectionChange.KEY_CHANGED,
-                    conversation_store=connections.session_store,
-                    project_store=connections.project_store,
-                    host_registry=getattr(request.app.state, "host_registry", None),
-                    connection_id=connection.id,
-                    family=family,
-                    owned_by=(user_id,),
-                )
-        return total.to_response()
-
-    async def list_person_keys(request: Request, response: Response) -> dict[str, Any]:
-        """The caller's own keys per gateway origin, kind and harness family; keys masked.
-
-        The older ``/connection-passthrough-keys`` path lists only the gateway-wide
-        passthrough keys it can store.
-        """
-        response.headers["Cache-Control"] = "no-store"
-        user_id = require_user(request, auth_provider)
-        found = await asyncio.to_thread(connections.person_keys.list, user_id=user_id)
-        if request.url.path.endswith(_LEGACY_KEYS_PATH):
-            found = [k for k in found if k.kind == KEY_KIND_PASSTHROUGH and k.family is None]
-        return {"object": "list", "data": [key.to_response() for key in found]}
-
-    async def set_person_key(
-        request: Request, response: Response, body: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Store or replace one of the caller's own keys for a gateway.
-
-        :param body: ``{"gateway_url": "https://gateway.example.com", "key": "<key>",
-            "kind": "passthrough" | "personal_chat", "family": "claude"}``. Without
-            ``kind`` and ``family`` it is a passthrough key for every family at the gateway.
-        :returns: The masked entry, plus ``sessions``: the caller's sessions that used the old key.
-        """
-        response.headers["Cache-Control"] = "no-store"
-        user_id = require_user(request, auth_provider)
-        saved = await asyncio.to_thread(connections.person_keys.set, body, user_id=user_id)
-        return {
-            **saved.to_response(),
-            "sessions": await _sweep_person_key(request, user_id, saved),
-        }
-
-    async def delete_person_key(request: Request, key_id: str) -> dict[str, Any]:
-        """Delete one of the caller's own keys. Their idle sessions that used it restart
-        and are refused on their next turn until a key is stored again."""
-        user_id = require_user(request, auth_provider)
-        removed = await asyncio.to_thread(connections.person_keys.delete, key_id, user_id=user_id)
-        if removed is None:
-            raise OmnigentError("Key not found", code=ErrorCode.NOT_FOUND)
-        return {
-            "id": key_id,
-            "object": f"{removed.to_response()['object']}.deleted",
-            "deleted": True,
-            "sessions": await _sweep_person_key(request, user_id, removed),
-        }
-
-    # ``/connection-passthrough-keys`` is the path from before per-harness keys.
-    for path in (_KEYS_PATH, _LEGACY_KEYS_PATH):
-        router.get(path)(list_person_keys)
-        router.put(path)(set_person_key)
-        router.delete(path + "/{key_id}")(delete_person_key)
 
     @router.post("/managed-connections/{connection_id}/discover")
     async def discover_models(
         request: Request, response: Response, connection_id: str
     ) -> dict[str, Any]:
-        """List what the connection's gateway serves each harness family; sends no completion.
+        """List what the connection's gateway serves, with the inference API key; sends
+        no completion. Harnesses on the passthrough key are not listed.
 
-        A family is listed with the key its sessions send: the connection's key, or the
-        caller's own personal chat key for it.
-
-        :returns: ``{"models", "warnings", "unlisted", "suggested_defaults", "sources"}``;
-            each model has its vendor family, wire API, capabilities and the harnesses
-            whose key listed it; ``sources`` names that key per family.
+        :returns: ``{"models", "warnings", "unlisted", "suggested_defaults"}``; each model
+            has its vendor family, wire API, capabilities and the harnesses it suits.
         """
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
@@ -365,17 +296,12 @@ def create_managed_connections_router(
         """Send one fixed prompt to one model; may cost tokens, so the caller confirms.
 
         :param body: ``{"model": "<id>", "api": "responses"|"chat"|"messages", "confirm": true}``.
-            ``messages`` is the Anthropic call Claude Code makes. Optional ``family``
-            tests with the key that harness family's sessions send (the caller's own
-            for a family on personal keys); without it the connection's key is used.
+            ``messages`` is the Anthropic call Claude Code makes. The call carries the
+            inference API key; a harness on the passthrough key cannot be tested here.
         """
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
-        model, api, family = body.get("model"), body.get("api"), body.get("family")
-        if family is not None and family not in HARNESS_FAMILIES:
-            raise OmnigentError(
-                f"family must be one of {list(HARNESS_FAMILIES)}", code=ErrorCode.INVALID_INPUT
-            )
+        model, api = body.get("model"), body.get("api")
         if body.get("confirm") is not True:
             raise OmnigentError("A model test must be confirmed", code=ErrorCode.INVALID_INPUT)
         if not isinstance(model, str) or not model.strip() or len(model) > 128:
@@ -385,12 +311,7 @@ def create_managed_connections_router(
                 f"api must be one of {list(MODEL_TEST_APIS)}", code=ErrorCode.INVALID_INPUT
             )
         result = await asyncio.to_thread(
-            connections.run_model_test,
-            connection_id,
-            model.strip(),
-            api,
-            user_id=user_id,
-            family=family,
+            connections.run_model_test, connection_id, model.strip(), api, user_id=user_id
         )
         if result is None:
             raise _not_found()

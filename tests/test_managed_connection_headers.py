@@ -90,10 +90,12 @@ def test_a_subscription_connection_is_personal_archestra_for_claude_only(
     service: ManagedConnections,
 ) -> None:
     created = _create(service)
-    assert created.subscription and created.harnesses == ("claude",)
+    assert created.passthrough_families == created.harnesses == ("claude",)
     assert created.to_response()["auth_mode"] == "subscription_passthrough"
     assert KEY not in repr(created.to_response())
-    assert service.secrets(created.id, user_id="alice").api_key == KEY  # type: ignore[union-attr]
+    # The key such a request names is the passthrough key, not an inference key.
+    secrets = service.secrets(created.id, user_id="alice")
+    assert secrets is not None and (secrets.passthrough_key, secrets.api_key) == (KEY, "")
     for bad in (
         {"shared": True},
         {"backend": "litellm"},
@@ -108,7 +110,7 @@ def test_the_auth_mode_can_change_back_but_not_onto_an_unfit_connection(
     service: ManagedConnections,
 ) -> None:
     plain = _create(service, auth_mode="virtual_key", harnesses=["claude", "codex"])
-    assert not plain.subscription
+    assert plain.passthrough_families == ()
     with pytest.raises(ManagedConnectionError, match="Claude only"):
         service.update(
             plain.id,
@@ -116,12 +118,22 @@ def test_the_auth_mode_can_change_back_but_not_onto_an_unfit_connection(
             user_id="alice",
             is_admin=False,
         )
+    # The stored inference key is never taken as the passthrough key.
+    with pytest.raises(ManagedConnectionError, match="passthrough_key is required"):
+        service.update(
+            plain.id, {"auth_mode": "subscription_passthrough"}, user_id="alice", is_admin=False
+        )
     switched = service.update(
-        plain.id, {"auth_mode": "subscription_passthrough"}, user_id="alice", is_admin=False
+        plain.id,
+        {"auth_mode": "subscription_passthrough", "api_key": "pk-other-1234567890abcd"},
+        user_id="alice",
+        is_admin=False,
     )
-    assert switched is not None and switched.subscription and switched.harnesses == ("claude",)
+    assert switched is not None and switched.harnesses == ("claude",)
+    assert switched.passthrough_families == ("claude",)
     back = service.update(plain.id, {"auth_mode": "virtual_key"}, user_id="alice", is_admin=False)
-    assert back is not None and not back.subscription
+    assert back is not None and back.passthrough_families == ()
+    assert back.to_response()["auth_mode"] == "virtual_key"
 
 
 def test_a_subscription_connection_has_nothing_to_discover_or_test_server_side(
@@ -129,9 +141,9 @@ def test_a_subscription_connection_has_nothing_to_discover_or_test_server_side(
 ) -> None:
     created = _create(service)
     assert created.unserved_families(created.models) == []
-    with pytest.raises(ManagedConnectionError, match="own Claude login"):
+    with pytest.raises(ManagedConnectionError, match="no model list to discover"):
         service.discover(created.id, user_id="alice")
-    with pytest.raises(ManagedConnectionError, match="own Claude login"):
+    with pytest.raises(ManagedConnectionError, match="cannot be tested from the server"):
         service.run_model_test(created.id, "claude-haiku-5-5", "messages", user_id="alice")
     filled = service.fill_auto_models(created.id, user_id="alice")
     assert filled is not None and filled.models == () and filled.auto_models is None

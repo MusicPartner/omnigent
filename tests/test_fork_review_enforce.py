@@ -327,7 +327,7 @@ def test_an_invalid_url_from_the_http_client_is_a_gateway_error() -> None:
 def test_a_claude_oauth_token_is_not_accepted_as_a_connection_key(key: str) -> None:
     from omnigent.managed_connections import ManagedConnectionError, _secret
 
-    with pytest.raises(ManagedConnectionError, match="subscription passthrough"):
+    with pytest.raises(ManagedConnectionError, match="use a passthrough key"):
         _secret({key: "sk-ant-oat01-abcdefghijklmnop"}, key)
     assert _secret({key: "sk-ant-api03-abcdefghijklmnop"}, key).startswith("sk-ant-api03")
 

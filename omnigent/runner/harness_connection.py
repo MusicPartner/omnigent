@@ -35,6 +35,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     split_routing_label,
 )
+from omnigent.runner.copilot_github_token import read_copilot_github_token
 from omnigent.runner.managed_connection_delivery import (
     DeliveredConnection,
     claude_env,
@@ -44,6 +45,7 @@ from omnigent.runner.managed_connection_delivery import (
     codex_env,
     codex_model_entry,
     codex_model_name,
+    copilot_passthrough_provider,
     fetch_managed_connection,
     pin_host_network_env,
 )
@@ -152,6 +154,11 @@ def harness_env(
         )
     delivered = route.delivered
     if route.family == "copilot":
+        if delivered.subscription:
+            # Read at each spawn and kept only in the harness environment.
+            return provider_handoff_env(
+                *copilot_passthrough_provider(delivered, read_copilot_github_token())
+            )
         return provider_handoff_env(
             delivered.base_url,
             delivered.api_key,

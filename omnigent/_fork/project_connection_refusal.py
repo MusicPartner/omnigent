@@ -1,7 +1,7 @@
 """A refused project connection reaches the session, not only the runner log.
 
 A native launch that cannot use its project's managed connection (the session
-owner has no key for the access mode, the connection is gone) raises
+connection stores no key for the session's harness, the connection is gone) raises
 :class:`ProjectConnectionError`, whose message is written for the person. The
 runner's start-failure payload otherwise replaces it with a pointer to the
 runner log, and the server's ensure path writes the failure as a transcript item
