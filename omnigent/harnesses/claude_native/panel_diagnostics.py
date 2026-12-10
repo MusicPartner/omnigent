@@ -1,7 +1,7 @@
-"""Log the screen when a panel keeps covering Claude Code's input box (fork feature).
+"""Log the screen when something keeps occupying Claude Code's input box (fork feature).
 
-The readiness wait raises ``ClaudeTerminalDialog`` when an overlay it cannot dismiss
-covers the composer, but only the error text reaches the log, so an intermittent
+The readiness wait raises ``ClaudeTerminalDialog`` when a surface it cannot dismiss
+occupies the composer, but only the error text reaches the log, so an intermittent
 startup surface cannot be identified afterwards. This logs the last lines of the pane.
 """
 
@@ -14,7 +14,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_COVERED_INPUT = "panel is covering"
+# Text of the readiness wait's refusal; a plain ``ClaudeTerminalDialog`` carries no surface.
+_COVERED_INPUT = "input box is occupied by"
 _MAX_LINES = 40
 _MAX_LINE_CHARS = 200
 
@@ -40,7 +41,7 @@ def wrap_wait_for_prompt_ready(original: Callable[..., None], module: Any) -> Ca
                 raise
             pane = module._capture_pane(socket_path, tmux_target)
             logger.warning(
-                "claude-native: screen covering the input box:\n%s", screen_excerpt(pane)
+                "claude-native: screen occupying the input box:\n%s", screen_excerpt(pane)
             )
             raise
 

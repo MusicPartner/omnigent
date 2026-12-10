@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -108,3 +110,78 @@ def test_wrapper_retries_codex_dirs_and_warns_once_when_still_held(
         release.set()
 
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
+
+
+def _session_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Map bridge ids to dirs under *tmp_path*; label ``conv_1`` with the bridge ``shared``."""
+    from omnigent.harnesses.codex_native import bridge as codex_bridge
+
+    monkeypatch.setattr(
+        codex_bridge, "bridge_dir_for_bridge_id", lambda bridge_id: tmp_path / bridge_id
+    )
+    monkeypatch.setattr(cleanup, "RETRY_SECONDS", 2.0)
+    monkeypatch.setattr(cleanup, "_prune_login_keys", lambda: None)
+
+    async def labels(*, server_client: object, session_id: str) -> dict[str, str]:
+        return {codex_bridge.CODEX_NATIVE_BRIDGE_ID_LABEL_KEY: "shared"}
+
+    return SimpleNamespace(_session_labels_for_runner_spawn=labels)
+
+
+def _write_record(directory: Path, session_id: str) -> None:
+    directory.mkdir(exist_ok=True)
+    (directory / "state.json").write_text(json.dumps({"session_id": session_id}), encoding="utf-8")
+
+
+def test_wrapper_leaves_a_labelled_dir_that_serves_the_successor_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _session_dirs(tmp_path, monkeypatch)
+    _write_record(tmp_path / "shared", "conv_successor")
+    (tmp_path / "conv_1").mkdir()
+
+    async def original(*, server_client: object, session_id: str) -> None:
+        return None
+
+    wrapped = cleanup.wrap_delete_native_bridge_dirs(original, module)
+    asyncio.run(wrapped(server_client=object(), session_id="conv_1"))
+
+    assert (tmp_path / "shared" / "state.json").exists()
+    assert not (tmp_path / "conv_1").exists()
+
+
+def test_wrapper_finishes_a_removal_that_already_lost_its_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _session_dirs(tmp_path, monkeypatch)
+    shared = tmp_path / "shared"
+    _write_record(shared, "conv_1")
+    (shared / "state.db").write_bytes(b"x")
+    _hold_open(shared / "state.db", 0.3)
+
+    async def original(*, server_client: object, session_id: str) -> None:
+        # The upstream delete removes what it can and stops at the held file.
+        (shared / "state.json").unlink()
+
+    wrapped = cleanup.wrap_delete_native_bridge_dirs(original, module)
+    asyncio.run(wrapped(server_client=object(), session_id="conv_1"))
+
+    assert not shared.exists()
+
+
+def test_wrapper_keeps_a_dir_another_session_took_over_during_the_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    module = _session_dirs(tmp_path, monkeypatch)
+    shared = tmp_path / "shared"
+    _write_record(shared, "conv_1")
+
+    async def original(*, server_client: object, session_id: str) -> None:
+        _write_record(shared, "conv_successor")
+
+    wrapped = cleanup.wrap_delete_native_bridge_dirs(original, module)
+    with caplog.at_level(logging.WARNING, logger=cleanup.__name__):
+        asyncio.run(wrapped(server_client=object(), session_id="conv_1"))
+
+    assert (shared / "state.json").exists()
+    assert caplog.records == []

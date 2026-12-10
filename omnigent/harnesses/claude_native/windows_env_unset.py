@@ -43,6 +43,9 @@ def wrap_terminal_request(original: Callable[..., Any]) -> Callable[..., Any]:
         if parts is None:
             return body
         names, program, program_args = parts
+        if "claude_settings_args_start" in body:
+            # The boundary indexes the args; the removed wrapper prefix shifted them.
+            body["claude_settings_args_start"] -= len(spec["args"]) - len(program_args)
         spec["command"] = program
         spec["args"] = program_args
         spec["env_unset"] = names

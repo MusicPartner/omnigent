@@ -211,7 +211,7 @@ register(
         _CLAUDE_MAIN,
         "_claude_terminal_request",
         _claude_terminal_request,
-        "f46a42b419a6b18a",
+        "f011f92d5e68ecc8",
         "unset inherited auth variables through the terminal spec; Windows has no env command",
     )
 )
@@ -220,7 +220,7 @@ register(
         _ORCHESTRATION,
         "_delete_native_bridge_dirs",
         _delete_bridge_dirs,
-        "f373d548648a78de",
+        "3922af106c17be5c",
         "keep removing Codex bridge directories a closing codex still holds open",
     )
 )

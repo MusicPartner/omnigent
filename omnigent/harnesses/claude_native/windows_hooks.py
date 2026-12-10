@@ -18,6 +18,9 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from omnigent.harnesses.claude_native.memory_permission_hook import (
+    RELAY_PATH as _MEMORY_PERMISSION_RELAY_PATH,
+)
 from omnigent.native.shell import shell_join
 
 logger = logging.getLogger(__name__)
@@ -25,9 +28,13 @@ logger = logging.getLogger(__name__)
 _STDERR_REDIRECT = "2>>"
 _TMPDIR_PIN_PREFIX = "TMPDIR="
 _STATUS_LINE_PREFIX = "p=$(cat); printf '%s' \"$p\" > "
-_STATUS_LINE_CHAIN = "; printf '%s' \"$p\" | ( "
+# The chained command sits on its own lines inside a subshell.
+_STATUS_LINE_CHAIN = "; printf '%s' \"$p\" | (\n"
+_STATUS_LINE_CHAIN_END = "\n)"
 _MESSAGE_DISPLAY_PREFIX = "p=$(cat | tr -d"
 _MESSAGE_DISPLAY_MODULE = "omnigent.harnesses.claude_native.message_display_hook"
+# The managed-memory permission hook is a curl call to this relay path with no Python form.
+_MEMORY_PERMISSION_MODULE = "omnigent.harnesses.claude_native.memory_permission_hook"
 # POSIX-shell constructs that have no Windows transport.
 _POSIX_SHELL_MARKERS = ("curl ", "sh -c", "[ ", "/dev/null", "$(cat")
 _SHELL_OPERATORS = frozenset({";", "&&", "||", "|", ")", "}"})
@@ -184,6 +191,9 @@ def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) 
     if command.startswith(_MESSAGE_DISPLAY_PREFIX):
         parts = [python, "-I", "-m", _MESSAGE_DISPLAY_MODULE, "--bridge-dir", str(bridge_dir)]
         return {**command_hook(parts), **extras}
+    if _MEMORY_PERMISSION_RELAY_PATH in command:
+        parts = [python, "-I", "-m", _MEMORY_PERMISSION_MODULE, "--bridge-dir", str(bridge_dir)]
+        return {**command_hook(parts), **extras}
     try:
         tokens = shlex.split(command)
     except ValueError:
@@ -219,17 +229,22 @@ def _require_windows_gate(event: str, entry: Any) -> None:
         )
 
 
-def _rewrite_status_line(
+def rewrite_status_line(
     status_line: dict[str, Any], python: str, bridge_dir: Path
 ) -> dict[str, Any]:
-    """Return the Windows form of the POSIX ``statusLine`` shim, or it unchanged."""
+    """Return the Windows form of the POSIX ``statusLine`` shim, or it unchanged.
+
+    :param status_line: A ``statusLine`` settings object.
+    :param python: Python executable the hook must run.
+    :param bridge_dir: Bridge directory the shim captures into.
+    """
     command = status_line.get("command")
     if not isinstance(command, str) or not command.startswith(_STATUS_LINE_PREFIX):
         return status_line
     chain_command: str | None = None
     chain_at = command.find(_STATUS_LINE_CHAIN)
-    if chain_at >= 0 and command.endswith(" )"):
-        chain_command = command[chain_at + len(_STATUS_LINE_CHAIN) : -2]
+    if chain_at >= 0 and command.endswith(_STATUS_LINE_CHAIN_END):
+        chain_command = command[chain_at + len(_STATUS_LINE_CHAIN) : -len(_STATUS_LINE_CHAIN_END)]
     return {**status_line, "command": status_line_command(python, bridge_dir, chain_command)}
 
 
@@ -241,8 +256,9 @@ def windows_hook_settings(
     Each command hook that runs ``python -I -m omnigent.<module> ...`` (optionally with a
     ``TMPDIR`` pin, a ``2>> FILE`` stderr redirect, or a curl relay that falls back to
     that command) becomes the literal-argv form from :func:`command_hook`; the
-    MessageDisplay appender and the ``statusLine`` shim are replaced by their Windows
-    builders. The context-hook missing-file guard and the policy allow-cache wrapper are
+    MessageDisplay appender, the managed-memory permission relay call and the
+    ``statusLine`` shim are replaced by their Windows builders. The context-hook
+    missing-file guard and the policy allow-cache wrapper are
     dropped: their Python hooks (``startup-context``/``framework-context``/
     ``evaluate-policy``) handle those cases themselves. Hook timeouts and other keys are
     preserved. Commands that need a POSIX
@@ -282,7 +298,7 @@ def windows_hook_settings(
         }
     status_line = settings.get("statusLine")
     if isinstance(status_line, dict):
-        result["statusLine"] = _rewrite_status_line(status_line, python, bridge_dir)
+        result["statusLine"] = rewrite_status_line(status_line, python, bridge_dir)
     return result
 
 

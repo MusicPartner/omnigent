@@ -158,7 +158,7 @@ register(
         _BRIDGE,
         "build_hook_settings",
         _build_hook_settings,
-        "094fc348ca973e9f",
+        "f35c6598da9d5473",
         "policy hook timeouts; rewrite POSIX hook commands for native Windows",
     )
 )
@@ -176,7 +176,7 @@ register(
         _BRIDGE,
         f"{_RELAY}.__init__",
         _relay_init,
-        "84fcb1a75b38fa68",
+        "7d001f6f9a6d6e9c",
         "remember the relay token that identifies this relay",
     )
 )
@@ -300,7 +300,7 @@ register(
         _BRIDGE,
         "_wait_for_claude_prompt_ready",
         _wait_for_prompt_ready,
-        "1d2d99489d5d28d0",
+        "d437b3561d793da2",
         "log the screen when a panel keeps covering the input box",
     )
 )
@@ -309,7 +309,41 @@ register(
         _BRIDGE,
         "augment_claude_args",
         _routed_settings,
-        "762c859249ed3c82",
+        "eb83dc952a6a7b86",
         "merge a project-routed launch's --settings files into Omnigent's settings",
+    )
+)
+
+_CALLER_SETTINGS = "omnigent.harnesses.claude_native.caller_settings"
+
+
+def _read_caller_settings(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_caller_settings
+
+    return windows_caller_settings.wrap_read_caller_settings(original)
+
+
+def _merge_caller_settings(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_caller_settings
+
+    return windows_caller_settings.wrap_merge_caller_settings(original)
+
+
+register(
+    Patch(
+        _CALLER_SETTINGS,
+        "_read_caller_settings",
+        _read_caller_settings,
+        "cbe173673f9c6b1e",
+        "read the bridge's settings without O_NOFOLLOW, refusing a link by path",
+    )
+)
+register(
+    Patch(
+        _CALLER_SETTINGS,
+        "_merge_caller_settings",
+        _merge_caller_settings,
+        "61baa5cffd1f481f",
+        "a caller's chained statusLine takes the Windows form of the capture shim",
     )
 )

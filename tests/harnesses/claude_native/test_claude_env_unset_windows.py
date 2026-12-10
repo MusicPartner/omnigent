@@ -42,7 +42,11 @@ def _request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, subscription: b
         command="claude",
         bridge_dir=bridge_root / "session",
         claude_config=config if subscription else None,
-    )["spec"]
+    )
+
+
+def _spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, subscription: bool) -> dict:
+    return _request(tmp_path, monkeypatch, subscription=subscription)["spec"]
 
 
 def test_windows_subscription_launch_runs_claude_and_unsets_through_the_spec(
@@ -50,7 +54,7 @@ def test_windows_subscription_launch_runs_claude_and_unsets_through_the_spec(
 ) -> None:
     monkeypatch.setattr(windows_env_unset, "IS_WINDOWS", True)
 
-    spec = _request(tmp_path, monkeypatch, subscription=True)
+    spec = _spec(tmp_path, monkeypatch, subscription=True)
 
     assert spec["command"] == "claude"
     assert "env" not in spec["args"][:1]
@@ -64,10 +68,27 @@ def test_other_platforms_keep_the_env_wrapper(
 ) -> None:
     monkeypatch.setattr(windows_env_unset, "IS_WINDOWS", False)
 
-    spec = _request(tmp_path, monkeypatch, subscription=True)
+    spec = _spec(tmp_path, monkeypatch, subscription=True)
 
     assert spec["command"] == "env"
     assert "env_unset" not in spec
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_settings_boundary_points_at_claudes_own_args(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
+    """The runner splits the args at this index; it must follow the removed ``env`` prefix."""
+    monkeypatch.setattr(windows_env_unset, "IS_WINDOWS", windows)
+    plain = _request(tmp_path, monkeypatch, subscription=False)
+    plain_args = plain["spec"]["args"][plain["claude_settings_args_start"] :]
+
+    body = _request(tmp_path, monkeypatch, subscription=True)
+
+    boundary = body["claude_settings_args_start"]
+    assert 0 <= boundary <= len(body["spec"]["args"])
+    assert body["spec"]["args"][boundary:] == plain_args
+    assert (boundary == plain["claude_settings_args_start"]) is windows
 
 
 def test_windows_launch_without_a_config_has_no_unset_list(
@@ -75,7 +96,7 @@ def test_windows_launch_without_a_config_has_no_unset_list(
 ) -> None:
     monkeypatch.setattr(windows_env_unset, "IS_WINDOWS", True)
 
-    spec = _request(tmp_path, monkeypatch, subscription=False)
+    spec = _spec(tmp_path, monkeypatch, subscription=False)
 
     assert spec["command"] == "claude"
     assert "env_unset" not in spec

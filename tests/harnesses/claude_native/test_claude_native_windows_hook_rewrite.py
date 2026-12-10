@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import logging
 import shlex
@@ -215,6 +216,47 @@ def test_post_pass_leaves_unknown_posix_shell_hooks_and_logs(
 
     assert result == settings
     assert "No Windows rewrite for POSIX-only Claude hook command" in caplog.text
+
+
+def test_post_pass_rewrites_the_memory_permission_hook_to_argv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The curl-only grant hook under PreToolUse must not trip the fail-closed gate."""
+    bridge_dir = tmp_path / "bridge dir"
+    posix = _build(bridge_dir, monkeypatch, windows=False, chain=None)
+    [posix_group] = [group for group in posix["hooks"]["PreToolUse"] if "matcher" in group]
+    assert "/hook/claude/memory-permission" in posix_group["hooks"][0]["command"]
+
+    result = windows_hook_settings(posix, python=_PYTHON, bridge_dir=bridge_dir)
+
+    [group] = [group for group in result["hooks"]["PreToolUse"] if "matcher" in group]
+    assert group["matcher"] == posix_group["matcher"]
+    assert group["hooks"] == [
+        command_hook(
+            [
+                _PYTHON,
+                "-I",
+                "-m",
+                "omnigent.harnesses.claude_native.memory_permission_hook",
+                "--bridge-dir",
+                str(bridge_dir),
+            ]
+        )
+    ]
+
+
+def test_post_pass_keeps_the_chained_status_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = "bun run hud --flag 'a b' | cat"
+    bridge_dir = tmp_path / "bridge dir"
+    posix = _build(bridge_dir, monkeypatch, windows=False, chain=chain)
+
+    result = windows_hook_settings(posix, python=_PYTHON, bridge_dir=bridge_dir)
+
+    tokens = shlex.split(result["statusLine"]["command"])
+    encoded = tokens[tokens.index("--chain-b64") + 1]
+    assert base64.b64decode(encoded).decode("utf-8") == chain
 
 
 def test_post_pass_ignores_settings_without_hooks(tmp_path: Path) -> None:
