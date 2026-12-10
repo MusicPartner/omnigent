@@ -245,6 +245,11 @@ def test_psmux_backend_resolves_inherited_parent_cwd(
         ),
     )
     assert cwd == parent_cwd.resolve()
+    # Claude caller settings are composed through the terminal's environment, so a
+    # terminal without a parent environment still gets one.
+    assert instance.os_env is not None
+    assert Path(instance.os_env.cwd).resolve() == parent_cwd.resolve()
+    instance.os_env.close()
     shutil.rmtree(instance.private_dir, ignore_errors=True)
 
 

@@ -387,21 +387,23 @@ class PsmuxTerminalMuxBackend:
         try:
             owner_claim.write_owner_claim(private_dir, filename=PSMUX_OWNER_FILENAME)
             cwd = Path(effective_os_env.cwd or os.getcwd()).resolve()
-            os_env = None
-            if parent_environment is not None:
-                inherited_policy = None
-                if spec.os_env is None or spec.os_env == "inherit":
-                    inherited_policy = getattr(parent_environment, "sandbox", None)
-                    parent_cwd = getattr(parent_environment, "cwd", None)
-                    if inherited_policy is not None and parent_cwd is not None:
-                        inherited_policy = with_additional_read_roots(
-                            inherited_policy, [parent_cwd]
-                        )
-                os_env = create_os_environment(
-                    effective_os_env,
-                    sandbox_policy=inherited_policy,
-                    copy_on_write_environment=parent_environment.copy_on_write_environment,
-                )
+            # Always back the terminal with an environment, as upstream tmux does: Claude
+            # caller settings are composed through it.
+            inherited_policy = None
+            if parent_environment is not None and (
+                spec.os_env is None or spec.os_env == "inherit"
+            ):
+                inherited_policy = getattr(parent_environment, "sandbox", None)
+                parent_cwd = getattr(parent_environment, "cwd", None)
+                if inherited_policy is not None and parent_cwd is not None:
+                    inherited_policy = with_additional_read_roots(inherited_policy, [parent_cwd])
+            os_env = create_os_environment(
+                effective_os_env,
+                sandbox_policy=inherited_policy,
+                copy_on_write_environment=(
+                    parent_environment.copy_on_write_environment if parent_environment else None
+                ),
+            )
             command = (
                 spec.command
                 or shutil.which("pwsh")
