@@ -110,7 +110,7 @@ register(
         "omnigent.inner.copilot_harness",
         "_build_copilot_executor",
         _build_executor,
-        "009c1fa96a57b194",
+        "eddb3a8bcffe0cda",
         "run a Copilot SDK session on its project's managed connection (BYOK provider)",
     )
 )

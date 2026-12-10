@@ -213,33 +213,26 @@ def test_bridge_leaves_a_private_override_untouched(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows ACL APIs")
-def test_codex_sdk_session_home_is_private_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Windows reports 0o777 for every folder, so the home's privacy comes from its ACL."""
+def test_staged_codex_home_grants_only_owner_system_and_administrators(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Upstream stages the home with ``mkdir``/``mkdtemp``; on Windows that sets a private DACL."""
     import subprocess
-    import types
+    import tempfile
 
-    from omnigent.inner import codex_executor, windows_codex_home
-    from omnigent.inner.codex_executor import _CodexAppServerSession
-    from tests.inner.windows_private_job_launcher import private_test_directory
+    from omnigent.inner.codex_staging import CODEX_HOME_PREFIX, codex_home_staging_root
 
-    for private_root in private_test_directory.__wrapped__():
-        monkeypatch.setenv("LOCALAPPDATA", str(private_root))
-        monkeypatch.setattr(codex_executor, "IS_WINDOWS", True)
-        session = types.SimpleNamespace(
-            _signer=None, _codex_home_dir=None, _codex_home_identity=None
-        )
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    root = codex_home_staging_root()
+    home = Path(tempfile.mkdtemp(prefix=CODEX_HOME_PREFIX, dir=root))
 
-        _CodexAppServerSession._stage_codex_home(session)
-
-        home = session._codex_home_dir
-        assert home.parent == windows_codex_home.homes_root()
-        assert home.name.startswith(codex_executor.CODEX_HOME_PREFIX)
-        assert session._codex_home_identity is not None
-        listing = subprocess.run(["icacls", str(home)], capture_output=True, text=True).stdout
-        grants = [line.split(str(home))[-1].strip() for line in listing.splitlines()[:2]]
-        assert grants[1] == "NT AUTHORITY\SYSTEM:(OI)(CI)(F)"
-        assert grants[0].endswith(":(OI)(CI)(F)") and "SYSTEM" not in grants[0]
-        assert ":(" not in listing.splitlines()[2]
+    listing = subprocess.run(["icacls", str(home)], capture_output=True, text=True, check=True)
+    entries = [
+        line.split(str(home))[-1].strip() for line in listing.stdout.splitlines() if ":(" in line
+    ]
+    principals = {entry.rsplit(":(", 1)[0].upper() for entry in entries}
+    allowed = {"NT AUTHORITY\\SYSTEM", "BUILTIN\\ADMINISTRATORS", "OWNER RIGHTS"}
+    assert len(principals) == len(entries) and principals <= allowed, entries
 
 
 def test_find_codex_cli_uses_native_binary_behind_windows_npm_shim(

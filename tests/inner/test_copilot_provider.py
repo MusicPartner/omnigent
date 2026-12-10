@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnigent.inner import copilot_provider
-from omnigent.inner.copilot_executor import CopilotExecutor
+from omnigent.inner.copilot_executor import CopilotExecutor, CopilotGatewayConfig
 from omnigent.inner.copilot_provider import (
     KEY_ENV,
     PROVIDER_ENV,
@@ -131,8 +131,63 @@ async def test_an_unrouted_copilot_sdk_session_has_no_provider(
     )()
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
     (kwargs,) = state["create_kwargs"]
-    assert kwargs["provider"] is None
+    assert "provider" not in kwargs
     assert kwargs["model"] == "gpt-5-mini"
+
+
+def test_a_managed_connection_clears_the_gateway_flag_before_the_executor_is_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("HARNESS_COPILOT_GATEWAY", "true")
+    seen: list[str | None] = []
+
+    def build() -> SimpleNamespace:
+        seen.append(os.environ.get("HARNESS_COPILOT_GATEWAY"))
+        return SimpleNamespace(_model_override=None)
+
+    copilot_provider.wrap_build_copilot_executor(build)()
+    assert seen == [""]
+
+
+def test_a_session_without_a_connection_keeps_the_gateway_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(PROVIDER_ENV, raising=False)
+    monkeypatch.setenv("HARNESS_COPILOT_GATEWAY", "true")
+    seen: list[str | None] = []
+
+    def build() -> SimpleNamespace:
+        seen.append(os.environ.get("HARNESS_COPILOT_GATEWAY"))
+        return SimpleNamespace(_model_override=None)
+
+    copilot_provider.wrap_build_copilot_executor(build)()
+    assert seen == ["true"]
+
+
+async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[]])
+    minted: list[str] = []
+
+    async def _mint(command: str) -> str:
+        minted.append(command)
+        return "gateway-token"
+
+    monkeypatch.setattr("omnigent.inner.copilot_executor._mint_gateway_token", _mint)
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    gateway = CopilotGatewayConfig(host="https://workspace.example.com", auth_command="mint")
+    executor = copilot_provider.wrap_build_copilot_executor(
+        lambda: CopilotExecutor(model="claude-haiku-4.5", gateway=gateway)
+    )()
+    _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
+    (kwargs,) = state["create_kwargs"]
+    assert minted == []
+    assert kwargs["provider"]["base_url"] == BASE_URL
+    assert kwargs["model"] == "large"
 
 
 def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:

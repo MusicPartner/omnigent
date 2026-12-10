@@ -51,17 +51,17 @@ def short_tmp_parent() -> Iterator[pathlib.Path]:
 @pytest.fixture
 def mock_codex_session_home(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     """Isolate transport/lifecycle tests from the POSIX private-home contract."""
-    from omnigent.inner.codex_executor import _CodexAppServerSession
-    from omnigent.inner.codex_staging import CODEX_HOME_PREFIX
+    from omnigent.inner import codex_executor
 
-    def _stage(session: _CodexAppServerSession) -> None:
-        session._codex_home_dir = pathlib.Path(
-            tempfile.mkdtemp(prefix=CODEX_HOME_PREFIX, dir=tmp_path)
-        )
-        home_stat = session._codex_home_dir.lstat()
-        session._codex_home_identity = (home_stat.st_dev, home_stat.st_ino)
-
-    monkeypatch.setattr(_CodexAppServerSession, "_stage_codex_home", _stage)
+    # Windows modes never read 0o700 and its temp root has no sticky bit, so signer
+    # sessions would be refused; stage under tmp_path and report the private mode.
+    private_stat = SimpleNamespace(
+        **{name: getattr(codex_executor.stat, name) for name in dir(codex_executor.stat)},
+    )
+    private_stat.S_IMODE = lambda _mode: 0o700
+    private_stat.S_IWGRP = private_stat.S_IWOTH = 0
+    monkeypatch.setattr(codex_executor, "stat", private_stat)
+    monkeypatch.setattr(codex_executor, "codex_home_staging_root", lambda: tmp_path)
 
 
 @pytest.fixture

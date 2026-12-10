@@ -32,6 +32,8 @@ _PROVIDER_TYPE = "openai"
 # The Copilot CLI reads these; any inherited value could redirect or override ours.
 _CLI_PROVIDER_PREFIX = "COPILOT_PROVIDER_"
 _CLI_PROVIDERS_CONFIG = "COPILOT_PROVIDERS_CONFIG"
+# The harness reads this to build its Databricks gateway transport.
+_GATEWAY_ENV = "HARNESS_COPILOT_GATEWAY"
 
 
 class CopilotProviderError(RuntimeError):
@@ -186,11 +188,17 @@ def take_provider(environ: MutableMapping[str, str]) -> CopilotProvider | None:
 
 
 def wrap_build_copilot_executor(original: Callable[[], Any]) -> Callable[[], Any]:
-    """Give the Copilot SDK executor the session's provider, when it has one."""
+    """Give the Copilot SDK executor the session's provider, when it has one.
+
+    A managed connection never reaches the Databricks gateway: the flag is cleared before
+    the executor is built, so the gateway is neither resolved nor required for the session.
+    """
 
     @functools.wraps(original)
     def build() -> Any:
         provider = take_provider(os.environ)
+        if provider is not None:
+            os.environ[_GATEWAY_ENV] = ""
         executor = original()
         if provider is not None:
             executor._model_override = provider.model(executor._model_override)

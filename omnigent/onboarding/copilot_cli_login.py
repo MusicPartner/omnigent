@@ -185,11 +185,12 @@ def wrap_ensure_session(
         except ImportError:
             raise
         except Exception as exc:
-            # A session on a managed connection does not sign in to GitHub Copilot.
+            # A managed connection or gateway session does not sign in to GitHub Copilot.
             if (
                 not IS_WINDOWS
                 or getattr(self, "_github_token", None)
                 or getattr(self, "_provider_for", None)
+                or getattr(self, "_gateway", None)
             ):
                 raise
             host = getattr(self, "_github_host", None)

@@ -179,7 +179,7 @@ register(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor._ensure_session",
         _copilot_login_hint,
-        "acf370411b920196",
+        "089de3e610fb5783",
         "tell a token-less user to run `copilot login` when the session cannot start",
     )
 )

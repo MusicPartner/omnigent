@@ -84,7 +84,7 @@ register(
 )
 for _harness, _builder, _fingerprint in (
     ("cursor", "_build_cursor_spawn_env", "4f9e03905e898532"),
-    ("copilot", "_build_copilot_spawn_env", "90c047da9a7da803"),
+    ("copilot", "_build_copilot_spawn_env", "6bbeb85254418cc6"),
     ("antigravity", "_build_antigravity_spawn_env", "8bc7c18770dec08e"),
     ("openai_agents", "_build_openai_agents_sdk_spawn_env", "3c2dd233ceb4bdc2"),
 ):

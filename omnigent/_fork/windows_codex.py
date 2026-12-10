@@ -83,12 +83,6 @@ def _router_hook_command(original: Any, module: Any) -> Any:
     return codex_windows.wrap_router_hook_command(original)
 
 
-def _stage_codex_home(original: Any, module: Any) -> Any:
-    from omnigent.inner import codex_windows
-
-    return codex_windows.wrap_stage_codex_home(module, original)
-
-
 def _populate_codex_home(original: Any, module: Any) -> Any:
     import functools
 
@@ -174,15 +168,6 @@ register(
 )
 register(
     Patch(
-        _EXECUTOR,
-        "_CodexAppServerSession._stage_codex_home",
-        _stage_codex_home,
-        "7f077c7469ceab58",
-        "stage the Codex SDK home without the POSIX 0700 check Windows cannot pass",
-    )
-)
-register(
-    Patch(
         f"{_NATIVE}.main",
         "run_codex_native",
         _run_codex_native,
@@ -195,7 +180,7 @@ register(
         f"{_NATIVE}.bridge",
         "codex_mcp_config_overrides",
         _mcp_overrides,
-        "90bc722d40fd9c0e",
+        "b27fdb1acbb32724",
         "JSON-quote the MCP interpreter path so Windows backslashes survive",
     )
 )
