@@ -48,7 +48,14 @@ from tests.server.routes.test_managed_connections_api import (  # noqa: F401
 GATEWAY = "https://gateway.example.com"
 PASS = "pk-alice-1234567890abcdef"
 ARCHESTRA = {**BODY, "backend": "archestra"}
-SPLIT = {**ARCHESTRA, "passthrough_families": ["claude", "codex"], "passthrough_key": PASS}
+# Copilot on a passthrough key needs a listed model; the server cannot discover them.
+COPILOT_MODEL = {"id": "gpt-6-luna", "harnesses": ["copilot"]}
+SPLIT = {
+    **ARCHESTRA,
+    "passthrough_families": ["claude", "codex"],
+    "passthrough_key": PASS,
+    "models": [COPILOT_MODEL],
+}
 URL = "/v1/managed-connections"
 
 
@@ -518,7 +525,8 @@ def test_a_connection_with_every_harness_on_passthrough_is_not_listed_or_tested(
     with pytest.raises(ManagedConnectionError, match="cannot be tested from the server"):
         service.run_model_test(created.id, "claude-haiku-5-5", "messages", user_id="alice")
     filled = service.fill_auto_models(created.id, user_id="alice")
-    assert filled is not None and filled.models == () and filled.auto_models is None
+    assert filled is not None and filled.auto_models is None
+    assert [m for m in filled.models if m.get("auto")] == []
     assert gateway.bearers == []
 
 
@@ -555,3 +563,14 @@ async def test_a_failed_native_start_stays_on_the_session_as_last_task_error(
     assert (last["code"], last["message"]) == (error.code, error.message)
     # The server's ensure path runs the wrapper.
     assert hasattr(orchestration._persist_native_terminal_failure, "__wrapped__")
+
+
+def test_copilot_on_a_passthrough_key_needs_a_listed_model(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+) -> None:
+    _, service = app_and_service
+    with pytest.raises(ManagedConnectionError, match="Copilot on a passthrough key needs a model"):
+        _create(service, passthrough_families=["copilot"], models=[])
+    created = _create(service, passthrough_families=["copilot"])
+    with pytest.raises(ManagedConnectionError, match="needs a model"):
+        service.update(created.id, {"models": []}, user_id="alice", is_admin=False)

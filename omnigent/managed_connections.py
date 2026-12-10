@@ -702,6 +702,22 @@ def _require_passthrough_fits(
             )
 
 
+def _require_copilot_model(
+    passthrough: Sequence[str], models: Sequence[Mapping[str, Any]]
+) -> None:
+    """Copilot on a passthrough key needs a model name the connection lists.
+
+    Copilot CLI and SDK refuse a custom provider without an explicit model, and the
+    server cannot list models with the person's own GitHub sign-in, which only the host has.
+    """
+    if "copilot" in passthrough and not models_for_family(models, "copilot"):
+        raise ManagedConnectionError(
+            "Copilot on a passthrough key needs a model: add at least one model name for "
+            "Copilot under Models. The server cannot list them, because only your host has "
+            "your GitHub Copilot sign-in"
+        )
+
+
 def _require_keys(secret: Mapping[str, Any], connection_families: _Families) -> None:
     """Each key some served family sends must be stored."""
     if connection_families.passthrough and not secret.get("passthrough_key"):
@@ -944,6 +960,7 @@ class ManagedConnections:
         )
         secret = {key: _secret(body, key) for key in SECRET_FIELDS if body.get(key) is not None}
         _require_keys(secret, _Families.of(fields["harnesses"], passthrough))
+        _require_copilot_model(passthrough, fields["models"])
         if shared and not allow_shared:
             raise ManagedConnectionError(
                 "Only server administrators can create shared connections",
@@ -1017,6 +1034,7 @@ class ManagedConnections:
             elif key in body:
                 secret.pop(key, None)
         _require_keys(secret, _Families.of(harnesses, passthrough))
+        _require_copilot_model(passthrough, fields.get("models", current.models))
         owner = SHARED_OWNER if current.shared else _owner_key(current.owner)
         row = self._store.get(owner, STORE_PROVIDER, account_id=connection_id)
         metadata = {**(row.metadata if row else {}), **_jsonable(fields)}
