@@ -1,7 +1,7 @@
-// The Models and Test sections of a managed connection's form: discover what the gateway serves
-// each harness, choose the models each harness may use and its default, and test one model on
-// request. Each harness is listed and tested with the key its sessions send: the connection's
-// key, or the viewer's own personal chat key. A harness on own login cannot be listed.
+// The Models and Test sections of a managed connection's form: discover what the gateway serves,
+// choose the models each harness may use and its default, and test one model on request.
+// Discovery and tests use the inference API key; a harness on passthrough keeps its own login,
+// so its models cannot be listed or tested here and are added by hand.
 
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -19,21 +19,17 @@ import { SettingsGroup } from "@/components/SettingsGroup";
 import { useDiscoverModels, useTestModel } from "@/hooks/useConnections";
 import type {
   ConnectionBackend,
-  ConnectionCapabilities,
   ConnectionFamily,
   DiscoveredModel,
-  DiscoverySource,
   ManagedConnection,
   ModelTestApi,
   ModelTestResult,
 } from "@/lib/connectionsApi";
 import {
-  autoModelFamilies,
-  ACCESS_MODE_LABELS,
   type DraftModel,
-  type FamilyModelSource,
   addDraftModel,
-  familyLabel,
+  autoModelFamilies,
+  harnessNames,
   mergeDiscovery,
   setDefaultModel,
   toggleModelHarness,
@@ -68,9 +64,8 @@ export function describeTestResult(result: ModelTestResult, backend: ConnectionB
     return `The model answered${took}: ${result.output || "(empty reply)"}`;
   }
   const detail = result.error ? ` Gateway said: ${result.error}` : "";
-  const personal = result.key === "personal";
-  const key = personal ? "your personal chat key" : "the inference API key";
-  const keyHint = backend === "archestra" && !personal ? ARCHESTRA_KEY_HINT : "";
+  const key = "the inference API key";
+  const keyHint = backend === "archestra" ? ARCHESTRA_KEY_HINT : "";
   switch (result.reason) {
     case "auth":
       return `The gateway rejected ${key} (HTTP 401).${keyHint}${detail}`;
@@ -106,76 +101,44 @@ function gatewayCallsBlocked(
 ): string | null {
   if (!connection) return "Create the connection first: Discover and Test use its saved settings.";
   if (unsaved) {
-    return "Save first: Discover and Test use the saved gateway URL, route, keys and access.";
+    return "Save first: Discover and Test use the saved gateway URL, route, keys and harnesses.";
   }
   return null;
 }
 
-/** Sends one prompt to a chosen model as one harness; the button is the confirmation. */
+/** Sends one prompt to a chosen model with the inference API key; the button is the confirmation. */
 function ModelTest({
   connection,
   backend,
-  labels,
   models,
-  sources,
   discovered,
   blocked,
 }: {
   connection?: ManagedConnection;
   backend: ConnectionBackend;
-  labels: ConnectionCapabilities;
   models: DraftModel[];
-  sources: FamilyModelSource[];
   discovered: Map<string, DiscoveredModel>;
   blocked: string | null;
 }) {
   const test = useTestModel();
-  const testable = sources.filter((source) => source.usable);
   const [modelId, setModelId] = useState<string>("");
   const [api, setApi] = useState<ModelTestApi>("chat");
-  const [chosenFamily, setChosenFamily] = useState<ConnectionFamily | null>(null);
   const row = models.find((model) => model.id === modelId);
-  // The harness whose key the test carries: the chosen one, else the first that has a key.
-  const source = sources.find((s) => s.family === chosenFamily) ?? testable[0] ?? sources[0];
 
   const pickModel = (id: string) => {
     setModelId(id);
     const picked = models.find((model) => model.id === id);
-    if (picked) {
-      setApi(defaultTestApi(picked, discovered.get(id)));
-      // Test as a harness that uses the model, when one has a key.
-      const user = testable.find((s) => picked.harnesses.includes(s.family));
-      if (user) setChosenFamily(user.family);
-    }
+    if (picked) setApi(defaultTestApi(picked, discovered.get(id)));
     test.reset();
   };
 
   return (
     <div className="flex flex-col gap-3" data-testid="mc-test">
       <p className="text-muted-foreground text-sm">
-        Sends one short prompt to the model through the gateway, with the key the chosen harness
-        sends. It may cost tokens.
+        Sends one short prompt to the model through the gateway with the Inference API key. It may
+        cost tokens.
       </p>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[10rem_1fr_1fr_auto]">
-        <Select
-          value={source?.family ?? ""}
-          onValueChange={(value) => {
-            setChosenFamily(value as ConnectionFamily);
-            test.reset();
-          }}
-          disabled={sources.length === 0}
-        >
-          <SelectTrigger aria-label="Harness to test as" className="w-full">
-            <SelectValue placeholder="Harness" />
-          </SelectTrigger>
-          <SelectContent>
-            {sources.map((entry) => (
-              <SelectItem key={entry.family} value={entry.family}>
-                {familyLabel(labels, entry.family)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
         <Select value={modelId} onValueChange={pickModel} disabled={models.length === 0}>
           <SelectTrigger aria-label="Model to test" className="w-full">
             <SelectValue placeholder={models.length === 0 ? "No models yet" : "Choose a model"} />
@@ -205,22 +168,15 @@ function ModelTest({
           variant="outline"
           size="sm"
           className="self-center"
-          disabled={!connection || blocked !== null || !row || !source?.usable}
+          disabled={!connection || blocked !== null || !row}
           loading={test.isPending}
           onClick={() => {
-            if (connection && row && source) {
-              test.mutate({ id: connection.id, model: row.id, api, family: source.family });
-            }
+            if (connection && row) test.mutate({ id: connection.id, model: row.id, api });
           }}
         >
           Send test
         </Button>
       </div>
-      {source && (
-        <p className="text-muted-foreground text-sm" data-testid="mc-test-key">
-          {source.note}
-        </p>
-      )}
       {blocked && <p className="text-muted-foreground text-sm">{blocked}</p>}
       {test.data && (
         <p
@@ -228,11 +184,6 @@ function ModelTest({
           data-testid="model-test-result"
           role="status"
         >
-          {test.data.key === "personal"
-            ? "Tested with your personal chat key. "
-            : test.data.key === "connection"
-              ? "Tested with the connection's Inference API key. "
-              : ""}
           {describeTestResult(test.data, backend)}
         </p>
       )}
@@ -245,12 +196,19 @@ function ModelTest({
   );
 }
 
+/** Models a test can use: not those only passthrough harnesses use, which hold no key here. */
+function testableModels(models: DraftModel[], inference: ConnectionFamily[]): DraftModel[] {
+  return models.filter(
+    (model) =>
+      model.harnesses.length === 0 || model.harnesses.some((family) => inference.includes(family)),
+  );
+}
+
 export function ManagedConnectionModels({
   connection,
   backend,
-  labels,
   harnesses,
-  sources,
+  passthroughFamilies,
   models,
   unsaved,
   onChange,
@@ -258,37 +216,36 @@ export function ManagedConnectionModels({
   /** The saved connection; discovery and tests use its saved settings. Absent while creating. */
   connection?: ManagedConnection;
   backend: ConnectionBackend;
-  /** The server's capabilities, for the harness names. */
-  labels: ConnectionCapabilities;
   harnesses: ConnectionFamily[];
-  /** Per served harness, the key behind its model list for the viewer, or why there is none. */
-  sources: FamilyModelSource[];
+  /** The harnesses on passthrough: their models cannot be listed or tested here. */
+  passthroughFamilies: ConnectionFamily[];
   models: DraftModel[];
-  /** The form changes the gateway, keys or access, which Discover and Test do not see yet. */
+  /** The form changes the gateway, keys or harnesses, which Discover and Test do not see yet. */
   unsaved: boolean;
   onChange: (models: DraftModel[]) => void;
 }) {
   const discover = useDiscoverModels();
   const [discovered, setDiscovered] = useState<Map<string, DiscoveredModel>>(new Map());
-  const [listed, setListed] = useState<DiscoverySource[] | null>(null);
+  const [discoveredOnce, setDiscoveredOnce] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const [newModel, setNewModel] = useState("");
   const auto = connection?.auto_models;
   const autoFamilies = connection ? autoModelFamilies(connection) : [];
+  const inference = harnesses.filter((family) => !passthroughFamilies.includes(family));
+  const passthrough = harnesses.filter((family) => passthroughFamilies.includes(family));
   const blocked = gatewayCallsBlocked(connection, unsaved);
-  const canDiscover = sources.some((source) => source.usable);
-  // The harnesses whose key listed models in the last discovery.
-  const listedFamilies = listed?.filter((s) => s.status === "ok").map((s) => s.family);
+  const canDiscover = inference.length > 0;
+  // After a discovery, the inference key has listed models for the harnesses that send it.
+  const listedFamilies = discoveredOnce ? inference : undefined;
 
   const runDiscovery = () => {
     if (!connection) return;
     discover.mutate(connection.id, {
       onSuccess: (result) => {
-        const families = result.sources?.filter((s) => s.status === "ok").map((s) => s.family);
-        const merged = mergeDiscovery(models, result.models, families);
+        const merged = mergeDiscovery(models, result.models, inference);
         setDiscovered(new Map(result.models.map((model) => [model.id, model])));
-        setListed(result.sources ?? null);
+        setDiscoveredOnce(true);
         setWarnings(result.warnings);
         setRemoved(merged.removed);
         onChange(merged.rows);
@@ -321,45 +278,24 @@ export function ManagedConnectionModels({
                 </Button>
               )}
             </div>
-            <ul className="flex flex-col gap-1.5" data-testid="mc-model-sources">
-              {sources.map((source) => {
-                // After a discovery the server says which key listed this harness's models.
-                const result = unsaved
-                  ? undefined
-                  : listed?.find((s) => s.family === source.family);
-                const failed = result?.status === "failed";
-                return (
-                  <li
-                    key={source.family}
-                    className="flex flex-wrap items-baseline gap-x-2 text-sm"
-                    data-testid={`mc-model-source-${source.family}`}
-                  >
-                    <span className="font-medium text-ui">
-                      {familyLabel(labels, source.family)}
-                    </span>
-                    <Badge variant="outline">{ACCESS_MODE_LABELS[source.access]}</Badge>
-                    <span className={failed ? "text-destructive" : "text-muted-foreground"}>
-                      {result?.message ?? source.note}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            {!canDiscover && connection && sources.length > 0 && (
-              <p className="text-muted-foreground text-sm" data-testid="mc-discover-unavailable">
-                No harness of this connection can be listed from the server with a key you have, so
-                there is nothing to discover. Add model names by hand below.
+            {passthrough.length > 0 && (
+              <p className="text-muted-foreground text-sm" data-testid="mc-passthrough-models">
+                {harnessNames(passthrough)} on passthrough: uses its own default model, or add names
+                by hand. Its models cannot be discovered or tested here.
               </p>
             )}
-            {blocked && (canDiscover || !connection) && (
-              <p className="text-muted-foreground text-sm">{blocked}</p>
+            {!canDiscover && (
+              <p className="text-muted-foreground text-sm" data-testid="mc-discover-unavailable">
+                No harness uses the Inference API key, so there is nothing to discover or test.
+              </p>
             )}
+            {blocked && canDiscover && <p className="text-muted-foreground text-sm">{blocked}</p>}
             {auto && auto.status !== "ok" && autoFamilies.length > 0 && (
               <p
                 className="text-amber-600 text-sm dark:text-amber-400"
                 data-testid="mc-auto-status"
               >
-                No automatic model for {autoFamilies.map((f) => familyLabel(labels, f)).join(", ")}:{" "}
+                No automatic model for {harnessNames(autoFamilies)}:{" "}
                 {auto.message.replace(/\.?$/, ".")} Those harnesses run on their own default model.
               </p>
             )}
@@ -394,7 +330,7 @@ export function ManagedConnectionModels({
                     <th className="py-1 pr-3 font-normal">API</th>
                     {harnesses.map((family) => (
                       <th key={family} className="py-1 pr-3 font-normal">
-                        {familyLabel(labels, family)}
+                        {harnessNames([family])}
                       </th>
                     ))}
                   </tr>
@@ -426,7 +362,7 @@ export function ManagedConnectionModels({
                           {row.details.wire_api ?? found?.wire_api ?? "unknown"}
                         </td>
                         {harnesses.map((family) => {
-                          const label = familyLabel(labels, family);
+                          const label = harnessNames([family]);
                           const used = row.harnesses.includes(family);
                           // This harness's own key listed models, and this one is not among
                           // them: another harness's key found it, so it cannot be chosen here.
@@ -497,17 +433,17 @@ export function ManagedConnectionModels({
           </div>
         </div>
       </SettingsGroup>
-      <SettingsGroup title="Test" testId="mc-test-group">
-        <ModelTest
-          connection={connection}
-          backend={backend}
-          labels={labels}
-          models={models}
-          sources={sources}
-          discovered={discovered}
-          blocked={blocked}
-        />
-      </SettingsGroup>
+      {canDiscover && (
+        <SettingsGroup title="Test" testId="mc-test-group">
+          <ModelTest
+            connection={connection}
+            backend={backend}
+            models={testableModels(models, inference)}
+            discovered={discovered}
+            blocked={blocked}
+          />
+        </SettingsGroup>
+      )}
     </>
   );
 }

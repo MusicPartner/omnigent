@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SERVER_CAPABILITIES } from "@/lib/connectionCapabilitiesFixture";
 import type { ManagedConnection } from "@/lib/connectionsApi";
 import { describeTestResult } from "./ManagedConnectionModels";
 import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
@@ -21,8 +20,6 @@ vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => state.isAdmin }));
 
 const api = vi.hoisted(() => ({
   listManagedConnections: vi.fn(),
-  getConnectionCapabilities: vi.fn(),
-  listPersonKeys: vi.fn(),
   createManagedConnection: vi.fn(),
   updateManagedConnection: vi.fn(),
   deleteManagedConnection: vi.fn(),
@@ -46,7 +43,9 @@ const CONNECTION: ManagedConnection = {
   route: "",
   models: [],
   harnesses: ["claude", "codex"],
+  passthrough_families: [],
   api_key: "****abcd",
+  passthrough_key: null,
   budget_key: null,
 };
 const SHARED: ManagedConnection = { ...CONNECTION, id: "c2", name: "Org gateway", scope: "shared" };
@@ -62,8 +61,6 @@ beforeEach(() => {
   state.singleUser = false;
   for (const fn of Object.values(api)) fn.mockReset();
   api.listManagedConnections.mockResolvedValue([CONNECTION]);
-  api.getConnectionCapabilities.mockResolvedValue(SERVER_CAPABILITIES);
-  api.listPersonKeys.mockResolvedValue([]);
 });
 afterEach(cleanup);
 
@@ -150,11 +147,15 @@ describe("ManagedConnectionsSettings", () => {
     api.createManagedConnection.mockResolvedValue(CONNECTION);
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
-    expect(screen.getByTestId("mc-access-hint-copilot")).toHaveTextContent("Not served");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Copilot" }));
-    expect(screen.getByTestId("mc-access-hint-copilot")).toHaveTextContent(
-      /Copilot SDK and the Copilot CLI agent/,
-    );
+    const harnesses = document.querySelector("#mc-harnesses") as HTMLElement;
+    expect(harnesses).toHaveTextContent("Claude, Codex");
+    expect(
+      screen.getByText(/Copilot covers the Copilot SDK and the Copilot CLI agent/),
+    ).toBeVisible();
+    fireEvent.pointerDown(harnesses, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Copilot" }));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(harnesses).toHaveTextContent("Claude, Codex, Copilot"));
     fireEvent.change(document.querySelector("#mc-name") as HTMLInputElement, {
       target: { value: "Team" },
     });
@@ -301,7 +302,6 @@ describe("ManagedConnectionsSettings", () => {
         "c1",
         "claude-haiku-5",
         "messages",
-        "claude",
       ),
     );
     expect(await screen.findByTestId("model-test-result")).toHaveTextContent(
@@ -317,10 +317,10 @@ describe("ManagedConnectionsSettings", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const keys = screen.getByTestId("mc-keys");
-    expect(keys).toHaveTextContent(/Inference API key.*virtual chat key used for model discovery/);
+    expect(keys).toHaveTextContent(/Inference API key.*Used by Claude, Codex/);
     // A generic gateway has no use for a reporting key: the form does not ask for one.
     expect(screen.queryByTestId("mc-reporting")).toBeNull();
-    for (const title of ["Connection", "Access", "Keys", "Models", "Test"]) {
+    for (const title of ["Connection", "Keys", "Models", "Test"]) {
       expect(screen.getByRole("heading", { level: 2, name: title })).toBeInTheDocument();
     }
   });

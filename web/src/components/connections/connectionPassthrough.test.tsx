@@ -1,0 +1,343 @@
+// The harness and passthrough choices of the connection form: which key rows show, what each
+// needs on save, how the choices affect each other, and what the list row and Models say.
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ConnectionBackend, ManagedConnection } from "@/lib/connectionsApi";
+import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
+
+const state = vi.hoisted(() => ({ isAdmin: true }));
+vi.mock("@/lib/CapabilitiesContext", () => ({
+  useServerInfo: () => ({ features: { project_connections: true }, single_user: false }),
+}));
+vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => state.isAdmin }));
+
+const api = vi.hoisted(() => ({
+  listManagedConnections: vi.fn(),
+  createManagedConnection: vi.fn(),
+  updateManagedConnection: vi.fn(),
+  discoverManagedConnectionModels: vi.fn(),
+  testManagedConnectionModel: vi.fn(),
+}));
+vi.mock("@/lib/connectionsApi", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  ...api,
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const MIXED: ManagedConnection = {
+  id: "c1",
+  name: "Team gateway",
+  scope: "personal",
+  gateway_url: "https://gateway.example.com",
+  backend: "archestra",
+  route: "",
+  models: [{ id: "claude-opus-5", harnesses: ["claude"] }],
+  harnesses: ["claude", "codex", "copilot"],
+  passthrough_families: ["claude", "codex"],
+  api_key: "****abcd",
+  passthrough_key: "****1111",
+  budget_key: null,
+};
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ManagedConnectionsSettings />
+    </QueryClientProvider>,
+  );
+}
+
+async function openForm(connection: ManagedConnection | null) {
+  api.listManagedConnections.mockResolvedValue(connection ? [connection] : []);
+  renderPage();
+  if (connection) fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  else fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
+}
+
+/** Opens a checkbox dropdown, clicks each named item and closes it again. */
+async function toggle(trigger: HTMLElement, names: string[]) {
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  const items = await screen.findAllByRole("menuitemcheckbox");
+  for (const item of items) {
+    if (names.includes(item.textContent ?? "")) fireEvent.click(item);
+  }
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menuitemcheckbox")).toBeNull());
+}
+
+const harnessesButton = () => document.querySelector("#mc-harnesses") as HTMLElement;
+const passthroughButton = () => document.querySelector("#mc-passthrough-families") as HTMLElement;
+const passthroughRow = () => document.querySelector("#mc-passthrough-key");
+const inferenceRow = () => document.querySelector("#mc-api-key");
+
+function setBackend(backend: ConnectionBackend) {
+  fireEvent.click(screen.getByRole("combobox", { name: "Backend" }));
+  return screen.findByRole("option", { name: backend }).then((option) => fireEvent.click(option));
+}
+
+beforeEach(() => {
+  state.isAdmin = true;
+  for (const fn of Object.values(api)) fn.mockReset();
+});
+afterEach(cleanup);
+
+describe("the Harnesses dropdown", () => {
+  it("shows the chosen names closed, and ticks harnesses without closing", async () => {
+    await openForm(null);
+    expect(harnessesButton()).toHaveTextContent("Claude, Codex");
+    fireEvent.pointerDown(harnessesButton(), { button: 0, ctrlKey: false });
+    const copilot = await screen.findByRole("menuitemcheckbox", { name: "Copilot" });
+    fireEvent.click(copilot);
+    expect(screen.getByRole("menuitemcheckbox", { name: "Claude" })).toBeChecked();
+    expect(screen.getByRole("menuitemcheckbox", { name: "Copilot" })).toBeChecked();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(harnessesButton()).toHaveTextContent("Claude, Codex, Copilot"));
+  });
+
+  it("needs at least one harness to save", async () => {
+    await openForm(null);
+    fireEvent.change(document.querySelector("#mc-name") as HTMLInputElement, {
+      target: { value: "Team" },
+    });
+    fireEvent.change(document.querySelector("#mc-url") as HTMLInputElement, {
+      target: { value: "https://gateway.example.com" },
+    });
+    await toggle(harnessesButton(), ["Claude", "Codex"]);
+    expect(harnessesButton()).toHaveTextContent("Pick at least one");
+    expect(screen.getByText("Pick at least one harness.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create connection" })).toBeDisabled();
+  });
+});
+
+describe("the passthrough dropdown", () => {
+  it("shows only for a personal Archestra connection with a harness", async () => {
+    await openForm(null);
+    expect(passthroughButton()).toBeNull();
+    await setBackend("archestra");
+    expect(passthroughButton()).not.toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Shared with everyone" }));
+    expect(passthroughButton()).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Shared with everyone" }));
+    expect(passthroughButton()).not.toBeNull();
+    await toggle(harnessesButton(), ["Claude", "Codex"]);
+    expect(passthroughButton()).toBeNull();
+  });
+
+  it("lists only the selected harnesses", async () => {
+    await openForm(null);
+    await setBackend("archestra");
+    fireEvent.pointerDown(passthroughButton(), { button: 0, ctrlKey: false });
+    const items = await screen.findAllByRole("menuitemcheckbox");
+    expect(items.map((item) => item.textContent)).toEqual(["Claude", "Codex"]);
+  });
+
+  it("drops an unselected harness from passthrough", async () => {
+    await openForm(MIXED);
+    expect(passthroughButton()).toHaveTextContent("Claude, Codex");
+    await toggle(harnessesButton(), ["Claude"]);
+    expect(passthroughButton()).toHaveTextContent("Codex");
+  });
+
+  it("clears passthrough when the backend is no longer Archestra", async () => {
+    await openForm(MIXED);
+    await setBackend("generic");
+    expect(passthroughButton()).toBeNull();
+    expect(passthroughRow()).toBeNull();
+    expect(inferenceRow()).toBeNull();
+    expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
+  });
+});
+
+describe("the key rows", () => {
+  it("shows the passthrough key beside the inference key, each naming its harnesses", async () => {
+    await openForm(MIXED);
+    const keys = screen.getByTestId("mc-keys");
+    expect(keys).toHaveTextContent(
+      "Used by Claude, Codex. They keep your own sign-in on this host; the key only identifies you to Archestra.",
+    );
+    expect(keys).toHaveTextContent("Used by Copilot");
+    expect(screen.getByTestId("mc-passthrough-key-masked")).toHaveTextContent("****1111");
+    expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
+  });
+
+  it("hides the inference key row once every harness is on passthrough, and keeps its key", async () => {
+    api.updateManagedConnection.mockResolvedValue(MIXED);
+    await openForm(MIXED);
+    await toggle(passthroughButton(), ["Copilot"]);
+    expect(passthroughButton()).toHaveTextContent("Claude, Codex, Copilot");
+    expect(screen.queryByTestId("mc-api-key-masked")).toBeNull();
+    expect(screen.queryByTestId("mc-reporting")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+    const body = api.updateManagedConnection.mock.calls[0][1];
+    expect(body).toMatchObject({ passthrough_families: ["claude", "codex", "copilot"] });
+    expect(body).not.toHaveProperty("api_key");
+    expect(body).not.toHaveProperty("passthrough_key");
+  });
+
+  it("hides the passthrough key row when no harness is on passthrough", async () => {
+    await openForm(null);
+    await setBackend("archestra");
+    expect(passthroughRow()).toBeNull();
+    expect(inferenceRow()).not.toBeNull();
+    await toggle(passthroughButton(), ["Claude", "Codex"]);
+    expect(passthroughRow()).not.toBeNull();
+    expect(inferenceRow()).toBeNull();
+  });
+
+  it("requires a key for each row shown, unless one is stored", async () => {
+    await openForm(null);
+    await setBackend("archestra");
+    fireEvent.change(document.querySelector("#mc-name") as HTMLInputElement, {
+      target: { value: "Team" },
+    });
+    fireEvent.change(document.querySelector("#mc-url") as HTMLInputElement, {
+      target: { value: "https://gateway.example.com" },
+    });
+    await toggle(passthroughButton(), ["Claude"]);
+    expect(screen.getByText("Enter the passthrough key.")).toBeInTheDocument();
+    fireEvent.change(passthroughRow() as HTMLInputElement, { target: { value: "pk-1" } });
+    expect(screen.getByText("Enter the inference API key.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create connection" })).toBeDisabled();
+    fireEvent.change(inferenceRow() as HTMLInputElement, { target: { value: "sk-1" } });
+    expect(screen.getByRole("button", { name: "Create connection" })).toBeEnabled();
+    api.createManagedConnection.mockResolvedValue(MIXED);
+    fireEvent.click(screen.getByRole("button", { name: "Create connection" }));
+    await waitFor(() => expect(api.createManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.createManagedConnection.mock.calls[0][0]).toMatchObject({
+      backend: "archestra",
+      harnesses: ["claude", "codex"],
+      passthrough_families: ["claude"],
+      passthrough_key: "pk-1",
+      api_key: "sk-1",
+    });
+  });
+
+  it("does not ask again for a stored key on edit", async () => {
+    await openForm(MIXED);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    expect(screen.queryByText(/^Enter the/)).toBeNull();
+  });
+
+  it("shows a server validation message next to the actions", async () => {
+    api.updateManagedConnection.mockRejectedValue(
+      new Error("passthrough_key is required: Claude, Codex use the passthrough key"),
+    );
+    await openForm(MIXED);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByTestId("mc-save-error")).toHaveTextContent(
+      "passthrough_key is required",
+    );
+  });
+});
+
+describe("usage reporting", () => {
+  it("is collapsed and optional beside the inference key on Archestra and LiteLLM", async () => {
+    await openForm({ ...MIXED, budget_key: "****wxyz" });
+    const reporting = screen.getByTestId("mc-reporting");
+    expect(reporting).not.toHaveAttribute("open");
+    expect(reporting).toHaveTextContent("Usage reporting (optional)");
+    expect(reporting).toHaveTextContent("****wxyz");
+    await setBackend("litellm");
+    expect(screen.getByTestId("mc-reporting")).toBeInTheDocument();
+    await setBackend("generic");
+    expect(screen.queryByTestId("mc-reporting")).toBeNull();
+  });
+
+  it("is not offered when every harness is on passthrough", async () => {
+    await openForm({ ...MIXED, passthrough_families: ["claude", "codex", "copilot"] });
+    expect(screen.queryByTestId("mc-reporting")).toBeNull();
+  });
+});
+
+describe("models and test", () => {
+  it("says a passthrough harness uses its own default model and keeps Discover for the others", async () => {
+    await openForm(MIXED);
+    expect(screen.getByTestId("mc-passthrough-models")).toHaveTextContent(
+      "Claude, Codex on passthrough: uses its own default model, or add names by hand",
+    );
+    expect(screen.getByRole("button", { name: "Discover models" })).toBeEnabled();
+    expect(screen.getByTestId("mc-test-group")).toBeInTheDocument();
+  });
+
+  it("hides Discover and Test when no harness uses the inference key", async () => {
+    await openForm({ ...MIXED, passthrough_families: ["claude", "codex", "copilot"] });
+    expect(screen.queryByRole("button", { name: "Discover models" })).toBeNull();
+    expect(screen.queryByTestId("mc-test-group")).toBeNull();
+    expect(screen.getByTestId("mc-discover-unavailable")).toBeInTheDocument();
+    // Models are still added by hand.
+    expect(screen.getByRole("textbox", { name: "Model id" })).toBeInTheDocument();
+  });
+
+  it("tests with the inference key only, never naming a harness", async () => {
+    api.testManagedConnectionModel.mockResolvedValue({
+      ok: true,
+      api: "chat",
+      model: "gpt-6-luna",
+      path: "/v1/model-router/chat/completions",
+      status: 200,
+      reason: "ok",
+      output: "hi",
+    });
+    await openForm({ ...MIXED, models: [{ id: "gpt-6-luna", harnesses: ["copilot"] }] });
+    fireEvent.click(screen.getByRole("combobox", { name: "Model to test" }));
+    fireEvent.click(await screen.findByRole("option", { name: "gpt-6-luna" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send test" }));
+    await waitFor(() =>
+      expect(api.testManagedConnectionModel).toHaveBeenCalledWith("c1", "gpt-6-luna", "chat"),
+    );
+  });
+
+  it("offers a test only the models an inference harness uses", async () => {
+    await openForm({
+      ...MIXED,
+      models: [
+        { id: "claude-opus-5", harnesses: ["claude"] },
+        { id: "gpt-6-luna", harnesses: ["copilot"] },
+      ],
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Model to test" }));
+    const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
+    expect(names).toEqual(["gpt-6-luna"]);
+  });
+});
+
+describe("the connection list", () => {
+  it("shows each key's harnesses on one line, with the keys labelled and masked", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...MIXED,
+        models: [{ id: "claude-opus-5", harnesses: ["claude"] }],
+        budget_key: "****wxyz",
+      },
+    ]);
+    renderPage();
+    expect(await screen.findByTestId("mc-row-access")).toHaveTextContent(
+      "Claude, Codex: passthrough · Copilot: Inference API key",
+    );
+    expect(screen.getByTestId("mc-row-keys")).toHaveTextContent(
+      "1 model · Passthrough key ****1111 · Inference API key ****abcd · Reporting API key ****wxyz",
+    );
+  });
+});
+
+describe("a narrow settings page", () => {
+  it("lets the dropdowns fill the column and shorten a long choice", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 820;
+    try {
+      await openForm(MIXED);
+      for (const button of [harnessesButton(), passthroughButton()]) {
+        expect(button).toHaveClass("w-full");
+        expect(button.querySelector("span")).toHaveClass("truncate");
+      }
+      expect(screen.getByTestId("mc-actions").lastElementChild).toHaveTextContent("Save changes");
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+});

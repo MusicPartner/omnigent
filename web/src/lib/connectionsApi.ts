@@ -23,44 +23,16 @@ export const COPILOT_CONNECTION_NOTE =
 export const CONNECTION_BACKENDS = ["generic", "litellm", "archestra"] as const;
 export type ConnectionBackend = (typeof CONNECTION_BACKENDS)[number];
 
-/**
- * What the connection's key is: the inference key, or (Archestra, personal, Claude only)
- * a passthrough key that only names the person while Claude Code keeps its own login.
- */
-export const CONNECTION_AUTH_MODES = ["virtual_key", "subscription_passthrough"] as const;
-export type ConnectionAuthMode = (typeof CONNECTION_AUTH_MODES)[number];
+/** The only backend whose gateway reads a passthrough key. */
+export const PASSTHROUGH_BACKEND: ConnectionBackend = "archestra";
 
 /**
- * How one harness family of a connection gets model access: the connection's Inference API
- * key, each person's own login (their passthrough key only identifies them), or each
- * person's personal chat key used as the Inference API key.
+ * Whether harnesses of a connection may keep the person's own login and send a passthrough
+ * key: a personal connection on Archestra (the server's `passthrough_capable_families`).
  */
-export type AccessMode = "connection_key" | "own_login" | "personal_key";
-/** The kinds of key a person stores for a gateway and harness family. */
-export type KeyKind = "passthrough" | "personal_chat";
-
-/** The server's access matrix: the UI offers exactly the families and modes it lists. */
-export interface ConnectionCapabilities {
-  families: { id: ConnectionFamily; label: string }[];
-  modes: AccessMode[];
-  /** The kind of personal key each access mode needs. */
-  key_kinds: Partial<Record<AccessMode, KeyKind>>;
-  /** Backend, then harness family: the access modes the server accepts, default first. */
-  backends: Record<string, Partial<Record<ConnectionFamily, AccessMode[]>>>;
+export function passthroughCapable(backend: ConnectionBackend, shared: boolean): boolean {
+  return backend === PASSTHROUGH_BACKEND && !shared;
 }
-
-/** What a server from before the matrix supports: every family on the connection's key. */
-export const FALLBACK_CAPABILITIES: ConnectionCapabilities = {
-  families: CONNECTION_FAMILIES.map((id) => ({ id, label: FAMILY_LABELS[id] })),
-  modes: ["connection_key"],
-  key_kinds: {},
-  backends: Object.fromEntries(
-    CONNECTION_BACKENDS.map((backend) => [
-      backend,
-      Object.fromEntries(CONNECTION_FAMILIES.map((family) => [family, ["connection_key"]])),
-    ]),
-  ),
-};
 
 export type WireApi = "chat" | "responses";
 
@@ -87,16 +59,6 @@ export interface AutoModelsStatus {
   trimmed?: number;
 }
 
-/** Which key listed one harness family's models in a discovery, or why none did. */
-export interface DiscoverySource {
-  family: ConnectionFamily;
-  access: AccessMode;
-  /** The key used: the connection's, or the viewer's own. `null` when no key applies. */
-  key: "connection" | "personal" | null;
-  status: "ok" | "own_login" | "key_missing" | "failed";
-  message: string;
-}
-
 /** A model the gateway lists, classified by the server. */
 export interface DiscoveredModel {
   id: string;
@@ -120,8 +82,6 @@ export interface ModelDiscovery {
   /** Configured models the gateway no longer lists. */
   unlisted: string[];
   suggested_defaults: Partial<Record<ConnectionFamily, string>>;
-  /** Per harness family, the key that listed its models. Absent from an older server. */
-  sources?: DiscoverySource[];
 }
 
 /** `messages` is the Anthropic Messages call Claude Code makes. */
@@ -137,9 +97,6 @@ export interface ModelTestResult {
   output?: string;
   error?: string;
   latency_ms?: number;
-  /** The key the test call carried: the connection's, or the viewer's own. */
-  key?: "connection" | "personal";
-  family?: ConnectionFamily | null;
 }
 
 /** How a connection change touched the sessions that used the connection. */
@@ -173,18 +130,14 @@ export interface ManagedConnection {
   base_url?: string;
   models: ManagedConnectionModel[];
   harnesses: ConnectionFamily[];
-  /** The masked inference API key, such as `****abcd`; `null` when no harness uses one. */
+  /** The harnesses that keep the person's own login and send the passthrough key. */
+  passthrough_families: ConnectionFamily[];
+  /** The masked inference API key, such as `****abcd`; `null` when none is stored. */
   api_key: string | null;
-  /** What `api_key` is: a stored subscription connection holds its owner's passthrough key. */
-  api_key_kind?: "inference" | "passthrough";
+  /** The masked passthrough key (it only identifies the person to Archestra), or `null`. */
+  passthrough_key: string | null;
   /** The masked reporting API key (model details and usage only), or `null`. */
   budget_key: string | null;
-  /** Absent from an older server, which only knows `virtual_key`. */
-  auth_mode?: ConnectionAuthMode;
-  /** The access mode of each served harness family; absent from an older server. */
-  access?: Partial<Record<ConnectionFamily, AccessMode>>;
-  /** The origin a person's keys are stored for, such as `https://gateway.example.com`. */
-  gateway_origin?: string;
   auto_models?: AutoModelsStatus | null;
   /** Present after a key or gateway change: the sessions that used the old key. */
   sessions?: ConnectionSessionCounts;
@@ -193,22 +146,27 @@ export interface ManagedConnection {
 export interface ManagedConnectionCreate {
   name: string;
   gateway_url: string;
-  /** Needed only while a harness family uses the connection's key. */
+  /** Needed while a served harness is not on passthrough. */
   api_key?: string;
+  /** Needed while a served harness is on passthrough. */
+  passthrough_key?: string;
   backend?: ConnectionBackend;
   route?: string;
   models?: ManagedConnectionModel[];
   harnesses?: ConnectionFamily[];
+  /** A subset of `harnesses`; personal Archestra connections only. */
+  passthrough_families?: ConnectionFamily[];
   budget_key?: string;
   shared?: boolean;
-  auth_mode?: ConnectionAuthMode;
-  /** Every served family's access mode; a family left out uses the connection's key. */
-  access?: Partial<Record<ConnectionFamily, AccessMode>>;
 }
 
-/** A partial update: a key left out is kept, `budget_key: null` clears it. */
+/** A partial update: a key left out is kept, a key set to `null` is removed. */
 export type ManagedConnectionPatch = Partial<
-  Omit<ManagedConnectionCreate, "shared" | "budget_key"> & { budget_key: string | null }
+  Omit<ManagedConnectionCreate, "shared" | "api_key" | "passthrough_key" | "budget_key"> & {
+    api_key: string | null;
+    passthrough_key: string | null;
+    budget_key: string | null;
+  }
 >;
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -219,14 +177,6 @@ export async function listManagedConnections(): Promise<ManagedConnection[] | nu
   if (res.status === 404) return null;
   if (!res.ok) throw await apiErrorFromResponse(res);
   return ((await res.json()) as { data: ManagedConnection[] }).data;
-}
-
-/** The server's access matrix; the fallback when the server has no such route. */
-export async function getConnectionCapabilities(): Promise<ConnectionCapabilities> {
-  const res = await authenticatedFetch("/v1/connection-capabilities");
-  if (res.status === 404) return FALLBACK_CAPABILITIES;
-  if (!res.ok) throw await apiErrorFromResponse(res);
-  return (await res.json()) as ConnectionCapabilities;
 }
 
 export async function createManagedConnection(
@@ -264,20 +214,16 @@ export async function discoverManagedConnectionModels(id: string): Promise<Model
   return (await res.json()) as ModelDiscovery;
 }
 
-/**
- * Send one fixed prompt to one model through the connection; may cost tokens. With `family`
- * the call carries the key that harness family's sessions send.
- */
+/** Send one fixed prompt to one model with the inference API key; may cost tokens. */
 export async function testManagedConnectionModel(
   id: string,
   model: string,
   api: ModelTestApi,
-  family?: ConnectionFamily,
 ): Promise<ModelTestResult> {
   const res = await authenticatedFetch(`/v1/managed-connections/${encodeURIComponent(id)}/test`, {
     method: "POST",
     headers: JSON_HEADERS,
-    body: JSON.stringify({ model, api, confirm: true, ...(family ? { family } : {}) }),
+    body: JSON.stringify({ model, api, confirm: true }),
   });
   if (!res.ok) throw await apiErrorFromResponse(res);
   return (await res.json()) as ModelTestResult;
@@ -293,61 +239,6 @@ export async function deleteManagedConnection(
   return ((await res.json()) as { sessions?: ConnectionSessionCounts }).sessions;
 }
 
-/**
- * One of the signed-in person's own keys for a gateway; the key is masked. A passthrough key
- * without a family (the form from before per-harness keys) applies to every harness on own
- * login at that gateway until the person stores one for that harness.
- */
-export interface PersonKey {
-  id: string;
-  gateway_origin: string;
-  kind: KeyKind;
-  family: ConnectionFamily | null;
-  key: string | null;
-  /** Present after a change: the person's own sessions that used the old key. */
-  sessions?: ConnectionSessionCounts;
-}
-
-const PERSON_KEYS_URL = "/v1/connection-keys";
-
-/** The caller's own keys; empty when the server does not offer them. */
-export async function listPersonKeys(): Promise<PersonKey[]> {
-  const res = await authenticatedFetch(PERSON_KEYS_URL);
-  if (res.status === 404) return [];
-  if (!res.ok) throw await apiErrorFromResponse(res);
-  return ((await res.json()) as { data: PersonKey[] }).data;
-}
-
-export interface PersonKeyInput {
-  gatewayUrl: string;
-  kind: KeyKind;
-  family: ConnectionFamily;
-  key: string;
-}
-
-/** Store or replace one of the caller's own keys for a gateway and harness family. */
-export async function setPersonKey(input: PersonKeyInput): Promise<PersonKey> {
-  const res = await authenticatedFetch(PERSON_KEYS_URL, {
-    method: "PUT",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({
-      gateway_url: input.gatewayUrl,
-      kind: input.kind,
-      family: input.family,
-      key: input.key,
-    }),
-  });
-  if (!res.ok) throw await apiErrorFromResponse(res);
-  return (await res.json()) as PersonKey;
-}
-
-export async function deletePersonKey(id: string): Promise<ConnectionSessionCounts | undefined> {
-  const res = await authenticatedFetch(`${PERSON_KEYS_URL}/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-  if (!res.ok) throw await apiErrorFromResponse(res);
-  return ((await res.json()) as { sessions?: ConnectionSessionCounts }).sessions;
-}
 /** What a project stores for one harness family (the body of the PUT route). */
 export interface ProjectConnectionBody {
   source: "harness-native" | "managed";

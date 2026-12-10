@@ -5,24 +5,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled, isSingleUserMode } from "@/lib/capabilities";
 import {
-  type ConnectionCapabilities,
   type ConnectionFamily,
   type ManagedConnection,
   type ModelTestApi,
-  type PersonKey,
-  type PersonKeyInput,
   type ManagedConnectionCreate,
   type ManagedConnectionPatch,
   type ProjectConnectionBody,
   clearProjectConnection,
   createManagedConnection,
   deleteManagedConnection,
-  deletePersonKey,
   discoverManagedConnectionModels,
-  getConnectionCapabilities,
   listManagedConnections,
-  listPersonKeys,
-  setPersonKey,
   setProjectConnection,
   testManagedConnectionModel,
   updateManagedConnection,
@@ -79,43 +72,6 @@ export function useDeleteManagedConnection() {
   });
 }
 
-/** The server's access matrix: which access modes each harness family may use per backend. */
-export function useConnectionCapabilities(enabled = true) {
-  return useQuery<ConnectionCapabilities>({
-    queryKey: ["connection-capabilities"],
-    queryFn: getConnectionCapabilities,
-    enabled,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-}
-
-export const PERSON_KEYS_KEY = ["connection-keys"] as const;
-
-/** The viewer's own keys, per gateway, harness family and kind. */
-export function usePersonKeys(enabled = true) {
-  return useQuery<PersonKey[]>({
-    queryKey: PERSON_KEYS_KEY,
-    queryFn: listPersonKeys,
-    enabled,
-    staleTime: 30_000,
-  });
-}
-
-export function useSetPersonKey() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: PersonKeyInput) => setPersonKey(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PERSON_KEYS_KEY }),
-  });
-}
-
-export function useDeletePersonKey() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => deletePersonKey(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PERSON_KEYS_KEY }),
-  });
-}
 /** List what a saved connection's gateway serves (an explicit, read-only action). */
 export function useDiscoverModels() {
   return useMutation({ mutationFn: (id: string) => discoverManagedConnectionModels(id) });
@@ -124,17 +80,8 @@ export function useDiscoverModels() {
 /** Send one test prompt to one model (an explicit, confirmed action that may cost tokens). */
 export function useTestModel() {
   return useMutation({
-    mutationFn: ({
-      id,
-      model,
-      api,
-      family,
-    }: {
-      id: string;
-      model: string;
-      api: ModelTestApi;
-      family?: ConnectionFamily;
-    }) => testManagedConnectionModel(id, model, api, family),
+    mutationFn: ({ id, model, api }: { id: string; model: string; api: ModelTestApi }) =>
+      testManagedConnectionModel(id, model, api),
   });
 }
 

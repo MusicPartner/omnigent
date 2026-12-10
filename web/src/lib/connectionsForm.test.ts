@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { SERVER_CAPABILITIES as CAPS } from "./connectionCapabilitiesFixture";
 import type { DiscoveredModel, ManagedConnection } from "./connectionsApi";
 import {
   ARCHESTRA_ROUTE,
@@ -19,16 +18,25 @@ import {
   gatewayDraftUnsaved,
   gatewayHostChanged,
   inferModelFamilies,
+  inferenceUsers,
+  keySummary,
   managedDraftProblem,
+  modelCountLabel,
   mergeDiscovery,
   parseModelIds,
+  passthroughOffered,
+  passthroughUsers,
   projectConnectionProblem,
   readProjectConnection,
+  reportingKeyApplies,
   reportingKeyHint,
   setDefaultModel,
   splitArchestraRoute,
   toggleModelHarness,
   withBackend,
+  withHarnesses,
+  withPassthroughFamilies,
+  withShared,
 } from "./connectionsForm";
 
 const STORED: ManagedConnection = {
@@ -43,7 +51,9 @@ const STORED: ManagedConnection = {
     { id: "m-b", context_window: 1000 },
   ],
   harnesses: ["claude"],
+  passthrough_families: [],
   api_key: "****abcd",
+  passthrough_key: null,
   budget_key: "****wxyz",
 };
 
@@ -174,10 +184,10 @@ describe("managed connection models", () => {
 describe("managed connection bodies", () => {
   it("refuses a draft without a key on create but not on edit", () => {
     const draft = { ...emptyManagedDraft(), name: "n", gatewayUrl: "https://gateway.example.com" };
-    expect(managedDraftProblem(draft, "create")).toBe("Enter the inference API key.");
-    expect(managedDraftProblem(draft, "edit")).toBeNull();
-    expect(managedDraftProblem({ ...draft, gatewayUrl: "gateway" }, "edit")).toMatch(/http/);
-    expect(managedDraftProblem({ ...draft, harnesses: [] }, "edit")).toMatch(/harness/);
+    expect(managedDraftProblem(draft)).toBe("Enter the inference API key.");
+    expect(managedDraftProblem(draft, STORED)).toBeNull();
+    expect(managedDraftProblem({ ...draft, gatewayUrl: "gateway" }, STORED)).toMatch(/http/);
+    expect(managedDraftProblem({ ...draft, harnesses: [] }, STORED)).toMatch(/harness/);
   });
 
   it("asks for the key again when the gateway moves to another host", () => {
@@ -189,9 +199,9 @@ describe("managed connection bodies", () => {
     expect(gatewayHostChanged(STORED, { ...draft, gatewayUrl: "http://gateway.example.com" })).toBe(
       true,
     );
-    expect(managedDraftProblem(moved, "edit", STORED)).toMatch(/API key/);
-    expect(managedDraftProblem({ ...moved, apiKey: "sk-new" }, "edit", STORED)).toBeNull();
-    expect(managedDraftProblem(draft, "edit", STORED)).toBeNull();
+    expect(managedDraftProblem(moved, STORED)).toMatch(/API key/);
+    expect(managedDraftProblem({ ...moved, apiKey: "sk-new" }, STORED)).toBeNull();
+    expect(managedDraftProblem(draft, STORED)).toBeNull();
   });
 
   it("sends shared only when set, and the budget key only when typed", () => {
@@ -201,13 +211,13 @@ describe("managed connection bodies", () => {
       gatewayUrl: "https://gateway.example.com ",
       apiKey: "sk-secret",
     };
-    const plain = buildCreateBody(draft, CAPS);
+    const plain = buildCreateBody(draft);
     expect(plain).not.toHaveProperty("shared");
     expect(plain).not.toHaveProperty("budget_key");
     expect(plain.name).toBe("n");
     expect(plain.gateway_url).toBe("https://gateway.example.com");
     expect(
-      buildCreateBody({ ...draft, backend: "litellm", shared: true, budgetKey: "bk" }, CAPS),
+      buildCreateBody({ ...draft, backend: "litellm", shared: true, budgetKey: "bk" }),
     ).toMatchObject({
       shared: true,
       budget_key: "bk",
@@ -219,7 +229,7 @@ describe("managed connection bodies", () => {
     expect(draft.apiKey).toBe("");
     expect(draft.budgetKey).toBe("");
     expect(draft.models[0].defaults).toEqual(["claude", "codex", "copilot"]);
-    const kept = buildPatchBody(draft, CAPS);
+    const kept = buildPatchBody(draft, STORED);
     expect(kept).not.toHaveProperty("api_key");
     expect(kept).not.toHaveProperty("budget_key");
     expect(kept.models?.[0]).toEqual({
@@ -234,11 +244,157 @@ describe("managed connection bodies", () => {
 
   it("sends a replaced key, and null to remove the budget key", () => {
     const draft = draftFromConnection(STORED);
-    expect(buildPatchBody({ ...draft, apiKey: "sk-new" }, CAPS).api_key).toBe("sk-new");
-    expect(buildPatchBody({ ...draft, clearBudgetKey: true }, CAPS).budget_key).toBeNull();
+    expect(buildPatchBody({ ...draft, apiKey: "sk-new" }, STORED).api_key).toBe("sk-new");
+    expect(buildPatchBody({ ...draft, clearBudgetKey: true }, STORED).budget_key).toBeNull();
     expect(
-      buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }, CAPS).budget_key,
+      buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }, STORED).budget_key,
     ).toBe("bk2");
+  });
+});
+
+describe("passthrough harnesses", () => {
+  const personal = {
+    ...emptyManagedDraft(),
+    name: "n",
+    gatewayUrl: "https://gateway.example.com",
+    backend: "archestra" as const,
+    route: ARCHESTRA_ROUTE,
+    harnesses: ["claude", "codex", "copilot"] as const,
+  };
+  const draft = { ...personal, harnesses: [...personal.harnesses] };
+
+  it("offers passthrough only on a personal Archestra connection", () => {
+    expect(passthroughOffered(draft)).toBe(true);
+    expect(passthroughOffered({ ...draft, shared: true })).toBe(false);
+    expect(passthroughOffered({ ...draft, backend: "litellm" })).toBe(false);
+    expect(passthroughOffered({ ...draft, harnesses: [] })).toBe(false);
+  });
+
+  it("splits the harnesses by the key they send", () => {
+    const split = withPassthroughFamilies(draft, ["codex", "claude"]);
+    expect(split.passthroughFamilies).toEqual(["claude", "codex"]);
+    expect(passthroughUsers(split)).toEqual(["claude", "codex"]);
+    expect(inferenceUsers(split)).toEqual(["copilot"]);
+    // Only a served harness can be on passthrough.
+    expect(
+      withPassthroughFamilies({ ...draft, harnesses: ["claude"] }, ["codex"]).passthroughFamilies,
+    ).toEqual([]);
+  });
+
+  it("removes an unselected harness from passthrough", () => {
+    const split = withPassthroughFamilies(draft, ["claude", "codex"]);
+    expect(withHarnesses(split, ["codex", "copilot"]).passthroughFamilies).toEqual(["codex"]);
+  });
+
+  it("clears passthrough when the backend leaves Archestra or the connection is shared", () => {
+    const split = withPassthroughFamilies(draft, ["claude"]);
+    expect(withBackend(split, "litellm").passthroughFamilies).toEqual([]);
+    expect(withShared(split, true).passthroughFamilies).toEqual([]);
+    expect(withBackend(split, "archestra").passthroughFamilies).toEqual(["claude"]);
+  });
+
+  it("requires each key its harnesses send, unless one is stored", () => {
+    const split = withPassthroughFamilies(draft, ["claude", "codex"]);
+    expect(managedDraftProblem(split)).toBe("Enter the passthrough key.");
+    const withPass = { ...split, passthroughKey: "pk" };
+    expect(managedDraftProblem(withPass)).toBe("Enter the inference API key.");
+    expect(managedDraftProblem({ ...withPass, apiKey: "sk" })).toBeNull();
+    // Every harness on passthrough: no inference key is asked for.
+    const all = withPassthroughFamilies(withPass, ["claude", "codex", "copilot"]);
+    expect(managedDraftProblem(all)).toBeNull();
+    expect(inferenceUsers(all)).toEqual([]);
+  });
+
+  it("asks for stored keys again only when the gateway host changes", () => {
+    const stored: ManagedConnection = {
+      ...STORED,
+      backend: "archestra",
+      harnesses: ["claude", "copilot"],
+      passthrough_families: ["claude"],
+      passthrough_key: "****1111",
+    };
+    const open = draftFromConnection(stored);
+    expect(managedDraftProblem(open, stored)).toBeNull();
+    const moved = { ...open, gatewayUrl: "https://other.example.com" };
+    expect(managedDraftProblem(moved, stored)).toBe(
+      "The gateway is on another host: enter its passthrough key.",
+    );
+  });
+
+  it("sends the passthrough families and keys, and a change only when it differs", () => {
+    const split = {
+      ...withPassthroughFamilies(draft, ["claude", "codex"]),
+      passthroughKey: "pk",
+      apiKey: "sk",
+      budgetKey: "bk",
+    };
+    expect(buildCreateBody(split)).toMatchObject({
+      harnesses: ["claude", "codex", "copilot"],
+      passthrough_families: ["claude", "codex"],
+      passthrough_key: "pk",
+      api_key: "sk",
+      budget_key: "bk",
+    });
+    const stored: ManagedConnection = {
+      ...STORED,
+      backend: "archestra",
+      harnesses: ["claude", "codex", "copilot"],
+      passthrough_families: ["claude", "codex"],
+      passthrough_key: "****1111",
+    };
+    const unchanged = buildPatchBody(draftFromConnection(stored), stored);
+    expect(unchanged).not.toHaveProperty("passthrough_families");
+    expect(unchanged).not.toHaveProperty("passthrough_key");
+    expect(unchanged).not.toHaveProperty("api_key");
+    const fewer = withPassthroughFamilies(draftFromConnection(stored), ["claude"]);
+    expect(buildPatchBody(fewer, stored).passthrough_families).toEqual(["claude"]);
+  });
+
+  it("keeps a stored inference key, and sends no key a hidden row holds", () => {
+    const stored: ManagedConnection = {
+      ...STORED,
+      backend: "archestra",
+      harnesses: ["claude", "copilot"],
+      passthrough_families: [],
+    };
+    const all = {
+      ...withPassthroughFamilies(draftFromConnection(stored), ["claude", "copilot"]),
+      apiKey: "typed-before",
+      passthroughKey: "pk",
+      clearBudgetKey: true,
+    };
+    const body = buildPatchBody(all, stored);
+    expect(body).not.toHaveProperty("api_key");
+    expect(body).not.toHaveProperty("budget_key");
+    expect(body).toMatchObject({
+      passthrough_key: "pk",
+      passthrough_families: ["claude", "copilot"],
+    });
+  });
+
+  it("shows the reporting key only beside an inference key on Archestra or LiteLLM", () => {
+    const split = withPassthroughFamilies(draft, ["claude", "codex"]);
+    expect(reportingKeyApplies(split)).toBe(true);
+    expect(
+      reportingKeyApplies(withPassthroughFamilies(draft, ["claude", "codex", "copilot"])),
+    ).toBe(false);
+    expect(reportingKeyApplies({ ...draft, backend: "litellm" })).toBe(true);
+    expect(reportingKeyApplies({ ...draft, backend: "generic" })).toBe(false);
+  });
+
+  it("summarises a connection's keys on one line", () => {
+    const stored: ManagedConnection = {
+      ...STORED,
+      harnesses: ["claude", "codex", "copilot"],
+      passthrough_families: ["claude", "codex"],
+    };
+    expect(keySummary(stored)).toBe("Claude, Codex: passthrough · Copilot: Inference API key");
+    expect(keySummary({ ...stored, passthrough_families: [] })).toBe(
+      "Claude, Codex, Copilot: Inference API key",
+    );
+    expect(modelCountLabel([])).toBe("no models");
+    expect(modelCountLabel([{ id: "a" }])).toBe("1 model");
+    expect(modelCountLabel([{ id: "a" }, { id: "a" }, { id: "b" }])).toBe("2 models");
   });
 });
 
@@ -270,15 +426,15 @@ describe("Archestra routing", () => {
 
   it("prefills the model router for Archestra and drops it when leaving", () => {
     const blank = { ...emptyManagedDraft(), gatewayUrl: "https://gateway.example.com" };
-    const archestra = withBackend(blank, "archestra", CAPS);
+    const archestra = withBackend(blank, "archestra");
     expect(archestra.route).toBe(ARCHESTRA_ROUTE);
-    expect(withBackend({ ...archestra, agentId: "a1" }, "litellm", CAPS)).toMatchObject({
+    expect(withBackend({ ...archestra, agentId: "a1" }, "litellm")).toMatchObject({
       backend: "litellm",
       route: "",
       agentId: "",
     });
     // A route the user typed is kept.
-    expect(withBackend({ ...blank, route: "/v1" }, "archestra", CAPS).route).toBe("/v1");
+    expect(withBackend({ ...blank, route: "/v1" }, "archestra").route).toBe("/v1");
   });
 
   it("opens a stored Archestra connection with its route and agent ID", () => {
@@ -288,7 +444,9 @@ describe("Archestra routing", () => {
       route: ARCHESTRA_ROUTE,
       agentId: "agent-7",
     });
-    expect(buildPatchBody(draftFromConnection(agent), CAPS).route).toBe("/v1/model-router/agent-7");
+    expect(buildPatchBody(draftFromConnection(agent), agent).route).toBe(
+      "/v1/model-router/agent-7",
+    );
     expect(gatewayDraftUnsaved(ARCHESTRA, draftFromConnection(ARCHESTRA))).toBe(false);
     expect(gatewayDraftUnsaved(agent, { ...draftFromConnection(agent), agentId: "other" })).toBe(
       true,
@@ -301,7 +459,7 @@ describe("Archestra routing", () => {
     expect(draftInferenceUrl({ ...draft, route: "", agentId: "" })).toBe(
       "https://gateway.example.com/v1/model-router",
     );
-    expect(managedDraftProblem({ ...draft, route: "/v1/openai" }, "edit")).toBe(
+    expect(managedDraftProblem({ ...draft, route: "/v1/openai" }, ARCHESTRA)).toBe(
       "An agent ID needs the /v1/model-router route.",
     );
   });
