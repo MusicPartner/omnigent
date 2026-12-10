@@ -18,7 +18,7 @@ register(
         "omnigent.server.routes.projects",
         "create_projects_router",
         _create_projects_router,
-        "1ab0ab2873f90594",
+        "ca3bcd1fb9f2edd0",
         "mount the project connection routes",
     )
 )
@@ -74,7 +74,7 @@ register(
         _FIRE,
         "_permission_mode_launch_options",
         _scheduled_launch_options,
-        "bed7d9069e11bc35",
+        "c2d94f0513010b85",
         "scheduled runs follow the project connection",
     )
 )
@@ -106,7 +106,7 @@ register(
         "omnigent.server.app",
         "create_app",
         _create_app,
-        "dc24daa313fa7aef",
+        "272bffcdb7f51157",
         "record whether project connections are on for runner launches",
     )
 )
@@ -116,7 +116,7 @@ register(
         "omnigent.runner.session_init_protocol",
         "build_runner_session_init_payload",
         _session_init_payload,
-        "6839d6f758226636",
+        "799460dc5393b6f5",
         "routed sessions launch as upstream while project connections are off",
     )
 )
@@ -134,7 +134,7 @@ register(
         "omnigent.server.routes._sessions.helpers",
         "_reject_server_reserved_label_seed",
         _reject_reserved_labels,
-        "45c3e97bac047ae6",
+        "3bcb0b54e0b6e52f",
         "the project connection labels are server-owned",
     )
 )
@@ -159,7 +159,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_fetch_native_launch_snapshot",
         _fetch_native_launch_snapshot,
-        "7e60e08b0617adcb",
+        "b46c4df5129f7c80",
         "a snapshot read ignores routing the server reports off",
     )
 )
@@ -168,7 +168,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_load_legacy_claude_launch_metadata",
         _load_legacy_claude_launch_metadata,
-        "8d0aeb0e13087bf2",
+        "d30b010c81814fad",
         "a snapshot read ignores routing the server reports off",
     )
 )

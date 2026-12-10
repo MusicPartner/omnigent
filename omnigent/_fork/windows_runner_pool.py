@@ -30,7 +30,7 @@ register(
         "omnigent.host.connect",
         "HostProcess.run",
         _run,
-        "f5fdc6a16abbe11a",
+        "3b0560a0df4d5565",
         "keep a pool of idle runner processes for the life of the host loop",
     )
 )

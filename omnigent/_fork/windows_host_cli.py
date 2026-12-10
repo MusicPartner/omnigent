@@ -144,7 +144,7 @@ register(
         _LOCAL_SERVER,
         "stop_local_omnigent_server",
         _stop_local_server,
-        "66c72e48d964d6ef",
+        "bd3ed3cf7cb62af5",
         "pin the pidfile-tracked server to the pidfile age on Windows",
     )
 )

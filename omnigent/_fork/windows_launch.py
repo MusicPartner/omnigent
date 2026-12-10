@@ -32,7 +32,7 @@ register(
         "omnigent.inner.sandbox",
         "create_exec_launcher",
         _exec_launcher,
-        "d6e3075f68957ee3",
+        "f06bf64a30fbc5ae",
         "re-emit the exec launcher so CreateProcess can run it",
     )
 )

@@ -194,7 +194,7 @@ register(
         _WORKING_COPY,
         "read_base_file",
         _read_base_file,
-        "6a9ac8035a08b0d0",
+        "439b7cf29d9584f0",
         "serve cp1252 and BOM-prefixed base blobs as UTF-8 text",
     )
 )

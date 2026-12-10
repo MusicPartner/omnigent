@@ -69,7 +69,7 @@ register(
         "omnigent.runner.app",
         "_spec_resolve_error_detail",
         _spec_resolve_error_detail,
-        "3cd0a8b4a9669ae4",
+        "df1e125f1235e644",
         "log a deleted session's missing agent as one line instead of a traceback",
     )
 )
@@ -103,7 +103,7 @@ register(
         "omnigent.server.host_registry",
         "HostRegistry.__init__",
         _record_host_registry,
-        "1870843409f3013d",
+        "3a3108d91fb1a1ba",
         "let policies find a session's host to tell its shell dialect",
     )
 )
@@ -112,7 +112,7 @@ register(
         "omnigent.runtime.policies.builder",
         "build_policy_engine",
         _record_shell_dialect,
-        "024565131b7b2092",
+        "e13f76e4a94609b7",
         "record whether a session's built-in OS shell runs PowerShell",
     )
 )

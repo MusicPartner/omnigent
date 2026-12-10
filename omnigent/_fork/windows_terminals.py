@@ -115,7 +115,7 @@ register(
         _REGISTRY,
         "TerminalRegistry.launch",
         _registry_launch,
-        "12f85e3736b4a43a",
+        "1fc4129e593f3ad9",
         "scope the mux backend to one launch",
     )
 )
@@ -149,7 +149,7 @@ register(
 for _attr, _factory, _fingerprint in (
     ("write_owner_claim", _write_owner_claim, "ca669e852041668c"),
     ("read_owner_claim", _read_owner_claim, "d33b6012cf024589"),
-    ("owner_is_gone", _owner_is_gone, "0049b376cc15ee3a"),
+    ("owner_is_gone", _owner_is_gone, "add4e1058687d050"),
 ):
     register(
         Patch(
