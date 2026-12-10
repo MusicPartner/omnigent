@@ -15,6 +15,7 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from omnigent.policies.builtins._shell import SHELL_TOOLS
+from omnigent.policies.session_workspace import relative_path_inside, workspace_root
 from omnigent.policies.windows_host_dialect import (
     OS_SHELL_TOOL,
     os_shell_dialect,
@@ -404,8 +405,26 @@ def _forward_slash_paths(arguments: dict[str, Any]) -> dict[str, Any]:  # type: 
     return converted
 
 
+def _workspace_relative_paths(event: _Event, arguments: dict[str, Any]) -> dict[str, Any]:  # type: ignore[explicit-any]
+    """Spell absolute paths inside the session's recorded workspace as relative paths."""
+    root = workspace_root(event)
+    if root is None:
+        return arguments
+    converted = dict(arguments)
+    for key in _PATH_KEYS:
+        value = converted.get(key)
+        relative = relative_path_inside(root, value) if isinstance(value, str) else None
+        if relative is not None:
+            converted[key] = relative
+    return converted
+
+
 def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
-    """Make ``worktree_guard`` accept in-tree ``\\`` paths and gate patch and shell writes."""
+    """Make ``worktree_guard`` accept in-tree ``\\`` paths and gate patch and shell writes.
+
+    A write tool's absolute path inside the session's workspace is judged like the
+    equivalent relative path (Claude Code always sends absolute paths).
+    """
 
     def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
         del options
@@ -435,7 +454,8 @@ def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
                     write = _derived_event(event, "Write", _forward_slash_paths({"path": path}))
                     verdict = _strictest(verdict, evaluator(write, *rest))
                 return verdict
-            return evaluator(_derived_event(event, call[0], _forward_slash_paths(call[1])), *rest)
+            arguments = _forward_slash_paths(_workspace_relative_paths(event, call[1]))
+            return evaluator(_derived_event(event, call[0], arguments), *rest)
 
         return wrapped
 

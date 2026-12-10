@@ -1,5 +1,7 @@
 """Record, per session, whether its host runs the built-in OS shell in PowerShell.
 
+Also records the session's workspace for :mod:`omnigent.policies.session_workspace`.
+
 Feeds :mod:`omnigent.policies.windows_host_dialect`: a session's ``sys_os_shell`` runs
 PowerShell when its agent uses a local OS environment and the session's host advertised
 ``CAP_OS_SHELL_POWERSHELL``. A remote sandbox, an older host or an offline host keeps
@@ -14,7 +16,7 @@ import weakref
 from collections.abc import Callable
 from typing import Any
 
-from omnigent.policies import windows_host_dialect
+from omnigent.policies import session_workspace, windows_host_dialect
 
 _logger = logging.getLogger(__name__)
 _LOCAL_OS_ENV = "caller_process"
@@ -52,8 +54,16 @@ def _session_runs_powershell(kwargs: dict[str, Any]) -> bool:  # type: ignore[ex
     return windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
 
 
+def _session_workspace(kwargs: dict[str, Any]) -> str | None:  # type: ignore[explicit-any]
+    conversation = kwargs.get("conversation") or kwargs["conversation_store"].get_conversation(
+        kwargs["conversation_id"]
+    )
+    workspace = getattr(conversation, "workspace", None)
+    return workspace if isinstance(workspace, str) else None
+
+
 def wrap_build_policy_engine(original: Callable[..., Any]) -> Callable[..., Any]:  # type: ignore[explicit-any]
-    """Record the session's shell dialect whenever its policy engine is built."""
+    """Record the session's shell dialect and workspace whenever its policy engine is built."""
 
     @functools.wraps(original)
     def build_policy_engine(**kwargs: Any) -> Any:  # type: ignore[explicit-any]
@@ -64,6 +74,12 @@ def wrap_build_policy_engine(original: Callable[..., Any]) -> Callable[..., Any]
             _logger.warning("Could not tell the session's shell dialect", exc_info=True)
             runs_powershell = False
         windows_host_dialect.record(kwargs["conversation_id"], runs_powershell)
+        try:
+            workspace = _session_workspace(kwargs)
+        except Exception:  # without a root, worktree_guard denies every absolute path
+            _logger.warning("Could not read the session's workspace", exc_info=True)
+            workspace = None
+        session_workspace.record(kwargs["conversation_id"], workspace)
         return engine
 
     return build_policy_engine
