@@ -86,7 +86,8 @@ function Row({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="flex flex-col">
+      {/* flex-1: side-by-side rows with hints of different lengths keep their inputs aligned. */}
+      <label htmlFor={htmlFor} className="flex flex-1 flex-col">
         <span className="font-medium text-ui">{label}</span>
         {hint && <span className="text-muted-foreground text-sm">{hint}</span>}
       </label>
