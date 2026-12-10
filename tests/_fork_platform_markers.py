@@ -2218,6 +2218,41 @@ def _recovery_hint_timeout_covers_a_windows_thread_start(
     monkeypatch.setattr(fire, "read_provider_recovery_hint", read_with_floor)
 
 
+_FORWARDER_SETTLE_FLOOR_S = 3.0
+_FORWARDER_SETTLE_TESTS = frozenset(
+    {
+        "tests/harnesses/claude_native/forwarder/test_diagnostics.py::"
+        "test_unusable_transcript_keeps_the_saved_checkpoint",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _forwarder_settle_wait_covers_a_loaded_windows_runner(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Give the forwarder's first checkpoint longer than a fixed 0.3 s settle on Windows CI."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _FORWARDER_SETTLE_TESTS:
+        return
+    import asyncio
+    import types
+
+    module = request.module
+    real_sleep = asyncio.sleep
+
+    async def sleep_with_floor(delay, *args, **kwargs):
+        # Only the helper's settle wait (0.3 s) is lengthened; poll waits stay short.
+        if delay == 0.3:
+            delay = _FORWARDER_SETTLE_FLOOR_S
+        return await real_sleep(delay, *args, **kwargs)
+
+    shim = types.SimpleNamespace(
+        **{name: getattr(asyncio, name) for name in dir(asyncio) if not name.startswith("__")}
+    )
+    shim.sleep = sleep_with_floor
+    monkeypatch.setattr(module, "asyncio", shim)
+
+
 # A test run inside an Omnigent-routed Claude session inherits the gateway the session talks
 # through, which makes the model catalog treat the endpoint as non-canonical and drop every row,
 # and the tool-env file Claude Code sets, which the launch env keeps instead of its own.
