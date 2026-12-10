@@ -873,9 +873,11 @@ class ManagedConnections:
             budget_key_masked=mask_secret(secret.get("budget_key")),
             created_at=created_at,
             updated_at=updated_at,
-            auto_models=dict(metadata["auto_models"])
-            if isinstance(metadata.get("auto_models"), Mapping)
-            else None,
+            auto_models=_current_auto_status(
+                metadata.get("auto_models"),
+                self.gateway_policy,
+                str(metadata.get("gateway_url", "")),
+            ),
         )
 
     def _read(
@@ -1326,6 +1328,21 @@ def _auto_models(
     entries = first + rest
     kept = entries[: max(room, 0)]
     return kept, len(entries) - len(kept)
+
+
+def _current_auto_status(
+    stored: object, policy: GatewayPolicy, gateway_url: str
+) -> dict[str, Any] | None:
+    """The stored automatic-model status, minus an ``unavailable`` the policy no longer causes.
+
+    ``unavailable`` is stored only when the gateway allow-list refused the call; once the
+    operator allows the gateway, the next session or picker load picks models again.
+    """
+    if not isinstance(stored, Mapping):
+        return None
+    if stored.get("status") == "unavailable" and not policy.call_problem(gateway_url):
+        return None
+    return dict(stored)
 
 
 def _kept_auto_models(

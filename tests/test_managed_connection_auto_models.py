@@ -278,6 +278,13 @@ def test_without_an_allow_list_connections_save_but_nothing_is_called(
     assert filled.auto_models["status"] == "unavailable"
     assert gateway.calls == 0
 
+    # Once the operator allows the gateway, the stored refusal is no longer reported.
+    connections.gateway_policy = gateway_policy_from_config(
+        {"managed_connections": {"allowed_gateway_origins": [ORIGIN]}}
+    )
+    current = connections.get(connection_id, user_id="alice")
+    assert current is not None and current.auto_models is None
+
 
 def test_one_default_per_harness_is_allowed() -> None:
     from omnigent.managed_connections import _validate_models
