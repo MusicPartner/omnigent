@@ -41,6 +41,14 @@
       "targetStableSHA": "0814a5599d516862ab6e1bfd5e5c09a31f76c559",
       "baselineInput": "V024_ISOLATION_SOURCE_SHA",
       "verificationMode": "ancestor"
+    },
+    {
+      "id": "v0.25-integration",
+      "ref": "refs/heads/windows-parity/v0.25-integration",
+      "previousStableSHA": "0814a5599d516862ab6e1bfd5e5c09a31f76c559",
+      "targetStableSHA": "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
+      "baselineInput": "V025_ISOLATION_SOURCE_SHA",
+      "verificationMode": "ancestor"
     }
   ]
 }

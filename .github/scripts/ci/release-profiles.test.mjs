@@ -24,10 +24,12 @@ const inputs = {
   V023_PLATFORM_MARKER_BASELINE_SHA: "033963227a3b54803ae00c5ef0f0f6fe97f5549d",
   V024_ISOLATION_SOURCE_SHA: "5a14531b226016f0dcaaf5d07593b85a9d0481f0",
   V024_PLATFORM_MARKER_BASELINE_SHA: "0814a5599d516862ab6e1bfd5e5c09a31f76c559",
+  V025_ISOLATION_SOURCE_SHA: "00e7d36899c59a894a68f3b99f0da2910c546ed9",
+  V025_PLATFORM_MARKER_BASELINE_SHA: "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
 };
 const candidateSHA = "96ee061d690a26ef37f9d432a98231105fa68d9f";
 
-test("version-1 profiles preserve the existing release baseline meanings and the v0.23 and v0.24 profiles", () => {
+test("version-1 profiles preserve the existing release baseline meanings and the v0.23, v0.24 and v0.25 profiles", () => {
   assert.deepEqual(validateReleaseProfiles(profiles), profiles);
   const resolved = profiles.profiles.map((profile) =>
     resolveReleaseProfile(profiles, inputs, {
@@ -67,6 +69,11 @@ test("version-1 profiles preserve the existing release baseline meanings and the
       {
         id: "v0.24-integration",
         baselineSHA: inputs.V024_ISOLATION_SOURCE_SHA,
+        baselineCheck: "ancestor",
+      },
+      {
+        id: "v0.25-integration",
+        baselineSHA: inputs.V025_ISOLATION_SOURCE_SHA,
         baselineCheck: "ancestor",
       },
     ],

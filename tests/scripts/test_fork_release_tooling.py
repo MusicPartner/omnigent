@@ -32,6 +32,9 @@ V023_ISOLATION_SOURCE = "06b3c4e2d816e2609a746ad51f816c3ae486a7b5"
 V024_BRANCH = "windows-parity/v0.24-integration"
 V024_MARKER_BASELINE = "0814a5599d516862ab6e1bfd5e5c09a31f76c559"
 V024_ISOLATION_SOURCE = "5a14531b226016f0dcaaf5d07593b85a9d0481f0"
+V025_BRANCH = "windows-parity/v0.25-integration"
+V025_MARKER_BASELINE = "19841e21189790ff0b3608f6c4d9d3366e3be7ee"
+V025_ISOLATION_SOURCE = "00e7d36899c59a894a68f3b99f0da2910c546ed9"
 RUNNER_PINS = {"ubuntu-latest": "ubuntu-24.04", "windows-latest": "windows-2025"}
 # The one branch rule every fork gate uses; it also holds on pull requests (base branch).
 BRANCH_GATE = "startsWith(github.base_ref || github.ref_name, 'windows-parity/')"
@@ -48,7 +51,9 @@ def _normalize_workflow(value):
         return {key: _normalize_workflow(item) for key, item in value.items()}
     if isinstance(value, list):
         return [
-            _normalize_workflow(item) for item in value if item not in (V023_BRANCH, V024_BRANCH)
+            _normalize_workflow(item)
+            for item in value
+            if item not in (V023_BRANCH, V024_BRANCH, V025_BRANCH)
         ]
     if isinstance(value, str):
         value = RUNNER_PINS.get(value, value).replace(BRANCH_GATE, _ISOLATION_GATE)
@@ -114,7 +119,7 @@ def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
 
 
 def test_candidate_retains_pinned_symbols_and_approved_platform_decorators() -> None:
-    results = _audit.audit_repository(ROOT, V024_MARKER_BASELINE)
+    results = _audit.audit_repository(ROOT, V025_MARKER_BASELINE)
     assert len(results) == 5
     assert all("target tests retained" in result for result in results)
 
@@ -124,6 +129,7 @@ def test_candidate_retains_pinned_symbols_and_approved_platform_decorators() -> 
     [
         pytest.param(V023_MARKER_BASELINE, "platform-markers.0339.json", "0814", id="v0.23"),
         pytest.param(V024_MARKER_BASELINE, "platform-markers.0814.json", "0339", id="v0.24"),
+        pytest.param(V025_MARKER_BASELINE, "platform-markers.1984.json", "0339", id="v0.25"),
     ],
 )
 def test_audit_selects_the_fixture_matching_each_baseline_sha(
@@ -230,6 +236,38 @@ def test_v024_profile_inputs_and_gates_mirror_the_v023_branch() -> None:
     # The v0.24 candidate expands no contract node, so it keeps the exact diff.
     assert "V024" not in node_step["run"]
     assert not _compare_nodes_fixture(V024_MARKER_BASELINE).exists()
+
+
+def test_v025_profile_inputs_and_gates_mirror_the_v024_branch() -> None:
+    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
+    assert manifest["V025_ISOLATION_SOURCE_SHA"] == V025_ISOLATION_SOURCE
+    assert manifest["V025_PLATFORM_MARKER_BASELINE_SHA"] == V025_MARKER_BASELINE
+    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
+    profile = next(item for item in profiles["profiles"] if item["id"] == "v0.25-integration")
+    assert profile == {
+        "id": "v0.25-integration",
+        "ref": f"refs/heads/{V025_BRANCH}",
+        "previousStableSHA": V024_MARKER_BASELINE,
+        "targetStableSHA": V025_MARKER_BASELINE,
+        "baselineInput": "V025_ISOLATION_SOURCE_SHA",
+        "verificationMode": "ancestor",
+    }
+
+    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    _assert_gates_use_the_branch_rule(raw)
+    steps = raw["jobs"]["terminal-preparation-contracts"]["steps"]
+    audit_step = next(
+        step
+        for step in steps
+        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
+    )
+    assert 'marker_baseline="$V025_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
+    node_step = next(
+        step for step in steps if step.get("name") == "Verify the same contract nodes"
+    )
+    # The v0.25 candidate expands no contract node, so it keeps the exact diff.
+    assert "V025" not in node_step["run"]
+    assert not _compare_nodes_fixture(V025_MARKER_BASELINE).exists()
 
 
 _compare_nodes = _load_script("compare_contract_nodes", "compare-contract-nodes.py")
@@ -1124,11 +1162,11 @@ def test_every_fork_added_test_file_is_selected_by_a_ci_job() -> None:
     """A fork test file outside every job runs nowhere, so its failures never surface.
 
     Fork-added means present now but absent from the upstream release the fork builds on
-    (the pinned v0.24 baseline), so a new file needs no naming convention.
+    (the pinned v0.25 baseline), so a new file needs no naming convention.
     """
     upstream = set(
         subprocess.check_output(
-            ["git", "ls-tree", "-r", "--name-only", V024_MARKER_BASELINE, "--", "tests"],
+            ["git", "ls-tree", "-r", "--name-only", V025_MARKER_BASELINE, "--", "tests"],
             cwd=ROOT,
             text=True,
         ).split()
