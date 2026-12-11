@@ -93,7 +93,14 @@ def _remove_if_still_served(target: Path, session_id: str) -> None:
             isinstance(record, dict) and record.get("session_id") == session_id
         ):
             return
+        from omnigent.inner.native_attachments import attachment_cache_dir
+
+        cache_dir = attachment_cache_dir(target)
         _remove(target)
+        # The upstream delete keeps the cache while the bridge dir remains, so the
+        # retry that finally removes the dir owns the cache removal.
+        with contextlib.suppress(OSError):
+            shutil.rmtree(cache_dir)
 
 
 def _prune_login_keys() -> None:
