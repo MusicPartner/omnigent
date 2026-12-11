@@ -2068,34 +2068,6 @@ def test_evaluate_policy_answer_for_a_switched_session_opens_no_window(
     assert policy_allow_cache._read_state(bridge_dir)[0] == 0
 
 
-def test_evaluate_policy_relay_for_another_session_opens_no_window(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A relay still naming the previous session cannot override the active session."""
-    monkeypatch.setattr("omnigent.harnesses.claude_native.bridge._TRUSTED_PARENT", tmp_path)
-    monkeypatch.setattr("omnigent.harnesses.claude_native.bridge._BRIDGE_ROOT", tmp_path / "root")
-    monkeypatch.setattr(
-        native_policy_hook.httpx,
-        "AsyncClient",
-        _async_policy_client(
-            make_verdict_client({"result": "POLICY_ACTION_ALLOW", "allow_cache_seconds": 60.0})
-        ),
-    )
-    bridge_dir = prepare_bridge_dir("conv_abc", bridge_id="bridge_relay", workspace=tmp_path)
-    write_active_session_id(bridge_dir, "conv_new")
-    (bridge_dir / "tool_relay.json").write_text(
-        json.dumps({"url": "http://127.0.0.1:9", "token": "t", "session_id": "conv_old"}),
-        encoding="utf-8",
-    )
-    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {}}
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-
-    assert claude_native_hook.main(["evaluate-policy", "--bridge-dir", str(bridge_dir)]) == 0
-
-    assert policy_allow_cache._read_state(bridge_dir)[0] == 0
-
-
 def test_evaluate_policy_no_policy_allow_lets_installed_command_answer_in_shell(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -393,6 +393,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Claude native main, bridge and forwarder suites",
         "Broader Windows sweep summary",
         "Activate the pinned pnpm through corepack",
+        "Desktop fork shutdown and auth regressions",
     }
     changed_commands = {
         "Broader Windows unit sweep",
@@ -419,11 +420,13 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "focused-linux": [
             "Verify local-tool and content-search transports",
             "Release input staging contracts",
+            "Desktop fork shutdown and auth regressions",
         ],
         "windows-native": [
             "Verify local-tool and content-search transports",
             "Activate the pinned pnpm through corepack",
             "Release input staging contracts",
+            "Desktop fork shutdown and auth regressions",
             "Verify real Windows status fallback after psmux installation",
             "Audit executed Windows startup contract identities",
             "Upload real Windows status fallback evidence",

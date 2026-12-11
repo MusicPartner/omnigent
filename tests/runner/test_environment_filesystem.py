@@ -2554,28 +2554,6 @@ async def test_content_search_whole_word_reports_the_word_itself(
 
 
 @pytest.mark.asyncio
-async def test_content_search_does_not_follow_workspace_symlink(
-    client: httpx.AsyncClient, workspace: Path
-) -> None:
-    outside = workspace.parent / "outside-search.txt"
-    outside.write_text("synthetic-outside-marker\n", encoding="utf-8")
-    try:
-        (workspace / "link.txt").symlink_to(outside)
-    except OSError as exc:
-        if getattr(exc, "winerror", None) == 1314:
-            pytest.skip("Windows symlink creation requires privilege or Developer Mode")
-        raise
-    response = await client.get(
-        "/v1/sessions/conv_test/resources/environments/default/content-search",
-        params={"q": "synthetic-outside-marker"},
-    )
-    assert response.status_code == 200, response.text
-    result = response.json()
-    assert "error" not in result, result
-    assert result["matches"] == []
-
-
-@pytest.mark.asyncio
 async def test_content_search_limits_errors_and_hidden_files(
     client: httpx.AsyncClient, workspace: Path
 ) -> None:

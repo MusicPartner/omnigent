@@ -1145,14 +1145,14 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "POSIX-only behavior",
     ),
-    # tests/harnesses/claude_native/test_claude_native_bridge.py
+    # tests/harnesses/claude_native/test_claude_native_bridge_fork.py
     MarkerEntry(
-        "tests/harnesses/claude_native/test_claude_native_bridge.py::test_ensure_trusted_updates_claude_windows_key_only",
+        "tests/harnesses/claude_native/test_claude_native_bridge_fork.py::test_ensure_trusted_updates_claude_windows_key_only",
         "windows_only",
         "Windows project key spelling",
     ),
     MarkerEntry(
-        "tests/harnesses/claude_native/test_claude_native_bridge.py::test_ensure_trusted_preserves_posix_backslash_in_workspace_name",
+        "tests/harnesses/claude_native/test_claude_native_bridge_fork.py::test_ensure_trusted_preserves_posix_backslash_in_workspace_name",
         "posix_only",
         "Literal backslashes are POSIX filename characters",
     ),
@@ -1184,9 +1184,9 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "namespace pinning uses Linux /proc and O_DIRECTORY descriptors",
     ),
-    # tests/inner/test_model_signer_lifecycle.py
+    # tests/inner/test_model_signer_lifecycle_fork.py
     MarkerEntry(
-        "tests/inner/test_model_signer_lifecycle.py::test_windows_signer_home_refuses_before_worker_spawn",
+        "tests/inner/test_model_signer_lifecycle_fork.py::test_windows_signer_home_refuses_before_worker_spawn",
         "windows_only",
         "Windows private signer-home refusal",
     ),
@@ -1698,6 +1698,8 @@ _DEFAULT_HOOK_TIMEOUT_TESTS = (
     "tests/test_native_policy_hook.py::",
     "tests/harnesses/claude_native/test_claude_native_hook.py::",
     "tests/harnesses/claude_native/test_claude_native_bridge.py::",
+    "tests/harnesses/claude_native/test_claude_native_hook_fork.py::",
+    "tests/harnesses/claude_native/test_claude_native_bridge_fork.py::",
 )
 
 
@@ -2590,7 +2592,7 @@ MARKER_ENTRIES = (
         "the read during the replace",
     ),
     MarkerEntry(
-        "tests/inner/test_codex_hooks_generation.py::"
+        "tests/inner/test_codex_hooks_generation_fork.py::"
         "test_a_codex_cli_without_hook_trust_gets_no_policy_hook",
         "skip",
         "fork change on every platform: with policies attached, a Codex too old to trust hooks "
