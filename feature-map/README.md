@@ -212,10 +212,6 @@ user-visible behavior. It then uses exactly these four H2 sections in order:
 - [Azure DevOps pull requests](./azure-devops.md) covers the shared panel,
   composer, associations, partial results, and Canvas links.
 
-- [Managed connections](./managed-connections.md) covers configuring a gateway
-  connection (discover, select, test, automatic models), the operator allow-list
-  and what to check when a turn fails.
-
 ## Seed scope
 
 The original five recipes form the seed set. Completing this set means checking
