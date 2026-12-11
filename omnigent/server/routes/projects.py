@@ -22,8 +22,8 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 
 from omnigent._fork.project_connection_routes import (
+    plan_project_delete_sweep,
     project_config_to_store,
-    stop_sessions_on_project_delete,
     sweep_patched_connections,
 )
 from omnigent.entities import Project
@@ -375,7 +375,7 @@ def create_projects_router(
                             "Project cleanup is incomplete; retry deletion",
                             code=ErrorCode.CONFLICT,
                         )
-            await stop_sessions_on_project_delete(
+            sweep_sessions = await plan_project_delete_sweep(
                 request,
                 conversation_store=conversation_store,
                 project_store=project_store,
@@ -385,6 +385,7 @@ def create_projects_router(
             deleted = await asyncio.to_thread(project_store.delete, project_id, user_id=user_id)
             if not deleted:
                 raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+            await sweep_sessions()
             if factory is not None and project is not None:
                 # The project is committed; collect cleanup failures without leaking their content.
                 (cleanup,) = await asyncio.gather(

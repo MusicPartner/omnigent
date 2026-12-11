@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from fastapi.routing import APIRoute
 
+from omnigent.entities.conversation import Conversation
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_connections import (
     CONNECTIONS_KEY,
@@ -31,6 +32,7 @@ from omnigent.server.connection_session_sweep import (
     ConnectionChange,
     SweepResult,
     apply_connection_change,
+    sessions_on_connection,
 )
 from omnigent.server.session_orchestration import require_named_source_private
 from omnigent.stores.conversation_store import ConversationStore
@@ -132,30 +134,39 @@ async def sweep_patched_connections(
         response["connection_sessions"] = total.to_response()
 
 
-async def stop_sessions_on_project_delete(
+async def plan_project_delete_sweep(
     request: Request,
     *,
     conversation_store: ConversationStore | None,
     project_store: ProjectStore,
     project_id: str,
     user_id: str | None,
-) -> None:
-    """Unbind the project's managed connections from its sessions before it goes.
+) -> Callable[[], Coroutine[Any, Any, None]]:
+    """Read the sessions on the project's managed connections; the returned call sweeps them.
 
-    The delete unfiles the sessions, so this runs while they are still filed. An
-    enforced session is stopped; the others restart on the host's own login.
+    The delete unfiles the sessions, so they are read first and swept once the
+    delete has committed: a refused delete changes nothing. An enforced session is
+    stopped; the others restart on the host's own login.
     """
-    if conversation_store is None or not connections_enabled(request):
-        return
-    project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
-    if project is None:
-        return
-    try:
-        bindings = connections_from_config(project.config)
-    except ProjectConnectionError:
-        return
-    for family, binding in bindings.items():
-        if binding.managed:
+    planned: list[tuple[str, ProjectConnection, list[Conversation]]] = []
+    if conversation_store is not None and connections_enabled(request):
+        project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        try:
+            bindings = connections_from_config(project.config) if project is not None else {}
+        except ProjectConnectionError:
+            bindings = {}
+        for family, binding in bindings.items():
+            if binding.managed:
+                sessions = await asyncio.to_thread(
+                    sessions_on_connection,
+                    conversation_store,
+                    str(binding.connection_id),
+                    project_id=project_id,
+                )
+                planned.append((family, binding, sessions))
+
+    async def sweep() -> None:
+        for family, binding, sessions in planned:
             await apply_connection_change(
                 ConnectionChange.PROJECT_DELETED,
                 conversation_store=conversation_store,
@@ -165,7 +176,10 @@ async def stop_sessions_on_project_delete(
                 project_id=project_id,
                 family=family,
                 enforced=binding.enforce,
+                sessions=sessions,
             )
+
+    return sweep
 
 
 async def project_config_to_store(

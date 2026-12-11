@@ -15,6 +15,7 @@ from omnigent.project_connections import (
 from omnigent.server.routes import sessions as sessions_facade
 from omnigent.stores.host_store import HostStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
 from tests.server.routes.test_managed_connections_api import (  # noqa: F401
     BODY,
     HOST,
@@ -376,6 +377,32 @@ async def test_deleting_a_project_does_not_tell_its_sessions_to_bind_a_connectio
     assert "Bind" not in note
     assert MANAGED_CONNECTION_LABEL_KEY not in store.get_conversation(restarted).labels
     assert sorted(ended_runners) == sorted([stopped, restarted])
+
+
+async def test_a_refused_project_delete_leaves_its_sessions_untouched(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    assert service.session_store is not None
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        project = await _bound_project(alice, connection, enforce=False)
+        session = _session(
+            service, db_uri, owner="alice", project_id=project, connection_id=connection
+        )
+
+        monkeypatch.setattr(SqlAlchemyProjectStore, "delete", lambda *args, **kwargs: False)
+        assert (await alice.delete(f"/v1/projects/{project}")).status_code == 404
+
+    labels = service.session_store.get_conversation(session).labels
+    assert labels[MANAGED_CONNECTION_LABEL_KEY] == connection
+    assert ended_runners == []
 
 
 async def test_a_failed_runner_stop_leaves_no_stop_note(

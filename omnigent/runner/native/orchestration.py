@@ -97,6 +97,7 @@ from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    ProjectConnectionError,
     ambient_credentials_to_strip,
     split_routing_label,
 )
@@ -9235,7 +9236,8 @@ def _native_terminal_start_error_payload(
         runtime_name,
         error_id,
         exc,
-        exc_info=exc,
+        # A refusal of the project's connection is expected: no stack.
+        exc_info=None if isinstance(exc, ProjectConnectionError) else exc,
         extra=extra,
     )
     from omnigent.harnesses.claude_native.bridge import ClaudeNativeHookInterpreterMismatchError
@@ -11813,7 +11815,9 @@ async def _launch_native_terminal(
             )
             return True
         except Exception as exc:
-            if _native_terminal_configuration_message(exc) is None:
+            if _native_terminal_configuration_message(exc) is None and not isinstance(
+                exc, ProjectConnectionError
+            ):
                 _logger.exception(
                     "Failed to auto-create %s terminal for %s",
                     agent.terminal_name,
@@ -11976,7 +11980,9 @@ async def _ensure_native_terminal(
                     exc,
                     extra={"session_id": ctx.session_id},
                 )
-            elif _native_terminal_configuration_message(exc) is None:
+            elif _native_terminal_configuration_message(exc) is None and not isinstance(
+                exc, ProjectConnectionError
+            ):
                 _logger.exception(
                     "%s terminal ensure failed for session=%s",
                     agent.display_name,

@@ -208,6 +208,7 @@ async def apply_connection_change(
     project_id: str | None = None,
     family: str | None = None,
     enforced: bool | None = None,
+    sessions: list[Conversation] | None = None,
 ) -> SweepResult:
     """Restart or stop the sessions using *connection_id* after *change*.
 
@@ -221,13 +222,16 @@ async def apply_connection_change(
         family of the same connection are left alone. ``None`` covers all.
     :param enforced: Whether the dropped binding was enforced; ``None`` reads each
         session's project, which is how a deleted connection is handled.
+    :param sessions: The sessions read earlier, for a caller whose change unfiles them
+        before the sweep runs; ``None`` reads them now.
 
     For ``REPLACED`` the project's stored config already holds the new binding; a
     session moves to its managed connection, and is stopped when it cannot.
     """
-    sessions = await asyncio.to_thread(
-        sessions_on_connection, conversation_store, connection_id, project_id=project_id
-    )
+    if sessions is None:
+        sessions = await asyncio.to_thread(
+            sessions_on_connection, conversation_store, connection_id, project_id=project_id
+        )
     affected = restarted = stopped = kept = relabelled = 0
     for conversation in sessions:
         if family is not None:

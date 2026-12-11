@@ -18,7 +18,7 @@ register(
         "omnigent.server.routes.projects",
         "create_projects_router",
         _create_projects_router,
-        "ca3bcd1fb9f2edd0",
+        "fa3387d370babe6a",
         "mount the project connection routes",
     )
 )
@@ -191,7 +191,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_native_terminal_start_error_payload",
         _native_terminal_start_error_payload,
-        "9de379ad6ae8c237",
+        "7bf3a613843dd956",
         "a refused project connection shows its own message as the start failure",
     )
 )
