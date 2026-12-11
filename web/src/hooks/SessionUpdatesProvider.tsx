@@ -1,4 +1,5 @@
 import { SidebarDataContext } from "./useSidebarData";
+import { useForkPendingElicitations } from "./forkPendingElicitations";
 import {
   ARCHIVED_PROJECT_NAMES_KEY,
   type Conversation,
@@ -63,7 +64,6 @@ import { sessionVisibility } from "@/lib/sessionVisibility";
 import { type SessionUpdatesFrame, sessionUpdatesSocket } from "@/lib/sessionUpdatesSocket";
 import { noteStreamPendingState } from "@/lib/pendingStateLedger";
 import { isTempConvId } from "@/lib/tempConversationId";
-import { useForkPendingElicitations } from "./forkPendingElicitations";
 
 // Coalesce bursts of watch-set recomputes into one push. 250 ms is short
 // enough to feel live, long enough to batch the flurry of cache writes a
@@ -363,7 +363,6 @@ function removeIdsFromCache(queryClient: QueryClient, ids: string[]): Set<string
  */
 export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  useForkPendingElicitations();
   const sidebarData = useContext(SidebarDataContext);
   const identityReady = sidebarData?.identityReady ?? true;
   const sidebarIds = sidebarData?.watchedIds;
@@ -382,6 +381,7 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
   // socket reconnects, so changes missed while disconnected are caught by
   // the post-reconnect snapshot.
   const commentsFingerprintsRef = useRef(new Map<string, string>());
+  useForkPendingElicitations();
 
   // Last streamed row (as JSON) per sub-agent and when it was recorded; snapshots
   // refetch a parent's child list only for new, changed or expired rows.
