@@ -1,7 +1,3 @@
-import {
-  observePendingElicitationCounts,
-  type PendingElicitationCounts,
-} from "./forkPendingElicitations";
 import { SidebarDataContext } from "./useSidebarData";
 import {
   ARCHIVED_PROJECT_NAMES_KEY,
@@ -67,6 +63,7 @@ import { sessionVisibility } from "@/lib/sessionVisibility";
 import { type SessionUpdatesFrame, sessionUpdatesSocket } from "@/lib/sessionUpdatesSocket";
 import { noteStreamPendingState } from "@/lib/pendingStateLedger";
 import { isTempConvId } from "@/lib/tempConversationId";
+import { useForkPendingElicitations } from "./forkPendingElicitations";
 
 // Coalesce bursts of watch-set recomputes into one push. 250 ms is short
 // enough to feel live, long enough to batch the flurry of cache writes a
@@ -366,6 +363,7 @@ function removeIdsFromCache(queryClient: QueryClient, ids: string[]): Set<string
  */
 export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  useForkPendingElicitations();
   const sidebarData = useContext(SidebarDataContext);
   const identityReady = sidebarData?.identityReady ?? true;
   const sidebarIds = sidebarData?.watchedIds;
@@ -384,7 +382,6 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
   // socket reconnects, so changes missed while disconnected are caught by
   // the post-reconnect snapshot.
   const commentsFingerprintsRef = useRef(new Map<string, string>());
-  const pendingElicitationCountsRef = useRef<PendingElicitationCounts>(new Map());
 
   // Last streamed row (as JSON) per sub-agent and when it was recorded; snapshots
   // refetch a parent's child list only for new, changed or expired rows.
@@ -565,7 +562,6 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
     });
 
     const unsubscribeFrames = sessionUpdatesSocket.subscribe((frame: SessionUpdatesFrame) => {
-      observePendingElicitationCounts(pendingElicitationCountsRef.current, queryClient, frame);
       switch (frame.type) {
         case "heartbeat":
           return;

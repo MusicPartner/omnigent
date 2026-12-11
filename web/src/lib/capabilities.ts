@@ -23,6 +23,8 @@ import {
   readUiFeatureOverrides,
 } from "./uiFeatureOverrides";
 
+import type { ForkCapability } from "./forkCapabilities";
+
 /**
  * Server session-sharing policy (mirrors the backend ``SharingMode``):
  * ``"on"`` allows grants at any level, ``"read_only"`` caps grants at
@@ -64,7 +66,7 @@ export type FeatureKey =
   | "codex_plan_at_launch"
   | "sandbox_profiles"
   | "usage_page"
-  | "project_connections"
+  | ForkCapability
   | "harness_install"
   | "canvas"
   | "import_review"
@@ -96,9 +98,7 @@ export type FeatureKey =
   | "shared_session_updates_socket"
   | "factory"
   | "terminal_theme_colors"
-  | "terminal_file_upload"
-  | "acp_policy_all_tools"
-  | "azure_devops_server";
+  | "terminal_file_upload";
 
 /** Deployment-wide release-feature values advertised by the server. */
 export type FeatureValues = Record<string, boolean>;

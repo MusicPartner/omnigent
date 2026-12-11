@@ -1156,6 +1156,8 @@ _MANUAL_FORK_TESTS = {
     "OMNIGENT_WINDOWS_EVIDENCE",
     "tests/terminals/test_real_claude_windows_capture.py": "needs an installed claude.exe, gated "
     "by OMNIGENT_REAL_CLAUDE_EXE",
+    "tests/e2e/test_runner_tunnel_rate_limit_messages_e2e.py": "upstream end-to-end test newer "
+    "than the pinned baseline; the orchestrator runs it after merging",
 }
 # Directories the broader Windows sweep runs whole.
 _SWEPT_TEST_DIRECTORIES = ("tests/inner/", "tests/runtime/harnesses/")
