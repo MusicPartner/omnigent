@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import stat
+import sys
 from pathlib import Path
 
 from omnigent.stores.credential_store.secret_cipher import SecretContext
@@ -66,6 +67,11 @@ def _decode_key(text: str, source: str) -> bytes:
 
 def _read_key_file(path: Path) -> bytes:
     """Read the key file, creating it owner-only when absent."""
+    if os.name == "nt":
+        # Windows: owner-only ACL and a racing creator (leaf module, imported lazily).
+        from omnigent.stores.credential_store import windows_local_key
+
+        return windows_local_key.read_key_file(path, sys.modules[__name__])
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows ACLs")
 
 
 def test_new_key_file_gets_an_owner_only_acl(tmp_path: Path) -> None:
-    """The patched upstream reader creates the file with a verified owner-only DACL."""
+    """The local cipher reader creates the file with a verified owner-only DACL."""
     from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 
     path = tmp_path / "keys" / "credential.key"
