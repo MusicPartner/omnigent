@@ -1,7 +1,6 @@
 # Native Windows test execution
 
-How to run Windows-safe tests and how fork test markers are applied. The CI
-levels and evidence rules are in [qa-matrix.md](qa-matrix.md). This file's path
+How to run Windows-safe tests and how fork test markers are applied. This file's path
 is referenced by `.github/scripts/ci/assemble-windows-bundle.py`; keep it.
 
 ## Commands

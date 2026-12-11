@@ -342,7 +342,7 @@ def test_a_model_test_calls_its_api_once(
             "claude-haiku-5-5",
             "/v1/anthropic/v1/messages",
         ),
-        ("litellm", "heroma/claude-haiku-5-5", "heroma/claude-haiku-5-5", "/v1/messages"),
+        ("litellm", "team/claude-haiku-5-5", "team/claude-haiku-5-5", "/v1/messages"),
     ],
 )
 def test_a_messages_test_uses_the_anthropic_url_and_model_name(

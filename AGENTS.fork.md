@@ -1,8 +1,8 @@
 # Fork agent guidance
 
 Working rules for this Windows fork. They add to `AGENTS.md`, which wins where
-the two conflict. The upstream integration process lives in the
-`omnigent-release-integration` skill.
+the two conflict. The upstream integration process lives in the maintainer's
+private release-integration skill.
 
 ## Windows shell and search
 

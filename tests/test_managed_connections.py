@@ -355,7 +355,7 @@ def test_anthropic_base_url_per_backend(
     [
         ("archestra", "anthropic:claude-haiku-5-5", "claude-haiku-5-5"),
         ("archestra", "claude-haiku-5-5", "claude-haiku-5-5"),
-        ("litellm", "heroma/claude-haiku-5-5", "heroma/claude-haiku-5-5"),
+        ("litellm", "team/claude-haiku-5-5", "team/claude-haiku-5-5"),
         ("generic", "claude-haiku-5-5", "claude-haiku-5-5"),
     ],
 )

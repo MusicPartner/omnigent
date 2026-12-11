@@ -2,11 +2,8 @@
 
 This fork keeps the native Windows changes while continuing to ingest stable releases from `omnigent-ai/omnigent`.
 
-For release integration and historical-contract recovery, use the maintained
-[`omnigent-release-integration` skill](../.claude/skills/omnigent-release-integration/SKILL.md).
-The [v0.19 isolation plan, archived](../docs/windows/archive/ISOLATION-PLAN-0.19.md) prioritizes
-contract tests/primitives and shared terminal preparation before further
-extraction. It is a plan, not permission to refactor or publish.
+Release integration follows the maintainer's private release-integration procedure.
+Internal plans, records and the work register are kept outside this repository.
 
 ## Manual sync
 
@@ -18,13 +15,6 @@ Run **Actions -> Sync upstream release -> Run workflow**.
 - `target_branch` defaults to this fork's `main`.
 
 The workflow always uses a PR; it does not push an upstream merge directly into `main`.
-
-## Current pointers (2026-12-04)
-
-- Current integration record: [RELEASE-INTEGRATION-0.24.md](../docs/windows/RELEASE-INTEGRATION-0.24.md); the 0.23 record is history.
-- Isolation rules and gates: [WINDOWS-ISOLATION-ROADMAP.md](../docs/windows/WINDOWS-ISOLATION-ROADMAP.md).
-- Open work register: [OPEN-WORK.md](../docs/windows/OPEN-WORK.md).
-- Dated round logs (2026-10 and 2026-11): [archive](../docs/windows/archive/FORK-MAINTENANCE-ROUNDS-2026.md).
 
 ## Release validation
 
@@ -40,7 +30,7 @@ The three stages are:
 2. **Native Windows compatibility**: import/CLI smoke, upstream's hard Windows pair, the Windows-safe test subset, psmux installation/lifecycle tests, and the fork's required blocking broader Windows unit sweep. Only the separate upstream Windows sweep is optional and nonblocking.
 3. **Windows artifact build**: production web UI build, core + lockstep SDK distributions, Twine metadata checks, bundled web UI and `omni`/`omnigent` entry-point assertions, clean wheel install, artifact-installer/uninstaller round-trip, checksums, and artifact upload.
 
-Uploaded bundles are named `omnigent-windows-<commit-sha>` and are retained for 30 days. See `docs/windows/QUICKSTART.md` for installation, upgrades, local connection, and smoke testing.
+Uploaded bundles are named `omnigent-windows-<commit-sha>` and are retained for 30 days. See `docs/windows/README.md` (shipped as `WINDOWS-README.md`) for installation.
 
 ## Housekeeping
 
