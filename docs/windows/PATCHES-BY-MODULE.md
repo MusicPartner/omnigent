@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-311 patches on 134 upstream modules.
+310 patches on 133 upstream modules.
 
 ## `omnigent._platform`
 
@@ -539,12 +539,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `WindowsJobObjectSandboxBackend.resolve` | `windows_launch.py` | refuse network, egress and credential-proxy policy a Job Object cannot enforce |
-
-## `omnigent.mcp_disabled_servers`
-
-| Name | Topic | Reason |
-| --- | --- | --- |
-| `set_disabled` | `windows_locks_and_secrets.py` | write the disabled-server list on Windows with a file lock instead of failing |
 
 ## `omnigent.models.model_catalog_store`
 

@@ -651,9 +651,9 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "needs native tmux terminals, which are unsupported on Windows",
     ),
     MarkerEntry(
-        "tests/inner/test_codex_executor.py::test_strict_mcp_early_exit_keeps_disables",
+        "tests/test_mcp_disabled_servers.py::test_default_config_home",
         "posix_only",
-        "upstream set_disabled refuses to write off POSIX (open work W-055)",
+        "overrides HOME, which Windows ignores for the home directory (it uses USERPROFILE)",
     ),
     MarkerEntry(
         "tests/inner/test_model_signer_lifecycle.py"

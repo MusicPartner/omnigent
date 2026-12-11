@@ -13,12 +13,6 @@ def _token_file_lock(original: Any, module: Any) -> Any:
     return windows_file_locks.wrap_token_file_lock(module, original)
 
 
-def _set_disabled(original: Any, module: Any) -> Any:
-    from omnigent import windows_file_locks
-
-    return windows_file_locks.wrap_set_disabled(module, original)
-
-
 def _write_secrets_file(original: Any, module: Any) -> Any:
     from omnigent import windows_secret_files
 
@@ -38,15 +32,6 @@ register(
         _token_file_lock,
         "82d465548be406e3",
         "serialise token refreshes across processes with a file lock on Windows",
-    )
-)
-register(
-    Patch(
-        "omnigent.mcp_disabled_servers",
-        "set_disabled",
-        _set_disabled,
-        "86ca4195fe841fdd",
-        "write the disabled-server list on Windows with a file lock instead of failing",
     )
 )
 register(
