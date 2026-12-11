@@ -1,6 +1,7 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { SessionListWireItem } from "@/lib/sessionListCache";
-import type { SessionUpdatesFrame } from "@/lib/sessionUpdatesSocket";
+import { sessionUpdatesSocket, type SessionUpdatesFrame } from "@/lib/sessionUpdatesSocket";
 
 /** Last streamed pending-question count per watched session. */
 export type PendingElicitationCounts = Map<string, number>;
@@ -31,4 +32,15 @@ export function observePendingElicitationCounts(
       if (!watchedIds.has(id)) counts.delete(id);
     }
   }
+}
+
+/** Refetch a session's inbox questions when its streamed pending count changes. */
+export function useForkPendingElicitations(): void {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const counts: PendingElicitationCounts = new Map();
+    return sessionUpdatesSocket.subscribe((frame) =>
+      observePendingElicitationCounts(counts, queryClient, frame),
+    );
+  }, [queryClient]);
 }

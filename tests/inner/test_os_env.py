@@ -22,7 +22,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.inner._proc import process_alive
 from omnigent.inner.datamodel import CredentialProxySpec, OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.os_env import (
@@ -601,6 +600,8 @@ def test_shell_command_does_not_see_omnigent_project_root(
         OSEnvSpec(type="caller_process", sandbox=OSEnvSandboxSpec(type="none"))
     )
     assert os_env is not None
+    from omnigent._platform import IS_WINDOWS
+
     # ``shell()`` runs the command through the platform shell (cmd.exe on
     # Windows, /bin/sh elsewhere), and each has its own env-var syntax.
     echo_command = "echo PP=%PYTHONPATH%" if IS_WINDOWS else "echo PP=$PYTHONPATH"
