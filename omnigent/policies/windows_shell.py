@@ -603,15 +603,24 @@ def _command_name(token: str) -> str:
     return name
 
 
-def _env_split_string(tokens: list[str]) -> str | None:
-    """Return the command line ``env -S '...' [args]`` runs, or ``None``."""
+def _env_split_argv(tokens: list[str]) -> list[str] | None:
+    """Return the argv ``env -S '...' [args]`` runs, or ``None``.
+
+    ``-S`` only splits its string into words, so ``&`` and ``;`` in it stay literal.
+    """
     if _command_name(tokens[0]) != "env":
         return None
     for index, token in enumerate(tokens[1:], start=1):
         if token.startswith("--split-string="):
-            return " ".join([token.split("=", 1)[1], *tokens[index + 1 :]])
-        if token in ("-S", "--split-string") and index + 1 < len(tokens):
-            return " ".join(tokens[index + 1 :])
+            string, rest = token.split("=", 1)[1], tokens[index + 1 :]
+        elif token in ("-S", "--split-string") and index + 1 < len(tokens):
+            string, rest = tokens[index + 1], tokens[index + 2 :]
+        else:
+            continue
+        try:
+            return [*shlex.split(string), *rest]
+        except ValueError:
+            return [*string.split(), *rest]
     return None
 
 
@@ -641,10 +650,10 @@ def _map_statement(
     *,
     powershell: bool = False,
 ) -> None:
-    split_string = _env_split_string(tokens) if analysis.strip_prefixes else None
-    if split_string is not None:
-        if depth < _MAX_NESTING:
-            _emit_posix_command(split_string, analysis, depth + 1)
+    split_argv = _env_split_argv(tokens) if analysis.strip_prefixes else None
+    if split_argv is not None:
+        if split_argv and depth < _MAX_NESTING:
+            _map_statement(split_argv, analysis, depth + 1, True)
         return
     inner = _strip_command_prefix(tokens) if analysis.strip_prefixes else None
     if inner is not None:
@@ -977,10 +986,16 @@ def _map_wsl(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
 def _map_shell_interpreter(
     name: str, arguments: list[str], analysis: ShellAnalysis, depth: int
 ) -> None:
-    for index, token in enumerate(arguments[:-1]):
-        if _SHELL_C_FLAG.fullmatch(token):
-            _emit_posix_command(arguments[index + 1], analysis, depth + 1)
-            return
+    # Local import: the upstream module is patched by this fork's registry.
+    from omnigent.policies.builtins.orchestration import _interpreter_command_string
+
+    parsed = _interpreter_command_string([name, *arguments])
+    body, syntax_only = parsed if parsed is not None else (None, False)
+    if body is not None and not syntax_only:  # else a script operand or ``-n``: nothing runs
+        for index, token in enumerate(arguments[:-1]):
+            if _SHELL_C_FLAG.fullmatch(token):
+                _emit_posix_command(arguments[index + 1], analysis, depth + 1)
+                return
     analysis.commands.append(shlex.join([name, *arguments]))
 
 

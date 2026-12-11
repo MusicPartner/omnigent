@@ -305,7 +305,7 @@ def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
             evaluator,
             SHELL_TOOLS,
             disk_deny_reason=str(options["deny_reason"]),
-            # blast_radius's own regex split does not see through env, sudo or nohup.
+            # Upstream unwraps env/sudo/nohup itself; this reaches find -delete behind them.
             strip_prefixes=True,
             ask_unanalysable=bool(options["gate_pushes"]),
         ),
