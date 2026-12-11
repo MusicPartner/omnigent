@@ -18,7 +18,7 @@ param(
 )
 
 $script:PackageName = "omnigent"
-$script:PythonVersion = "3.12"
+$script:PythonVersion = ">=3.12.4,<3.13"
 $script:InstallUrl = ""
 
 function Write-Step([string]$Message) {

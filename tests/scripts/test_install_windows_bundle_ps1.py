@@ -172,7 +172,7 @@ def test_bundle_installer_scopes_system_certificates_and_restores_environment(
     result = run_ps(
         r"""
 $uv = $env:TEST_FAKE_UV
-$script:PythonVersion = '3.12'
+$script:PythonVersion = '>=3.12.4,<3.13'
 $toolDir = 'C:\Install\tools'
 $binDir = 'C:\Install\bin'
 $coreWheel = 'core.whl'

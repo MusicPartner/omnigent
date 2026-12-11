@@ -313,7 +313,7 @@ def test_fresh_install_writes_receipt_and_restores_uv_without_path_write(
         "install",
         "--force",
         "--python",
-        "3.12",
+        ">=3.12.4,<3.13",
         "--constraints",
         str(tmp_path / "synthetic-bundle" / "constraints.txt"),
         "--with",

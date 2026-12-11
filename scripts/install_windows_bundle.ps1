@@ -25,7 +25,8 @@ if ($InstallDir -match '^\s*--') {
 . (Join-Path $PSScriptRoot "windows_bundle_state.ps1")
 $bundleState = Get-OmnigentBundleState $InstallDir -ForInstall
 $InstallDir = $bundleState.Prefix
-$script:PythonVersion = "3.12"
+# 3.12.4+ gives mkdir(mode=0o700) an owner-only DACL, which private Codex homes rely on.
+$script:PythonVersion = ">=3.12.4,<3.13"
 $script:BundleRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:WheelDir = Join-Path $script:BundleRoot "wheels"
 # Same versions as the MSI and CI use.
