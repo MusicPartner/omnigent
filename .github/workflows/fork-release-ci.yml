@@ -181,7 +181,7 @@ jobs:
           tests/terminals/test_program_status_windows.py::test_windows_reader_uses_non_signalling_probe
           tests/terminals/test_program_status_windows.py::test_reader_observes_owned_process_exit
           tests/harnesses/claude_native/test_claude_native_program_status.py
-          tests/inner/test_terminal.py::test_unsupported_status_relay_preserves_command_and_snapshot
+          tests/inner/test_terminal_fork.py::test_unsupported_status_relay_preserves_command_and_snapshot
           tests/terminals/test_windows_psmux.py::test_windows_claude_role_launch_uses_supported_status_fallback
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
           --junitxml=isolation-relay-capability.xml
@@ -301,6 +301,14 @@ jobs:
           web/electron/test/windows_host_shutdown.test.js
           web/electron/test/server_manager.test.js
 
+      - name: Desktop fork shutdown and auth regressions
+        env:
+          ELECTRON_OVERRIDE_DIST_PATH: ${{ github.workspace }}/web/electron
+        run: >-
+          node --test
+          web/electron/test/server_manager.windows.test.js
+          web/electron/test/omnigent_cli.windows.test.js
+
       - name: Ruff Windows integration surfaces
         run: >-
           uv run ruff check
@@ -335,6 +343,7 @@ jobs:
           tests/inner/test_copilot_user_input.py
           tests/harnesses/claude_native/test_windows_hook_transport.py
           tests/harnesses/claude_native/test_claude_native_bridge.py
+          tests/harnesses/claude_native/test_claude_native_bridge_fork.py
           tests/harnesses/claude_native/test_claude_native_status.py
           tests/test_native_shell.py
           dev/windows_launcher/build.py
@@ -573,6 +582,7 @@ jobs:
           tests/harnesses/claude_native/test_claude_env_unset_windows.py
           tests/test_native_shell.py
           tests/harnesses/claude_native/test_claude_native_bridge.py
+          tests/harnesses/claude_native/test_claude_native_bridge_fork.py
           tests/harnesses/claude_native/test_claude_native_status.py
           tests/harnesses/claude_native/test_windows_hook_transport.py
           tests/test_native_resume_hint.py
@@ -649,7 +659,7 @@ jobs:
           }
           uv run --no-sync python -c "import sys; assert sys.flags.utf8_mode == 0"
           if ($LASTEXITCODE -ne 0) { throw "ANSI-mode transport control did not apply" }
-          uv run --no-sync pytest tests/tools/test_local.py tests/tools/test_local_windows.py tests/runner/test_content_search_windows.py tests/runner/test_environment_filesystem.py::test_content_search_live_workspace tests/runner/test_environment_filesystem.py::test_content_search_does_not_follow_workspace_symlink tests/runner/test_environment_filesystem.py::test_content_search_limits_errors_and_hidden_files tests/runner/test_environment_filesystem.py::test_content_search_rejects_invalid_helper_output -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra --junitxml=local-tool-search-transports.xml
+          uv run --no-sync pytest tests/tools/test_local.py tests/tools/test_local_windows.py tests/runner/test_content_search_windows.py tests/runner/test_environment_filesystem.py::test_content_search_live_workspace tests/runner/test_environment_filesystem_fork.py::test_content_search_does_not_follow_workspace_symlink tests/runner/test_environment_filesystem.py::test_content_search_limits_errors_and_hidden_files tests/runner/test_environment_filesystem.py::test_content_search_rejects_invalid_helper_output -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra --junitxml=local-tool-search-transports.xml
           if ($LASTEXITCODE -ne 0) { throw "Windows local-tool/search transport contracts failed" }
           [xml]$results = Get-Content -Raw local-tool-search-transports.xml
           foreach ($name in @("test_windows_content_search_uses_supplied_workspace", "test_invoke_unicode_with_debug_stdout[plain]", "test_invoke_unicode_with_debug_stdout[uv]")) {
@@ -722,6 +732,14 @@ jobs:
           node --test
           web/electron/test/windows_host_shutdown.test.js
           web/electron/test/server_manager.test.js
+
+      - name: Desktop fork shutdown and auth regressions
+        env:
+          ELECTRON_OVERRIDE_DIST_PATH: ${{ github.workspace }}/web/electron
+        run: >-
+          node --test
+          web/electron/test/server_manager.windows.test.js
+          web/electron/test/omnigent_cli.windows.test.js
 
       - name: Import and CLI smoke
         run: |
@@ -1076,6 +1094,7 @@ jobs:
           uv run pytest
           tests/harnesses/claude_native/test_claude_native.py
           tests/harnesses/claude_native/test_claude_native_bridge.py
+          tests/harnesses/claude_native/test_claude_native_bridge_fork.py
           tests/harnesses/claude_native/forwarder
           -n 4 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
