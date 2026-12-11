@@ -1180,10 +1180,9 @@ def _main_evaluate_policy(argv: list[str]) -> int:
     # Read before the session identity: a session switch picks a new
     # generation, so an answer for the previous session opens no window.
     cache_generation = policy_allow_cache.generation(bridge_dir)
-    session_id = read_active_session_id(bridge_dir)
     relay = read_relay_policy_config(bridge_dir)
-    if relay and relay[2]:
-        session_id = relay[2]
+    # The relay's session fills in only while no active session is written yet.
+    session_id = read_active_session_id(bridge_dir) or (relay[2] if relay else None)
     if not session_id:
         return 0
 
