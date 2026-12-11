@@ -392,6 +392,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Upstream-compatibility seam regressions",
         "Claude native main, bridge and forwarder suites",
         "Broader Windows sweep summary",
+        "Activate the pinned pnpm through corepack",
     }
     changed_commands = {
         "Broader Windows unit sweep",
@@ -421,6 +422,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         ],
         "windows-native": [
             "Verify local-tool and content-search transports",
+            "Activate the pinned pnpm through corepack",
             "Release input staging contracts",
             "Verify real Windows status fallback after psmux installation",
             "Audit executed Windows startup contract identities",
@@ -431,15 +433,28 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         ],
         "build-windows-artifact": [
             "Stage candidate release inputs",
+            "Activate the pinned pnpm through corepack",
             "Record inspected Windows bundle provenance",
             "Verify inspected Windows bundle provenance before upload",
         ],
         "build-windows-desktop-artifact": [
+            "Activate the pinned pnpm through corepack",
             "Verify inspected Windows desktop provenance before upload",
         ],
     }
     # v0.24's broader Windows sweep (about 21 minutes) no longer fits the baseline 35.
     changed_timeouts = {"windows-native": "75"}
+    # pnpm 11's standalone setup loses its PATH shim on Windows runners, so the Windows jobs
+    # set up Node here and activate the pinned pnpm through corepack in the next step.
+    windows_pnpm_steps = {
+        ("windows-native", "Set up pnpm for desktop shutdown regressions"),
+        ("build-windows-artifact", "Set up pnpm"),
+        ("build-windows-desktop-artifact", "Set up pnpm"),
+    }
+    windows_pnpm_setup = {
+        "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+        "with": {"node-version": "22"},
+    }
     moved_inputs = {
         "CHARACTERIZATION_SHA",
         "VALIDATED_BASE_SHA",
@@ -496,6 +511,8 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             new_step = new_by_name[name]
             for key in ("uses", "if", "with", "shell", "env", "working-directory", "id"):
                 expected = old_step.get(key)
+                if (job_name, name) in windows_pnpm_steps and key in ("uses", "with"):
+                    expected = windows_pnpm_setup[key]
                 if name == "Upload baseline and candidate contract evidence" and key == "with":
                     expected = dict(expected)
                     expected["path"] = expected["path"].replace(

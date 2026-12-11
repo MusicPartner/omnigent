@@ -674,7 +674,18 @@ jobs:
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -x -vv --tb=short -ra
 
       - name: Set up pnpm for desktop shutdown regressions
-        uses: ./.github/actions/setup-pnpm
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      # pnpm 11's standalone self-update removes the shim the shared setup-pnpm action
+      # puts on PATH on Windows runners; corepack installs the packageManager pin instead.
+      - name: Activate the pinned pnpm through corepack
+        shell: bash
+        run: |
+          corepack enable
+          corepack install
+          node .github/actions/setup-pnpm/check-version.mjs
 
       - name: Release test-group runner contracts
         run: node --test .github/scripts/ci/release-test-groups.test.mjs
@@ -1115,7 +1126,18 @@ jobs:
           enable-cache: false
 
       - name: Set up pnpm
-        uses: ./.github/actions/setup-pnpm
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      # pnpm 11's standalone self-update removes the shim the shared setup-pnpm action
+      # puts on PATH on Windows runners; corepack installs the packageManager pin instead.
+      - name: Activate the pinned pnpm through corepack
+        shell: bash
+        run: |
+          corepack enable
+          corepack install
+          node .github/actions/setup-pnpm/check-version.mjs
 
       # Match current upstream release-omnigent.yml: build the production web
       # bundle before the wheel so the packaged core contains the UI.
@@ -1307,7 +1329,18 @@ jobs:
           python-version-file: ".python-version"
 
       - name: Set up pnpm
-        uses: ./.github/actions/setup-pnpm
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      # pnpm 11's standalone self-update removes the shim the shared setup-pnpm action
+      # puts on PATH on Windows runners; corepack installs the packageManager pin instead.
+      - name: Activate the pinned pnpm through corepack
+        shell: bash
+        run: |
+          corepack enable
+          corepack install
+          node .github/actions/setup-pnpm/check-version.mjs
 
       - name: Install frozen desktop and overlay dependencies
         run: pnpm install --frozen-lockfile --filter web --filter omnigent-desktop-electron
