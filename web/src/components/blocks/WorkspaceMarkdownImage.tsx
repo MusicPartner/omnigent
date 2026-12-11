@@ -5,12 +5,12 @@ import { ConversationScopeContext } from "@/components/chat/conversationScope";
 import { fetchFileContent, fileContentToBlob } from "@/hooks/useFileContent";
 import { resolveChatFilePath, useWorkspaceEnvironment } from "@/hooks/useWorkspaceChangedFiles";
 import { cn } from "@/lib/utils";
+import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 import {
   useFileViewer,
   useFileViewerConversationId,
   useWorkspacePaths,
 } from "@/shell/FileViewerContext";
-import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const RASTER_IMAGE_TYPES_BY_EXTENSION = new Map([
