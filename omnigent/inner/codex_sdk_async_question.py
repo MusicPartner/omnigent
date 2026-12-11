@@ -13,15 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from omnigent.harnesses.codex_native.async_question import (
-    CodexAsyncQuestion,
-    async_question_reply_text,
-    codex_async_questions,
-)
 from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
 from omnigent.inner.codex_sdk_question import build_question_input, build_user_input_result
+
+if TYPE_CHECKING:
+    from omnigent.harnesses.codex_native.async_question import CodexAsyncQuestion
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +55,10 @@ class AsyncQuestions:
 
     def observe(self, params: dict[str, Any]) -> None:
         """Start a card for each new async question in ``item/completed`` *params*."""
+        # Deferred: the parsing lives in the native forwarder, whose imports
+        # reach codex_executor, which imports this module.
+        from omnigent.harnesses.codex_native.async_question import codex_async_questions
+
         for question in codex_async_questions(params):
             if question.key in self._tasks:
                 continue
@@ -79,6 +81,8 @@ class AsyncQuestions:
             task.cancel()
 
     async def _ask(self, question: CodexAsyncQuestion) -> str | None:
+        from omnigent.harnesses.codex_native.async_question import async_question_reply_text
+
         handler = getattr(self._owner, "_ask_question_handler", None)
         params = _request_params(question)
         tool_input = build_question_input(params)
