@@ -685,7 +685,13 @@ jobs:
         run: |
           corepack enable
           corepack install
-          node .github/actions/setup-pnpm/check-version.mjs
+          # Node cannot spawn corepack's pnpm.cmd shim without a shell, so compare here.
+          expected="$(node -p "require('./package.json').packageManager.replace(/^pnpm@/, '').split('+')[0]")"
+          actual="$(pnpm --version)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Expected pnpm $expected, but pnpm --version returned $actual."
+            exit 1
+          fi
 
       - name: Release test-group runner contracts
         run: node --test .github/scripts/ci/release-test-groups.test.mjs
@@ -1137,7 +1143,13 @@ jobs:
         run: |
           corepack enable
           corepack install
-          node .github/actions/setup-pnpm/check-version.mjs
+          # Node cannot spawn corepack's pnpm.cmd shim without a shell, so compare here.
+          expected="$(node -p "require('./package.json').packageManager.replace(/^pnpm@/, '').split('+')[0]")"
+          actual="$(pnpm --version)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Expected pnpm $expected, but pnpm --version returned $actual."
+            exit 1
+          fi
 
       # Match current upstream release-omnigent.yml: build the production web
       # bundle before the wheel so the packaged core contains the UI.
@@ -1340,7 +1352,13 @@ jobs:
         run: |
           corepack enable
           corepack install
-          node .github/actions/setup-pnpm/check-version.mjs
+          # Node cannot spawn corepack's pnpm.cmd shim without a shell, so compare here.
+          expected="$(node -p "require('./package.json').packageManager.replace(/^pnpm@/, '').split('+')[0]")"
+          actual="$(pnpm --version)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Expected pnpm $expected, but pnpm --version returned $actual."
+            exit 1
+          fi
 
       - name: Install frozen desktop and overlay dependencies
         run: pnpm install --frozen-lockfile --filter web --filter omnigent-desktop-electron
