@@ -21,7 +21,6 @@ _SEAMS: dict[str, Counter[str]] = {
     # Fork-owned leaf; not an upstream file.
     "terminals/windows_registry.py": Counter({"omnigent._fork.repl_terminal_log": 1}),
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
-    "harnesses/claude_native/bridge.py": Counter({"omnigent._fork.claude_native_turn_end": 1}),
     "runner/app.py": Counter(
         {"omnigent._fork.repl_terminal_log": 1, "omnigent._fork.turn_cancel_log": 1}
     ),

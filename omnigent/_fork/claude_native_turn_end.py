@@ -11,13 +11,16 @@ settles after a few seconds without transcript writes.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 # Bytes read from the end of the transcript; one record can be larger, so the
 # window grows until a complete record is seen or the cap is reached.
@@ -163,6 +166,28 @@ def clear_prompt_submitted(key: str) -> None:
     """Forget a submit, e.g. when delivery failed and nothing was typed."""
     with _submits_lock:
         _submits.pop(key, None)
+
+
+def wrap_paste_and_submit(original: Callable[..., None], bridge: Any) -> Callable[..., None]:
+    """Mark the turn open while a message is delivered, until the transcript shows it.
+
+    :param original: The bridge's ``_paste_and_submit``.
+    :param bridge: The Claude native bridge module, for ``read_transcript_path``.
+    """
+
+    @functools.wraps(original)
+    def _paste_and_submit(
+        bridge_dir: Path, socket_path: str, tmux_target: str, *, text: str, needle: str
+    ) -> None:
+        key = str(bridge_dir)
+        note_prompt_submitted(key, bridge.read_transcript_path(bridge_dir))
+        try:
+            original(bridge_dir, socket_path, tmux_target, text=text, needle=needle)
+        except BaseException:
+            clear_prompt_submitted(key)
+            raise
+
+    return _paste_and_submit
 
 
 def _conversation_after(path: Path, offset: int) -> bool:

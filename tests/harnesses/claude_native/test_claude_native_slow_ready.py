@@ -148,19 +148,10 @@ def test_first_message_survives_slow_terminal_startup(
         *,
         timeout_s: float,
         bridge_dir: Path | None = None,
-        accept_workspace_trust: bool = False,
-        extend_for_slow_boot: bool = True,
     ) -> None:
         started_at.append(time.monotonic())
         gate_started.touch()
-        original_wait(
-            socket_path,
-            tmux_target,
-            timeout_s=timeout_s,
-            bridge_dir=bridge_dir,
-            accept_workspace_trust=accept_workspace_trust,
-            extend_for_slow_boot=extend_for_slow_boot,
-        )
+        original_wait(socket_path, tmux_target, timeout_s=timeout_s, bridge_dir=bridge_dir)
         if startup == "exit-after-ready":
             subprocess.run(
                 ["tmux", "-S", socket_path, "kill-server"],

@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from omnigent.harnesses.claude_native import bridge as claude_native_bridge
+from omnigent.harnesses.claude_native import unverified_submit
 from omnigent.harnesses.claude_native.submit_verification import (
     SubmitBoundary,
     capture_submit_boundary,
@@ -68,11 +69,12 @@ def transcript(tmp_path: Path) -> tuple[Path, SubmitBoundary]:
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     fake = _Clock()
     monkeypatch.setattr(claude_native_bridge, "time", fake)
+    monkeypatch.setattr(unverified_submit, "time", fake)
     return fake
 
 
 def _confirm(boundary: SubmitBoundary | None, *, needle: str = _NEEDLE, echoes: int = 0) -> None:
-    claude_native_bridge._confirm_unverified_submit(
+    unverified_submit.confirm_unverified_submit(
         "/tmp/example/tmux.sock",
         "main",
         needle=needle,
@@ -243,7 +245,7 @@ def test_recheck_looks_for_the_draft_only_after_growing_the_pane(
     )
     _panes(monkeypatch, *panes)
 
-    seen, pane = claude_native_bridge._recheck_draft_in_tall_pane(
+    seen, pane = unverified_submit.recheck_draft_in_tall_pane(
         "/tmp/example/tmux.sock",
         "main",
         needle=_NEEDLE,
@@ -253,3 +255,22 @@ def test_recheck_looks_for_the_draft_only_after_growing_the_pane(
 
     assert seen is expected
     assert pane == last_pane
+
+
+def test_recheck_leaves_a_pane_of_24_rows_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    tall_pane = "\n" * 23 + _EMPTY_PANE
+
+    def refuse(*_args: object) -> contextlib.AbstractContextManager[bool]:
+        raise AssertionError("a 24-row pane was resized")
+
+    monkeypatch.setattr(claude_native_bridge, "_usable_composer_height", refuse)
+
+    seen, pane = unverified_submit.recheck_draft_in_tall_pane(
+        "/tmp/example/tmux.sock",
+        "main",
+        needle=_NEEDLE,
+        tail_needle="",
+        fallback_pane=tall_pane,
+    )
+
+    assert (seen, pane) == (False, tall_pane)

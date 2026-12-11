@@ -6,7 +6,11 @@ free of Windows mechanics.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import subprocess
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -30,6 +34,10 @@ __all__ = [
     "mux_exit_status",
     "prepare_prompt_for_injection",
     "run_mux",
+    "workspace_trust_allowed",
+    "wrap_allow_workspace_trust",
+    "wrap_capture_pane",
+    "wrap_reclaim_and_wait_for_prompt",
 ]
 
 
@@ -108,6 +116,112 @@ def accept_workspace_trust_prompt(pane: str, socket_path: str, tmux_target: str)
     return True
 
 
+# Set by the deliveries that may answer the trust dialog: messages and slash commands.
+_TRUST_ALLOWED: ContextVar[bool] = ContextVar("claude_workspace_trust_allowed", default=False)
+# The bridge directory whose first readiness wait is running, else ``None``.
+_TRUST_ANSWERING: ContextVar[Path | None] = ContextVar(
+    "claude_workspace_trust_answering", default=None
+)
+
+
+@contextlib.contextmanager
+def workspace_trust_allowed() -> Iterator[None]:
+    """Let a first readiness wait inside this block answer the workspace-trust dialog."""
+    token = _TRUST_ALLOWED.set(True)
+    try:
+        yield
+    finally:
+        _TRUST_ALLOWED.reset(token)
+
+
+def wrap_allow_workspace_trust(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Run *original* (a slash-command delivery) inside :func:`workspace_trust_allowed`."""
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with workspace_trust_allowed():
+            return original(*args, **kwargs)
+
+    return wrapper
+
+
+def wrap_capture_pane(original: Callable[..., str], bridge: Any) -> Callable[..., str]:
+    """Answer the trust dialog from captures taken during a first readiness wait.
+
+    An answered dialog reads as an empty capture, so the readiness gate polls
+    again instead of judging the closing dialog. A live approval wait is left to
+    the gate's pending-prompt guard, with no keystroke sent.
+    """
+
+    @functools.wraps(original)
+    def _capture_pane(socket_path: str, tmux_target: str, *args: Any, **kwargs: Any) -> str:
+        pane = original(socket_path, tmux_target, *args, **kwargs)
+        bridge_dir = _TRUST_ANSWERING.get()
+        if bridge_dir is None or WORKSPACE_TRUST_HINT not in pane:
+            return pane
+        if bridge._has_approval_wait(bridge_dir):
+            return pane
+        if accept_workspace_trust_prompt(pane, socket_path, tmux_target):
+            return ""
+        return pane
+
+    return _capture_pane
+
+
+def wrap_reclaim_and_wait_for_prompt(
+    original: Callable[..., None], bridge: Any
+) -> Callable[..., None]:
+    """Make the first readiness wait of a trust-allowed delivery answer the trust dialog.
+
+    Until the prompt-ready marker exists, a message or slash command only waits
+    for the prompt (no reclaim: no person has used the composer yet), then
+    records the marker. Every other wait runs the upstream reclaim.
+    """
+
+    @functools.wraps(original)
+    def _reclaim_and_wait_for_prompt(
+        bridge_dir: Path,
+        socket_path: str,
+        tmux_target: str,
+        *,
+        timeout_s: float,
+        ready_timeout_s: float | None,
+    ) -> None:
+        ready_marker = bridge_dir / PROMPT_READY_FILE
+        if not _TRUST_ALLOWED.get() or ready_marker.exists():
+            original(
+                bridge_dir,
+                socket_path,
+                tmux_target,
+                timeout_s=timeout_s,
+                ready_timeout_s=ready_timeout_s,
+            )
+            return
+        bridge.delivery_diagnostics.set_stage("waiting_for_prompt")
+        token = _TRUST_ANSWERING.set(bridge_dir)
+        try:
+            if ready_timeout_s is None:
+                bridge._wait_for_claude_prompt_ready(
+                    socket_path, tmux_target, timeout_s=timeout_s, bridge_dir=bridge_dir
+                )
+            else:
+                bridge._wait_for_claude_prompt_ready(
+                    socket_path,
+                    tmux_target,
+                    timeout_s=ready_timeout_s,
+                    bridge_dir=bridge_dir,
+                    extend_for_slow_boot=False,
+                )
+        finally:
+            _TRUST_ANSWERING.reset(token)
+        try:
+            ready_marker.touch(exist_ok=True)
+        except OSError:
+            bridge._logger.debug("Could not record Claude prompt readiness", exc_info=True)
+
+    return _reclaim_and_wait_for_prompt
+
+
 def prepare_prompt_for_injection(
     bridge_dir: Path,
     socket_path: str,
@@ -115,14 +229,12 @@ def prepare_prompt_for_injection(
     *,
     timeout_s: float,
 ) -> None:
-    """Use the shared readiness path and accept only the exact first-launch trust gate."""
+    """Before a terminal's first message, wait for its prompt and answer the trust dialog."""
     from omnigent.harnesses.claude_native import bridge
 
-    bridge._reclaim_and_wait_for_prompt(
-        bridge_dir,
-        socket_path,
-        tmux_target,
-        timeout_s=timeout_s,
-        accept_workspace_trust=True,
-        ready_timeout_s=None,
-    )
+    if (bridge_dir / PROMPT_READY_FILE).exists():
+        return
+    with workspace_trust_allowed():
+        bridge._reclaim_and_wait_for_prompt(
+            bridge_dir, socket_path, tmux_target, timeout_s=timeout_s, ready_timeout_s=None
+        )
