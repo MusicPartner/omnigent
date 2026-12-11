@@ -169,6 +169,32 @@ def test_wrapper_finishes_a_removal_that_already_lost_its_record(
     assert not shared.exists()
 
 
+def test_wrapper_removes_the_attachment_cache_with_the_retried_bridge_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner.native_attachments import attachment_cache_dir
+
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+    module = _session_dirs(tmp_path, monkeypatch)
+    shared = tmp_path / "shared"
+    _write_record(shared, "conv_1")
+    (shared / "state.db").write_bytes(b"x")
+    _hold_open(shared / "state.db", 0.3)
+    cache_dir = attachment_cache_dir(shared)
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "upload.bin").write_bytes(b"x")
+
+    async def original(*, server_client: object, session_id: str) -> None:
+        # The upstream delete stops at the held file and so keeps the cache.
+        (shared / "state.json").unlink()
+
+    wrapped = cleanup.wrap_delete_native_bridge_dirs(original, module)
+    asyncio.run(wrapped(server_client=object(), session_id="conv_1"))
+
+    assert not shared.exists()
+    assert not cache_dir.exists()
+
+
 def test_wrapper_keeps_a_dir_another_session_took_over_during_the_delete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

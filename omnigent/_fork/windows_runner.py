@@ -220,7 +220,7 @@ register(
         _ORCHESTRATION,
         "_delete_native_bridge_dirs",
         _delete_bridge_dirs,
-        "3922af106c17be5c",
+        "866519a55cf40636",
         "keep removing Codex bridge directories a closing codex still holds open",
     )
 )
