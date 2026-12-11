@@ -2660,3 +2660,70 @@ MARKER_ENTRIES = (
         "asserts the tmux socket file exists; a psmux socket is never a file",
     ),
 )
+
+# tests/host/test_connect.py (W-374 triage)
+_CONNECT = "tests/host/test_connect.py::"
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_CONNECT}test_host_discovers_harness_skills_without_a_runner",
+        "posix_only",
+        "sets only HOME and symlinks the workspace under it; Windows expanduser reads USERPROFILE",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_handle_model_options_serves_the_claude_catalog",
+        "posix_only",
+        "expects a subscription source that only ambient Claude CLI detection supplies, "
+        "which the hermetic provider fixture disables",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_handle_launch_fails_for_bad_workspace",
+        "posix_only",
+        "asserts the raw path in the log text; the logger escapes Windows backslashes",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_hello_advertises_the_workspace_socket_only_while_it_runs[True]",
+        "posix_only",
+        "asserts a /tmp AF_UNIX socket path; Windows has no workspace socket and "
+        "Path turns it into backslashes",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_reap_orphans_never_steals_tracked_runner_exit_code",
+        "posix_only",
+        "spawns python3 and polls for a zombie through psutil; neither exists on Windows",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_reap_orphans_never_steals_the_host_owned_chrome_exit_code",
+        "posix_only",
+        "spawns python3 and polls for a zombie through psutil; neither exists on Windows",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_failed_codex_login_start_closes_app_server",
+        "posix_only",
+        "its 10 ms start timeout expires before a Windows process spawn assigns the child",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_live_host_does_not_repeat_unchanged_readiness",
+        "posix_only",
+        "its 400 x 5 ms poll returns early on the 15.6 ms Windows loop clock, "
+        "so the test stops before the worker thread runs",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_launch_cancelled_midspawn_does_not_leak_untracked_runner",
+        "posix_only",
+        "patches subprocess.Popen with a mock, which breaks the isinstance check in the "
+        "Windows runner shutdown",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_host_reads_a_file_named_as_the_workspace_root",
+        "posix_only",
+        "writes the fixture with Path.write_text, which stores CRLF on Windows, "
+        "then compares LF content",
+    ),
+    MarkerEntry(
+        f"{_CONNECT}test_run_host_process_announces_session_log_dir_on_start",
+        "posix_only",
+        "asserts a forward-slash ~/.omnigent display path; Windows keeps backslashes",
+    ),
+)
