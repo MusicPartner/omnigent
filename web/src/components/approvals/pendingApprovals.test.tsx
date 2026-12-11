@@ -8,11 +8,12 @@ import { type InboxItem, collectInboxItems } from "@/lib/inbox";
 import { resetLocalElicitationResolutionsForTests } from "@/lib/localElicitationResolutions";
 import * as sessionsApi from "@/lib/sessionsApi";
 
-import { useApprovalVerdicts } from "./pendingApprovals";
+import { useApprovalVerdicts, usePendingApprovalItems } from "./pendingApprovals";
 
 vi.mock("@/lib/sessionsApi", async (importActual) => ({
   ...(await importActual<typeof sessionsApi>()),
   approve: vi.fn(),
+  getSession: vi.fn(),
 }));
 
 function conversation(): Conversation {
@@ -53,6 +54,48 @@ function deferred() {
 afterEach(() => {
   resetLocalElicitationResolutionsForTests();
   vi.mocked(sessionsApi.approve).mockReset();
+  vi.mocked(sessionsApi.getSession).mockReset();
+});
+
+describe("usePendingApprovalItems — a session deleted after the list call", () => {
+  const rows = ["sess_gone", "sess_live"].map((id) => ({ ...conversation(), id }) as Conversation);
+
+  it("skips the 404 row and still loads the others", async () => {
+    vi.mocked(sessionsApi.getSession).mockImplementation(async (id) => {
+      if (id === "sess_gone") throw new sessionsApi.ApiError("Not found", 404, null);
+      return {
+        id,
+        pendingElicitations: [
+          {
+            elicitation_id: "eli_1",
+            params: { message: "Run it", mode: "form", requested_schema: {} },
+          },
+        ],
+      } as never;
+    });
+    const { result } = renderHook(() => usePendingApprovalItems(rows), { wrapper });
+    await waitFor(() =>
+      expect(result.current.snapshotQueries.every((q) => q.isSuccess)).toBe(true),
+    );
+    expect(result.current.items.map((item) => item.row.id)).toEqual(["sess_live"]);
+    expect(result.current.snapshotQueries.some((q) => q.isError)).toBe(false);
+  });
+
+  it("still surfaces other errors", async () => {
+    vi.mocked(sessionsApi.getSession).mockRejectedValue(
+      new sessionsApi.ApiError("Boom", 500, null),
+    );
+    const { result } = renderHook(() => usePendingApprovalItems(rows.slice(0, 1)), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })}
+        >
+          {children}
+        </QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.snapshotQueries[0]?.isError).toBe(true));
+  });
 });
 
 describe("useApprovalVerdicts — send failures belong to their request", () => {

@@ -16,7 +16,7 @@ import {
   cancelLocalElicitationResolution,
 } from "@/lib/localElicitationResolutions";
 import { isEditorLevel } from "@/lib/permissionsApi";
-import { approve, getSession } from "@/lib/sessionsApi";
+import { ApiError, approve, getSession } from "@/lib/sessionsApi";
 import type { Session } from "@/lib/types";
 
 /**
@@ -28,6 +28,16 @@ function refetchPendingSnapshot(queryClient: QueryClient, sessionId: string): vo
   void queryClient
     .cancelQueries({ queryKey })
     .then(() => queryClient.invalidateQueries({ queryKey }));
+}
+
+/** A session's snapshot, or null when it was deleted after the list call (its row drops out). */
+export async function getSessionUnlessGone(sessionId: string): Promise<Session | null> {
+  try {
+    return await getSession(sessionId);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 /** An optimistic verdict, mirroring the chat store's flip until the server drops the prompt. */
@@ -58,13 +68,13 @@ export function usePendingApprovalItems(rows: Conversation[], { enabled = true }
         row.pending_elicitations_revision ?? null,
         row.updated_at,
       ],
-      queryFn: () => getSession(row.id),
+      queryFn: () => getSessionUnlessGone(row.id),
       retry: 1,
       // A row that leaves the waiting set drops its snapshot at once: its next prompt can repeat
       // this key, and a cached snapshot would show the answered prompt again.
       gcTime: 0,
       // The count and snapshot can disagree briefly while a native request re-parks.
-      refetchInterval: (query: Query<Session>) =>
+      refetchInterval: (query: Query<Session | null>) =>
         query.state.data?.pendingElicitations?.length === 0 ||
         query.state.data?.pendingElicitations?.some((event) => {
           const params = event.params as Record<string, unknown> | undefined;
