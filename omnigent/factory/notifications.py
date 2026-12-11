@@ -35,7 +35,7 @@ import logging
 import time
 import uuid
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from itertools import chain, groupby
@@ -289,6 +289,7 @@ class FactoryNotifications:
         monotonic: Callable[[], float] = time.monotonic,
         elect_scanner: Callable[[], bool] = lambda: False,
         batch_writes_enabled: Callable[[], bool] = lambda: False,
+        github_credential: Callable[[str | None], Awaitable[tuple[str, str | None]]] | None = None,
     ) -> None:
         self._runtime = runtime
         self._deliver = deliver
@@ -309,6 +310,7 @@ class FactoryNotifications:
             clock=clock,
             monotonic=monotonic,
             enabled=lambda: self._enabled(),
+            github_credential=github_credential,
         )
         self._cursor: str | None = None
         self._lane_cursors: dict[int, str | None] = {}
@@ -864,9 +866,16 @@ class FactoryNotifications:
                         batch.session_id,
                         input_id,
                     )
-                except (SQLAlchemyError, ValueError, EnvelopeCipherUnavailableError):
+                except (SQLAlchemyError, EnvelopeCipherUnavailableError):
+                    # Unknown whether it was saved, so it isn't settled or counted yet.
                     _logger.warning(
                         "Expired digest receipt unavailable (%d events)", len(batch.members)
+                    )
+                    return True
+                except ValueError:
+                    # Retrying can't repair a damaged receipt, so settle it without counting.
+                    _logger.warning(
+                        "Expired digest receipt unreadable (%d events)", len(batch.members)
                     )
                 _logger.warning(
                     "Digest retry window expired (%d events, %d saved inputs)",
