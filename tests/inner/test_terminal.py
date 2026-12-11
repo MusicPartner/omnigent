@@ -2351,12 +2351,15 @@ async def test_is_alive_false_when_probe_communication_fails(
         "it's a test",
         "$(printf expanded); $HOME",
         "test",
-        pytest.param(os.fsdecode(b"caf\xe9"), id="undecodable-bytes"),
+        # POSIX os.fsdecode spelled out: on Windows os.fsdecode raises at collection.
+        pytest.param(b"caf\xe9".decode("utf-8", "surrogateescape"), id="undecodable-bytes"),
         # Each would push the launch past tmux's 16KB client message cap.
         pytest.param("x" * 20000, id="oversized"),
         pytest.param('it\'s $(printf expanded) "$HOME";\n' * 600, id="oversized-shell-syntax"),
         pytest.param("界" * 6000, id="oversized-multibyte"),
-        pytest.param(os.fsdecode(b"caf\xe9") * 5000, id="oversized-undecodable-bytes"),
+        pytest.param(
+            b"caf\xe9".decode("utf-8", "surrogateescape") * 5000, id="oversized-undecodable-bytes"
+        ),
     ],
 )
 async def test_launch_preserves_prompt_and_following_args_real_tmux(
@@ -2414,7 +2417,7 @@ async def test_oversized_launch_script_is_private_and_removed_on_failure(
         session_key="s1",
         socket_path=tmp_path / "tmux.sock",
         private_dir=private_dir,
-        args=["x" * 20000, os.fsdecode(b"caf\xe9")],
+        args=["x" * 20000, b"caf\xe9".decode("utf-8", "surrogateescape")],
     )
     scripts: list[Path] = []
 
