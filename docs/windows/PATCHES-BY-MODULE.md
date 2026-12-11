@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-310 patches on 133 upstream modules.
+309 patches on 132 upstream modules.
 
 ## `omnigent._platform`
 
@@ -896,12 +896,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `SqlAlchemyConversationStore.has_other_live_session_in_workspace` | `server_sessions.py` | bound the Windows shared-worktree check by real sharers, not every session on the host |
-
-## `omnigent.stores.credential_store.local_cipher`
-
-| Name | Topic | Reason |
-| --- | --- | --- |
-| `_read_key_file` | `windows_misc.py` | create the credential key file owner-only and read a racing creator's key |
 
 ## `omnigent.terminals`
 
