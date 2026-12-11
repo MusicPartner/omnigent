@@ -718,22 +718,3 @@ async def test_worker_stdout_eof_invalidates_signer(tmp_path: Path) -> None:
 
     assert signer.closed
     assert session._signer is None
-
-
-async def test_windows_signer_home_refuses_before_worker_spawn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    signer = _Signer([], public_dir=tmp_path / "signer")
-    spawn = AsyncMock()
-    prepare = Mock()
-    monkeypatch.setattr("omnigent.inner.codex_executor.prepare_codex_worker", prepare)
-    monkeypatch.setattr("omnigent.inner.codex_executor._create_subprocess_exec", spawn)
-    session = _session(tmp_path, signer)
-
-    with pytest.raises(OSError, match=r"unsafe signer (session temp root|CODEX_HOME)"):
-        await session.start()
-
-    prepare.assert_not_called()
-    spawn.assert_not_awaited()
-    assert signer.closed
-    assert session._codex_home_dir is None

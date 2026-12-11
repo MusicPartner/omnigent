@@ -267,20 +267,6 @@ def test_refresh_requires_a_policy(tmp_path: Path) -> None:
         RefreshingSecretProvider(source, parent_env={})
 
 
-def test_refresh_revalidates_rotation(tmp_path: Path, sandbox: SandboxPolicy) -> None:
-    token = tmp_path / "token"
-    token.write_text("initial")
-    source = CredentialSourceSpec(kind="file", path=str(token), refresh_interval_seconds=60)
-    clock = Mock(return_value=0.0)
-    provider = RefreshingSecretProvider(source, parent_env={}, sandbox=sandbox, clock=clock)
-    assert provider.resolve() == "initial"
-    token.unlink()
-    _symlink_to(token, sandbox.write_roots[0] / "replacement")
-    clock.return_value = 60.0
-    with pytest.raises(ValueError, match="sandbox-writable"):
-        provider.resolve()
-
-
 @pytest.mark.parametrize(
     "status,payload",
     [

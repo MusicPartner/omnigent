@@ -263,6 +263,11 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_windows_text.py',
     'tests/test_windows_update.py',
     'tests/test_windows_workspace_text.py',
+    'tests/git_providers/test_azure_devops_descriptor_fork.py',
+    'tests/harnesses/claude_native/test_claude_native_bridge_fork.py',
+    'tests/harnesses/claude_native/test_claude_native_hook_fork.py',
+    'tests/runner/test_environment_filesystem_fork.py',
+    'tests/runner/test_native_terminal_start_error_payload_fork.py',
     '-m', 'not posix_only',
     '-p', 'no:cacheprovider', '-q'
 )
