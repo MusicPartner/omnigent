@@ -56,6 +56,18 @@ export function windowsParentLocation(path: string): string {
   return /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent;
 }
 
+/** Comparison key for a Windows drive path: lowercase, forward slashes, no trailing slash. Null otherwise. */
+export function windowsDriveWorkspaceKey(path: string): string | null {
+  if (!/^[A-Za-z]:[\\/]/.test(path)) return null;
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return (normalized.endsWith(":") ? `${normalized}/` : normalized).toLowerCase();
+}
+
+/** Last name in a path that may use either separator; undefined for an empty path. */
+export function pathBasename(path: string): string | undefined {
+  return path.split(/[\\/]/).filter(Boolean).pop();
+}
+
 /**
  * Forward-slash form of a Windows drive path that keeps its letter case, so a path can be
  * submitted in the spelling its owner used. Null for any other path.

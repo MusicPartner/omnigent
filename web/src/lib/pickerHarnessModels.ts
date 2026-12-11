@@ -55,6 +55,28 @@ export function pickerHarnessModelSummary(
   return compactModelTriggerLabel(label);
 }
 
+/** Harness label for an entry in the agent list: its picked model when selected, else "Default". */
+export function pickerEntryModelSummary(
+  selected: boolean,
+  models: readonly NativeModelOption[],
+  pickedModel: string,
+): string {
+  return selected && models.length > 0 ? pickerHarnessModelSummary(models, pickedModel) : "Default";
+}
+
+/**
+ * The catalog default's model id for a native CLI that launches on its own local default.
+ * Pinning it at create keeps the picker and the launched model in agreement.
+ */
+export function nativeCatalogDefaultModel(
+  harness: string | undefined,
+  models: readonly NativeModelOption[],
+): string | null {
+  if (harness !== "claude-native" && harness !== "codex-native") return null;
+  const defaultRow = models.find((option) => option.isDefault);
+  return defaultRow?.model ?? defaultRow?.id ?? null;
+}
+
 /** The picked model to send at create, or null when it is unset or not in the catalog. */
 export function pickerHarnessModelOverride(
   agent: PickerAgent | null | undefined,

@@ -12,12 +12,42 @@ import {
   isAbsoluteHostLocation,
   isWindowsAbsolutePath,
   normalizeWindowsPath,
+  pathBasename,
   relativeToWindowsRoot,
   resolveWindowsChatPath,
   uncBrowseSegment,
   windowsDriveSpelling,
+  windowsDriveWorkspaceKey,
   windowsParentLocation,
 } from "./windowsPathLinks";
+
+describe("pathBasename", () => {
+  it.each([
+    ["/Users/me/repo/", "repo"],
+    ["C:\\Users\\me\\repo", "repo"],
+    ["C:/Users/me/repo/", "repo"],
+    ["", undefined],
+  ])("returns the last name of %j as %j", (input, expected) => {
+    expect(pathBasename(input)).toBe(expected);
+  });
+});
+
+describe("windowsDriveWorkspaceKey", () => {
+  it.each([
+    ["C:\\Users\\Corey\\repo\\", "c:/users/corey/repo"],
+    ["C:/Users/Corey/repo/", "c:/users/corey/repo"],
+    ["C:\\", "c:/"],
+  ])("keys %j as %j", (input, expected) => {
+    expect(windowsDriveWorkspaceKey(input)).toBe(expected);
+  });
+
+  it.each(["/Users/me/repo", "\\\\server\\share", "C:repo", ""])(
+    "leaves %j to the POSIX normalization",
+    (input) => {
+      expect(windowsDriveWorkspaceKey(input)).toBeNull();
+    },
+  );
+});
 
 describe("uncBrowseSegment", () => {
   it("sends a UNC location as encoded backslashes", () => {
