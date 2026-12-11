@@ -2,7 +2,6 @@
  * Read-only Settings cards for Copilot and host-reported ACP agents; setup runs on the host.
  */
 import { useMemo } from "react";
-import { CheckCircle2Icon, TriangleAlertIcon } from "lucide-react";
 
 import type { Host } from "@/hooks/useHosts";
 import {
@@ -12,24 +11,15 @@ import {
 } from "@/lib/forkHarnessRows";
 import { ComposerAgentIcon } from "@/shell/NewChatDialog";
 
+/** Plain status text, styled like the native harness cards. */
 function StatusLine({ status }: { status: ReturnType<typeof forkHarnessStatus> }) {
   if (status.ready) {
-    return (
-      <span className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400">
-        <CheckCircle2Icon className="size-3.5" aria-hidden />
-        Configured
-      </span>
-    );
+    return <span className="text-xs text-green-600 dark:text-green-400">Configured</span>;
   }
   if (status.unknown) {
     return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
   }
-  return (
-    <span className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
-      <TriangleAlertIcon className="size-3.5" aria-hidden />
-      Needs setup
-    </span>
-  );
+  return <span className="text-xs text-amber-600 dark:text-amber-500">Needs setup</span>;
 }
 
 function ForkHarnessCard({ row, host }: { row: ForkHarnessRow; host: Host | null }) {
