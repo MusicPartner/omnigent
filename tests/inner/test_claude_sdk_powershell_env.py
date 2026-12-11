@@ -45,7 +45,7 @@ async def test_sdk_prefers_native_powershell_in_partial_environment(
         captured.update(options.env)
         raise RuntimeError("test stops before launching Claude")
 
-    monkeypatch.setattr(executor, "_get_or_create_client", capture_client)
+    monkeypatch.setattr(executor, "_get_or_create_client_state", capture_client)
     try:
         _ = [
             event async for event in executor.run_turn([{"role": "user", "content": "hi"}], [], "")
