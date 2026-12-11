@@ -1047,3 +1047,46 @@ def test_psmux_refused_sandbox_policy_removes_instance_dir(
     with pytest.raises(ValueError, match="network"):
         PsmuxTerminalMuxBackend().create("shell", "s1", spec)
     assert not instance_dir.exists()
+
+
+@pytest.mark.windows_only
+def test_psmux_create_failure_closes_the_os_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr(PsmuxTerminalMuxBackend, "validate_available", lambda self: None)
+    os_env = MagicMock(sandbox=None)
+    monkeypatch.setattr(psmux_module, "create_os_environment", lambda *args, **kwargs: os_env)
+    monkeypatch.setattr(
+        psmux_module,
+        "resolve_sandbox",
+        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("unenforceable")),
+    )
+    spec = TerminalEnvSpec(
+        command=sys.executable,
+        os_env=OSEnvSpec(
+            type="caller_process",
+            cwd=str(tmp_path),
+            sandbox=OSEnvSandboxSpec(type="windows_jobobject", allow_network=True),
+        ),
+    )
+    with pytest.raises(ValueError, match="unenforceable"):
+        PsmuxTerminalMuxBackend().create("shell", "s1", spec)
+    os_env.close.assert_called_once_with()
+
+
+async def test_psmux_launch_holds_the_upstream_launch_lock(tmp_path: Path) -> None:
+    instance = PsmuxTerminalInstance(
+        name="shell",
+        session_key="s1",
+        socket_path=tmp_path / "psmux.sock",
+        private_dir=tmp_path,
+        command=sys.executable,
+    )
+    assert instance._launch_lock.acquire(blocking=False)
+    try:
+        with pytest.raises(RuntimeError, match="already in progress"):
+            await instance.launch(cwd=tmp_path)
+    finally:
+        instance._launch_lock.release()

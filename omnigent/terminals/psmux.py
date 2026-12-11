@@ -254,7 +254,8 @@ class PsmuxTerminalInstance(TerminalInstance):
                 await self._tmux("kill-server")
         await super().close()
 
-    async def launch(self, *, cwd: Path | None = None) -> None:
+    async def _launch_impl(self, *, cwd: Path | None = None) -> None:
+        """Start the psmux session; upstream ``launch`` holds the lock and cleans up."""
         if self.running:
             return
         self._last_exit_snapshot = None
@@ -384,6 +385,7 @@ class PsmuxTerminalMuxBackend:
             sandbox_override=sandbox_override,
         )
         private_dir = Path(tempfile.mkdtemp(prefix="omnigent-terminal-"))
+        os_env: OSEnvironment | None = None
         try:
             owner_claim.write_owner_claim(private_dir, filename=PSMUX_OWNER_FILENAME)
             cwd = Path(effective_os_env.cwd or os.getcwd()).resolve()
@@ -435,6 +437,9 @@ class PsmuxTerminalMuxBackend:
                     instance.pane_env_policy = policy
         except BaseException:
             # Any failure after mkdtemp (including an unenforceable sandbox) leaves no dir behind.
+            if os_env is not None:
+                with contextlib.suppress(Exception):
+                    os_env.close()
             shutil.rmtree(private_dir, ignore_errors=True)
             raise
         return instance, cwd
