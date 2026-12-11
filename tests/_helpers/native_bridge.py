@@ -1,6 +1,7 @@
 """Isolate native bridge roots and create claims whose real owner has finished."""
 
 import importlib
+import os
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,8 @@ from omnigent._platform import stable_user_id
 @contextmanager
 def isolated_subprocess_bridge_root(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Give bridge children a short private temp root that is removed on exit."""
-    parent = Path(tempfile.mkdtemp(prefix="og-b-", dir="/tmp"))
+    # /tmp keeps socket paths short where it exists; Windows runners have no /tmp.
+    parent = Path(tempfile.mkdtemp(prefix="og-b-", dir="/tmp" if os.path.isdir("/tmp") else None))
     try:
         user_root = parent / f"omnigent-{stable_user_id()}"
         user_root.mkdir(mode=0o700)
