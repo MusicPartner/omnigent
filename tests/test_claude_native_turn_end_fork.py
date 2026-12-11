@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from omnigent._fork.claude_native_turn_end import (
     ACCEPTED_PENDING_SECONDS,
@@ -17,6 +21,7 @@ from omnigent._fork.claude_native_turn_end import (
     prompt_submit_pending,
     should_hold_idle,
     transcript_turn_state,
+    wrap_paste_and_submit,
 )
 
 
@@ -216,3 +221,45 @@ def test_other_sessions_are_not_held(tmp_path: Path) -> None:
     note_prompt_submitted("a", path)
     assert should_hold_idle(path, submit_key="b") is False
     clear_prompt_submitted("a")
+
+
+def _marked_delivery(path: Path, deliver: Callable[..., None]) -> Callable[..., None]:
+    bridge = SimpleNamespace(read_transcript_path=lambda _dir: path)
+    return wrap_paste_and_submit(deliver, bridge)
+
+
+def test_delivery_marks_the_turn_before_the_paste(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    pending_during_paste: list[bool] = []
+
+    def deliver(*_args: object, **_kwargs: object) -> None:
+        pending_during_paste.append(prompt_submit_pending(key, path))
+
+    _marked_delivery(path, deliver)(tmp_path, "/tmp/sock", "main", text="hi", needle="hi")
+
+    assert pending_during_paste == [True]
+    assert prompt_submit_pending(key, path) is True
+    clear_prompt_submitted(key)
+
+
+def test_failed_delivery_through_the_seam_clears_the_mark(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+
+    def deliver(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("paste failed")
+
+    with pytest.raises(RuntimeError, match="paste failed"):
+        _marked_delivery(path, deliver)(tmp_path, "/tmp/sock", "main", text="hi", needle="hi")
+
+    assert prompt_submit_pending(key, path) is False
+
+
+def test_the_bridge_delivers_through_the_turn_mark() -> None:
+    from omnigent._fork import patches
+    from omnigent.harnesses.claude_native import bridge
+
+    delivery = bridge._paste_and_submit
+    assert Path(delivery.__code__.co_filename).name == "claude_native_turn_end.py"
+    assert hasattr(delivery, patches._ORIGINAL_ATTR)

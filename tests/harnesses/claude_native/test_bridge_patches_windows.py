@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 from omnigent import windows_file_locks
 from omnigent._fork import patches
-from omnigent.harnesses.claude_native import bridge
+from omnigent.harnesses.claude_native import bridge, windows_bridge
 
 patches.install()
 
@@ -229,3 +232,163 @@ def test_claude_json_write_backs_off_for_seconds_before_giving_up(
 
     assert json.loads(target.read_text(encoding="utf-8")) == {"ok": True}
     assert 4.0 < sum(sleeps) < 8.0
+
+
+_TRUST_PANE = "\n".join(
+    [
+        windows_bridge.WORKSPACE_TRUST_HINT,
+        f"❯ {windows_bridge.WORKSPACE_TRUST_NO}",
+        f"  {windows_bridge.WORKSPACE_TRUST_YES}",
+    ]
+)
+
+
+def _first_ready_wait(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Mock, list[dict[str, Any]]]:
+    """The first-readiness wrapper around a recording original, with a recording gate."""
+    waits: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        bridge,
+        "_wait_for_claude_prompt_ready",
+        lambda *_args, **kwargs: waits.append(
+            {**kwargs, "answering": windows_bridge._TRUST_ANSWERING.get()}
+        ),
+    )
+    original = Mock()
+    return windows_bridge.wrap_reclaim_and_wait_for_prompt(original, bridge), original, waits
+
+
+def test_first_ready_wait_returns_before_the_original_when_the_marker_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper, original, waits = _first_ready_wait(monkeypatch)
+
+    with windows_bridge.workspace_trust_allowed():
+        wrapper(tmp_path, "/tmp/sock", "main", timeout_s=30.0, ready_timeout_s=None)
+
+    original.assert_not_called()
+    assert waits == [{"timeout_s": 30.0, "bridge_dir": tmp_path, "answering": tmp_path}]
+    assert (tmp_path / windows_bridge.PROMPT_READY_FILE).exists()
+    assert windows_bridge._TRUST_ANSWERING.get() is None
+
+
+def test_first_ready_wait_keeps_a_hard_cap_without_slow_boot_extension(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper, original, waits = _first_ready_wait(monkeypatch)
+
+    with windows_bridge.workspace_trust_allowed():
+        wrapper(tmp_path, "/tmp/sock", "main", timeout_s=30.0, ready_timeout_s=9.0)
+
+    original.assert_not_called()
+    assert waits == [
+        {
+            "timeout_s": 9.0,
+            "bridge_dir": tmp_path,
+            "extend_for_slow_boot": False,
+            "answering": tmp_path,
+        }
+    ]
+
+
+@pytest.mark.parametrize("marker", [True, False], ids=["marker-present", "trust-not-allowed"])
+def test_first_ready_wait_runs_the_upstream_reclaim_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: bool
+) -> None:
+    wrapper, original, waits = _first_ready_wait(monkeypatch)
+    if marker:
+        (tmp_path / windows_bridge.PROMPT_READY_FILE).touch()
+
+    with windows_bridge.workspace_trust_allowed() if marker else contextlib.nullcontext():
+        wrapper(tmp_path, "/tmp/sock", "main", timeout_s=30.0, ready_timeout_s=None)
+
+    original.assert_called_once_with(
+        tmp_path, "/tmp/sock", "main", timeout_s=30.0, ready_timeout_s=None
+    )
+    assert waits == []
+
+
+def test_first_ready_wait_records_no_marker_when_the_prompt_never_renders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper, _original, _waits = _first_ready_wait(monkeypatch)
+    timeout = bridge.ClaudePromptTimeout("not ready")
+    monkeypatch.setattr(bridge, "_wait_for_claude_prompt_ready", Mock(side_effect=timeout))
+
+    with windows_bridge.workspace_trust_allowed(), pytest.raises(bridge.ClaudePromptTimeout):
+        wrapper(tmp_path, "/tmp/sock", "main", timeout_s=0.0, ready_timeout_s=None)
+
+    assert not (tmp_path / windows_bridge.PROMPT_READY_FILE).exists()
+    assert windows_bridge._TRUST_ANSWERING.get() is None
+
+
+def _capture(monkeypatch: pytest.MonkeyPatch, pane: str) -> tuple[Any, list[tuple[str, ...]]]:
+    """The trust-answering capture around a fixed pane, recording the keys sent."""
+    sent: list[tuple[str, ...]] = []
+    monkeypatch.setattr(bridge, "_run_tmux", lambda *args: sent.append(args))
+    monkeypatch.setattr(bridge, "_has_approval_wait", lambda _dir: False)
+    return windows_bridge.wrap_capture_pane(lambda *_args, **_kwargs: pane, bridge), sent
+
+
+def test_capture_answers_the_trust_dialog_during_a_first_readiness_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture, sent = _capture(monkeypatch, _TRUST_PANE)
+    token = windows_bridge._TRUST_ANSWERING.set(tmp_path)
+    try:
+        assert capture("/tmp/sock", "main") == ""
+    finally:
+        windows_bridge._TRUST_ANSWERING.reset(token)
+
+    assert [keys[-1] for keys in sent] == ["Down", "Enter"]
+
+
+def test_capture_leaves_the_trust_dialog_alone_outside_a_first_readiness_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture, sent = _capture(monkeypatch, _TRUST_PANE)
+
+    assert capture("/tmp/sock", "main") == _TRUST_PANE
+    assert sent == []
+
+
+def test_capture_sends_nothing_while_an_approval_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture, sent = _capture(monkeypatch, _TRUST_PANE)
+    monkeypatch.setattr(bridge, "_has_approval_wait", lambda _dir: True)
+    token = windows_bridge._TRUST_ANSWERING.set(tmp_path)
+    try:
+        assert capture("/tmp/sock", "main") == _TRUST_PANE
+    finally:
+        windows_bridge._TRUST_ANSWERING.reset(token)
+
+    assert sent == []
+
+
+def test_slash_commands_may_answer_the_trust_dialog() -> None:
+    seen: list[bool] = []
+    wrapped = windows_bridge.wrap_allow_workspace_trust(
+        lambda: seen.append(windows_bridge._TRUST_ALLOWED.get())
+    )
+
+    wrapped()
+
+    assert seen == [True]
+    assert windows_bridge._TRUST_ALLOWED.get() is False
+    assert hasattr(bridge.inject_slash_command, patches._ORIGINAL_ATTR)
+
+
+def test_prompt_preparation_is_skipped_once_the_prompt_was_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / windows_bridge.PROMPT_READY_FILE).touch()
+    reclaim = Mock()
+    monkeypatch.setattr(bridge, "_reclaim_and_wait_for_prompt", reclaim)
+
+    windows_bridge.prepare_prompt_for_injection(tmp_path, "/tmp/sock", "main", timeout_s=30.0)
+
+    reclaim.assert_not_called()
+
+
+def test_bridge_http_servers_use_the_exclusive_bind_server() -> None:
+    assert bridge.ThreadingHTTPServer is windows_bridge.BridgeHTTPServer

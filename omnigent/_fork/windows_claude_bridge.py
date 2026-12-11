@@ -144,6 +144,36 @@ def _routed_settings(original: Any, module: Any) -> Any:
     return routed_settings.wrap_augment_claude_args(original, module)
 
 
+def _turn_mark(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent._fork import claude_native_turn_end
+
+    return claude_native_turn_end.wrap_paste_and_submit(original, module)
+
+
+def _first_ready_wait(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    return windows_bridge.wrap_reclaim_and_wait_for_prompt(original, module)
+
+
+def _trust_answering_capture(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    return windows_bridge.wrap_capture_pane(original, module)
+
+
+def _slash_command_allows_trust(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    return windows_bridge.wrap_allow_workspace_trust(original)
+
+
+def _bridge_http_server(original: Any, module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    return windows_bridge.BridgeHTTPServer
+
+
 register(
     Patch(
         _BRIDGE,
@@ -207,6 +237,51 @@ register(
         None,
         "expose the first-delivery prompt preparation",
         create=True,
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_paste_and_submit",
+        _turn_mark,
+        "a610da5cdd5c97d2",
+        "hold idle reports until the transcript shows the delivered prompt",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_reclaim_and_wait_for_prompt",
+        _first_ready_wait,
+        "f9c57881e124e315",
+        "a terminal's first message or slash command waits for the prompt, answering trust",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_capture_pane",
+        _trust_answering_capture,
+        "e89266a2f840e56e",
+        "answer the workspace-trust dialog during a first readiness wait",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "inject_slash_command",
+        _slash_command_allows_trust,
+        None,
+        "a slash command may answer the workspace-trust dialog on a fresh terminal",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "ThreadingHTTPServer",
+        _bridge_http_server,
+        None,
+        "bridge HTTP servers bind exclusively on Windows",
     )
 )
 register(
@@ -300,7 +375,7 @@ register(
         _BRIDGE,
         "_wait_for_claude_prompt_ready",
         _wait_for_prompt_ready,
-        "d437b3561d793da2",
+        "771fa71d41abbdcc",
         "log the screen when a panel keeps covering the input box",
     )
 )

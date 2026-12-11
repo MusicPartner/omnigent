@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-309 patches on 132 upstream modules.
+314 patches on 132 upstream modules.
 
 ## `omnigent._platform`
 
@@ -98,6 +98,11 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `ClaudeNativeToolRelay.close` | `windows_claude_bridge.py` | unlink the relay file only when url and token both match |
 | `_PROMPT_READY_FILE` | `windows_claude_bridge.py` | expose the prompt-ready marker name |
 | `_prepare_prompt_for_injection` | `windows_claude_bridge.py` | expose the first-delivery prompt preparation |
+| `_paste_and_submit` | `windows_claude_bridge.py` | hold idle reports until the transcript shows the delivered prompt |
+| `_reclaim_and_wait_for_prompt` | `windows_claude_bridge.py` | a terminal's first message or slash command waits for the prompt, answering trust |
+| `_capture_pane` | `windows_claude_bridge.py` | answer the workspace-trust dialog during a first readiness wait |
+| `inject_slash_command` | `windows_claude_bridge.py` | a slash command may answer the workspace-trust dialog on a fresh terminal |
+| `ThreadingHTTPServer` | `windows_claude_bridge.py` | bridge HTTP servers bind exclusively on Windows |
 | `_absolute_syntactic_path` | `windows_claude_bridge.py` | expand 8.3 short names so a bridge dir and its root compare in one spelling |
 | `_atomic_write_user_json` | `windows_claude_bridge.py` | retry the ~/.claude.json replace while another process holds the file |
 | `_read_json_file` | `windows_claude_bridge.py` | retry a bridge state read that lands while another process replaces the file |

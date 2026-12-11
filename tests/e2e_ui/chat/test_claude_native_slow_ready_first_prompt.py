@@ -253,15 +253,14 @@ def _rig_python(work: Path, gate_started: Path, *, ready_timeout_s: float | None
         f"gate_started = Path({str(gate_started)!r})\n"
         "wait_for_prompt = bridge._wait_for_claude_prompt_ready\n"
         "def observe_wait(socket_path, tmux_target, *, timeout_s, bridge_dir=None, "
-        "accept_workspace_trust=False, extend_for_slow_boot=True):\n"
+        "extend_for_slow_boot=True):\n"
         f"    if {ready_timeout_s!r} is not None:\n"
         f"        timeout_s = {ready_timeout_s!r}\n"
         "    if not gate_started.exists():\n"
         "        gate_started.write_text(json.dumps({'started_at': time.monotonic(), "
         "'timeout_s': timeout_s}))\n"
         "    wait_for_prompt(socket_path, tmux_target, timeout_s=timeout_s, "
-        "bridge_dir=bridge_dir, accept_workspace_trust=accept_workspace_trust, "
-        "extend_for_slow_boot=extend_for_slow_boot)\n"
+        "bridge_dir=bridge_dir, extend_for_slow_boot=extend_for_slow_boot)\n"
         "bridge._wait_for_claude_prompt_ready = observe_wait\n"
     )
     (site_packages / "omnigent_rig.pth").write_text(
@@ -299,8 +298,7 @@ def test_slow_ready_wrapper_waits_for_delivery(tmp_path: Path) -> None:
                 f"assert not Path({str(gate_started)!r}).exists()\n"
                 "bridge._capture_pane = lambda *_: '────────────────\\n❯ \\n────────────────'\n"
                 "bridge._wait_for_claude_prompt_ready('/tmp/sock', 'main', timeout_s=0.0, "
-                f"bridge_dir=Path({str(tmp_path)!r}), accept_workspace_trust=True, "
-                "extend_for_slow_boot=True)\n"
+                f"bridge_dir=Path({str(tmp_path)!r}))\n"
                 f"assert Path({str(gate_started)!r}).exists()\n",
             ],
             check=True,

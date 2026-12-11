@@ -71,6 +71,7 @@ from urllib import request
 from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 
+import omnigent.harnesses.claude_native.unverified_submit as unverified_submit
 import omnigent.harnesses.claude_native.windows_bridge as windows_bridge
 from omnigent._platform import IS_WINDOWS, is_wsl, stable_user_id
 from omnigent.claude_paths import claude_account_home_dir as _account_home_dir
@@ -87,7 +88,6 @@ from omnigent.harnesses.claude_native.status import CONTEXT_RAW_FILE
 from omnigent.harnesses.claude_native.submit_verification import (
     SubmitBoundary,
     capture_submit_boundary,
-    has_fresh_user_prompt,
     has_matching_hook_refusal,
     hook_blocked_prompt,
 )
@@ -426,8 +426,6 @@ _SCROLLED_BOX_LABEL_RE = re.compile(r"↑ \d+ more")
 # submitting — the draft then sits unsent. Polling for the draft makes
 # the handoff deterministic where the old fixed sleep raced it.
 _PASTE_COMMIT_TIMEOUT_S = 5.0
-# Rows below which a pane is grown before delivery (see _usable_composer_height).
-_MIN_COMPOSER_PANE_ROWS = 24
 # After the submit Enter, how long to keep checking that the draft
 # actually left the input box (re-sending Enter while it hasn't)
 # before failing loud. Sized to out-wait a transiently unresponsive
@@ -1450,10 +1448,6 @@ def _start_bridge_http_server(
     OS-assigned port so local use never fails when the pool is exhausted —
     though a sandbox allowlisting only the pool cannot reach that fallback.
     """
-    from omnigent.harnesses.claude_native.windows_bridge import (
-        BridgeHTTPServer as ThreadingHTTPServer,
-    )
-
     bind_host, advertised_host = _bridge_bind_hosts()
     httpd: ThreadingHTTPServer | None = None
     for port in _bridge_port_pool():
@@ -5313,14 +5307,10 @@ def inject_user_message(
     delivery_diagnostics.set_stage("waiting_for_tmux")
     info = _wait_for_tmux_info(bridge_dir, timeout_s=timeout_s)
     delivery_diagnostics.set_stage("restoring_input")
-    if not (bridge_dir / windows_bridge.PROMPT_READY_FILE).exists():
-        # First delivery: accept Claude's workspace-trust gate before the restore below.
-        windows_bridge.prepare_prompt_for_injection(
-            bridge_dir,
-            info["socket_path"],
-            info["tmux_target"],
-            timeout_s=timeout_s,
-        )
+    # First delivery: accept Claude's workspace-trust gate before the restore below.
+    windows_bridge.prepare_prompt_for_injection(
+        bridge_dir, info["socket_path"], info["tmux_target"], timeout_s=timeout_s
+    )
     # A surface left occupying the composer swallows everything typed
     # below — and hides the input box, wedging the readiness gate — so
     # reclaim the input box before waiting on it.
@@ -5369,7 +5359,7 @@ def inject_user_message(
         rejection_baseline = _count_unknown_command_rejections(
             _capture_pane(socket_path, tmux_target), rejection_needle
         )
-    _submit_with_turn_mark(bridge_dir, socket_path, tmux_target, text=injected_text, needle=needle)
+    _paste_and_submit(bridge_dir, socket_path, tmux_target, text=injected_text, needle=needle)
     if rejection_needle is None:
         return
     if not _unknown_command_rejection_appeared(
@@ -5395,21 +5385,6 @@ def inject_user_message(
         text=_escape_slash_command_text(content),
         needle=needle,
     )
-
-
-def _submit_with_turn_mark(
-    bridge_dir: Path, socket_path: str, tmux_target: str, *, text: str, needle: str
-) -> None:
-    """Deliver *text* and mark the turn open until the transcript shows the prompt."""
-    from omnigent._fork import claude_native_turn_end as turn_end
-
-    key = str(bridge_dir)
-    turn_end.note_prompt_submitted(key, read_transcript_path(bridge_dir))
-    try:
-        _paste_and_submit(bridge_dir, socket_path, tmux_target, text=text, needle=needle)
-    except BaseException:
-        turn_end.clear_prompt_submitted(key)
-        raise
 
 
 def _paste_and_submit(
@@ -5506,10 +5481,10 @@ def _paste_and_submit(
             needle=needle,
             tail_needle=tail_needle,
         )
-    if not draft_seen and needle and len(pane.splitlines()) < _MIN_COMPOSER_PANE_ROWS:
+    if not draft_seen and needle:
         # An API-created session has no browser to size its terminal, and a
         # pane of a few rows hides the draft; grow it and look again.
-        draft_seen, pane = _recheck_draft_in_tall_pane(
+        draft_seen, pane = unverified_submit.recheck_draft_in_tall_pane(
             socket_path, tmux_target, needle=needle, tail_needle=tail_needle, fallback_pane=pane
         )
     delivery_diagnostics.record_draft(
@@ -5542,7 +5517,7 @@ def _paste_and_submit(
         delivery_diagnostics.record_details(verification="unverified")
         # The draft was never observed, so its absence proves nothing; look for
         # the turn in the transcript or the draft in the pane instead.
-        _confirm_unverified_submit(
+        unverified_submit.confirm_unverified_submit(
             socket_path,
             tmux_target,
             needle=needle,
@@ -5582,100 +5557,6 @@ def _paste_and_submit(
     raise ClaudeMessageNotAccepted(
         f"Claude Code did not accept the submitted message within {_SUBMIT_VERIFY_TIMEOUT_S}s "
         "(the draft is still in the input box). The message was not delivered."
-    )
-
-
-def _recheck_draft_in_tall_pane(
-    socket_path: str,
-    tmux_target: str,
-    *,
-    needle: str,
-    tail_needle: str,
-    fallback_pane: str,
-) -> tuple[bool, str]:
-    """
-    Grow a short pane to 24 rows, then look for the draft again.
-
-    :returns: ``(draft_seen, pane)``; the fallback pane when the pane cannot grow.
-    """
-    with _usable_composer_height(socket_path, tmux_target) as grew:
-        if not grew:
-            return False, fallback_pane
-        deadline = time.monotonic() + _PASTE_COMMIT_TIMEOUT_S
-        pane = fallback_pane
-        while time.monotonic() < deadline:
-            time.sleep(_CLAUDE_READY_POLL_INTERVAL_S)
-            pane = _capture_pane(socket_path, tmux_target)
-            if _draft_in_input_box(pane, needle, tail_needle=tail_needle):
-                return True, pane
-        return False, pane
-
-
-def _confirm_unverified_submit(
-    socket_path: str,
-    tmux_target: str,
-    *,
-    needle: str,
-    tail_needle: str,
-    bridge_dir: Path,
-    submit_boundary: SubmitBoundary | None,
-    submitted_text: str,
-    echoes_before: int,
-) -> None:
-    """
-    Confirm a submit whose draft was never seen, or fail instead of finishing silently.
-
-    Accepts a fresh transcript user record, a new echo of the message above the
-    composer, or a draft that appears and then clears. A draft that shows up late
-    gets the normal Enter retries. Without a needle or transcript boundary the
-    submit cannot be checked and stays blind.
-
-    :param needle: Draft marker from :func:`_submit_needle`; empty skips the check.
-    :param submit_boundary: Transcript boundary captured before the Enter.
-    :param submitted_text: Full submitted text, for the transcript match.
-    :param echoes_before: Needle count in the pane before the paste.
-    :raises ClaudeMessageNotAccepted: The draft stayed in the input box.
-    :raises RuntimeError: Nothing showed the message arriving within the window.
-    """
-    if not needle or submit_boundary is None:
-        return
-    deadline = time.monotonic() + _SUBMIT_VERIFY_TIMEOUT_S
-    while time.monotonic() < deadline:
-        time.sleep(_CLAUDE_READY_POLL_INTERVAL_S)
-        if has_fresh_user_prompt(submit_boundary, needle):
-            delivery_diagnostics.record_details(verification="turn_recorded")
-            return
-        pane = _capture_pane(socket_path, tmux_target)
-        if not pane.strip():
-            continue
-        if _draft_in_input_box(pane, needle, tail_needle=tail_needle):
-            _logger.info(
-                "claude-native: draft appeared after the unverified submit; retrying Enter"
-            )
-            if _verify_submit_accepted(
-                socket_path,
-                tmux_target,
-                needle=needle,
-                tail_needle=tail_needle,
-                what="submitted message",
-                bridge_dir=bridge_dir,
-                submit_boundary=submit_boundary,
-                submitted_text=submitted_text,
-            ):
-                delivery_diagnostics.record_details(verification="draft_absent")
-                return
-            raise ClaudeMessageNotAccepted(
-                f"Claude Code did not accept the submitted message within "
-                f"{_SUBMIT_VERIFY_TIMEOUT_S}s (the draft is still in the input box). "
-                "The message was not delivered."
-            )
-        if pane.count(needle) > echoes_before:
-            delivery_diagnostics.record_details(verification="draft_absent")
-            return
-    raise RuntimeError(
-        f"Claude Code did not show the submitted message within {_SUBMIT_VERIFY_TIMEOUT_S}s, "
-        "so delivery could not be confirmed. Inspect the terminal before resending; "
-        "the message may still be delivered."
     )
 
 
@@ -6189,7 +6070,6 @@ def inject_slash_command(
         tmux_target,
         timeout_s=timeout_s,
         ready_timeout_s=ready_timeout_s,
-        accept_workspace_trust=True,
     )
     if has_pending_user_prompt(bridge_dir):
         raise ClaudeUserPromptPending(
@@ -8546,7 +8426,6 @@ def _wait_for_claude_prompt_ready(
     *,
     timeout_s: float,
     bridge_dir: Path | None = None,
-    accept_workspace_trust: bool = False,
     extend_for_slow_boot: bool = True,
 ) -> None:
     """
@@ -8576,9 +8455,6 @@ def _wait_for_claude_prompt_ready(
         :data:`_TMUX_READY_SLOW_BOOT_TIMEOUT_S`. Liveness checks start within
         one second; a dead pane or rejected query ends the wait.
     :param bridge_dir: Protect live permission-hook waits when delivering a message.
-    :param accept_workspace_trust: Confirm Claude's exact first-launch trust
-        dialog. The workspace was explicitly selected for this host session;
-        this does not affect tool permission prompts.
     :param extend_for_slow_boot: ``False`` makes *timeout_s* a hard cap with no
         slow-boot extension, for a caller that must answer within its own
         deadline (a settings change whose requester gives up after a fixed
@@ -8653,11 +8529,6 @@ def _wait_for_claude_prompt_ready(
             last_nonempty = pane
         else:
             empty_polls += 1
-        if accept_workspace_trust and windows_bridge.accept_workspace_trust_prompt(
-            pane, socket_path, tmux_target
-        ):
-            time.sleep(_CLAUDE_READY_POLL_INTERVAL_S)
-            continue
         if _claude_prompt_rendered(pane):
             return
         remaining = hard_deadline - time.monotonic()
@@ -8826,7 +8697,6 @@ def _reclaim_and_wait_for_prompt(
     *,
     timeout_s: float,
     ready_timeout_s: float | None,
-    accept_workspace_trust: bool = False,
 ) -> None:
     """
     Clear anything occupying Claude's input box, then wait for its prompt.
@@ -8855,8 +8725,6 @@ def _reclaim_and_wait_for_prompt(
         the caller's cancellation flag is the strict deadline. ``None`` waits
         like a message delivery: *timeout_s* as the base budget, extended
         while a live pane is still booting.
-    :param accept_workspace_trust: Accept only Claude's exact first-launch
-        workspace-trust prompt when the selected workspace has not been marked ready.
     :returns: None.
     :raises ClaudeInputBoxOccupied: If shell mode or the prompt-history search
         still holds the input box after the restore; no keystroke was sent.
@@ -8866,27 +8734,6 @@ def _reclaim_and_wait_for_prompt(
         :func:`_restore_occupied_input` raise.
     """
     started = time.monotonic()
-    ready_marker = bridge_dir / windows_bridge.PROMPT_READY_FILE
-    if accept_workspace_trust and not ready_marker.exists():
-        delivery_diagnostics.set_stage("waiting_for_prompt")
-        _wait_for_claude_prompt_ready(
-            socket_path,
-            tmux_target,
-            timeout_s=(
-                timeout_s
-                if ready_timeout_s is None
-                else max(0.0, ready_timeout_s - (time.monotonic() - started))
-            ),
-            bridge_dir=bridge_dir,
-            accept_workspace_trust=True,
-            extend_for_slow_boot=ready_timeout_s is None,
-        )
-        try:
-            ready_marker.touch(exist_ok=True)
-        except OSError:
-            _logger.debug("Could not record Claude prompt readiness", exc_info=True)
-        return
-
     surface = _restore_occupied_input(
         socket_path,
         tmux_target,
@@ -8925,12 +8772,10 @@ def _reclaim_and_wait_for_prompt(
                 "the command was not sent. Open the terminal, answer it, then retry."
             )
     if ready_timeout_s is None:
-        delivery_diagnostics.set_stage("waiting_for_prompt")
         _wait_for_claude_prompt_ready(
             socket_path, tmux_target, timeout_s=timeout_s, bridge_dir=bridge_dir
         )
         return
-    delivery_diagnostics.set_stage("waiting_for_prompt")
     _wait_for_claude_prompt_ready(
         socket_path,
         tmux_target,
