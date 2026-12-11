@@ -37,8 +37,8 @@ import {
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { isElectronShell } from "@/lib/nativeBridge";
 import { cn } from "@/lib/utils";
-import { ConnectionsNavLink, useIsConnectionsRoute } from "./connectionsSettingsNav";
 import { SIDEBAR_ROW } from "./sidebarStyles";
+import { ConnectionsNavSlot, useIsConnectionsRoute } from "./connectionsSettingsNav";
 
 export type SettingsSectionId =
   | "appearance"
@@ -304,8 +304,6 @@ export function SettingsSidebarBody({
   const groups = useSettingsNavGroups(harnessesOffered);
   // /settings/connections falls back to General in `section`; keep General from lighting up.
   const onConnections = useIsConnectionsRoute();
-  // Model connections follows Harnesses; without Harnesses it closes the first group.
-  const hasHarnessesItem = groups.some((group) => group.items.some((i) => i.id === "harnesses"));
 
   return (
     <>
@@ -390,13 +388,15 @@ export function SettingsSidebarBody({
                           {item.label}
                         </Link>
                       </Button>
-                      {item.id === "harnesses" && <ConnectionsNavLink onNavClick={onNavClick} />}
+                      <ConnectionsNavSlot
+                        itemId={item.id}
+                        groups={groups}
+                        onNavClick={onNavClick}
+                      />
                     </Fragment>
                   );
                 })}
-                {!hasHarnessesItem && group === groups[0] && (
-                  <ConnectionsNavLink onNavClick={onNavClick} />
-                )}
+                <ConnectionsNavSlot group={group} groups={groups} onNavClick={onNavClick} />
               </div>
             </div>
           ))}

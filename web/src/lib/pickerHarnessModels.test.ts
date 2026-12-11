@@ -4,6 +4,8 @@ import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import {
   fetchAcpModelOptions,
   isPickerModelHarnessAgent,
+  nativeCatalogDefaultModel,
+  pickerEntryModelSummary,
   pickerHarnessEffortOptions,
   pickerHarnessModelOverride,
   pickerHarnessModelSummary,
@@ -55,6 +57,33 @@ describe("picker harness models", () => {
   it("offers no effort without a declared family", () => {
     expect(pickerHarnessEffortOptions(undefined)).toEqual([]);
     expect(pickerHarnessEffortOptions("openai").length).toBeGreaterThan(0);
+  });
+});
+
+describe("native catalog default and entry summary", () => {
+  const catalog: NativeModelOption[] = [
+    { id: "haiku", model: "claude-haiku-4-5", displayName: "Haiku 4.5" },
+    { id: "opus", model: "claude-opus-4-1", displayName: "Opus 4.1", isDefault: true },
+  ];
+
+  it("pins the catalog default only for the native CLIs", () => {
+    expect(nativeCatalogDefaultModel("claude-native", catalog)).toBe("claude-opus-4-1");
+    expect(nativeCatalogDefaultModel("codex-native", catalog)).toBe("claude-opus-4-1");
+    expect(nativeCatalogDefaultModel("copilot-sdk", catalog)).toBeNull();
+    expect(nativeCatalogDefaultModel(undefined, catalog)).toBeNull();
+  });
+
+  it("falls back to the row id when the catalog default has no model id", () => {
+    const rows: NativeModelOption[] = [{ id: "fast", isDefault: true }];
+    expect(nativeCatalogDefaultModel("codex-native", rows)).toBe("fast");
+  });
+
+  it("shows the picked model only on the selected entry, else Default", () => {
+    expect(pickerEntryModelSummary(true, catalog, "haiku")).toBe(
+      pickerHarnessModelSummary(catalog, "haiku"),
+    );
+    expect(pickerEntryModelSummary(false, catalog, "haiku")).toBe("Default");
+    expect(pickerEntryModelSummary(true, [], "")).toBe("Default");
   });
 });
 

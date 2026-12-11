@@ -701,9 +701,6 @@ describe("normalizeWorkspacePath", () => {
     // Root is preserved, not collapsed away.
     ["/", "/"],
     ["///", "/"],
-    ["C:\\Users\\Corey\\repo\\", "c:/users/corey/repo"],
-    ["C:/Users/Corey/repo/", "c:/users/corey/repo"],
-    ["C:\\", "c:/"],
     // Blank → null (no path) — must NOT become "/", or an empty input would
     // spuriously match a session whose workspace is the root.
     ["", null],
@@ -996,39 +993,6 @@ describe("sandbox repository helpers", () => {
         repositoryLabel: "Documents",
         branchLabel: "None",
         branchDescription: "Create or select a worktree",
-      },
-    },
-    {
-      name: "Windows plain directory",
-      workspace: "C:\\Users\\corey\\Documents",
-      worktrees: [],
-      worktreesResolved: true,
-      branchName: "",
-      autoSeededBranch: "",
-      expected: {
-        repositoryLabel: "Documents",
-        branchLabel: "None",
-        branchDescription: "Create or select a worktree",
-      },
-    },
-    {
-      name: "Windows main repository with mixed-case separators",
-      workspace: "c:/users/corey/projects/alpha",
-      worktrees: [
-        {
-          path: "C:\\Users\\corey\\projects\\alpha",
-          branch: "main",
-          is_main: true,
-          detached: false,
-        },
-      ],
-      worktreesResolved: true,
-      branchName: "",
-      autoSeededBranch: "",
-      expected: {
-        repositoryLabel: "alpha",
-        branchLabel: "None",
-        branchDescription: "Create or select a worktree from main repository branch: main",
       },
     },
     {

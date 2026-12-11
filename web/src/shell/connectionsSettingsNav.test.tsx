@@ -2,7 +2,11 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ConnectionsNavLink, useIsConnectionsRoute } from "./connectionsSettingsNav";
+import {
+  ConnectionsNavLink,
+  ConnectionsNavSlot,
+  useIsConnectionsRoute,
+} from "./connectionsSettingsNav";
 
 const state = vi.hoisted(() => ({ features: {} as Record<string, boolean> }));
 vi.mock("@/lib/CapabilitiesContext", () => ({
@@ -25,6 +29,52 @@ function renderAt(path: string) {
 afterEach(() => {
   cleanup();
   state.features = {};
+});
+
+describe("ConnectionsNavSlot placement", () => {
+  const general = { items: [{ id: "general" }, { id: "harnesses" }, { id: "git" }] };
+  const customize = { items: [{ id: "custom-agents" }] };
+
+  it("follows the Harnesses row inside its group", () => {
+    state.features = { project_connections: true };
+    render(
+      <MemoryRouter>
+        <ConnectionsNavSlot itemId="harnesses" groups={[general]} onNavClick={() => {}} />
+        <ConnectionsNavSlot itemId="git" groups={[general]} onNavClick={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByTestId("settings-nav-connections")).toHaveLength(1);
+  });
+
+  it("closes the first group when no group has Harnesses", () => {
+    state.features = { project_connections: true };
+    const noHarnesses = { items: [{ id: "general" }] };
+    render(
+      <MemoryRouter>
+        <ConnectionsNavSlot
+          group={noHarnesses}
+          groups={[noHarnesses, customize]}
+          onNavClick={() => {}}
+        />
+        <ConnectionsNavSlot
+          group={customize}
+          groups={[noHarnesses, customize]}
+          onNavClick={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByTestId("settings-nav-connections")).toHaveLength(1);
+  });
+
+  it("renders nothing after a group that has Harnesses", () => {
+    state.features = { project_connections: true };
+    render(
+      <MemoryRouter>
+        <ConnectionsNavSlot group={general} groups={[general]} onNavClick={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId("settings-nav-connections")).toBeNull();
+  });
 });
 
 describe("Model connections settings navigation", () => {
