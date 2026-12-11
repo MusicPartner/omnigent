@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-308 patches on 132 upstream modules.
+311 patches on 134 upstream modules.
 
 ## `omnigent._platform`
 
@@ -105,6 +105,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `ensure_claude_workspace_trusted` | `windows_claude_bridge.py` | serialise trust writes so concurrent starts keep every --add-dir entry |
 | `_wait_for_claude_prompt_ready` | `windows_claude_bridge.py` | log the screen when a panel keeps covering the input box |
 | `augment_claude_args` | `windows_claude_bridge.py` | merge a project-routed launch's --settings files into Omnigent's settings |
+
+## `omnigent.harnesses.claude_native.caller_settings`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_read_caller_settings` | `windows_claude_bridge.py` | read the bridge's settings without O_NOFOLLOW, refusing a link by path |
+| `_merge_caller_settings` | `windows_claude_bridge.py` | a caller's chained statusLine takes the Windows form of the capture shim |
 
 ## `omnigent.harnesses.claude_native.diagnostics`
 
@@ -438,7 +445,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_clean_codex_env` | `windows_codex.py` | prefer a native PowerShell on PATH |
 | `_codex_router_hook_command` | `windows_codex.py` | re-quote the router hook for Windows |
 | `_populate_codex_home_config` | `windows_codex.py` | sync credentials and junction shared dirs where Windows cannot create a symlink |
-| `_CodexAppServerSession._stage_codex_home` | `windows_codex.py` | stage the Codex SDK home without the POSIX 0700 check Windows cannot pass |
 | `_provider_codex_config_overrides` | `windows_processes.py` | run the provider auth command without sh -c |
 | `CodexExecutor._ensure_app_session` | `codex_sdk_policy.py` | hand each Codex session the executor's policy evaluator |
 | `_CodexAppServerSession._start_unchecked` | `codex_sdk_policy.py` | run the PreToolUse policy gate and trust its hook |
@@ -464,6 +470,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_build_copilot_executor` | `harness_connections.py` | run a Copilot SDK session on its project's managed connection (BYOK provider) |
+| `_resolve_gateway_config` | `windows_copilot_gateway.py` | refuse the Databricks Copilot gateway on Windows, which cannot mint its token |
 
 ## `omnigent.inner.model_auth`
 
@@ -588,6 +595,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `hook_settings` | `windows_misc.py` | add the Windows command formatter to the shared observer hook settings |
+
+## `omnigent.onboarding.copilot_auth`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `copilot_databricks_provider_for_default_model` | `windows_copilot_gateway.py` | keep Copilot on the GitHub route on Windows instead of the Databricks gateway |
 
 ## `omnigent.onboarding.harness_install`
 
