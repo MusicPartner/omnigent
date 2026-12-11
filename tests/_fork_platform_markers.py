@@ -73,112 +73,19 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     ),
     # tests/host/test_connect.py (W-151 triage)
     MarkerEntry(
-        "tests/host/test_connect.py::test_handle_launch_spawns_subprocess",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
         "tests/host/test_connect.py::test_handle_launch_recreates_missing_workspace",
         "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
+        "asserts the recreated directory as a POSIX path in the log text",
     ),
     MarkerEntry(
         "tests/host/test_connect.py::test_handle_launch_prints_exact_runner_log_path",
         "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
+        "asserts a forward-slash runner log path; Windows prints backslashes",
     ),
     MarkerEntry(
         "tests/host/test_connect.py::test_handle_launch_immediate_exit_reports_exit_code_and_log_tail",
         "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_watch_runner_reports_unexpected_exit",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_watch_runner_reports_refused_credentials_as_sign_in",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_watch_runner_silent_on_intentional_stop",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_watch_runner_silent_on_clean_exit",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_watch_runner_reports_clean_exit_before_connect",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_connect_watchdog_errors_when_runner_never_connects",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_connect_watchdog_errors_on_silent_pre_connect_exit",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_connect_watchdog_silent_when_runner_connects",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_connect_watchdog_silent_on_intentional_stop",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_handle_stop_terminates_process",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_handle_stop_closes_chrome_tabs_only_when_the_session_ends",
-        "posix_only",
-        "its fake runner is the POSIX sleep command, which the Windows process-tree stop "
-        "waits 30 s on; the thread timeout then kills the whole pytest process",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::"
-        "test_initial_runner_poll_keeps_loop_responsive_and_cancellation_safe",
-        "posix_only",
-        "its fake runner is the POSIX sleep command, which the Windows process-tree stop "
-        "waits 30 s on; the thread timeout then kills the whole pytest process",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_handle_runner_status_alive_for_running_process",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_handle_runner_status_dead_for_exited_process",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_alive_runner_ids_preserves_exit_reporting",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_cleanup_runners_terminates_all",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
-    ),
-    MarkerEntry(
-        "tests/host/test_connect.py::test_reaper_does_not_steal_host_owned_subprocess_exit_code",
-        "posix_only",
-        "its fake Popen spawns the POSIX sleep command",
+        "asserts a forward-slash runner log path; Windows prints backslashes",
     ),
     MarkerEntry(
         "tests/host/test_connect.py::test_reap_orphans_reaps_orphaned_children",
