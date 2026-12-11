@@ -1006,6 +1006,29 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         _WINDOWS_EXPANDUSER,
     ),
+    *(
+        MarkerEntry(
+            f"tests/inner/test_copilot_harness.py::{name}",
+            "posix_only",
+            "the fork refuses the Databricks Copilot gateway on Windows "
+            "(tests/inner/test_copilot_gateway_windows.py)",
+        )
+        for name in (
+            "test_gateway_config_derives_host_and_token_command_from_profile",
+            "test_gateway_without_resolvable_host_fails_with_guidance",
+            "test_gateway_with_malformed_databrickscfg_does_not_leak_its_contents",
+            "test_build_executor_threads_gateway",
+        )
+    ),
+    *(
+        MarkerEntry(
+            "tests/inner/test_launcher_target_environment.py::"
+            f"test_reexec_transports_payload_path_without_reading_values[{runtime}]",
+            "posix_only",
+            _POSIX_LAUNCHER_RUNTIME,
+        )
+        for runtime in ("linux_bwrap", "darwin_seatbelt")
+    ),
     MarkerEntry(
         "tests/inner/test_terminal.py::test_oversized_launch_script_is_private_and_removed_on_failure",
         "posix_only",
