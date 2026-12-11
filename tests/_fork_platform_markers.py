@@ -1007,6 +1007,11 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         _WINDOWS_EXPANDUSER,
     ),
     MarkerEntry(
+        "tests/inner/test_terminal.py::test_oversized_launch_script_is_private_and_removed_on_failure",
+        "posix_only",
+        "asserts the tmux launch script's POSIX 0o700 mode; Windows panes launch through psmux",
+    ),
+    MarkerEntry(
         "tests/inner/test_databricks_executor.py::"
         "test_a_databricks_config_file_alone_consults_the_sdk",
         "posix_only",
