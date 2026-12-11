@@ -1007,6 +1007,12 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         _WINDOWS_EXPANDUSER,
     ),
     MarkerEntry(
+        "tests/inner/test_databricks_executor.py::"
+        "test_a_databricks_config_file_alone_consults_the_sdk",
+        "posix_only",
+        "points HOME at a temporary ~/.databrickscfg; Windows Path.home() reads USERPROFILE",
+    ),
+    MarkerEntry(
         "tests/inner/test_pi_claude_plugins.py::test_user_entry_table[tilde-packages]",
         "posix_only",
         _WINDOWS_EXPANDUSER,
@@ -1755,6 +1761,9 @@ _DATABRICKS_SDK_TESTS = frozenset(
         "test_resolve_auth_for_host_env_profile_selects_sp_over_valid_user",
         "test_resolve_auth_for_host_selects_user_token_over_sp_token",
         "test_resolve_auth_for_host_warns_when_stale_user_falls_through_to_sp",
+        "test_no_ambient_databricks_source_skips_the_sdk",
+        "test_a_databricks_config_file_alone_consults_the_sdk",
+        "test_model_serving_environment_alone_consults_the_sdk",
     )
 ) | frozenset(
     f"tests/inner/test_databricks_auth_command.py::{name}"
