@@ -123,6 +123,116 @@ def test_unclassifiable_tools_ask_and_other_servers_are_ignored() -> None:
     assert _result("tracker__create_issue", {"title": "T"}, mcp_servers=["tracker"]) == "ASK"
 
 
+# Proxy tools: a gateway runs another tool by name, and the policy judges that inner tool.
+
+_PROXY = "mcp__gateway__run_tool"
+_GATEWAY = {"mcp_servers": ["gateway"]}
+_PROJECT = {"project": "Proj"}
+_VOTE = {"repositoryId": "Repo", "project": "Proj", "pullRequestId": 7, "vote": 10}
+
+
+def _proxy_result(call: dict[str, object], **configuration: object) -> str:
+    return _result(_PROXY, call, **_GATEWAY, **configuration)
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("list_repositories", _PROJECT),
+        ("get_pull_request", {"repositoryId": "Repo", "project": "Proj", "pullRequestId": 7}),
+    ],
+)
+def test_proxied_reads_are_allowed(tool: str, arguments: dict[str, object]) -> None:
+    call = {"tool": tool, "arguments": arguments}
+    assert _proxy_result(call) == "ALLOW"
+    assert _result("mcp__gateway__Run_Tool", call, **_GATEWAY) == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "expected"),
+    [
+        ("update_pull_request", _VOTE, "ASK"),
+        ("create_pull_request", {"repositoryId": "Repo", "project": "Proj", "title": "T"}, "ASK"),
+        (
+            "create_pull_request",
+            {"repositoryId": "Other", "project": "Proj", "title": "T"},
+            "DENY",
+        ),
+        ("create_pull_request", {"repositoryId": "Repo", "title": "T"}, "ASK"),
+    ],
+    ids=["vote", "allowed-repo", "other-repo", "default-project"],
+)
+def test_proxied_writes_match_the_direct_call(
+    tool: str, arguments: dict[str, object], expected: str
+) -> None:
+    call = {"tool": tool, "arguments": arguments}
+    assert _result(f"mcp__ado__{tool}", arguments, **_WRITABLE) == expected
+    assert _proxy_result(call, **_WRITABLE) == expected
+    allowed = {**_WRITABLE, "ask_before_mcp_writes": False}
+    assert _proxy_result(call, **allowed) == _result(f"mcp__ado__{tool}", arguments, **allowed)
+
+
+@pytest.mark.parametrize(
+    ("name_key", "arguments_key"),
+    [("tool", "arguments"), ("tool_name", "args"), ("name", "input")],
+)
+def test_proxy_key_names_vary(name_key: str, arguments_key: str) -> None:
+    other = {"repositoryId": "Other", "project": "Proj", "title": "T"}
+    call = {name_key: "create_pull_request", arguments_key: other}
+    assert _proxy_result(call, **_WRITABLE) == "DENY"
+
+
+def test_proxied_repository_is_extracted_from_nested_arguments() -> None:
+    restricted = {"read_all": False, "read_repos": ["Proj/Repo"]}
+    nested = {"options": {"project": "Proj", "repository": "Repo"}}
+    assert _proxy_result({"tool": "list_branches", "arguments": nested}, **restricted) == "ALLOW"
+    other = {"options": {"project": "Proj", "repository": "Other"}}
+    assert _proxy_result({"tool": "list_branches", "arguments": other}, **restricted) == "DENY"
+    unnamed = {"options": {"repository": "Repo"}}
+    assert _proxy_result({"tool": "list_branches", "arguments": unnamed}, **restricted) == "ASK"
+    # The inner arguments alone name the repository; the proxy's own top-level keys are ignored.
+    inner = {"project": "Proj", "repositoryId": "Repo"}
+    call = {"tool": "list_branches", "arguments": inner, "repositoryId": "Other"}
+    assert _proxy_result(call, **restricted) == "ALLOW"
+    nested_write = {"options": {"project": "Proj", "repositoryId": "Other"}}
+    assert _proxy_result(
+        {"tool": "create_pull_request", "arguments": nested_write}, **_WRITABLE
+    ) == ("DENY")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"arguments": {"repositoryId": "Repo", "project": "Proj"}},
+        {"tool": 5, "arguments": _PROJECT},
+        {"tool": "  ", "arguments": _PROJECT},
+        {},
+    ],
+    ids=["missing-name", "non-string-name", "blank-name", "no-arguments"],
+)
+def test_proxy_call_without_an_inner_name_asks(call: dict[str, object]) -> None:
+    assert _proxy_result(call, **_WRITABLE) == "ASK"
+
+
+def test_custom_proxy_tools_replace_the_defaults() -> None:
+    custom = {"proxy_tools": ["dispatch"]}
+    call = {"tool": "list_repositories", "arguments": _PROJECT}
+    assert _result("mcp__gateway__dispatch", call, **_GATEWAY, **custom) == "ALLOW"
+    # Once run_tool is not a proxy, its name is a write verb and the call asks.
+    assert _proxy_result(call, **custom) == "ASK"
+    nameless = {"arguments": _PROJECT}
+    assert _result("mcp__gateway__dispatch", nameless, **_GATEWAY, **custom) == "ASK"
+
+
+@pytest.mark.parametrize(
+    ("tool", "expected"),
+    [("run_pipeline", "ASK"), ("run_tool_status", "ASK"), ("search_tools", "ALLOW")],
+)
+def test_non_proxy_tools_are_judged_by_their_own_name(tool: str, expected: str) -> None:
+    call = {"tool": "list_repositories", "arguments": _PROJECT}
+    assert _result(f"mcp__gateway__{tool}", call, **_GATEWAY) == expected
+
+
 # git
 
 
@@ -219,6 +329,7 @@ def test_registered_with_valid_parameters() -> None:
         "write_branches": ["main"],
         "ask_before_mcp_writes": True,
         "mcp_servers": ["azure-devops"],
+        "proxy_tools": ["run_tool"],
     }
     assert validate_factory_params(_HANDLER, configuration) is None
 
@@ -249,5 +360,7 @@ async def test_policy_resolution_preserves_allow_deny_and_ask() -> None:
 
 
 def test_invalid_entries_are_rejected() -> None:
-    with pytest.raises(ValueError, match="non-empty"):
+    with pytest.raises(ValueError, match="repository entries"):
         azure_devops_policy(write_repos=[" "])
+    with pytest.raises(ValueError, match="proxy tool names"):
+        azure_devops_policy(proxy_tools=[" "])

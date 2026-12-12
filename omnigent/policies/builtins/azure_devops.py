@@ -22,6 +22,11 @@ Server) or ``project/repo``, which matches that repository in any organization o
 collection. A call must name the project to match; most MCP calls rely on the server's
 default project, so their writes ask. The policy abstains while the ``azure_devops_server``
 feature is off.
+
+A proxy tool (``proxy_tools``, default ``run_tool``, ``call_tool`` and ``execute_tool``) that a
+gateway MCP server exposes to run another tool by name is judged by that inner tool and its
+arguments, as a direct call is. The inner name and arguments come from structured keys only; a
+proxy call that names no inner tool asks.
 """
 
 from __future__ import annotations
@@ -59,6 +64,10 @@ from omnigent.policies.schema import PolicyEvent, PolicyResponse
 from omnigent.policies.windows_wrappers import wrap_shell_gate
 
 _DEFAULT_SERVERS = ("azure-devops", "azure_devops", "azuredevops", "ado")
+_DEFAULT_PROXY_TOOLS = ("run_tool", "call_tool", "execute_tool")
+# Argument keys a proxy call uses for the inner tool's name and its arguments.
+_PROXY_NAME_KEYS = ("tool", "tool_name", "name")
+_PROXY_ARGUMENT_KEYS = ("arguments", "args", "input")
 _GATED_COMMAND = re.compile(r"\b(?:git|az)\b", re.IGNORECASE)
 _GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _SERVICES_BASE = "https://dev.azure.com"
@@ -229,6 +238,28 @@ def _first_text(layers: list[Mapping[str, Any]], keys: tuple[str, ...]) -> str |
     return None
 
 
+def _proxied_call(arguments: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]] | None:  # type: ignore[explicit-any]
+    """Return the inner tool name and arguments a proxy call runs, or ``None`` without a name.
+
+    Missing inner arguments count as empty, so the inner tool is judged by its name alone.
+    """
+    names = [
+        arguments[key].strip() for key in _PROXY_NAME_KEYS if isinstance(arguments.get(key), str)
+    ]
+    name = next((candidate for candidate in names if candidate), None)
+    if name is None:
+        return None
+    inner = next(
+        (
+            arguments[key]
+            for key in _PROXY_ARGUMENT_KEYS
+            if isinstance(arguments.get(key), Mapping)
+        ),
+        {},
+    )
+    return name, inner
+
+
 def _classify_mcp(canonical: str, arguments: Mapping[str, Any]) -> tuple[str, bool]:  # type: ignore[explicit-any]
     """Return ``("read" | "write" | "unknown", destructive)`` for an MCP call."""
     layers = _argument_layers(arguments)
@@ -280,6 +311,7 @@ def _azure_devops_policy(
     deny_force_push: bool = True,
     ask_before_mcp_writes: bool = True,
     mcp_servers: list[str] | None = None,
+    proxy_tools: list[str] | None = None,
     shell_tools: list[str] | None = None,
     deny_reason: str = "Azure DevOps operation blocked by policy.",
 ) -> Callable[[PolicyEvent], PolicyResponse | None]:
@@ -300,6 +332,9 @@ def _azure_devops_policy(
     :param mcp_servers: Names of the Azure DevOps MCP servers, whose tools appear as
         ``mcp__<name>__<tool>`` or ``<name>__<tool>``; defaults to ``azure-devops``,
         ``azure_devops``, ``azuredevops`` and ``ado``.
+    :param proxy_tools: Canonical names (after the server prefix) of MCP tools that run another
+        tool named in their arguments; matched case-insensitively on the last ``__`` segment.
+        Defaults to ``run_tool``, ``call_tool`` and ``execute_tool``.
     :param shell_tools: Shell tools whose ``command`` is inspected; defaults to every
         harness's shell tool.
     :param deny_reason: Prefix of DENY reasons.
@@ -308,11 +343,19 @@ def _azure_devops_policy(
     entries = [*(read_repos or []), *(write_repos or [])]
     if any(not isinstance(entry, str) or not entry.strip() for entry in entries):
         raise ValueError("azure_devops_policy: repository entries must be non-empty strings")
+    if proxy_tools is not None and any(
+        not isinstance(name, str) or not name.strip() for name in proxy_tools
+    ):
+        raise ValueError("azure_devops_policy: proxy tool names must be non-empty strings")
     allowed_branches = frozenset(_normalize_branch(branch) for branch in write_branches or [])
     prefixes = tuple(
         prefix.lower()
         for server in (mcp_servers if mcp_servers is not None else _DEFAULT_SERVERS)
         for prefix in (f"mcp__{server}__", f"{server}__")
+    )
+    proxy_names = frozenset(
+        name.strip().lower()
+        for name in (proxy_tools if proxy_tools is not None else _DEFAULT_PROXY_TOOLS)
     )
     tools = SHELL_TOOLS if shell_tools is None else frozenset(shell_tools)
 
@@ -355,26 +398,33 @@ def _azure_devops_policy(
         if prefix is None:
             return None
         canonical = raw_tool[len(prefix) :]
+        label = repr(raw_tool)
+        if canonical.rsplit("__", 1)[-1].lower() in proxy_names:
+            proxied = _proxied_call(arguments)
+            if proxied is None:
+                return _ask(f"Azure DevOps proxy {raw_tool!r} names no tool to run. Approve?")
+            canonical, arguments = proxied
+            label = f"{raw_tool!r} running {canonical!r}"
         kind, destructive = _classify_mcp(canonical, arguments)
         layers = _argument_layers(arguments)
         repo = _named(_first_text(layers, _PROJECT_KEYS), _first_text(layers, _REPOSITORY_KEYS))
         if kind == "unknown":
-            return _ask(f"Azure DevOps tool {raw_tool!r} could not be classified. Approve?")
+            return _ask(f"Azure DevOps tool {label} could not be classified. Approve?")
         if kind == "read":
-            return gate_read(repo, f"{raw_tool!r}")
+            return gate_read(repo, label)
         branches = {
             branch
             for layer in layers
             for key in _BRANCH_KEYS
             if isinstance(value := layer.get(key), str) and (branch := _normalize_branch(value))
         }
-        decision = gate_write(repo, branches, branch_known=True, what=repr(raw_tool))
+        decision = gate_write(repo, branches, branch_known=True, what=label)
         if decision is not None:
             return decision
         if destructive and not allow_destructive:
-            return _deny(f"{deny_reason} Destructive tool {raw_tool!r} is not permitted.")
+            return _deny(f"{deny_reason} Destructive tool {label} is not permitted.")
         if ask_before_mcp_writes:
-            return _ask(f"Azure DevOps write {raw_tool!r} needs approval.")
+            return _ask(f"Azure DevOps write {label} needs approval.")
         return None
 
     def check_git(tokens: list[str]) -> PolicyResponse | None:
@@ -589,6 +639,12 @@ POLICY_REGISTRY: list[dict[str, Any]] = [  # type: ignore[explicit-any]
                     "items": {"type": "string"},
                     "description": "Azure DevOps MCP server names (default: azure-devops, "
                     "azure_devops, azuredevops, ado).",
+                },
+                "proxy_tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "MCP tool names that run another tool named in their "
+                    "arguments, judged by that tool (default: run_tool, call_tool, execute_tool).",
                 },
                 "shell_tools": {
                     "type": "array",
