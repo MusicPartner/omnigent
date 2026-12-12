@@ -146,9 +146,16 @@ def _org_url(api_url: str) -> str | None:
         return None
     server = find_server(server_hosts(EnvInstances()), parts.netloc)
     if server is not None:
-        # On Server, everything before ``_apis`` is the prefix and the collection.
+        # On Server, the prefix and the collection come first; a project id may follow.
         before = segments[: segments.index("_apis")]
-        return f"https://{server.authority}/{'/'.join(before)}" if before else None
+        prefix = server.prefix.split("/") if server.prefix else []
+        if (
+            len(before) <= len(prefix)
+            or [s.lower() for s in before[: len(prefix)]] != prefix
+            or not before[len(prefix)]
+        ):
+            return None
+        return f"{server.base_url}/{before[len(prefix)]}"
     if host == "dev.azure.com":
         # The organization is the first path segment, before ``_apis``.
         if not segments[0] or segments.index("_apis") == 0:
