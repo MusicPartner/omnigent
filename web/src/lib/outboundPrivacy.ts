@@ -3,6 +3,8 @@
  * requests to GitHub's emoji and avatar hosts, and GitHub attachments stay links.
  */
 
+import { useMemo } from "react";
+import { defaultRemarkPlugins } from "streamdown";
 import type { PluggableList } from "unified";
 
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
@@ -31,6 +33,20 @@ export function rehypePluginsForOutboundPrivacy<Plugin>(
  */
 export function remarkPluginsForOutboundPrivacy(plugins: PluggableList): PluggableList {
   return [...plugins, remarkGitHubEmoji];
+}
+
+/** The renderer's requested remark plugins, with the glyph-only pass added while privacy is on. */
+export function useRemarkPluginsForOutboundPrivacy(
+  requested: PluggableList | undefined,
+  outboundPrivacy: boolean,
+): PluggableList | undefined {
+  return useMemo(
+    () =>
+      outboundPrivacy
+        ? remarkPluginsForOutboundPrivacy(requested ?? Object.values(defaultRemarkPlugins))
+        : requested,
+    [requested, outboundPrivacy],
+  );
 }
 
 /** An author's GitHub picture, or undefined with privacy on so the initials show instead. */

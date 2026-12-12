@@ -66,8 +66,8 @@ import {
 } from "./streamdown-security";
 import {
   outboundPrivacyOn,
-  remarkPluginsForOutboundPrivacy,
   rehypePluginsForOutboundPrivacy,
+  useRemarkPluginsForOutboundPrivacy,
 } from "@/lib/outboundPrivacy";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -854,18 +854,20 @@ export const MessageResponse = memo(
       outboundPrivacy,
       rehypePluginsAfterSanitizing,
     ]);
-    const requestedRemarkPlugins = props.remarkPlugins;
-    const remarkPlugins = useMemo(() => {
-      const plugins = renderCharts
-        ? [
-            ...(requestedRemarkPlugins ?? Object.values(defaultRemarkPlugins)),
-            remarkFindUnclosedFences,
-          ]
-        : requestedRemarkPlugins;
-      return outboundPrivacy
-        ? remarkPluginsForOutboundPrivacy(plugins ?? Object.values(defaultRemarkPlugins))
-        : plugins;
-    }, [renderCharts, outboundPrivacy, requestedRemarkPlugins]);
+    const requestedRemarkPlugins = useRemarkPluginsForOutboundPrivacy(
+      props.remarkPlugins,
+      outboundPrivacy,
+    );
+    const remarkPlugins = useMemo(
+      () =>
+        renderCharts
+          ? [
+              ...(requestedRemarkPlugins ?? Object.values(defaultRemarkPlugins)),
+              remarkFindUnclosedFences,
+            ]
+          : requestedRemarkPlugins,
+      [renderCharts, requestedRemarkPlugins],
+    );
 
     return (
       <MarkdownErrorBoundary source={props.children}>

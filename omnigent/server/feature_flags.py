@@ -392,7 +392,7 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         ),
         owner="server",
         review_by_release="0.27.0",
-        # Not in the frontend dict: tests/server/test_feature_flags.py pins that dict exactly.
+        # The web reads it from app.py's fork flag list; upstream pins the frontend dict.
         frontend_visible=False,
     ),
     FeatureDefinition(

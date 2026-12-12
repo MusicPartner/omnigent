@@ -4718,10 +4718,15 @@ def create_app(
         frontend_features[Feature.HARNESS_INSTALL.value] = current_harness_install_enabled
         # The flag alone doesn't mount the space routes; the web reads this to show spaces.
         frontend_features[Feature.SPACES.value] = app.state.spaces_available()
-        # Admin settings mount these sections (and their GET calls) only while the flag is on.
-        for admin_section_feature in (Feature.ACP_POLICY_ALL_TOOLS, Feature.AZURE_DEVOPS_SERVER):
-            frontend_features[admin_section_feature.value] = app.state.feature_flags.enabled(
-                admin_section_feature
+        # Fork flags the web reads: admin sections (and their GET calls) mount only while on,
+        # and outbound privacy stops the web's GitHub image requests.
+        for fork_web_feature in (
+            Feature.ACP_POLICY_ALL_TOOLS,
+            Feature.AZURE_DEVOPS_SERVER,
+            Feature.OUTBOUND_PRIVACY,
+        ):
+            frontend_features[fork_web_feature.value] = app.state.feature_flags.enabled(
+                fork_web_feature
             )
         # installable_harnesses: the exact harness ids the install route accepts
         # (bare ids + native spellings resolving to an npm-installable family),
