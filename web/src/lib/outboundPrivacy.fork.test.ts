@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
-import { rehypeGitHubEmoji } from "@/lib/githubEmojiShortcodes";
+import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
 import {
   authorAvatarSource,
   outboundPrivacyOn,
   rehypePluginsForOutboundPrivacy,
+  remarkPluginsForOutboundPrivacy,
 } from "@/lib/outboundPrivacy";
 
 const withFeature = (value: boolean | undefined): ServerInfo => ({
@@ -35,6 +36,13 @@ describe("rehypePluginsForOutboundPrivacy", () => {
 
   it("drops only the GitHub emoji plugin when privacy is on", () => {
     expect(rehypePluginsForOutboundPrivacy(plugins, true)).toEqual([otherPlugin]);
+  });
+});
+
+describe("remarkPluginsForOutboundPrivacy", () => {
+  it("adds the glyph-only emoji pass after the requested plugins", () => {
+    const requested = () => undefined;
+    expect(remarkPluginsForOutboundPrivacy([requested])).toEqual([requested, remarkGitHubEmoji]);
   });
 });
 

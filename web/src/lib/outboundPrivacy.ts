@@ -3,8 +3,10 @@
  * requests to GitHub's emoji and avatar hosts, and GitHub attachments stay links.
  */
 
+import type { PluggableList } from "unified";
+
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
-import { rehypeGitHubEmoji } from "@/lib/githubEmojiShortcodes";
+import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
 import { githubAvatarUrl } from "@/pullRequestList/pullRequestListPageModel";
 
 /** Whether the server turns outbound privacy on; false while the probe loads. */
@@ -21,6 +23,14 @@ export function rehypePluginsForOutboundPrivacy<Plugin>(
   outboundPrivacy: boolean,
 ): readonly Plugin[] {
   return outboundPrivacy ? plugins.filter((plugin) => plugin !== rehypeGitHubEmoji) : plugins;
+}
+
+/**
+ * The remark plugins to run with privacy on: the glyph-only emoji pass, which turns `:tada:` into
+ * its glyph and leaves picture emoji such as `:shipit:` as typed. Raw HTML is not rewritten.
+ */
+export function remarkPluginsForOutboundPrivacy(plugins: PluggableList): PluggableList {
+  return [...plugins, remarkGitHubEmoji];
 }
 
 /** An author's GitHub picture, or undefined with privacy on so the initials show instead. */
