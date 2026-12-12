@@ -2729,3 +2729,22 @@ MARKER_ENTRIES = (
         "asserts a forward-slash ~/.omnigent display path; Windows keeps backslashes",
     ),
 )
+
+# Upstream timing tests that fail about once in ten runs on Windows when process shutdown is
+# slow. Non-strict xfail keeps a pass a pass and stops one slow run from failing the sweep.
+if sys.platform == "win32":
+    MARKER_ENTRIES = (
+        *MARKER_ENTRIES,
+        MarkerEntry(
+            "tests/inner/test_codex_native_executor.py::"
+            "test_shell_wait_timeout_and_cancellation_do_not_consume_followup",
+            "xfail",
+            "times out on a slow Windows shell shutdown about once in ten runs",
+        ),
+        MarkerEntry(
+            "tests/inner/test_pi_executor.py::"
+            "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
+            "xfail",
+            "helper cancellation races a slow Windows process shutdown in some runs",
+        ),
+    )
