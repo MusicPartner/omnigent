@@ -92,7 +92,7 @@ import {
   renderTriggerPrompt,
   splitTriggerPrompt,
   syncTriggerWorkflowId,
-  TRIGGER_SOURCES,
+  ALL_TRIGGER_SOURCES,
   stripTriggerHeader,
   TRIGGER_TEMPLATES,
   triggerFieldsComplete,
@@ -122,6 +122,7 @@ import { useAvailableAgents, type AvailableAgent } from "@/hooks/useAvailableAge
 import { useHosts } from "@/hooks/useHosts";
 import { useHostWorktrees } from "@/hooks/useHostWorktrees";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { offeredTriggerSources } from "./azureDevOpsTrigger";
 import { McpRegistryPicker } from "@/components/McpRegistry";
 import { useMcpRegistryCatalog, useRegistrySignIn } from "@/hooks/useMcpRegistry";
 import { withBasePath } from "@/lib/basePath";
@@ -200,7 +201,10 @@ const AUTOMATION_ADVANCED_CONTROL_TRIGGER_CLASS_NAME = `${AUTOMATION_CONTROL_TRI
 const OVERLAP_MODES: readonly ScheduledTaskOverlapMode[] = ["allow", "skip", "queue"];
 
 type AutomationTriggerType = "schedule" | TriggerSource;
-const AUTOMATION_TRIGGER_TYPES: readonly AutomationTriggerType[] = ["schedule", ...TRIGGER_SOURCES];
+const AUTOMATION_TRIGGER_TYPES: readonly AutomationTriggerType[] = [
+  "schedule",
+  ...ALL_TRIGGER_SOURCES,
+];
 
 /** A Trigger type option: the integration's brand mark, or a clock for a schedule. */
 function TriggerTypeOption({ type }: { type: AutomationTriggerType }) {
@@ -2178,9 +2182,12 @@ function ScheduledTaskDialogContent({
                           </Tooltip>
                           <SelectContent position="popper" align="start">
                             <PickerSectionHeader>Trigger type</PickerSectionHeader>
-                            {(editedTriggerSource !== null
-                              ? TRIGGER_SOURCES
-                              : AUTOMATION_TRIGGER_TYPES
+                            {offeredTriggerSources(
+                              editedTriggerSource !== null
+                                ? ALL_TRIGGER_SOURCES
+                                : AUTOMATION_TRIGGER_TYPES,
+                              info,
+                              editedTriggerSource,
                             ).map((type) => (
                               <SelectItem
                                 key={type}

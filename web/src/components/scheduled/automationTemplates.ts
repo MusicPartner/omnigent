@@ -1,7 +1,7 @@
-import { TRIGGER_SOURCES, TRIGGER_TEMPLATES } from "./triggerTemplates";
+import { ALL_TRIGGER_SOURCES, TRIGGER_TEMPLATES } from "./triggerTemplates";
 
 // Shared by the full gallery and the empty-state preview.
-export const AUTOMATION_TEMPLATES = TRIGGER_SOURCES.map((source) => ({
+export const AUTOMATION_TEMPLATES = ALL_TRIGGER_SOURCES.map((source) => ({
   ...TRIGGER_TEMPLATES[source],
   id: source,
   trigger: source,

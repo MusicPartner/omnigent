@@ -10,6 +10,7 @@ import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 
+from omnigent._fork.azure_devops_trigger import FORK_AUTOMATION_TEMPLATE_IDS
 from omnigent.debug_logging import current_session_id_scope, debug_event, log_attributes_scope
 from omnigent.entities.scheduled_task import (
     ScheduledRunLogContext,
@@ -174,6 +175,7 @@ def log_task_created(
     source = source if source in {"ui", "agent"} else "api"
     # Keep accepted IDs in sync with AUTOMATION_TEMPLATE_IDS in web/src/lib/scheduledTasksApi.ts.
     if template not in {
+        *FORK_AUTOMATION_TEMPLATE_IDS,
         "custom",
         "jira",
         "slack",

@@ -9,6 +9,7 @@ import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from omnigent._fork.azure_devops_trigger import FORK_TRIGGER_SERVICE_NAMES
 from omnigent.entities import ScheduledTask
 from omnigent.server.scheduled.rrule import (
     RRuleSearchError,
@@ -280,7 +281,15 @@ def host_ownership_key(workspace_id: int, host_id: str | None) -> str:
 
 
 # The services trigger templates watch, as their prompts name them.
-TRIGGER_SERVICE_NAMES = ("Jira", "Slack", "GitHub", "Linear", "PagerDuty", "Google Calendar")
+TRIGGER_SERVICE_NAMES = (
+    *FORK_TRIGGER_SERVICE_NAMES,
+    "Jira",
+    "Slack",
+    "GitHub",
+    "Linear",
+    "PagerDuty",
+    "Google Calendar",
+)
 # A task doesn't record its template, so, like the web form (``isTriggerPrompt`` in
 # web/src/components/scheduled/triggerTemplates.ts), recognize the opening sentence.
 _TRIGGER_PROMPT_OPENINGS = tuple(

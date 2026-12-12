@@ -15,9 +15,17 @@ import {
   parseSavedWorkflowRun,
   savedWorkflowRunOpening,
 } from "@/lib/savedWorkflowRun";
+// Fork seam: the Azure DevOps source lives in azureDevOpsTrigger.ts.
+import {
+  AZURE_DEVOPS_SERVICE_NAMES,
+  AZURE_DEVOPS_TRIGGER_SOURCE,
+  AZURE_DEVOPS_TRIGGER_TEMPLATE,
+  azureDevOpsMcpService,
+  azureDevOpsSourceText,
+} from "./azureDevOpsTrigger";
 
 export type TriggerSource =
-  "jira" | "slack" | "github" | "linear" | "pagerduty" | "google_calendar";
+  "jira" | "slack" | "github" | "azure_devops" | "linear" | "pagerduty" | "google_calendar";
 
 /** Where the manager starts each worker: next to itself, or in a new sandbox. */
 export type WorkerPlacement = "same_host" | "managed";
@@ -214,6 +222,7 @@ export interface TriggerTemplate {
 }
 
 export const TRIGGER_TEMPLATES: Record<TriggerSource, TriggerTemplate> = {
+  [AZURE_DEVOPS_TRIGGER_SOURCE]: AZURE_DEVOPS_TRIGGER_TEMPLATE,
   jira: {
     source: "jira",
     icon: JiraIcon,
@@ -585,7 +594,12 @@ export function factoryIntakePreset(
   };
 }
 
-export const TRIGGER_SOURCES = Object.keys(TRIGGER_TEMPLATES) as TriggerSource[];
+/** Every source with a template, including Azure DevOps; used for recognising prompts. */
+export const ALL_TRIGGER_SOURCES = Object.keys(TRIGGER_TEMPLATES) as TriggerSource[];
+/** The upstream sources; Azure DevOps is offered only through the fork's flag gate. */
+export const TRIGGER_SOURCES = ALL_TRIGGER_SOURCES.filter(
+  (source) => source !== AZURE_DEVOPS_TRIGGER_SOURCE,
+);
 
 /** The scope operators a template offers, e.g. PagerDuty's service name `contains`. */
 export function triggerScopeOperators(source: TriggerSource): TriggerScopeOperator[] {
@@ -786,7 +800,7 @@ function slackWorkerPostingInstructions(linkBack: boolean, sessionLink: string):
 
 /** Whether `prompt` begins like a prompt rendered from a trigger template. */
 function startsLikeTemplatePrompt(prompt: string): boolean {
-  return TRIGGER_SOURCES.some((source) =>
+  return ALL_TRIGGER_SOURCES.some((source) =>
     prompt.startsWith(`This automation watches ${triggerServiceName(source)} `),
   );
 }
@@ -1008,6 +1022,7 @@ export function syncTriggerWorkflowId(prompt: string, workflowIdSupported: boole
 }
 
 const SERVICE_NAMES: Record<TriggerSource, string> = {
+  ...AZURE_DEVOPS_SERVICE_NAMES,
   jira: "Jira",
   slack: "Slack",
   github: "GitHub",
@@ -1029,6 +1044,7 @@ export function triggerMcpService<T extends { id: string; title: string }>(
   source: TriggerSource,
   services: readonly T[],
 ): T | undefined {
+  if (source === AZURE_DEVOPS_TRIGGER_SOURCE) return azureDevOpsMcpService(services);
   const name = triggerServiceName(source).toLowerCase();
   return services.find(
     (service) =>
@@ -1063,13 +1079,15 @@ export function isTriggerPrompt(prompt: string): boolean {
 /** The service a rendered trigger prompt watches, from its opening line; null otherwise. */
 export function triggerPromptSource(prompt: string): TriggerSource | null {
   const body = stripTriggerHeader(prompt);
-  return TRIGGER_SOURCES.find((source) => body.startsWith(triggerPromptOpening(source))) ?? null;
+  return (
+    ALL_TRIGGER_SOURCES.find((source) => body.startsWith(triggerPromptOpening(source))) ?? null
+  );
 }
 
 /** Whether a trigger prompt sends every match to one task session. */
 export function isTaskSessionTriggerPrompt(prompt: string): boolean {
   const body = stripTriggerHeader(prompt);
-  return TRIGGER_SOURCES.some((source) => body.startsWith(taskSessionPromptOpening(source)));
+  return ALL_TRIGGER_SOURCES.some((source) => body.startsWith(taskSessionPromptOpening(source)));
 }
 
 /** Who each worker session is and where it starts. */
@@ -1244,7 +1262,7 @@ export function decodeTriggerPrompt(prompt: string): TriggerConfig | null {
   } catch {
     return null;
   }
-  if (!isRecord(raw) || !TRIGGER_SOURCES.includes(raw.source as TriggerSource)) return null;
+  if (!isRecord(raw) || !ALL_TRIGGER_SOURCES.includes(raw.source as TriggerSource)) return null;
   const source = raw.source as TriggerSource;
   const template = TRIGGER_TEMPLATES[source];
   const {
@@ -1690,7 +1708,7 @@ const GOOGLE_CALENDAR_FIELDS =
 const READ_OLDEST_FIRST =
   "Read every page of results in that order. If you can't read them all, stop at the last result you read.";
 
-interface SourceText {
+export interface SourceText {
   /** "Watch:" line(s). */
   watch: () => string;
   /** How to find items created since the check time, oldest first. */
@@ -1802,6 +1820,7 @@ function jiraAssignedTo(target: string | undefined): string {
 }
 
 function sourceText(source: TriggerSource, fields: TriggerFields, shared: boolean): SourceText {
+  if (source === AZURE_DEVOPS_TRIGGER_SOURCE) return azureDevOpsSourceText(fields, shared);
   // How link-back and dedupe steps name the items this run already handled.
   const handled = shared ? "you sent to the task session" : "you started a session for";
   const startNone = shared ? "send no matches" : "start no sessions";

@@ -188,6 +188,7 @@ export const AUTOMATION_TEMPLATE_IDS = [
   "jira",
   "slack",
   "github",
+  "azure_devops",
   "linear",
   "pagerduty",
   "google_calendar",
