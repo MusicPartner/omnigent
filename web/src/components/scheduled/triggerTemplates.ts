@@ -594,7 +594,12 @@ export function factoryIntakePreset(
   };
 }
 
-export const TRIGGER_SOURCES = Object.keys(TRIGGER_TEMPLATES) as TriggerSource[];
+/** Every source with a template, including Azure DevOps; used for recognising prompts. */
+export const ALL_TRIGGER_SOURCES = Object.keys(TRIGGER_TEMPLATES) as TriggerSource[];
+/** The upstream sources; Azure DevOps is offered only through the fork's flag gate. */
+export const TRIGGER_SOURCES = ALL_TRIGGER_SOURCES.filter(
+  (source) => source !== AZURE_DEVOPS_TRIGGER_SOURCE,
+);
 
 /** The scope operators a template offers, e.g. PagerDuty's service name `contains`. */
 export function triggerScopeOperators(source: TriggerSource): TriggerScopeOperator[] {
@@ -795,7 +800,7 @@ function slackWorkerPostingInstructions(linkBack: boolean, sessionLink: string):
 
 /** Whether `prompt` begins like a prompt rendered from a trigger template. */
 function startsLikeTemplatePrompt(prompt: string): boolean {
-  return TRIGGER_SOURCES.some((source) =>
+  return ALL_TRIGGER_SOURCES.some((source) =>
     prompt.startsWith(`This automation watches ${triggerServiceName(source)} `),
   );
 }
@@ -1074,13 +1079,15 @@ export function isTriggerPrompt(prompt: string): boolean {
 /** The service a rendered trigger prompt watches, from its opening line; null otherwise. */
 export function triggerPromptSource(prompt: string): TriggerSource | null {
   const body = stripTriggerHeader(prompt);
-  return TRIGGER_SOURCES.find((source) => body.startsWith(triggerPromptOpening(source))) ?? null;
+  return (
+    ALL_TRIGGER_SOURCES.find((source) => body.startsWith(triggerPromptOpening(source))) ?? null
+  );
 }
 
 /** Whether a trigger prompt sends every match to one task session. */
 export function isTaskSessionTriggerPrompt(prompt: string): boolean {
   const body = stripTriggerHeader(prompt);
-  return TRIGGER_SOURCES.some((source) => body.startsWith(taskSessionPromptOpening(source)));
+  return ALL_TRIGGER_SOURCES.some((source) => body.startsWith(taskSessionPromptOpening(source)));
 }
 
 /** Who each worker session is and where it starts. */
@@ -1255,7 +1262,7 @@ export function decodeTriggerPrompt(prompt: string): TriggerConfig | null {
   } catch {
     return null;
   }
-  if (!isRecord(raw) || !TRIGGER_SOURCES.includes(raw.source as TriggerSource)) return null;
+  if (!isRecord(raw) || !ALL_TRIGGER_SOURCES.includes(raw.source as TriggerSource)) return null;
   const source = raw.source as TriggerSource;
   const template = TRIGGER_TEMPLATES[source];
   const {

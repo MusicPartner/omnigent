@@ -13,6 +13,7 @@ import {
   encodeTriggerPrompt,
   isTriggerPrompt,
   renderTriggerPrompt,
+  ALL_TRIGGER_SOURCES,
   TRIGGER_SOURCES,
   triggerMcpService,
   triggerPromptSource,
@@ -43,20 +44,20 @@ describe("offeredTriggerSources", () => {
   const flagOn = { ...FALLBACK_SERVER_INFO, features: { azure_devops_server: true } };
 
   it("hides the Azure DevOps source while its flag is off, and shows it when on", () => {
-    expect(offeredTriggerSources(TRIGGER_SOURCES, "loading", null)).not.toContain("azure_devops");
-    expect(offeredTriggerSources(TRIGGER_SOURCES, flagOn, null)).toContain("azure_devops");
+    expect(offeredTriggerSources(ALL_TRIGGER_SOURCES, "loading", null)).not.toContain(
+      "azure_devops",
+    );
+    expect(offeredTriggerSources(ALL_TRIGGER_SOURCES, flagOn, null)).toContain("azure_devops");
   });
 
   it("keeps the source of an automation being edited even while the flag is off", () => {
-    expect(offeredTriggerSources(TRIGGER_SOURCES, "loading", "azure_devops")).toContain(
+    expect(offeredTriggerSources(ALL_TRIGGER_SOURCES, "loading", "azure_devops")).toContain(
       "azure_devops",
     );
   });
 
   it("offers the upstream sources unchanged with the flag off", () => {
-    expect(offeredTriggerSources(TRIGGER_SOURCES, "loading", null)).toEqual(
-      TRIGGER_SOURCES.filter((source) => source !== "azure_devops"),
-    );
+    expect(offeredTriggerSources(ALL_TRIGGER_SOURCES, "loading", null)).toEqual(TRIGGER_SOURCES);
   });
 });
 
@@ -113,7 +114,8 @@ describe("compileAzureDevOpsWiql", () => {
 
 describe("azure devops trigger prompts", () => {
   it("registers the Azure DevOps source with its template and service name", () => {
-    expect(TRIGGER_SOURCES).toContain("azure_devops");
+    expect(ALL_TRIGGER_SOURCES).toContain("azure_devops");
+    expect(TRIGGER_SOURCES).not.toContain("azure_devops");
     expect(AZURE_DEVOPS_TRIGGER_TEMPLATE.title).toBe("Azure DevOps");
     expect(triggerServiceName("azure_devops")).toBe("Azure DevOps");
   });

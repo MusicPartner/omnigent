@@ -92,7 +92,7 @@ import {
   renderTriggerPrompt,
   splitTriggerPrompt,
   syncTriggerWorkflowId,
-  TRIGGER_SOURCES,
+  ALL_TRIGGER_SOURCES,
   stripTriggerHeader,
   TRIGGER_TEMPLATES,
   triggerFieldsComplete,
@@ -201,7 +201,10 @@ const AUTOMATION_ADVANCED_CONTROL_TRIGGER_CLASS_NAME = `${AUTOMATION_CONTROL_TRI
 const OVERLAP_MODES: readonly ScheduledTaskOverlapMode[] = ["allow", "skip", "queue"];
 
 type AutomationTriggerType = "schedule" | TriggerSource;
-const AUTOMATION_TRIGGER_TYPES: readonly AutomationTriggerType[] = ["schedule", ...TRIGGER_SOURCES];
+const AUTOMATION_TRIGGER_TYPES: readonly AutomationTriggerType[] = [
+  "schedule",
+  ...ALL_TRIGGER_SOURCES,
+];
 
 /** A Trigger type option: the integration's brand mark, or a clock for a schedule. */
 function TriggerTypeOption({ type }: { type: AutomationTriggerType }) {
@@ -2181,7 +2184,7 @@ function ScheduledTaskDialogContent({
                             <PickerSectionHeader>Trigger type</PickerSectionHeader>
                             {offeredTriggerSources(
                               editedTriggerSource !== null
-                                ? TRIGGER_SOURCES
+                                ? ALL_TRIGGER_SOURCES
                                 : AUTOMATION_TRIGGER_TYPES,
                               info,
                               editedTriggerSource,
