@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-324 patches on 138 upstream modules.
+326 patches on 138 upstream modules.
 
 ## `omnigent._platform`
 
@@ -365,6 +365,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `HostProcess._spawn_runner_proc` | `windows_text_encoding.py` | give spawned runners a hidden console so their children cannot retitle the host's tab |
 | `HostProcess._handle_remove_worktree` | `windows_processes.py` | mark runners stopped by worktree cleanup as intentional exits |
 | `HostProcess.run` | `windows_runner_pool.py` | keep a pool of idle runner processes for the life of the host loop |
+| `HostProcess._dispatch_host_frame` | `central_settings.host.py` | apply the server's central settings frame in the host process |
 
 ## `omnigent.host.frames`
 
@@ -373,6 +374,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `HOST_CAPABILITIES` | `server_sessions.py` | advertise that this host stamps the server's Azure DevOps Server config and ACP all-tools setting into runners, and on Windows that its OS shell runs PowerShell |
 | `_encode_payload` | `server_runner_settings.py` | send the server's runner settings on every launch-runner frame |
 | `_decode_launch_runner` | `server_runner_settings.py` | keep the server's runner settings from a launch-runner frame for its runner |
+| `decode_host_frame` | `central_settings.host.py` | accept the server's central settings frame on hosts that advertise the capability |
 
 ## `omnigent.host.git_worktree`
 

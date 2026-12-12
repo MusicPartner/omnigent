@@ -1,0 +1,431 @@
+"""Central settings: each setting's precedence, its value rules, pins, and the server view."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from omnigent._fork.central_settings import registry, state
+from omnigent._fork.central_settings.registry import ENFORCED, HOST_DECIDES
+from omnigent.server.feature_flags import Feature
+
+
+@dataclass(frozen=True)
+class _StoredRow:
+    mode: str
+    value: Any
+
+
+class _FakeStore:
+    """Stands in for the database store: rows by name, no caching."""
+
+    def __init__(self, rows: dict[str, _StoredRow] | None = None) -> None:
+        self.rows: dict[str, Any] = dict(rows or {})
+        self.writes: list[tuple[str, str, Any]] = []
+
+    def read_all(self) -> dict[str, Any]:
+        return dict(self.rows)
+
+    def write(
+        self, name: str, *, mode: str, value: object, actor: str | None, require_admin: bool
+    ) -> Any:
+        self.writes.append((name, mode, value))
+        previous = self.rows.get(name)
+        self.rows[name] = _FakeRow(mode, value)
+        return previous
+
+
+@dataclass(frozen=True)
+class _FakeRow:
+    mode: str
+    value: Any
+    updated_by: str | None = None
+    updated_at: str = ""
+
+
+def _all_on(_feature: Feature) -> bool:
+    return True
+
+
+@pytest.fixture(autouse=True)
+def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[None]:
+    for name in (
+        "OMNIGENT_FEATURES",
+        "OMNIGENT_SERVER_OUTBOUND_PRIVACY",
+        "OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS",
+        "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER",
+        "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "state"))
+    state.configure_server(None)
+    state._applied = None
+    yield
+    state.configure_server(None)
+    state._applied = None
+
+
+# resolve: one precedence rule per setting, checked on its own.
+
+
+@pytest.mark.parametrize(
+    ("name", "central", "local", "expected"),
+    [
+        # Privacy is stricter-locally: a host may keep privacy on, never turn it off.
+        ("outbound_privacy", None, False, False),
+        ("outbound_privacy", None, True, True),
+        ("outbound_privacy", True, False, True),
+        ("outbound_privacy", False, True, True),
+        ("outbound_privacy", False, False, False),
+        # Fail-closed works the same way.
+        ("credentials_fail_closed", True, False, True),
+        ("credentials_fail_closed", None, False, False),
+        # The Copilot policy and the secret tool take the enforced value outright.
+        ("acp_policy_all_tools", True, False, True),
+        ("acp_policy_all_tools", False, True, False),
+        ("acp_policy_all_tools", None, True, True),
+        ("request_secret", False, True, False),
+        ("request_secret", True, False, True),
+    ],
+)
+def test_resolve_bool_settings(
+    name: str, central: bool | None, local: bool, expected: bool
+) -> None:
+    assert registry.effective_value(name, local, central) is expected
+
+
+@pytest.mark.parametrize(
+    ("central", "local", "expected"),
+    [
+        (None, ("a.example.com",), ("a.example.com",)),
+        (("b.example.com",), ("a.example.com",), ("a.example.com", "b.example.com")),
+        (("a.example.com",), ("a.example.com",), ("a.example.com",)),
+        ((), ("a.example.com",), ("a.example.com",)),
+    ],
+)
+def test_resolve_host_list_is_a_union_when_enforced(
+    central: tuple[str, ...] | None, local: tuple[str, ...], expected: tuple[str, ...]
+) -> None:
+    assert registry.effective_value("azure_devops_server", local, central) == expected
+
+
+def test_setting_names_are_the_five_known_settings() -> None:
+    assert [setting.name for setting in registry.SETTINGS] == [
+        "outbound_privacy",
+        "acp_policy_all_tools",
+        "azure_devops_server",
+        "credentials_fail_closed",
+        "request_secret",
+    ]
+    assert registry.setting_named("runner_pool") is None
+
+
+def test_only_outbound_privacy_and_the_host_list_reach_hosts() -> None:
+    delivered = {setting.name for setting in registry.SETTINGS if setting.host_delivered}
+    assert delivered == {"outbound_privacy", "azure_devops_server"}
+
+
+# normalize, wire and environment forms
+
+
+@pytest.mark.parametrize("value", [1, "true", None])
+def test_bool_setting_rejects_non_booleans(value: object) -> None:
+    with pytest.raises(ValueError):
+        registry.setting_named("acp_policy_all_tools").normalize(value)  # type: ignore[union-attr]
+
+
+def test_allowed_values_limit_the_enforced_choice() -> None:
+    privacy = registry.setting_named("outbound_privacy")
+    assert privacy is not None
+    assert privacy.normalize(True) is True
+    with pytest.raises(ValueError):
+        privacy.normalize(False)
+
+
+def test_host_list_accepts_a_list_or_a_comma_string() -> None:
+    hosts = registry.setting_named("azure_devops_server")
+    assert hosts is not None
+    assert hosts.normalize(" Dev.example.com , dev.example.com,tools.example.org ") == (
+        "dev.example.com",
+        "tools.example.org",
+    )
+    assert hosts.normalize(["A.example.com"]) == ("a.example.com",)
+    with pytest.raises(ValueError):
+        hosts.normalize(5)
+
+
+@pytest.mark.parametrize("name", ["acp_policy_all_tools", "outbound_privacy"])
+def test_bool_wire_and_environment_round_trip(name: str) -> None:
+    setting = registry.setting_named(name)
+    assert setting is not None
+    assert setting.to_wire(True) is True
+    assert setting.from_wire(False) is False
+    assert setting.from_wire("yes") is None
+    assert setting.env_text(True) == "1"
+    assert setting.env_text(False) == "0"
+    assert setting.from_env("1") is True
+    assert setting.from_env("0") is False
+    assert setting.from_env("maybe") is None
+
+
+def test_host_list_wire_is_the_server_stamp_object() -> None:
+    hosts = registry.setting_named("azure_devops_server")
+    assert hosts is not None
+    wire = hosts.to_wire(("devops.example.com/tfs",))
+    assert wire == {"enabled": True, "hosts": ["devops.example.com/tfs"]}
+    assert hosts.from_wire(wire) == ("devops.example.com/tfs",)
+    assert hosts.from_wire({"enabled": False, "hosts": ["a.example.com"]}) is None
+    assert hosts.from_wire("not an object") is None
+    assert hosts.env_text(("devops.example.com/tfs",)) == (
+        '{"enabled": true, "hosts": ["devops.example.com/tfs"]}'
+    )
+    assert hosts.from_env("garbage") is None
+
+
+# pins: config and environment
+
+
+def test_legacy_config_keys_pin_their_settings() -> None:
+    pins = state.load_pins(
+        {"acp_policy": {"all_tools": True}, "azure_devops": {"server_hosts": ["dev.example.com"]}},
+        {},
+    )
+    assert pins["acp_policy_all_tools"] == state.Pin(
+        ENFORCED, True, "set by the server configuration (acp_policy.all_tools)"
+    )
+    assert pins["azure_devops_server"].value == ("dev.example.com",)
+    assert "outbound_privacy" not in pins
+
+
+def test_a_null_or_empty_legacy_key_pins_nothing() -> None:
+    assert state.load_pins({"acp_policy": {"all_tools": None}}, {}) == {}
+    assert state.load_pins({"azure_devops": {"server_hosts": []}}, {}) == {}
+
+
+def test_the_environment_host_list_wins_over_the_config_key() -> None:
+    pins = state.load_pins(
+        {"azure_devops": {"server_hosts": ["config.example.com"]}},
+        {"OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS": "env.example.com"},
+    )
+    assert pins["azure_devops_server"].value == ("env.example.com",)
+    assert pins["azure_devops_server"].reason == (
+        "set by the server environment (OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS)"
+    )
+
+
+def test_a_blank_environment_host_list_falls_back_to_the_config_key() -> None:
+    pins = state.load_pins(
+        {"azure_devops": {"server_hosts": ["config.example.com"]}},
+        {"OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS": "  "},
+    )
+    assert pins["azure_devops_server"].value == ("config.example.com",)
+
+
+def test_new_style_pin_can_fix_host_decides_or_enforce_a_value() -> None:
+    pins = state.load_pins(
+        {
+            "central_settings": {
+                "outbound_privacy": True,
+                "request_secret": {"mode": HOST_DECIDES},
+            }
+        },
+        {},
+    )
+    assert pins["outbound_privacy"].mode == ENFORCED
+    assert pins["request_secret"] == state.Pin(
+        HOST_DECIDES, None, "set by the server configuration (central_settings.request_secret)"
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"acp_policy": {"all_tools": "yes"}},
+        {"central_settings": "oops"},
+        {"central_settings": {"outbound_privacy": False}},
+        {"central_settings": {"request_secret": {"mode": "elsewhere"}}},
+        {"central_settings": {"request_secret": {"mode": ENFORCED}}},
+        {"central_settings": {"acp_policy_all_tools": True}, "acp_policy": {"all_tools": True}},
+    ],
+)
+def test_invalid_pins_raise_so_the_server_does_not_start(config: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        state.load_pins(config, {})
+
+
+# the server view
+
+
+def _view(
+    *,
+    store: Any | None = None,
+    flags: Any = _all_on,
+    config: dict[str, object] | None = None,
+    environ: dict[str, str] | None = None,
+) -> state.CentralSettings:
+    return state.build_central_settings(
+        config=config or {},
+        environ=environ or {},
+        store=store,
+        feature_enabled=flags,
+    )
+
+
+def test_the_store_value_is_enforced_only_when_the_mode_says_so() -> None:
+    store = _FakeStore(
+        {
+            "acp_policy_all_tools": _FakeRow(ENFORCED, True),
+            "request_secret": _FakeRow(HOST_DECIDES, True),
+        }
+    )
+    central = _view(store=store)
+    assert central.enforced_value("acp_policy_all_tools") is True
+    assert central.enforced_value("request_secret") is None
+    assert central.enforced_value("credentials_fail_closed") is None
+
+
+def test_a_pin_beats_the_stored_value() -> None:
+    store = _FakeStore({"acp_policy_all_tools": _FakeRow(ENFORCED, False)})
+    central = _view(store=store, config={"acp_policy": {"all_tools": True}})
+    assert central.enforced_value("acp_policy_all_tools") is True
+
+
+def test_nothing_is_enforced_while_the_feature_is_off() -> None:
+    store = _FakeStore({"acp_policy_all_tools": _FakeRow(ENFORCED, True)})
+    central = _view(store=store, flags=lambda feature: False)
+    assert central.enforced_value("acp_policy_all_tools") is None
+    assert central.any_enabled() is False
+    assert central.host_values() == {}
+
+
+def test_host_values_hold_only_the_enforced_host_delivered_settings() -> None:
+    store = _FakeStore(
+        {
+            "outbound_privacy": _FakeRow(ENFORCED, True),
+            "acp_policy_all_tools": _FakeRow(ENFORCED, True),
+            "azure_devops_server": _FakeRow(ENFORCED, ["devops.example.com/tfs"]),
+        }
+    )
+    assert _view(store=store).host_values() == {
+        "outbound_privacy": True,
+        "azure_devops_server": ["devops.example.com/tfs"],
+    }
+
+
+def test_current_reports_the_pin_and_the_default_when_nothing_is_stored() -> None:
+    central = _view(store=_FakeStore(), config={"central_settings": {"outbound_privacy": True}})
+    privacy = registry.setting_named("outbound_privacy")
+    hosts = registry.setting_named("azure_devops_server")
+    assert privacy is not None and hosts is not None
+    mode, value, pin = central.current(privacy)
+    assert (mode, value) == (ENFORCED, True)
+    assert pin is not None
+    assert central.current(hosts) == (HOST_DECIDES, (), None)
+
+
+def test_set_value_stores_normalized_and_logs_the_change(caplog: pytest.LogCaptureFixture) -> None:
+    store = _FakeStore()
+    central = _view(store=store)
+    with caplog.at_level(logging.INFO, logger="omnigent._fork.central_settings.state"):
+        central.set_value(
+            "azure_devops_server",
+            mode=ENFORCED,
+            value=" Dev.example.com,dev.example.com ",
+            actor="admin-1",
+            require_admin=True,
+        )
+    assert store.writes == [("azure_devops_server", ENFORCED, ["dev.example.com"])]
+    assert any(
+        "central setting azure_devops_server changed by admin-1" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error"),
+    [
+        ({"name": "runner_pool", "mode": ENFORCED, "value": True}, state.UnknownSettingError),
+        ({"name": "outbound_privacy", "mode": "maybe", "value": True}, state.InvalidSettingError),
+        (
+            {"name": "outbound_privacy", "mode": ENFORCED, "value": False},
+            state.InvalidSettingError,
+        ),
+        ({"name": "request_secret", "mode": ENFORCED, "value": "on"}, state.InvalidSettingError),
+    ],
+)
+def test_set_value_rejects_unknown_modes_and_values(
+    kwargs: dict[str, Any], error: type[Exception]
+) -> None:
+    central = _view(store=_FakeStore())
+    with pytest.raises(error):
+        central.set_value(
+            kwargs["name"],
+            mode=kwargs["mode"],
+            value=kwargs["value"],
+            actor=None,
+            require_admin=False,
+        )
+
+
+def test_set_value_refuses_a_pinned_setting() -> None:
+    central = _view(store=_FakeStore(), config={"acp_policy": {"all_tools": True}})
+    with pytest.raises(state.PinnedSettingError, match=r"acp_policy\.all_tools"):
+        central.set_value(
+            "acp_policy_all_tools", mode=HOST_DECIDES, value=False, actor=None, require_admin=False
+        )
+
+
+def test_set_value_without_a_database_says_so() -> None:
+    central = _view(store=None)
+    with pytest.raises(state.StoreUnavailableError):
+        central.set_value(
+            "request_secret", mode=ENFORCED, value=True, actor=None, require_admin=False
+        )
+
+
+def test_a_pin_with_the_feature_off_is_warned_about(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="omnigent._fork.central_settings.state"):
+        _view(flags=lambda feature: False, config={"acp_policy": {"all_tools": True}})
+    assert "pinned but its feature acp_policy_all_tools is off" in caplog.text
+
+
+# what a process applies
+
+
+def test_the_server_view_decides_in_the_server_process() -> None:
+    _view(store=_FakeStore({"request_secret": _FakeRow(ENFORCED, True)}))
+    assert state.central_value("request_secret") is True
+
+
+def test_a_runner_reads_its_launch_stamp() -> None:
+    environ = {"OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS": "0"}
+    assert state.central_value("acp_policy_all_tools", environ) is False
+    assert state.central_value("acp_policy_all_tools", {}) is None
+
+
+def test_a_host_keeps_the_values_it_applied_for_the_next_start() -> None:
+    state.apply_host_values({"outbound_privacy": True, "request_secret": True})
+    assert state.applied_values() == {"outbound_privacy": True}
+    state._applied = None  # a fresh process reads the state file
+    assert state.central_value("outbound_privacy") is True
+    assert state.central_value("request_secret") is None
+
+
+def test_an_unreadable_state_file_applies_nothing(tmp_path: Any) -> None:
+    path = tmp_path / "state" / state.APPLIED_FILE_NAME
+    path.parent.mkdir(parents=True)
+    path.write_text("{not json", encoding="utf-8")
+    assert state.central_value("outbound_privacy") is None
+
+
+def test_an_invalid_kept_value_is_skipped(tmp_path: Any) -> None:
+    path = tmp_path / "state" / state.APPLIED_FILE_NAME
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '{"settings": {"outbound_privacy": false, "azure_devops_server": ["a.example.com"]}}'
+    )
+    assert state.applied_values() == {"azure_devops_server": ("a.example.com",)}

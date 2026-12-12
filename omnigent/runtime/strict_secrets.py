@@ -119,10 +119,13 @@ def _stored_key_refs() -> dict[str, Callable[[], str | None]]:
 
 
 def stored_keys_fail_closed() -> bool:
-    """Whether the ``credentials_fail_closed`` release feature is on in this process."""
+    """Whether ``credentials_fail_closed`` applies here: the central value, else the local flag."""
+    from omnigent._fork.central_settings import registry, state
     from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
-    return resolve_feature_flags().enabled(Feature.CREDENTIALS_FAIL_CLOSED)
+    local = resolve_feature_flags().enabled(Feature.CREDENTIALS_FAIL_CLOSED)
+    central = state.central_value("credentials_fail_closed")
+    return bool(registry.effective_value("credentials_fail_closed", local, central))
 
 
 def require_harness_key(spec: Any, harness: str) -> None:

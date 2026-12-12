@@ -1,0 +1,368 @@
+"""Central settings reach runners through the launch stamp and hosts through their own frame.
+
+Covers the launch stamp (old keys unchanged, new keys added, nothing while off), the host
+frame (decode, apply, push only to capable hosts), the readers that follow the central value,
+and the Azure DevOps Server list in the host process.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from omnigent._fork import server_runner_settings as runner_settings
+from omnigent._fork.central_settings import host, registry, state
+from omnigent._fork.central_settings.registry import ENFORCED, HOST_DECIDES
+from omnigent.git_providers import azure_devops_server_config as ado_config
+from omnigent.host import frames
+from omnigent.inner import acp_policy_server_setting as acp_setting
+from omnigent.runtime import strict_secrets
+from omnigent.server.feature_flags import Feature
+
+PRIVACY_ENV = "OMNIGENT_SERVER_OUTBOUND_PRIVACY"
+HOSTS_ENV = "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER"
+ACP_ENV = "OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS"
+SECRET_ENV = "OMNIGENT_SERVER_REQUEST_SECRET"
+FAIL_CLOSED_ENV = "OMNIGENT_SERVER_CREDENTIALS_FAIL_CLOSED"
+HTTPS_REMOTE = "https://devops.example.com/Coll/Proj/_git/Repo"
+
+
+class _Store:
+    def __init__(self, rows: dict[str, Any]) -> None:
+        self.rows = rows
+        self.reads = 0
+
+    def read_all(self) -> dict[str, Any]:
+        self.reads += 1
+        return dict(self.rows)
+
+    def write(self, *args: Any, **kwargs: Any) -> None:
+        raise AssertionError("delivery tests never write")
+
+
+def _row(mode: str, value: Any) -> SimpleNamespace:
+    return SimpleNamespace(mode=mode, value=value, updated_by=None, updated_at="")
+
+
+@pytest.fixture(autouse=True)
+def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    for name in (
+        "OMNIGENT_FEATURES",
+        PRIVACY_ENV,
+        ACP_ENV,
+        HOSTS_ENV,
+        SECRET_ENV,
+        FAIL_CLOSED_ENV,
+        "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "state"))
+    state.configure_server(None)
+    state._applied = None
+    runner_settings._pending.clear()
+    yield
+    state.configure_server(None)
+    state._applied = None
+    runner_settings._pending.clear()
+
+
+def _serve(
+    rows: dict[str, Any] | None = None,
+    *,
+    features: frozenset[Feature] = frozenset(),
+    config: dict[str, object] | None = None,
+) -> state.CentralSettings:
+    return state.build_central_settings(
+        config=config or {},
+        environ={},
+        store=_Store(rows or {}),  # type: ignore[arg-type]
+        feature_enabled=lambda feature: feature in features,
+    )
+
+
+def _launch_payload() -> dict[str, Any]:
+    return {"kind": "host.launch_runner", "binding_token": "tok-1", "harness": "claude-sdk"}
+
+
+# launch stamp
+
+
+def test_a_launch_frame_carries_nothing_while_every_feature_is_off() -> None:
+    store = _Store({"outbound_privacy": _row(ENFORCED, True)})
+    state.build_central_settings(
+        config={"acp_policy": {"all_tools": True}},
+        environ={},
+        store=store,  # type: ignore[arg-type]
+        feature_enabled=lambda feature: False,
+    )
+    payload = _launch_payload()
+    runner_settings.add_to_launch_payload(payload)
+    assert payload == _launch_payload()
+    assert store.reads == 0
+
+
+def test_a_launch_frame_carries_each_enforced_value_in_its_wire_form() -> None:
+    _serve(
+        {
+            "outbound_privacy": _row(ENFORCED, True),
+            "acp_policy_all_tools": _row(ENFORCED, False),
+            "azure_devops_server": _row(ENFORCED, ["devops.example.com/tfs"]),
+            "request_secret": _row(HOST_DECIDES, True),
+        },
+        features=frozenset(
+            {
+                Feature.OUTBOUND_PRIVACY,
+                Feature.ACP_POLICY_ALL_TOOLS,
+                Feature.AZURE_DEVOPS_SERVER,
+                Feature.REQUEST_SECRET,
+            }
+        ),
+    )
+    payload = _launch_payload()
+    runner_settings.add_to_launch_payload(payload)
+    assert payload["outbound_privacy"] is True
+    assert payload["acp_policy_all_tools"] is False
+    assert payload["azure_devops_server"] == {"enabled": True, "hosts": ["devops.example.com/tfs"]}
+    assert "request_secret" not in payload
+
+
+def test_a_launch_frame_keeps_keys_the_payload_already_has() -> None:
+    _serve(
+        {"outbound_privacy": _row(ENFORCED, True)}, features=frozenset({Feature.OUTBOUND_PRIVACY})
+    )
+    payload = {**_launch_payload(), "outbound_privacy": False}
+    runner_settings.add_to_launch_payload(payload)
+    assert payload["outbound_privacy"] is False
+
+
+def test_the_runner_environment_gets_each_value_once_and_then_forgets_it() -> None:
+    frame = {
+        **_launch_payload(),
+        "outbound_privacy": True,
+        "acp_policy_all_tools": False,
+        "azure_devops_server": {"enabled": True, "hosts": ["devops.example.com/tfs"]},
+        "request_secret": True,
+    }
+    runner_settings.remember("tok-1", frame)
+    env = runner_settings.take("tok-1")
+    assert env == {
+        PRIVACY_ENV: "1",
+        ACP_ENV: "0",
+        HOSTS_ENV: '{"enabled": true, "hosts": ["devops.example.com/tfs"]}',
+        SECRET_ENV: "1",
+    }
+    assert runner_settings.take("tok-1") == {}
+
+
+def test_malformed_values_and_other_tokens_get_nothing() -> None:
+    runner_settings.remember(
+        "tok-2",
+        {**_launch_payload(), "outbound_privacy": "yes", "azure_devops_server": {"hosts": []}},
+    )
+    assert runner_settings.take("tok-2") == {}
+    assert runner_settings.take("tok-unknown") == {}
+    assert runner_settings.take(None) == {}
+
+
+def test_the_host_advertises_the_central_capability_with_the_old_ones() -> None:
+    capabilities = runner_settings.advertise_capability([])
+    assert set(capabilities) == {
+        registry.CAP_CENTRAL_SETTINGS,
+        registry.CAP_AZURE_DEVOPS_SERVER,
+        registry.CAP_ACP_POLICY_ALL_TOOLS,
+    }
+
+
+# host frame
+
+
+def test_the_host_frame_round_trips_and_skips_settings_hosts_do_not_take() -> None:
+    text = host.encode_frame(
+        host.HostCentralSettingsFrame(
+            {
+                "outbound_privacy": True,
+                "request_secret": True,
+                "azure_devops_server": ["a.example.com"],
+            }
+        )
+    )
+    frame = host.wrap_decode_host_frame(frames.decode_host_frame)(text)
+    assert isinstance(frame, host.HostCentralSettingsFrame)
+    assert frame.settings == {"outbound_privacy": True, "azure_devops_server": ("a.example.com",)}
+
+
+def test_other_frames_take_the_original_decode_path() -> None:
+    decode = host.wrap_decode_host_frame(frames.decode_host_frame)
+    with pytest.raises(ValueError, match="unknown host frame kind"):
+        decode(json.dumps({"kind": "host.no_such_frame"}))
+    with pytest.raises(ValueError):
+        decode("not json")
+
+
+def test_a_frame_with_a_bad_value_is_refused() -> None:
+    with pytest.raises(ValueError):
+        host.decode_frame_object(
+            {"kind": host.HOST_FRAME_KIND, "settings": {"outbound_privacy": False}}
+        )
+    with pytest.raises(ValueError, match="must be an object"):
+        host.decode_frame_object({"kind": host.HOST_FRAME_KIND, "settings": []})
+
+
+@dataclass
+class _HostProcess:
+    seen: list[object] = field(default_factory=list)
+
+    async def _dispatch_host_frame(self, *args: Any, **kwargs: Any) -> None:
+        self.seen.append(args)
+
+
+@pytest.mark.asyncio
+async def test_the_host_applies_its_frame_and_passes_every_other_frame_on() -> None:
+    original = _HostProcess._dispatch_host_frame
+    dispatch = host.wrap_dispatch_host_frame(original)
+    process = _HostProcess()
+    await dispatch(process, object(), host.HostCentralSettingsFrame({"outbound_privacy": True}))
+    assert process.seen == []
+    assert state.central_value("outbound_privacy") is True
+
+    other = SimpleNamespace(kind="chrome")
+    await dispatch(process, object(), other)
+    assert len(process.seen) == 1
+    assert dispatch.__name__ == original.__name__
+
+
+def test_a_host_is_pushed_the_values_only_when_it_advertises_the_capability() -> None:
+    central = _serve(
+        {"outbound_privacy": _row(ENFORCED, True)},
+        features=frozenset({Feature.OUTBOUND_PRIVACY}),
+    )
+    capable = SimpleNamespace(
+        hello=SimpleNamespace(capabilities=[registry.CAP_CENTRAL_SETTINGS]),
+        sent=[],
+        enqueue=lambda data, **_: capable.sent.append(data),
+    )
+    older = SimpleNamespace(
+        hello=SimpleNamespace(capabilities=[]), sent=[], enqueue=lambda data, **_: None
+    )
+    host.push_to_host(central, capable)
+    host.push_to_host(central, older)
+    assert len(capable.sent) == 1
+    assert json.loads(capable.sent[0])["settings"] == {"outbound_privacy": True}
+
+
+def test_nothing_is_pushed_while_every_feature_is_off() -> None:
+    central = _serve({"outbound_privacy": _row(ENFORCED, True)}, features=frozenset())
+    sent: list[str] = []
+    conn = SimpleNamespace(
+        hello=SimpleNamespace(capabilities=[registry.CAP_CENTRAL_SETTINGS]),
+        enqueue=sent.append,
+    )
+    host.push_to_host(central, conn)
+    assert sent == []
+
+
+# readers follow the central value
+
+
+def test_outbound_privacy_follows_an_enforced_central_value_on_every_process() -> None:
+    from omnigent._fork.outbound_privacy import outbound_privacy_enabled
+
+    assert outbound_privacy_enabled() is False
+    state.apply_host_values({"outbound_privacy": True})
+    assert outbound_privacy_enabled() is True
+    state.apply_host_values({})
+    assert outbound_privacy_enabled() is False
+
+
+def test_a_runner_follows_its_stamped_privacy_value_even_with_its_own_flag_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent._fork.outbound_privacy import outbound_privacy_enabled
+
+    monkeypatch.setenv(PRIVACY_ENV, "1")
+    assert outbound_privacy_enabled() is True
+    # Privacy is stricter locally: an enforced "off" cannot turn off a host whose flag is on.
+    monkeypatch.setenv(PRIVACY_ENV, "0")
+    monkeypatch.setenv("OMNIGENT_FEATURES", "outbound_privacy")
+    assert outbound_privacy_enabled() is True
+
+
+def test_the_server_applies_its_own_privacy_value_with_its_feature_on() -> None:
+    from omnigent._fork.outbound_privacy import outbound_privacy_enabled
+
+    _serve(
+        {"outbound_privacy": _row(ENFORCED, True)}, features=frozenset({Feature.OUTBOUND_PRIVACY})
+    )
+    assert outbound_privacy_enabled() is True
+
+
+def test_fail_closed_and_the_secret_tool_follow_their_stamped_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.inner import request_secret_tool
+
+    monkeypatch.setenv(FAIL_CLOSED_ENV, "1")
+    assert strict_secrets.stored_keys_fail_closed() is True
+    monkeypatch.setenv(SECRET_ENV, "1")
+    request_secret_tool.enabled.cache_clear()
+    assert request_secret_tool.enabled() is True
+    request_secret_tool.enabled.cache_clear()
+    # An enforced "off" wins over this process's own flag.
+    monkeypatch.setenv(SECRET_ENV, "0")
+    monkeypatch.setenv("OMNIGENT_FEATURES", "request_secret")
+    request_secret_tool.enabled.cache_clear()
+    assert request_secret_tool.enabled() is False
+    request_secret_tool.enabled.cache_clear()
+
+
+def test_the_copilot_policy_follows_the_stamp_over_the_host_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(ACP_ENV, "0")
+    assert acp_setting.resolve(host_flag_on=True) is False
+    monkeypatch.delenv(ACP_ENV)
+    assert acp_setting.resolve(host_flag_on=True) is True
+
+
+# the Azure DevOps Server list in the host process
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    """A committed checkout whose origin is a Server remote; no network is used."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "remote", "add", "origin", HTTPS_REMOTE], cwd=root, check=True)
+    identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    subprocess.run(
+        ["git", *identity, "commit", "-q", "--allow-empty", "-m", "init"], cwd=root, check=True
+    )
+    return root
+
+
+def test_the_host_info_op_reports_a_server_remote_as_azure_devops_once_it_holds_the_list(
+    repository: Path,
+) -> None:
+    from omnigent.runner.pr_resource import pr_info
+
+    assert pr_info(str(repository))["provider"] == "github"
+
+    state.apply_host_values({"azure_devops_server": ("devops.example.com",)})
+    assert ado_config.server_stamp() is not None
+    assert pr_info(str(repository))["provider"] == "azure_devops"
+
+
+def test_the_host_info_op_reads_the_list_kept_from_the_last_start(repository: Path) -> None:
+    from omnigent.runner.pr_resource import pr_info
+
+    state.apply_host_values({"azure_devops_server": ("devops.example.com",)})
+    state._applied = None  # a fresh host or CLI process reads the state file
+    assert pr_info(str(repository))["provider"] == "azure_devops"

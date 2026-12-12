@@ -124,7 +124,7 @@ OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS=devops.example.com/tfs,tools.example.or
   (or `-azure_devops_server`) wins over the server's value for that host.
 - Hosts that predate this setting ignore the server's list and need the variable and the
   feature as before. Admin settings > General shows the configured hosts and, for each
-  connected host, whether it applies the server's list (`GET /v1/azure-devops-server`).
+  connected host, whether it applies the server's list (`GET /v1/central-settings`, the `azure_devops_server` entry).
 
 - `/prefix` is the virtual directory before the collection, usually `tfs`
   (leave it out when the server has none).

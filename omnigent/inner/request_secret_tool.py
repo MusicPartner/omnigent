@@ -76,10 +76,17 @@ TOOL_SPEC: dict[str, Any] = {
 
 @functools.cache
 def enabled() -> bool:
-    """Whether this process's ``request_secret`` release flag is on."""
+    """Whether ``request_secret`` applies here: the central value, else this process's flag.
+
+    Cached for the process, so an enforced change applies at the next runner launch.
+    """
+    from omnigent._fork.central_settings import registry, state
     from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
-    return resolve_feature_flags(os.environ).enabled(Feature.REQUEST_SECRET)
+    local = resolve_feature_flags(os.environ).enabled(Feature.REQUEST_SECRET)
+    return bool(
+        registry.effective_value("request_secret", local, state.central_value("request_secret"))
+    )
 
 
 def is_secret_params(params: object) -> bool:

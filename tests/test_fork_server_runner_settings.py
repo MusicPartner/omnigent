@@ -11,6 +11,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent._fork import server_runner_settings as settings
+from omnigent._fork.central_settings import state
 from omnigent.git_providers import azure_devops_server_config as ado_config
 from omnigent.host.connect import _build_runner_env
 from omnigent.host.frames import (
@@ -30,18 +31,27 @@ ACP_ENV = acp_setting.STAMP_ENV_VAR
 
 @pytest.fixture(autouse=True)
 def clean_state() -> Iterator[None]:
-    ado_config.configure_server(None)
-    acp_setting.configure_server(None)
+    state.configure_server(None)
     settings._pending.clear()
     yield
-    ado_config.configure_server(None)
-    acp_setting.configure_server(None)
+    state.configure_server(None)
     settings._pending.clear()
+
+
+def _serve(*, acp: bool | None = None, hosts: tuple[str, ...] | None = None) -> None:
+    """Make this server enforce the given values, pinned by its config, with every feature on."""
+    config: dict[str, object] = {}
+    if acp is not None:
+        config["acp_policy"] = {"all_tools": acp}
+    if hosts is not None:
+        config["azure_devops"] = {"server_hosts": list(hosts)}
+    state.build_central_settings(
+        config=config, environ={}, store=None, feature_enabled=lambda feature: True
+    )
 
 
 def _configure_both() -> None:
-    ado_config.configure_server(ado_config.ServerStamp(True, ("devops.example.com/tfs",)))
-    acp_setting.configure_server(True)
+    _serve(acp=True, hosts=("devops.example.com/tfs",))
 
 
 def _frame(binding_token: str = "tok") -> HostLaunchRunnerFrame:
@@ -82,9 +92,7 @@ def test_decoded_values_reach_that_runner_environment_once() -> None:
     _configure_both()
     decode_host_frame(encode_host_frame(_frame("tok")))
     env = _runner_env("tok")
-    assert ado_config.parse_stamp(env[ADO_ENV]) == ado_config.ServerStamp(
-        True, ("devops.example.com/tfs",)
-    )
+    assert json.loads(env[ADO_ENV]) == {"enabled": True, "hosts": ["devops.example.com/tfs"]}
     assert env[ACP_ENV] == "1"
     again = _runner_env("tok")
     assert ADO_ENV not in again
@@ -107,13 +115,13 @@ def test_malformed_values_are_ignored() -> None:
 
 
 def test_a_false_value_is_still_stamped() -> None:
-    acp_setting.configure_server(False)
+    _serve(acp=False)
     decode_host_frame(encode_host_frame(_frame("tok")))
     assert _runner_env("tok")[ACP_ENV] == "0"
 
 
 def test_present_payload_keys_are_kept() -> None:
-    acp_setting.configure_server(True)
+    _serve(acp=True)
     payload: dict[str, object] = {"kind": "host.launch_runner", "acp_policy_all_tools": False}
     settings.add_to_launch_payload(payload)
     assert payload["acp_policy_all_tools"] is False
@@ -136,7 +144,7 @@ def test_pending_launches_are_capped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_two_hundred_concurrent_launches_keep_their_settings() -> None:
-    acp_setting.configure_server(True)
+    _serve(acp=True)
     for index in range(200):
         decode_host_frame(encode_host_frame(_frame(f"tok-{index}")))
     assert _runner_env("tok-0")[ACP_ENV] == "1"
@@ -175,7 +183,7 @@ def test_registry_send_text_is_gated() -> None:
 
 @pytest.mark.parametrize("harness", ["acp", "acp:copilot-cli"])
 def test_acp_launch_to_a_host_without_the_capability_is_refused(harness: str) -> None:
-    acp_setting.configure_server(True)
+    _serve(acp=True)
     sent, result = _send_launch(harness, ["azure_devops_server_config"])
     assert sent == []
     assert result is not None
@@ -196,7 +204,7 @@ def test_acp_launch_to_a_host_without_the_capability_is_refused(harness: str) ->
 def test_other_launches_reach_the_host(
     server_value: bool | None, harness: str | None, capabilities: list[str]
 ) -> None:
-    acp_setting.configure_server(server_value)
+    _serve(acp=server_value)
     sent, result = _send_launch(harness, capabilities)
     assert len(sent) == 1
     assert result is None

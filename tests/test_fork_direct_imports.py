@@ -37,6 +37,27 @@ _SEAMS: dict[str, Counter[str]] = {
     "server/routes/sessions/routes_resources.py": Counter(
         {"omnigent._fork.windows_browse_path": 1}
     ),
+    # Central settings: each reads the server, host or runner value through one
+    # ``state.central_value`` or ``registry.effective_value`` call, not a copied rule.
+    "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
+    "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
+    "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
+    "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),
+    "server/app.py": Counter(
+        {
+            "omnigent._fork.central_settings.host": 1,
+            "omnigent._fork.central_settings.state": 1,
+        }
+    ),
+    "server/fork_acp_policy_host_gate.py": Counter({"omnigent._fork.central_settings": 1}),
+    "server/routes/central_settings.py": Counter(
+        {
+            "omnigent._fork.central_settings": 1,
+            "omnigent._fork.central_settings.host": 1,
+            "omnigent._fork.central_settings.registry": 1,
+            "omnigent._fork.central_settings.state": 1,
+        }
+    ),
 }
 
 

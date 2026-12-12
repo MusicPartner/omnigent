@@ -35,10 +35,19 @@ COPILOT_PRIVACY_ENV: dict[str, str] = {"COPILOT_AUTO_UPDATE": "false"}
 
 
 def outbound_privacy_enabled() -> bool:
-    """Whether the ``outbound_privacy`` feature is on in this process, read now."""
+    """Whether outbound privacy applies in this process: the central value, else the local flag.
+
+    The local ``outbound_privacy`` flag is read now; an enforced central value overrides it.
+    """
+    from omnigent._fork.central_settings import registry, state
     from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
-    return resolve_feature_flags().enabled(Feature.OUTBOUND_PRIVACY)
+    local = resolve_feature_flags().enabled(Feature.OUTBOUND_PRIVACY)
+    return bool(
+        registry.effective_value(
+            "outbound_privacy", local, state.central_value("outbound_privacy")
+        )
+    )
 
 
 def wrap_is_disabled(original: Callable[[], bool]) -> Callable[[], bool]:

@@ -16,6 +16,7 @@ import logging
 from collections.abc import Callable, Collection
 from typing import Any
 
+from omnigent._fork.central_settings import state
 from omnigent.host.frames import HARNESS_NOT_CONFIGURED_ERROR_CODE
 from omnigent.inner import acp_policy_server_setting
 
@@ -33,7 +34,7 @@ def launch_refusal(
     :param data: The encoded frame about to be sent.
     """
     if (
-        acp_policy_server_setting.server_value() is not True
+        state.central_value(acp_policy_server_setting.SETTING_NAME) is not True
         or acp_policy_server_setting.CAP_HOST_SETTING in capabilities
         or _LAUNCH_RUNNER_KIND not in data
     ):

@@ -1,9 +1,10 @@
 """Server settings that ride the launch-runner frame into the runner's environment.
 
-The server adds each setting's value as a top-level key of the ``host.launch_runner``
-frame. The host keeps the accepted values per binding token when it decodes the frame and
-writes them into that runner's environment when it builds it. Adding a setting needs one
-:data:`SETTINGS` entry.
+The server adds each central setting's enforced value as a top-level key of the
+``host.launch_runner`` frame. The host keeps the accepted values per binding token when it
+decodes the frame and writes them into that runner's environment when it builds it. The keys
+and their wire forms come from :data:`omnigent._fork.central_settings.registry.SETTINGS`;
+a setting that is not enforced sends nothing.
 """
 
 # ruff: noqa: ARG001
@@ -11,13 +12,13 @@ writes them into that runner's environment when it builds it. Adding a setting n
 from __future__ import annotations
 
 import functools
-import json
 import logging
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from omnigent._fork.central_settings import registry, state
 from omnigent._fork.patches import Patch, register
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ class Setting:
     """One server setting sent to runners.
 
     :ivar key: Top-level key on the launch-runner frame, e.g. ``"acp_policy_all_tools"``.
-    :ivar server_value: This server's value, or ``None`` to send nothing.
+    :ivar server_value: This server's wire value, or ``None`` to send nothing.
     :ivar accept: The value a host takes from the frame, or ``None`` when malformed.
     :ivar runner_env: Runner environment entries for an accepted value.
     """
@@ -43,50 +44,36 @@ class Setting:
     runner_env: Callable[[object], dict[str, str]]
 
 
-def _azure_devops_server_value() -> object | None:
-    from omnigent.git_providers.azure_devops_server_config import server_launch_value
+def _server_wire_value(setting: registry.CentralSetting) -> Callable[[], object | None]:
+    def server_value() -> object | None:
+        value = state.central_value(setting.name)
+        return None if value is None else setting.to_wire(value)
 
-    return server_launch_value()
-
-
-def _azure_devops_server_env(value: object) -> dict[str, str]:
-    from omnigent.git_providers.azure_devops_server_config import STAMP_ENV_VAR
-
-    return {STAMP_ENV_VAR: json.dumps(value)}
+    return server_value
 
 
-def _acp_policy_server_value() -> object | None:
-    from omnigent.inner.acp_policy_server_setting import server_value
+def _runner_env(setting: registry.CentralSetting) -> Callable[[object], dict[str, str]]:
+    def runner_env(value: object) -> dict[str, str]:
+        return {setting.env_var: setting.env_text(value)}
 
-    return server_value()
-
-
-def _acp_policy_env(value: object) -> dict[str, str]:
-    from omnigent.inner.acp_policy_server_setting import STAMP_ENV_VAR, stamp_value
-
-    return {STAMP_ENV_VAR: stamp_value(bool(value))}
+    return runner_env
 
 
-SETTINGS: tuple[Setting, ...] = (
+SETTINGS: tuple[Setting, ...] = tuple(
     Setting(
-        key="azure_devops_server",
-        server_value=_azure_devops_server_value,
-        accept=lambda value: value if isinstance(value, dict) else None,
-        runner_env=_azure_devops_server_env,
-    ),
-    Setting(
-        key="acp_policy_all_tools",
-        server_value=_acp_policy_server_value,
-        accept=lambda value: value if isinstance(value, bool) else None,
-        runner_env=_acp_policy_env,
-    ),
+        key=setting.name,
+        server_value=_server_wire_value(setting),
+        accept=setting.from_wire,
+        runner_env=_runner_env(setting),
+    )
+    for setting in registry.SETTINGS
 )
 
 _pending: OrderedDict[str, dict[str, object]] = OrderedDict()
 
 
 def add_to_launch_payload(payload: dict[str, Any]) -> None:
-    """Add this server's configured values to a launch-runner payload, keeping present keys."""
+    """Add this server's enforced values to a launch-runner payload, keeping present keys."""
     if payload.get("kind") != _LAUNCH_RUNNER_KIND:
         return
     for setting in SETTINGS:
@@ -162,10 +149,11 @@ def _decode_launch_runner(original: Any, module: Any) -> Any:
 
 def advertise_capability(capabilities: list[str]) -> list[str]:
     """Add the capabilities of the settings this host stamps to *capabilities* in place."""
-    from omnigent.git_providers.azure_devops_server_config import CAP_SERVER_CONFIG
-    from omnigent.inner.acp_policy_server_setting import CAP_HOST_SETTING
-
-    for capability in (CAP_SERVER_CONFIG, CAP_HOST_SETTING):
+    for capability in (
+        registry.CAP_CENTRAL_SETTINGS,
+        registry.CAP_AZURE_DEVOPS_SERVER,
+        registry.CAP_ACP_POLICY_ALL_TOOLS,
+    ):
         if capability not in capabilities:
             capabilities.append(capability)
     return capabilities

@@ -1,49 +1,28 @@
-"""Azure DevOps Server hosts configured on the server and handed to runners at launch."""
+"""Azure DevOps Server hosts a process applies: its own config, the stamp, and the kept list."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
-from importlib import metadata
+from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from omnigent.git_providers import EnvInstances, reset_for_tests
+from omnigent._fork.central_settings import state
+from omnigent._fork.server_runner_settings import advertise_capability
 from omnigent.git_providers import azure_devops_server_config as config
-from omnigent.git_providers.azure_devops_server import server_hosts, server_support_enabled
-from omnigent.host.connect import _build_runner_env
-from omnigent.host.frames import (
-    HOST_CAPABILITIES,
-    HostHelloFrame,
-    HostLaunchRunnerFrame,
-    decode_host_frame,
-    encode_host_frame,
-)
-from omnigent.server.feature_flags import resolve_feature_flags
-from omnigent.server.host_registry import HostRegistry
-from omnigent.server.routes.azure_devops_server_settings import (
-    create_azure_devops_server_settings_router,
-)
-
-HOSTS_ENV = config.HOSTS_ENV_VAR
-FLAG = "azure_devops_server"
+from omnigent.server.feature_flags import Feature
 
 
 @pytest.fixture(autouse=True)
-def clean_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(metadata, "entry_points", lambda **_: ())
-    for name in (HOSTS_ENV, config.STAMP_ENV_VAR, "OMNIGENT_FEATURES"):
+def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    for name in (config.STAMP_ENV_VAR, config.HOSTS_ENV_VAR, "OMNIGENT_FEATURES"):
         monkeypatch.delenv(name, raising=False)
-    config.configure_server(None)
-    reset_for_tests()
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "state"))
+    state.configure_server(None)
+    state._applied = None
     yield
-    config.configure_server(None)
-    reset_for_tests()
-
-
-def authorities() -> list[str]:
-    return [host.authority for host in server_hosts(EnvInstances())]
+    state.configure_server(None)
+    state._applied = None
 
 
 def test_split_entries_reads_lists_and_comma_strings() -> None:
@@ -56,165 +35,34 @@ def test_split_entries_reads_lists_and_comma_strings() -> None:
     assert config.split_entries({"a": 1}) == ()
 
 
-def test_effective_entries_reads_the_config_key() -> None:
-    cfg = {"azure_devops": {"server_hosts": ["devops.example.com/tfs"]}}
-    assert config.effective_entries(cfg, {}) == ("devops.example.com/tfs",)
-    assert config.effective_entries({"azure_devops": "oops"}, {}) == ()
-    assert config.effective_entries({}, {}) == ()
-
-
-def test_environment_wins_over_the_config_key() -> None:
-    cfg = {"azure_devops": {"server_hosts": ["config.example.com"]}}
-    assert config.effective_entries(cfg, {HOSTS_ENV: "env.example.com"}) == ("env.example.com",)
-    # A blank variable counts as unset.
-    assert config.effective_entries(cfg, {HOSTS_ENV: " "}) == ("config.example.com",)
-
-
-def test_parse_stamp_accepts_only_a_well_formed_payload() -> None:
-    assert config.parse_stamp(
-        '{"enabled": true, "hosts": ["A.example.com"]}'
-    ) == config.ServerStamp(True, ("a.example.com",))
-    for raw in (None, "", "not json", "[]", '{"hosts": []}', '{"enabled": "yes"}'):
-        assert config.parse_stamp(raw) is None
-
-
-def test_launch_stamp_is_sent_only_with_hosts_and_the_feature_on() -> None:
-    assert config.launch_stamp(True) is None
-    config.configure_server(config.ServerStamp(True, ("devops.example.com/tfs",)))
-    assert config.launch_stamp(True) == {"enabled": True, "hosts": ["devops.example.com/tfs"]}
-    assert config.launch_stamp(False) is None
-    config.configure_server(config.ServerStamp(True, ()))
-    assert config.launch_stamp(True) is None
-
-
-def test_runner_recognises_server_hosts_from_the_stamp_alone(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stamp = '{"enabled": true, "hosts": ["devops.example.com/tfs@7.0"]}'
-    monkeypatch.setenv(config.STAMP_ENV_VAR, stamp)
-    assert server_support_enabled()
-    [host] = server_hosts(EnvInstances())
-    assert (host.authority, host.prefix, host.api_version) == ("devops.example.com", "tfs", "7.0")
-
-
-def test_host_environment_list_is_merged_with_the_stamp(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(
-        config.STAMP_ENV_VAR, '{"enabled": true, "hosts": ["b.example.com", "c.example.com"]}'
-    )
-    monkeypatch.setenv(HOSTS_ENV, "a.example.com,b.example.com")
-    assert authorities() == ["a.example.com", "b.example.com", "c.example.com"]
-
-
-def test_stamped_flag_off_ignores_every_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(config.STAMP_ENV_VAR, '{"enabled": false, "hosts": ["b.example.com"]}')
-    monkeypatch.setenv(HOSTS_ENV, "a.example.com")
-    assert not server_support_enabled()
-    assert authorities() == []
-
-
-def test_host_flag_wins_over_the_stamped_value(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_runner_reads_the_list_the_server_stamped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(config.STAMP_ENV_VAR, '{"enabled": true, "hosts": ["b.example.com"]}')
-    monkeypatch.setenv("OMNIGENT_FEATURES", f"-{FLAG}")
-    assert authorities() == []
-    monkeypatch.setenv(config.STAMP_ENV_VAR, '{"enabled": false, "hosts": ["b.example.com"]}')
-    monkeypatch.setenv("OMNIGENT_FEATURES", FLAG)
-    assert authorities() == ["b.example.com"]
+    assert config.server_stamp() == config.ServerStamp(True, ("b.example.com",))
+    monkeypatch.setenv(config.STAMP_ENV_VAR, "not json")
+    assert config.server_stamp() is None
 
 
-def test_without_a_stamp_the_host_keeps_its_own_flag_and_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(HOSTS_ENV, "a.example.com")
-    assert authorities() == []
-    monkeypatch.setenv("OMNIGENT_FEATURES", FLAG)
-    assert authorities() == ["a.example.com"]
-
-
-def test_services_hosts_in_the_stamp_are_never_server_hosts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(config.STAMP_ENV_VAR, '{"enabled": true, "hosts": ["dev.azure.com"]}')
-    assert authorities() == []
-
-
-def _launch_env(binding_token: str) -> dict[str, str]:
-    """Encode a launch frame as the server, decode it as the host, build the runner env."""
-    frame = HostLaunchRunnerFrame(request_id="req_1", binding_token=binding_token, workspace="/w")
-    decode_host_frame(encode_host_frame(frame))
-    return _build_runner_env(
-        {},
-        server_url="http://localhost:6767",
-        runner_id="runner_x",
-        binding_token=binding_token,
-        workspace="/w",
-        parent_pid=1,
-    )
-
-
-def test_launch_frame_stamps_the_runner_environment() -> None:
-    config.configure_server(config.ServerStamp(True, ("devops.example.com/tfs",)))
-    env = _launch_env("tok_on")
-    assert config.parse_stamp(env[config.STAMP_ENV_VAR]) == config.ServerStamp(
-        True, ("devops.example.com/tfs",)
-    )
-    config.configure_server(None)
-    assert config.STAMP_ENV_VAR not in _launch_env("tok_off")
-
-
-def test_server_launch_value_follows_the_server_flag() -> None:
-    assert config.server_launch_value() is None
-    config.configure_server(config.ServerStamp(True, ("devops.example.com",)))
-    assert config.server_launch_value() == {"enabled": True, "hosts": ["devops.example.com"]}
-    config.configure_server(config.ServerStamp(False, ("devops.example.com",)))
-    assert config.server_launch_value() is None
-
-
-def test_host_advertises_the_capability() -> None:
-    assert config.CAP_SERVER_CONFIG in HOST_CAPABILITIES
-
-
-class _Socket:
-    def __getattr__(self, name: str) -> object:
-        raise AttributeError(name)
-
-
-def _client(flag_on: bool, capabilities: dict[str, list[str]]) -> TestClient:
-    registry = HostRegistry()
-    for host_id, caps in capabilities.items():
-        hello = HostHelloFrame(
-            version="0.1.0", frame_protocol_version=1, name=f"name-{host_id}", capabilities=caps
+def test_the_server_reads_its_enforced_list_and_ignores_a_disabled_feature() -> None:
+    def build(on: bool) -> None:
+        state.build_central_settings(
+            config={"azure_devops": {"server_hosts": ["devops.example.com/tfs"]}},
+            environ={},
+            store=None,
+            feature_enabled=lambda feature: on and feature is Feature.AZURE_DEVOPS_SERVER,
         )
-        registry.register(host_id, _Socket(), hello, owner="owner")
-    app = FastAPI()
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": FLAG if flag_on else ""})
-    app.state.feature_flags = flags
-    app.state.host_registry = registry
-    app.include_router(create_azure_devops_server_settings_router(), prefix="/v1")
-    return TestClient(app)
+
+    build(True)
+    assert config.server_stamp() == config.ServerStamp(True, ("devops.example.com/tfs",))
+    build(False)
+    assert config.server_stamp() is None
 
 
-def test_route_lists_hosts_and_per_host_recognition() -> None:
-    config.configure_server(
-        config.ServerStamp(True, ("tools.example.org:8443@7.0", "devops.example.com/tfs"))
-    )
-    client = _client(True, {"h_new": [config.CAP_SERVER_CONFIG], "h_old": []})
-    body = client.get("/v1/azure-devops-server").json()
-    assert body["enabled"] is True
-    assert body["hosts"] == [
-        {"authority": "devops.example.com", "prefix": "tfs", "api_version": None},
-        {"authority": "tools.example.org:8443", "prefix": "", "api_version": "7.0"},
-    ]
-    recognizes = {h["host_id"]: h["recognizes"] for h in body["connected_hosts"]}
-    assert recognizes == {"h_new": True, "h_old": False}
-    assert "token" not in str(body).lower()
+def test_a_host_process_applies_the_list_it_was_sent_and_keeps_it() -> None:
+    state.apply_host_values({"azure_devops_server": ("devops.example.com/tfs",)})
+    assert config.server_stamp() == config.ServerStamp(True, ("devops.example.com/tfs",))
+    state._applied = None  # the next host or CLI start reads the kept file
+    assert config.server_stamp() == config.ServerStamp(True, ("devops.example.com/tfs",))
 
 
-def test_route_reports_nothing_while_the_flag_is_off() -> None:
-    config.configure_server(config.ServerStamp(False, ("devops.example.com",)))
-    body = _client(False, {"h": [config.CAP_SERVER_CONFIG]}).get("/v1/azure-devops-server").json()
-    assert body == {"enabled": False, "hosts": [], "connected_hosts": []}
-
-
-def test_route_with_no_configured_hosts_is_empty_but_enabled() -> None:
-    body = _client(True, {}).get("/v1/azure-devops-server").json()
-    assert body == {"enabled": True, "hosts": [], "connected_hosts": []}
+def test_hosts_advertise_the_capability_that_marks_them_as_stamping_the_list() -> None:
+    assert config.CAP_SERVER_CONFIG in advertise_capability([])

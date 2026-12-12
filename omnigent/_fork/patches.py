@@ -54,6 +54,7 @@ _TOPICS = (
     "omnigent._fork.windows_harness_cli",
     "omnigent._fork.features_command",
     "omnigent._fork.server_runner_settings",
+    "omnigent._fork.central_settings.host",
     "omnigent._fork.project_connections_topic",
     "omnigent._fork.harness_connections",
     "omnigent._fork.process_logging_quiet_http",

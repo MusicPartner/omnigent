@@ -160,11 +160,8 @@ from omnigent.server.permissions import ProjectSessionAccessMiddleware, session_
 from omnigent.server.preference_requests import DEFAULT_PREFERENCE_POLICY, PreferencePolicy
 from omnigent.server.proactive_agent import PROACTIVE_AGENT_NAME, ProactiveProvisioner
 from omnigent.server.routes._host_launch import routed_slice_key
-from omnigent.server.routes.acp_policy_settings import create_acp_policy_settings_router
-from omnigent.server.routes.azure_devops_server_settings import (
-    create_azure_devops_server_settings_router,
-)
 from omnigent.server.routes.builtin_agents import create_builtin_agents_router
+from omnigent.server.routes.central_settings import create_central_settings_router
 from omnigent.server.routes.chrome_browser_attach import create_chrome_browser_attach_router
 from omnigent.server.routes.chrome_browser_setup import create_chrome_browser_setup_router
 from omnigent.server.routes.comments import create_comments_router
@@ -235,6 +232,7 @@ from omnigent.stores import (
     ConversationStore,
     FileStore,
 )
+from omnigent.stores.central_settings_store import CentralSettingsStore
 from omnigent.stores.comment_store import CommentStore
 from omnigent.stores.conversation_store import (
     ConversationNotFoundError,
@@ -2360,24 +2358,19 @@ def create_app(
     trigger_poll_minutes = automation_trigger_poll_minutes(resolved_server_config)
     read_only_hosts = read_only_code_hosts(resolved_server_config)
     resolved_feature_flags = feature_flags or resolve_feature_flags()
-    # Azure DevOps Server hosts: the environment variable, else ``azure_devops.server_hosts``.
-    from omnigent.git_providers import azure_devops_server_config as ado_server_config
+    # Central settings (fork): enforced values, config pins and the stored values.
+    from omnigent._fork.central_settings.host import push_to_host
+    from omnigent._fork.central_settings.state import build_central_settings
 
-    ado_server_entries = ado_server_config.effective_entries(resolved_server_config)
-    ado_server_config.configure_server(
-        ado_server_config.ServerStamp(
-            resolved_feature_flags.enabled(Feature.AZURE_DEVOPS_SERVER), ado_server_entries
-        )
-        if ado_server_entries
-        else None
-    )
-    # Every Copilot CLI tool call to policies: decided by ``acp_policy.all_tools`` when set.
-    from omnigent.inner import acp_policy_server_setting
-
-    acp_policy_server_setting.configure_server(
-        acp_policy_server_setting.server_launch_value(
-            resolved_feature_flags.enabled(Feature.ACP_POLICY_ALL_TOOLS), resolved_server_config
-        )
+    central_settings = build_central_settings(
+        config=resolved_server_config,
+        environ=os.environ,
+        store=(
+            CentralSettingsStore(permission_store.storage_location, **schema_kwargs)
+            if permission_store is not None
+            else None
+        ),
+        feature_enabled=resolved_feature_flags.enabled,
     )
     if harness_install is None:
         app_harness_install: bool | Callable[[], bool] = resolved_feature_flags.enabled(
@@ -4728,6 +4721,8 @@ def create_app(
             frontend_features[fork_web_feature.value] = app.state.feature_flags.enabled(
                 fork_web_feature
             )
+        # The web shows the Central settings section while any of its settings is on.
+        frontend_features["central_settings"] = central_settings.any_enabled()
         # installable_harnesses: the exact harness ids the install route accepts
         # (bare ids + native spellings resolving to an npm-installable family),
         # so the SPA offers setup only where it will succeed and never has to
@@ -5316,18 +5311,11 @@ def create_app(
     # handlers self-gate on admin); PUT is a no-op-reject unless this server
     # resolves the setting from the editable file-backed default.
     app.include_router(
-        create_azure_devops_server_settings_router(
-            auth_provider=auth_provider, permission_store=permission_store
+        create_central_settings_router(
+            central_settings, auth_provider=auth_provider, permission_store=permission_store
         ),
         prefix="/v1",
-        tags=["azure devops server"],
-    )
-    app.include_router(
-        create_acp_policy_settings_router(
-            auth_provider=auth_provider, permission_store=permission_store
-        ),
-        prefix="/v1",
-        tags=["acp policy"],
+        tags=["central settings"],
     )
     app.include_router(
         create_sharing_router(
@@ -6476,6 +6464,8 @@ def create_app(
         async def _on_host_connected(host_id: str, owner: str | None) -> None:
             await _on_hosts_changed(host_id, owner)
             connection = host_registry.get(host_id)
+            if connection is not None:
+                push_to_host(central_settings, connection)
             if connection is not None and host_session_recoverer is not None:
                 host_session_recoverer.schedule_retirement(connection)
 

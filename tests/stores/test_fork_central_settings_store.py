@@ -1,0 +1,110 @@
+"""The central settings store: rows under the reserved owner, a short read cache, damaged rows."""
+
+from __future__ import annotations
+
+from sqlalchemy import update
+from sqlalchemy.orm import Session
+
+from omnigent.db.db_models import SqlPreference
+from omnigent.db.utils import get_or_create_engine
+from omnigent.stores.central_settings_store import (
+    CACHE_SECONDS,
+    CENTRAL_SETTINGS_OWNER,
+    CentralSettingsStore,
+)
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_write_round_trips_and_returns_the_previous_row(db_uri: str) -> None:
+    store = CentralSettingsStore(db_uri)
+    assert store.read_all() == {}
+    assert (
+        store.write(
+            "azure_devops_server",
+            mode="enforced",
+            value=["dev.example.com"],
+            actor=None,
+            require_admin=False,
+        )
+        is None
+    )
+    stored = store.read_all()["azure_devops_server"]
+    assert (stored.mode, stored.value, stored.updated_by) == (
+        "enforced",
+        ["dev.example.com"],
+        None,
+    )
+    assert stored.updated_at.endswith("Z")
+
+    previous = store.write(
+        "azure_devops_server",
+        mode="host_decides",
+        value=[],
+        actor=None,
+        require_admin=False,
+    )
+    assert previous is not None and previous.mode == "enforced"
+    assert store.read_all()["azure_devops_server"].mode == "host_decides"
+
+
+def test_rows_live_under_the_reserved_owner_only(db_uri: str) -> None:
+    store = CentralSettingsStore(db_uri)
+    store.write("request_secret", mode="enforced", value=True, actor=None, require_admin=False)
+    with Session(get_or_create_engine(db_uri)) as session:
+        owners = (
+            session.query(SqlPreference.user_id)
+            .filter(SqlPreference.key == "request_secret")
+            .all()
+        )
+    assert owners == [(CENTRAL_SETTINGS_OWNER,)]
+
+
+def test_reads_are_cached_until_the_ttl_or_a_local_write(db_uri: str) -> None:
+    clock = _Clock()
+    store = CentralSettingsStore(db_uri, clock=clock)
+    store.write("request_secret", mode="enforced", value=True, actor=None, require_admin=False)
+    assert "request_secret" in store.read_all()
+
+    # Another process changes the row; this one keeps its cached view until the TTL passes.
+    engine = get_or_create_engine(db_uri)
+    with Session(engine) as session, session.begin():
+        session.execute(
+            update(SqlPreference)
+            .where(SqlPreference.user_id == CENTRAL_SETTINGS_OWNER)
+            .values(value='{"mode": "host_decides", "value": true}')
+        )
+    clock.now += CACHE_SECONDS - 1
+    assert store.read_all()["request_secret"].mode == "enforced"
+    clock.now += 2
+    assert store.read_all()["request_secret"].mode == "host_decides"
+
+
+def test_a_local_write_drops_the_cache_at_once(db_uri: str) -> None:
+    clock = _Clock()
+    store = CentralSettingsStore(db_uri, clock=clock)
+    store.write("request_secret", mode="enforced", value=True, actor=None, require_admin=False)
+    store.read_all()
+    store.write(
+        "request_secret", mode="host_decides", value=False, actor=None, require_admin=False
+    )
+    assert store.read_all()["request_secret"].mode == "host_decides"
+
+
+def test_a_damaged_row_reads_as_not_set(db_uri: str) -> None:
+    store = CentralSettingsStore(db_uri)
+    store.write("request_secret", mode="enforced", value=True, actor=None, require_admin=False)
+    engine = get_or_create_engine(db_uri)
+    with Session(engine) as session, session.begin():
+        session.execute(
+            update(SqlPreference)
+            .where(SqlPreference.key == "request_secret")
+            .values(value="not json")
+        )
+    assert store.read_all() == {}
