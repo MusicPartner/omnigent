@@ -302,10 +302,10 @@ def test_the_services_pat_goes_only_to_a_server_this_host_lists(
     monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", "cloud")
     assert resolve_server_token("stamped.example.com") is None
     assert resolve_server_token("devops.example.com:8443") is None
-    # The Server-only PAT is meant for the deployment's Server hosts.
+    # The deprecated Server-only PAT is the last fallback for the deployment's Server hosts.
     monkeypatch.setenv("OMNIGENT_AZURE_DEVOPS_SERVER_PAT", "server")
     assert resolve_server_token("stamped.example.com") == AzureToken("server", "pat")
-    assert resolve_server_token("devops.example.com") == AzureToken("server", "pat")
+    assert resolve_server_token("devops.example.com") == AzureToken("cloud", "pat")
 
 
 # --- Observer --------------------------------------------------------------------------
