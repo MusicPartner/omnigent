@@ -32,9 +32,12 @@ def _ensure_router(original: Any, module: Any) -> Any:
 
 
 def _spawn_env(original: Any, module: Any) -> Any:
+    from omnigent._fork import outbound_privacy
     from omnigent.runner import harness_connection
 
-    return harness_connection.wrap_build_spawn_env(original)
+    return outbound_privacy.wrap_claude_spawn_env(
+        harness_connection.wrap_build_spawn_env(original)
+    )
 
 
 def _forget(original: Any, module: Any) -> Any:
