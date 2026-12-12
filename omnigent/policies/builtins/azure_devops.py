@@ -67,7 +67,7 @@ _DEFAULT_SERVERS = ("azure-devops", "azure_devops", "azuredevops", "ado")
 _DEFAULT_PROXY_TOOLS = ("run_tool", "call_tool", "execute_tool")
 # Argument keys a proxy call uses for the inner tool's name and its arguments.
 _PROXY_NAME_KEYS = ("tool", "tool_name", "name")
-_PROXY_ARGUMENT_KEYS = ("arguments", "args", "input")
+_PROXY_ARGUMENT_KEYS = ("arguments", "args", "input", "tool_args")
 _GATED_COMMAND = re.compile(r"\b(?:git|az)\b", re.IGNORECASE)
 _GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _SERVICES_BASE = "https://dev.azure.com"

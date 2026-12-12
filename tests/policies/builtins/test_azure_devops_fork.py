@@ -174,7 +174,7 @@ def test_proxied_writes_match_the_direct_call(
 
 @pytest.mark.parametrize(
     ("name_key", "arguments_key"),
-    [("tool", "arguments"), ("tool_name", "args"), ("name", "input")],
+    [("tool", "arguments"), ("tool_name", "args"), ("name", "input"), ("tool_name", "tool_args")],
 )
 def test_proxy_key_names_vary(name_key: str, arguments_key: str) -> None:
     other = {"repositoryId": "Other", "project": "Proj", "title": "T"}
