@@ -1151,6 +1151,10 @@ def test_a_posix_marker_may_live_in_the_fork_plugin_but_not_nowhere() -> None:
 
 
 # Fork-added tests that no CI job runs on purpose, with the reason.
+_CHERRY_PICKED_UPSTREAM = (
+    "upstream test that arrived with a cherry-picked upstream fix, newer than the pinned "
+    "baseline; upstream CI runs it and the next integration makes it part of the baseline"
+)
 _MANUAL_FORK_TESTS = {
     "tests/e2e_ui/windows/test_psmux_terminal_evidence.py": "writes browser evidence, gated by "
     "OMNIGENT_WINDOWS_EVIDENCE",
@@ -1158,6 +1162,11 @@ _MANUAL_FORK_TESTS = {
     "by OMNIGENT_REAL_CLAUDE_EXE",
     "tests/e2e/test_runner_tunnel_rate_limit_messages_e2e.py": "upstream end-to-end test newer "
     "than the pinned baseline; the orchestrator runs it after merging",
+    "tests/e2e/test_host_tunnel_rate_limit_backoff.py": _CHERRY_PICKED_UPSTREAM,
+    "tests/e2e/test_runner_tunnel_rate_limit_backoff.py": _CHERRY_PICKED_UPSTREAM,
+    "tests/e2e/test_running_sub_agent_restore_e2e.py": _CHERRY_PICKED_UPSTREAM,
+    "tests/server/integration/test_session_create_runner_notify.py": _CHERRY_PICKED_UPSTREAM,
+    "tests/server/test_opentelemetry_api_dependency.py": _CHERRY_PICKED_UPSTREAM,
 }
 # Directories the broader Windows sweep runs whole.
 _SWEPT_TEST_DIRECTORIES = ("tests/inner/", "tests/runtime/harnesses/")
