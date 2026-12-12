@@ -26,12 +26,8 @@ from omnigent.git_providers.azure_devops_server import (
     server_hosts,
 )
 from omnigent.git_providers.azure_devops_server_config import STAMP_ENV_VAR
-from omnigent.runner.azure_devops_client import (
-    AzureDevOpsClient,
-    AzureDevOpsError,
-    AzureToken,
-    resolve_server_token,
-)
+from omnigent.runner.azure_devops_cli_login import resolve_server_token
+from omnigent.runner.azure_devops_client import AzureDevOpsClient, AzureDevOpsError, AzureToken
 from omnigent.runner.git_providers import ShellSegment
 from omnigent.runner.git_providers.azure_devops_observer import pr_from_object, shell_pr_operations
 

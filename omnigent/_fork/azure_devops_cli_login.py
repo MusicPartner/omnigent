@@ -24,7 +24,7 @@ register(
         "omnigent.runner.git_providers.azure_devops",
         "_token",
         _token,
-        "3b5eb8ebcc843c40",
+        "a2a37508f48b38b7",
         "use the PAT az devops login stored, for its organization or allowed hosts only",
     )
 )

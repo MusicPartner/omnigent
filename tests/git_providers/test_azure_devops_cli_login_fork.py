@@ -16,9 +16,13 @@ from omnigent._fork import patches
 from omnigent.git_providers import reset_for_tests
 from omnigent.git_providers.azure_devops import AzureRepo
 from omnigent.git_providers.azure_devops_server_config import STAMP_ENV_VAR
-from omnigent.runner import azure_devops_client
-from omnigent.runner.azure_devops_cli_login import normalize_url_for_key, organization_url
-from omnigent.runner.azure_devops_client import AzureToken, resolve_server_token
+from omnigent.runner import azure_devops_cli_login, azure_devops_client
+from omnigent.runner.azure_devops_cli_login import (
+    normalize_url_for_key,
+    organization_url,
+    resolve_server_token,
+)
+from omnigent.runner.azure_devops_client import AzureToken
 from omnigent.runner.git_providers import azure_devops as provider
 
 patches.install()
@@ -172,7 +176,7 @@ def test_a_failing_backend_falls_through_and_the_value_stays_out_of_logs(
 def test_the_server_only_pat_is_a_deprecated_last_fallback(
     store: FakeKeyring, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    azure_devops_client._warn_server_pat_deprecated.cache_clear()
+    azure_devops_cli_login._warn_server_pat_deprecated.cache_clear()
     monkeypatch.setenv("OMNIGENT_AZURE_DEVOPS_SERVER_PAT", "server-secret")
     with caplog.at_level(logging.WARNING):
         assert resolve_server_token("stamped.example.com") == AzureToken("server-secret", "pat")
