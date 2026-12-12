@@ -1,0 +1,34 @@
+/**
+ * Outbound privacy: with the server's `outbound_privacy` feature on, the web makes no image
+ * requests to GitHub's emoji and avatar hosts, and GitHub attachments stay links.
+ */
+
+import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
+import { rehypeGitHubEmoji } from "@/lib/githubEmojiShortcodes";
+import { githubAvatarUrl } from "@/pullRequestList/pullRequestListPageModel";
+
+/** Whether the server turns outbound privacy on; false while the probe loads. */
+export function outboundPrivacyOn(info: ServerInfo | "loading"): boolean {
+  return isFeatureEnabled(info, "outbound_privacy");
+}
+
+/**
+ * The rehype plugins to run after sanitizing. With privacy on, the GitHub emoji plugin is dropped,
+ * so every `:shortcode:` stays as typed text. Off, the same array comes back.
+ */
+export function rehypePluginsForOutboundPrivacy<Plugin>(
+  plugins: readonly Plugin[],
+  outboundPrivacy: boolean,
+): readonly Plugin[] {
+  return outboundPrivacy ? plugins.filter((plugin) => plugin !== rehypeGitHubEmoji) : plugins;
+}
+
+/** An author's GitHub picture, or undefined with privacy on so the initials show instead. */
+export function authorAvatarSource(
+  login: string | null,
+  host: string | null | undefined,
+  info: ServerInfo | "loading",
+): string | undefined {
+  if (login === null || outboundPrivacyOn(info)) return undefined;
+  return githubAvatarUrl(login, host);
+}
