@@ -17,7 +17,6 @@ run. The only subprocess is ``az account get-access-token``.
 from __future__ import annotations
 
 import base64
-import functools
 import json
 import logging
 import math
@@ -49,8 +48,6 @@ _MAX_ERROR_DETAIL_CHARS = 300
 # Entra resource id of Azure DevOps.
 _AZURE_DEVOPS_RESOURCE_ID = "499b84ac-1321-427f-aa17-267ca6975798"
 _PAT_ENV = "AZURE_DEVOPS_EXT_PAT"
-# A PAT for Azure DevOps Server only, set on the host (fork). @deprecated, remove in 0.27.0.
-_SERVER_PAT_ENV = "OMNIGENT_AZURE_DEVOPS_SERVER_PAT"
 _TIMEOUT_ENV = "OMNIGENT_AZURE_DEVOPS_TIMEOUT_SECONDS"
 _DEFAULT_TIMEOUT_SECONDS = 15.0
 # Host processes are often launched without Homebrew on PATH.
@@ -224,41 +221,6 @@ def reset_token_cache() -> None:
     global _az_probe
     with _az_lock:
         _az_probe = None
-
-
-@functools.cache
-def _warn_server_pat_deprecated() -> None:
-    """Log once that ``OMNIGENT_AZURE_DEVOPS_SERVER_PAT`` is deprecated."""
-    _logger.warning(
-        "%s is deprecated and will be removed in 0.27.0; run "
-        "'az devops login --organization <url>' on this host instead",
-        _SERVER_PAT_ENV,
-    )
-
-
-def resolve_server_token(authority: str) -> AzureToken | None:
-    """Return the personal access token for the Azure DevOps Server at *authority*, or ``None``.
-
-    Entra tokens never apply to Server. ``AZURE_DEVOPS_EXT_PAT`` (also the Services PAT)
-    goes only to a Server this machine lists in its own
-    ``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS``, never to one only the Omnigent server named.
-    The deprecated ``OMNIGENT_AZURE_DEVOPS_SERVER_PAT`` is the last fallback, for any
-    configured Server host.
-
-    :param authority: The Server's ``host[:port]``, e.g. ``"tfs.example.com"``.
-    """
-    from omnigent.git_providers import EnvInstances
-    from omnigent.git_providers.azure_devops_server import listed_by_this_host
-
-    token = _token_from_env() if listed_by_this_host(authority, EnvInstances()) else None
-    if token is not None:
-        return token
-    # @deprecated, remove in 0.27.0: ``az devops login`` replaces the Server-only PAT.
-    server_pat = os.environ.get(_SERVER_PAT_ENV, "").strip()
-    if not server_pat:
-        return None
-    _warn_server_pat_deprecated()
-    return AzureToken(server_pat, "pat")
 
 
 def resolve_token() -> AzureToken | None:

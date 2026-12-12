@@ -342,7 +342,8 @@ def _optional(
 
 def _token(repo: AzureRepo | None = None) -> AzureToken | None:
     """Return the host's credential for *repo* (a PAT only on Server), or ``None``."""
-    from omnigent.runner.azure_devops_client import resolve_server_token, resolve_token
+    from omnigent.runner.azure_devops_cli_login import resolve_server_token
+    from omnigent.runner.azure_devops_client import resolve_token
 
     if repo is not None and repo.base_url:
         return resolve_server_token(urlsplit(repo.base_url).netloc)
