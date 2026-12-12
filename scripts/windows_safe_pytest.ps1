@@ -206,6 +206,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_fork_test_isolation.py',
     'tests/test_windows_test_triage_fork.py',
     'tests/server/scheduled/test_run_sharing.py',
+    'tests/server/scheduled/test_azure_devops_trigger_fork.py',
     'tests/runner/test_runner_entry.py',
     'tests/git_providers/test_code_host_instances.py',
     'tests/git_providers/test_github_descriptor.py',

@@ -107,7 +107,46 @@ drafts comments for you to submit.
    ends to **Never**.
 8. Click **Create automation**.
 
-### 2.3 Inbox digest: sort my email and list what needs a reply
+### 2.3 Azure DevOps review: review new pull requests that request my review
+
+Every weekday morning, Omnigent finds the active Azure DevOps pull requests in
+your project that request your review. It starts a separate session for each
+one, which reviews the pull request and drafts comments for you to post.
+
+**Set it up from the Azure DevOps template**
+
+This template appears when the `azure_devops_server` feature is on, and it
+needs an Azure DevOps MCP server connected in **Settings > MCP**. Without one,
+the session falls back to the Azure CLI with the `azure-devops` extension.
+
+1. Open **Automations**, go to the **Templates** tab, and choose **Azure DevOps**.
+2. **Trigger:** choose **Review requested**, and set **from** to your own name
+   or email, or `me`. Set **repository** to the project and repository, for
+   example `my-project/my-repo`. To skip pull requests you opened, click
+   **Add condition**, choose **Author**, and pick **doesn't equal** with `me`.
+3. Uncheck **Comment the session link on it** if you don't want a comment from
+   your account on each pull request. It is off by default for this event.
+4. **Instructions for each session:** what to do with **one** pull request. For
+   example:
+
+   > Review this pull request for me.
+   >
+   > 1. Read the description and the changes. Check out the source branch and
+   >    run the tests for the changed area.
+   > 2. Look for bugs, missing tests, and anything that doesn't match the
+   >    description.
+   > 3. Write your review comments as drafts. Don't vote, approve or complete
+   >    the pull request.
+   >
+   > End with a short summary: the pull request link, the risk (low, medium or
+   > high), and the main issues.
+
+5. **Host:** choose **Sandbox**, so it runs with your laptop off.
+6. **Schedule:** choose **Every weekday**, pick a time such as 9:00, and set
+   ends to **Never**.
+7. Click **Create automation**.
+
+### 2.4 Inbox digest: sort my email and list what needs a reply
 
 Every morning, the agent reads the email you got in the last day, sorts it into
 groups, and lists the messages you should reply to, with a suggested reply for
