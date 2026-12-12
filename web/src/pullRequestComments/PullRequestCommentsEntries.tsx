@@ -17,12 +17,7 @@ import { PullRequestReviewBody } from "@/newPullRequestPage/shell/PullRequestRev
 import type { ReviewThreadContext } from "@/newPullRequestPage/shell/PullRequestReviewThread";
 import { PENDING_DESCRIPTION, PENDING_LABEL } from "@/pullRequestReviews/pendingReview";
 import { usePendingReply } from "@/pullRequestReviews/usePendingComposer";
-import {
-  compactAge,
-  fullDate,
-  githubAvatarUrl,
-  initials,
-} from "@/pullRequestList/pullRequestListPageModel";
+import { compactAge, fullDate, initials } from "@/pullRequestList/pullRequestListPageModel";
 import {
   type PullRequestCommentActions,
   PullRequestCommentMenu,
@@ -45,11 +40,13 @@ import {
   threadSpan,
 } from "./pullRequestCommentsModel";
 import { GITHUB_MARKDOWN_REHYPE_PLUGINS } from "@/lib/githubMarkdownPlugins";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { authorAvatarSource } from "@/lib/outboundPrivacy";
 
 /** Who wrote a comment: their GitHub picture for github.com, otherwise their initials. */
 function CommentAvatar({ login, host }: { login: string | null; host: string | undefined }) {
   const name = login ?? "ghost";
-  const source = login ? githubAvatarUrl(login, host) : undefined;
+  const source = authorAvatarSource(login, host, useServerInfo());
   return (
     <Avatar className="review-avatar" aria-hidden>
       {source && (
