@@ -1,0 +1,57 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  centralSettingErrorMessage,
+  withSavedCentralSetting,
+  type CentralSetting,
+  type CentralSettingUpdate,
+} from "@/lib/forkCentralSettings";
+import { authenticatedFetch } from "@/lib/identity";
+
+const CENTRAL_SETTINGS_QUERY_KEY = ["central-settings"];
+
+async function fetchCentralSettings(): Promise<CentralSetting[]> {
+  const res = await authenticatedFetch("/v1/central-settings");
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  const body = (await res.json()) as { settings: CentralSetting[] };
+  return body.settings;
+}
+
+/** The central settings whose release flag is on (admin only). */
+export function useCentralSettings({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: CENTRAL_SETTINGS_QUERY_KEY,
+    queryFn: fetchCentralSettings,
+    staleTime: 5_000,
+    enabled,
+  });
+}
+
+/** `PUT /v1/central-settings/{name}`. On success the server's setting replaces the cached one. */
+export function useSaveCentralSetting() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      name,
+      update,
+    }: {
+      name: string;
+      update: CentralSettingUpdate;
+    }): Promise<CentralSetting> => {
+      const res = await authenticatedFetch(`/v1/central-settings/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(update),
+      });
+      if (!res.ok) {
+        const body: unknown = await res.json().catch(() => null);
+        throw new Error(centralSettingErrorMessage(res.status, body));
+      }
+      return (await res.json()) as CentralSetting;
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData<CentralSetting[]>(CENTRAL_SETTINGS_QUERY_KEY, (current) =>
+        current ? withSavedCentralSetting(current, saved) : current,
+      );
+    },
+  });
+}

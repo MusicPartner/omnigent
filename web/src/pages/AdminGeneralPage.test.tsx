@@ -25,12 +25,6 @@ vi.mock("@/lib/CapabilitiesContext", () => ({
     features: mocks.features,
   }),
 }));
-vi.mock("@/components/AcpPolicySettings", () => ({
-  AcpPolicySettings: () => <div data-testid="acp-policy-section" />,
-}));
-vi.mock("@/components/AzureDevOpsServerSettings", () => ({
-  AzureDevOpsServerSettings: () => <div data-testid="azure-devops-section" />,
-}));
 vi.mock("@/hooks/useSharing", () => ({ useSharing: vi.fn(), useSetSharing: vi.fn() }));
 vi.mock("@/hooks/useProactiveAgentSettings", () => ({
   useProactiveAgentSettings: () => ({
@@ -89,18 +83,6 @@ describe("AdminGeneralPage", () => {
     expect(screen.getByTestId("advisor-control-workspace")).toBeInTheDocument();
     expect(screen.getByTestId("advisor-admin-controls")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Nested agent destinations" })).toBeNull();
-  });
-
-  it("mounts the ACP policy and Azure DevOps Server sections only when their flags are on", () => {
-    const { unmount } = renderPage();
-    expect(screen.queryByTestId("acp-policy-section")).toBeNull();
-    expect(screen.queryByTestId("azure-devops-section")).toBeNull();
-    unmount();
-
-    mocks.features = { acp_policy_all_tools: true, azure_devops_server: true };
-    renderPage();
-    expect(screen.getByTestId("acp-policy-section")).toBeInTheDocument();
-    expect(screen.getByTestId("azure-devops-section")).toBeInTheDocument();
   });
 
   it("spaces its setting groups apart", () => {

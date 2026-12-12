@@ -1,0 +1,107 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CentralSetting } from "@/lib/forkCentralSettings";
+import { useCentralSettings, useSaveCentralSetting } from "./forkCentralSettings";
+
+const fetchMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/identity", () => ({ authenticatedFetch: fetchMock }));
+
+const setting = {
+  name: "credentials_fail_closed",
+  title: "Fail closed on credentials",
+  description: "Stop runners that cannot read their credentials.",
+  value_type: "bool",
+  modes: ["host_decides", "enforced"],
+  mode: "host_decides",
+  value: false,
+  allowed_values: [true],
+  pinned: false,
+  pinned_reason: null,
+  applies: "new_sessions",
+  stricter_locally: false,
+  hosts: [],
+} as CentralSetting;
+
+const savedSetting = { ...setting, mode: "enforced", value: true } as CentralSetting;
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function wrapperWith(client: QueryClient) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  };
+}
+
+function newClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+}
+
+beforeEach(() => {
+  fetchMock.mockReset();
+});
+
+describe("useCentralSettings", () => {
+  it("reads the settings list from GET /v1/central-settings", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { settings: [setting] }));
+    const { result } = renderHook(() => useCentralSettings(), {
+      wrapper: wrapperWith(newClient()),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(fetchMock).toHaveBeenCalledWith("/v1/central-settings");
+    expect(result.current.data).toEqual([setting]);
+  });
+
+  it("does not fetch while disabled", () => {
+    renderHook(() => useCentralSettings({ enabled: false }), {
+      wrapper: wrapperWith(newClient()),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("useSaveCentralSetting", () => {
+  it("PUTs the mode and value and replaces the cached setting with the response", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, savedSetting));
+    const client = newClient();
+    client.setQueryData(["central-settings"], [setting]);
+    const { result } = renderHook(() => useSaveCentralSetting(), { wrapper: wrapperWith(client) });
+
+    await result.current.mutateAsync({
+      name: "credentials_fail_closed",
+      update: { mode: "enforced", value: true },
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/v1/central-settings/credentials_fail_closed",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ mode: "enforced", value: true }),
+      }),
+    );
+    expect(client.getQueryData(["central-settings"])).toEqual([savedSetting]);
+  });
+
+  it("rejects with the server's message on 409, shown inline by the row", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(409, { error: { message: "Pinned by the server configuration." } }),
+    );
+    const { result } = renderHook(() => useSaveCentralSetting(), {
+      wrapper: wrapperWith(newClient()),
+    });
+    await expect(
+      result.current.mutateAsync({
+        name: "credentials_fail_closed",
+        update: { mode: "enforced", value: true },
+      }),
+    ).rejects.toThrow("Pinned by the server configuration.");
+  });
+});

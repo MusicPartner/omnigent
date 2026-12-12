@@ -730,7 +730,9 @@ export function sandboxProfilesEnabled(info: ServerInfo | "loading"): boolean {
 export function adminGeneralSettingsAvailable(info: ServerInfo | "loading"): boolean {
   return (
     info !== "loading" &&
-    (info.sibling_sessions === true || info.proactive_agent_available === true)
+    (info.sibling_sessions === true ||
+      info.proactive_agent_available === true ||
+      isFeatureEnabled(info, "central_settings"))
   );
 }
 

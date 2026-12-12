@@ -1,0 +1,208 @@
+import { describe, expect, it } from "vitest";
+import { adminGeneralSettingsAvailable, FALLBACK_SERVER_INFO } from "@/lib/capabilities";
+import {
+  centralSettingDirty,
+  centralSettingDraft,
+  centralSettingErrorMessage,
+  centralSettingForcesOn,
+  centralSettingStateKey,
+  centralSettingUpdate,
+  parseCentralSettingListText,
+  withSavedCentralSetting,
+  type CentralSetting,
+} from "./forkCentralSettings";
+
+function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
+  return {
+    name: "outbound_privacy",
+    title: "Outbound privacy",
+    description: "Turn off telemetry and update checks.",
+    value_type: "bool",
+    modes: ["host_decides", "enforced"],
+    mode: "host_decides",
+    value: false,
+    allowed_values: null,
+    pinned: false,
+    pinned_reason: null,
+    applies: "now",
+    stricter_locally: true,
+    hosts: [],
+    ...overrides,
+  } as CentralSetting;
+}
+
+function listSetting(
+  overrides: Partial<Extract<CentralSetting, { value_type: "string_list" }>> = {},
+) {
+  return {
+    name: "azure_devops_hosts",
+    title: "Azure DevOps hosts",
+    description: "Server hosts runners may use.",
+    value_type: "string_list",
+    modes: ["host_decides", "enforced"],
+    mode: "enforced",
+    value: ["devops.example.com", "tfs.example.com"],
+    allowed_values: null,
+    pinned: false,
+    pinned_reason: null,
+    applies: "new_sessions",
+    stricter_locally: false,
+    hosts: [],
+    ...overrides,
+  } as CentralSetting;
+}
+
+/** Enforced can only turn the setting on, as the fail-closed credentials setting does. */
+function onlySetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
+  return boolSetting({
+    name: "credentials_fail_closed",
+    title: "Fail closed on credentials",
+    description: "Stop runners that cannot read their credentials.",
+    allowed_values: [true],
+    stricter_locally: false,
+    ...overrides,
+  });
+}
+
+describe("centralSettingForcesOn", () => {
+  it("is true only for an enforced bool setting whose allowed values are just on", () => {
+    expect(centralSettingForcesOn(onlySetting(), "enforced")).toBe(true);
+    expect(centralSettingForcesOn(onlySetting(), "host_decides")).toBe(false);
+    expect(centralSettingForcesOn(boolSetting({ allowed_values: [true, false] }), "enforced")).toBe(
+      false,
+    );
+    expect(centralSettingForcesOn(boolSetting({ allowed_values: null }), "enforced")).toBe(false);
+    expect(centralSettingForcesOn(listSetting(), "enforced")).toBe(false);
+  });
+});
+
+describe("centralSettingUpdate for a forced-on setting", () => {
+  it("sends on under Enforced even when the draft still holds off", () => {
+    const setting = onlySetting();
+    const draft = { ...centralSettingDraft(setting), mode: "enforced" as const, boolValue: false };
+    expect(centralSettingUpdate(setting, draft)).toEqual({ mode: "enforced", value: true });
+  });
+
+  it("keeps the switch value under Host decides", () => {
+    const setting = onlySetting();
+    const draft = { ...centralSettingDraft(setting), boolValue: false };
+    expect(centralSettingUpdate(setting, draft)).toEqual({ mode: "host_decides", value: false });
+  });
+});
+
+describe("a setting with unrestricted allowed values", () => {
+  it("keeps a normal switch value under Enforced", () => {
+    const setting = boolSetting({ name: "request_secret", allowed_values: [true, false] });
+    const draft = { ...centralSettingDraft(setting), mode: "enforced" as const, boolValue: false };
+    expect(centralSettingUpdate(setting, draft)).toEqual({ mode: "enforced", value: false });
+  });
+});
+
+describe("parseCentralSettingListText", () => {
+  it("keeps one entry per line, trimmed, without blank lines", () => {
+    expect(parseCentralSettingListText("  a.example.com \r\n\n b.example.com\n   \n")).toEqual([
+      "a.example.com",
+      "b.example.com",
+    ]);
+  });
+
+  it("returns no entries for empty text", () => {
+    expect(parseCentralSettingListText("")).toEqual([]);
+  });
+});
+
+describe("centralSettingUpdate", () => {
+  it("sends the boolean draft for a bool setting", () => {
+    const setting = boolSetting();
+    const draft = { ...centralSettingDraft(setting), mode: "enforced" as const, boolValue: true };
+    expect(centralSettingUpdate(setting, draft)).toEqual({ mode: "enforced", value: true });
+  });
+
+  it("sends the parsed entries for a string-list setting", () => {
+    const setting = listSetting();
+    const draft = { ...centralSettingDraft(setting), listText: " x.example.com \n\ny.example.com" };
+    expect(centralSettingUpdate(setting, draft)).toEqual({
+      mode: "enforced",
+      value: ["x.example.com", "y.example.com"],
+    });
+  });
+});
+
+describe("centralSettingDirty", () => {
+  it("is clean until the draft differs from the saved setting", () => {
+    const setting = listSetting();
+    const draft = centralSettingDraft(setting);
+    expect(centralSettingDirty(setting, draft)).toBe(false);
+    expect(centralSettingDirty(setting, { ...draft, mode: "host_decides" })).toBe(true);
+    expect(centralSettingDirty(setting, { ...draft, listText: "" })).toBe(true);
+  });
+
+  it("tracks the switch of a bool setting", () => {
+    const setting = boolSetting({ value: true });
+    const draft = centralSettingDraft(setting);
+    expect(centralSettingDirty(setting, { ...draft, boolValue: false })).toBe(true);
+  });
+});
+
+describe("centralSettingStateKey", () => {
+  it("changes when the saved mode or value changes", () => {
+    const before = boolSetting({ mode: "host_decides", value: false });
+    expect(centralSettingStateKey(boolSetting({ mode: "enforced", value: false }))).not.toBe(
+      centralSettingStateKey(before),
+    );
+    expect(centralSettingStateKey(boolSetting({ value: true }))).not.toBe(
+      centralSettingStateKey(before),
+    );
+  });
+
+  it("is stable for an unchanged setting", () => {
+    expect(centralSettingStateKey(boolSetting())).toBe(centralSettingStateKey(boolSetting()));
+  });
+});
+
+describe("withSavedCentralSetting", () => {
+  it("replaces only the saved setting", () => {
+    const first = boolSetting({ name: "first" });
+    const second = listSetting({ name: "second" });
+    const saved = boolSetting({ name: "first", mode: "enforced", value: true });
+    expect(withSavedCentralSetting([first, second], saved)).toEqual([saved, second]);
+  });
+});
+
+describe("centralSettingErrorMessage", () => {
+  it("prefers the server's error message", () => {
+    expect(
+      centralSettingErrorMessage(409, { error: { message: "Pinned by the deployment." } }),
+    ).toBe("Pinned by the deployment.");
+  });
+
+  it("accepts a plain detail string", () => {
+    expect(centralSettingErrorMessage(422, { detail: "Entries must be hostnames." })).toBe(
+      "Entries must be hostnames.",
+    );
+  });
+
+  it("falls back to a message for the status when the body has none", () => {
+    expect(centralSettingErrorMessage(409, null)).toBe(
+      "This setting is pinned by the server configuration.",
+    );
+    expect(centralSettingErrorMessage(422, { detail: [{ msg: "bad" }] })).toBe(
+      "The value is not valid for this setting.",
+    );
+    expect(centralSettingErrorMessage(500, undefined)).toBe(
+      "Could not save the setting (HTTP 500).",
+    );
+  });
+});
+
+describe("adminGeneralSettingsAvailable with central settings", () => {
+  it("shows the Admin page while central settings are on, with no other admin setting", () => {
+    const on = { ...FALLBACK_SERVER_INFO, features: { central_settings: true } };
+    expect(adminGeneralSettingsAvailable(on)).toBe(true);
+  });
+
+  it("stays hidden when neither central settings nor another admin setting is on", () => {
+    const off = { ...FALLBACK_SERVER_INFO, features: { central_settings: false } };
+    expect(adminGeneralSettingsAvailable(off)).toBe(false);
+  });
+});

@@ -1,0 +1,217 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useCentralSettings, useSaveCentralSetting } from "@/hooks/forkCentralSettings";
+import type { CentralSetting } from "@/lib/forkCentralSettings";
+import { ForkCentralSettings } from "./ForkCentralSettings";
+
+vi.mock("@/hooks/forkCentralSettings", () => ({
+  useCentralSettings: vi.fn(),
+  useSaveCentralSetting: vi.fn(),
+}));
+
+const mutate = vi.fn();
+
+function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
+  return {
+    name: "outbound_privacy",
+    title: "Outbound privacy",
+    description: "Turn off telemetry and update checks.",
+    value_type: "bool",
+    modes: ["host_decides", "enforced"],
+    mode: "host_decides",
+    value: false,
+    allowed_values: null,
+    pinned: false,
+    pinned_reason: null,
+    applies: "now",
+    stricter_locally: true,
+    hosts: [],
+    ...overrides,
+  } as CentralSetting;
+}
+
+const onlyOnSetting = boolSetting({
+  name: "credentials_fail_closed",
+  title: "Fail closed on credentials",
+  description: "Stop runners that cannot read their credentials.",
+  allowed_values: [true],
+  stricter_locally: false,
+  mode: "host_decides",
+});
+
+const secretSetting = boolSetting({
+  name: "request_secret",
+  title: "Request secrets",
+  description: "Allow runners to request secrets from the host.",
+  allowed_values: [true, false],
+  stricter_locally: false,
+});
+
+const listSetting = {
+  name: "azure_devops_hosts",
+  title: "Azure DevOps hosts",
+  description: "Server hosts runners may use.",
+  value_type: "string_list",
+  modes: ["host_decides", "enforced"],
+  mode: "host_decides",
+  value: ["devops.example.com"],
+  allowed_values: null,
+  pinned: false,
+  pinned_reason: null,
+  applies: "new_sessions",
+  stricter_locally: false,
+  hosts: [],
+} as CentralSetting;
+
+function mockSettings(settings: CentralSetting[]) {
+  vi.mocked(useCentralSettings).mockReturnValue({
+    data: settings,
+    error: null,
+    isLoading: false,
+  } as never);
+}
+
+function row(name: string) {
+  return within(screen.getByTestId(`central-setting-${name}`));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(useSaveCentralSetting).mockReturnValue({
+    mutate,
+    isPending: false,
+    error: null,
+  } as never);
+});
+afterEach(cleanup);
+
+describe("ForkCentralSettings", () => {
+  it("renders one row per setting with title, description and mode control", () => {
+    mockSettings([boolSetting(), listSetting]);
+    render(<ForkCentralSettings />);
+    expect(screen.getByTestId("settings-group-central-settings")).toBeInTheDocument();
+    expect(
+      row("outbound_privacy").getByText("Turn off telemetry and update checks."),
+    ).toBeVisible();
+    expect(row("outbound_privacy").getByRole("radio", { name: "Host decides" })).toBeVisible();
+    expect(row("outbound_privacy").getByRole("radio", { name: "Enforced" })).toBeVisible();
+    expect(row("azure_devops_hosts").getByRole("textbox")).toHaveValue("devops.example.com");
+  });
+
+  it("shows only on, not a switch, when Enforced can only turn the setting on", () => {
+    mockSettings([onlyOnSetting]);
+    render(<ForkCentralSettings />);
+    expect(row("credentials_fail_closed").getByRole("switch")).toBeVisible();
+
+    fireEvent.click(row("credentials_fail_closed").getByRole("radio", { name: "Enforced" }));
+    expect(row("credentials_fail_closed").queryByRole("switch")).toBeNull();
+    expect(row("credentials_fail_closed").getByText("On for every host")).toBeVisible();
+
+    fireEvent.click(row("credentials_fail_closed").getByRole("button", { name: "Save" }));
+    expect(mutate).toHaveBeenCalledWith({
+      name: "credentials_fail_closed",
+      update: { mode: "enforced", value: true },
+    });
+  });
+
+  it("keeps a normal switch for a setting whose allowed values are both", () => {
+    mockSettings([secretSetting]);
+    render(<ForkCentralSettings />);
+    fireEvent.click(row("request_secret").getByRole("radio", { name: "Enforced" }));
+    expect(row("request_secret").getByRole("switch", { name: "Request secrets" })).toBeVisible();
+  });
+
+  it("saves a toggled switch with the chosen mode", () => {
+    mockSettings([boolSetting()]);
+    render(<ForkCentralSettings />);
+    const save = row("outbound_privacy").getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+
+    fireEvent.click(row("outbound_privacy").getByRole("switch"));
+    fireEvent.click(row("outbound_privacy").getByRole("radio", { name: "Enforced" }));
+    fireEvent.click(save);
+    expect(mutate).toHaveBeenCalledWith({
+      name: "outbound_privacy",
+      update: { mode: "enforced", value: true },
+    });
+  });
+
+  it("saves edited list entries, one per line, without blank lines", () => {
+    mockSettings([listSetting]);
+    render(<ForkCentralSettings />);
+    fireEvent.change(row("azure_devops_hosts").getByRole("textbox"), {
+      target: { value: " a.example.com \n\n b.example.com " },
+    });
+    fireEvent.click(row("azure_devops_hosts").getByRole("button", { name: "Save" }));
+    expect(mutate).toHaveBeenCalledWith({
+      name: "azure_devops_hosts",
+      update: { mode: "host_decides", value: ["a.example.com", "b.example.com"] },
+    });
+  });
+
+  it("shows a pinned setting read-only with the reason", () => {
+    mockSettings([
+      boolSetting({
+        pinned: true,
+        pinned_reason: "Set by the server configuration.",
+        value: true,
+        mode: "enforced",
+      }),
+    ]);
+    render(<ForkCentralSettings />);
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(row("outbound_privacy").getByText("Set by the server configuration.")).toBeVisible();
+    expect(
+      row("outbound_privacy").getByText((_, element) => element?.textContent === "Enforced · On"),
+    ).toBeVisible();
+  });
+
+  it("lists each host as applying or not supported, with a note for older clients", () => {
+    mockSettings([
+      boolSetting({
+        hosts: [
+          { host_id: "h1", name: "Build host", status: "applies" },
+          { host_id: "h2", name: "Old host", status: "unsupported" },
+        ],
+      }),
+    ]);
+    render(<ForkCentralSettings />);
+    const hosts = screen.getByRole("list", { name: "Outbound privacy hosts" });
+    expect(within(hosts).getByText("Build host")).toBeVisible();
+    expect(within(hosts).getByText("Applies")).toBeVisible();
+    expect(within(hosts).getByText("Old host")).toBeVisible();
+    expect(within(hosts).getByText("Not supported")).toBeVisible();
+    expect(within(hosts).getByText(/Update it to apply this setting/)).toBeVisible();
+  });
+
+  it("notes when a setting applies to new sessions and when a host may stay stricter", () => {
+    mockSettings([listSetting, boolSetting({ stricter_locally: true })]);
+    render(<ForkCentralSettings />);
+    expect(row("azure_devops_hosts").getByText("Applies to new sessions.")).toBeVisible();
+    expect(
+      row("outbound_privacy").getByText(/may keep this stricter locally, but cannot loosen/),
+    ).toBeVisible();
+  });
+
+  it("shows a save error inline in its row", () => {
+    vi.mocked(useSaveCentralSetting).mockReturnValue({
+      mutate,
+      isPending: false,
+      error: new Error("This setting is pinned by the server configuration."),
+    } as never);
+    mockSettings([boolSetting()]);
+    render(<ForkCentralSettings />);
+    expect(row("outbound_privacy").getByRole("alert")).toHaveTextContent("pinned by the server");
+  });
+
+  it("shows a load failure", () => {
+    vi.mocked(useCentralSettings).mockReturnValue({
+      data: undefined,
+      error: new Error("503 Service Unavailable"),
+      isLoading: false,
+    } as never);
+    render(<ForkCentralSettings />);
+    expect(screen.getByRole("alert")).toHaveTextContent("503 Service Unavailable");
+  });
+});

@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { AcpPolicySettings } from "@/components/AcpPolicySettings";
-import { AzureDevOpsServerSettings } from "@/components/AzureDevOpsServerSettings";
+import { ForkCentralSettings } from "@/components/ForkCentralSettings";
 import { PageScroll } from "@/components/PageScroll";
 import { ProactiveAgentAdminControls } from "@/components/ProactiveAgentAdminControls";
 import { ProactiveAgentSettingControl } from "@/components/ProactiveAgentSettingControl";
@@ -58,6 +57,7 @@ export function AdminGeneralPage() {
   const isAdmin = useIsAdmin();
   const canManage = isSingleUserMode(info) || isAdmin;
   const nestedAgentsEnabled = info !== "loading" && info.sibling_sessions === true;
+  const centralSettingsOn = isFeatureEnabled(info, "central_settings");
   const { available: advisorAvailable, settings: advisorSettings } = useProactiveAgentSettings();
   const {
     data: sharing,
@@ -83,7 +83,7 @@ export function AdminGeneralPage() {
     );
   }
 
-  if (!nestedAgentsEnabled && !advisorAvailable) return null;
+  if (!nestedAgentsEnabled && !advisorAvailable && !centralSettingsOn) return null;
   return (
     <PageScroll maxWidthClassName="max-w-4xl" contentClassName="px-4 md:px-8" extraBottom="2.5rem">
       <h1 className="text-2xl font-medium">Admin settings</h1>
@@ -159,8 +159,7 @@ export function AdminGeneralPage() {
               </SettingsItem>
             </SettingsGroup>
           )}
-          {isFeatureEnabled(info, "azure_devops_server") && <AzureDevOpsServerSettings />}
-          {isFeatureEnabled(info, "acp_policy_all_tools") && <AcpPolicySettings />}
+          {centralSettingsOn && <ForkCentralSettings />}
           {(destinationError || sharingError) && (
             <div
               role="alert"
