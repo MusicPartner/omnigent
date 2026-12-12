@@ -97,6 +97,8 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_outbound_privacy_fork.py',
     'tests/git_providers/test_azure_devops_server_flag.py',
     'tests/git_providers/test_azure_devops_server_config.py',
+    'tests/runner/test_azure_devops_mcp_fork.py',
+    'tests/policies/builtins/test_azure_devops_fork.py',
     'tests/inner/test_windows_jobobject_fail_closed_fork.py',
     'tests/inner/test_windows_private_path_fork.py',
     'tests/inner/test_pi_plugin_commands_windows.py',

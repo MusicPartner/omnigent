@@ -1,0 +1,253 @@
+"""Azure DevOps access through MCP tools, git and az repos, through the public policy."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from importlib import metadata
+
+import pytest
+
+from omnigent.git_providers import reset_for_tests
+from omnigent.policies.builtins.azure_devops import azure_devops_policy
+from omnigent.policies.function import resolve_function_policy
+from omnigent.policies.registry import get_registry, load_registry, validate_factory_params
+from omnigent.policies.types import EvaluationContext
+from omnigent.spec.types import FunctionPolicySpec, FunctionRef, Phase, PolicyAction
+from tests.policies.builtins.helpers import tool_call_event
+
+_HANDLER = "omnigent.policies.builtins.azure_devops.azure_devops_policy"
+_SERVICES = "https://dev.azure.com/org/web/_git/app"
+_SERVER = "https://devops.example.com/Coll/Proj/_git/Repo"
+_REPO_GUID = "7d3e9a40-2222-4b5c-8d6e-000000000002"
+_WRITABLE = {"write_repos": [_SERVICES, "Proj/Repo"]}
+
+
+@pytest.fixture(autouse=True)
+def server_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Configure one Server host and turn the ``azure_devops_server`` feature on."""
+    monkeypatch.setattr(metadata, "entry_points", lambda **_: ())
+    monkeypatch.setenv("OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS", "devops.example.com")
+    monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
+    reset_for_tests()
+    yield
+    reset_for_tests()
+
+
+def _result(tool: str, arguments: dict[str, object], **configuration: object) -> str:
+    policy = azure_devops_policy(**configuration)
+    response = policy(tool_call_event(tool, arguments))
+    return response["result"] if response else "ALLOW"
+
+
+def _shell(command: str, **configuration: object) -> str:
+    return _result("Bash", {"command": command}, **configuration)
+
+
+# MCP tools: names from a typical server; the arguments decide first.
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("get_pull_request", {"repositoryId": "Repo", "pullRequestId": 7}),
+        ("list_pull_requests", {"repositoryId": "Repo", "options": {"status": "active"}}),
+        ("list_pull_request_thread_comments", {"repositoryId": "Repo", "pullRequestId": 7}),
+        ("get_work_item", {"workItemId": 5}),
+        ("query_work_items", {"wiql": "SELECT [System.Id] FROM WorkItems"}),
+        ("search_code", {"options": {"searchText": "main", "repository": "Repo"}}),
+        ("documents_list", {"workItemId": 5}),
+        ("repo_get_pull_request_by_id", {"repositoryId": "Repo", "pullRequestId": 7}),
+    ],
+)
+def test_mcp_reads_are_allowed(tool: str, arguments: dict[str, object]) -> None:
+    assert _result(f"mcp__azure-devops__{tool}", arguments) == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("create_pull_request", {"repositoryId": "Repo", "project": "Proj", "title": "T"}),
+        ("update_pull_request", {"repositoryId": "Repo", "project": "Proj", "pullRequestId": 7}),
+        ("anything", {"repositoryId": "Repo", "project": "Proj", "vote": 10}),
+        ("pull_request_thread", {"repositoryId": "Repo", "project": "Proj", "content": "Hi"}),
+        ("complete_pull_request", {"repositoryId": "Repo", "project": "Proj"}),
+    ],
+)
+def test_mcp_writes_on_an_allowed_repository_ask_by_default(
+    tool: str, arguments: dict[str, object]
+) -> None:
+    assert _result(f"mcp__ado__{tool}", arguments, **_WRITABLE) == "ASK"
+    assert (
+        _result(f"mcp__ado__{tool}", arguments, ask_before_mcp_writes=False, **_WRITABLE)
+        == "ALLOW"
+    )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        ({"repositoryId": "Other", "project": "Proj", "title": "T"}, "DENY"),
+        ({"repositoryId": "Repo", "project": "Proj", "targetRefName": "refs/heads/x"}, "DENY"),
+        ({"repositoryId": "Repo", "title": "T"}, "ASK"),
+        ({"repositoryId": _REPO_GUID, "project": "Proj", "title": "T"}, "ASK"),
+        ({"workItemId": 5, "updates": [{"op": "add"}]}, "ASK"),
+    ],
+    ids=["other-repo", "other-branch", "default-project", "repository-id", "no-repository"],
+)
+def test_mcp_writes_outside_the_allowlist(arguments: dict[str, object], expected: str) -> None:
+    configuration = {**_WRITABLE, "write_branches": ["main"], "ask_before_mcp_writes": False}
+    assert _result("ado__create_pull_request", arguments, **configuration) == expected
+
+
+def test_mcp_deletes_are_denied_unless_allowed() -> None:
+    arguments = {"repositoryId": "Repo", "project": "Proj", "branchName": "old"}
+    assert _result("ado__delete_branch", arguments, **_WRITABLE) == "DENY"
+    completion = {"repositoryId": "Repo", "project": "Proj", "deleteSourceBranch": True}
+    assert _result("ado__update_pull_request", completion, **_WRITABLE) == "DENY"
+    assert _result("ado__delete_branch", arguments, allow_destructive=True, **_WRITABLE) == "ASK"
+
+
+def test_mcp_restricted_reads() -> None:
+    configuration = {"read_all": False, "read_repos": ["Proj/Repo"]}
+    named = {"repositoryId": "Repo", "project": "Proj"}
+    assert _result("ado__list_branches", named, **configuration) == "ALLOW"
+    other = {"repositoryId": "Other", "project": "Proj"}
+    assert _result("ado__list_branches", other, **configuration) == "DENY"
+    assert _result("ado__list_branches", {"repositoryId": "Repo"}, **configuration) == "ASK"
+
+
+def test_unclassifiable_tools_ask_and_other_servers_are_ignored() -> None:
+    assert _result("ado__frobnicate", {"repositoryId": "Repo"}) == "ASK"
+    assert _result("mcp__github__create_pull_request", {"owner": "o", "repo": "r"}) == "ALLOW"
+    assert _result("tracker__create_issue", {"repositoryId": "Repo", "title": "T"}) == "ALLOW"
+    assert _result("tracker__create_issue", {"title": "T"}, mcp_servers=["tracker"]) == "ASK"
+
+
+# git
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (f"git push {_SERVICES} feature", "ALLOW"),
+        (f"git push {_SERVER}.git HEAD:refs/heads/feature", "ALLOW"),
+        ("git push https://devops.example.com/Coll/Proj/_git/Other feature", "DENY"),
+        (f"git push --force {_SERVICES} feature", "DENY"),
+        (f"git push {_SERVICES} +feature", "DENY"),
+        (f"git push {_SERVICES} :feature", "DENY"),
+        (f"git push {_SERVICES} refs/tags/v1", "DENY"),
+        ("git push origin feature", "ASK"),
+        ("git push https://example.com/team/app.git feature", "ALLOW"),
+        ("git status && git commit -m done", "ALLOW"),
+        (f"git clone {_SERVER}", "ALLOW"),
+    ],
+)
+def test_git_remote_commands(command: str, expected: str) -> None:
+    assert _shell(command, **_WRITABLE) == expected
+
+
+def test_git_branch_allowlist() -> None:
+    configuration = {**_WRITABLE, "write_branches": ["feature"]}
+    assert _shell(f"git push {_SERVICES} feature", **configuration) == "ALLOW"
+    assert _shell(f"git push {_SERVICES} main", **configuration) == "DENY"
+    assert _shell(f"git push {_SERVICES}", **configuration) == "ASK"
+
+
+def test_git_restricted_reads() -> None:
+    configuration = {"read_all": False, "read_repos": [_SERVER]}
+    assert _shell(f"git fetch {_SERVER}", **configuration) == "ALLOW"
+    assert _shell(f"git fetch {_SERVICES}", **configuration) == "DENY"
+    assert _shell("git fetch origin", **configuration) == "ASK"
+
+
+# az repos
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("az repos pr list --org https://dev.azure.com/org -p web -r app", "ALLOW"),
+        ("az repos list", "ALLOW"),
+        (
+            "az repos pr create --org https://dev.azure.com/org -p web -r app "
+            "--source-branch feature --target-branch main --title T",
+            "ALLOW",
+        ),
+        ("az repos pr create -p Proj -r Repo --target-branch main --title T", "ALLOW"),
+        ("az repos pr create --org https://dev.azure.com/org -p web -r other", "DENY"),
+        ("az repos pr update --id 7 --status completed", "ASK"),
+        ("az repos pr set-vote --id 7 --vote approve", "ASK"),
+        ("az repos delete --id 1 --yes", "DENY"),
+        ("az repos ref delete --name heads/old -p Proj -r Repo", "DENY"),
+        ("az repos pr update -p Proj -r Repo --id 7 --delete-source-branch true", "DENY"),
+        ("az --output json repos pr list", "ALLOW"),
+        ("az group list", "ALLOW"),
+        ("az repos pr create --help", "ALLOW"),
+    ],
+)
+def test_az_repos_commands(command: str, expected: str) -> None:
+    assert _shell(command, **_WRITABLE) == expected
+
+
+def test_az_repos_branch_allowlist() -> None:
+    configuration = {**_WRITABLE, "write_branches": ["main"]}
+    command = "az repos pr create -p Proj -r Repo --target-branch {} --title T"
+    assert _shell(command.format("main"), **configuration) == "ALLOW"
+    assert _shell(command.format("release"), **configuration) == "DENY"
+    assert _shell("az repos ref create -p Proj -r Repo --name heads/x", **configuration) == "DENY"
+
+
+def test_windows_shell_forms_are_inspected() -> None:
+    command = f"& git.exe push --force {_SERVICES} feature"
+    assert _result("PowerShell", {"command": command}, **_WRITABLE) == "DENY"
+
+
+def test_flag_off_abstains(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OMNIGENT_FEATURES")
+    reset_for_tests()
+    assert _shell(f"git push --force {_SERVICES} feature") == "ALLOW"
+    assert _result("ado__create_pull_request", {"repositoryId": "Repo", "title": "T"}) == "ALLOW"
+
+
+def test_registered_with_valid_parameters() -> None:
+    load_registry()
+    assert any(entry.handler == _HANDLER for entry in get_registry())
+    configuration = {
+        "read_all": False,
+        "read_repos": [_SERVER],
+        "write_repos": ["Proj/Repo"],
+        "write_branches": ["main"],
+        "ask_before_mcp_writes": True,
+        "mcp_servers": ["azure-devops"],
+    }
+    assert validate_factory_params(_HANDLER, configuration) is None
+
+
+@pytest.mark.asyncio
+async def test_policy_resolution_preserves_allow_deny_and_ask() -> None:
+    policy = resolve_function_policy(
+        FunctionPolicySpec(
+            name="azure_devops",
+            on=None,
+            function=FunctionRef(path=_HANDLER, arguments={"write_repos": ["Proj/Repo"]}),
+        )
+    )
+    for command, expected in [
+        (f"git push {_SERVER} feature", PolicyAction.ALLOW),
+        ("git push https://devops.example.com/Coll/Proj/_git/Other feature", PolicyAction.DENY),
+        ("git push origin feature", PolicyAction.ASK),
+    ]:
+        result = await policy.evaluate(
+            EvaluationContext(
+                phase=Phase.TOOL_CALL,
+                tool_name="sys_os_shell",
+                content={"name": "sys_os_shell", "arguments": {"command": command}},
+            ),
+            {},
+        )
+        assert result.action == expected
+
+
+def test_invalid_entries_are_rejected() -> None:
+    with pytest.raises(ValueError, match="non-empty"):
+        azure_devops_policy(write_repos=[" "])
