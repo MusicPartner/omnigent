@@ -40,6 +40,8 @@ BUILTIN_POLICY_MODULES = [
     "omnigent.policies.builtins.google",
     "omnigent.policies.builtins.github",
     "omnigent.policies.builtins.gitlab",
+    # Fork: Azure DevOps access policy (fork-owned module).
+    "omnigent.policies.builtins.azure_devops",
     "omnigent.policies.builtins.working_dir",
     "omnigent.policies.builtins.risk_score",
     "omnigent.policies.builtins.routing",
