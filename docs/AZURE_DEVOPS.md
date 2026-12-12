@@ -144,9 +144,28 @@ The session stores a PR as host `{server}[:port]`, repository
 all lower case. Azure DevOps Services identities are unchanged.
 
 The panel calls `https://{server}[:port]/[tfs/]{collection}/{project}/_apis/git/...`
-and sends only a personal access token (`AZURE_DEVOPS_EXT_PAT`, **Code (Read)**
-scope) as Basic authentication. Entra tokens and `az login` are never used for a
-Server, and the client refuses requests to any other host or port. Internal
+and sends only a personal access token (**Code (Read)** scope) as Basic
+authentication. Entra tokens and `az login` are never used for a Server, and the
+client refuses requests to any other host or port.
+
+To sign in, run `az devops login --organization https://{server}/[tfs/]{collection}`
+on the host and paste the PAT. The azure-devops CLI extension keeps it in the OS
+credential store; Omnigent reads it from there on each use and stores no Azure DevOps
+credential itself. With the feature on, the host uses the first of:
+
+1. The PAT `az devops login` stored for that organization (keyed on the server and its
+   first path segment, so `/tfs/...` covers every collection behind `/tfs`). It goes
+   only to that server.
+2. The PAT stored by `az devops login` without `--organization`. It goes to
+   `dev.azure.com` and to Servers this host lists in its own
+   `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS`.
+3. `AZURE_DEVOPS_EXT_PAT`, only for a Server this host lists itself.
+4. `OMNIGENT_AZURE_DEVOPS_SERVER_PAT`, for any configured Server. Deprecated: it logs a
+   warning once and will be removed in 0.27.0.
+
+Steps 1 and 2 also apply to Azure DevOps Services repositories, before the sources in
+[Sign in on the host](#sign-in-on-the-host). The azure-devops extension stores a
+Server PAT, but Microsoft documents its commands for Services only. Internal
 certificate authorities work through the system trust store or `SSL_CERT_FILE`.
 Domain (NTLM/Kerberos) sign-in is not supported; create a PAT.
 

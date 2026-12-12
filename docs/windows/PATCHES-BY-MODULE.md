@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-321 patches on 135 upstream modules.
+322 patches on 136 upstream modules.
 
 ## `omnigent._platform`
 
@@ -731,6 +731,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `is_absolute_request` | `windows_os_env.py` | accept Windows drive-letter and UNC paths |
 | `_python_script_command` | `windows_os_env.py` | remember the script so a local Windows probe can run by argv |
 | `_run_os_env_async` | `windows_os_env.py` | run marked filesystem probes by argv on Windows |
+
+## `omnigent.runner.git_providers.azure_devops`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_token` | `azure_devops_cli_login.py` | use the PAT az devops login stored, for its organization or allowed hosts only |
 
 ## `omnigent.runner.native.interrupt`
 

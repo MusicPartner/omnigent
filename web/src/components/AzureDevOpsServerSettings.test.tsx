@@ -47,6 +47,7 @@ describe("AzureDevOpsServerSettings", () => {
     expect(group).toHaveTextContent("Enabled.");
     expect(group).toHaveTextContent("OMNIGENT_FEATURES=-azure_devops_server");
     expect(group).not.toHaveTextContent("Feature on");
+    expect(group).toHaveTextContent("az devops login --organization <url>");
   });
 
   it("says so when no host is configured or connected", () => {

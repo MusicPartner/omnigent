@@ -63,6 +63,7 @@ _TOPICS = (
     "omnigent._fork.windows_copilot_gateway",
     "omnigent._fork.request_secret",
     "omnigent._fork.azure_devops_mcp",
+    "omnigent._fork.azure_devops_cli_login",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 

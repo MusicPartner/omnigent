@@ -13,6 +13,13 @@ export function AzureDevOpsServerSettings() {
         from <code>azure_devops.server_hosts</code> in the server config or the server environment,
         and are sent to connected hosts when a runner starts.
       </p>
+      <p className="mt-2 text-sm text-muted-foreground">
+        To sign in, run <code>az devops login --organization &lt;url&gt;</code> on each host with a
+        personal access token, for example{" "}
+        <code>az devops login --organization https://devops.example.com/tfs/DefaultCollection</code>
+        . Omnigent reads that sign-in from the host&apos;s credential store and stores no Azure
+        DevOps credential itself.
+      </p>
       <h3 className="mt-4 text-ui font-medium">Configured hosts</h3>
       {data.hosts.length === 0 ? (
         <p className="mt-1 text-sm text-muted-foreground">
