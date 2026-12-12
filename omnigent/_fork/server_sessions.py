@@ -52,7 +52,7 @@ register(
         "omnigent.runner.transports.ws_tunnel.serve",
         "serve_tunnel",
         _runner_tunnel,
-        "35ebe2235e467aa0",
+        "4527d9aba3fce5c4",
         "drain a runner whose primary session was deleted instead of idling for an hour",
     )
 )

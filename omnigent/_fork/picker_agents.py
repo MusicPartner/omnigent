@@ -48,7 +48,7 @@ register(
         "omnigent.server.routes.host_tunnel",
         "create_host_tunnel_router",
         _host_tunnel_router,
-        "618d1c20d876f8e5",
+        "c7dd490fdea8b7f2",
         "seed picker agents for acp:<slug> readiness keys a host advertises",
     )
 )
