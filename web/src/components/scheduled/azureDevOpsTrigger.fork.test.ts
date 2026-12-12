@@ -1,13 +1,13 @@
 // Fork: the Azure DevOps trigger's WIQL, flag gate, MCP matching and prompt wording.
 import { describe, expect, it } from "vitest";
+import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
 import {
   AZURE_DEVOPS_TRIGGER_TEMPLATE,
   azureDevOpsMcpService,
   compileAzureDevOpsWiql,
-  triggerSourceOffered,
+  offeredTriggerSources,
 } from "./azureDevOpsTrigger";
 import {
-  ALL_TRIGGER_SOURCES,
   decodeTriggerPrompt,
   emptyTriggerFields,
   encodeTriggerPrompt,
@@ -17,7 +17,7 @@ import {
   triggerMcpService,
   triggerPromptSource,
   triggerServiceName,
-  type ForkTriggerConfig,
+  type TriggerConfig,
   type TriggerFields,
   type TriggerPromptContext,
 } from "./triggerTemplates";
@@ -39,16 +39,24 @@ function fields(overrides: Partial<TriggerFields> = {}): TriggerFields {
   };
 }
 
-describe("triggerSourceOffered", () => {
-  it("offers the Azure DevOps source only while its flag is on", () => {
-    expect(triggerSourceOffered("azure_devops", false)).toBe(false);
-    expect(triggerSourceOffered("azure_devops", true)).toBe(true);
+describe("offeredTriggerSources", () => {
+  const flagOn = { ...FALLBACK_SERVER_INFO, features: { azure_devops_server: true } };
+
+  it("hides the Azure DevOps source while its flag is off, and shows it when on", () => {
+    expect(offeredTriggerSources(TRIGGER_SOURCES, "loading", null)).not.toContain("azure_devops");
+    expect(offeredTriggerSources(TRIGGER_SOURCES, flagOn, null)).toContain("azure_devops");
   });
 
-  it("always offers the upstream sources and the schedule type", () => {
-    for (const source of ["jira", "github", "google_calendar", "schedule"]) {
-      expect(triggerSourceOffered(source, false)).toBe(true);
-    }
+  it("keeps the source of an automation being edited even while the flag is off", () => {
+    expect(offeredTriggerSources(TRIGGER_SOURCES, "loading", "azure_devops")).toContain(
+      "azure_devops",
+    );
+  });
+
+  it("offers the upstream sources unchanged with the flag off", () => {
+    expect(offeredTriggerSources(TRIGGER_SOURCES, "loading", null)).toEqual(
+      TRIGGER_SOURCES.filter((source) => source !== "azure_devops"),
+    );
   });
 });
 
@@ -104,15 +112,14 @@ describe("compileAzureDevOpsWiql", () => {
 });
 
 describe("azure devops trigger prompts", () => {
-  it("keeps the upstream create list unchanged and recognises the fork source", () => {
-    expect(TRIGGER_SOURCES).not.toContain("azure_devops");
-    expect(ALL_TRIGGER_SOURCES).toContain("azure_devops");
+  it("registers the Azure DevOps source with its template and service name", () => {
+    expect(TRIGGER_SOURCES).toContain("azure_devops");
     expect(AZURE_DEVOPS_TRIGGER_TEMPLATE.title).toBe("Azure DevOps");
     expect(triggerServiceName("azure_devops")).toBe("Azure DevOps");
   });
 
   it("round-trips through the saved prompt and is recognised as an Azure DevOps trigger", () => {
-    const config: ForkTriggerConfig = {
+    const config: TriggerConfig = {
       ...emptyTriggerFields("azure_devops"),
       source: "azure_devops",
       scope: "Website",

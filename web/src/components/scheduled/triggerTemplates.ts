@@ -20,13 +20,12 @@ import {
   AZURE_DEVOPS_SERVICE_NAMES,
   AZURE_DEVOPS_TRIGGER_SOURCE,
   AZURE_DEVOPS_TRIGGER_TEMPLATE,
-  type ForkTriggerSource,
   azureDevOpsMcpService,
   azureDevOpsSourceText,
 } from "./azureDevOpsTrigger";
 
 export type TriggerSource =
-  "jira" | "slack" | "github" | "linear" | "pagerduty" | "google_calendar";
+  "jira" | "slack" | "github" | "azure_devops" | "linear" | "pagerduty" | "google_calendar";
 
 /** Where the manager starts each worker: next to itself, or in a new sandbox. */
 export type WorkerPlacement = "same_host" | "managed";
@@ -190,7 +189,7 @@ export interface TriggerEvent {
 }
 
 export interface TriggerTemplate {
-  source: ForkTriggerSource;
+  source: TriggerSource;
   /** The service's brand mark, drawn in currentColor. */
   icon: ComponentType<{ className?: string }>;
   iconClassName: string;
@@ -222,7 +221,7 @@ export interface TriggerTemplate {
   toolsExample: string;
 }
 
-export const TRIGGER_TEMPLATES: Record<ForkTriggerSource, TriggerTemplate> = {
+export const TRIGGER_TEMPLATES: Record<TriggerSource, TriggerTemplate> = {
   [AZURE_DEVOPS_TRIGGER_SOURCE]: AZURE_DEVOPS_TRIGGER_TEMPLATE,
   jira: {
     source: "jira",
@@ -556,7 +555,7 @@ export const TRIGGER_TEMPLATES: Record<ForkTriggerSource, TriggerTemplate> = {
 };
 
 /** The fields a new trigger starts with: the default event, nothing else filled. */
-export function emptyTriggerFields(source: ForkTriggerSource): TriggerFields {
+export function emptyTriggerFields(source: TriggerSource): TriggerFields {
   const template = TRIGGER_TEMPLATES[source];
   return {
     event: template.events[0].id,
@@ -573,7 +572,7 @@ export type FactoryIntakeSource = Extract<
   "jira" | "linear" | "github" | "pagerduty"
 >;
 
-export function factoryIntakeName(source: ForkTriggerSource, projectName: string): string {
+export function factoryIntakeName(source: TriggerSource, projectName: string): string {
   return `${triggerServiceName(source)} intake for ${projectName}`;
 }
 
@@ -595,27 +594,21 @@ export function factoryIntakePreset(
   };
 }
 
-/** Every source the app recognises, including the fork's Azure DevOps source. */
-export const ALL_TRIGGER_SOURCES = Object.keys(TRIGGER_TEMPLATES) as ForkTriggerSource[];
-
-/** The upstream sources the create form offers; Azure DevOps is added behind its flag. */
-export const TRIGGER_SOURCES = ALL_TRIGGER_SOURCES.filter(
-  (source): source is TriggerSource => source !== AZURE_DEVOPS_TRIGGER_SOURCE,
-);
+export const TRIGGER_SOURCES = Object.keys(TRIGGER_TEMPLATES) as TriggerSource[];
 
 /** The scope operators a template offers, e.g. PagerDuty's service name `contains`. */
-export function triggerScopeOperators(source: ForkTriggerSource): TriggerScopeOperator[] {
+export function triggerScopeOperators(source: TriggerSource): TriggerScopeOperator[] {
   return TRIGGER_TEMPLATES[source].scopeOperators ?? ["is", "in"];
 }
 
 /** The selected event of a template, or its default when `eventId` is unknown. */
-export function triggerEvent(source: ForkTriggerSource, eventId: string): TriggerEvent {
+export function triggerEvent(source: TriggerSource, eventId: string): TriggerEvent {
   const { events } = TRIGGER_TEMPLATES[source];
   return events.find((event) => event.id === eventId) ?? events[0];
 }
 
 /** The scope label, placeholder and prefix for the selected event. */
-export function triggerScope(source: ForkTriggerSource, eventId: string) {
+export function triggerScope(source: TriggerSource, eventId: string) {
   const template = TRIGGER_TEMPLATES[source];
   const event = triggerEvent(source, eventId);
   return {
@@ -629,7 +622,7 @@ export function triggerScope(source: ForkTriggerSource, eventId: string) {
 
 /** The condition fields the selected event offers. */
 export function triggerConditionFields(
-  source: ForkTriggerSource,
+  source: TriggerSource,
   eventId: string,
 ): TriggerConditionField[] {
   const hidden = triggerEvent(source, eventId).hiddenFields ?? [];
@@ -648,7 +641,7 @@ export function stripScopePrefix(scope: string, prefix: string): string {
  * names channels instead of people, and conditions on fields the event hides.
  */
 export function withTriggerEvent(
-  source: ForkTriggerSource,
+  source: TriggerSource,
   fields: TriggerFields,
   eventId: string,
 ): TriggerFields {
@@ -674,7 +667,7 @@ export function withTriggerEvent(
 }
 
 /** The help text above the trigger builder for the selected event. */
-export function triggerEventDescription(source: ForkTriggerSource, eventId: string): string {
+export function triggerEventDescription(source: TriggerSource, eventId: string): string {
   const event = triggerEvent(source, eventId);
   const itemPlural = event.itemPlural ?? TRIGGER_TEMPLATES[source].itemPlural;
   return (
@@ -802,7 +795,7 @@ function slackWorkerPostingInstructions(linkBack: boolean, sessionLink: string):
 
 /** Whether `prompt` begins like a prompt rendered from a trigger template. */
 function startsLikeTemplatePrompt(prompt: string): boolean {
-  return ALL_TRIGGER_SOURCES.some((source) =>
+  return TRIGGER_SOURCES.some((source) =>
     prompt.startsWith(`This automation watches ${triggerServiceName(source)} `),
   );
 }
@@ -1023,7 +1016,7 @@ export function syncTriggerWorkflowId(prompt: string, workflowIdSupported: boole
   return prompt.replace(match[0], () => call);
 }
 
-const SERVICE_NAMES: Record<ForkTriggerSource, string> = {
+const SERVICE_NAMES: Record<TriggerSource, string> = {
   ...AZURE_DEVOPS_SERVICE_NAMES,
   jira: "Jira",
   slack: "Slack",
@@ -1034,7 +1027,7 @@ const SERVICE_NAMES: Record<ForkTriggerSource, string> = {
 };
 
 /** The service a template watches, e.g. "Jira". */
-export function triggerServiceName(source: ForkTriggerSource): string {
+export function triggerServiceName(source: TriggerSource): string {
   return SERVICE_NAMES[source];
 }
 
@@ -1043,7 +1036,7 @@ export function triggerServiceName(source: ForkTriggerSource): string {
  * namespaced ``system.ai.slack``) or by its title.
  */
 export function triggerMcpService<T extends { id: string; title: string }>(
-  source: ForkTriggerSource,
+  source: TriggerSource,
   services: readonly T[],
 ): T | undefined {
   if (source === AZURE_DEVOPS_TRIGGER_SOURCE) return azureDevOpsMcpService(services);
@@ -1057,7 +1050,7 @@ export function triggerMcpService<T extends { id: string; title: string }>(
 }
 
 /** How every rendered trigger prompt begins, e.g. "This automation watches Jira and starts". */
-function triggerPromptOpening(source: ForkTriggerSource): string {
+function triggerPromptOpening(source: TriggerSource): string {
   return `This automation watches ${triggerServiceName(source)} and starts one Omnigent session`;
 }
 
@@ -1066,7 +1059,7 @@ function triggerPromptOpening(source: ForkTriggerSource): string {
  * server also matches to recognize a trigger automation; the server matches this
  * one to recognize a task session (omnigent/server/scheduled/workflow_automations.py).
  */
-function taskSessionPromptOpening(source: ForkTriggerSource): string {
+function taskSessionPromptOpening(source: TriggerSource): string {
   return `${triggerPromptOpening(source)}, its task session,`;
 }
 
@@ -1079,17 +1072,15 @@ export function isTriggerPrompt(prompt: string): boolean {
 }
 
 /** The service a rendered trigger prompt watches, from its opening line; null otherwise. */
-export function triggerPromptSource(prompt: string): ForkTriggerSource | null {
+export function triggerPromptSource(prompt: string): TriggerSource | null {
   const body = stripTriggerHeader(prompt);
-  return (
-    ALL_TRIGGER_SOURCES.find((source) => body.startsWith(triggerPromptOpening(source))) ?? null
-  );
+  return TRIGGER_SOURCES.find((source) => body.startsWith(triggerPromptOpening(source))) ?? null;
 }
 
 /** Whether a trigger prompt sends every match to one task session. */
 export function isTaskSessionTriggerPrompt(prompt: string): boolean {
   const body = stripTriggerHeader(prompt);
-  return ALL_TRIGGER_SOURCES.some((source) => body.startsWith(taskSessionPromptOpening(source)));
+  return TRIGGER_SOURCES.some((source) => body.startsWith(taskSessionPromptOpening(source)));
 }
 
 /** Who each worker session is and where it starts. */
@@ -1101,18 +1092,11 @@ export interface TriggerWorkerConfig extends TriggerWorkerSettings {
  * Everything the trigger form edits; saved as the prompt's first line. An
  * absent `taskSessionMode` means each match starts its own session.
  */
-export interface TriggerConfigOf<
-  Source extends ForkTriggerSource = TriggerSource,
-> extends TriggerFields {
-  source: Source;
+export interface TriggerConfig extends TriggerFields {
+  source: TriggerSource;
   taskSessionMode?: TriggerTaskSessionMode;
   worker: TriggerWorkerConfig;
 }
-
-/** The upstream config, typed with upstream's sources. */
-export type TriggerConfig = TriggerConfigOf;
-/** A config for any source the fork knows, e.g. Azure DevOps. */
-export type ForkTriggerConfig = TriggerConfigOf<ForkTriggerSource>;
 
 const TRIGGER_HEADER_VERSION = 1;
 // Keep in sync with _TRIGGER_HEADER in omnigent/server/scheduled/schedule.py,
@@ -1131,11 +1115,11 @@ export function hasTriggerHeader(prompt: string): boolean {
 
 /** `config` with its keys in one fixed order, so equal configs serialize equally. */
 /** A config as the header stores it: settings at their defaults are left out. */
-type SavedTriggerConfig = Omit<ForkTriggerConfig, "worker"> & {
+type SavedTriggerConfig = Omit<TriggerConfig, "worker"> & {
   worker: Omit<TriggerWorkerConfig, "permissionMode"> & { permissionMode?: string };
 };
 
-function canonicalConfig(config: ForkTriggerConfig): SavedTriggerConfig {
+function canonicalConfig(config: TriggerConfig): SavedTriggerConfig {
   return {
     source: config.source,
     ...(config.factoryTarget ? { factoryTarget: config.factoryTarget } : {}),
@@ -1167,7 +1151,7 @@ function canonicalConfig(config: ForkTriggerConfig): SavedTriggerConfig {
  * Detects edits made outside the form: a hash of the config and the body it
  * rendered. Change detection only (cyrb53), not a security boundary.
  */
-function triggerFingerprint(config: ForkTriggerConfig, body: string): string {
+function triggerFingerprint(config: TriggerConfig, body: string): string {
   const text = `${JSON.stringify(canonicalConfig(config))}\n${body}`;
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
@@ -1196,7 +1180,7 @@ export type TriggerConfigContext = Pick<
 
 /** The prompt the model receives for `config`, without the header line. */
 export function renderTriggerConfigPrompt(
-  config: ForkTriggerConfig,
+  config: TriggerConfig,
   ctx: TriggerConfigContext,
 ): string {
   const { source, worker, taskSessionMode, ...fields } = config;
@@ -1221,7 +1205,7 @@ export function triggerWorkerSettingsOf(worker: TriggerWorkerConfig): TriggerWor
  * The saved prompt for a trigger: a one-line header holding `config`, which
  * the edit form reads back, then the rendered prompt the model receives.
  */
-export function encodeTriggerPrompt(config: ForkTriggerConfig, ctx: TriggerConfigContext): string {
+export function encodeTriggerPrompt(config: TriggerConfig, ctx: TriggerConfigContext): string {
   const body = renderTriggerConfigPrompt(config, ctx);
   const header = { ...canonicalConfig(config), fingerprint: triggerFingerprint(config, body) };
   // Escaping < and > keeps a value such as "-->" from ending the comment early.
@@ -1262,7 +1246,7 @@ function decodeWorker(value: unknown): TriggerWorkerConfig | null {
  * has no header, one this version can't read, or one whose fingerprint shows
  * the header or body was edited outside the form, so it opens as free text.
  */
-export function decodeTriggerPrompt(prompt: string): ForkTriggerConfig | null {
+export function decodeTriggerPrompt(prompt: string): TriggerConfig | null {
   const match = TRIGGER_HEADER_PATTERN.exec(prompt);
   if (match === null || Number(match[1]) !== TRIGGER_HEADER_VERSION) return null;
   let raw: unknown;
@@ -1271,8 +1255,8 @@ export function decodeTriggerPrompt(prompt: string): ForkTriggerConfig | null {
   } catch {
     return null;
   }
-  if (!isRecord(raw) || !ALL_TRIGGER_SOURCES.includes(raw.source as ForkTriggerSource)) return null;
-  const source = raw.source as ForkTriggerSource;
+  if (!isRecord(raw) || !TRIGGER_SOURCES.includes(raw.source as TriggerSource)) return null;
+  const source = raw.source as TriggerSource;
   const template = TRIGGER_TEMPLATES[source];
   const {
     event,
@@ -1316,7 +1300,7 @@ export function decodeTriggerPrompt(prompt: string): ForkTriggerConfig | null {
   const decodedConditions = conditions.map((condition) => decodeCondition(condition, template));
   const worker = decodeWorker(raw.worker);
   if (decodedConditions.some((condition) => condition === null) || worker === null) return null;
-  const config: ForkTriggerConfig = {
+  const config: TriggerConfig = {
     source,
     ...(factoryTarget
       ? { factoryTarget: factoryTarget as { projectId: string; bindingId: string } }
@@ -1370,7 +1354,7 @@ export function splitJqlOrderBy(jql: string): { where: string; orderBy: string }
  */
 export function triggerFieldsComplete(
   fields: TriggerFields,
-  source?: ForkTriggerSource,
+  source?: TriggerSource,
   instructionsMaxChars: number = MAX_INSTRUCTIONS_CHARS,
 ): boolean {
   const instructions = fields.instructions.trim();
@@ -1399,7 +1383,7 @@ export function triggerConditionFilledIn(condition: TriggerCondition): boolean {
 }
 
 /** Whether the event's inline value is filled in when required, and names a real GitHub reviewer. */
-export function triggerTargetValid(fields: TriggerFields, source?: ForkTriggerSource): boolean {
+export function triggerTargetValid(fields: TriggerFields, source?: TriggerSource): boolean {
   if (source === undefined) return true;
   const target = triggerEvent(source, fields.event).target;
   const value = (fields.target ?? "").trim();
@@ -1417,7 +1401,7 @@ export function singleValueScope(fields: TriggerFields): boolean {
  * The scope's entries with the event's prefix stripped; Slack people are rendered
  * and deduplicated, so `"alice, @Alice"` is one person.
  */
-export function triggerScopeEntries(source: ForkTriggerSource, fields: TriggerFields): string[] {
+export function triggerScopeEntries(source: TriggerSource, fields: TriggerFields): string[] {
   const { prefix } = triggerScope(source, fields.event);
   return prefix === "@"
     ? slackPeople(fields.scope)
@@ -1828,7 +1812,7 @@ function jiraAssignedTo(target: string | undefined): string {
   return `assigned to ${lower === "me" ? "you" : value}`;
 }
 
-function sourceText(source: ForkTriggerSource, fields: TriggerFields, shared: boolean): SourceText {
+function sourceText(source: TriggerSource, fields: TriggerFields, shared: boolean): SourceText {
   if (source === AZURE_DEVOPS_TRIGGER_SOURCE) return azureDevOpsSourceText(fields, shared);
   // How link-back and dedupe steps name the items this run already handled.
   const handled = shared ? "you sent to the task session" : "you started a session for";
@@ -2167,7 +2151,7 @@ function renderFactorySlackPrompt(fields: TriggerFields, ctx: TriggerPromptConte
  * @param ctx - Placement, link base, model settings and task session mode for the workers.
  */
 export function renderTriggerPrompt(
-  source: ForkTriggerSource,
+  source: TriggerSource,
   fields: TriggerFields,
   ctx: TriggerPromptContext,
 ): string {

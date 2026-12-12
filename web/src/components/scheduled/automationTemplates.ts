@@ -1,8 +1,7 @@
-import { ALL_TRIGGER_SOURCES, TRIGGER_TEMPLATES } from "./triggerTemplates";
+import { TRIGGER_SOURCES, TRIGGER_TEMPLATES } from "./triggerTemplates";
 
-// Shared by the full gallery and the empty-state preview. The gallery filters out
-// sources whose flag is off, e.g. Azure DevOps.
-export const AUTOMATION_TEMPLATES = ALL_TRIGGER_SOURCES.map((source) => ({
+// Shared by the full gallery and the empty-state preview.
+export const AUTOMATION_TEMPLATES = TRIGGER_SOURCES.map((source) => ({
   ...TRIGGER_TEMPLATES[source],
   id: source,
   trigger: source,

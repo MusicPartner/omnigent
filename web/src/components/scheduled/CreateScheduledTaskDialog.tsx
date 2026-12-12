@@ -92,7 +92,7 @@ import {
   renderTriggerPrompt,
   splitTriggerPrompt,
   syncTriggerWorkflowId,
-  ALL_TRIGGER_SOURCES,
+  TRIGGER_SOURCES,
   stripTriggerHeader,
   TRIGGER_TEMPLATES,
   triggerFieldsComplete,
@@ -103,10 +103,11 @@ import {
   triggerWorkerSettingsOf,
   updateTriggerWorkerPlacement,
   updateTriggerWorkerSettings,
-  type ForkTriggerConfig,
+  type TriggerConfig,
   type TriggerFields,
   type TriggerTaskSessionMode,
   type TriggerWorkerSettings,
+  type TriggerSource,
   type WorkerPlacement,
 } from "@/components/scheduled/triggerTemplates";
 import { WorkspacePickerDialog } from "@/shell/WorkspacePickerDialog";
@@ -121,11 +122,7 @@ import { useAvailableAgents, type AvailableAgent } from "@/hooks/useAvailableAge
 import { useHosts } from "@/hooks/useHosts";
 import { useHostWorktrees } from "@/hooks/useHostWorktrees";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
-import {
-  azureDevOpsTriggerOn,
-  type ForkTriggerSource,
-  triggerSourceOffered,
-} from "./azureDevOpsTrigger";
+import { offeredTriggerSources } from "./azureDevOpsTrigger";
 import { McpRegistryPicker } from "@/components/McpRegistry";
 import { useMcpRegistryCatalog, useRegistrySignIn } from "@/hooks/useMcpRegistry";
 import { withBasePath } from "@/lib/basePath";
@@ -203,11 +200,8 @@ const AUTOMATION_ADVANCED_CONTROL_TRIGGER_CLASS_NAME = `${AUTOMATION_CONTROL_TRI
 // Offered in this order when the server accepts them.
 const OVERLAP_MODES: readonly ScheduledTaskOverlapMode[] = ["allow", "skip", "queue"];
 
-type AutomationTriggerType = "schedule" | ForkTriggerSource;
-const AUTOMATION_TRIGGER_TYPES: readonly AutomationTriggerType[] = [
-  "schedule",
-  ...ALL_TRIGGER_SOURCES,
-];
+type AutomationTriggerType = "schedule" | TriggerSource;
+const AUTOMATION_TRIGGER_TYPES: readonly AutomationTriggerType[] = ["schedule", ...TRIGGER_SOURCES];
 
 /** A Trigger type option: the integration's brand mark, or a clock for a schedule. */
 function TriggerTypeOption({ type }: { type: AutomationTriggerType }) {
@@ -255,7 +249,7 @@ interface AutomationTypeDraft {
   name: string;
   prompt: string;
   systemPrompt: string | null;
-  trigger: ForkTriggerSource | null;
+  trigger: TriggerSource | null;
   triggerFields: TriggerFields;
   schedule: ScheduleModel;
   timezone: string;
@@ -301,7 +295,7 @@ function ScheduledTaskDialogContent({
   initialName?: string;
   initialPrompt?: string;
   /** Open on a Jira/Slack/GitHub/Linear trigger template instead of a plain prompt. */
-  initialTrigger?: ForkTriggerSource | null;
+  initialTrigger?: TriggerSource | null;
   /** The owning project selected by a project-scoped setup entry point. */
   initialProject?: { id: string; name: string };
   /** A Factory preset pins its supplied name/instructions and starts source comments off. */
@@ -326,7 +320,6 @@ function ScheduledTaskDialogContent({
     isError: hostsFailed,
   } = useHosts({ enabled: open });
   const info = useServerInfo();
-  const azureDevOpsOn = azureDevOpsTriggerOn(info);
   const watcher = useFactoryWatcher();
   const anchoredScheduling = isFeatureEnabled(info, "automations_v2");
   const workflowsEnabled = isFeatureEnabled(info, "workflows");
@@ -639,7 +632,7 @@ function ScheduledTaskDialogContent({
   // An active trigger template replaces the Prompt field; the saved prompt is
   // rendered from its fields. An edit shows the saved prompt unless the user
   // switches the trigger to another integration.
-  const [trigger, setTrigger] = useState<ForkTriggerSource | null>(null);
+  const [trigger, setTrigger] = useState<TriggerSource | null>(null);
   const [triggerType, setTriggerType] = useState<AutomationTriggerType>("schedule");
   const typeDrafts = useRef<Partial<Record<AutomationTriggerType, AutomationTypeDraft>>>({});
   const [triggerFields, setTriggerFields] = useState<TriggerFields>(() =>
@@ -651,7 +644,7 @@ function ScheduledTaskDialogContent({
     useState<TriggerTaskSessionMode>("new");
   // Kept while a trigger edit watches another source, so switching back restores the saved trigger.
   const [sourceSwitch, setSourceSwitch] = useState<{
-    source: ForkTriggerSource;
+    source: TriggerSource;
     savedPrompt: string;
     savedSystemPrompt: string | null;
     /** The saved trigger's form, when it reopened from a header. */
@@ -659,7 +652,7 @@ function ScheduledTaskDialogContent({
     savedStartNewSession: boolean;
   } | null>(null);
   // Each other integration's form, so switching back and forth keeps its edits.
-  const editSourceDrafts = useRef<Partial<Record<ForkTriggerSource, TriggerFields>>>({});
+  const editSourceDrafts = useRef<Partial<Record<TriggerSource, TriggerFields>>>({});
   const [switchedWorkerSettings, setSwitchedWorkerSettings] =
     useState<TriggerWorkerSettings | null>(null);
   const [switchedWorkerPlacement, setSwitchedWorkerPlacement] = useState<WorkerPlacement | null>(
@@ -1326,7 +1319,7 @@ function ScheduledTaskDialogContent({
   };
   // An edit keeps the saved workers; a new trigger's workers run where the manager
   // runs (beside it on a connected host, or each in its own sandbox).
-  const renderedTriggerConfig: ForkTriggerConfig | null =
+  const renderedTriggerConfig: TriggerConfig | null =
     trigger !== null && triggerComplete
       ? {
           source: trigger,
@@ -1768,7 +1761,7 @@ function ScheduledTaskDialogContent({
   }
 
   /** Edit only: watch another integration, or restore the saved trigger for the original one. */
-  function handleEditTriggerSourceChange(next: ForkTriggerSource) {
+  function handleEditTriggerSourceChange(next: TriggerSource) {
     if (editingTriggerSource === null || editedTriggerSource === null) return;
     if (next === editedTriggerSource) return;
     const saved = sourceSwitch ?? {
@@ -2156,7 +2149,7 @@ function ScheduledTaskDialogContent({
                           value={editedTriggerSource ?? triggerType}
                           onValueChange={(value) => {
                             if (editedTriggerSource !== null) {
-                              handleEditTriggerSourceChange(value as ForkTriggerSource);
+                              handleEditTriggerSourceChange(value as TriggerSource);
                             } else {
                               handleTriggerTypeChange(value as AutomationTriggerType);
                             }
@@ -2186,16 +2179,12 @@ function ScheduledTaskDialogContent({
                           </Tooltip>
                           <SelectContent position="popper" align="start">
                             <PickerSectionHeader>Trigger type</PickerSectionHeader>
-                            {(editedTriggerSource !== null
-                              ? ALL_TRIGGER_SOURCES.filter((source) =>
-                                  triggerSourceOffered(
-                                    source,
-                                    azureDevOpsOn || source === editedTriggerSource,
-                                  ),
-                                )
-                              : AUTOMATION_TRIGGER_TYPES.filter((type) =>
-                                  triggerSourceOffered(type, azureDevOpsOn),
-                                )
+                            {offeredTriggerSources(
+                              editedTriggerSource !== null
+                                ? TRIGGER_SOURCES
+                                : AUTOMATION_TRIGGER_TYPES,
+                              info,
+                              editedTriggerSource,
                             ).map((type) => (
                               <SelectItem
                                 key={type}

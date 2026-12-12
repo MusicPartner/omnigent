@@ -9,7 +9,6 @@
 // omit both and the server resolves the owner's connected host + its home dir
 // at fire time. Sandbox tasks instead accept a repository URL as workspace.
 
-import type { AzureDevOpsTriggerSource } from "@/components/scheduled/azureDevOpsTrigger";
 import type { GitProviderDisplay } from "./gitProviders";
 import { authenticatedFetch } from "./identity";
 import { resolvedLocalTimezone } from "./timezones";
@@ -189,6 +188,7 @@ export const AUTOMATION_TEMPLATE_IDS = [
   "jira",
   "slack",
   "github",
+  "azure_devops",
   "linear",
   "pagerduty",
   "google_calendar",
@@ -196,9 +196,7 @@ export const AUTOMATION_TEMPLATE_IDS = [
   "pr-sweep",
   "news-digest",
 ] as const;
-// Fork: the Azure DevOps trigger's template id, type-only so no runtime import is added.
-export type AutomationTemplateId =
-  (typeof AUTOMATION_TEMPLATE_IDS)[number] | AzureDevOpsTriggerSource;
+export type AutomationTemplateId = (typeof AUTOMATION_TEMPLATE_IDS)[number];
 
 /** Body for `POST /v1/scheduled-tasks`. */
 export interface CreateScheduledTaskInput {

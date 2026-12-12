@@ -1,6 +1,5 @@
 // Trigger-template fields shown in place of the scheduled-task prompt.
 
-import type { ForkTriggerSource } from "./azureDevOpsTrigger";
 import { useState, type ReactNode } from "react";
 import { InfoIcon, PlugIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -47,6 +46,7 @@ import {
   type TriggerFields,
   type TriggerOperator,
   type TriggerScopeOperator,
+  type TriggerSource,
   type TriggerTaskSessionMode,
 } from "@/components/scheduled/triggerTemplates";
 import { cn } from "@/lib/utils";
@@ -121,7 +121,7 @@ export function TriggerTemplateFields({
   instructionsUpgradeHint = null,
   hideInstructions = false,
 }: {
-  source: ForkTriggerSource;
+  source: TriggerSource;
   fields: TriggerFields;
   onChange: (next: TriggerFields) => void;
   /** "continue" sends every match to one task session, which these instructions then direct. */

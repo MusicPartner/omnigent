@@ -10,29 +10,32 @@ import type {
   TriggerConditionField,
   TriggerEvent,
   TriggerFields,
-  TriggerSource,
   TriggerTemplate,
 } from "./triggerTemplates";
 
 export const AZURE_DEVOPS_TRIGGER_SOURCE = "azure_devops" as const;
 export type AzureDevOpsTriggerSource = typeof AZURE_DEVOPS_TRIGGER_SOURCE;
 
-/** Every source the fork knows; upstream's TriggerSource stays as upstream defines it. */
-export type ForkTriggerSource = TriggerSource | AzureDevOpsTriggerSource;
-
 /** Upstream's service-name map spreads this in; the server's openings name the same service. */
 export const AZURE_DEVOPS_SERVICE_NAMES: Record<AzureDevOpsTriggerSource, string> = {
   azure_devops: "Azure DevOps",
 };
 
-/** Whether the create form offers `source`: the Azure DevOps source needs its flag on. */
-export function triggerSourceOffered(source: string, azureDevOpsOn: boolean): boolean {
-  return source !== AZURE_DEVOPS_TRIGGER_SOURCE || azureDevOpsOn;
-}
-
-/** Reads azure_devops_server where the form renders, so a live flag change applies. */
-export function azureDevOpsTriggerOn(info: ServerInfo | "loading"): boolean {
-  return isFeatureEnabled(info, "azure_devops_server");
+/**
+ * The sources a create form offers: Azure DevOps only while azure_devops_server is on, or
+ * when it is the current source of an automation being edited. Read at render time.
+ */
+export function offeredTriggerSources<T>(
+  items: readonly T[],
+  info: ServerInfo | "loading",
+  currentSource: string | null,
+  sourceOf: (item: T) => string = String,
+): T[] {
+  const azureDevOpsOn = isFeatureEnabled(info, "azure_devops_server");
+  return items.filter((item) => {
+    const source = sourceOf(item);
+    return source !== AZURE_DEVOPS_TRIGGER_SOURCE || azureDevOpsOn || source === currentSource;
+  });
 }
 
 /** The catalog service that names Azure DevOps by id or by a title containing "devops". */

@@ -41,10 +41,7 @@ import { AutomationListPaletteCommands } from "@/components/scheduled/automation
 import { AutomationsIntro } from "@/components/scheduled/AutomationsIntro";
 import { ScheduledTaskRow } from "@/components/scheduled/ScheduledTaskRow";
 import { AUTOMATION_TEMPLATES } from "@/components/scheduled/automationTemplates";
-import {
-  azureDevOpsTriggerOn,
-  triggerSourceOffered,
-} from "@/components/scheduled/azureDevOpsTrigger";
+import { offeredTriggerSources } from "@/components/scheduled/azureDevOpsTrigger";
 import { SESSION_LINK_ID_PLACEHOLDER } from "@/components/scheduled/triggerTemplates";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled } from "@/lib/capabilities";
@@ -783,10 +780,7 @@ function TemplateGallery({
   onPick: (id: string) => void;
   preview?: boolean;
 }) {
-  const azureDevOpsOn = azureDevOpsTriggerOn(useServerInfo());
-  const offeredTemplates = AUTOMATION_TEMPLATES.filter((template) =>
-    triggerSourceOffered(template.id, azureDevOpsOn),
-  );
+  const serverInfo = useServerInfo();
   return (
     <section
       className={preview ? "mt-6 border-t border-border/60 pt-6" : undefined}
@@ -795,7 +789,12 @@ function TemplateGallery({
     >
       {preview && <h2 className="mb-3 text-base font-semibold">Suggested</h2>}
       <div className="grid gap-3 md:grid-cols-2">
-        {offeredTemplates.map((template) => {
+        {offeredTriggerSources(
+          AUTOMATION_TEMPLATES,
+          serverInfo,
+          null,
+          (template) => template.id,
+        ).map((template) => {
           const Icon = template.icon;
           const detailsId = `automation-template-${template.id}`;
           return (

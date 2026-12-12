@@ -1453,6 +1453,7 @@ describe("trigger header", () => {
     permissionMode: "",
   };
   const CONDITIONS: Record<TriggerConfig["source"], TriggerCondition[]> = {
+    azure_devops: [{ field: "type", operator: "is", value: "Bug" }],
     jira: [LABEL_OMNIGENT, { field: "assignee", operator: "empty", value: "" }],
     slack: [{ field: "text", operator: "contains", value: "hi" }],
     github: [{ field: "author", operator: "is_not", value: "bot" }],
@@ -1461,6 +1462,7 @@ describe("trigger header", () => {
     google_calendar: [{ field: "external", operator: "not_empty", value: "" }],
   };
   const EVENTS: Record<TriggerConfig["source"], string> = {
+    azure_devops: "pr",
     jira: "created",
     slack: "posted",
     github: "pr",
@@ -1605,6 +1607,7 @@ describe("trigger header", () => {
       return `${opening} ...${postingAt < 0 ? rest : `${rest.slice(0, postingAt + posting.length)}...`}`;
     };
     const scopes: Record<TriggerConfig["source"], string> = {
+      azure_devops: "Website",
       jira: "ES",
       slack: "triage",
       github: "example/project",
