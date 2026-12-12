@@ -101,6 +101,22 @@ def wrap_decode_host_frame(original: Any) -> Any:
     return decode_host_frame
 
 
+def wrap_serve_frames(original: Any) -> Any:
+    """Forget the kept values before each connect; the server sends them again after the hello.
+
+    A reconnect after the server turned a flag off gets no frame, so nothing stale applies.
+    The state file is rewritten only when it held values.
+    """
+
+    @functools.wraps(original)
+    async def _serve_frames(self: Any, *args: Any, **kwargs: Any) -> None:
+        if state.applied_values():
+            state.apply_host_values({})
+        await original(self, *args, **kwargs)
+
+    return _serve_frames
+
+
 def wrap_dispatch_host_frame(original: Any) -> Any:
     """Apply this kind in place; every other frame goes to the upstream dispatcher."""
 
@@ -123,6 +139,10 @@ def _dispatch_host_frame(original: Any, module: Any) -> Any:
     return wrap_dispatch_host_frame(original)
 
 
+def _serve_frames(original: Any, module: Any) -> Any:
+    return wrap_serve_frames(original)
+
+
 register(
     Patch(
         "omnigent.host.frames",
@@ -139,5 +159,14 @@ register(
         _dispatch_host_frame,
         "f6fe930367cbccc8",
         "apply the server's central settings frame in the host process",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._serve_frames",
+        _serve_frames,
+        "7701343126cf3427",
+        "forget the kept central settings before each connect, so a stale value cannot apply",
     )
 )

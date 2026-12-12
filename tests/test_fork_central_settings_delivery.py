@@ -238,6 +238,36 @@ async def test_the_host_applies_its_frame_and_passes_every_other_frame_on() -> N
     assert dispatch.__name__ == original.__name__
 
 
+@pytest.mark.asyncio
+async def test_a_reconnect_forgets_kept_values_until_the_server_sends_them_again() -> None:
+    state.apply_host_values({"outbound_privacy": True})
+    seen_by_hello: list[object] = []
+
+    async def serve_frames(self: object, *args: object, **kwargs: object) -> None:
+        seen_by_hello.append(state.central_value("outbound_privacy"))
+
+    serve = host.wrap_serve_frames(serve_frames)
+    await serve(object(), connection_id="conn-1")
+    assert seen_by_hello == [None]
+    assert state.applied_values() == {}
+    assert json.loads(state._applied_path().read_text(encoding="utf-8")) == {"settings": {}}
+
+    dispatch = host.wrap_dispatch_host_frame(_HostProcess._dispatch_host_frame)
+    await dispatch(
+        _HostProcess(), object(), host.HostCentralSettingsFrame({"outbound_privacy": True})
+    )
+    assert state.central_value("outbound_privacy") is True
+
+
+@pytest.mark.asyncio
+async def test_a_connect_writes_nothing_when_no_value_was_kept() -> None:
+    async def serve_frames(self: object, *args: object, **kwargs: object) -> None:
+        return None
+
+    await host.wrap_serve_frames(serve_frames)(object())
+    assert not state._applied_path().exists()
+
+
 def test_a_host_is_pushed_the_values_only_when_it_advertises_the_capability() -> None:
     central = _serve(
         {"outbound_privacy": _row(ENFORCED, True)},

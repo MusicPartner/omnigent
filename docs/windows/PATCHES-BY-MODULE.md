@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-326 patches on 138 upstream modules.
+327 patches on 138 upstream modules.
 
 ## `omnigent._platform`
 
@@ -366,6 +366,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `HostProcess._handle_remove_worktree` | `windows_processes.py` | mark runners stopped by worktree cleanup as intentional exits |
 | `HostProcess.run` | `windows_runner_pool.py` | keep a pool of idle runner processes for the life of the host loop |
 | `HostProcess._dispatch_host_frame` | `central_settings.host.py` | apply the server's central settings frame in the host process |
+| `HostProcess._serve_frames` | `central_settings.host.py` | forget the kept central settings before each connect, so a stale value cannot apply |
 
 ## `omnigent.host.frames`
 
