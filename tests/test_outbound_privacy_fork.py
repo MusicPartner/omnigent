@@ -1,0 +1,291 @@
+"""The outbound_privacy flag stops non-product traffic when on and changes nothing when off."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from omnigent._fork import outbound_privacy, patches
+from omnigent.server.feature_flags import FEATURES_ENV_VAR, Feature, resolve_feature_flags
+
+patches.install()
+
+_PRIVACY_ENV_NAMES = set(outbound_privacy.CLAUDE_CODE_PRIVACY_ENV)
+
+
+def _set_flag(monkeypatch: pytest.MonkeyPatch, *, enabled: bool) -> None:
+    if enabled:
+        monkeypatch.setenv(FEATURES_ENV_VAR, Feature.OUTBOUND_PRIVACY.value)
+    else:
+        monkeypatch.delenv(FEATURES_ENV_VAR, raising=False)
+
+
+def _codex_overrides(argv: list[str]) -> list[str]:
+    return [argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-c"]
+
+
+def test_flag_is_off_by_default_and_read_on_each_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_flag(monkeypatch, enabled=False)
+    assert not resolve_feature_flags().enabled(Feature.OUTBOUND_PRIVACY)
+    assert not outbound_privacy.outbound_privacy_enabled()
+
+    monkeypatch.setenv(FEATURES_ENV_VAR, Feature.OUTBOUND_PRIVACY.value)
+    assert outbound_privacy.outbound_privacy_enabled()
+
+    monkeypatch.delenv(FEATURES_ENV_VAR)
+    assert not outbound_privacy.outbound_privacy_enabled()
+
+
+@dataclass
+class _ProbeEvent:
+    """A minimal telemetry event; its fields are not used by these tests."""
+
+    session_id: str = "probe-session"
+
+
+def test_telemetry_reports_opt_out_and_drops_events_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent import telemetry
+    from omnigent.telemetry import client
+    from omnigent.telemetry.request_headers import telemetry_request_headers
+
+    monkeypatch.setattr(client, "_IS_DISABLED_CACHE", [None])
+    # Upstream would report enabled here; the flag must override that answer.
+    monkeypatch.setattr(client, "_compute_is_disabled", lambda: False)
+    monkeypatch.setattr(client.TelemetryClient, "_ensure_started", lambda self: None)
+    _set_flag(monkeypatch, enabled=True)
+
+    assert client.is_disabled() is True
+    assert telemetry.is_disabled() is True
+    assert telemetry_request_headers() == {}
+    telemetry_client = client.TelemetryClient()
+    telemetry_client.emit(_ProbeEvent())
+    assert telemetry_client._queue.qsize() == 0
+
+
+def test_telemetry_keeps_the_upstream_answer_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.telemetry import client
+
+    monkeypatch.setattr(client, "_IS_DISABLED_CACHE", [None])
+    monkeypatch.setattr(client, "_compute_is_disabled", lambda: False)
+    monkeypatch.setattr(client.TelemetryClient, "_ensure_started", lambda self: None)
+    _set_flag(monkeypatch, enabled=False)
+
+    assert client.is_disabled() is False
+    telemetry_client = client.TelemetryClient()
+    telemetry_client.emit(_ProbeEvent())
+    assert telemetry_client._queue.qsize() == 1
+
+
+def test_update_check_does_nothing_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent import update_check
+
+    calls: list[str] = []
+    monkeypatch.delenv(update_check._ENV_SKIP, raising=False)
+    monkeypatch.setattr(update_check, "_find_repo_root", lambda: calls.append("repo"))
+    monkeypatch.setattr(update_check, "_run_installed_wheel_check", lambda: calls.append("wheel"))
+    monkeypatch.setattr(
+        update_check,
+        "_read_installed_wheel_info",
+        lambda: SimpleNamespace(is_editable=False),
+    )
+    monkeypatch.setattr(
+        update_check, "fetch_latest_version", lambda *a, **k: calls.append("fetch")
+    )
+
+    _set_flag(monkeypatch, enabled=True)
+    update_check.maybe_show_update_notice()
+    update_check.refresh_update_cache()
+    assert calls == []
+
+    _set_flag(monkeypatch, enabled=False)
+    update_check.maybe_show_update_notice()
+    assert "wheel" in calls
+    update_check.refresh_update_cache()
+    assert "fetch" in calls
+
+
+def test_claude_terminal_env_gets_privacy_switches_only_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.harnesses.claude_native import main as claude_main
+
+    _set_flag(monkeypatch, enabled=True)
+    env_on = claude_main.build_native_claude_terminal_env(None)
+    assert {name: env_on[name] for name in _PRIVACY_ENV_NAMES} == (
+        outbound_privacy.CLAUDE_CODE_PRIVACY_ENV
+    )
+    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env_on
+
+    _set_flag(monkeypatch, enabled=False)
+    env_off = claude_main.build_native_claude_terminal_env(None)
+    assert not (_PRIVACY_ENV_NAMES & set(env_off))
+
+
+def test_claude_sdk_spawn_env_gets_privacy_switches_only_for_claude_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def original(spec: Any, harness: str, **kwargs: Any) -> dict[str, str] | None:
+        return {"PATH": "upstream"}
+
+    wrapped: Callable[..., dict[str, str] | None] = outbound_privacy.wrap_claude_spawn_env(
+        original
+    )
+
+    _set_flag(monkeypatch, enabled=True)
+    env_sdk = wrapped(None, "claude-sdk")
+    assert env_sdk is not None
+    assert env_sdk["PATH"] == "upstream"
+    assert {name: env_sdk[name] for name in _PRIVACY_ENV_NAMES} == (
+        outbound_privacy.CLAUDE_CODE_PRIVACY_ENV
+    )
+    assert wrapped(None, "codex") == {"PATH": "upstream"}
+
+    _set_flag(monkeypatch, enabled=False)
+    assert wrapped(None, "claude-sdk") == {"PATH": "upstream"}
+
+
+def test_claude_sdk_spawn_env_passes_an_absent_env_through(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrapped = outbound_privacy.wrap_claude_spawn_env(lambda spec, harness, **kwargs: None)
+    _set_flag(monkeypatch, enabled=True)
+    assert wrapped(None, "claude-sdk") is None
+
+
+def test_codex_app_server_argv_gets_privacy_overrides_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.harnesses.codex_native import app_server
+
+    def launch(**kwargs: Any) -> list[str]:
+        return ["codex", *kwargs["config_overrides"]]
+
+    wrapped = outbound_privacy.wrap_build_native_codex_app_server_argv(launch)
+    _set_flag(monkeypatch, enabled=True)
+    assert wrapped(
+        tagged_argv0="codex",
+        listen_url="ws://127.0.0.1:1",
+        config_overrides=("model_provider=x",),
+    ) == [
+        "codex",
+        "model_provider=x",
+        "analytics.enabled=false",
+        "check_for_update_on_startup=false",
+    ]
+
+    _set_flag(monkeypatch, enabled=False)
+    argv_off = app_server._build_native_codex_app_server_argv(
+        tagged_argv0="codex",
+        listen_url="ws://127.0.0.1:1",
+        config_overrides=("model_provider=x",),
+    )
+    assert _codex_overrides(argv_off) == ["model_provider=x"]
+
+    _set_flag(monkeypatch, enabled=True)
+    argv_on = app_server._build_native_codex_app_server_argv(
+        tagged_argv0="codex",
+        listen_url="ws://127.0.0.1:1",
+        config_overrides=("model_provider=x",),
+    )
+    assert _codex_overrides(argv_on) == [
+        "model_provider=x",
+        "analytics.enabled=false",
+        "check_for_update_on_startup=false",
+    ]
+
+
+def test_codex_provider_config_gains_privacy_overrides_for_tui_and_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def prepare(*args: Any, **kwargs: Any) -> list[str]:
+        return ["model_provider=x"]
+
+    wrapped = outbound_privacy.wrap_prepare_codex_provider_config(prepare)
+
+    _set_flag(monkeypatch, enabled=True)
+    overrides_on = asyncio.run(wrapped(Path("codex-home"), ()))
+    assert overrides_on == [
+        "model_provider=x",
+        "analytics.enabled=false",
+        "check_for_update_on_startup=false",
+    ]
+
+    _set_flag(monkeypatch, enabled=False)
+    assert asyncio.run(wrapped(Path("codex-home"), ())) == ["model_provider=x"]
+
+
+def test_copilot_acp_env_disables_self_update_only_for_the_copilot_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def original(self: Any) -> dict[str, str]:
+        return {"PATH": "upstream"}
+
+    wrapped = outbound_privacy.wrap_copilot_spawn_env(original)
+    copilot_agent = SimpleNamespace(_config=SimpleNamespace(command="copilot --acp"))
+    other_agent = SimpleNamespace(_config=SimpleNamespace(command="goose acp"))
+
+    _set_flag(monkeypatch, enabled=True)
+    assert wrapped(copilot_agent) == {"PATH": "upstream", "COPILOT_AUTO_UPDATE": "false"}
+    assert wrapped(other_agent) == {"PATH": "upstream"}
+
+    _set_flag(monkeypatch, enabled=False)
+    assert wrapped(copilot_agent) == {"PATH": "upstream"}
+
+
+def test_databricks_sdk_fallback_is_skipped_when_enabled(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from omnigent.inner import databricks_executor
+
+    sdk_calls: list[dict[str, Any]] = []
+
+    def failing_sdk_auth(**kwargs: Any) -> Any:
+        sdk_calls.append(kwargs)
+        raise ValueError("no SDK auth in this test")
+
+    monkeypatch.setattr(databricks_executor, "_resolve_databricks_auth", failing_sdk_auth)
+    caplog.set_level(logging.INFO, logger=databricks_executor.logger.name)
+    source = databricks_executor._ReusedDatabricksTokenSource()
+
+    _set_flag(monkeypatch, enabled=True)
+    assert source._resolve() is None
+    assert sdk_calls == []
+    assert "Databricks SDK auth unavailable" not in caplog.text
+
+    _set_flag(monkeypatch, enabled=False)
+    assert source._resolve() is None
+    assert sdk_calls == [{}]
+    assert "Databricks SDK auth unavailable" in caplog.text
+
+
+def test_adopted_databricks_auth_still_serves_tokens_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.inner import databricks_executor
+
+    def sdk_must_not_run(**kwargs: Any) -> Any:
+        pytest.fail("the Databricks SDK was called while outbound privacy is on")
+
+    monkeypatch.setattr(databricks_executor, "_resolve_databricks_auth", sdk_must_not_run)
+    _set_flag(monkeypatch, enabled=True)
+    stored_auth = SimpleNamespace(
+        current_token=lambda: "stored-token",
+        profile_name=None,
+        resolved_config_file=databricks_executor._databrickscfg_fingerprint(),
+        resolved_workspace_host=None,
+    )
+    source = databricks_executor._ReusedDatabricksTokenSource()
+    source.adopt(stored_auth)  # type: ignore[arg-type]
+
+    assert source.current_token() == "stored-token"

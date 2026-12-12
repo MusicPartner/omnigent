@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-314 patches on 132 upstream modules.
+321 patches on 135 upstream modules.
 
 ## `omnigent._platform`
 
@@ -172,6 +172,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_codex_policy_hook_command` | `windows_codex.py` | render the policy hook for Windows |
 | `_codex_route_turn_hook` | `windows_codex.py` | re-quote the route-turn hook for Windows |
 | `codex_terminal_env` | `windows_codex.py` | prepare the terminal env for native PowerShell |
+| `prepare_codex_provider_config` | `outbound_privacy.py` | add Codex analytics and update-check overrides to the provider config |
+| `_build_native_codex_app_server_argv` | `outbound_privacy.py` | add Codex analytics and update-check overrides to app-server launches |
 
 ## `omnigent.harnesses.codex_native.bridge`
 
@@ -476,6 +478,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_build_copilot_executor` | `harness_connections.py` | run a Copilot SDK session on its project's managed connection (BYOK provider) |
 | `_resolve_gateway_config` | `windows_copilot_gateway.py` | refuse the Databricks Copilot gateway on Windows, which cannot mint its token |
+
+## `omnigent.inner.databricks_executor`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_ReusedDatabricksTokenSource._resolve` | `outbound_privacy.py` | return no Databricks SDK credential while outbound privacy is on |
 
 ## `omnigent.inner.model_auth`
 
@@ -902,6 +910,18 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `SqlAlchemyConversationStore.has_other_live_session_in_workspace` | `server_sessions.py` | bound the Windows shared-worktree check by real sharers, not every session on the host |
 
+## `omnigent.telemetry`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `is_disabled` | `outbound_privacy.py` | re-export the opt-out check so package callers see the same answer |
+
+## `omnigent.telemetry.client`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `is_disabled` | `outbound_privacy.py` | report telemetry opted out, so emit drops events and the host hello says so |
+
 ## `omnigent.terminals`
 
 | Name | Topic | Reason |
@@ -966,6 +986,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_run_upgrade_command` | `windows_cli_text.py` | split upgrade commands for Windows |
 | `fetch_latest_version` | `windows_cli_text.py` | MSI installs read the latest release from the update folder's latest.json |
 | `_read_installed_wheel_info` | `windows_cli_text.py` | MSI installs compare against the MSI release, not the wheel version |
+| `maybe_show_update_notice` | `outbound_privacy.py` | skip the CLI update notice |
+| `refresh_update_cache` | `outbound_privacy.py` | skip the background update-cache refresh |
 
 ## `omnigent.workspace_content_search`
 

@@ -537,6 +537,7 @@ jobs:
           tests/test_project_connections_sdk.py
           tests/inner/test_secret_env_fork.py
           tests/runtime/test_strict_secrets_fork.py
+          tests/test_outbound_privacy_fork.py
           tests/git_providers/test_azure_devops_server_flag.py
           tests/git_providers/test_azure_devops_server_config.py
           tests/inner/test_windows_private_path_fork.py
@@ -1011,6 +1012,7 @@ jobs:
           tests/test_project_connections_sdk.py
           tests/inner/test_secret_env_fork.py
           tests/runtime/test_strict_secrets_fork.py
+          tests/test_outbound_privacy_fork.py
           tests/git_providers/test_azure_devops_server_flag.py
           tests/git_providers/test_azure_devops_server_config.py
           tests/inner/test_windows_private_path_fork.py

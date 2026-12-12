@@ -81,9 +81,10 @@ def _router_aclose(original: Any, module: Any) -> Any:
 
 
 def _terminal_env(original: Any, module: Any) -> Any:
+    from omnigent._fork import outbound_privacy
     from omnigent.harnesses.claude_native import windows_launch
 
-    return windows_launch.wrap_terminal_env(original)
+    return windows_launch.wrap_terminal_env(outbound_privacy.wrap_claude_terminal_env(original))
 
 
 def _handle_loop_exception(original: Any, module: Any) -> Any:

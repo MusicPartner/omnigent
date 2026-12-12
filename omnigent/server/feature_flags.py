@@ -40,6 +40,7 @@ class Feature(StrEnum):
     RUNNER_POOL = "runner_pool"
     AZURE_DEVOPS_SERVER = "azure_devops_server"
     CREDENTIALS_FAIL_CLOSED = "credentials_fail_closed"
+    OUTBOUND_PRIVACY = "outbound_privacy"
     HARNESS_INSTALL = "harness_install"
     MCP_DISABLED_SERVERS = "mcp_disabled_servers"
     MCP_DISABLED_SERVERS_CLAUDE = "mcp_disabled_servers_claude"
@@ -381,6 +382,17 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         ),
         owner="runner",
         review_by_release="0.28.0",
+        frontend_visible=False,
+    ),
+    FeatureDefinition(
+        feature=Feature.OUTBOUND_PRIVACY,
+        description=(
+            "Stop usage telemetry, CLI update checks, the Databricks SDK auth fallback, and "
+            "Claude Code, Codex and Copilot CLI telemetry and self-update traffic"
+        ),
+        owner="server",
+        review_by_release="0.27.0",
+        # Not in the frontend dict: tests/server/test_feature_flags.py pins that dict exactly.
         frontend_visible=False,
     ),
     FeatureDefinition(

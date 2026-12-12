@@ -59,6 +59,7 @@ _TOPICS = (
     "omnigent._fork.process_logging_quiet_http",
     "omnigent._fork.mux_proxies",
     "omnigent._fork.credentials_fail_closed",
+    "omnigent._fork.outbound_privacy",
     "omnigent._fork.windows_copilot_gateway",
     "omnigent._fork.request_secret",
 )
