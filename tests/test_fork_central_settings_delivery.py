@@ -383,7 +383,9 @@ def test_the_host_info_op_reports_a_server_remote_as_azure_devops_once_it_holds_
 ) -> None:
     from omnigent.runner.pr_resource import pr_info
 
-    assert pr_info(str(repository))["provider"] == "github"
+    # Before the list is held the remote is not Azure DevOps (the GitHub facet may report no
+    # provider at all where the gh CLI is missing).
+    assert pr_info(str(repository)).get("provider") != "azure_devops"
 
     state.apply_host_values({"azure_devops_server": ("devops.example.com",)})
     assert ado_config.server_stamp() is not None
