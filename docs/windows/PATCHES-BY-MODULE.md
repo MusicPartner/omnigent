@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-322 patches on 136 upstream modules.
+324 patches on 138 upstream modules.
 
 ## `omnigent._platform`
 
@@ -737,6 +737,18 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_token` | `azure_devops_cli_login.py` | use the PAT az devops login stored, for its organization or allowed hosts only |
+
+## `omnigent.runner.git_providers.azure_devops_observer`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `mcp_prs` | `azure_devops_mcp.py` | recognize Azure DevOps pull requests in MCP calls by argument and result shape |
+
+## `omnigent.runner.git_providers.github_observer`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `mcp_prs` | `azure_devops_mcp.py` | leave Azure DevOps MCP calls with GitHub tool names to the Azure DevOps hook |
 
 ## `omnigent.runner.native.interrupt`
 
