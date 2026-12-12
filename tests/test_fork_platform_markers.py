@@ -90,7 +90,12 @@ def test_entries_are_unique_and_use_known_markers() -> None:
     targets = [(e.target, e.marker) for e in registry.MARKER_ENTRIES]
     assert len(targets) == len(set(targets))
     # "skip": an upstream test pinning behaviour the fork deliberately replaces everywhere.
-    assert {e.marker for e in registry.MARKER_ENTRIES} <= {"posix_only", "windows_only", "skip"}
+    # "xfail": a non-strict Windows-only entry for an upstream timing test that is flaky there.
+    known = {"posix_only", "windows_only", "skip", "xfail"}
+    assert {e.marker for e in registry.MARKER_ENTRIES} <= known
+    assert all("Windows" in e.reason for e in registry.MARKER_ENTRIES if e.marker == "xfail"), (
+        "xfail entries are Windows timing flakes; say so in the reason"
+    )
 
 
 def test_hook_marks_matching_items_only() -> None:
