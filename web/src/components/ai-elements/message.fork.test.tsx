@@ -40,11 +40,23 @@ describe("MessageResponse with outbound privacy", () => {
     expect(container.querySelector("img.github-emoji-image")).not.toBeNull();
   });
 
-  it("keeps glyph shortcodes as typed text when privacy is on", () => {
+  it("renders a glyph shortcode as its glyph when privacy is on", () => {
     const { container } = renderResponse("done :tada:", true);
 
-    expect(container.textContent).toContain(":tada:");
-    expect(container.textContent).not.toContain("🎉");
+    expect(container.textContent).toContain("🎉");
+    expect(container.textContent).not.toContain(":tada:");
+  });
+
+  it("leaves a shortcode inside raw HTML as typed when privacy is on", () => {
+    const { container } = renderResponse("<p>done :tada:</p>", true);
+
+    expect(container.querySelector("p")?.textContent).toBe("done :tada:");
+  });
+
+  it("renders a glyph shortcode as its glyph when privacy is off", () => {
+    const { container } = renderResponse("done :tada:", false);
+
+    expect(container.textContent).toContain("🎉");
   });
 
   it("does not load a GitHub attachment image when privacy is on", () => {
