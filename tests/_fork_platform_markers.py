@@ -2790,6 +2790,27 @@ def _short_windows_stop_grace_for_upstream_tests(
     )
 
 
+# Upstream tests that clear os.environ yet still call Path.home(), which on Windows needs
+# USERPROFILE. These node id prefixes keep the real home for them.
+_REAL_HOME_TEST_PREFIXES = (
+    "tests/inner/test_claude_sdk_executor.py::TestConstructor::",
+    "tests/inner/test_claude_sdk_executor.py::TestResolveGatewayEnv::",
+)
+
+
+@pytest.fixture(autouse=True)
+def _real_home_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep ``Path.home()`` working for the tests above after they clear the environment."""
+    if sys.platform != "win32":
+        return
+    if not request.node.nodeid.replace("\\", "/").startswith(_REAL_HOME_TEST_PREFIXES):
+        return
+    real_home = Path.home()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: real_home))
+
+
 @pytest.fixture(autouse=True)
 def _windows_helpers_for_upstream_tests(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
@@ -2894,5 +2915,16 @@ MARKER_ENTRIES = (
         "tests/host/test_connect.py::test_handle_list_dir_skips_a_name_that_is_not_utf8",
         "posix_only",
         "Windows file names are always valid text, so the fixture cannot be created",
+    ),
+)
+
+# test_claude_sdk_executor.py: the Windows variant lives in test_claude_sdk_executor_windows.py
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::test_claude_user_settings_env_reads_home_settings",
+        "posix_only",
+        "sets only HOME, which Path.home() ignores on Windows; the variant lives in "
+        "tests/inner/test_claude_sdk_executor_windows.py",
     ),
 )
