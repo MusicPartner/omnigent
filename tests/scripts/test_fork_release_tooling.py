@@ -119,9 +119,29 @@ def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
 
 
 def test_candidate_retains_pinned_symbols_and_approved_platform_decorators() -> None:
-    results = _audit.audit_repository(ROOT, V025_MARKER_BASELINE)
+    baseline = _audit.upstream_baseline(ROOT)
+    results = _audit.audit_repository(ROOT, baseline.sha, release_sha=baseline.release_sha)
     assert len(results) == 5
     assert all("target tests retained" in result for result in results)
+
+
+def _profile(profile_id: str) -> dict:
+    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
+    return next(item for item in profiles["profiles"] if item["id"] == profile_id)
+
+
+def test_upstream_baseline_is_the_newest_profile_target_the_checkout_contains() -> None:
+    # Release targets keep their pinned fixtures even when a newer rolling profile exists.
+    for release in (V024_MARKER_BASELINE, V025_MARKER_BASELINE):
+        assert _audit.upstream_baseline(ROOT, head=release) == _audit.UpstreamBaseline(
+            release, release
+        )
+    # The rolling target has no fixture of its own, so it applies the v0.25 one.
+    rolling = _profile("rolling-upstream")
+    assert rolling["previousStableSHA"] == V025_MARKER_BASELINE
+    assert _audit.upstream_baseline(
+        ROOT, head=rolling["targetStableSHA"]
+    ) == _audit.UpstreamBaseline(rolling["targetStableSHA"], V025_MARKER_BASELINE)
 
 
 @pytest.mark.parametrize(
@@ -1263,19 +1283,22 @@ def _selected_test_targets() -> set[str]:
     }
 
 
+def _upstream_test_files(sha: str) -> set[str]:
+    return set(
+        subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", sha, "--", "tests"], cwd=ROOT, text=True
+        ).split()
+    )
+
+
 def test_every_fork_added_test_file_is_selected_by_a_ci_job() -> None:
     """A fork test file outside every job runs nowhere, so its failures never surface.
 
-    Fork-added means present now but absent from the upstream release the fork builds on
-    (the pinned v0.25 baseline), so a new file needs no naming convention.
+    Fork-added means present now but absent from the upstream commit the fork builds on
+    (its release profile target), so a new file needs no naming convention.
     """
-    upstream = set(
-        subprocess.check_output(
-            ["git", "ls-tree", "-r", "--name-only", V025_MARKER_BASELINE, "--", "tests"],
-            cwd=ROOT,
-            text=True,
-        ).split()
-    )
+    baseline = _audit.upstream_baseline(ROOT)
+    upstream = _upstream_test_files(baseline.sha)
     current = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("test_*.py")}
     selected = _selected_test_targets()
     unselected = sorted(
@@ -1284,5 +1307,6 @@ def test_every_fork_added_test_file_is_selected_by_a_ci_job() -> None:
         if path not in selected and not path.startswith(_SWEPT_TEST_DIRECTORIES)
     )
     assert not unselected, f"fork test files no CI job runs (add them or allow-list): {unselected}"
-    assert set(_MANUAL_FORK_TESTS) <= current - upstream
+    # Allow-listed upstream tests newer than the release may already be in a rolling target.
+    assert set(_MANUAL_FORK_TESTS) <= current - _upstream_test_files(baseline.release_sha)
     assert not set(_MANUAL_FORK_TESTS) & selected

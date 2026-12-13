@@ -114,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest tests/scripts/test_windows_delta_inventory.py tests/scripts/test_windows_contracts.py tests/scripts/test_web_checkout_eol.py tests/scripts/test_windows_bundle_provenance.py tests/scripts/test_windows_desktop_provenance.py tests/runner/test_routing.py tests/runner/test_routing_fork.py tests/runner/transports/ws_tunnel/test_transport.py tests/e2e/test_windows_delta_inventory_e2e.py tests/e2e/test_windows_contracts_e2e.py tests/e2e/test_windows_bundle_provenance_e2e.py tests/e2e/test_windows_desktop_provenance_e2e.py -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
-          node --test .github/scripts/ci/release-profiles.test.mjs
+          node --test .github/scripts/ci/release-profiles.test.mjs .github/scripts/ci/follow-rolling-upstream.test.mjs
           uv run --no-sync python .github/scripts/ci/audit-windows-contracts.py --repository "$GITHUB_WORKSPACE" --contracts .github/scripts/ci/windows-contracts.json --mode boundaries
 
       - name: Verify Windows bundle ownership contracts
@@ -141,7 +141,12 @@ jobs:
           if [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.25-integration" ]; then
             marker_baseline="$V025_PLATFORM_MARKER_BASELINE_SHA"
           fi
-          uv run --no-sync python .github/scripts/ci/audit-platform-markers.py --baseline-sha "$marker_baseline"
+          marker_arguments=(--baseline-sha "$marker_baseline")
+          # The rolling branch follows the upstream commit its release profile records.
+          if [ "$RELEASE_REF" = "refs/heads/windows-parity/rolling-upstream" ]; then
+            marker_arguments=(--from-profiles)
+          fi
+          uv run --no-sync python .github/scripts/ci/audit-platform-markers.py "${marker_arguments[@]}"
 
       - name: Verify the same contract nodes
         shell: bash
