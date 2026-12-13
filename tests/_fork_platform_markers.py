@@ -2854,6 +2854,20 @@ MARKER_ENTRIES = (
         "inline -c code does not survive the Windows command splitter; the Windows "
         "variant lives in tests/inner/test_acp_executor_windows.py",
     ),
+    # test_cursor_native_bridge.py: Windows variants in test_cursor_native_bridge_windows.py
+    *(
+        MarkerEntry(
+            f"tests/test_cursor_native_bridge.py::TestHooksConfig::{name}",
+            "posix_only",
+            "Windows hook commands use forward-slash paths and native shell quoting; "
+            "the variant lives in tests/test_cursor_native_bridge_windows.py",
+        )
+        for name in (
+            "test_build_hooks_config_quotes_spaced_paths",
+            "test_write_hooks_config_replaces_stale_usage_hook",
+            "test_write_hooks_config_writes_project_scoped_file",
+        )
+    ),
 )
 
 # The upstream live content search links a file outside the workspace.

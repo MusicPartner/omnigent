@@ -504,6 +504,7 @@ jobs:
           tests/test_kimi_native_credentials_windows.py
           tests/test_native_policy_hook_windows.py
           tests/test_acp_cli_harnesses_windows.py
+          tests/test_cursor_native_bridge_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_windows_jobobject_fail_closed_fork.py
@@ -1059,6 +1060,7 @@ jobs:
           tests/test_kimi_native_credentials_windows.py
           tests/test_native_policy_hook_windows.py
           tests/test_acp_cli_harnesses_windows.py
+          tests/test_cursor_native_bridge_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_windows_jobobject_fail_closed_fork.py
