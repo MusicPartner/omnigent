@@ -2874,6 +2874,93 @@ MARKER_ENTRIES = (
         )
         for name in ("test_prepare_bridge_dir_restricts_filesystem_permissions",)
     ),
+    # test_codex_model_catalog.py: the Windows-safe half lives in test_codex_model_catalog_fork.py
+    MarkerEntry(
+        "tests/inner/test_codex_model_catalog.py::"
+        "test_required_brokered_catalog_is_bundled_private_and_credential_free",
+        "posix_only",
+        "asserts POSIX mode bits; the credential-free half runs in "
+        "tests/inner/test_codex_model_catalog_fork.py",
+    ),
+    # test_environment_filesystem.py: Windows variants in test_environment_filesystem_fork.py
+    *(
+        MarkerEntry(
+            f"tests/runner/test_environment_filesystem.py::{name}",
+            "posix_only",
+            "the Windows variant lives in tests/runner/test_environment_filesystem_fork.py",
+        )
+        for name in (
+            "test_content_search_rejects_invalid_helper_output",
+            "test_search_scopes_to_a_subdirectory",
+        )
+    ),
+    MarkerEntry(
+        "tests/inner/test_acp_executor.py::test_operator_passthrough_reaches_spawned_agent",
+        "posix_only",
+        "inline -c code does not survive the Windows command splitter; the Windows "
+        "variant lives in tests/inner/test_acp_executor_windows.py",
+    ),
+    # test_cursor_native_bridge.py: Windows variants in test_cursor_native_bridge_windows.py
+    *(
+        MarkerEntry(
+            f"tests/test_cursor_native_bridge.py::TestHooksConfig::{name}",
+            "posix_only",
+            "Windows hook commands use forward-slash paths and native shell quoting; "
+            "the variant lives in tests/test_cursor_native_bridge_windows.py",
+        )
+        for name in (
+            "test_build_hooks_config_quotes_spaced_paths",
+            "test_write_hooks_config_replaces_stale_usage_hook",
+            "test_write_hooks_config_writes_project_scoped_file",
+        )
+    ),
+    # test_claude_native.py: Windows variants in test_claude_native_windows.py
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native.py::"
+        "test_claude_terminal_request_pins_launch_cwd",
+        "posix_only",
+        "the Windows launch env also carries PATH; the variant lives in "
+        "tests/harnesses/claude_native/test_claude_native_windows.py",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native.py::"
+        "test_resume_restores_attachments_using_the_launch_bridge",
+        "posix_only",
+        "the transcript JSON escapes Windows path backslashes; the variant lives in "
+        "tests/harnesses/claude_native/test_claude_native_windows.py",
+    ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::"
+        "test_release_reaps_term_resistant_process_when_graceful_wait_is_cancelled",
+        "posix_only",
+        "ignores SIGTERM, which Windows cannot deliver; the variant lives in "
+        "tests/runtime/harnesses/test_process_manager_windows.py",
+    ),
+    MarkerEntry(
+        "tests/runner/test_app_claude_native_launch_args.py::"
+        "test_claude_terminal_launch_cwd_rejects_an_unsearchable_env_chdir_target",
+        "posix_only",
+        "chmod(0) does not make a directory unsearchable on Windows",
+    ),
+    MarkerEntry(
+        "tests/test_acp_cli_harnesses.py::test_spawn_env_forwards_cwd_sandbox_and_quotes_command",
+        "posix_only",
+        "a Windows Path renders /work/space with backslashes; the variant lives in "
+        "tests/test_acp_cli_harnesses_windows.py",
+    ),
+    MarkerEntry(
+        "tests/cli/test_update_check.py::test_pip_invocation_pins_to_running_interpreter",
+        "posix_only",
+        "Windows quotes the interpreter natively; the variant lives in "
+        "tests/cli/test_update_check_windows.py",
+    ),
+    MarkerEntry(
+        "tests/inner/test_harness_sandbox_decoding.py::"
+        "test_harness_credential_proxy_resolves_parent_secret",
+        "posix_only",
+        "the bwrap resolver also checks os.name; the variant lives in "
+        "tests/inner/test_harness_sandbox_decoding_windows.py",
+    ),
 )
 
 
@@ -2949,3 +3036,48 @@ MARKER_ENTRIES = (
         )
     ),
 )
+
+# test_app_claude_native_launch_args.py skips a test with os.geteuid() at import.
+_GETEUID_AT_IMPORT_MODULES = (
+    *_GETEUID_AT_IMPORT_MODULES,
+    "tests/runner/test_app_claude_native_launch_args.py",
+)
+
+
+def _short_tmp_parent_in_system_tempdir() -> Iterator[Path]:
+    """Windows has no ``/tmp``: a short per-test parent under the system tempdir."""
+    import tempfile
+    import uuid
+
+    parent = Path(tempfile.gettempdir()) / f"omni-ia-{uuid.uuid4().hex[:8]}"
+    parent.mkdir(mode=0o700)
+    try:
+        yield parent
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
+
+
+# Upstream fixtures the fork replaces on Windows, keyed by (test file, fixture name).
+_UPSTREAM_FIXTURE_REPLACEMENTS = {
+    ("tests/runtime/harnesses/test_executor_adapter.py", "short_tmp_parent"): (
+        _short_tmp_parent_in_system_tempdir
+    ),
+}
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(
+    fixturedef: pytest.FixtureDef[object], request: pytest.FixtureRequest
+) -> Generator[None, object, object]:
+    """Run the fork's Windows version of the upstream fixtures listed above."""
+    if sys.platform == "win32":
+        replacement = _UPSTREAM_FIXTURE_REPLACEMENTS.get((fixturedef.baseid, fixturedef.argname))
+        if replacement is not None:
+            fixturedef.func = replacement  # type: ignore[misc]
+    return (yield)
+
+
+# The upstream live content search links a file outside the workspace.
+_CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
+    "tests/runner/test_environment_filesystem.py::test_content_search_live_workspace",
+}

@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import shlex
+import sys
+from pathlib import Path
+
 import pytest
 
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
@@ -67,3 +74,57 @@ def test_a_recursive_delete_from_an_acp_agent_is_denied(monkeypatch: pytest.Monk
     verdict = blast_radius()({"type": "tool_call", "data": {"name": name, "arguments": args}}, {})
 
     assert verdict is not None and verdict["result"] == "DENY"
+
+
+@pytest.mark.asyncio
+async def test_operator_passthrough_reaches_spawned_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.host.connect import _build_runner_env
+    from omnigent.runner.identity import RUNNER_AUTH_SECRET_ENV_VARS
+    from omnigent.runtime.harnesses.process_manager import _build_harness_spawn_env
+
+    monkeypatch.setattr("omnigent.onboarding.provider_config.load_config", dict)
+    runner_env = _build_runner_env(
+        {
+            "OMNIGENT_RUNNER_ENV_PASSTHROUGH": ",".join(
+                ["XAI_API_KEY", *sorted(RUNNER_AUTH_SECRET_ENV_VARS)]
+            ),
+            "XAI_API_KEY": "canary-xai",
+            "UNRELATED_API_KEY": "canary-unlisted",
+        },
+        server_url="http://server",
+        runner_id="runner_test",
+        binding_token="canary-binding",
+        initial_auth_token="canary-auth",
+        workspace=str(tmp_path),
+        parent_pid=os.getpid(),
+    )
+    monkeypatch.setattr("os.environ", runner_env)
+    worker_env = _build_harness_spawn_env(None)
+    monkeypatch.setattr("os.environ", worker_env)
+    captured = tmp_path / "agent-env.json"
+    # A script file, not ``-c``: POSIX-style quoting of inline code does not survive
+    # the Windows command splitter.
+    script = tmp_path / "dump_env.py"
+    auth_names = sorted(RUNNER_AUTH_SECRET_ENV_VARS)
+    script.write_text(
+        "import json, os, pathlib, sys\n"
+        "observed = {'XAI_API_KEY': os.environ.get('XAI_API_KEY'),\n"
+        "            'unrelated_present': 'UNRELATED_API_KEY' in os.environ,\n"
+        f"            'runner_auth_present': any(n in os.environ for n in {auth_names!r})}}\n"
+        "pathlib.Path(sys.argv[1]).write_text(json.dumps(observed))\n",
+        encoding="utf-8",
+    )
+    command = shlex.join([sys.executable, str(script), str(captured)])
+    executor = AcpExecutor(AcpAgentConfig(command=command))
+    try:
+        await executor._start_process()
+        assert executor._proc is not None
+        assert await asyncio.wait_for(executor._proc.wait(), timeout=10) == 0
+        observed = json.loads(captured.read_text())
+        assert observed["XAI_API_KEY"] == "canary-xai"
+        assert not observed["unrelated_present"]
+        assert not observed["runner_auth_present"]
+    finally:
+        await executor.close()

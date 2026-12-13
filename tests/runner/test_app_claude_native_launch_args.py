@@ -1545,10 +1545,7 @@ def test_claude_terminal_launch_cwd_applies_env_chdir(tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() == 0,
-    reason="POSIX permissions only; root can enter any directory",
-)
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can enter any directory")
 def test_claude_terminal_launch_cwd_rejects_an_unsearchable_env_chdir_target(
     tmp_path: Path,
 ) -> None:
