@@ -155,7 +155,7 @@ test("CLI entry rejects extra arguments without dispatching a group", () => {
 test("both workflow lanes call the original four named groups once and in order", () => {
   const lanes = [
     jobSection("focused-linux", "windows-native"),
-    jobSection("windows-native", "build-windows-artifact"),
+    jobSection("windows-native", "windows-seams"),
   ];
   for (const lane of lanes) {
     const setup = lane.indexOf("      - name: Set up pnpm for desktop shutdown regressions");

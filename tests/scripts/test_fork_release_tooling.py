@@ -368,12 +368,21 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
     candidate = WORKFLOW_PATH.read_text(encoding="utf-8")
     baseline_workflow = _load_workflow(original)
     candidate_workflow = _load_workflow(candidate)
+    shared_setup = ["Check out repo", "Set up Python", "Set up uv", "Install dependencies"]
+    split_lanes = {
+        "windows-seams": ["Windows stable subset"],
+        "windows-broader": ["Broader Windows unit sweep", "Upload broader Windows test evidence"],
+    }
     # Push triggers were removed on purpose; every other trigger is unchanged.
     expected_on = {key: value for key, value in baseline_workflow["on"].items() if key != "push"}
     assert candidate_workflow["on"] == expected_on
     for key in ("permissions", "concurrency", "env"):
         assert baseline_workflow[key] == candidate_workflow[key]
-    assert list(baseline_workflow["jobs"]) == list(candidate_workflow["jobs"])
+    # The serial Windows job was split into three parallel jobs (see split_lanes below).
+    expected_jobs = list(baseline_workflow["jobs"])
+    native_index = expected_jobs.index("windows-native")
+    expected_jobs[native_index + 1 : native_index + 1] = list(split_lanes)
+    assert list(candidate_workflow["jobs"]) == expected_jobs
 
     extracted_steps = {
         "Stage candidate release inputs",
@@ -430,10 +439,10 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             "Verify real Windows status fallback after psmux installation",
             "Audit executed Windows startup contract identities",
             "Upload real Windows status fallback evidence",
-            "Upstream-compatibility seam regressions",
             "Claude native main, bridge and forwarder suites",
-            "Broader Windows sweep summary",
         ],
+        "windows-seams": ["Upstream-compatibility seam regressions"],
+        "windows-broader": ["Broader Windows sweep summary"],
         "build-windows-artifact": [
             "Stage candidate release inputs",
             "Activate the pinned pnpm through corepack",
@@ -445,8 +454,14 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             "Verify inspected Windows desktop provenance before upload",
         ],
     }
-    # v0.24's broader Windows sweep (about 21 minutes) no longer fits the baseline 35.
-    changed_timeouts = {"windows-native": "75"}
+    # The Windows work runs in three parallel jobs, each with its own budget.
+    changed_timeouts = {"windows-native": "30"}
+    split_needs = ["focused-linux", "windows-native", "windows-seams", "windows-broader"]
+    split_results = (
+        "needs.windows-native.result == 'success' && "
+        "needs.windows-seams.result == 'success' && "
+        "needs.windows-broader.result == 'success' &&"
+    )
     # pnpm 11's standalone setup loses its PATH shim on Windows runners, so the Windows jobs
     # set up Node here and activate the pinned pnpm through corepack in the next step.
     windows_pnpm_steps = {
@@ -486,6 +501,12 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
                     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
                     "github.event_name == 'workflow_dispatch'",
                 )
+            if job_name.startswith("build-windows") and key == "needs":
+                expected_value = split_needs
+            if job_name.startswith("build-windows") and key == "if":
+                expected_value = expected_value.replace(
+                    "needs.windows-native.result == 'success' &&", split_results
+                )
             assert expected_value == candidate_job.get(key), (job_name, key)
         baseline_env = dict(baseline_job.get("env", {}))
         candidate_env = dict(candidate_job.get("env", {}))
@@ -501,6 +522,9 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         assert baseline_env == candidate_env, (job_name, "env")
 
         old_steps = baseline_job["steps"]
+        moved_names = {name for names in split_lanes.values() for name in names}
+        if job_name == "windows-native":
+            old_steps = [step for step in old_steps if step["name"] not in moved_names]
         new_steps = candidate_job["steps"]
         old_names = [step.get("name", step.get("uses")) for step in old_steps]
         new_names = [step.get("name", step.get("uses")) for step in new_steps]
@@ -526,6 +550,49 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             if name not in changed_commands:
                 expected_run = old_step.get("run")
                 assert expected_run == new_step.get("run"), (job_name, name, "run")
+
+    native_baseline = baseline_workflow["jobs"]["windows-native"]
+    baseline_by_name = {step["name"]: step for step in native_baseline["steps"]}
+    lane_order = {
+        "windows-seams": [
+            "Windows stable subset",
+            "Install psmux",
+            "Upstream-compatibility seam regressions",
+        ],
+        "windows-broader": [
+            "Broader Windows unit sweep",
+            "Broader Windows sweep summary",
+            "Upload broader Windows test evidence",
+        ],
+    }
+    for lane_name, moved in split_lanes.items():
+        lane_job = candidate_workflow["jobs"][lane_name]
+        for key in ("needs", "if", "runs-on"):
+            assert lane_job[key] == native_baseline[key], (lane_name, key)
+        expected_env = {"OMNIGENT_SKIP_WEB_UI": "true"}
+        if lane_name == "windows-seams":
+            expected_env["PSMUX_VERSION"] = candidate_workflow["jobs"]["windows-native"]["env"][
+                "PSMUX_VERSION"
+            ]
+        assert lane_job["env"] == expected_env, lane_name
+        lane_steps = {step["name"]: step for step in lane_job["steps"]}
+        assert list(lane_steps)[: len(shared_setup)] == shared_setup, lane_name
+        for name in shared_setup:
+            for key in ("uses", "with", "run"):
+                assert lane_steps[name].get(key) == baseline_by_name[name].get(key), (name, key)
+        assert list(lane_steps)[len(shared_setup) :] == lane_order[lane_name], lane_name
+        # "Install psmux" is copied: it also stays in windows-native.
+        copied = ["Install psmux"] if lane_name == "windows-seams" else []
+        native_candidate = {
+            s["name"]: s for s in candidate_workflow["jobs"]["windows-native"]["steps"]
+        }
+        for name in copied:
+            assert lane_steps[name] == native_candidate[name], name
+        for name in moved:
+            for key in ("uses", "if", "with", "shell", "env", "run"):
+                if key == "run" and name in changed_commands:
+                    continue
+                assert lane_steps[name].get(key) == baseline_by_name[name].get(key), (name, key)
 
     release_fixture = json.loads(RELEASE_INPUT_FIXTURE.read_text(encoding="utf-8"))
     manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))

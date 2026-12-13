@@ -631,7 +631,7 @@ jobs:
     needs: terminal-preparation-contracts
     if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 30
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
       PSMUX_VERSION: "3.4.0"
@@ -773,10 +773,6 @@ jobs:
           tests/scripts/test_windows_launcher_packaging.py
           -n 0 -p no:cacheprovider -q
 
-      - name: Windows stable subset
-        shell: pwsh
-        run: .\scripts\windows_safe_pytest.ps1 -StableOnly
-
       - name: Install psmux
         shell: pwsh
         run: |
@@ -866,6 +862,71 @@ jobs:
           uv run pytest
           tests/terminals/test_windows_command_line.py
           -n 0 -p no:cacheprovider -q
+
+      # Upstream Claude native suites (about 11 minutes serial): parallel, in their own step.
+      - name: Claude native main, bridge and forwarder suites
+        run: >-
+          uv run pytest
+          tests/harnesses/claude_native/test_claude_native.py
+          tests/harnesses/claude_native/test_claude_native_bridge.py
+          tests/harnesses/claude_native/test_claude_native_bridge_fork.py
+          tests/harnesses/claude_native/forwarder
+          -n 4 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
+
+  windows-seams:
+    name: Native Windows seam regressions
+    needs: terminal-preparation-contracts
+    if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      OMNIGENT_SKIP_WEB_UI: "true"
+      PSMUX_VERSION: "3.4.0"
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: ".python-version"
+
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --group test --extra tracing
+
+      - name: Windows stable subset
+        shell: pwsh
+        run: .\scripts\windows_safe_pytest.ps1 -StableOnly
+
+      - name: Install psmux
+        shell: pwsh
+        run: |
+          # Pinned release zip: independent of the runner's winget source.
+          $psmuxSha256 = 'A66B6BE7C13C6FA0DC3660A267B9E34EAA91A4EB7F07FBD55A0468018BD0F721'
+          $zip = Join-Path $env:RUNNER_TEMP "psmux-v$env:PSMUX_VERSION-windows-x64.zip"
+          $psmuxDir = Join-Path $env:RUNNER_TEMP 'psmux'
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest "https://github.com/psmux/psmux/releases/download/v$env:PSMUX_VERSION/psmux-v$env:PSMUX_VERSION-windows-x64.zip" -OutFile $zip
+              break
+            } catch {
+              if ($attempt -eq 3) { throw }
+              Start-Sleep -Seconds (10 * $attempt)
+            }
+          }
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($actual -ne $psmuxSha256) { throw "psmux zip SHA-256 $actual does not match the pinned $psmuxSha256" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $psmuxDir -Force
+          $psmuxDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$psmuxDir;$env:PATH"
+          $version = psmux --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch ('psmux ' + [regex]::Escape($env:PSMUX_VERSION) + '(?:\s|$)')) { throw "Unexpected psmux version: $version" }
+          $version
 
       # Windows seams and the platform-marker registry kept outside upstream files.
       - name: Upstream-compatibility seam regressions
@@ -1104,15 +1165,30 @@ jobs:
           tests/test_windows_workspace_text.py
           -n 0 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
-      # Upstream Claude native suites (about 11 minutes serial): parallel, in their own step.
-      - name: Claude native main, bridge and forwarder suites
-        run: >-
-          uv run pytest
-          tests/harnesses/claude_native/test_claude_native.py
-          tests/harnesses/claude_native/test_claude_native_bridge.py
-          tests/harnesses/claude_native/test_claude_native_bridge_fork.py
-          tests/harnesses/claude_native/forwarder
-          -n 4 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
+  windows-broader:
+    name: Native Windows broader sweep
+    needs: terminal-preparation-contracts
+    if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      OMNIGENT_SKIP_WEB_UI: "true"
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: ".python-version"
+
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --group test --extra tracing
 
       # Exercise the full selection with native memory diagnostics.
       - name: Broader Windows unit sweep
@@ -1142,8 +1218,8 @@ jobs:
 
   build-windows-artifact:
     name: Build and install Windows artifact (omni.exe)
-    needs: [focused-linux, windows-native]
-    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && github.event_name == 'workflow_dispatch' }}
+    needs: [focused-linux, windows-native, windows-seams, windows-broader]
+    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -1358,8 +1434,8 @@ jobs:
 
   build-windows-desktop-artifact:
     name: Build Windows desktop artifact (Electron ZIP)
-    needs: [focused-linux, windows-native]
-    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && github.event_name == 'workflow_dispatch' }}
+    needs: [focused-linux, windows-native, windows-seams, windows-broader]
+    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2025
     timeout-minutes: 45
     env:
