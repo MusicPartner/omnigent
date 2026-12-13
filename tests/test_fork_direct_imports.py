@@ -28,11 +28,24 @@ _SEAMS: dict[str, Counter[str]] = {
     "runtime/harnesses/_executor_adapter.py": Counter({"omnigent._fork.codex_sdk_question": 1}),
     "server/routes/hosts.py": Counter({"omnigent._fork.signin_hygiene": 1}),
     "server/routes/projects.py": Counter({"omnigent._fork.project_connection_routes": 1}),
+    # One object per native launch supplies the project connection's model, key and env.
+    "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 2}),
+    "server/routes/_sessions/helpers.py": Counter({"omnigent._fork.declined_elicitations": 1}),
+    "server/routes/_sessions/orchestration.py": Counter(
+        {"omnigent._fork.declined_elicitations": 1}
+    ),
     "server/routes/sessions/routes_core.py": Counter(
         {
             "omnigent._fork.project_connection_create": 1,
             "omnigent._fork.project_connection_fork": 1,
+            "omnigent._fork.project_connection_move": 2,
         }
+    ),
+    "server/routes/sessions/routes_elicitations.py": Counter(
+        {"omnigent._fork.question_answers": 1}
+    ),
+    "server/routes/sessions/routes_events.py": Counter(
+        {"omnigent._fork.session_delete_runner_stop": 1}
     ),
     "server/routes/sessions/routes_resources.py": Counter(
         {"omnigent._fork.windows_browse_path": 1}

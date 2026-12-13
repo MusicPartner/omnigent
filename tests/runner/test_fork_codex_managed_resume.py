@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
+from omnigent._fork import project_connection_native
 from omnigent.entities.session_resources import SessionResourceView
 from omnigent.harnesses.codex_native import bridge as codex_native_bridge
 from omnigent.project_connections import (
@@ -105,7 +106,7 @@ async def _launch(
                 id="terminal_codex_main", type="terminal", session_id=session_id, name="Codex"
             )
 
-    monkeypatch.setattr(orchestration_mod, "fetch_managed_connection", _fetch)
+    monkeypatch.setattr(project_connection_native, "fetch_managed_connection", _fetch)
     monkeypatch.setattr(codex_app_mod, "build_codex_native_server", _build_server)
     monkeypatch.setattr(codex_app_mod, "preload_codex_thread_for_resume", _preload)
     monkeypatch.setattr(runner_app_mod, "_codex_forward_known_thread", _noop)
