@@ -90,7 +90,6 @@ from omnigent.harness_plugins import (
     native_provider_for_key,
 )
 from omnigent.host.launch_audit import request_client_audit_attributes
-from omnigent.project_connections import project_required_from_config
 from omnigent.resources import examples as _examples_resources
 from omnigent.resources import proactive as _proactive_resources
 from omnigent.runner.chrome_browser_profile import (
@@ -168,7 +167,6 @@ from omnigent.server.preference_requests import DEFAULT_PREFERENCE_POLICY, Prefe
 from omnigent.server.proactive_agent import PROACTIVE_AGENT_NAME, ProactiveProvisioner
 from omnigent.server.routes._host_launch import routed_slice_key
 from omnigent.server.routes.builtin_agents import create_builtin_agents_router
-from omnigent.server.routes.central_settings import create_central_settings_router
 from omnigent.server.routes.chrome_browser_attach import create_chrome_browser_attach_router
 from omnigent.server.routes.chrome_browser_setup import create_chrome_browser_setup_router
 from omnigent.server.routes.comments import create_comments_router
@@ -239,7 +237,6 @@ from omnigent.stores import (
     ConversationStore,
     FileStore,
 )
-from omnigent.stores.central_settings_store import CentralSettingsStore
 from omnigent.stores.comment_store import CommentStore
 from omnigent.stores.conversation_store import (
     ConversationNotFoundError,
@@ -2489,7 +2486,8 @@ def create_app(
     databricks_config: Any | None = None,  # DatabricksConfig — Databricks Connect
     databricks_store: Any | None = None,  # DatabricksConnectionStore — Databricks Connect
     mcp_registry: Any | None = None,
-    managed_connections: Any | None = None,  # ManagedConnections — server-managed gateway keys
+    # Fork: in-file because callers pass it by name. ManagedConnections, server-managed keys.
+    managed_connections: Any | None = None,
     mcp_gateway_backend: McpGatewayBackend | None = None,
     sharing_mode: SharingMode | Callable[[], SharingMode] | None = None,
     public_sharing: bool | Callable[[], bool] | None = None,
@@ -2785,19 +2783,11 @@ def create_app(
     trigger_poll_minutes = automation_trigger_poll_minutes(resolved_server_config)
     read_only_hosts = read_only_code_hosts(resolved_server_config)
     resolved_feature_flags = feature_flags or resolve_feature_flags()
-    # Central settings (fork): enforced values, config pins and the stored values.
-    from omnigent._fork.central_settings.host import push_to_host
-    from omnigent._fork.central_settings.state import build_central_settings
+    # Fork seam: central settings are current before the rest of the app is built.
+    from omnigent._fork import server_app as _fork_server_app
 
-    central_settings = build_central_settings(
-        config=resolved_server_config,
-        environ=os.environ,
-        store=(
-            CentralSettingsStore(permission_store.storage_location, **schema_kwargs)
-            if permission_store is not None
-            else None
-        ),
-        feature_enabled=resolved_feature_flags.enabled,
+    fork_server = _fork_server_app.prepare(
+        resolved_server_config, resolved_feature_flags, permission_store, schema_kwargs
     )
     if harness_install is None:
         app_harness_install: bool | Callable[[], bool] = resolved_feature_flags.enabled(
@@ -2914,9 +2904,6 @@ def create_app(
         agent_store=agent_store,
         agent_cache=agent_cache,
     )
-    from omnigent.server import windows_runner_transport as _windows_runner_transport
-
-    _windows_runner_transport.select_local_runner_transport(runner_router)
     runner_session_initializer = RunnerSessionInitializer(
         tunnel_registry,
         server_version=_server_version(),
@@ -3075,7 +3062,7 @@ def create_app(
         set_runner_direct_attach_resolver(
             make_direct_attach_resolver(runner_router, tunnel_registry)
         )
-        _windows_runner_transport.override_runner_ws_factory(runner_router)
+        fork_server.override_runner_ws_factory(runner_router)  # fork seam: local runner
 
         # MCP execution moved to the runner (designs/RUNNER_MCP.md);
         # SessionFilesystemRegistry moved to the runner. Both
@@ -3579,23 +3566,23 @@ def create_app(
         return account_authority_scope(owner_id, generation)
 
     app.state.permission_store = permission_store
-    app.state.project_store = project_store
-    app.state.project_required = project_required_from_config(resolved_server_config)
+    # Fork seam: the fork's app state and routes (see omnigent/_fork/server_app.py).
+    fork_server.install(
+        app,
+        project_store=project_store,
+        conversation_store=conversation_store,
+        auth_provider=auth_provider,
+        host_registry=host_registry,
+        host_store=host_store,
+        managed_connections=managed_connections,
+        runner_router=runner_router,
+    )
     app.state.factory_owner_scope = factory_owner_scope
     app.state.host_store = host_store
     app.state.scheduled_task_store = scheduled_task_store
     app.state.mcp_gateway_backend = mcp_gateway_backend
     app.state.mcp_registry = mcp_registry
     app.state.mcp_registry_auth = auth_provider
-    # The host credential broker looks stores up as ``<provider>_store``.
-    app.state.managed_connections_store = managed_connections
-    app.state.managed_connections_client = None
-    if managed_connections is not None:
-        from omnigent.gateway_discovery import gateway_policy_from_config
-
-        managed_connections.project_store = project_store
-        managed_connections.session_store = conversation_store
-        managed_connections.gateway_policy = gateway_policy_from_config(resolved_server_config)
     app.state.runner_tunnel_tokens = runner_tunnel_tokens
 
     def _admit_host_launch(
@@ -5079,18 +5066,8 @@ def create_app(
         frontend_features[Feature.HARNESS_INSTALL.value] = current_harness_install_enabled
         # The flag alone doesn't mount the space routes; the web reads this to show spaces.
         frontend_features[Feature.SPACES.value] = app.state.spaces_available()
-        # Fork flags the web reads: admin sections (and their GET calls) mount only while on,
-        # and outbound privacy stops the web's GitHub image requests.
-        for fork_web_feature in (
-            Feature.ACP_POLICY_ALL_TOOLS,
-            Feature.AZURE_DEVOPS_SERVER,
-            Feature.OUTBOUND_PRIVACY,
-        ):
-            frontend_features[fork_web_feature.value] = app.state.feature_flags.enabled(
-                fork_web_feature
-            )
-        # The web shows the Central settings section while any of its settings is on.
-        frontend_features["central_settings"] = central_settings.any_enabled()
+        # Fork seam: the fork's flags the web reads, resolved per request.
+        fork_server.add_frontend_features(frontend_features, app.state.feature_flags)
         # installable_harnesses: the exact harness ids the install route accepts
         # (bare ids + native spellings resolving to an npm-installable family),
         # so the SPA offers setup only where it will succeed and never has to
@@ -5704,13 +5681,6 @@ def create_app(
     # Admin control for the server-wide sharing settings. Always mounted (the
     # handlers self-gate on admin); PUT is a no-op-reject unless this server
     # resolves the setting from the editable file-backed default.
-    app.include_router(
-        create_central_settings_router(
-            central_settings, auth_provider=auth_provider, permission_store=permission_store
-        ),
-        prefix="/v1",
-        tags=["central settings"],
-    )
     app.include_router(
         create_sharing_router(
             auth_provider=auth_provider,
@@ -6930,6 +6900,8 @@ def create_app(
         from omnigent.server.routes.skills import create_skills_router
 
         async def _on_hosts_changed(_host_id: str, owner: str | None) -> None:
+            # Fork seam: picker agents for the host's ACP agents exist before clients refetch.
+            await fork_server.seed_host_agents(host_registry.get(_host_id))
             announce_hosts_changed(owner)
             if factory_inputs is not None:
                 factory_inputs.host_changed(app, _host_id)
@@ -6937,8 +6909,7 @@ def create_app(
         async def _on_host_connected(host_id: str, owner: str | None) -> None:
             await _on_hosts_changed(host_id, owner)
             connection = host_registry.get(host_id)
-            if connection is not None:
-                push_to_host(central_settings, connection)
+            fork_server.host_connected(connection)  # fork seam: push central settings
             if connection is not None and host_session_recoverer is not None:
                 host_session_recoverer.schedule_retirement(connection)
 
@@ -7042,17 +7013,6 @@ def create_app(
             create_host_credentials_router(host_store),
             prefix="/v1",
             tags=["hosts"],
-        )
-
-    if managed_connections is not None:
-        from omnigent.server.routes.managed_connections import create_managed_connections_router
-
-        app.include_router(
-            create_managed_connections_router(
-                managed_connections, auth_provider, permission_store
-            ),
-            prefix="/v1",
-            tags=["managed_connections"],
         )
 
     if mcp_registry is not None:

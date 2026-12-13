@@ -120,9 +120,11 @@ def test_route_keeps_the_host_ownership_checks(
     assert seen == []
 
 
-def test_hosts_router_carries_the_route() -> None:
-    import omnigent.cli  # noqa: F401  (installs the fork patches)
+def test_build_router_carries_the_route() -> None:
+    router = fork_acp_model_options.build_router(
+        hosts, host_registry=MagicMock(), host_store=MagicMock(), auth_provider=None
+    )
 
-    router = hosts.create_hosts_router(MagicMock(), MagicMock(), MagicMock())
-
-    assert fork_acp_model_options.ROUTE in {getattr(route, "path", "") for route in router.routes}
+    assert [getattr(route, "path", "") for route in router.routes] == [
+        fork_acp_model_options.ROUTE
+    ]

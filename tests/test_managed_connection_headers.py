@@ -354,18 +354,39 @@ def test_copilot_provider_headers_reach_the_sdk_and_the_cli() -> None:
 
 
 @pytest.mark.parametrize("flag", [False, True])
-def test_create_app_wrapper_sets_the_reporting_headers_flag(flag: bool) -> None:
+def test_the_server_seam_sets_the_reporting_headers_flag(
+    flag: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from types import SimpleNamespace
 
-    from omnigent._fork.project_connection_launch import wrap_create_app
+    from fastapi import FastAPI
+
+    from omnigent._fork import project_connection_launch
+    from omnigent._fork.central_settings.state import CentralSettings
+    from omnigent._fork.server_app import ForkServer
     from omnigent.server.feature_flags import Feature
 
+    monkeypatch.setattr(project_connection_launch, "_server_enabled", None)
     store = SimpleNamespace(attribution_headers_enabled=None)
     flags = SimpleNamespace(
         enabled=lambda feature: flag and feature == Feature.CONNECTION_ATTRIBUTION_HEADERS
     )
-    app = SimpleNamespace(
-        state=SimpleNamespace(managed_connections_store=store, feature_flags=flags)
+    fork_server = ForkServer(
+        {},
+        flags,  # type: ignore[arg-type]
+        None,
+        CentralSettings(store=None, feature_enabled=flags.enabled, pins={}),
     )
-    wrap_create_app(lambda: app, None)()
+    app = FastAPI()
+    fork_server.install(
+        app,
+        project_store=None,
+        conversation_store=SimpleNamespace(),  # type: ignore[arg-type]
+        auth_provider=None,
+        host_registry=SimpleNamespace(),  # type: ignore[arg-type]
+        host_store=None,
+        managed_connections=store,  # type: ignore[arg-type]
+        runner_router=SimpleNamespace(),  # type: ignore[arg-type]
+    )
     assert store.attribution_headers_enabled is flag
+    assert app.state.managed_connections_store is store

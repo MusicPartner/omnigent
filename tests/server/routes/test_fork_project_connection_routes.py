@@ -1,4 +1,4 @@
-"""The fork patch mounts the project connection routes on the projects router."""
+"""The fork server seam mounts the project connection routes beside the projects router."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from pathlib import Path
 import httpx
 import pytest_asyncio
 
-from omnigent.server.routes.projects import create_projects_router
-from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
 from tests.server.routes.test_project_connections_api import _app
 
-_PATH = "/projects/{project_id}/connections/{family}"
+_PATH = "/v1/projects/{project_id}/connections/{family}"
 
 
-def test_projects_router_contains_the_connection_routes(db_uri: str, runtime_init: None) -> None:
-    router = create_projects_router(SqlAlchemyProjectStore(db_uri))
+def test_app_carries_the_connection_routes_tagged_as_projects(
+    db_uri: str, tmp_path: Path, runtime_init: None
+) -> None:
+    routes = [r for r in _app(db_uri, tmp_path, "").routes if getattr(r, "path", "") == _PATH]
 
-    methods = {m for r in router.routes if getattr(r, "path", "") == _PATH for m in r.methods}
-    assert methods == {"PUT", "DELETE"}
+    assert {method for route in routes for method in route.methods} == {"PUT", "DELETE"}
+    assert {tag for route in routes for tag in route.tags} == {"projects"}
 
 
 @pytest_asyncio.fixture()

@@ -1,27 +1,10 @@
-"""Registers the project connection patches: routes and session creation (leaves import lazily)."""
+"""Registers the project connection patches: session creation and launch (leaves import lazily)."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
-
-
-def _create_projects_router(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_routes
-
-    return project_connection_routes.wrap_create_projects_router(original, module)
-
-
-register(
-    Patch(
-        "omnigent.server.routes.projects",
-        "create_projects_router",
-        _create_projects_router,
-        "9b0d6a57a5ee051f",
-        "mount the project connection routes",
-    )
-)
 
 
 def _persist_uploaded_agent(original: Any, module: Any) -> Any:
@@ -89,27 +72,12 @@ register(
 )
 
 
-def _create_app(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_launch
-
-    return project_connection_launch.wrap_create_app(original, module)
-
-
 def _session_init_payload(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_launch
 
     return project_connection_launch.wrap_session_init_payload(original, module)
 
 
-register(
-    Patch(
-        "omnigent.server.app",
-        "create_app",
-        _create_app,
-        "98c94d62ab9c4dbe",
-        "record whether project connections are on for runner launches",
-    )
-)
 # Importers bind the wrapped builder: the patch applies before they import it.
 register(
     Patch(

@@ -6,8 +6,11 @@ from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 
 from omnigent._fork import project_connection_launch
+from omnigent._fork.central_settings.state import CentralSettings
+from omnigent._fork.server_app import ForkServer
 from omnigent.entities import Conversation
 from omnigent.runner import session_init_protocol
 from omnigent.server import runner_session_init
@@ -83,11 +86,20 @@ def test_every_server_caller_uses_the_wrapped_builder() -> None:
         assert module.build_runner_session_init_payload is wrapped
 
 
-def test_create_app_records_the_feature_state(server_state: None) -> None:
+def test_the_server_seam_records_the_feature_state(server_state: None) -> None:
     for features, expected in (("project_connections", True), ("", False)):
         flags = resolve_feature_flags({"OMNIGENT_FEATURES": features})
-        create_app = project_connection_launch.wrap_create_app(
-            lambda flags=flags: SimpleNamespace(state=SimpleNamespace(feature_flags=flags)), None
+        fork_server = ForkServer(
+            {}, flags, None, CentralSettings(store=None, feature_enabled=flags.enabled, pins={})
         )
-        create_app()
+        fork_server.install(
+            FastAPI(),
+            project_store=None,
+            conversation_store=SimpleNamespace(),  # type: ignore[arg-type]
+            auth_provider=None,
+            host_registry=SimpleNamespace(),  # type: ignore[arg-type]
+            host_store=None,
+            managed_connections=None,
+            runner_router=SimpleNamespace(),  # type: ignore[arg-type]
+        )
         assert project_connection_launch.server_enabled() is expected

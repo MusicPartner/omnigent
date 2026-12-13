@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-363 patches on 149 upstream modules.
+359 patches on 146 upstream modules.
 
 ## `omnigent._platform`
 
@@ -910,7 +910,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_SPAStaticFiles.get_response` | `windows_path_fixes.py` | give the web UI mount URL-style paths so unknown API routes 404 and assets cache |
 | `_ensure_default_acp_agents` | `picker_agents.py` | seed a Copilot picker agent beside the ACP rows |
-| `create_app` | `project_connections_topic.py` | record whether project connections are on for runner launches |
 
 ## `omnigent.server.graceful_shutdown`
 
@@ -952,24 +951,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `validate_workspace` | `windows_path_fixes.py` | reject a workspace path too long for CreateProcess before the session is created |
-
-## `omnigent.server.routes.host_tunnel`
-
-| Name | Topic | Reason |
-| --- | --- | --- |
-| `create_host_tunnel_router` | `picker_agents.py` | seed picker agents for acp:<slug> readiness keys a host advertises |
-
-## `omnigent.server.routes.hosts`
-
-| Name | Topic | Reason |
-| --- | --- | --- |
-| `create_hosts_router` | `picker_agents.py` | add an ACP model-options route that keeps the acp:<slug> agent key |
-
-## `omnigent.server.routes.projects`
-
-| Name | Topic | Reason |
-| --- | --- | --- |
-| `create_projects_router` | `project_connections_topic.py` | mount the project connection routes |
 
 ## `omnigent.server.routes.sessions`
 

@@ -9,10 +9,7 @@ cannot tell which ACP agent to probe. This adds
 
 from __future__ import annotations
 
-import functools
-import inspect
 import re
-from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -49,25 +46,22 @@ async def _request_model_options(host_registry: Any, conn: Any, harness: str) ->
         ) from exc
 
 
-def wrap_create_hosts_router(original: Callable[..., APIRouter], module: Any) -> Any:
-    """Add the ACP model-options route to the hosts router."""
-    signature = inspect.signature(original)
+def build_router(
+    module: Any, *, host_registry: Any, host_store: Any, auth_provider: Any
+) -> APIRouter:
+    """A router carrying the ACP model-options route, mounted beside the hosts router.
 
-    @functools.wraps(original)
-    def create_hosts_router(*args: Any, **kwargs: Any) -> APIRouter:
-        router = original(*args, **kwargs)
-        bound = signature.bind(*args, **kwargs)
-        bound.apply_defaults()
-        add_acp_model_options_route(
-            router,
-            module,
-            host_registry=bound.arguments["host_registry"],
-            host_store=bound.arguments["host_store"],
-            auth_provider=bound.arguments["auth_provider"],
-        )
-        return router
-
-    return create_hosts_router
+    :param module: ``omnigent.server.routes.hosts``, for its ownership and response helpers.
+    """
+    router = APIRouter()
+    add_acp_model_options_route(
+        router,
+        module,
+        host_registry=host_registry,
+        host_store=host_store,
+        auth_provider=auth_provider,
+    )
+    return router
 
 
 def add_acp_model_options_route(
