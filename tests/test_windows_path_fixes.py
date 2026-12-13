@@ -248,3 +248,16 @@ def test_latest_cli_log_falls_back_to_hard_link(
     latest = tmp_path / "latest-cli.log"
     assert latest.read_text(encoding="utf-8") == "log"
     assert os.path.samefile(latest, log_path)
+
+
+@pytest.mark.parametrize("is_windows", [True, False])
+def test_skill_resource_paths_use_forward_slashes_only_on_windows(
+    monkeypatch: pytest.MonkeyPatch, is_windows: bool
+) -> None:
+    """Nested resource paths keep ``/`` on POSIX and become ``/`` on Windows."""
+    monkeypatch.setattr(fixes, "IS_WINDOWS", is_windows)
+    native = ["EXTRA.md", "references" + BACKSLASH + "style-guide.md"]
+    wrapped = fixes.wrap_skill_resource_paths(lambda _skill: list(native))
+
+    expected = ["EXTRA.md", "references/style-guide.md"] if is_windows else native
+    assert wrapped(object()) == expected
