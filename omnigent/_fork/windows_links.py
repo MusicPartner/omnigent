@@ -67,7 +67,7 @@ for _module, _attr, _factory, _fingerprint, _reason in (
         "omnigent.runner.native.orchestration",
         "_ensure_orchestrator_skills_in_bundle",
         _orchestrator_skills,
-        "a959cafc5c999edb",
+        "f948c864d9abcf34",
         "junction framework skills into the bundle without symlink rights",
     ),
 ):

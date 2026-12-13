@@ -52,7 +52,7 @@ register(
         "omnigent.runner.transports.ws_tunnel.serve",
         "serve_tunnel",
         _runner_tunnel,
-        "4527d9aba3fce5c4",
+        "cf3dbb036afb69e6",
         "drain a runner whose primary session was deleted instead of idling for an hour",
     )
 )
@@ -112,7 +112,7 @@ register(
         "omnigent.runtime.policies.builder",
         "build_policy_engine",
         _record_shell_dialect,
-        "e13f76e4a94609b7",
+        "cb19e9c516046d72",
         "record whether a session's built-in OS shell runs PowerShell",
     )
 )

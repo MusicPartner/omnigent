@@ -188,7 +188,7 @@ register(
         _BRIDGE,
         "build_hook_settings",
         _build_hook_settings,
-        "f35c6598da9d5473",
+        "b21eda0c69d2c984",
         "policy hook timeouts; rewrite POSIX hook commands for native Windows",
     )
 )
@@ -384,7 +384,7 @@ register(
         _BRIDGE,
         "augment_claude_args",
         _routed_settings,
-        "eb83dc952a6a7b86",
+        "1080c35bfe40d552",
         "merge a project-routed launch's --settings files into Omnigent's settings",
     )
 )
