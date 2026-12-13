@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,8 +30,6 @@ _COPILOT_PROMPT = (
     "files, run commands, investigate, and implement changes. Explain what you are "
     "doing, and when you finish a task tell the user how to verify it."
 )
-
-HostCallback = Callable[[str, str | None], Awaitable[None]]
 
 
 @dataclass
@@ -171,26 +169,14 @@ def seed_advertised_acp_agents(configured_harnesses: Mapping[str, object] | None
     return created
 
 
-def _seed_then(callback: HostCallback | None, host_registry: Any) -> HostCallback:
-    async def on_host_event(host_id: str, owner: str | None) -> None:
-        connection = host_registry.get(host_id)
-        readiness = connection.hello.configured_harnesses if connection is not None else None
-        try:
-            await asyncio.to_thread(seed_advertised_acp_agents, readiness)
-        except Exception:
-            _logger.warning("seeding host-advertised acp agents failed", exc_info=True)
-        if callback is not None:
-            await callback(host_id, owner)
+async def seed_for_connection(connection: Any | None) -> None:
+    """Seed picker agents for the ACP agents *connection*'s host advertises; never raises.
 
-    return on_host_event
-
-
-def wrap_create_host_tunnel_router(original: Any, _module: Any) -> Any:
-    """Seed host-advertised ACP agents before the connect and readiness callbacks run."""
-
-    def create_host_tunnel_router(host_registry: Any, host_store: Any, **kwargs: Any) -> Any:
-        for name in ("on_host_connect", "on_host_update"):
-            kwargs[name] = _seed_then(kwargs.get(name), host_registry)
-        return original(host_registry, host_store, **kwargs)
-
-    return create_host_tunnel_router
+    :param connection: The host's registry connection, or ``None`` when the host is gone.
+    """
+    if connection is None:
+        return
+    try:
+        await asyncio.to_thread(seed_advertised_acp_agents, connection.hello.configured_harnesses)
+    except Exception:
+        _logger.warning("seeding host-advertised acp agents failed", exc_info=True)

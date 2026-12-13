@@ -1,4 +1,4 @@
-"""Project connection routes, mounted on the projects router by a fork patch.
+"""Project connection routes, mounted beside the projects router by the fork server seam.
 
 ``PUT``/``DELETE`` ``/projects/{id}/connections/{family}`` bind or clear a
 project's harness connection. The whole feature answers 404 while the
@@ -8,7 +8,6 @@ project's harness connection. The whole feature answers 404 while the
 from __future__ import annotations
 
 import asyncio
-import inspect
 from collections.abc import Callable, Coroutine
 from types import ModuleType
 from typing import Any
@@ -333,25 +332,3 @@ def build_connections_router(
         return await _change_connection(request, project_id, family, None)
 
     return router
-
-
-def wrap_create_projects_router(original: Any, module: ModuleType) -> Any:
-    """Wrap ``create_projects_router`` so its router also carries the connection routes."""
-    signature = inspect.signature(original)
-
-    def create_projects_router(*args: Any, **kwargs: Any) -> APIRouter:
-        router = original(*args, **kwargs)
-        bound = signature.bind(*args, **kwargs)
-        bound.apply_defaults()
-        router.include_router(
-            build_connections_router(
-                module,
-                bound.arguments["project_store"],
-                bound.arguments["auth_provider"],
-                bound.arguments["conversation_store"],
-                bound.arguments["permission_store"],
-            )
-        )
-        return router
-
-    return create_projects_router

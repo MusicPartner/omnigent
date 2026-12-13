@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from omnigent._fork.server_app import ForkServer
 from omnigent.db.utils import builtin_agent_id
 from omnigent.onboarding.acp_auth import AcpAgentEntry
 from omnigent.runtime.agent_cache import AgentCache
@@ -16,6 +17,10 @@ from omnigent.server import app as server_app
 from omnigent.server import fork_picker_agents
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
+from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
+from omnigent.stores.host_store import HostStore
+from tests.server.integration.test_hosts_api import _HOST_ID, _connect_host
 
 
 @pytest.fixture()
@@ -137,30 +142,48 @@ def test_configured_acp_agent_is_unaffected(
     )
 
 
-def test_host_callbacks_seed_before_the_original_callback(
-    stores: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_host_connection_seeds_the_agents_it_advertises(stores: SimpleNamespace) -> None:
     _seed(stores)
     connection = SimpleNamespace(
         hello=SimpleNamespace(configured_harnesses={"acp:kimi-cli": True})
     )
-    registry = SimpleNamespace(get=lambda host_id: connection if host_id == "host-1" else None)
-    calls: list[tuple[str, str | None, bool]] = []
 
-    async def original_callback(host_id: str, owner: str | None) -> None:
-        calls.append((host_id, owner, stores.agent_store.get_by_name("kimi-cli") is not None))
+    asyncio.run(fork_picker_agents.seed_for_connection(None))
+    assert stores.agent_store.get_by_name("kimi-cli") is None
 
-    seen: dict[str, object] = {}
+    asyncio.run(fork_picker_agents.seed_for_connection(connection))
+    assert stores.agent_store.get_by_name("kimi-cli") is not None
 
-    def original_router(host_registry: object, host_store: object, **kwargs: object) -> str:
-        seen.update(kwargs)
-        return "router"
 
-    wrapped = fork_picker_agents.wrap_create_host_tunnel_router(original_router, None)
-    assert wrapped(registry, object(), on_host_connect=original_callback) == "router"
-    on_connect = seen["on_host_connect"]
-    assert callable(seen["on_host_update"]) and callable(on_connect)
+async def test_a_connecting_host_is_seeded_before_clients_are_told(
+    stores: SimpleNamespace, db_uri: str, runtime_init: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(stores)
+    app = server_app.create_app(
+        agent_store=stores.agent_store,
+        file_store=SqlAlchemyFileStore(db_uri),
+        conversation_store=SqlAlchemyConversationStore(db_uri),
+        artifact_store=stores.artifact_store,
+        agent_cache=stores.agent_cache,
+        host_store=HostStore(db_uri),
+    )
+    seeded_when_told: list[bool] = []
+    pushed: list[object] = []
+    monkeypatch.setattr(
+        server_app,
+        "announce_hosts_changed",
+        lambda _owner: seeded_when_told.append(
+            stores.agent_store.get_by_name("kimi-cli") is not None
+        ),
+    )
+    monkeypatch.setattr(ForkServer, "host_connected", lambda _self, conn: pushed.append(conn))
 
-    asyncio.run(on_connect("host-1", "owner"))
+    registry = app.state.host_registry
+    # Held so the tunnel stays open until the connect callback has run.
+    host = await _connect_host(app, registry, configured_harnesses={"acp:kimi-cli": True})
+    while not pushed:
+        await asyncio.sleep(0.01)
 
-    assert calls == [("host-1", "owner", True)]
+    assert seeded_when_told == [True]
+    assert pushed == [registry.get(_HOST_ID)]
+    await host.send_input({"type": "websocket.disconnect", "code": 1000})

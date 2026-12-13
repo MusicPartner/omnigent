@@ -43,12 +43,8 @@ _SEAMS: dict[str, Counter[str]] = {
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
     "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),
-    "server/app.py": Counter(
-        {
-            "omnigent._fork.central_settings.host": 1,
-            "omnigent._fork.central_settings.state": 1,
-        }
-    ),
+    # One seam for everything the fork adds to the app: state, routes and host events.
+    "server/app.py": Counter({"omnigent._fork.server_app": 1}),
     "server/fork_acp_policy_host_gate.py": Counter({"omnigent._fork.central_settings": 1}),
     "server/routes/central_settings.py": Counter(
         {
