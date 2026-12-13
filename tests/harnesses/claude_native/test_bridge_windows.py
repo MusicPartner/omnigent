@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import subprocess
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -64,9 +65,18 @@ def test_load_buffer_args_target_only_on_windows() -> None:
     )
 
 
-def test_mux_exit_status_is_unknown_on_windows() -> None:
-    assert windows_bridge.mux_exit_status("3", True) is None
-    assert windows_bridge.mux_exit_status("3", False) == "3"
+@pytest.mark.parametrize(("windows", "expected"), [(True, None), (False, "3")])
+def test_dead_pane_exit_status_is_unknown_on_windows(windows: bool, expected: str | None) -> None:
+    class State(NamedTuple):
+        alive: bool | None
+        exited: bool = False
+        exit_status: str | None = None
+
+    wrapped = windows_bridge.wrap_claude_pane_state(
+        lambda _socket, _target: State(False, exited=True, exit_status="3"),
+        SimpleNamespace(IS_WINDOWS=windows),
+    )
+    assert wrapped("socket", "main") == State(False, exited=True, exit_status=expected)
 
 
 @pytest.mark.parametrize(

@@ -7189,11 +7189,7 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
         return _ClaudePaneState(True)
     if fields[0] == "1":
         return _ClaudePaneState(
-            False,
-            exited=True,
-            exit_status=windows_bridge.mux_exit_status(
-                fields[1] if len(fields) > 1 else None, IS_WINDOWS
-            ),
+            False, exited=True, exit_status=fields[1] if len(fields) > 1 else None
         )
     return _ClaudePaneState(None)
 

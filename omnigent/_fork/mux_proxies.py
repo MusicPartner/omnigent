@@ -22,6 +22,7 @@ MUX_PROXIED_MODULES: tuple[tuple[str, ProxiedLibrary], ...] = (
         (f"{_HARNESSES}.{name}_native.main", "asyncio")
         for name in (
             "antigravity",
+            "claude",
             "codex",
             "cursor",
             "devin",

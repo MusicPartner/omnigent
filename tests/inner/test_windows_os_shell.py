@@ -118,3 +118,20 @@ def test_powershell_reports_the_exit_code_a_posix_shell_would(
         pytest.skip("no PowerShell installed")
 
     assert subprocess.run(_shell_argv(shell, command), capture_output=True).returncode == exit_code
+
+
+@pytest.mark.parametrize(("windows", "expected"), [(True, None), (False, "/usr/bin/bash")])
+def test_helper_shell_lookup_ignores_posix_shells_on_windows(
+    monkeypatch: pytest.MonkeyPatch, windows: bool, expected: str | None
+) -> None:
+    import shutil
+
+    from omnigent.inner import os_env
+
+    monkeypatch.setattr(os_env, "IS_WINDOWS", windows)
+    monkeypatch.setattr(shutil, "which", lambda cmd, *_args, **_kwargs: f"/usr/bin/{cmd}")
+
+    # create_os_environment then falls back to COMSPEC instead of a Git-for-Windows bash.
+    assert os_env.shutil.which("bash") == expected
+    assert os_env.shutil.which("sh") == (None if windows else "/usr/bin/sh")
+    assert os_env.shutil.which("git") == "/usr/bin/git"

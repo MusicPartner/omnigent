@@ -50,6 +50,11 @@ export function resolveWindowsChatPath(
   return { path: rel ?? path, trusted: true };
 }
 
+/** True for a drive root listing (`C:/`), whose children join without another slash. */
+export function isWindowsDriveRoot(location: string): boolean {
+  return /^[A-Za-z]:\/$/.test(location);
+}
+
 /** The directory listing that holds `path`, keeping a drive root as `C:/`. */
 export function windowsParentLocation(path: string): string {
   const parent = path.slice(0, path.lastIndexOf("/"));

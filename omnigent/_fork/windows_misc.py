@@ -49,6 +49,21 @@ def _acp_tool_call(original: Any, module: Any) -> Any:
     return wrap_extract_tool_call(original)
 
 
+def _acp_windows_path_split(original: Any, module: Any) -> Any:
+    from omnigent.native.windows_mux_shim import _ModuleProxy
+
+    def split(command: str, *args: Any, **kwargs: Any) -> list[str]:
+        from omnigent import _platform
+        from omnigent.native.shell import split_command
+
+        # POSIX-mode splitting would eat the backslashes of a Windows path.
+        if _platform.IS_WINDOWS and not args and not kwargs:
+            return split_command(command, windows=True)
+        return list(original.split(command, *args, **kwargs))
+
+    return _ModuleProxy(original, {"split": split})
+
+
 def _catalog_is_stale(original: Any, module: Any) -> Any:
     from omnigent.models import windows_catalog_store
 
@@ -229,6 +244,15 @@ register(
         _copilot_policy_input,
         "a201ef65a8b7adf2",
         "give shell policies a Copilot shell request's command text (PowerShell on Windows)",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.acp_executor",
+        "shlex",
+        _acp_windows_path_split,
+        None,
+        "split an ACP agent command without eating a Windows path's backslashes",
     )
 )
 register(
