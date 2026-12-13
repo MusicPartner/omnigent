@@ -1169,7 +1169,7 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     ),
     # tests/host/test_connect.py
     MarkerEntry(
-        "tests/host/test_connect.py::test_handle_list_dir_skips_unbrowsable_windows_junction",
+        "tests/host/test_connect_windows.py::test_handle_list_dir_skips_unbrowsable_windows_junction",
         "windows_only",
         "Windows-only behavior",
     ),
@@ -2765,6 +2765,31 @@ _UPSTREAM_HELPER_REPLACEMENTS: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
+# Upstream test files whose fake runners ignore the graceful stop request, so Windows would
+# wait the full 30 s grace before each kill.
+_SHORT_STOP_GRACE_FILES = frozenset({"tests/host/test_connect.py"})
+
+
+@pytest.fixture(autouse=True)
+def _short_windows_stop_grace_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Skip the 30 s graceful-stop wait before the kill in the files listed above."""
+    if sys.platform != "win32":
+        return
+    path = request.node.nodeid.replace("\\", "/").split("::", 1)[0]
+    if path not in _SHORT_STOP_GRACE_FILES:
+        return
+    from omnigent.inner import windows_process_shutdown
+
+    real_stop = windows_process_shutdown.stop_processes
+    monkeypatch.setattr(
+        windows_process_shutdown,
+        "stop_processes",
+        lambda processes, **kwargs: real_stop(processes, **{"grace_seconds": 0.5, **kwargs}),
+    )
+
+
 @pytest.fixture(autouse=True)
 def _windows_helpers_for_upstream_tests(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
@@ -2853,5 +2878,21 @@ MARKER_ENTRIES = (
             "test_gateway_slow_refresh_rechecks_expiry_after_the_host_sleeps",
             "test_gateway_slow_refresh_reuses_only_an_unexpired_token",
         )
+    ),
+)
+
+# test_connect.py: the Windows variants live in test_connect_windows.py
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/host/test_connect.py::test_host_recovery_loop_uses_opt_in_and_current_inventory",
+        "posix_only",
+        "the Windows recovery loop stays up for its sweeps; the variant lives in "
+        "tests/host/test_connect_windows.py",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_list_dir_skips_a_name_that_is_not_utf8",
+        "posix_only",
+        "Windows file names are always valid text, so the fixture cannot be created",
     ),
 )

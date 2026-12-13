@@ -109,6 +109,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/scripts/test_install_windows_bundle_ps1.py',
     'tests/host/test_host_listing.py',
     'tests/host/test_windows_gone_session_runners.py',
+    'tests/host/test_connect_windows.py',
     'tests/host/test_windows_runner_pool.py',
     'tests/onboarding/test_fork_harness_cli.py',
     'tests/harnesses/claude_native/test_claude_native_windows_hook_rewrite.py',
