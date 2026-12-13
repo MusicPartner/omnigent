@@ -2747,7 +2747,7 @@ if sys.platform == "win32":
             "times out on a slow Windows shell shutdown about once in ten runs",
         ),
         MarkerEntry(
-            "tests/inner/test_pi_executor.py::"
+            "tests/inner/test_pi_executor_windows.py::"
             "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
             "xfail",
             "helper cancellation races a slow Windows process shutdown in some runs",
@@ -2827,5 +2827,31 @@ MARKER_ENTRIES = (
             "asserts POSIX mode bits, which are not the Windows ACL contract",
         )
         for name in ("test_prepare_bridge_dir_restricts_filesystem_permissions",)
+    ),
+)
+
+
+# test_pi_executor.py: the Windows variants live in test_pi_executor_windows.py
+_PI_UPSTREAM = "tests/inner/test_pi_executor.py::"
+_PI_WINDOWS_VARIANT = (
+    "runs a POSIX shell helper or symlink; the Windows variant lives in "
+    "tests/inner/test_pi_executor_windows.py"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_PI_UPSTREAM}{name}", "posix_only", _PI_WINDOWS_VARIANT)
+        for name in (
+            "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
+            "test_gateway_close_reaps_a_refresh_no_request_awaits",
+            "test_gateway_helper_failure_is_bounded_and_redacted"
+            "[printf secret; printf secret >&2; exit 1-command failed]",
+            "test_gateway_refresh_before_turn_outlasts_the_bridge_deadline",
+            "test_gateway_refresh_falls_back_only_for_a_slow_helper",
+            "test_gateway_refresh_reuses_process_and_fails_closed",
+            "test_gateway_seeds_managed_settings_from_global_agent",
+            "test_gateway_slow_refresh_rechecks_expiry_after_the_host_sleeps",
+            "test_gateway_slow_refresh_reuses_only_an_unexpired_token",
+        )
     ),
 )

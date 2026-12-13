@@ -32,11 +32,5 @@
       "test_claude_native_first_prompt_survives_slow_terminal_boot"
     ]
   },
-  "expectedWindowsMatrix": {},
-  "gatewayFailure": {
-    "path": "tests/inner/test_pi_executor.py",
-    "test": "test_gateway_helper_failure_is_bounded_and_redacted",
-    "target": "pytest.mark.parametrize(\n  (\"command\", \"error\"), [\n    (\"printf secret; printf secret >&2; exit 1\", \"command failed\"),\n    (\"printf '  '\", \"empty token\"),\n    (\"sleep 30 & wait\", \"timed out\"),\n  ]\n)",
-    "portable": "pytest.mark.parametrize(\n  (\"script\", \"error\"), [\n    (\"import sys; print('secret'); print('secret', file=sys.stderr); sys.exit(1)\", \"command failed\"),\n    (\"print('  ')\", \"empty token\"),\n    (\"import time; time.sleep(30)\", \"timed out\"),\n  ]\n)"
-  }
+  "expectedWindowsMatrix": {}
 }
