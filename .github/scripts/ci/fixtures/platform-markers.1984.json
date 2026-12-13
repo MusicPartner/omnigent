@@ -32,12 +32,7 @@
       "test_claude_native_first_prompt_survives_slow_terminal_boot"
     ]
   },
-  "expectedWindowsMatrix": {
-    "tests/harnesses/claude_native/test_claude_native_bridge.py": [
-      "test_inject_user_message_pastes_content_then_submits",
-      "test_usable_composer_height_restores_size_after_delivery"
-    ]
-  },
+  "expectedWindowsMatrix": {},
   "gatewayFailure": {
     "path": "tests/inner/test_pi_executor.py",
     "test": "test_gateway_helper_failure_is_bounded_and_redacted",

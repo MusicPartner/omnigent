@@ -2581,10 +2581,6 @@ MARKER_ENTRIES = (
             "test_inject_control_key_sends_named_keystroke",
             "test_kill_session_issues_kill_session_on_target",
             "test_inject_slash_command_clears_draft_pastes_literal_then_enter",
-            "test_usable_composer_height_restores_size_after_delivery[latest-False-None-False-psmux]",
-            "test_usable_composer_height_restores_size_after_delivery[latest-False-failure3-True-psmux]",
-            "test_usable_composer_height_restores_size_after_delivery[latest-True-failure2-False-psmux]",
-            "test_usable_composer_height_restores_size_after_delivery[manual-True-failure1-False-psmux]",
         )
     ),
     MarkerEntry(
@@ -3272,5 +3268,80 @@ MARKER_ENTRIES = (
         "posix_only",
         "the fork installs the host service on Windows through the Run key "
         "(tests/host/test_windows_service.py)",
+    ),
+)
+
+# Upstream test helpers the fork replaces while the upstream tests that call them run on
+# Windows, keyed by test file: (module holding the replacements, helper names).
+_UPSTREAM_HELPER_REPLACEMENTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "tests/harnesses/claude_native/test_claude_native_bridge.py": (
+        "tests.harnesses.claude_native.test_claude_native_bridge_windows",
+        ("_picker_bridge_dir", "_redirect_home"),
+    ),
+}
+
+
+@pytest.fixture(autouse=True)
+def _windows_helpers_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Give upstream tests the fork's Windows-aware version of the helpers they call."""
+    if sys.platform != "win32":
+        return
+    path = request.node.nodeid.replace("\\", "/").split("::", 1)[0]
+    replacement = _UPSTREAM_HELPER_REPLACEMENTS.get(path)
+    if replacement is None:
+        return
+    import importlib
+
+    fork_module = importlib.import_module(replacement[0])
+    upstream_module = importlib.import_module(path.removesuffix(".py").replace("/", "."))
+    for name in replacement[1]:
+        monkeypatch.setattr(upstream_module, name, getattr(fork_module, name))
+
+
+# test_claude_native_bridge.py: the Windows variants live in test_claude_native_bridge_windows.py
+_CN_BRIDGE_UPSTREAM = "tests/harnesses/claude_native/test_claude_native_bridge.py::"
+_CN_BRIDGE_WINDOWS_VARIANT = (
+    "the Windows variant lives in "
+    "tests/harnesses/claude_native/"
+    "test_claude_native_bridge_windows.py"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_CN_BRIDGE_UPSTREAM}{name}", "posix_only", _CN_BRIDGE_WINDOWS_VARIANT)
+        for name in (
+            "test_augment_claude_args_keeps_permission_hook_without_launch_session_id",
+            "test_augment_claude_args_materializes_api_key_helper",
+            "test_claude_global_config_path_removes_dot_dot_like_path_join",
+            "test_claude_pane_state_distinguishes_dead_pane_from_unanswered_probe",
+            "test_display_cost_approval_popup_builds_detached_tmux_command",
+            "test_display_cost_approval_popup_honors_config_file_override",
+            "test_ensure_trusted_creates_config_when_missing",
+            "test_ensure_trusted_declines_auto_default_question_for_onboarded_user",
+            "test_ensure_trusted_idempotent_does_not_rewrite",
+            "test_ensure_trusted_preserves_existing_state",
+            "test_ensure_trusted_seeds_legacy_config_when_present",
+            "test_ensure_trusted_updates_a_symlinked_config_in_place",
+            "test_generated_claude_subprocesses_pin_runner_tmpdir",
+            "test_inject_user_message_pastes_content_then_submits",
+            "test_inject_user_message_restores_an_occupied_input_box_first[model-picker]",
+            "test_inject_user_message_restores_an_occupied_input_box_first[rewind]",
+            "test_read_hook_events_from_offset_skips_existing_prefix",
+            "test_read_message_deltas_skips_partial_trailing_line",
+            "test_read_transcript_items_from_offset_skips_existing_prefix",
+            "test_read_transcript_line_cursor_migration_preserves_legacy_source_ids",
+            "test_statusline_shell_command_captures_and_chains",
+            "test_write_tmux_target_persists_socket_and_target",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_CN_BRIDGE_UPSTREAM}{name}",
+            "posix_only",
+            "asserts POSIX mode bits, which are not the Windows ACL contract",
+        )
+        for name in ("test_prepare_bridge_dir_restricts_filesystem_permissions",)
     ),
 )
