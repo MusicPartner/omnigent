@@ -46,7 +46,13 @@ def test_launch_helper_preserves_argv_cwd_and_child_environment(tmp_path: Path) 
         )
 
     run.assert_called_once_with(
-        argv, cwd=str(tmp_path), env=env, text=True, capture_output=True, timeout=120
+        argv,
+        cwd=str(tmp_path),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        capture_output=True,
+        timeout=120,
     )
     assert result["stdout"] == "probe"
     assert result["exit_code"] == 0
