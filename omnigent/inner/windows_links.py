@@ -144,56 +144,41 @@ def wrap_link_into_isolated_gemini_dir(original: Callable[..., None]) -> Callabl
     return link_tree
 
 
-def wrap_orchestrator_skills(module: Any, original: Callable[..., None]) -> Callable[..., None]:
-    """Junction enabled framework skills into the bundle; drop junctions of disabled ones."""
+class _PrivilegeFreeLinkPath(Path):
+    """A path whose links need no symlink rights; paths derived from it link the same way.
+
+    Upstream code that receives one keeps its own decisions about what to link or drop:
+    a refused directory symlink becomes a junction, and a junction counts as a link.
+    """
+
+    def symlink_to(self, target: Any, target_is_directory: bool = False) -> None:
+        try:
+            super().symlink_to(target, target_is_directory)
+        except OSError:
+            source = Path(target)
+            if not source.is_dir():
+                raise
+            from omnigent.inner.codex_staging import link_codex_skills_dir
+
+            link_codex_skills_dir(Path(self), source.resolve())
+
+    def is_symlink(self) -> bool:
+        return is_link(Path(self))
+
+    def unlink(self, missing_ok: bool = False) -> None:
+        if Path(self).is_junction():
+            remove_link(Path(self))
+        else:
+            super().unlink(missing_ok)
+
+
+def wrap_orchestrator_skills(original: Callable[..., None]) -> Callable[..., None]:
+    """Let upstream link and drop framework skills as junctions; it still selects them."""
 
     @functools.wraps(original)
-    def ensure(
-        bundle_dir: Path,
-        agent_spec: object,
-        *,
-        workflows_enabled: bool = False,
-        session_triggers_enabled: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        original(
-            bundle_dir,
-            agent_spec,
-            workflows_enabled=workflows_enabled,
-            session_triggers_enabled=session_triggers_enabled,
-            **kwargs,
-        )
-        if not IS_WINDOWS:
-            return
-        from omnigent.spec.skill_sources import (
-            FRAMEWORK_SKILLS_DIR,
-            SESSION_TRIGGER_FRAMEWORK_SKILLS,
-            WORKFLOW_FRAMEWORK_SKILLS,
-            framework_skill_names,
-        )
-
-        # Mirrors the upstream selection; the patch fingerprint flags any change to it.
-        package_skills = module._OMNIGENT_PACKAGE_DIR / "onboarding" / "agent" / "skills"
-        sources = {"build-omnigent": package_skills / "build-omnigent"}
-        sources.update({name: FRAMEWORK_SKILLS_DIR / name for name in framework_skill_names()})
-        enabled = {"build-omnigent"}
-        spec = module._unwrap_resolved_spec(agent_spec)
-        if isinstance(spec, module.AgentSpec):
-            enabled.update(framework_skill_names(spec))
-        if not workflows_enabled:
-            enabled.difference_update(WORKFLOW_FRAMEWORK_SKILLS)
-        if not session_triggers_enabled:
-            enabled.difference_update(SESSION_TRIGGER_FRAMEWORK_SKILLS)
-        for name, source in sources.items():
-            target = Path(bundle_dir) / "skills" / name
-            try:
-                if name not in enabled:
-                    if target.is_junction() and links_to(target, source):
-                        remove_link(target)
-                elif source.is_dir():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    link_entry(target, source)
-            except OSError as exc:
-                logger.warning("Could not update the %s skill link: %s", name, exc)
+    def ensure(bundle_dir: Path, *args: Any, **kwargs: Any) -> None:
+        if IS_WINDOWS:
+            bundle_dir = _PrivilegeFreeLinkPath(bundle_dir)
+        original(bundle_dir, *args, **kwargs)
 
     return ensure

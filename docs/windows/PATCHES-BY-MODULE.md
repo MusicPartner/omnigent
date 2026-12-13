@@ -364,9 +364,9 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_build_runner_env` | `windows_misc.py` | give new runners the server's settings from their launch frame and, on Windows, the current User and Machine PATH (tools installed after host start) |
 | `HostProcess._spawn_runner_proc` | `windows_text_encoding.py` | give spawned runners a hidden console so their children cannot retitle the host's tab |
 | `HostProcess._handle_remove_worktree` | `windows_processes.py` | mark runners stopped by worktree cleanup as intentional exits |
-| `HostProcess.run` | `windows_runner_pool.py` | keep a pool of idle runner processes for the life of the host loop |
-| `HostProcess._dispatch_host_frame` | `central_settings.host.py` | apply the server's central settings frame in the host process |
-| `HostProcess._serve_frames` | `central_settings.host.py` | forget the kept central settings before each connect, so a stale value cannot apply |
+| `HostProcess._raise_connection_error_from_raw` | `central_settings.host.py` | apply the server's central settings frame in the host process |
+| `HostProcess._encode_frame` | `central_settings.host.py` | forget the kept central settings at each connect's hello, so a stale value cannot apply |
+| `HARNESS_LOGIN_COMPLETION_TIMEOUT_S` | `signin_expiry.py` | end a host's sign-in flow after the server's five minutes, not fifteen |
 
 ## `omnigent.host.frames`
 

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from omnigent.host import windows_daemon
 from omnigent.host import windows_runner_pool as pool_module
 from omnigent.host.windows_runner_pool import RunnerPool
 from omnigent.runner import windows_pool_worker
@@ -292,47 +293,54 @@ def test_spawn_wrapper_is_inert_without_a_pool(tmp_path: Path) -> None:
     assert wrapped(SimpleNamespace(), {}, "sess-", tmp_path) == "cold"
 
 
-def test_run_wrapper_runs_the_pool_for_the_life_of_the_host(
-    monkeypatch: pytest.MonkeyPatch,
+class _Host:
+    def __init__(self, fault: Exception | None = None) -> None:
+        self.fault = fault
+        self.pools_seen: list[Any] = []
+
+    async def run(self) -> None:
+        self.pools_seen.append(getattr(self, pool_module.POOL_ATTR, "absent"))
+        if self.fault is not None:
+            raise self.fault
+
+
+@pytest.fixture
+def host_loop_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the host's own loop, without the Windows shutdown listener."""
+    monkeypatch.setattr(windows_daemon, "IS_WINDOWS", False)
+
+
+def test_the_host_runner_keeps_the_pool_for_the_life_of_the_host(
+    host_loop_only: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pool = _StubPool(None)
     monkeypatch.setattr(pool_module, "pool_from_env", lambda: pool)
-    seen: list[bool] = []
+    host = _Host()
 
-    async def original(host: Any) -> str:
-        seen.append(
-            pool.started and not pool.closed and getattr(host, pool_module.POOL_ATTR) is pool
-        )
-        return "done"
+    asyncio.run(windows_daemon.run_host(host))
 
-    host = SimpleNamespace()
-    assert asyncio.run(pool_module.wrap_run(original)(host)) == "done"
-
-    assert seen == [True]
-    assert pool.closed
+    assert host.pools_seen == [pool]
+    assert pool.started and pool.closed
     assert getattr(host, pool_module.POOL_ATTR) is None
 
 
-def test_run_wrapper_closes_the_pool_when_the_host_fails(
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_host_runner_closes_the_pool_when_the_host_fails(
+    host_loop_only: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pool = _StubPool(None)
     monkeypatch.setattr(pool_module, "pool_from_env", lambda: pool)
 
-    async def original(host: Any) -> None:
-        raise RuntimeError("host crashed")
-
     with pytest.raises(RuntimeError):
-        asyncio.run(pool_module.wrap_run(original)(SimpleNamespace()))
+        asyncio.run(windows_daemon.run_host(_Host(RuntimeError("host crashed"))))
     assert pool.closed
 
 
-def test_run_wrapper_is_inert_when_the_pool_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_host_runner_adds_nothing_when_the_pool_is_off(
+    host_loop_only: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(pool_module, "pool_from_env", lambda: None)
+    host = _Host()
 
-    async def original(host: Any) -> str:
-        return "plain"
+    asyncio.run(windows_daemon.run_host(host))
 
-    host = SimpleNamespace()
-    assert asyncio.run(pool_module.wrap_run(original)(host)) == "plain"
-    assert not hasattr(host, pool_module.POOL_ATTR)
+    assert host.pools_seen == ["absent"]

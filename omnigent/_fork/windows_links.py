@@ -30,8 +30,8 @@ def _gemini_tree(original: Any, module: Any) -> Any:  # noqa: ARG001
     return _links().wrap_link_into_isolated_gemini_dir(original)
 
 
-def _orchestrator_skills(original: Any, module: Any) -> Any:
-    return _links().wrap_orchestrator_skills(module, original)
+def _orchestrator_skills(original: Any, module: Any) -> Any:  # noqa: ARG001
+    return _links().wrap_orchestrator_skills(original)
 
 
 for _module, _attr, _factory, _fingerprint, _reason in (

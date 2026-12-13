@@ -7,6 +7,7 @@ and the Azure DevOps Server list in the host process.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 from collections.abc import Iterator
@@ -215,57 +216,102 @@ def test_a_frame_with_a_bad_value_is_refused() -> None:
         host.decode_frame_object({"kind": host.HOST_FRAME_KIND, "settings": []})
 
 
+class _Hello:
+    """Stands in for the hello frame type the encode hook watches for."""
+
+
 @dataclass
 class _HostProcess:
     seen: list[object] = field(default_factory=list)
 
-    async def _dispatch_host_frame(self, *args: Any, **kwargs: Any) -> None:
-        self.seen.append(args)
+    def _raise_connection_error_from_raw(self, raw: str) -> None:
+        self.seen.append(raw)
+
+    def _encode_frame(self, frame: object) -> str:
+        self.seen.append(state.central_value("outbound_privacy"))
+        return "encoded"
 
 
-@pytest.mark.asyncio
-async def test_the_host_applies_its_frame_and_passes_every_other_frame_on() -> None:
-    original = _HostProcess._dispatch_host_frame
-    dispatch = host.wrap_dispatch_host_frame(original)
+def _settings_frame(settings: dict[str, Any]) -> str:
+    return host.encode_frame(host.HostCentralSettingsFrame(settings))
+
+
+def test_the_host_applies_its_frame_after_the_connection_frame_check() -> None:
+    original = _HostProcess._raise_connection_error_from_raw
+    receive = host.wrap_connection_frames(original)
     process = _HostProcess()
-    await dispatch(process, object(), host.HostCentralSettingsFrame({"outbound_privacy": True}))
-    assert process.seen == []
+    raw = _settings_frame({"outbound_privacy": True})
+    receive(process, raw)
+    assert process.seen == [raw]
     assert state.central_value("outbound_privacy") is True
 
-    other = SimpleNamespace(kind="chrome")
-    await dispatch(process, object(), other)
-    assert len(process.seen) == 1
-    assert dispatch.__name__ == original.__name__
+    receive(process, '{"kind": "host.stat", "note": "host.central_settings"}')
+    assert len(process.seen) == 2
+    assert state.central_value("outbound_privacy") is True
+    assert receive.__name__ == original.__name__
 
 
-@pytest.mark.asyncio
-async def test_a_reconnect_forgets_kept_values_until_the_server_sends_them_again() -> None:
+def test_a_connection_error_is_raised_before_any_value_applies() -> None:
+    def refuse(self: object, raw: str) -> None:
+        raise RuntimeError("refused")
+
+    with pytest.raises(RuntimeError, match="refused"):
+        host.wrap_connection_frames(refuse)(object(), _settings_frame({"outbound_privacy": True}))
+    assert state.central_value("outbound_privacy") is None
+
+
+def test_a_malformed_frame_or_a_failed_write_keeps_the_tunnel_and_the_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    receive = host.wrap_connection_frames(_HostProcess._raise_connection_error_from_raw)
     state.apply_host_values({"outbound_privacy": True})
-    seen_by_hello: list[object] = []
+    receive(_HostProcess(), json.dumps({"kind": host.HOST_FRAME_KIND, "settings": []}))
+    assert state.central_value("outbound_privacy") is True
 
-    async def serve_frames(self: object, *args: object, **kwargs: object) -> None:
-        seen_by_hello.append(state.central_value("outbound_privacy"))
+    def fail(values: object) -> None:
+        raise OSError("disk full")
 
-    serve = host.wrap_serve_frames(serve_frames)
-    await serve(object(), connection_id="conn-1")
-    assert seen_by_hello == [None]
+    monkeypatch.setattr(state, "apply_host_values", fail)
+    receive(_HostProcess(), _settings_frame({"outbound_privacy": False}))
+
+
+def test_a_reconnect_forgets_kept_values_until_the_server_sends_them_again() -> None:
+    state.apply_host_values({"outbound_privacy": True})
+    encode = host.wrap_encode_frame(_HostProcess._encode_frame, _Hello)
+    process = _HostProcess()
+
+    assert encode(process, object()) == "encoded"
+    assert process.seen == [True]
+    assert encode(process, _Hello()) == "encoded"
+    assert process.seen == [True, None]
     assert state.applied_values() == {}
     assert json.loads(state._applied_path().read_text(encoding="utf-8")) == {"settings": {}}
 
-    dispatch = host.wrap_dispatch_host_frame(_HostProcess._dispatch_host_frame)
-    await dispatch(
-        _HostProcess(), object(), host.HostCentralSettingsFrame({"outbound_privacy": True})
-    )
+    receive = host.wrap_connection_frames(_HostProcess._raise_connection_error_from_raw)
+    receive(process, _settings_frame({"outbound_privacy": True}))
     assert state.central_value("outbound_privacy") is True
 
 
-@pytest.mark.asyncio
-async def test_a_connect_writes_nothing_when_no_value_was_kept() -> None:
-    async def serve_frames(self: object, *args: object, **kwargs: object) -> None:
-        return None
-
-    await host.wrap_serve_frames(serve_frames)(object())
+def test_a_connect_writes_nothing_when_no_value_was_kept() -> None:
+    host.wrap_encode_frame(_HostProcess._encode_frame, _Hello)(_HostProcess(), _Hello())
     assert not state._applied_path().exists()
+
+
+def test_the_host_process_hooks_sit_on_its_hello_and_connection_frame_methods() -> None:
+    from omnigent.host import connect
+
+    assert connect.HostProcess._encode_frame.__wrapped__.__qualname__.startswith("HostProcess.")
+    process = object.__new__(connect.HostProcess)
+    process._raise_connection_error_from_raw(_settings_frame({"outbound_privacy": True}))
+    assert state.central_value("outbound_privacy") is True
+    with pytest.raises(connect.HostConnectError):
+        process._raise_connection_error_from_raw(
+            frames.encode_host_frame(
+                frames.HostConnectionErrorFrame(stage="hello", error="refused", retryable=False)
+            )
+        )
+    # The frame also reaches the upstream dispatcher, which must keep ignoring it.
+    asyncio.run(process._dispatch_host_frame(object(), host.HostCentralSettingsFrame({})))
 
 
 def test_a_host_is_pushed_the_values_only_when_it_advertises_the_capability() -> None:
