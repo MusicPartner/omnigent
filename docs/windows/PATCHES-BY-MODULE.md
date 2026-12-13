@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-359 patches on 146 upstream modules.
+360 patches on 146 upstream modules.
 
 ## `omnigent._platform`
 
@@ -818,7 +818,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_ensure_orchestrator_skills_in_bundle` | `windows_links.py` | junction framework skills into the bundle without symlink rights |
 | `_fetch_native_launch_snapshot` | `project_connections_topic.py` | a snapshot read ignores routing the server reports off |
 | `_load_legacy_claude_launch_metadata` | `project_connections_topic.py` | a snapshot read ignores routing the server reports off |
-| `_native_terminal_start_error_payload` | `project_connections_topic.py` | a refused project connection shows its own message as the start failure |
+| `_native_terminal_start_error_payload` | `project_connections_topic.py` | a refused project connection shows its own message as the start failure, logged once without a stack |
 
 ## `omnigent.runner.routing`
 
@@ -957,6 +957,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_launch_runner_on_host` | `server_sessions.py` | stop a runner relaunched for an archived session instead of idling for an hour |
+| `create_sessions_router` | `server_sessions.py` | mount the route that wakes a sleeping session's runner without a message |
 
 ## `omnigent.server.scheduled.fire`
 

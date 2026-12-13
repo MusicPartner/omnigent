@@ -5603,23 +5603,10 @@ def register_core_routes(
                     )
                     if owned is None:
                         raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
-                    from omnigent.project_connections import (
-                        PROJECT_CONNECTION_LABEL_KEY,
-                        connections_enabled,
-                    )
+                    from omnigent._fork.project_connection_move import refuse_unrouted_move
 
-                    if connections_enabled(request):
-                        # Refuse before anything is written: an unrouted session
-                        # would keep its own credentials in an enforcing project.
-                        from omnigent.project_binding import refuse_move_into_enforcing_project
-
-                        for member in members:
-                            refuse_move_into_enforcing_project(
-                                routing_label_value=member.labels.get(
-                                    PROJECT_CONNECTION_LABEL_KEY
-                                ),
-                                new_config=owned.config,
-                            )
+                    # Fork seam: refused before anything is written.
+                    refuse_unrouted_move(request, members, owned.config)
         if set_nest:
             from omnigent.server.session_orchestration import require_owned_session
 
@@ -5952,27 +5939,21 @@ def register_core_routes(
                 conversation_store.set_family_pin, session_id, family_pin_value, user_id=user_id
             )
         if set_project:
-            from omnigent.project_binding import rebind_session_project
-            from omnigent.project_connections import connections_enabled
+            from omnigent._fork.project_connection_move import SessionMove
 
-            before_move = await asyncio.to_thread(conversation_store.get_conversation, session_id)
+            # Fork seam: the session's connection follows the move at its next harness start.
+            move = await SessionMove.begin(request, conversation_store, session_id)
             filed = await asyncio.to_thread(
                 conversation_store.set_conversation_project, session_id, body.project_id or None
             )
             if not filed:
                 raise _session_not_found()
-            # The session's model connection follows the move only at its next
-            # harness start, and only to a compatible one.
-            if connections_enabled(request):
-                await asyncio.to_thread(
-                    rebind_session_project,
-                    conversation_store,
-                    project_store,
-                    session_id=session_id,
-                    user_id=user_id,
-                    previous_project_id=before_move.project_id if before_move else None,
-                    new_project_id=body.project_id or None,
-                )
+            await move.rebind(
+                conversation_store,
+                project_store,
+                user_id=user_id,
+                new_project_id=body.project_id or None,
+            )
         if body.archived is not None:
             await _set_session_archived(
                 request, session_id, body.archived, delete_worktree=body.delete_worktree

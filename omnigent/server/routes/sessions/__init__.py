@@ -325,7 +325,6 @@ from omnigent.server.routes._sessions.common import (
     _model_options_failure_hold as _model_options_failure_hold,
     _model_options_inflight as _model_options_inflight,
     _model_options_stale as _model_options_stale,
-    _declined_mcp_elicitations as _declined_mcp_elicitations,
     _native_ask_gate_locks as _native_ask_gate_locks,
     _native_popup_forward_tasks as _native_popup_forward_tasks,
     _pending_policy_ask_writes as _pending_policy_ask_writes,
@@ -917,7 +916,6 @@ def create_sessions_router(
     """
     router = APIRouter()
 
-    from omnigent.server.routes.sessions.fork_routes_wake import register_wake_routes
     from omnigent.server.routes.sessions.routes_agent import register_agent_routes
     from omnigent.server.routes.sessions.routes_browser import register_browser_routes
     from omnigent.server.routes.sessions.routes_context import register_context_routes
@@ -993,14 +991,6 @@ def create_sessions_router(
     register_ui_routes(
         router,
         conversation_store=conversation_store,
-        auth_provider=auth_provider,
-        permission_store=permission_store,
-    )
-
-    register_wake_routes(
-        router,
-        conversation_store=conversation_store,
-        runner_router=runner_router,
         auth_provider=auth_provider,
         permission_store=permission_store,
     )

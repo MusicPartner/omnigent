@@ -115,8 +115,6 @@ from omnigent.policies.types import (
     EvaluationContext,
     PolicyResult,
 )
-from omnigent.project_connection_models import narrow_model_options_for_project
-from omnigent.project_connections import apply_project_connection_at_create
 from omnigent.runner.launch_failure import RUNNER_PROCESS_CRASH
 from omnigent.runner.mcp_execution_registry import (
     MCP_OPERATION_ID_PARAM,
@@ -15221,7 +15219,9 @@ async def _create_session_from_existing_agent(
                 reasoning_effort=spec_effort,
             )
 
-    # Project connection: the agent's own executor.auth wins, then the project's
+    from omnigent.project_connections import apply_project_connection_at_create
+
+    # Fork seam: the agent's own executor.auth wins, then the project's
     # connection; enforce refuses a harness that cannot apply it.
     validated_launch_args, project_connection_labels = await apply_project_connection_at_create(
         request=request,
@@ -16313,9 +16313,9 @@ async def _handle_mcp_tools_call(
             return _mcp_error_response(rpc_id, -32000, "Invalid elicitation id")
         pending = _pending_policy_ask_writes.get(elicitation_id_from_state)
         if pending is None:
-            from omnigent.server.routes._sessions.common import _declined_mcp_elicitations
+            from omnigent._fork.declined_elicitations import was_declined
 
-            if _declined_mcp_elicitations.get(elicitation_id_from_state) == session_id:
+            if was_declined(elicitation_id_from_state, session_id):
                 return _mcp_error_response(rpc_id, -32000, "Tool call denied by user")
             return _mcp_error_response(rpc_id, -32000, "Elicitation not found or already resolved")
         identity = (session_id, namespaced_name, (actor or {}).get("run_as"), credential_user)
@@ -17437,6 +17437,8 @@ async def _get_session_snapshot(
             agent_cache=agent_cache,
         )
         if request is not None:
+            from omnigent.project_connection_models import narrow_model_options_for_project
+
             model_options = await narrow_model_options_for_project(
                 request, conv, viewer_id, harness, model_options
             )

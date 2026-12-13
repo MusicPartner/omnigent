@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Literal
+import functools
+import inspect
+from collections.abc import Callable
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -89,3 +92,24 @@ def register_wake_routes(
                 code=ErrorCode.RUNNER_UNAVAILABLE,
             )
         return WakeRunnerResponse(status="online")
+
+
+def wrap_create_sessions_router(original: Callable[..., APIRouter]) -> Callable[..., APIRouter]:
+    """Wrap ``create_sessions_router`` so its router also carries the wake route."""
+    signature = inspect.signature(original)
+
+    @functools.wraps(original)
+    def create_sessions_router(*args: Any, **kwargs: Any) -> APIRouter:
+        router = original(*args, **kwargs)
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        register_wake_routes(
+            router,
+            conversation_store=bound.arguments["conversation_store"],
+            runner_router=bound.arguments["runner_router"],
+            auth_provider=bound.arguments["auth_provider"],
+            permission_store=bound.arguments["permission_store"],
+        )
+        return router
+
+    return create_sessions_router

@@ -143,8 +143,10 @@ register(
 
 
 def _native_terminal_start_error_payload(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_refusal
+    from omnigent._fork import project_connection_native, project_connection_refusal
 
+    # A refusal is expected: the runner logs it once, without a stack.
+    project_connection_native.quiet_refusal_logs(module._logger)
     return project_connection_refusal.wrap_native_terminal_start_error_payload(original, module)
 
 
@@ -159,8 +161,9 @@ register(
         _NATIVE_ORCHESTRATION,
         "_native_terminal_start_error_payload",
         _native_terminal_start_error_payload,
-        "7bf3a613843dd956",
-        "a refused project connection shows its own message as the start failure",
+        "9de379ad6ae8c237",
+        "a refused project connection shows its own message as the start failure, logged "
+        "once without a stack",
     )
 )
 register(
