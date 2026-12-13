@@ -2883,7 +2883,60 @@ MARKER_ENTRIES = (
         "the transcript JSON escapes Windows path backslashes; the variant lives in "
         "tests/harnesses/claude_native/test_claude_native_windows.py",
     ),
+    MarkerEntry(
+        "tests/runtime/harnesses/test_process_manager.py::"
+        "test_release_reaps_term_resistant_process_when_graceful_wait_is_cancelled",
+        "posix_only",
+        "ignores SIGTERM, which Windows cannot deliver; the variant lives in "
+        "tests/runtime/harnesses/test_process_manager_windows.py",
+    ),
+    MarkerEntry(
+        "tests/runner/test_app_claude_native_launch_args.py::"
+        "test_claude_terminal_launch_cwd_rejects_an_unsearchable_env_chdir_target",
+        "posix_only",
+        "chmod(0) does not make a directory unsearchable on Windows",
+    ),
 )
+
+# test_app_claude_native_launch_args.py skips a test with os.geteuid() at import.
+_GETEUID_AT_IMPORT_MODULES = (
+    *_GETEUID_AT_IMPORT_MODULES,
+    "tests/runner/test_app_claude_native_launch_args.py",
+)
+
+
+def _short_tmp_parent_in_system_tempdir() -> Iterator[Path]:
+    """Windows has no ``/tmp``: a short per-test parent under the system tempdir."""
+    import tempfile
+    import uuid
+
+    parent = Path(tempfile.gettempdir()) / f"omni-ia-{uuid.uuid4().hex[:8]}"
+    parent.mkdir(mode=0o700)
+    try:
+        yield parent
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
+
+
+# Upstream fixtures the fork replaces on Windows, keyed by (test file, fixture name).
+_UPSTREAM_FIXTURE_REPLACEMENTS = {
+    ("tests/runtime/harnesses/test_executor_adapter.py", "short_tmp_parent"): (
+        _short_tmp_parent_in_system_tempdir
+    ),
+}
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(
+    fixturedef: pytest.FixtureDef[object], request: pytest.FixtureRequest
+) -> Generator[None, object, object]:
+    """Run the fork's Windows version of the upstream fixtures listed above."""
+    if sys.platform == "win32":
+        replacement = _UPSTREAM_FIXTURE_REPLACEMENTS.get((fixturedef.baseid, fixturedef.argname))
+        if replacement is not None:
+            fixturedef.func = replacement  # type: ignore[misc]
+    return (yield)
+
 
 # The upstream live content search links a file outside the workspace.
 _CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {

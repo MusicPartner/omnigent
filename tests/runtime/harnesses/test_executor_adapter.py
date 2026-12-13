@@ -17,7 +17,6 @@ import asyncio
 import contextlib
 import json
 import shutil
-import tempfile
 import threading
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -203,8 +202,8 @@ def register_fixture_harness() -> Iterator[None]:
 
 @pytest.fixture
 def short_tmp_parent() -> Iterator[Path]:
-    """Per-test short parent directory under the system tempdir (no /tmp on Windows)."""
-    parent = Path(tempfile.gettempdir()) / f"omni-ia-{uuid.uuid4().hex[:8]}"
+    """Per-test parent directory under /tmp with a short path."""
+    parent = Path("/tmp") / f"omni-ia-{uuid.uuid4().hex[:8]}"
     parent.mkdir(mode=0o700)
     try:
         yield parent
