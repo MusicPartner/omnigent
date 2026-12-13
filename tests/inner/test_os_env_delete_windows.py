@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import stat
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
 
-from omnigent.inner import os_env
+from omnigent import windows_reparse
+from omnigent.inner import os_env, windows_os_delete
 from omnigent.inner.sandbox import SandboxPolicy
 from omnigent.inner.windows_os_delete import delete_beneath
+from omnigent.runner import windows_filesystem
 from omnigent.runner.environment_filesystem import read_regular_file_beneath
 from omnigent.windows_reparse import LinkComponentError, hold_directories
 
@@ -22,6 +26,64 @@ def _junction(link: Path, target: Path) -> None:
     import _winapi
 
     _winapi.CreateJunction(str(target), str(link))  # type: ignore[attr-defined]
+
+
+def _convert_to_junction(directory: Path, target: Path) -> None:
+    """Turn the empty *directory* into a junction in place, as an attacker racing the walk would.
+
+    The handle carries only ``FILE_WRITE_ATTRIBUTES``, so Windows skips share checks and the
+    walk's held handles do not stop the conversion.
+    """
+    import ctypes
+    import msvcrt
+    import struct
+    from ctypes import wintypes
+
+    substitute = f"\\??\\{target}"
+    printed = str(target)
+    names = (substitute + "\0" + printed + "\0").encode("utf-16-le")
+    data = struct.pack("<HHHH", 0, len(substitute) * 2, len(substitute) * 2 + 2, len(printed) * 2)
+    data += names
+    buffer = struct.pack("<IHH", 0xA0000003, len(data), 0) + data
+    flags = (
+        windows_reparse.FILE_FLAG_BACKUP_SEMANTICS | windows_reparse.FILE_FLAG_OPEN_REPARSE_POINT
+    )
+    fd = windows_reparse.create_file_fd(
+        directory, 0x100, windows_reparse.SHARE_ALL, windows_reparse.OPEN_EXISTING, flags
+    )
+    try:
+        kernel = windows_reparse.kernel32()
+        returned = wintypes.DWORD()
+        ok = kernel.DeviceIoControl(
+            wintypes.HANDLE(msvcrt.get_osfhandle(fd)),  # type: ignore[attr-defined]
+            0x000900A4,  # FSCTL_SET_REPARSE_POINT
+            buffer,
+            len(buffer),
+            None,
+            0,
+            ctypes.byref(returned),
+            None,
+        )
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    finally:
+        os.close(fd)
+    assert directory.is_junction()
+
+
+def _hold_then_convert(
+    monkeypatch: pytest.MonkeyPatch, module: object, directory: Path, target: Path
+) -> None:
+    """Convert *directory* right after *module*'s walk has checked and held the parents."""
+    real_hold = hold_directories
+
+    @contextlib.contextmanager
+    def hold(base: Path, parts: Sequence[str], *, follow_base: bool) -> Iterator[object]:
+        with real_hold(base, parts, follow_base=follow_base) as held:
+            _convert_to_junction(directory, target)
+            yield held
+
+    monkeypatch.setattr(module, "hold_directories", hold)
 
 
 def _symlink_or_skip(link: Path, target: Path) -> None:
@@ -145,14 +207,57 @@ def test_missing_path_is_not_found(workspace: Path, raw_path: str) -> None:
 
 
 def test_held_directories_cannot_be_renamed_or_removed(workspace: Path) -> None:
+    pkg = workspace / "src" / "pkg"
     with hold_directories(workspace, ("src", "pkg"), follow_base=True) as held:
-        assert held == workspace / "src" / "pkg"
-        for path in (workspace / "src", held):
+        assert os.fstat(held).st_ino == os.stat(pkg).st_ino
+        for path in (workspace / "src", pkg):
             with pytest.raises(PermissionError):
                 path.rename(path.with_name("moved"))
         with pytest.raises(OSError):
-            os.rmdir(held)
+            os.rmdir(pkg)
     (workspace / "src").rename(workspace / "moved")
+
+
+def test_open_beneath_lists_and_classifies_through_handles(workspace: Path, outside: Path) -> None:
+    _junction(workspace / "src" / "link", outside)
+
+    with hold_directories(workspace, ("src",), follow_base=True) as src:
+        listing = windows_reparse.open_beneath(
+            src, "", windows_reparse.FILE_LIST_DIRECTORY, share=windows_reparse.SHARE_ALL
+        )
+        try:
+            assert sorted(windows_reparse.list_directory(listing)) == ["link", "main.py", "pkg"]
+        finally:
+            os.close(listing)
+        tags = {}
+        for name in ("link", "main.py", "pkg"):
+            fd = windows_reparse.open_beneath(src, name, windows_reparse.FILE_READ_ATTRIBUTES)
+            tags[name] = windows_reparse.reparse_tag(fd)
+            os.close(fd)
+        with pytest.raises(FileNotFoundError):
+            windows_reparse.open_beneath(src, "main.py.", windows_reparse.FILE_READ_ATTRIBUTES)
+
+    assert tags == {"link": 0xA0000003, "main.py": 0, "pkg": 0}
+
+
+@pytest.mark.parametrize(
+    ("name", "plain"),
+    [
+        ("main.py", True),
+        (".hidden", True),
+        ("a b", True),
+        ("main.py.", False),
+        ("main.py ", False),
+        ("...", False),
+        ("..", False),
+        ("", False),
+        ("file:stream", False),
+        ("a\\b", False),
+        ("a/b", False),
+    ],
+)
+def test_is_plain_name(name: str, plain: bool) -> None:
+    assert windows_reparse.is_plain_name(name) is plain
 
 
 def test_hold_directories_refuses_links_and_files(workspace: Path, outside: Path) -> None:
@@ -195,3 +300,74 @@ def test_read_regular_file_beneath_refuses_a_linked_root_or_leaf(
 
     assert read_regular_file_beneath(workspace / "link", "victim.txt", 100) is None
     assert read_regular_file_beneath(workspace, "leaf", 100) is None
+
+
+def test_parent_converted_to_a_junction_after_the_check_does_not_redirect_a_delete(
+    workspace: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (workspace / "a").mkdir()
+    _hold_then_convert(monkeypatch, windows_os_delete, workspace / "a", outside)
+
+    result = _delete(workspace, "a/victim.txt")
+
+    assert result.get("deleted") is not True
+    assert (outside / "victim.txt").read_bytes() == b"keep me"
+
+
+def test_parent_converted_to_a_junction_after_the_check_does_not_redirect_a_read(
+    workspace: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (workspace / "a").mkdir()
+    _hold_then_convert(monkeypatch, windows_filesystem, workspace / "a", outside)
+
+    assert read_regular_file_beneath(workspace, "a/victim.txt", 100) is None
+
+
+def test_child_converted_to_a_junction_before_listing_does_not_empty_its_target(
+    workspace: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = workspace / "t" / "e"
+    child.mkdir(parents=True)
+    child_id = os.stat(child).st_ino
+
+    def convert_once(listed_id: int) -> None:
+        if listed_id == child_id and not child.is_junction():
+            _convert_to_junction(child, outside)
+
+    # The recursive walk has classified the child as a plain directory; convert it
+    # just before the walk lists it, through a path or through its handle.
+    real_listdir = os.listdir
+
+    def listdir(path: str | Path) -> list[str]:
+        if isinstance(path, str | Path):
+            convert_once(os.stat(path, follow_symlinks=False).st_ino)
+        return real_listdir(path)
+
+    monkeypatch.setattr(windows_os_delete.os, "listdir", listdir)
+    real_list_directory = getattr(windows_os_delete, "list_directory", None)
+    if real_list_directory is not None:
+
+        def list_directory(fd: int) -> list[str]:
+            convert_once(os.fstat(fd).st_ino)
+            return real_list_directory(fd)
+
+        monkeypatch.setattr(windows_os_delete, "list_directory", list_directory)
+
+    result = _delete(workspace, "t", recursive=True)
+
+    assert child.is_junction() or not os.path.lexists(child)
+    assert (outside / "victim.txt").read_bytes() == b"keep me"
+    assert result["deleted"] is True
+
+
+@pytest.mark.parametrize("raw_path", ["src/main.py.", "src/main.py ", "src/...", "src/main.py:x"])
+def test_names_windows_would_normalise_are_refused(workspace: Path, raw_path: str) -> None:
+    result = _delete(workspace, raw_path, recursive=True)
+
+    assert result["code"] == "invalid_path"
+    assert (workspace / "src" / "main.py").read_bytes() == b"print\n"
+
+
+@pytest.mark.parametrize("rel", ["src/main.py.", "src/main.py ", "src./main.py", "src /main.py"])
+def test_reads_refuse_names_windows_would_normalise(workspace: Path, rel: str) -> None:
+    assert read_regular_file_beneath(workspace, rel, 100) is None

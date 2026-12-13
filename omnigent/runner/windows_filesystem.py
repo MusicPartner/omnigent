@@ -14,8 +14,9 @@ from omnigent.windows_reparse import (
     FILE_READ_ATTRIBUTES,
     GENERIC_READ,
     hold_directories,
+    is_plain_name,
     is_reparse_stat,
-    open_handle,
+    open_beneath,
 )
 
 
@@ -79,8 +80,9 @@ def read_regular_file_beneath(root: Path, rel: str, max_bytes: int) -> bytes | N
 
     Same contract as upstream ``environment_filesystem.read_regular_file_beneath``:
     neither *root* nor any component below it may be a link, junction or other
-    reparse point, and *rel* may not step outside *root*. The directories stay
-    held while the file is opened, so none can be swapped in between.
+    reparse point, and *rel* may not step outside *root*. Each name is looked up in
+    its parent's handle, so a directory swapped after its check cannot redirect
+    the read, and a name Windows would rewrite (a trailing dot or space) is refused.
 
     :param root: Absolute, resolved directory, e.g. a workspace root.
     :param rel: ``/``-separated path relative to *root*, e.g. ``"src/main.py"``.
@@ -89,12 +91,11 @@ def read_regular_file_beneath(root: Path, rel: str, max_bytes: int) -> bytes | N
         file or unreadable.
     """
     parts = rel.split("/")
-    # A backslash or drive colon would let pathlib re-root or split a component.
-    if any(part in ("", ".", "..") or "\\" in part or ":" in part for part in parts):
+    if not all(is_plain_name(part) for part in parts):
         return None
     try:
         with hold_directories(root, parts[:-1], follow_base=False) as parent:
-            fd = open_handle(parent / parts[-1], GENERIC_READ | FILE_READ_ATTRIBUTES)
+            fd = open_beneath(parent, parts[-1], GENERIC_READ | FILE_READ_ATTRIBUTES)
     except OSError:
         return None
     try:

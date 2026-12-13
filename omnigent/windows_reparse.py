@@ -1,10 +1,10 @@
 """Link detection that also sees NTFS junctions and other reparse points.
 
 Also the handle primitives Windows walkers use where POSIX code relies on
-``dir_fd`` and ``O_NOFOLLOW``: :func:`open_handle` opens an entry itself, never a
-link's target, and :func:`hold_directories` keeps every directory of a path open
-without sharing delete access, so none of them can be renamed, deleted or
-replaced until the walk finishes.
+``dir_fd`` and ``O_NOFOLLOW``: :func:`hold_directories` and :func:`open_beneath`
+look each name up in its parent's handle, never by path, and open a link,
+junction or other reparse point itself; :func:`list_directory` and
+:func:`reparse_tag` read a directory and classify an entry through its handle.
 """
 
 from __future__ import annotations
@@ -12,13 +12,16 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import errno
+import functools
 import os
 import stat
+import struct
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
+FILE_LIST_DIRECTORY = 0x1
 FILE_TRAVERSE = 0x20
 FILE_READ_ATTRIBUTES = 0x80
 GENERIC_READ = 0x80000000
@@ -63,6 +66,7 @@ def is_reparse_stat(info: os.stat_result) -> bool:
     return bool(getattr(info, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+@functools.cache
 def kernel32() -> ctypes.WinDLL:  # type: ignore[name-defined]
     """Return ``kernel32`` loaded so ``ctypes.get_last_error`` reports its failures."""
     return ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
@@ -102,15 +106,14 @@ def create_file_fd(path: Path, access: int, share: int, disposition: int, flags:
 
 
 def open_handle(path: Path, access: int, *, follow: bool = False) -> int:
-    """Open an existing file or directory as an fd that pins its name.
+    """Open an existing file or directory by path as an fd that pins its name.
 
     The share mode leaves out delete access, so while the fd is open nobody can
-    rename or delete the entry; a directory above an open entry cannot be renamed
-    either. Windows skips share checks for an attribute-only open, so *access*
-    must carry a data right such as ``FILE_TRAVERSE``, ``DELETE`` or ``GENERIC_READ``.
+    rename or delete the entry. Windows skips share checks for an attribute-only
+    open, so *access* must carry a data right such as ``FILE_TRAVERSE``.
     Unless *follow*, a link or junction is opened itself, not its target.
 
-    :param path: Entry to open.
+    :param path: Entry to open, e.g. a trusted walk root.
     :param access: Desired access; include ``FILE_READ_ATTRIBUTES`` to ``os.fstat`` it.
     :param follow: Open what a link points to instead of the link.
     :raises OSError: When the entry is missing or cannot be opened.
@@ -119,12 +122,196 @@ def open_handle(path: Path, access: int, *, follow: bool = False) -> int:
     return create_file_fd(path, access, SHARE_READ_WRITE, OPEN_EXISTING, flags)
 
 
-@contextlib.contextmanager
-def hold_directories(base: Path, parts: Sequence[str], *, follow_base: bool) -> Iterator[Path]:
-    """Hold *base* and each directory down *parts* open; yield the last one's path.
+class _UnicodeString(ctypes.Structure):
+    _fields_ = [
+        ("Length", ctypes.c_uint16),
+        ("MaximumLength", ctypes.c_uint16),
+        ("Buffer", ctypes.c_wchar_p),
+    ]
 
-    While the context is open the yielded path names the directories that were
-    checked: each is pinned by :func:`open_handle`, so none can be swapped.
+
+class _ObjectAttributes(ctypes.Structure):
+    _fields_ = [
+        ("Length", ctypes.c_uint32),
+        ("RootDirectory", ctypes.c_void_p),
+        ("ObjectName", ctypes.POINTER(_UnicodeString)),
+        ("Attributes", ctypes.c_uint32),
+        ("SecurityDescriptor", ctypes.c_void_p),
+        ("SecurityQualityOfService", ctypes.c_void_p),
+    ]
+
+
+class _IoStatusBlock(ctypes.Structure):
+    _fields_ = [("Status", ctypes.c_void_p), ("Information", ctypes.c_size_t)]
+
+
+_SYNCHRONIZE = 0x00100000
+_OBJ_CASE_INSENSITIVE = 0x40
+_FILE_OPEN = 1
+_FILE_SYNCHRONOUS_IO_NONALERT = 0x20
+_FILE_OPEN_REPARSE_POINT = 0x00200000
+_FILE_ATTRIBUTE_TAG_INFO = 9
+_FILE_FULL_DIRECTORY_INFO = 14
+_FILE_FULL_DIRECTORY_RESTART_INFO = 15
+_ERROR_NO_MORE_FILES = 18
+# FILE_FULL_DIR_INFO: NextEntryOffset at 0, FileNameLength at 60, FileName at 68.
+_DIR_ENTRY_NAME_LENGTH = 60
+_DIR_ENTRY_NAME = 68
+
+
+@functools.cache
+def _ntdll() -> ctypes.WinDLL:  # type: ignore[name-defined]
+    ntdll = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined]
+    ntdll.NtCreateFile.argtypes = [
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_uint32,
+        ctypes.POINTER(_ObjectAttributes),
+        ctypes.POINTER(_IoStatusBlock),
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+    ]
+    ntdll.NtCreateFile.restype = ctypes.c_int32
+    ntdll.RtlNtStatusToDosError.argtypes = [ctypes.c_int32]
+    ntdll.RtlNtStatusToDosError.restype = ctypes.c_uint32
+    return ntdll
+
+
+def _os_handle(fd: int) -> int:
+    import msvcrt
+
+    return msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined,no-any-return]
+
+
+def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_READ_WRITE) -> int:
+    """Open *name* inside the directory *directory* holds, never following a link.
+
+    The name is looked up in that directory object itself, not by path: a parent
+    renamed, replaced or turned into a junction after it was opened cannot
+    redirect the open. A link, junction or other reparse point named *name* is
+    opened itself. An empty *name* opens the directory again, e.g. with other access.
+
+    :param directory: fd of an open directory, e.g. from :func:`hold_directories`.
+    :param name: One entry name exactly as stored, e.g. ``"main.py"``; no separators.
+    :param access: Desired access, e.g. ``DELETE | FILE_READ_ATTRIBUTES``.
+    :param share: Share mode for the new handle.
+    :returns: A C runtime fd for synchronous I/O, closed by ``os.close``.
+    :raises OSError: With the Windows error mapped to ``errno``.
+    """
+    import msvcrt
+
+    ntdll = _ntdll()
+    buffer = ctypes.create_unicode_buffer(name)
+    object_name = _UnicodeString(
+        len(name) * 2, len(name) * 2, ctypes.cast(buffer, ctypes.c_wchar_p)
+    )
+    attributes = _ObjectAttributes(
+        ctypes.sizeof(_ObjectAttributes),
+        _os_handle(directory),
+        ctypes.pointer(object_name),
+        _OBJ_CASE_INSENSITIVE,
+        None,
+        None,
+    )
+    handle = ctypes.c_void_p()
+    status = ntdll.NtCreateFile(
+        ctypes.byref(handle),
+        access | _SYNCHRONIZE,
+        ctypes.byref(attributes),
+        ctypes.byref(_IoStatusBlock()),
+        None,
+        0,
+        share,
+        _FILE_OPEN,
+        _FILE_OPEN_REPARSE_POINT | _FILE_SYNCHRONOUS_IO_NONALERT,
+        None,
+        0,
+    )
+    if status < 0:
+        error = ctypes.WinError(ntdll.RtlNtStatusToDosError(status))  # type: ignore[attr-defined]
+        error.filename = name
+        raise error
+    return msvcrt.open_osfhandle(handle.value, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined]
+
+
+def _get_info(fd: int, info_class: int, buffer: ctypes.Array[ctypes.c_char]) -> bool:
+    from ctypes import wintypes
+
+    get_info = kernel32().GetFileInformationByHandleEx
+    get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    get_info.restype = wintypes.BOOL
+    return bool(get_info(_os_handle(fd), info_class, buffer, len(buffer)))
+
+
+def reparse_tag(fd: int) -> int:
+    """Return the reparse tag of the entry *fd* holds, or ``0`` when it is no reparse point.
+
+    ``os.fstat`` leaves ``st_reparse_tag`` at ``0`` for a handle, so this asks the handle.
+
+    :raises OSError: When the handle cannot be queried.
+    """
+    buffer = ctypes.create_string_buffer(8)  # FILE_ATTRIBUTE_TAG_INFO
+    if not _get_info(fd, _FILE_ATTRIBUTE_TAG_INFO, buffer):
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    attributes, tag = struct.unpack("<II", buffer.raw)
+    return tag if attributes & _FILE_ATTRIBUTE_REPARSE_POINT else 0
+
+
+def list_directory(fd: int) -> list[str]:
+    """Return the entry names of the directory *fd* holds, read through the handle.
+
+    *fd* needs list access. A directory turned into a junction after it was opened
+    lists its own (empty) entries, never the junction's target.
+
+    :raises OSError: When the directory cannot be read.
+    """
+    buffer = ctypes.create_string_buffer(64 * 1024)
+    names: list[str] = []
+    info_class = _FILE_FULL_DIRECTORY_RESTART_INFO
+    while _get_info(fd, info_class, buffer):
+        info_class = _FILE_FULL_DIRECTORY_INFO
+        raw = buffer.raw
+        offset = 0
+        while True:
+            (next_offset,) = struct.unpack_from("<I", raw, offset)
+            (length,) = struct.unpack_from("<I", raw, offset + _DIR_ENTRY_NAME_LENGTH)
+            start = offset + _DIR_ENTRY_NAME
+            name = raw[start : start + length].decode("utf-16-le")
+            if name not in (".", ".."):
+                names.append(name)
+            if not next_offset:
+                break
+            offset += next_offset
+    error = ctypes.get_last_error()  # type: ignore[attr-defined]
+    if error != _ERROR_NO_MORE_FILES:
+        raise ctypes.WinError(error)  # type: ignore[attr-defined]
+    return names
+
+
+def is_plain_name(name: str) -> bool:
+    """Return whether *name* is one entry name Windows path parsing would not rewrite.
+
+    Win32 drops a trailing dot or space (``keep.txt.`` names ``keep.txt``,
+    ``...`` names the parent), and a colon selects a stream or drive.
+    """
+    return (
+        name not in ("", ".", "..")
+        and not name.endswith((".", " "))
+        and not any(char in name for char in "\\/:\0")
+    )
+
+
+@contextlib.contextmanager
+def hold_directories(base: Path, parts: Sequence[str], *, follow_base: bool) -> Iterator[int]:
+    """Open *base* and each directory down *parts* below the previous one; yield the last fd.
+
+    *base* is opened by path; every component below it is looked up in its parent's
+    handle (:func:`open_beneath`), so no swap after a check can redirect the walk.
+    The fds are closed when the context exits.
 
     :param base: Trusted starting directory, e.g. a resolved write grant.
     :param parts: Components from *base* down, e.g. ``("src", "pkg")``.
@@ -133,17 +320,19 @@ def hold_directories(base: Path, parts: Sequence[str], *, follow_base: bool) -> 
     :raises NotADirectoryError: When a component is not a directory.
     :raises OSError: When a component is missing or cannot be opened.
     """
+    access = FILE_TRAVERSE | FILE_READ_ATTRIBUTES
     with contextlib.ExitStack() as stack:
-        path = base
+        fd = open_handle(base, access, follow=follow_base)
+        stack.callback(os.close, fd)
         for depth, part in enumerate(("", *parts)):
             if depth:
-                path /= part
-            follow = follow_base and not depth
-            fd = open_handle(path, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, follow=follow)
-            stack.callback(os.close, fd)
+                fd = open_beneath(fd, part, access)
+                stack.callback(os.close, fd)
             info = os.fstat(fd)
             if is_reparse_stat(info):
-                raise LinkComponentError(part or path.name)
+                raise LinkComponentError(part or base.name)
             if not stat.S_ISDIR(info.st_mode):
-                raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(path))
-        yield path
+                raise NotADirectoryError(
+                    errno.ENOTDIR, os.strerror(errno.ENOTDIR), part or str(base)
+                )
+        yield fd
