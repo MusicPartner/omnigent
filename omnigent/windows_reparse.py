@@ -38,11 +38,22 @@ _INVALID_HANDLE = ctypes.c_void_p(-1).value
 
 
 class LinkComponentError(OSError):
-    """A directory component of a walked path is a link, junction or other reparse point."""
+    """A directory component of a walked path is a link, junction or other reparse point.
+
+    *component* is empty when an already opened directory became one mid-walk.
+    """
 
     def __init__(self, component: str) -> None:
         super().__init__(errno.ELOOP, "path component is a link or reparse point", component)
         self.component = component
+
+
+class AliasedNameError(OSError):
+    """An opened entry is stored under another name than requested, e.g. an 8.3 short name."""
+
+    def __init__(self, requested: str, stored: str) -> None:
+        super().__init__(errno.EINVAL, f"entry is stored as {stored!r}", requested)
+        self.stored = stored
 
 
 def is_link_or_reparse(entry: Path | os.DirEntry[str]) -> bool:
@@ -126,7 +137,7 @@ class _UnicodeString(ctypes.Structure):
     _fields_ = [
         ("Length", ctypes.c_uint16),
         ("MaximumLength", ctypes.c_uint16),
-        ("Buffer", ctypes.c_wchar_p),
+        ("Buffer", ctypes.c_void_p),
     ]
 
 
@@ -154,6 +165,13 @@ _FILE_ATTRIBUTE_TAG_INFO = 9
 _FILE_FULL_DIRECTORY_INFO = 14
 _FILE_FULL_DIRECTORY_RESTART_INFO = 15
 _ERROR_NO_MORE_FILES = 18
+_ERROR_INVALID_NAME = 123
+_ERROR_MORE_DATA = 234
+_ERROR_CANT_RESOLVE_FILENAME = 1921
+_FILE_NORMALIZED_NAME_INFO = 24
+_CSTR_EQUAL = 2
+_MAX_NAME_UNITS = 255
+_MAX_PATH_BYTES = 32767 * 2
 # FILE_FULL_DIR_INFO: NextEntryOffset at 0, FileNameLength at 60, FileName at 68.
 _DIR_ENTRY_NAME_LENGTH = 60
 _DIR_ENTRY_NAME = 68
@@ -204,11 +222,12 @@ def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_R
     """
     import msvcrt
 
+    encoded = _utf16(name)
+    if len(encoded) > _MAX_NAME_UNITS * 2:
+        raise OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG), name)
     ntdll = _ntdll()
-    buffer = ctypes.create_unicode_buffer(name)
-    object_name = _UnicodeString(
-        len(name) * 2, len(name) * 2, ctypes.cast(buffer, ctypes.c_wchar_p)
-    )
+    buffer = ctypes.create_string_buffer(encoded, len(encoded) + 2)
+    object_name = _UnicodeString(len(encoded), len(encoded) + 2, ctypes.addressof(buffer))
     attributes = _ObjectAttributes(
         ctypes.sizeof(_ObjectAttributes),
         _os_handle(directory),
@@ -232,10 +251,80 @@ def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_R
         0,
     )
     if status < 0:
-        error = ctypes.WinError(ntdll.RtlNtStatusToDosError(status))  # type: ignore[attr-defined]
+        code = ntdll.RtlNtStatusToDosError(status)
+        if code == _ERROR_INVALID_NAME:
+            # A name with characters Windows cannot store (* ? < > | ") names no entry.
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
+        if code == _ERROR_CANT_RESOLVE_FILENAME:
+            # The directory itself became a link or junction after it was opened.
+            raise LinkComponentError("")
+        error = ctypes.WinError(code)  # type: ignore[attr-defined]
         error.filename = name
         raise error
-    return msvcrt.open_osfhandle(handle.value, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined]
+    try:
+        fd = msvcrt.open_osfhandle(handle.value, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined]
+    except BaseException:
+        _close_handle(handle)
+        raise
+    if name:
+        try:
+            stored = _stored_name(fd)
+            if not _same_name(stored, name):
+                raise AliasedNameError(name, stored)
+        except BaseException:
+            os.close(fd)
+            raise
+    return fd
+
+
+def _utf16(name: str) -> bytes:
+    """Encode *name* as Windows stores it; lone surrogates pass through."""
+    return name.encode("utf-16-le", "surrogatepass")
+
+
+def _close_handle(handle: ctypes.c_void_p) -> None:
+    close = kernel32().CloseHandle
+    close.argtypes = [ctypes.c_void_p]
+    close(handle)
+
+
+def _stored_name(fd: int) -> str:
+    """Return the stored last component of the entry *fd* holds, e.g. its long name.
+
+    ``FileNormalizedNameInfo`` reports the long name even when the handle was
+    opened through an 8.3 short name, and a hard link's own name.
+
+    :raises OSError: When the name cannot be queried.
+    """
+    size = 1024
+    while True:
+        buffer = ctypes.create_string_buffer(size)
+        if _get_info(fd, _FILE_NORMALIZED_NAME_INFO, buffer):
+            break
+        error = ctypes.get_last_error()  # type: ignore[attr-defined]
+        if error != _ERROR_MORE_DATA or size > _MAX_PATH_BYTES:
+            raise ctypes.WinError(error)  # type: ignore[attr-defined]
+        size = _MAX_PATH_BYTES + 8
+    (length,) = struct.unpack_from("<I", buffer, 0)
+    path = ctypes.string_at(ctypes.addressof(buffer) + 4, length)
+    return path.decode("utf-16-le", "surrogatepass").rsplit("\\", 1)[-1]
+
+
+def _same_name(stored: str, requested: str) -> bool:
+    """Compare two entry names the way NTFS does by default: ordinal, ignoring case."""
+    from ctypes import wintypes
+
+    compare = kernel32().CompareStringOrdinal
+    compare.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_int,
+        ctypes.c_wchar_p,
+        ctypes.c_int,
+        wintypes.BOOL,
+    ]
+    compare.restype = ctypes.c_int
+    units = len(_utf16(stored)) // 2, len(_utf16(requested)) // 2
+    return compare(stored, units[0], requested, units[1], True) == _CSTR_EQUAL
 
 
 def _get_info(fd: int, info_class: int, buffer: ctypes.Array[ctypes.c_char]) -> bool:
@@ -280,7 +369,7 @@ def list_directory(fd: int) -> list[str]:
             (next_offset,) = struct.unpack_from("<I", raw, offset)
             (length,) = struct.unpack_from("<I", raw, offset + _DIR_ENTRY_NAME_LENGTH)
             start = offset + _DIR_ENTRY_NAME
-            name = raw[start : start + length].decode("utf-16-le")
+            name = raw[start : start + length].decode("utf-16-le", "surrogatepass")
             if name not in (".", ".."):
                 names.append(name)
             if not next_offset:
@@ -296,12 +385,14 @@ def is_plain_name(name: str) -> bool:
     """Return whether *name* is one entry name Windows path parsing would not rewrite.
 
     Win32 drops a trailing dot or space (``keep.txt.`` names ``keep.txt``,
-    ``...`` names the parent), and a colon selects a stream or drive.
+    ``...`` names the parent), a colon selects a stream or drive, and NTFS stores
+    at most 255 UTF-16 units per name.
     """
     return (
         name not in ("", ".", "..")
         and not name.endswith((".", " "))
         and not any(char in name for char in "\\/:\0")
+        and len(_utf16(name)) <= _MAX_NAME_UNITS * 2
     )
 
 

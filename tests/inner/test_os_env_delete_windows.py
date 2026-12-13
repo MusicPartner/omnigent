@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import os
 import stat
-from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -18,6 +16,11 @@ from omnigent.inner.windows_os_delete import delete_beneath
 from omnigent.runner import windows_filesystem
 from omnigent.runner.environment_filesystem import read_regular_file_beneath
 from omnigent.windows_reparse import LinkComponentError, hold_directories
+from tests._helpers.windows_reparse_points import (
+    convert_after_hold,
+    convert_to_junction,
+    short_name,
+)
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NTFS handles, junctions and share modes")
 
@@ -26,64 +29,6 @@ def _junction(link: Path, target: Path) -> None:
     import _winapi
 
     _winapi.CreateJunction(str(target), str(link))  # type: ignore[attr-defined]
-
-
-def _convert_to_junction(directory: Path, target: Path) -> None:
-    """Turn the empty *directory* into a junction in place, as an attacker racing the walk would.
-
-    The handle carries only ``FILE_WRITE_ATTRIBUTES``, so Windows skips share checks and the
-    walk's held handles do not stop the conversion.
-    """
-    import ctypes
-    import msvcrt
-    import struct
-    from ctypes import wintypes
-
-    substitute = f"\\??\\{target}"
-    printed = str(target)
-    names = (substitute + "\0" + printed + "\0").encode("utf-16-le")
-    data = struct.pack("<HHHH", 0, len(substitute) * 2, len(substitute) * 2 + 2, len(printed) * 2)
-    data += names
-    buffer = struct.pack("<IHH", 0xA0000003, len(data), 0) + data
-    flags = (
-        windows_reparse.FILE_FLAG_BACKUP_SEMANTICS | windows_reparse.FILE_FLAG_OPEN_REPARSE_POINT
-    )
-    fd = windows_reparse.create_file_fd(
-        directory, 0x100, windows_reparse.SHARE_ALL, windows_reparse.OPEN_EXISTING, flags
-    )
-    try:
-        kernel = windows_reparse.kernel32()
-        returned = wintypes.DWORD()
-        ok = kernel.DeviceIoControl(
-            wintypes.HANDLE(msvcrt.get_osfhandle(fd)),  # type: ignore[attr-defined]
-            0x000900A4,  # FSCTL_SET_REPARSE_POINT
-            buffer,
-            len(buffer),
-            None,
-            0,
-            ctypes.byref(returned),
-            None,
-        )
-        if not ok:
-            raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
-    finally:
-        os.close(fd)
-    assert directory.is_junction()
-
-
-def _hold_then_convert(
-    monkeypatch: pytest.MonkeyPatch, module: object, directory: Path, target: Path
-) -> None:
-    """Convert *directory* right after *module*'s walk has checked and held the parents."""
-    real_hold = hold_directories
-
-    @contextlib.contextmanager
-    def hold(base: Path, parts: Sequence[str], *, follow_base: bool) -> Iterator[object]:
-        with real_hold(base, parts, follow_base=follow_base) as held:
-            _convert_to_junction(directory, target)
-            yield held
-
-    monkeypatch.setattr(module, "hold_directories", hold)
 
 
 def _symlink_or_skip(link: Path, target: Path) -> None:
@@ -306,11 +251,12 @@ def test_parent_converted_to_a_junction_after_the_check_does_not_redirect_a_dele
     workspace: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (workspace / "a").mkdir()
-    _hold_then_convert(monkeypatch, windows_os_delete, workspace / "a", outside)
+    convert_after_hold(monkeypatch, windows_os_delete, workspace / "a", outside)
 
     result = _delete(workspace, "a/victim.txt")
 
-    assert result.get("deleted") is not True
+    assert result["code"] == "invalid_path"
+    assert "became a link or junction during the delete" in result["error"]
     assert (outside / "victim.txt").read_bytes() == b"keep me"
 
 
@@ -318,7 +264,7 @@ def test_parent_converted_to_a_junction_after_the_check_does_not_redirect_a_read
     workspace: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (workspace / "a").mkdir()
-    _hold_then_convert(monkeypatch, windows_filesystem, workspace / "a", outside)
+    convert_after_hold(monkeypatch, windows_filesystem, workspace / "a", outside)
 
     assert read_regular_file_beneath(workspace, "a/victim.txt", 100) is None
 
@@ -332,7 +278,7 @@ def test_child_converted_to_a_junction_before_listing_does_not_empty_its_target(
 
     def convert_once(listed_id: int) -> None:
         if listed_id == child_id and not child.is_junction():
-            _convert_to_junction(child, outside)
+            convert_to_junction(child, outside)
 
     # The recursive walk has classified the child as a plain directory; convert it
     # just before the walk lists it, through a path or through its handle.
@@ -371,3 +317,91 @@ def test_names_windows_would_normalise_are_refused(workspace: Path, raw_path: st
 @pytest.mark.parametrize("rel", ["src/main.py.", "src/main.py ", "src./main.py", "src /main.py"])
 def test_reads_refuse_names_windows_would_normalise(workspace: Path, rel: str) -> None:
     assert read_regular_file_beneath(workspace, rel, 100) is None
+
+
+_EMOJI = "\U0001f600"  # one code point, two UTF-16 units
+
+
+def test_names_are_measured_in_utf16_units(workspace: Path) -> None:
+    (workspace / _EMOJI).write_bytes(b"short")
+    (workspace / f"{_EMOJI}x").write_bytes(b"long")
+
+    assert read_regular_file_beneath(workspace, f"{_EMOJI}x", 100) == b"long"
+    assert _delete(workspace, f"{_EMOJI}x")["type"] == "file"
+    assert (workspace / _EMOJI).read_bytes() == b"short"
+    assert _delete(workspace, _EMOJI)["type"] == "file"
+    assert list(workspace.glob(f"{_EMOJI}*")) == []
+
+
+def test_a_name_past_the_component_limit_does_not_wrap_to_a_shorter_one(workspace: Path) -> None:
+    (workspace / "k").write_bytes(b"k")
+    name = "k" + "x" * 32768
+
+    assert _delete(workspace, name)["code"] == "invalid_path"
+    assert read_regular_file_beneath(workspace, name, 100) is None
+    assert (workspace / "k").read_bytes() == b"k"
+
+
+@pytest.mark.parametrize(
+    ("name", "plain"),
+    [("x" * 255, True), ("x" * 256, False), (_EMOJI * 127, True), (_EMOJI * 128, False)],
+)
+def test_is_plain_name_limits_utf16_units(name: str, plain: bool) -> None:
+    assert windows_reparse.is_plain_name(name) is plain
+
+
+def test_recursive_delete_removes_a_name_that_is_not_valid_utf16(workspace: Path) -> None:
+    (workspace / "t").mkdir()
+    (workspace / "t" / "bad\ud800").write_bytes(b"x")
+
+    assert _delete(workspace, "t", recursive=True)["type"] == "directory"
+    assert not (workspace / "t").exists()
+
+
+def test_short_names_are_refused(workspace: Path) -> None:
+    long_file = workspace / "longfilename.txt"
+    long_file.write_bytes(b"long")
+    long_dir = workspace / "longdirectoryname"
+    long_dir.mkdir()
+    (long_dir / "f.txt").write_bytes(b"f")
+    short_file, short_dir = short_name(long_file), short_name(long_dir)
+    if short_file.lower() == long_file.name:
+        pytest.skip("8.3 short names are disabled on this volume")
+
+    assert _delete(workspace, short_file)["code"] == "invalid_path"
+    refused = delete_beneath(workspace, (short_dir,), "f.txt", recursive=False)
+    assert refused["code"] == "invalid_path"
+    assert read_regular_file_beneath(workspace, short_file, 100) is None
+    assert read_regular_file_beneath(workspace, f"{short_dir}/f.txt", 100) is None
+    assert long_file.read_bytes() == b"long"
+    assert (long_dir / "f.txt").read_bytes() == b"f"
+
+
+def test_names_are_matched_without_regard_to_case(workspace: Path) -> None:
+    assert read_regular_file_beneath(workspace, "SRC/MAIN.PY", 100) == b"print\n"
+    assert _delete(workspace, "src/MAIN.PY")["type"] == "file"
+    assert not (workspace / "src" / "main.py").exists()
+
+
+@pytest.mark.parametrize("name", ["a*b", "a?b", 'a"b', "a<b", "a>b", "a|b"])
+def test_names_windows_cannot_store_are_not_found(workspace: Path, name: str) -> None:
+    assert _delete(workspace, f"src/{name}")["code"] == "not_found"
+    assert read_regular_file_beneath(workspace, f"src/{name}", 100) is None
+
+
+def test_open_beneath_closes_the_handle_when_wrapping_it_fails(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import msvcrt
+
+    def refuse(handle: int, flags: int) -> int:
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    access = windows_reparse.DELETE | windows_reparse.FILE_READ_ATTRIBUTES
+    with hold_directories(workspace, ("src",), follow_base=True) as src:
+        with monkeypatch.context() as patched:
+            patched.setattr(msvcrt, "open_osfhandle", refuse)
+            with pytest.raises(OSError):
+                windows_reparse.open_beneath(src, "main.py", access)
+        # A leaked handle without delete sharing would refuse this.
+        (workspace / "src" / "main.py").unlink()

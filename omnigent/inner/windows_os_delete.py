@@ -27,6 +27,7 @@ from omnigent.windows_reparse import (
     FILE_LIST_DIRECTORY,
     FILE_READ_ATTRIBUTES,
     SHARE_ALL,
+    AliasedNameError,
     LinkComponentError,
     hold_directories,
     is_plain_name,
@@ -136,16 +137,20 @@ def delete_beneath(base: Path, parts: Sequence[str], name: str, *, recursive: bo
     """
     rewritten = [part for part in (*parts, name) if not is_plain_name(part)]
     if rewritten:
-        return {
-            "error": f"{rewritten[0]!r} is a name Windows would rewrite or treat as a stream",
-            "code": "invalid_path",
-        }
+        reason = "is a name Windows would rewrite, cut short or read as a stream"
+        return {"error": f"{rewritten[0]!r} {reason}", "code": "invalid_path"}
     try:
         with hold_directories(base, parts, follow_base=True) as parent:
             return _delete_entry(parent, name, recursive=recursive)
     except LinkComponentError as exc:
+        which = repr(exc.component) if exc.component else "A directory on the path"
         return {
-            "error": f"{exc.component!r} became a link or junction during the delete",
+            "error": f"{which} became a link or junction during the delete",
+            "code": "invalid_path",
+        }
+    except AliasedNameError as exc:
+        return {
+            "error": f"{exc.filename!r} is another name for {exc.stored!r}; use the stored name",
             "code": "invalid_path",
         }
 

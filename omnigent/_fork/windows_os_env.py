@@ -10,6 +10,7 @@ from omnigent._fork.patches import Patch, register
 
 _OS_ENV = "omnigent.inner.os_env"
 _FILESYSTEM = "omnigent.runner.environment_filesystem"
+_UPLOAD_FILE = "omnigent.tools.builtins.upload_file"
 _SEARCH = "omnigent.runner.content_search"
 _SEARCH_SOURCE = "omnigent.workspace_content_search"
 _LOCAL = "omnigent.tools.local"
@@ -97,6 +98,12 @@ def _read_regular_file_beneath(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_filesystem
 
     return windows_filesystem.wrap_read_regular_file_beneath(original, module)
+
+
+def _safe_open(original: Any, module: Any) -> Any:
+    from omnigent.tools.builtins import windows_upload_file
+
+    return windows_upload_file.wrap_safe_open(original)
 
 
 def _stdout_response(original: Any, module: Any) -> Any:
@@ -262,5 +269,14 @@ register(
         _read_regular_file_beneath,
         "7a4ad9edf28bf0fc",
         "read through held no-follow handles; Windows lacks dir_fd",
+    )
+)
+register(
+    Patch(
+        _UPLOAD_FILE,
+        "safe_open",
+        _safe_open,
+        "ae2d82550baafba7",
+        "open uploads through held no-follow handles; Windows lacks dir_fd",
     )
 )
