@@ -2853,3 +2853,16 @@ if sys.platform == "win32":
             "helper cancellation races a slow Windows process shutdown in some runs",
         ),
     )
+
+# Upstream writes "aé" with the locale encoding: one byte per character under the Windows
+# ANSI code page, so the 2-byte cap never truncates. The fork sibling writes UTF-8 explicitly.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py::"
+        "test_read_text_byte_cap_truncates_on_utf8_boundary",
+        "posix_only",
+        "write_text without an encoding writes cp1252 under the ANSI code page; the variant "
+        "lives in tests/runner/test_environment_filesystem_fork.py",
+    ),
+)

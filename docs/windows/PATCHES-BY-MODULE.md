@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-327 patches on 138 upstream modules.
+331 patches on 140 upstream modules.
 
 ## `omnigent._platform`
 
@@ -502,6 +502,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `CallerProcessOSEnvironment.launch_command` | `windows_os_env.py` | run argv through the sandboxed helper |
 | `CallerProcessOSEnvironment.__post_init__` | `windows_os_env.py` | run the built-in OS shell in PowerShell on Windows |
 | `_shell_argv` | `windows_os_env.py` | run PowerShell without a profile or prompts, with plain-text errors |
+| `_delete_beneath` | `windows_os_env.py` | delete through held no-follow handles; Windows lacks dir_fd |
 | `_is_binary_file` | `windows_text_encoding.py` | classify cp1252 text as text, not binary |
 | `_read_impl` | `windows_text_encoding.py` | return cp1252 files as text and strip a UTF-8 BOM |
 | `_write_impl` | `windows_text_encoding.py` | keep the file's encoding, BOM and line endings; write LF as LF |
@@ -734,6 +735,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `is_absolute_request` | `windows_os_env.py` | accept Windows drive-letter and UNC paths |
 | `_python_script_command` | `windows_os_env.py` | remember the script so a local Windows probe can run by argv |
 | `_run_os_env_async` | `windows_os_env.py` | run marked filesystem probes by argv on Windows |
+| `read_regular_file_beneath` | `windows_os_env.py` | read through held no-follow handles; Windows lacks dir_fd |
 
 ## `omnigent.runner.git_providers.azure_devops`
 
@@ -980,11 +982,23 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `IS_WINDOWS` | `windows_runner.py` | expose the host platform flag the Windows wrappers read |
 | `asyncio` | `windows_runner.py` | spawn the host multiplexer where the source says tmux |
 
+## `omnigent.tools.builtins.load_skill`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `list_skill_resources` | `windows_path_fixes.py` | list skill resources with '/' separators on Windows, as read_skill_file documents |
+
 ## `omnigent.tools.builtins.os_env`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `SysOsShellTool.description` | `windows_os_env.py` | say that sys_os_shell runs cmd.exe on Windows |
+
+## `omnigent.tools.builtins.upload_file`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `safe_open` | `windows_os_env.py` | open uploads through held no-follow handles; Windows lacks dir_fd |
 
 ## `omnigent.tools.local`
 
