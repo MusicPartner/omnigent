@@ -425,6 +425,7 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Desktop fork shutdown and auth regressions",
     }
     changed_commands = {
+        "Focused Windows release regressions",
         "Broader Windows unit sweep",
         "Audit reconciled test symbols and platform marker owners",
         "Build optional native launcher candidate",
