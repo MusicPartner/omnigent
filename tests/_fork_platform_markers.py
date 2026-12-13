@@ -3390,6 +3390,14 @@ MARKER_ENTRIES = (
         )
         for name in ("test_prepare_bridge_dir_restricts_filesystem_permissions",)
     ),
+    # test_codex_model_catalog.py: the Windows-safe half lives in test_codex_model_catalog_fork.py
+    MarkerEntry(
+        "tests/inner/test_codex_model_catalog.py::"
+        "test_required_brokered_catalog_is_bundled_private_and_credential_free",
+        "posix_only",
+        "asserts POSIX mode bits; the credential-free half runs in "
+        "tests/inner/test_codex_model_catalog_fork.py",
+    ),
 )
 
 
