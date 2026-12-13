@@ -14,16 +14,18 @@ on another credential.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from typing import Any, Protocol
 
-from omnigent.harnesses.claude_native import routed_settings
 from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
     ProjectConnectionError,
     ambient_credentials_to_strip,
+    merge_claude_settings,
     split_routing_label,
+    split_settings_args,
 )
 from omnigent.runner.managed_connection_delivery import (
     CODEX_PROVIDER_ID,
@@ -34,6 +36,7 @@ from omnigent.runner.managed_connection_delivery import (
     codex_config_overrides,
     codex_env,
     fetch_managed_connection,
+    pin_claude_settings_env,
 )
 
 # Log calls that report a failed native terminal start with a stack.
@@ -65,30 +68,49 @@ class ClaudeConnectionLaunch:
         self._server_url = server_url
         self._delivered: DeliveredConnection | None = None
         self._env: dict[str, str] = {}
+        self._settings_env: dict[str, str] = {}
+        self._settings_pinned = False
 
     async def launch_model(self, upstream_model: str | None, requested: str | None) -> str | None:
         """Fetch a managed connection's key and return the model the launch runs.
 
         A managed connection's own models govern the pick, not the host's catalog.
-        Also tells ``augment_claude_args`` what to do with this launch's settings file.
 
         :param upstream_model: The model upstream resolved, returned when unmanaged.
         :param requested: The session's pick, else the agent spec's model, or ``None``.
         :raises ProjectConnectionError: When the managed connection's key is unavailable.
         """
-        settings_env: dict[str, str] = {}
         if self._managed_connection:
             self._delivered = await fetch_managed_connection(
                 self._managed_connection, session_id=self._session_id, server_url=self._server_url
             )
             self._env = claude_env(self._delivered)
-            # No user or repository settings file can redirect the managed key elsewhere.
-            settings_env = claude_settings_env(self._delivered)
+            self._settings_env = claude_settings_env(self._delivered)
             upstream_model = claude_model_for(self._delivered, requested)
-        routed_settings.mark_launch(
-            routed=bool(self._project_connection), settings_env=settings_env
-        )
         return upstream_model
+
+    def pin_settings(self, claude_args: list[str]) -> list[str]:
+        """The augmented launch args, with a routed launch's settings in Omnigent's file.
+
+        Claude Code keeps only the last ``--settings``, Omnigent's own, so a routed
+        launch's earlier ``--settings`` values are merged into that file and dropped
+        from the args. A managed connection's endpoint and model are pinned in its
+        ``env``, so no user or repository settings file can redirect the managed key.
+
+        :param claude_args: What ``augment_claude_args`` returned for this launch.
+        :raises ProjectConnectionError: When a routed settings file cannot be read as JSON.
+        """
+        self._settings_pinned = True
+        values = split_settings_args(claude_args)[1] if self._project_connection else []
+        if len(values) > 1:
+            from omnigent.harnesses.claude_native.bridge import _write_json_file
+
+            ours = Path(values[-1])
+            settings = json.loads(ours.read_text(encoding="utf-8"))
+            _write_json_file(ours, merge_claude_settings(settings, values[:-1]))
+            claude_args = _keep_last_settings(claude_args)
+        pin_claude_settings_env(claude_args, self._settings_env)
+        return claude_args
 
     @property
     def _subscription(self) -> bool:
@@ -120,7 +142,11 @@ class ClaudeConnectionLaunch:
         connection keeps the host's. Then the managed gateway and key.
 
         :param bridge_dir: The session's bridge directory.
+        :raises RuntimeError: When a routed launch skipped :meth:`pin_settings`.
         """
+        if (self._project_connection or self._managed_connection) and not self._settings_pinned:
+            # Fail closed: without the pin a settings file could redirect the managed key.
+            raise RuntimeError("A routed Claude launch must call pin_settings on its args.")
         isolated = split_routing_label(self._project_connection) == ("claude", True)
         config_dir = (
             await asyncio.to_thread(claude_config_dir_env, bridge_dir)
@@ -128,6 +154,20 @@ class ClaudeConnectionLaunch:
             else {}
         )
         return {**config_dir, **self._env}
+
+
+def _keep_last_settings(claude_args: list[str]) -> list[str]:
+    """*claude_args* without each ``--settings`` before the last one, in their order."""
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(claude_args) and claude_args[index] != "--":
+        arg = claude_args[index]
+        width = 2 if arg == "--settings" and index + 1 < len(claude_args) else 1
+        if width == 2 or arg.startswith("--settings="):
+            spans.append((index, index + width))
+        index += width
+    dropped = {position for start, end in spans[:-1] for position in range(start, end)}
+    return [arg for position, arg in enumerate(claude_args) if position not in dropped]
 
 
 class CodexConnectionLaunch:

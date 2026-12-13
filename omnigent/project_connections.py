@@ -45,9 +45,12 @@ if TYPE_CHECKING:
 
 CONNECTIONS_KEY = "connections"
 
-#: Set for a project ``PATCH`` whose config omits ``connections``: the store's own
-#: update then keeps the stored value, in the transaction that writes the config.
-KEEP_STORED_CONNECTIONS: ContextVar[bool] = ContextVar("keep_stored_connections", default=False)
+#: The config of a project ``PATCH`` that omits ``connections``: the store's update
+#: of that very config object keeps the stored value, in the transaction that writes it.
+#: Any other update, later in the same request or not, is left alone.
+KEEP_STORED_CONNECTIONS: ContextVar[Mapping[str, Any] | None] = ContextVar(
+    "keep_stored_connections", default=None
+)
 SOURCE_HARNESS_NATIVE = "harness-native"
 SOURCE_MANAGED = "managed"
 #: Server config key: every new top-level session must name a project.

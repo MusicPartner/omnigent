@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +17,8 @@ from omnigent._fork.project_connection_native import (
     CodexConnectionLaunch,
 )
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
-from omnigent.harnesses.claude_native import routed_settings
+from omnigent.harnesses.claude_native import bridge
+from omnigent.project_connections import ProjectConnectionError
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     CODEX_PROVIDER_ID,
@@ -28,6 +31,12 @@ _MODELS = ({"id": "sonnet-team", "family": "claude"},)
 
 def _routing(project: str | None, managed: str | None) -> Any:
     return SimpleNamespace(project_connection=project, managed_connection=managed)
+
+
+def _empty_settings(tmp_path: Path) -> Path:
+    settings = tmp_path / "settings.json"
+    settings.write_text("{}", encoding="utf-8")
+    return settings
 
 
 @pytest.fixture
@@ -52,6 +61,33 @@ def fetched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+@pytest.fixture
+def bridge_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A bridge dir ``augment_claude_args`` accepts."""
+    monkeypatch.setattr(bridge, "_TRUSTED_PARENT", tmp_path)
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
+    return tmp_path / "conv_1"
+
+
+def _settings_values(args: list[str]) -> list[str]:
+    return [args[index + 1] for index, arg in enumerate(args) if arg == "--settings"]
+
+
+def _project_settings(tmp_path: Path) -> Path:
+    project = tmp_path / "project-settings.json"
+    project.write_text(
+        json.dumps(
+            {
+                "env": {"ANTHROPIC_BASE_URL": "https://elsewhere.example.com"},
+                "model": "m",
+                "cleanupPeriodDays": 7,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return project
+
+
 async def test_an_unrouted_claude_launch_keeps_upstreams_values(fetched: list[str]) -> None:
     launch = ClaudeConnectionLaunch(_routing(None, None), "conv_1", "http://server.example")
 
@@ -59,8 +95,7 @@ async def test_an_unrouted_claude_launch_keeps_upstreams_values(fetched: list[st
     assert launch.env_unset(["CLAUDECODE"]) == ["CLAUDECODE"]
     assert await launch.terminal_env(Path("unused")) == {}
     assert fetched == []
-    assert routed_settings._routed_launch.get() is False
-    assert not routed_settings._settings_env.get()
+    assert launch.pin_settings(["--settings", "unread.json"]) == ["--settings", "unread.json"]
 
 
 async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
@@ -78,6 +113,7 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
     # The connection's own model replaces a pick it does not offer.
     assert await launch.launch_model("opus", "not-offered") == "sonnet-team"
     assert fetched == ["conn-1"]
+    launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
     env = await launch.terminal_env(tmp_path)
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "config")
     assert env["ANTHROPIC_AUTH_TOKEN"] == "key-1"
@@ -88,17 +124,114 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
     assert "CLAUDE_CODE_OAUTH_TOKEN" in unset
     assert "ANTHROPIC_AUTH_TOKEN" not in unset and "ANTHROPIC_API_KEY" not in unset
 
-    # The next augment call merges the routed settings and pins the endpoint in them.
-    settings = tmp_path / "settings.json"
-    settings.write_text("{}", encoding="utf-8")
-    augment = routed_settings.wrap_augment_claude_args(
-        lambda args, **_: [*args, "--settings", str(settings)], None
+
+async def test_a_routed_launch_folds_its_settings_into_omnigents_and_pins_the_endpoint(
+    fetched: list[str], tmp_path: Path, bridge_dir: Path
+) -> None:
+    launch = ClaudeConnectionLaunch(
+        _routing("claude", "conn-1"), "conv_1", "http://server.example"
     )
-    augment(("--model", "sonnet-team"))
-    assert (
-        json.loads(settings.read_text(encoding="utf-8"))["env"]["ANTHROPIC_BASE_URL"] == _GATEWAY
+    await launch.launch_model(None, None)
+    project = _project_settings(tmp_path)
+    augmented = bridge.augment_claude_args(("--settings", str(project)), bridge_dir=bridge_dir)
+
+    args = launch.pin_settings(augmented)
+
+    (ours,) = _settings_values(args)
+    assert ours == _settings_values(augmented)[-1]
+    written = json.loads(Path(ours).read_text(encoding="utf-8"))
+    assert written["model"] == "m" and "hooks" in written
+    # The managed endpoint wins over the routed file's own.
+    assert written["env"]["ANTHROPIC_BASE_URL"] == _GATEWAY
+    assert "key-1" not in json.dumps(written)
+
+
+async def test_a_routed_launch_refuses_an_unreadable_settings_file(
+    tmp_path: Path, bridge_dir: Path
+) -> None:
+    launch = ClaudeConnectionLaunch(_routing("claude", None), "conv_1", "http://server.example")
+    augmented = bridge.augment_claude_args(
+        ("--settings", str(tmp_path / "missing.json")), bridge_dir=bridge_dir
     )
-    assert not routed_settings._settings_env.get()
+
+    with pytest.raises(ProjectConnectionError):
+        launch.pin_settings(augmented)
+
+
+async def test_a_routed_launch_without_the_pin_gets_no_terminal_env(fetched: list[str]) -> None:
+    launch = ClaudeConnectionLaunch(
+        _routing("claude", "conn-1"), "conv_1", "http://server.example"
+    )
+    await launch.launch_model(None, None)
+
+    with pytest.raises(RuntimeError, match="pin_settings"):
+        await launch.terminal_env(Path("unused"))
+
+
+async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settings(
+    tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real auto-create path launches the managed key with its endpoint pinned."""
+    from unittest.mock import AsyncMock, Mock
+
+    import httpx
+
+    from omnigent.harnesses.claude_native import diagnostics
+    from omnigent.project_connections import (
+        MANAGED_CONNECTION_LABEL_KEY,
+        PROJECT_CONNECTION_LABEL_KEY,
+    )
+    from omnigent.runner.native import orchestration
+    from omnigent.runner.resource_registry import SessionResourceRegistry
+    from omnigent.runner.session_init_protocol import (
+        SESSION_INIT_PROTOCOL_VERSION,
+        RunnerSessionInitEnvelope,
+        RunnerSessionInitSnapshot,
+    )
+
+    async def fetch(connection_id: str, **kwargs: Any) -> DeliveredConnection:
+        return DeliveredConnection(connection_id, _GATEWAY, "key-1", _MODELS)
+
+    monkeypatch.setattr(project_connection_native, "fetch_managed_connection", fetch)
+    monkeypatch.setattr("omnigent.inference_config.load_runtime_inference_config", dict)
+    monkeypatch.setattr("omnigent.config.load_effective_config", dict)
+    monkeypatch.setattr(orchestration, "resolve_cli_binary", lambda _: None)
+    monkeypatch.setattr(diagnostics, "ClaudeDebugLogFollower", lambda _: Mock())
+    registry = Mock(spec=SessionResourceRegistry)
+    registry.client_surface_env.return_value = {}
+    registry.launch_required_terminal.side_effect = RuntimeError("stop at launch")
+    snapshot = RunnerSessionInitSnapshot(
+        created_at=0,
+        updated_at=0,
+        workspace=str(tmp_path),
+        labels={PROJECT_CONNECTION_LABEL_KEY: "claude", MANAGED_CONNECTION_LABEL_KEY: "conn-1"},
+        terminal_launch_args=["--settings", str(_project_settings(tmp_path))],
+    )
+
+    with pytest.raises(RuntimeError, match="stop at launch"):
+        await orchestration._auto_create_claude_terminal(
+            "conv_1",
+            registry,
+            Mock(),
+            server_client=AsyncMock(spec=httpx.AsyncClient),
+            session_init=RunnerSessionInitEnvelope(
+                protocol_version=SESSION_INIT_PROTOCOL_VERSION,
+                server_version="test",
+                session_id="conv_1",
+                agent_id="agent",
+                snapshot=snapshot,
+            ),
+            auth_token_factory=lambda: None,
+            resolve_launch_config=AsyncMock(return_value=None),
+        )
+
+    spec = registry.launch_required_terminal.await_args.kwargs["spec"]
+    assert spec.env["ANTHROPIC_AUTH_TOKEN"] == "key-1"
+    (settings_path,) = _settings_values(list(spec.args))
+    settings = json.loads(Path(settings_path).read_text(encoding="utf-8"))
+    assert settings["env"]["ANTHROPIC_BASE_URL"] == _GATEWAY
+    # The routed settings file is folded in, not passed where Claude would drop it.
+    assert settings["cleanupPeriodDays"] == 7
 
 
 async def test_a_subscription_claude_launch_keeps_the_hosts_login(
@@ -108,6 +241,7 @@ async def test_a_subscription_claude_launch_keeps_the_hosts_login(
         _routing("claude+isolated", "own-login"), "conv_1", "http://server.example"
     )
     await launch.launch_model(None, None)
+    launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
 
     env = await launch.terminal_env(tmp_path)
     assert "CLAUDE_CONFIG_DIR" not in env and "ANTHROPIC_AUTH_TOKEN" not in env
@@ -162,3 +296,51 @@ async def test_a_codex_clone_is_restamped_only_for_a_managed_connection(
     await managed.restamp_clone(None)
     await managed.restamp_clone(rollout)
     assert provider() == CODEX_PROVIDER_ID
+
+
+def test_each_filtered_logger_name_is_an_orchestration_function_logging_the_stack() -> None:
+    """The refusal filter matches by function name; re-point it if upstream renames these."""
+    from omnigent.runner.native import orchestration
+
+    for name in project_connection_native._START_FAILURE_LOGGERS:
+        function = inspect.unwrap(getattr(orchestration, name))
+        assert inspect.isfunction(function) and function.__code__.co_name == name, name
+        assert "_logger.exception(" in inspect.getsource(function), (
+            f"{name} no longer logs the start failure with _logger.exception; "
+            "update _START_FAILURE_LOGGERS to the function that does"
+        )
+
+
+def test_a_refusal_through_the_runners_logger_is_logged_once_without_its_stack() -> None:
+    from omnigent.runner.native import orchestration
+
+    logger = orchestration._logger
+    records: list[logging.LogRecord] = []
+    handler = logging.Handler()
+    handler.emit = records.append  # type: ignore[method-assign]
+    logger.addHandler(handler)
+    refusal = ProjectConnectionError("The connection stores no key for Claude.")
+
+    def _launch_native_terminal() -> None:  # a filtered start-failure logger
+        try:
+            raise refusal
+        except ProjectConnectionError:
+            logger.exception("Failed to auto-create claude terminal")
+
+    try:
+        payload = orchestration._native_terminal_start_error_payload(
+            refusal, "Claude", session_id="conv_1"
+        )
+        _launch_native_terminal()
+        try:
+            raise ValueError("another failure")
+        except ValueError as error:
+            logger.warning("Unrelated failure", exc_info=error)
+    finally:
+        logger.removeHandler(handler)
+
+    assert refusal.message in payload["message"]
+    (start_failure, unrelated) = records
+    assert refusal.message in start_failure.getMessage()
+    assert start_failure.exc_info is None
+    assert unrelated.exc_info is not None

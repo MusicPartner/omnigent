@@ -165,3 +165,22 @@ async def test_patch_with_the_feature_off_keeps_stored_connections(
         assert cleared.status_code == 200, cleared.text
     stored = SqlAlchemyProjectStore(db_uri).get(project_id, user_id=None)
     assert stored is not None and "connections" not in stored.config
+
+
+async def test_the_keep_marker_covers_only_the_config_it_was_set_for(
+    runtime_init: None, db_uri: str
+) -> None:
+    """A marker left in the request's context never keeps connections for another update."""
+    from omnigent.project_connections import KEEP_STORED_CONNECTIONS
+
+    store = SqlAlchemyProjectStore(db_uri)
+    created = store.create("b" * 32, "p", None, config=dict(CODEX_PROJECT))
+    patched = {"icon": "x"}
+    token = KEEP_STORED_CONNECTIONS.set(patched)
+    try:
+        kept = store.update(created.id, user_id=None, config=patched)
+        dropped = store.update(created.id, user_id=None, config={"icon": "y"})
+    finally:
+        KEEP_STORED_CONNECTIONS.reset(token)
+    assert kept is not None and kept.config["connections"] == CODEX_PROJECT["connections"]
+    assert dropped is not None and "connections" not in dropped.config
