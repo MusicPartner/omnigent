@@ -2429,6 +2429,7 @@ def _run_argv_impl(
             argv,
             cwd=str(cwd),
             env=_child_shell_env(),
+            stdin=subprocess.DEVNULL,
             text=True,
             capture_output=True,
             timeout=timeout,

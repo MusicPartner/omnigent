@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import math
 import threading
 import time
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any
 
 import anyio
 import pytest
@@ -69,6 +71,9 @@ pytestmark = pytest.mark.asyncio
 
 _HOST_ID = "1444b179a19322377dcc75cf7fcd1bd2"
 _TUNNEL_PATH = f"/v1/hosts/{_HOST_ID}/tunnel"
+# Connect-to-first-output hang guard. The route resolves auth and host state off-thread
+# before accept, so a stalled CI worker can outlast a 1s guard; scaled 4x on CI.
+_HANDSHAKE_BUDGET_S = 5.0
 
 
 def _websocket_scope(
@@ -109,7 +114,7 @@ async def _connect_route(
     """
     communicator = ApplicationCommunicator(app, _websocket_scope(path))
     await communicator.send_input({"type": "websocket.connect"})
-    accepted = await communicator.receive_output(timeout=budget(1.0))
+    accepted = await communicator.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert accepted["type"] == "websocket.accept", f"Expected {path} to accept; got {accepted!r}"
     return communicator
 
@@ -181,6 +186,50 @@ async def _send_hello_and_wait(
         },
     )
     await wait_for_tunnel_registration(communicator, registry, host_id)
+
+
+async def test_connected_log_line_reports_the_host_process_age(
+    host_app: tuple[FastAPI, HostRegistry, HostStore],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connect line reports the host's process age, the hello wait and registration time."""
+    caplog.set_level(logging.INFO, logger="omnigent.server.routes.host_tunnel")
+    app, registry, store = host_app
+    upsert_on_connect = store.upsert_on_connect
+
+    def slow_upsert(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.05)
+        return upsert_on_connect(*args, **kwargs)
+
+    monkeypatch.setattr(store, "upsert_on_connect", slow_upsert)
+    comm = await _connect_route(app, _TUNNEL_PATH)
+    # The host is slow to say hello, then the server is slow to register it.
+    await asyncio.sleep(0.1)
+    hello = {**json.loads(_make_hello()), "process_age_ms": 850}
+    await comm.send_input({"type": "websocket.receive", "text": json.dumps(hello)})
+    await wait_for_tunnel_registration(comm, registry, _HOST_ID)
+    try:
+        (connected,) = [
+            record
+            for record in caplog.records
+            if getattr(record, "event_name", None) == "host_tunnel"
+            and record.attributes.get("phase") == "connected"
+        ]
+        assert connected.attributes["process_age_ms"] == 850
+        assert "process_age_ms=850" in connected.getMessage()
+        # Each delay lands in its own number, so a slow connect names its side.
+        hello_wait_ms = connected.attributes["hello_wait_ms"]
+        registration_ms = connected.attributes["registration_ms"]
+        assert hello_wait_ms >= 100
+        assert registration_ms >= 50
+        assert (
+            f"hello_wait_ms={hello_wait_ms}, registration_ms={registration_ms})"
+            in connected.getMessage()
+        )
+    finally:
+        await comm.send_input({"type": "websocket.disconnect", "code": 1000})
+        await asyncio.wait_for(_wait_deregistered(registry, _HOST_ID), timeout=budget(2.0))
 
 
 async def _receive_ping_and_pong(communicator: ApplicationCommunicator) -> PingFrame:
@@ -434,7 +483,8 @@ async def test_host_tunnel_slow_heartbeat_does_not_delay_ping_or_offline_cleanup
     if managed:
         comm = ApplicationCommunicator(app, _managed_scope(_TUNNEL_PATH, token))
         await comm.send_input({"type": "websocket.connect"})
-        assert (await comm.receive_output(timeout=budget(1.0)))["type"] == "websocket.accept"
+        accepted = await comm.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
+        assert accepted["type"] == "websocket.accept"
     else:
         comm = await _connect_route(app, _TUNNEL_PATH)
     await _send_hello_and_wait(comm, registry)
@@ -949,7 +999,7 @@ async def test_host_tunnel_upgrade_advertises_server_capabilities(
     app, _registry, _store = host_app
     communicator = ApplicationCommunicator(app, _websocket_scope(_TUNNEL_PATH))
     await communicator.send_input({"type": "websocket.connect"})
-    accepted = await communicator.receive_output(timeout=budget(1.0))
+    accepted = await communicator.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
 
     assert accepted["type"] == "websocket.accept"
     headers = dict(accepted.get("headers") or [])
@@ -1624,7 +1674,7 @@ async def test_cross_owner_refused_with_409_before_accept(db_uri: str) -> None:
     comm = ApplicationCommunicator(app, scope)
     await comm.send_input({"type": "websocket.connect"})
 
-    start = await comm.receive_output(timeout=budget(1.0))
+    start = await comm.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert start["type"] == "websocket.http.response.start"
     assert start["status"] == 409
     body = await comm.receive_output(timeout=budget(1.0))
@@ -1654,7 +1704,7 @@ async def test_cross_owner_refused_with_close_when_no_denial_extension(db_uri: s
     comm = ApplicationCommunicator(app, _websocket_scope(_TUNNEL_PATH))
     await comm.send_input({"type": "websocket.connect"})
 
-    closed = await comm.receive_output(timeout=budget(1.0))
+    closed = await comm.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert closed["type"] == "websocket.close"
     assert closed["code"] == 4009
     assert registry.get(_HOST_ID) is None
@@ -1699,7 +1749,7 @@ async def test_malformed_host_id_refused_with_400_before_accept(
     comm = ApplicationCommunicator(app, scope)
     await comm.send_input({"type": "websocket.connect"})
 
-    start = await comm.receive_output(timeout=budget(1.0))
+    start = await comm.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert start["type"] == "websocket.http.response.start"
     assert start["status"] == 400
     body = await comm.receive_output(timeout=budget(1.0))
@@ -1716,7 +1766,7 @@ async def test_malformed_host_id_refused_with_close_when_no_denial_extension(
     comm = ApplicationCommunicator(app, _websocket_scope("/v1/hosts/not-a-uuid/tunnel"))
     await comm.send_input({"type": "websocket.connect"})
 
-    closed = await comm.receive_output(timeout=budget(1.0))
+    closed = await comm.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert closed["type"] == "websocket.close"
     assert closed["code"] == 4009
     assert registry.get("not-a-uuid") is None
@@ -1783,7 +1833,7 @@ async def test_managed_token_authenticates_as_record_owner(
 
     communicator = ApplicationCommunicator(app, _managed_scope(_TUNNEL_PATH, "tunnel-token-ok"))
     await communicator.send_input({"type": "websocket.connect"})
-    accepted = await communicator.receive_output(timeout=budget(1.0))
+    accepted = await communicator.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert accepted["type"] == "websocket.accept"
 
     await _send_hello_and_wait(communicator, registry, name=f"managed-{_HOST_ID}")
@@ -1918,7 +1968,8 @@ async def test_managed_heartbeat_renews_token_for_reconnect(
     _register_managed(store, host_id=_HOST_ID, token=token)
     communicator = ApplicationCommunicator(app, _managed_scope(_TUNNEL_PATH, token))
     await communicator.send_input({"type": "websocket.connect"})
-    assert (await communicator.receive_output(timeout=budget(1.0)))["type"] == "websocket.accept"
+    accepted = await communicator.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
+    assert accepted["type"] == "websocket.accept"
     await _send_hello_and_wait(communicator, registry)
     try:
         # Advance past every expiry the initial connection could have issued.
@@ -1946,7 +1997,7 @@ async def test_managed_heartbeat_renews_token_for_reconnect(
 
     reconnected = ApplicationCommunicator(app, _managed_scope(_TUNNEL_PATH, token))
     await reconnected.send_input({"type": "websocket.connect"})
-    response = await reconnected.receive_output(timeout=budget(1.0))
+    response = await reconnected.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     if not should_renew:
         assert response["type"] == "websocket.close"
         assert response["code"] == 4004
@@ -1972,7 +2023,7 @@ async def test_managed_token_is_revalidated_after_websocket_accept(
 
     communicator = ApplicationCommunicator(app, _managed_scope(_TUNNEL_PATH, "tunnel-token-race"))
     await communicator.send_input({"type": "websocket.connect"})
-    accepted = await communicator.receive_output(timeout=budget(1.0))
+    accepted = await communicator.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert accepted["type"] == "websocket.accept"
 
     assert store.detach_stale_managed_sandbox(
@@ -2032,7 +2083,7 @@ async def test_invalid_managed_token_refused_before_accept(
 
     communicator = ApplicationCommunicator(app, _managed_scope(_TUNNEL_PATH, presented_token))
     await communicator.send_input({"type": "websocket.connect"})
-    closed = await communicator.receive_output(timeout=budget(1.0))
+    closed = await communicator.receive_output(timeout=budget(_HANDSHAKE_BUDGET_S))
     assert closed["type"] == "websocket.close"
     assert closed["code"] == 4004
     # Nothing registered on this replica, and the target host never
