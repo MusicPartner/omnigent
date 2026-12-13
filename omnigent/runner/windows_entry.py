@@ -1,8 +1,8 @@
 """Windows layer over the runner entry shutdown helpers.
 
-``omnigent.runner._entry`` keeps the upstream definitions and rebinds them through
-these wrappers at the end of the module, so POSIX behavior is the upstream function
-unchanged and Windows adds the child-process census, a parent probe that survives
+``omnigent.runner._entry`` keeps the upstream definitions; the fork patch registry
+(``omnigent/_fork/windows_runner.py``) wraps them with these, so POSIX behavior is the
+upstream function unchanged and Windows adds the child-process census, a parent probe that survives
 transient errors and the shutdown listener.
 """
 

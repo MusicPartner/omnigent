@@ -54,6 +54,12 @@ def _stop_local_server(original: Any, module: Any) -> Any:
     return windows_local_server.wrap_stop_local_server(original)
 
 
+def _stop_server_and_daemon(original: Any, module: Any) -> Any:
+    from omnigent.host import windows_local_server
+
+    return windows_local_server.wrap_stop_local_server_and_daemon(module, original)
+
+
 def _server_birth(original: Any, module: Any) -> Any:
     from omnigent.host import windows_local_server
 
@@ -93,6 +99,15 @@ def _popup_launcher(original: Any, module: Any) -> Any:
     return windows_cost_popup.wrap_launcher(vars(module), original)
 
 
+register(
+    Patch(
+        "omnigent.cli",
+        "_stop_local_server_and_daemon",
+        _stop_server_and_daemon,
+        "2350668e8c24e38e",
+        "raise a Windows daemon's failed stop after the server cleanup finished",
+    )
+)
 register(
     Patch(
         "omnigent.cli",

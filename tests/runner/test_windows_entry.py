@@ -120,3 +120,24 @@ def test_loop_exception_treats_only_the_proactor_close_reset_as_teardown(
 
     assert (seen == [context]) is forwarded
     assert (debug == ["asyncio teardown completed"]) is not forwarded
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_entry_parent_probe_survives_a_failed_probe_only_on_windows(
+    monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
+    from omnigent.runner import _entry, windows_entry
+
+    def failing_probe(_pid: int) -> bool:
+        raise MemoryError
+
+    monkeypatch.setattr(_entry, "IS_WINDOWS", windows)
+    monkeypatch.setattr(_entry, "_parent_process_is_alive", failing_probe)
+    monkeypatch.setattr(_entry.os, "getppid", lambda: 4242)
+    monkeypatch.setattr(windows_entry.time, "sleep", lambda _seconds: None)
+
+    if windows:
+        assert _entry._parent_is_orphaned(4242) is False
+    else:
+        with pytest.raises(MemoryError):
+            _entry._parent_is_orphaned(4242)

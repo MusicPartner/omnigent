@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-324 patches on 135 upstream modules.
+334 patches on 136 upstream modules.
 
 ## `omnigent._platform`
 
@@ -34,6 +34,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `upgrade.callback` | `windows_cli_text.py` | omni upgrade verifies and starts the newer MSI for MSI installs |
 | `prerequisites_command` | `windows_prerequisites.py` | register `omni prerequisites` on the root command group |
 | `_run_configure_harnesses_interactive` | `windows_prerequisites.py` | show the Windows prerequisites step before the setup harness picker |
+| `_stop_local_server_and_daemon` | `windows_host_cli.py` | raise a Windows daemon's failed stop after the server cleanup finished |
 | `_build_host_daemon_env` | `windows_host_cli.py` | default detached Windows daemons to UTF-8 stdio |
 | `host` | `windows_host_cli.py` | a host started from an old terminal uses the saved release flags |
 | `_clone_github_source` | `windows_path_fixes.py` | use the platform null device for the clone's core.hooksPath |
@@ -110,6 +111,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `ensure_claude_workspace_trusted` | `windows_claude_bridge.py` | serialise trust writes so concurrent starts keep every --add-dir entry |
 | `_wait_for_claude_prompt_ready` | `windows_claude_bridge.py` | log the screen when a panel keeps covering the input box |
 | `augment_claude_args` | `windows_claude_bridge.py` | merge a project-routed launch's --settings files into Omnigent's settings |
+| `_claude_pane_state` | `windows_claude_bridge.py` | report no exit status for a dead pane: psmux's field is a placeholder |
 
 ## `omnigent.harnesses.claude_native.caller_settings`
 
@@ -143,12 +145,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `asyncio` | `windows_runner.py` | spawn the host multiplexer where the source says tmux |
 | `shutil` | `windows_runner.py` | look up the host multiplexer where the source says tmux |
 | `build_native_claude_terminal_env` | `windows_runner.py` | add the PowerShell settings the native pane needs |
 | `run_claude_native` | `windows_runner.py` | fall back to the default Claude command when it is blank |
 | `_claude_terminal_request` | `windows_runner.py` | unset inherited auth variables through the terminal spec; Windows has no env command |
 | `_bedrock_config_for_native_claude` | `windows_path_fixes.py` | run a Bedrock auth_command through the Windows shell, not /bin/sh |
+| `asyncio` | `mux_proxies.py` | spawn the host multiplexer for literal tmux argv |
 
 ## `omnigent.harnesses.claude_native.state`
 
@@ -418,6 +420,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `shlex` | `windows_misc.py` | split an ACP agent command without eating a Windows path's backslashes |
 | `AcpExecutor._extract_tool_call` | `windows_misc.py` | name an ACP agent's command execution PowerShell so shell policies judge it |
 | `AcpExecutor._build_spawn_env` | `acp_copilot_policy.py` | ask for every Copilot CLI tool call so each one reaches TOOL_CALL policies |
 | `AcpExecutor.run_turn` | `acp_copilot_policy.py` | stop a Copilot turn whose policy hook file the agent deleted or changed |
@@ -494,6 +497,14 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_validate_provenance_chain` | `windows_misc.py` | refuse credential helpers whose ownership cannot be checked without POSIX user ids |
 
+## `omnigent.inner.native_attachments`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `attachment_cache_dir` | `windows_attachments.py` | keep attachments under the private per-user root unless a data dir is set |
+| `materialize_attachment` | `windows_attachments.py` | place attachments through non-reparse handles (no dir_fd or O_NOFOLLOW) |
+| `codex_resize_metadata_path` | `windows_attachments.py` | create the resize alias through the handle-pinned attachment cache |
+
 ## `omnigent.inner.os_env`
 
 | Name | Topic | Reason |
@@ -501,6 +512,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `OSEnvironment.launch_command` | `windows_os_env.py` | declare argv launches, which avoid Windows shell quoting |
 | `CallerProcessOSEnvironment.launch_command` | `windows_os_env.py` | run argv through the sandboxed helper |
 | `CallerProcessOSEnvironment.__post_init__` | `windows_os_env.py` | run the built-in OS shell in PowerShell on Windows |
+| `shutil` | `windows_os_env.py` | keep the OS helper's shell cmd.exe on Windows even with bash on PATH |
 | `_shell_argv` | `windows_os_env.py` | run PowerShell without a profile or prompts, with plain-text errors |
 | `_is_binary_file` | `windows_text_encoding.py` | classify cp1252 text as text, not binary |
 | `_read_impl` | `windows_text_encoding.py` | return cp1252 files as text and strip a UTF-8 BOM |
@@ -706,6 +718,9 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_handle_loop_exception` | `windows_runner.py` | log the proactor's close-time ConnectionResetError as teardown, not a failure |
+| `_parent_is_orphaned` | `windows_runner.py` | keep the parent-death watcher alive when its liveness probe fails |
+| `_run_parent_death_killer` | `windows_runner.py` | kill the runner's children before the parent-death hard exit |
+| `_install_signal_handlers` | `windows_runner.py` | request graceful shutdown from console signals and the host's shutdown event |
 
 ## `omnigent.runner.app`
 
