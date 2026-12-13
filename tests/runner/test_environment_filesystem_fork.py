@@ -2,17 +2,64 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
+from omnigent.entities import DEFAULT_ENVIRONMENT_ID
+from omnigent.runner.resource_registry import SessionResourceRegistry
 from tests.runner.test_environment_filesystem import (  # noqa: F401
     app,
     client,
     registry,
     workspace,
 )
+
+
+@pytest.mark.windows_only
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stdout", ["", '{"matches": []}\n[stdout truncated]'])
+async def test_content_search_rejects_invalid_helper_output_on_windows(
+    registry: SessionResourceRegistry,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: str,
+) -> None:
+    """Windows runs the content-search helper by argv, and bad output is an error."""
+    from omnigent.runner.content_search import search_content
+    from omnigent.workspace_content_search import content_search_script
+
+    environment = registry._primary_envs["conv_test"]
+    launch = AsyncMock(return_value={"stdout": stdout})
+    monkeypatch.setattr(environment, "launch_command", launch)
+    assert await search_content(environment, "needle") == {
+        "error": "Content search could not run in this workspace. Try again."
+    }
+    launch.assert_awaited_once()
+    args, kwargs = launch.await_args
+    command = args[0]
+    assert command[:5] == [sys.executable, "-I", "-X", "utf8", "-c"]
+    assert command[-1] == content_search_script("needle")
+    assert kwargs == {"timeout": 20, "max_output": 4 * 1024 * 1024}
+
+
+@pytest.mark.windows_only
+@pytest.mark.asyncio
+async def test_search_scopes_to_a_subdirectory_with_a_windows_base(
+    client: httpx.AsyncClient,  # noqa: F811
+) -> None:
+    """A scoped search reports the native base path and paths relative to it."""
+    scoped = await client.get(
+        f"/v1/sessions/conv_test/resources/environments/{DEFAULT_ENVIRONMENT_ID}/search/src?q=."
+    )
+    assert scoped.status_code == 200, scoped.text
+    body = scoped.json()
+    base = Path(body["base"])
+    assert base.name == "src"
+    assert base.parent.name == "workspace"
+    assert {e["path"] for e in body["data"]} == {"main.py"}
 
 
 @pytest.mark.asyncio
