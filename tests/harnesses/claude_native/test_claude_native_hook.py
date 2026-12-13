@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -36,7 +37,6 @@ from omnigent.harnesses.claude_native.bridge import (
     write_active_session_id,
 )
 from omnigent.native import native_policy_hook, policy_allow_cache
-from omnigent.native import shell as native_shell
 from omnigent.native.elicitation_reattach import PRE_RESOLVED_ELICITATION_TTL_S
 from omnigent.server_rejection import BAN_DETAIL
 from omnigent.telemetry.request_headers import client_user_agent
@@ -1827,7 +1827,7 @@ def test_build_hook_settings_registers_policy_hooks_when_omnigent_server_url_set
     assert "matcher" not in policy_entry
     pre_tool_use_cmd = policy_entry["hooks"][0]["command"]
     assert "evaluate-policy" in pre_tool_use_cmd
-    assert bridge_dir.as_posix() in pre_tool_use_cmd
+    assert str(bridge_dir) in pre_tool_use_cmd
     # PostToolUse has observer hooks (TodoWrite, TaskUpdate) PLUS the policy
     # evaluation hook appended as a catch-all entry.
     post_tool_use_entries = hooks["PostToolUse"]
@@ -1862,9 +1862,7 @@ def test_build_hook_settings_captures_observer_stderr(tmp_path: Path) -> None:
         python_executable="/venv/bin/python",
     )
 
-    path = str(bridge_dir / OBSERVER_HOOK_STDERR_FILE)
-    quoted = native_shell.shell_join([path])
-    expected_redirection = f"2>> {quoted}"
+    expected_redirection = f"2>> {shlex.quote(str(bridge_dir / OBSERVER_HOOK_STDERR_FILE))}"
     hooks = settings["hooks"]
     for event_name in ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure"):
         command = hooks[event_name][0]["hooks"][0]["command"]
@@ -1898,14 +1896,11 @@ def test_build_hook_settings_registers_message_display_hook(
         "MessageDisplay hook not registered — live token streaming is dead"
     )
     command = hooks["MessageDisplay"][0]["hooks"][0]["command"]
-    if os.name == "nt":
-        assert "omnigent.harnesses.claude_native.message_display_hook" in command
-    else:
-        # Appends straight to this bridge dir's deltas file from shell...
-        assert "message_deltas.jsonl" in command
-        assert str(bridge_dir) in command
-        # ...with no interpreter or server dependency on the per-chunk path.
-        assert "python" not in command
+    # Appends straight to this bridge dir's deltas file from shell...
+    assert "message_deltas.jsonl" in command
+    assert str(bridge_dir) in command
+    # ...with no interpreter or server dependency on the per-chunk path.
+    assert "python" not in command
     assert "evaluate-policy" not in command
     assert "permission-request" not in command
 
@@ -4176,7 +4171,7 @@ def test_build_hook_settings_registers_the_route_turn_hook(
     assert len(entries) == 1, "route-turn must be registered exactly once"
     command = entries[0]["command"]
     assert "omnigent.harnesses.claude_native.hook" in command
-    assert bridge_dir.as_posix() in command
+    assert str(bridge_dir) in command
     assert "claude-native" in command
     assert entries[0]["timeout"] == HARNESS_HOOK_TIMEOUT_S
     # The spike scaffolding this replaced must be gone.
