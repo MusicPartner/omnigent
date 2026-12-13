@@ -55,10 +55,7 @@ def _session_runs_powershell(kwargs: dict[str, Any]) -> bool:  # type: ignore[ex
 
 
 def _session_workspace(kwargs: dict[str, Any]) -> str | None:  # type: ignore[explicit-any]
-    conversation = kwargs.get("conversation") or kwargs["conversation_store"].get_conversation(
-        kwargs["conversation_id"]
-    )
-    workspace = getattr(conversation, "workspace", None)
+    workspace = getattr(kwargs.get("conversation"), "workspace", None)
     return workspace if isinstance(workspace, str) else None
 
 
@@ -67,6 +64,14 @@ def wrap_build_policy_engine(original: Callable[..., Any]) -> Callable[..., Any]
 
     @functools.wraps(original)
     def build_policy_engine(**kwargs: Any) -> Any:  # type: ignore[explicit-any]
+        if kwargs.get("conversation") is None:
+            # One read feeds the builder and both lookups below.
+            try:
+                kwargs["conversation"] = kwargs["conversation_store"].get_conversation(
+                    kwargs["conversation_id"]
+                )
+            except Exception:  # the builder reads (and fails) on its own
+                _logger.warning("Could not read the session's conversation", exc_info=True)
         engine = original(**kwargs)
         try:
             runs_powershell = _session_runs_powershell(kwargs)

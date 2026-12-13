@@ -195,16 +195,17 @@ async def project_config_to_store(
     A ``PATCH`` whose config omits ``connections`` keeps the stored ones, so a
     client holding an older copy of the config never drops a binding; naming the
     key replaces them, and ``"connections": null`` clears them. While the
-    feature is on, the connections are validated and every managed binding the
-    request adds or changes must be one the caller may bind.
+    feature is off the config is stored as sent, with no project read. While it
+    is on, the connections are validated and every managed binding the request
+    adds or changes must be one the caller may bind.
 
     :param project_id: The project a ``PATCH`` changes; ``None`` for a create.
     :param user_id: The caller, who owns the project.
     :param config: The request's ``config``; ``None`` leaves the config unchanged.
     :raises ProjectConnectionError: On a malformed connection or an unbindable managed one.
     """
-    if config is None:
-        return None
+    if config is None or not connections_enabled(request):
+        return config
     stored: dict[str, Any] = {}
     if project_id is not None:
         current = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)

@@ -18,7 +18,7 @@ register(
         "omnigent.server.routes.projects",
         "create_projects_router",
         _create_projects_router,
-        "75ad6aeac3ee5d9f",
+        "9b0d6a57a5ee051f",
         "mount the project connection routes",
     )
 )
