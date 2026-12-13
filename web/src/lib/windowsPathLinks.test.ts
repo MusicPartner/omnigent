@@ -5,12 +5,14 @@ import {
 } from "@/components/ai-elements/streamdown-security";
 import {
   browseLocationBase,
+  joinBrowseLocation,
   looksLikeWorkspaceFilePath,
   resolveChatFilePath,
 } from "@/hooks/useWorkspaceChangedFiles";
 import {
   isAbsoluteHostLocation,
   isWindowsAbsolutePath,
+  isWindowsDriveRoot,
   normalizeWindowsPath,
   pathBasename,
   relativeToWindowsRoot,
@@ -155,6 +157,26 @@ describe("resolveWindowsChatPath", () => {
     expect(resolveWindowsChatPath("C:\\repo\\..\\x.py", "C:\\repo")).toBeNull();
     expect(resolveWindowsChatPath("C:\\a\\..\\x.py", "C:\\repo")).toBeNull();
     expect(resolveWindowsChatPath("C:\\a\\\\x.py", "C:\\repo")).toBeNull();
+  });
+});
+
+describe("isWindowsDriveRoot", () => {
+  it.each([
+    ["C:/", true],
+    ["c:/", true],
+    ["C:", false],
+    ["C:/repo", false],
+    ["/", false],
+  ])("reports %j as %j", (location, expected) => {
+    expect(isWindowsDriveRoot(location)).toBe(expected);
+  });
+});
+
+describe("joinBrowseLocation with Windows locations", () => {
+  it("joins under a drive root without doubling the slash", () => {
+    expect(joinBrowseLocation("C:/", "repo")).toBe("C:/repo");
+    expect(joinBrowseLocation("C:/repo", "src")).toBe("C:/repo/src");
+    expect(joinBrowseLocation("/", "etc")).toBe("/etc");
   });
 });
 
