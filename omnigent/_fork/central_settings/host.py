@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 from omnigent._fork.central_settings import registry, state
 from omnigent._fork.patches import Patch, register
+
+_logger = logging.getLogger(__name__)
 
 HOST_FRAME_KIND = "host.central_settings"
 
@@ -101,46 +104,65 @@ def wrap_decode_host_frame(original: Any) -> Any:
     return decode_host_frame
 
 
-def wrap_serve_frames(original: Any) -> Any:
-    """Forget the kept values before each connect; the server sends them again after the hello.
+def forget_kept_values() -> None:
+    """Forget the kept values; the state file is rewritten only when it held values."""
+    if state.applied_values():
+        state.apply_host_values({})
+
+
+def wrap_encode_frame(original: Any, hello_type: type) -> Any:
+    """Forget the kept values as each connect's hello is encoded; the server sends them again.
 
     A reconnect after the server turned a flag off gets no frame, so nothing stale applies.
-    The state file is rewritten only when it held values.
     """
 
     @functools.wraps(original)
-    async def _serve_frames(self: Any, *args: Any, **kwargs: Any) -> None:
-        if state.applied_values():
-            state.apply_host_values({})
-        await original(self, *args, **kwargs)
+    def _encode_frame(self: Any, frame: Any) -> str:
+        if isinstance(frame, hello_type):
+            forget_kept_values()
+        return original(self, frame)
 
-    return _serve_frames
+    return _encode_frame
 
 
-def wrap_dispatch_host_frame(original: Any) -> Any:
-    """Apply this kind in place; every other frame goes to the upstream dispatcher."""
+def apply_frame_text(raw: str) -> None:
+    """Apply *raw* when it is this kind; a malformed frame is ignored, as an unknown one is."""
+    if HOST_FRAME_KIND not in raw:
+        return
+    msg = _json_object(raw)
+    if msg is None or msg.get("kind") != HOST_FRAME_KIND:
+        return
+    try:
+        frame = decode_frame_object(msg)
+    except ValueError:
+        return
+    state.apply_host_values(frame.settings)
+
+
+def wrap_connection_frames(original: Any) -> Any:
+    """Apply this kind on the receive loop; the upstream dispatcher ignores the frame."""
 
     @functools.wraps(original)
-    async def _dispatch_host_frame(self: Any, *args: Any, **kwargs: Any) -> None:
-        frame = args[1] if len(args) > 1 else kwargs.get("frame")
-        if isinstance(frame, HostCentralSettingsFrame):
-            state.apply_host_values(frame.settings)
-            return
-        await original(self, *args, **kwargs)
+    def _raise_connection_error_from_raw(self: Any, raw: str) -> None:
+        original(self, raw)
+        try:
+            apply_frame_text(raw)
+        except Exception:  # a settings fault must not drop the tunnel
+            _logger.exception("Could not apply the server's central settings")
 
-    return _dispatch_host_frame
+    return _raise_connection_error_from_raw
 
 
 def _decode_host_frame(original: Any, module: Any) -> Any:
     return wrap_decode_host_frame(original)
 
 
-def _dispatch_host_frame(original: Any, module: Any) -> Any:
-    return wrap_dispatch_host_frame(original)
+def _connection_frames(original: Any, module: Any) -> Any:
+    return wrap_connection_frames(original)
 
 
-def _serve_frames(original: Any, module: Any) -> Any:
-    return wrap_serve_frames(original)
+def _encode_frame(original: Any, module: Any) -> Any:
+    return wrap_encode_frame(original, module.HostHelloFrame)
 
 
 register(
@@ -155,18 +177,18 @@ register(
 register(
     Patch(
         "omnigent.host.connect",
-        "HostProcess._dispatch_host_frame",
-        _dispatch_host_frame,
-        "2bb1baffe305a4a7",
+        "HostProcess._raise_connection_error_from_raw",
+        _connection_frames,
+        "1d53c9355aeb074f",
         "apply the server's central settings frame in the host process",
     )
 )
 register(
     Patch(
         "omnigent.host.connect",
-        "HostProcess._serve_frames",
-        _serve_frames,
-        "05fb2ac9705cf550",
-        "forget the kept central settings before each connect, so a stale value cannot apply",
+        "HostProcess._encode_frame",
+        _encode_frame,
+        "033c01d3ae760977",
+        "forget the kept central settings at each connect's hello, so a stale value cannot apply",
     )
 )

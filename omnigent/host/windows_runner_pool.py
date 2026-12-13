@@ -21,7 +21,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -276,27 +276,23 @@ def wrap_spawn_runner_proc(original: Callable[..., Any], module: Any) -> Callabl
     return spawn
 
 
-def wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Wrap ``HostProcess.run`` so the pool lives exactly as long as the host loop.
+@contextlib.contextmanager
+def attached(host: Any) -> Iterator[None]:
+    """Keep the pool on *host* exactly as long as the block (the host loop) runs.
 
-    :param original: The upstream coroutine function.
-    :returns: A coroutine function that starts the pool first and closes it last.
+    :param host: The ``HostProcess`` whose runner spawns claim pooled workers.
     """
-
-    @functools.wraps(original)
-    async def run(self: Any) -> Any:
-        pool = pool_from_env()
-        if pool is None:
-            return await original(self)
-        setattr(self, POOL_ATTR, pool)
-        pool.start()
-        try:
-            return await original(self)
-        finally:
-            setattr(self, POOL_ATTR, None)
-            pool.close()
-
-    return run
+    pool = pool_from_env()
+    if pool is None:
+        yield
+        return
+    setattr(host, POOL_ATTR, pool)
+    pool.start()
+    try:
+        yield
+    finally:
+        setattr(host, POOL_ATTR, None)
+        pool.close()
 
 
 def pool_from_env(env: Mapping[str, str] | None = None) -> RunnerPool | None:
