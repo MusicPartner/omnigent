@@ -845,7 +845,7 @@ class SqlAlchemyProjectStore(ProjectStore):
                 from omnigent.project_connections import CONNECTIONS_KEY, KEEP_STORED_CONNECTIONS
 
                 if (
-                    KEEP_STORED_CONNECTIONS.get()
+                    KEEP_STORED_CONNECTIONS.get() is config
                     and CONNECTIONS_KEY not in full_config
                     and stored_config.get(CONNECTIONS_KEY) is not None
                 ):
