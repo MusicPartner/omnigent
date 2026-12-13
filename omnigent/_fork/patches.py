@@ -49,6 +49,7 @@ _TOPICS = (
     "omnigent._fork.codex_sdk_policy",
     "omnigent._fork.acp_copilot_policy",
     "omnigent._fork.windows_atomic_writes",
+    "omnigent._fork.windows_attachments",
     "omnigent._fork.codex_sdk_question",
     "omnigent._fork.acp_question",
     "omnigent._fork.windows_claude_diagnostics",

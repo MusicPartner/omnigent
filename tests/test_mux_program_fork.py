@@ -60,6 +60,7 @@ _PROXIED_ARGV_HEADS = {
         f"omnigent.harnesses.{name}_native.main": 1
         for name in (
             "antigravity",
+            "claude",
             "codex",
             "cursor",
             "devin",

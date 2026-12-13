@@ -94,3 +94,39 @@ def wrap_stop_local_server(original: Callable[..., None]) -> Callable[..., None]
             _PIDFILE_TRACKED.reset(token)
 
     return stop_local_omnigent_server
+
+
+def wrap_stop_local_server_and_daemon(
+    module: Any, original: Callable[..., bool]
+) -> Callable[..., bool]:
+    """Report a daemon that would not stop, after the rest of the cleanup ran.
+
+    Upstream swallows the daemon's ``ClickException`` so the server still stops. On
+    Windows a surviving daemon keeps its files locked, so the error is raised once the
+    server and any orphan are stopped. Elsewhere *original* runs unchanged.
+    """
+
+    def _stop_local_server_and_daemon(*args: Any, **kwargs: Any) -> bool:
+        if not module.IS_WINDOWS:
+            return original(*args, **kwargs)
+        terminate = module._terminate_daemon
+        failures: list[click.ClickException] = []
+
+        def terminate_and_record(*terminate_args: Any, **terminate_kwargs: Any) -> Any:
+            try:
+                return terminate(*terminate_args, **terminate_kwargs)
+            except click.ClickException as exc:
+                failures.append(exc)
+                raise
+
+        # The CLI stops one server at a time, so the brief rebinding cannot race.
+        module._terminate_daemon = terminate_and_record
+        try:
+            stopped = original(*args, **kwargs)
+        finally:
+            module._terminate_daemon = terminate
+        if failures:
+            raise failures[0]
+        return stopped
+
+    return _stop_local_server_and_daemon

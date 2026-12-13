@@ -35,7 +35,7 @@ from typing import Any, Literal
 import httpx
 
 from omnigent.debug_logging import debug_event
-from omnigent.process_logging import DATA_DIR_ENV_VAR, data_dir
+from omnigent.process_logging import data_dir
 
 _logger = logging.getLogger(__name__)
 _ATTACHMENT_READ_ATTEMPTS = 3
@@ -300,18 +300,10 @@ def attachment_cache_dir(bridge_dir: Path) -> Path:
     """Return the local attachment cache for a native session's bridge.
 
     The bridge path identifies the session across live turns and resume rebuilds.
-    All harnesses share ``~/.omnigent/attachments/`` (or ``OMNIGENT_DATA_DIR``);
-    on Windows the default root is ``%LOCALAPPDATA%\\OmnigentPrivate\\attachments``.
+    All harnesses share ``~/.omnigent/attachments/`` (or ``OMNIGENT_DATA_DIR``).
     """
     key = hashlib.sha256(os.fsencode(bridge_dir.resolve())).hexdigest()[:32]
-    if os.name == "nt":
-        from omnigent.inner.windows_attachments import default_cache_root
-
-        explicit = os.environ.get(DATA_DIR_ENV_VAR)
-        root = (data_dir() if explicit else default_cache_root()).absolute()
-    else:
-        root = data_dir().resolve()
-    return root / "attachments" / key
+    return data_dir().resolve() / "attachments" / key
 
 
 def materialize_attachment(block: Mapping[str, object], bridge_dir: Path) -> Path | None:
@@ -828,14 +820,6 @@ def codex_resize_metadata_path(path: Path, source_metadata: object) -> Path:
     if dimensions is None:
         return path
     width, height = dimensions["width"], dimensions["height"]
-    if os.name == "nt":
-        from omnigent.inner.windows_attachments import resize_metadata_path
-
-        try:
-            return resize_metadata_path(path, width=width, height=height)
-        except (OSError, ValueError) as exc:
-            _logger.warning("Failed to add resize metadata to Codex image path: %s", exc)
-            return path
     try:
         alias = path.with_name(
             f"{path.stem[:80]}_{hashlib.sha256(path.read_bytes()).hexdigest()[:12]}"

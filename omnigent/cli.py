@@ -5603,25 +5603,16 @@ def _stop_local_server_and_daemon(*, force: bool) -> bool:
     """
     was_running = local_server_url_if_healthy() is not None
     local_record = _find_daemon_record(_LOCAL_DAEMON_MARKER)
-    daemon_error: click.ClickException | None = None
     if local_record is not None:
         # A stubborn daemon shouldn't block stopping the server.
-        try:
-            with contextlib.suppress(click.ClickException):
-                _record_daemon_stop_requested(
-                    local_record, reason="local_server_stop", force=force
-                )
+        with contextlib.suppress(click.ClickException):
+            _record_daemon_stop_requested(local_record, reason="local_server_stop", force=force)
             _terminate_daemon(local_record, force=force)
-        except click.ClickException as exc:
-            if IS_WINDOWS:
-                daemon_error = exc
     stop_local_omnigent_server()
     # Also catch an orphan on the canonical port whose pidfile was lost, so
     # `server stop` isn't blind to it (it reported "No background server is
     # running" while one was still listening on the default port).
     orphan_pid = _stop_untracked_server_or_pair()
-    if daemon_error is not None:
-        raise daemon_error
     return was_running or orphan_pid is not None
 
 

@@ -168,6 +168,12 @@ def _slash_command_allows_trust(original: Callable[..., Any], module: Any) -> An
     return windows_bridge.wrap_allow_workspace_trust(original)
 
 
+def _pane_exit_status(original: Callable[..., Any], module: Any) -> Any:
+    from omnigent.harnesses.claude_native import windows_bridge
+
+    return windows_bridge.wrap_claude_pane_state(original, module)
+
+
 def _bridge_http_server(original: Any, module: Any) -> Any:
     from omnigent.harnesses.claude_native import windows_bridge
 
@@ -420,5 +426,14 @@ register(
         _merge_caller_settings,
         "61baa5cffd1f481f",
         "a caller's chained statusLine takes the Windows form of the capture shim",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_claude_pane_state",
+        _pane_exit_status,
+        "c613caa186a700eb",
+        "report no exit status for a dead pane: psmux's field is a placeholder",
     )
 )

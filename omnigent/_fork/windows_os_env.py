@@ -40,6 +40,21 @@ def _platform_flag(original: Any, module: Any) -> Any:
     return IS_WINDOWS
 
 
+def _no_posix_shell_lookup(original: Any, module: Any) -> Any:
+    from omnigent.native.windows_mux_shim import _ModuleProxy
+
+    def which(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+        import shutil
+
+        # Agent-authored commands use native Windows syntax, so a Git-for-Windows
+        # bash on PATH must not take over: the helper falls back to COMSPEC.
+        if module.IS_WINDOWS and cmd in ("bash", "sh"):
+            return None
+        return shutil.which(cmd, *args, **kwargs)
+
+    return _ModuleProxy(original, {"which": which})
+
+
 def _abstract_launch(original: Any, module: Any) -> Any:
     from omnigent.inner import windows_os_launch
 
@@ -258,6 +273,15 @@ register(
         _powershell_post_init,
         "a2dfb570a4b78cc4",
         "run the built-in OS shell in PowerShell on Windows",
+    )
+)
+register(
+    Patch(
+        _OS_ENV,
+        "shutil",
+        _no_posix_shell_lookup,
+        None,
+        "keep the OS helper's shell cmd.exe on Windows even with bash on PATH",
     )
 )
 register(

@@ -31,12 +31,12 @@ __all__ = [
     "is_subagent_transcript_path",
     "load_buffer_args",
     "long_path",
-    "mux_exit_status",
     "prepare_prompt_for_injection",
     "run_mux",
     "workspace_trust_allowed",
     "wrap_allow_workspace_trust",
     "wrap_capture_pane",
+    "wrap_claude_pane_state",
     "wrap_reclaim_and_wait_for_prompt",
 ]
 
@@ -78,9 +78,19 @@ def load_buffer_args(
     )
 
 
-def mux_exit_status(raw_status: str | None, windows: bool) -> str | None:
-    """Return only an exit status the multiplexer actually reported."""
-    return native_mux.terminal_mux_exit_status(raw_status, windows=windows)
+def wrap_claude_pane_state(original: Callable[..., Any], bridge: Any) -> Callable[..., Any]:
+    """Drop the exit status psmux reports: a constant placeholder, not the child's code."""
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        state = original(*args, **kwargs)
+        if not bridge.IS_WINDOWS or state.exit_status is None:
+            return state
+        return state._replace(
+            exit_status=native_mux.terminal_mux_exit_status(state.exit_status, windows=True)
+        )
+
+    return wrapper
 
 
 def is_subagent_transcript_path(transcript_path: object) -> bool:

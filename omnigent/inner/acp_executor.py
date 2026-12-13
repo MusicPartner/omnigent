@@ -52,13 +52,13 @@ import logging
 import math
 import os
 import secrets
+import shlex
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.debug_logging import debug_event
 from omnigent.inner import _proc
 from omnigent.inner._acp_metadata import _META_INPUT_ITEM_ID
@@ -533,10 +533,7 @@ class AcpExecutor(Executor):
         self._model_switch_supported: bool = True
 
         # Parsed argv; the first token is the binary we resolve / sandbox.
-        # Non-POSIX splitting on Windows preserves backslashes in paths.
-        from omnigent.native.shell import split_command
-
-        self._argv: list[str] = split_command(config.command, windows=IS_WINDOWS)
+        self._argv: list[str] = shlex.split(config.command)
         if not self._argv:
             raise ValueError("AcpAgentConfig.command is empty")
 

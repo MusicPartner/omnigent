@@ -185,3 +185,22 @@ def test_daemon_shutdown_discards_recycled_identity_without_stopping(
     cli._terminate_daemon(record, force=True)
     stop.assert_not_called()
     delete.assert_called_once_with(record)
+
+
+def test_server_stop_swallows_a_daemon_failure_off_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+
+    cli = importlib.import_module("omnigent.cli")
+    terminate = Mock(side_effect=click.ClickException("still alive"))
+    monkeypatch.setattr(cli, "IS_WINDOWS", False)
+    monkeypatch.setattr(cli, "local_server_url_if_healthy", lambda: "http://localhost:6767")
+    monkeypatch.setattr(cli, "_find_daemon_record", lambda _target: object())
+    monkeypatch.setattr(cli, "_record_daemon_stop_requested", Mock())
+    monkeypatch.setattr(cli, "_terminate_daemon", terminate)
+    monkeypatch.setattr(cli, "stop_local_omnigent_server", Mock())
+    monkeypatch.setattr(cli, "stop_untracked_local_server", Mock(return_value=None))
+
+    assert cli._stop_local_server_and_daemon(force=False) is True
+    assert cli._terminate_daemon is terminate

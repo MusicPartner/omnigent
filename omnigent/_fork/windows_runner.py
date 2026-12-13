@@ -50,13 +50,6 @@ def _ws_common_asyncio(original: Any, module: Any) -> Any:
     return windows_mux_shim.proxy_asyncio(original, _host_mux_is_windows)
 
 
-def _claude_asyncio(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_launch
-    from omnigent.native import windows_mux_shim
-
-    return windows_mux_shim.proxy_asyncio(original, lambda: bool(windows_launch.IS_WINDOWS))
-
-
 def _claude_shutil(original: Any, module: Any) -> Any:
     from omnigent.harnesses.claude_native import windows_launch
     from omnigent.native import windows_mux_shim
@@ -93,6 +86,15 @@ def _handle_loop_exception(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_entry
 
     return windows_entry.wrap_handle_loop_exception(original, module)
+
+
+def _entry_wrapper(name: str) -> Any:
+    def factory(original: Any, module: Any) -> Any:
+        from omnigent.runner import windows_entry
+
+        return getattr(windows_entry, name)(original, is_windows=lambda: bool(module.IS_WINDOWS))
+
+    return factory
 
 
 def _run_claude_native(original: Any, module: Any) -> Any:
@@ -176,15 +178,6 @@ register(
 register(
     Patch(
         _CLAUDE_MAIN,
-        "asyncio",
-        _claude_asyncio,
-        None,
-        "spawn the host multiplexer where the source says tmux",
-    )
-)
-register(
-    Patch(
-        _CLAUDE_MAIN,
         "shutil",
         _claude_shutil,
         None,
@@ -263,6 +256,27 @@ register(
         "log the proactor's close-time ConnectionResetError as teardown, not a failure",
     )
 )
+for _attr, _leaf, _fingerprint, _reason in (
+    (
+        "_parent_is_orphaned",
+        "with_resilient_parent_probe",
+        "5a4827d4038c9b42",
+        "keep the parent-death watcher alive when its liveness probe fails",
+    ),
+    (
+        "_run_parent_death_killer",
+        "with_windows_parent_death_cleanup",
+        "0b1e43bf327acabf",
+        "kill the runner's children before the parent-death hard exit",
+    ),
+    (
+        "_install_signal_handlers",
+        "with_windows_shutdown_listener",
+        "392a105d161915e8",
+        "request graceful shutdown from console signals and the host's shutdown event",
+    ),
+):
+    register(Patch("omnigent.runner._entry", _attr, _entry_wrapper(_leaf), _fingerprint, _reason))
 for _attr, _leaf, _fingerprint in (
     ("_bundle_local_agent_source", "bundle_local_agent_source", "ea338fb0acb8780d"),
     ("_scan_local_agent_configs", "scan_local_agent_configs", "c1e525060e9e1db4"),
