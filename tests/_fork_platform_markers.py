@@ -3430,6 +3430,21 @@ MARKER_ENTRIES = (
             "test_write_hooks_config_writes_project_scoped_file",
         )
     ),
+    # test_claude_native.py: Windows variants in test_claude_native_windows.py
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native.py::"
+        "test_claude_terminal_request_pins_launch_cwd",
+        "posix_only",
+        "the Windows launch env also carries PATH; the variant lives in "
+        "tests/harnesses/claude_native/test_claude_native_windows.py",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native.py::"
+        "test_resume_restores_attachments_using_the_launch_bridge",
+        "posix_only",
+        "the transcript JSON escapes Windows path backslashes; the variant lives in "
+        "tests/harnesses/claude_native/test_claude_native_windows.py",
+    ),
 )
 
 

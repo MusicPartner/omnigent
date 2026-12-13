@@ -292,6 +292,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/git_providers/test_azure_devops_descriptor_fork.py',
     'tests/harnesses/claude_native/test_claude_native_bridge_fork.py',
     'tests/harnesses/claude_native/test_claude_native_bridge_windows.py',
+    'tests/harnesses/claude_native/test_claude_native_windows.py',
     'tests/harnesses/claude_native/test_claude_native_hook_fork.py',
     'tests/runner/test_environment_filesystem.py',
     'tests/runner/test_environment_filesystem_fork.py',
