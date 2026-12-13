@@ -54,8 +54,8 @@
       "id": "rolling-upstream",
       "ref": "refs/heads/windows-parity/rolling-upstream",
       "previousStableSHA": "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
-      "targetStableSHA": "517ca8d8ce48b1a2e4323ffef202d638151ff1db",
-      "baselineSHA": "c836ba600dae4f14be95314cddf3fea7ee8c2a7f",
+      "targetStableSHA": "bbe4908c3c55fb68a1c3abf75f39f7eab93db58c",
+      "baselineSHA": "acf488793adfd6dbd28137a0379798cc816369dd",
       "verificationMode": "ancestor"
     }
   ]
