@@ -1169,7 +1169,7 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     ),
     # tests/host/test_connect.py
     MarkerEntry(
-        "tests/host/test_connect.py::test_handle_list_dir_skips_unbrowsable_windows_junction",
+        "tests/host/test_connect_windows.py::test_handle_list_dir_skips_unbrowsable_windows_junction",
         "windows_only",
         "Windows-only behavior",
     ),
@@ -2747,7 +2747,7 @@ if sys.platform == "win32":
             "times out on a slow Windows shell shutdown about once in ten runs",
         ),
         MarkerEntry(
-            "tests/inner/test_pi_executor.py::"
+            "tests/inner/test_pi_executor_windows.py::"
             "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
             "xfail",
             "helper cancellation races a slow Windows process shutdown in some runs",
@@ -2763,6 +2763,52 @@ _UPSTREAM_HELPER_REPLACEMENTS: dict[str, tuple[str, tuple[str, ...]]] = {
         ("_picker_bridge_dir", "_redirect_home"),
     ),
 }
+
+
+# Upstream test files whose fake runners ignore the graceful stop request, so Windows would
+# wait the full 30 s grace before each kill.
+_SHORT_STOP_GRACE_FILES = frozenset({"tests/host/test_connect.py"})
+
+
+@pytest.fixture(autouse=True)
+def _short_windows_stop_grace_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Skip the 30 s graceful-stop wait before the kill in the files listed above."""
+    if sys.platform != "win32":
+        return
+    path = request.node.nodeid.replace("\\", "/").split("::", 1)[0]
+    if path not in _SHORT_STOP_GRACE_FILES:
+        return
+    from omnigent.inner import windows_process_shutdown
+
+    real_stop = windows_process_shutdown.stop_processes
+    monkeypatch.setattr(
+        windows_process_shutdown,
+        "stop_processes",
+        lambda processes, **kwargs: real_stop(processes, **{"grace_seconds": 0.5, **kwargs}),
+    )
+
+
+# Upstream tests that clear os.environ yet still call Path.home(), which on Windows needs
+# USERPROFILE. These node id prefixes keep the real home for them.
+_REAL_HOME_TEST_PREFIXES = (
+    "tests/inner/test_claude_sdk_executor.py::TestConstructor::",
+    "tests/inner/test_claude_sdk_executor.py::TestResolveGatewayEnv::",
+)
+
+
+@pytest.fixture(autouse=True)
+def _real_home_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep ``Path.home()`` working for the tests above after they clear the environment."""
+    if sys.platform != "win32":
+        return
+    if not request.node.nodeid.replace("\\", "/").startswith(_REAL_HOME_TEST_PREFIXES):
+        return
+    real_home = Path.home()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: real_home))
 
 
 @pytest.fixture(autouse=True)
@@ -2827,5 +2873,79 @@ MARKER_ENTRIES = (
             "asserts POSIX mode bits, which are not the Windows ACL contract",
         )
         for name in ("test_prepare_bridge_dir_restricts_filesystem_permissions",)
+    ),
+)
+
+
+# test_pi_executor.py: the Windows variants live in test_pi_executor_windows.py
+_PI_UPSTREAM = "tests/inner/test_pi_executor.py::"
+_PI_WINDOWS_VARIANT = (
+    "runs a POSIX shell helper or symlink; the Windows variant lives in "
+    "tests/inner/test_pi_executor_windows.py"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_PI_UPSTREAM}{name}", "posix_only", _PI_WINDOWS_VARIANT)
+        for name in (
+            "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
+            "test_gateway_close_reaps_a_refresh_no_request_awaits",
+            "test_gateway_helper_failure_is_bounded_and_redacted"
+            "[printf secret; printf secret >&2; exit 1-command failed]",
+            "test_gateway_refresh_before_turn_outlasts_the_bridge_deadline",
+            "test_gateway_refresh_falls_back_only_for_a_slow_helper",
+            "test_gateway_refresh_reuses_process_and_fails_closed",
+            "test_gateway_seeds_managed_settings_from_global_agent",
+            "test_gateway_slow_refresh_rechecks_expiry_after_the_host_sleeps",
+            "test_gateway_slow_refresh_reuses_only_an_unexpired_token",
+        )
+    ),
+)
+
+# test_connect.py: the Windows variants live in test_connect_windows.py
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/host/test_connect.py::test_host_recovery_loop_uses_opt_in_and_current_inventory",
+        "posix_only",
+        "the Windows recovery loop stays up for its sweeps; the variant lives in "
+        "tests/host/test_connect_windows.py",
+    ),
+    MarkerEntry(
+        "tests/host/test_connect.py::test_handle_list_dir_skips_a_name_that_is_not_utf8",
+        "posix_only",
+        "Windows file names are always valid text, so the fixture cannot be created",
+    ),
+)
+
+# test_claude_sdk_executor.py: the Windows variant lives in test_claude_sdk_executor_windows.py
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::test_claude_user_settings_env_reads_home_settings",
+        "posix_only",
+        "sets only HOME, which Path.home() ignores on Windows; the variant lives in "
+        "tests/inner/test_claude_sdk_executor_windows.py",
+    ),
+)
+
+# test_codex_executor.py: the Windows variants live in test_codex_executor_windows.py
+_CODEX_UPSTREAM = "tests/inner/test_codex_executor.py::"
+_CODEX_WINDOWS_VARIANT = (
+    "asserts POSIX modes, symlinks or HOME; the Windows variant lives in "
+    "tests/inner/test_codex_executor_windows.py"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_CODEX_UPSTREAM}{name}", "posix_only", _CODEX_WINDOWS_VARIANT)
+        for name in (
+            "test_app_server_start_uses_real_home_for_private_inherited_codex_home",
+            "test_disabled_mcp_applied_early_exit_relaunches_baseline",
+            "test_disabled_mcp_second_early_exit_is_final",
+            "test_materialize_codex_provider_config_backfills_only_missing_selected_provider",
+            "test_materialize_codex_provider_config_skips_unusable_optional_source",
+            "test_populate_codex_home_config_copies_remote_mcp_oauth_across_filesystems",
+        )
     ),
 )

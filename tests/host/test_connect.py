@@ -147,26 +147,6 @@ _REAL_PREWARM_MODEL_OPTIONS = HostProcess._prewarm_model_options
 
 
 @pytest.fixture(autouse=True)
-def _short_windows_runner_stop_grace(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fake runners ignore the graceful stop request; skip the 30 s wait before the kill."""
-    if sys.platform != "win32":
-        return
-    from omnigent.inner import windows_process_shutdown
-
-    real_stop = windows_process_shutdown.stop_processes
-    monkeypatch.setattr(
-        windows_process_shutdown,
-        "stop_processes",
-        lambda processes, **kwargs: real_stop(processes, **{"grace_seconds": 0.5, **kwargs}),
-    )
-
-
-def _sleep_command(seconds: int) -> list[str]:
-    """A portable stand-in for ``sleep <seconds>``; Windows has no such command."""
-    return [sys.executable, "-c", f"import time; time.sleep({seconds})"]
-
-
-@pytest.fixture(autouse=True)
 def _isolated_model_catalog_store(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
@@ -625,7 +605,6 @@ async def test_handle_model_options_serves_the_claude_catalog(
                 "model": "system.ai.claude-sonnet-5",
                 "displayName": "Sonnet 5",
                 "isDefault": True,
-                "source": {"kind": "subscription", "label": "Subscription", "name": "claude"},
             }
         ],
         routable_models=[
@@ -1073,7 +1052,7 @@ async def test_handle_launch_spawns_subprocess(
         spawned_kwargs.update(kwargs)
         # Spawn a real process that sleeps briefly so poll() returns None.
         return original_popen(
-            _sleep_command(10),
+            ["sleep", "10"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -1162,7 +1141,7 @@ async def test_handle_launch_recreates_missing_workspace(
         """
         spawned_kwargs.update(kwargs)
         return original_popen(
-            _sleep_command(10),
+            ["sleep", "10"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -1503,7 +1482,7 @@ async def test_launch_passes_the_chrome_profile_setup_with_the_server_value_winn
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         spawned_env.update(kwargs["env"])  # type: ignore[arg-type]
         return original_popen(
-            _sleep_command(10), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ["sleep", "10"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
 
     try:
@@ -2267,7 +2246,7 @@ async def test_cli_launch_forwards_named_shell_env_to_only_that_sessions_runner(
         def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
             spawned_envs[session_id] = dict(kwargs["env"])  # type: ignore[call-overload]
             return original_popen(
-                _sleep_command(10), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                ["sleep", "10"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
 
         frame = _relayed_launch_frame(body, f"req_{session_id}")
@@ -2743,7 +2722,7 @@ async def test_handle_launch_configured_harness_proceeds_to_spawn(
         :returns: A real subprocess handle.
         """
         return original_popen(
-            _sleep_command(10),
+            ["sleep", "10"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -2812,7 +2791,7 @@ async def test_handle_launch_without_harness_skips_check(
         :returns: A real subprocess handle.
         """
         return original_popen(
-            _sleep_command(10),
+            ["sleep", "10"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -2879,7 +2858,7 @@ async def test_handle_launch_prints_exact_runner_log_path(
         :returns: A real subprocess handle.
         """
         return original_popen(
-            _sleep_command(10),
+            ["sleep", "10"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -4004,7 +3983,7 @@ async def test_watch_runner_silent_on_intentional_stop(
         :returns: A live subprocess handle.
         """
         return original_popen(
-            _sleep_command(60),
+            ["sleep", "60"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -4186,7 +4165,7 @@ async def test_connect_watchdog_errors_when_runner_never_connects(
         """Keep a stand-in runner alive without connecting."""
         spawned_env.update(kwargs.get("env", {}))  # type: ignore[arg-type]
         return original_popen(
-            _sleep_command(60),
+            ["sleep", "60"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -4283,7 +4262,7 @@ async def test_connect_watchdog_silent_when_runner_connects(
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         """Keep a stand-in runner alive."""
         return original_popen(
-            _sleep_command(60),
+            ["sleep", "60"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -4375,7 +4354,7 @@ async def test_connect_watchdog_silent_on_intentional_stop(
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         """Keep a stand-in runner alive."""
         return original_popen(
-            _sleep_command(60),
+            ["sleep", "60"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -4964,7 +4943,7 @@ async def test_launch_waits_for_a_pending_owner_lookup(
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         spawned_envs.append(dict(kwargs["env"]))  # type: ignore[call-overload]
         return original_popen(
-            _sleep_command(10), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ["sleep", "10"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
 
     try:
@@ -5948,7 +5927,7 @@ async def test_handle_stop_terminates_process(tmp_path: Path) -> None:
     """
     host = _make_host_process()
     proc = subprocess.Popen(
-        _sleep_command(60),
+        ["sleep", "60"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -6018,7 +5997,7 @@ async def test_handle_stop_closes_chrome_tabs_only_when_the_session_ends(
     try:
         for runner_id, session_id in launches:
             proc = subprocess.Popen(
-                _sleep_command(60), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                ["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
             procs.append(proc)
             host._runners[runner_id] = _RunnerHandle(
@@ -6103,7 +6082,7 @@ async def test_handle_runner_status_alive_for_running_process(tmp_path: Path) ->
     """
     host = _make_host_process()
     proc = subprocess.Popen(
-        _sleep_command(60),
+        ["sleep", "60"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -6172,7 +6151,7 @@ async def test_alive_runner_ids_preserves_exit_reporting(tmp_path: Path, forked:
     host._maintenance_janitor = SimpleNamespace(trigger=maintenance_reasons.append)  # type: ignore[assignment]
 
     alive_proc = subprocess.Popen(
-        _sleep_command(60),
+        ["sleep", "60"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -6225,7 +6204,7 @@ def test_cleanup_runners_terminates_all(tmp_path: Path) -> None:
     procs = []
     for name in ("runner_a", "runner_b", "runner_c"):
         proc = subprocess.Popen(
-            _sleep_command(60),
+            ["sleep", "60"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -6527,7 +6506,7 @@ def test_host_spawned_runner_has_parent_pid_env(
         env = kwargs.get("env", {})
         spawned_env.update(env)
         return original_popen(
-            _sleep_command(10),
+            ["sleep", "10"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -7330,8 +7309,7 @@ def test_handle_list_dir_returns_sorted_entries(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("hello")
     (tmp_path / "build").mkdir()
 
-    requested = str(tmp_path).replace("\\", "/")
-    result = host._handle_list_dir(HostListDirFrame(request_id="r1", path=requested))
+    result = host._handle_list_dir(HostListDirFrame(request_id="r1", path=str(tmp_path)))
 
     assert isinstance(result, HostListDirResultFrame)
     assert result.status == "ok"
@@ -7350,7 +7328,6 @@ def test_handle_list_dir_returns_sorted_entries(tmp_path: Path) -> None:
     assert by_name["README.md"].bytes == 5  # len("hello")
     assert by_name["src"].bytes is None
     assert by_name["build"].bytes is None
-    assert by_name["src"].path == os.path.normpath(str(tmp_path / "src"))
 
 
 def test_handle_list_dir_missing_path_returns_error(tmp_path: Path) -> None:
@@ -7442,39 +7419,7 @@ def test_handle_list_dir_skips_dangling_symlink_per_entry(
     assert "dangling" not in names
 
 
-@pytest.mark.skipif(
-    not hasattr(os.path, "isjunction"),
-    reason="requires os.path.isjunction support",
-)
-def test_handle_list_dir_skips_unbrowsable_windows_junction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Legacy Windows junctions must not look like selectable directories."""
-    blocked = tmp_path / "My Documents"
-    blocked.mkdir()
-    visible = tmp_path / "Documents"
-    visible.mkdir()
-    real_scandir = os.scandir
-
-    def _scandir(path: object):
-        if Path(path) == blocked:
-            raise PermissionError("access denied")
-        return real_scandir(path)
-
-    monkeypatch.setattr(os.path, "isjunction", lambda path: Path(path) == blocked)
-    monkeypatch.setattr(os, "scandir", _scandir)
-    host = _make_host_process()
-
-    result = host._handle_list_dir(HostListDirFrame(request_id="junction", path=str(tmp_path)))
-
-    assert result.status == "ok"
-    assert [entry.name for entry in result.entries] == ["Documents"]
-
-
-@pytest.mark.skipif(
-    sys.platform == "darwin" or os.name == "nt",
-    reason="the filesystem cannot represent non-UTF-8 file names",
-)
+@pytest.mark.skipif(sys.platform == "darwin", reason="APFS rejects non-UTF-8 file names")
 def test_handle_list_dir_skips_a_name_that_is_not_utf8(tmp_path: Path) -> None:
     """
     A file name with invalid UTF-8 bytes doesn't fail the whole listing.
@@ -10487,7 +10432,7 @@ async def test_launch_cancelled_midspawn_does_not_leak_untracked_runner(
         :returns: A real subprocess handle.
         """
         proc = original_popen(
-            _sleep_command(60),
+            ["sleep", "60"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -10542,7 +10487,7 @@ async def test_initial_runner_poll_keeps_loop_responsive_and_cancellation_safe(
     poll_started = asyncio.Event()
     release_poll = threading.Event()
     poll_thread_ids: list[int] = []
-    proc = subprocess.Popen(_sleep_command(60))
+    proc = subprocess.Popen(["sleep", "60"])
     real_poll = proc.poll
 
     def gated_poll() -> int | None:
@@ -11898,7 +11843,7 @@ async def test_launch_handler_fault_after_spawn_leaves_the_launch_unanswered(
 
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         return original_popen(
-            _sleep_command(10),
+            ["sleep", "10"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -12632,7 +12577,7 @@ async def test_handle_launch_supersedes_previous_runner_for_same_session(
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         spawned_envs.append(dict(kwargs["env"]))  # type: ignore[call-overload]
         return original_popen(
-            _sleep_command(30),
+            ["sleep", "30"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -12701,7 +12646,7 @@ async def test_handle_launch_leaves_other_sessions_runners_alone(
 
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         return original_popen(
-            _sleep_command(30),
+            ["sleep", "30"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -12735,7 +12680,7 @@ def _sleeping_popen() -> Callable[..., subprocess.Popen[bytes]]:
 
     def _fake_popen(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         return original_popen(
-            _sleep_command(30),
+            ["sleep", "30"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -12860,7 +12805,7 @@ async def test_handle_launch_spawn_failure_preserves_previous_runner(
         if calls["n"] > 1:
             raise OSError("fork failed")
         return original_popen(
-            _sleep_command(30),
+            ["sleep", "30"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -12920,7 +12865,7 @@ async def test_supersede_stop_does_not_block_the_launch(
                 stderr=subprocess.DEVNULL,
             )
         return original_popen(
-            _sleep_command(30),
+            ["sleep", "30"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -14648,11 +14593,7 @@ async def test_host_recovery_loop_uses_opt_in_and_current_inventory(
     monkeypatch.setattr(host, "_alive_runner_ids", lambda: list(inventory))
     monkeypatch.setattr("omnigent.session_recovery.RECOVERY_RETRY_S", 0)
     host._recover_interrupted_sessions = False
-    # On Windows the loop stays up for its sweeps even when it sends nothing.
-    opted_out = asyncio.create_task(host._session_recovery_loop(None))
-    await asyncio.wait({opted_out}, timeout=0.2)
-    opted_out.cancel()
-    await asyncio.gather(opted_out, return_exceptions=True)
+    await host._session_recovery_loop(None)
     assert sent == []
     host._recover_interrupted_sessions = True
     task = asyncio.create_task(host._session_recovery_loop(None))

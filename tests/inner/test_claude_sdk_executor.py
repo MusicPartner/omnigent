@@ -32,13 +32,6 @@ from tests._helpers.live_server import terminate_process
 from tests._helpers.managed_mcp import expand_entry_value
 from tests._helpers.stdio_jsonrpc import read_json_line, write_json_line
 
-_HOME_ENV_VARS = ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
-
-
-def _cleared_env_preserving_home() -> dict[str, str]:
-    """Clear ambient env while keeping enough home config for ``Path.home()``."""
-    return {key: value for key in _HOME_ENV_VARS if (value := os.environ.get(key)) is not None}
-
 
 @pytest.fixture
 def scripted_sdk_cli(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -767,7 +760,7 @@ class TestConstructor(unittest.TestCase):
         from omnigent.inner.databricks_executor import DatabricksCredentials
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch(
                 "omnigent.inner.databricks_executor._read_databrickscfg",
                 return_value=DatabricksCredentials(
@@ -802,7 +795,7 @@ class TestConstructor(unittest.TestCase):
         from omnigent.inner.databricks_executor import DatabricksCredentials
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch(
                 "omnigent.inner.databricks_executor._read_databrickscfg",
                 return_value=DatabricksCredentials(
@@ -834,7 +827,7 @@ class TestConstructor(unittest.TestCase):
         from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch("omnigent.inner.claude_sdk_executor._resolve_gateway_env", return_value={}),
         ):
             with self.assertRaises(EnvironmentError):
@@ -844,7 +837,7 @@ class TestConstructor(unittest.TestCase):
         from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch("omnigent.inner.databricks_executor._read_databrickscfg") as read_cfg,
         ):
             executor = ClaudeSDKExecutor(
@@ -870,7 +863,7 @@ class TestConstructor(unittest.TestCase):
         from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             self.assertRaisesRegex(OSError, "GATEWAY_BASE_URL"),
         ):
             ClaudeSDKExecutor(
@@ -883,7 +876,7 @@ class TestConstructor(unittest.TestCase):
         from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             self.assertRaisesRegex(OSError, "GATEWAY_AUTH_COMMAND"),
         ):
             ClaudeSDKExecutor(
@@ -1867,7 +1860,7 @@ class TestResolveGatewayEnv(unittest.TestCase):
         from omnigent.inner.databricks_executor import DatabricksCredentials
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch(
                 "omnigent.inner.databricks_executor._read_databrickscfg",
                 return_value=DatabricksCredentials(
@@ -1905,7 +1898,7 @@ class TestResolveGatewayEnv(unittest.TestCase):
         from omnigent.inner.databricks_executor import DatabricksCredentials
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch(
                 "omnigent.inner.databricks_executor._read_databrickscfg",
                 return_value=DatabricksCredentials(
@@ -1937,7 +1930,7 @@ class TestResolveGatewayEnv(unittest.TestCase):
         from omnigent.inner.databricks_executor import DatabricksCredentials
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch(
                 "omnigent.inner.databricks_executor._read_databrickscfg",
                 # Not under a trusted Databricks parent domain.
@@ -1956,7 +1949,7 @@ class TestResolveGatewayEnv(unittest.TestCase):
         from omnigent.inner.databricks_executor import DatabricksCredentials
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch(
                 "omnigent.inner.databricks_executor._read_databrickscfg",
                 return_value=DatabricksCredentials(host="https://my-workspace.com/", token="tok"),
@@ -1970,7 +1963,7 @@ class TestResolveGatewayEnv(unittest.TestCase):
         from omnigent.inner.claude_sdk_executor import _resolve_gateway_env
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch("omnigent.inner.databricks_executor._read_databrickscfg", return_value=None),
             # Host derivation no longer needs a static token, so "no creds"
             # must also mean no host is resolvable from ~/.databrickscfg.
@@ -1995,7 +1988,7 @@ class TestResolveGatewayEnv(unittest.TestCase):
         from omnigent.inner.claude_sdk_executor import _resolve_gateway_env
 
         with (
-            patch.dict("os.environ", _cleared_env_preserving_home(), clear=True),
+            patch.dict("os.environ", {}, clear=True),
             patch("omnigent.inner.databricks_executor._read_databrickscfg", return_value=None),
             patch(
                 "omnigent.inner.databricks_executor._read_databrickscfg_host",
@@ -2769,8 +2762,6 @@ def test_claude_user_settings_env_reads_home_settings(
 
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
-    # pathlib.Path.home() uses USERPROFILE on Windows and HOME on POSIX.
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     if settings_text is not None:
         (tmp_path / ".claude").mkdir()
         (tmp_path / ".claude" / "settings.json").write_text(settings_text)
@@ -5700,18 +5691,18 @@ def test_resolve_sandbox_cwd_roots_relative_at_runner_workspace(monkeypatch) -> 
     ``Path.resolve(strict=False)``."""
     from omnigent.inner.claude_sdk_executor import _resolve_sandbox_cwd
 
-    process_cwd = Path.cwd().resolve(strict=False)
-    workspace = (process_cwd / "sandbox-workspace").resolve(strict=False)
-    monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(workspace))
-    monkeypatch.chdir(process_cwd)
+    monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", "/home/bobby/code/agents")
+    monkeypatch.chdir("/tmp")
 
-    # ``_resolve_sandbox_cwd`` ends in ``Path.resolve(strict=False)``, so compare
-    # against equally resolved paths instead of platform-specific literals.
+    # ``_resolve_sandbox_cwd`` ends in ``Path.resolve(strict=False)``. On macOS,
+    # these literal paths route through firmlinks (``/home`` -> the automounter,
+    # ``/tmp`` -> ``/private/tmp``), so compare against the same resolution
+    # instead of literal strings. On Linux both sides are identical.
+    workspace = Path("/home/bobby/code/agents").resolve(strict=False)
     assert _resolve_sandbox_cwd(".") == workspace
     assert _resolve_sandbox_cwd(None) == workspace
     assert _resolve_sandbox_cwd("src") == (workspace / "src").resolve(strict=False)
-    absolute = (Path(process_cwd.anchor) / "etc" / "foo").resolve(strict=False)
-    assert _resolve_sandbox_cwd(str(absolute)) == absolute
+    assert _resolve_sandbox_cwd("/etc/foo") == Path("/etc/foo").resolve(strict=False)
 
     session = workspace / "session"
     for declared, selected, expected in (
@@ -5727,7 +5718,7 @@ def test_resolve_sandbox_cwd_roots_relative_at_runner_workspace(monkeypatch) -> 
 
     # No workspace set → falls back to the process cwd (prior behavior).
     monkeypatch.delenv("OMNIGENT_RUNNER_WORKSPACE", raising=False)
-    assert _resolve_sandbox_cwd(".") == process_cwd
+    assert _resolve_sandbox_cwd(".") == Path("/tmp").resolve(strict=False)
 
 
 @pytest.mark.parametrize("bypass", ["1", "true", "yes"])
@@ -8895,7 +8886,7 @@ _HOOK_CASES = [
     [*((*case, False) for case in _HOOK_CASES), (None, False, True, True)],
 )
 async def test_disabled_mcp_settings_launch_hook(
-    tmp_path, monkeypatch, active, saved, strict, hermetic, set_disabled_mcp_server
+    tmp_path, monkeypatch, active, saved, strict, hermetic
 ):
     from omnigent.inner.claude_sdk_executor import PreparedClaudeCli
     from tests._helpers.mcp_disabled_servers import (
@@ -8906,7 +8897,7 @@ async def test_disabled_mcp_settings_launch_hook(
 
     active = launch_activation(active)
 
-    from omnigent.mcp_disabled_servers import apply_claude_settings
+    from omnigent.mcp_disabled_servers import ServerKey, apply_claude_settings, set_disabled
 
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
     workspace = isolate_claude_settings(monkeypatch, tmp_path / "claude")
@@ -8923,7 +8914,7 @@ async def test_disabled_mcp_settings_launch_hook(
         )
     )
     if saved:
-        set_disabled_mcp_server("claude", "fixture")
+        set_disabled(ServerKey("claude", "fixture"), True)
     if strict:
         write_mcp_inheritance({"inherit": False, "allow": ["fixture"]})
     original = ' {"other": true} '
@@ -8989,13 +8980,13 @@ def test_disabled_mcp_init_server_names(data, expected):
 
 
 @pytest.mark.parametrize("active", [None, ["claude"]])
-async def test_disabled_mcp_sdk_init_reports_loaded_server(
-    tmp_path, monkeypatch, caplog, active, set_disabled_mcp_server
-):
+async def test_disabled_mcp_sdk_init_reports_loaded_server(tmp_path, monkeypatch, caplog, active):
     from claude_agent_sdk.types import SystemMessage as SDKSystemMessage
 
+    from omnigent.mcp_disabled_servers import ServerKey, set_disabled
+
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
-    set_disabled_mcp_server("claude", "fixture")
+    set_disabled(ServerKey("claude", "fixture"), True)
 
     class FakeSDK(_sdk_types()):
         class ClaudeSDKClient(_SDKClient):
@@ -9406,10 +9397,6 @@ async def test_parallel_safety_check_denials_share_one_retry_round() -> None:
     assert executor._clients["s"].safety_check_retries == 1
     # A denial after the round's backoff, from a step the stream has not shown yet,
     # starts a new round rather than joining the finished one for free.
-    # The wake-up can land a clock tick before the deadline (coarse Windows timers).
-    loop = asyncio.get_running_loop()
-    while loop.time() < executor._clients["s"].safety_check_backoff_until:
-        await asyncio.sleep(0.01)
     assert await denial("toolu_c") == {}
     assert executor._clients["s"].safety_check_failure is not None
 
