@@ -842,6 +842,14 @@ class SqlAlchemyProjectStore(ProjectStore):
                     if stored_factory is None
                     else {**client_config, FACTORY_CONFIG_KEY: stored_factory}
                 )
+                from omnigent.project_connections import CONNECTIONS_KEY, KEEP_STORED_CONNECTIONS
+
+                if (
+                    KEEP_STORED_CONNECTIONS.get()
+                    and CONNECTIONS_KEY not in full_config
+                    and stored_config.get(CONNECTIONS_KEY) is not None
+                ):
+                    full_config = {**full_config, CONNECTIONS_KEY: stored_config[CONNECTIONS_KEY]}
                 encoded_config = encode_config(full_config, seal=False)
                 if row.config != encoded_config:
                     row.config = encoded_config

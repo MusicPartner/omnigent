@@ -142,3 +142,26 @@ async def test_clients_cannot_set_the_routing_labels(
         )
     assert seeded.status_code == 400 and "server-owned" in seeded.text
     assert patched.status_code == 400 and "server-owned" in patched.text
+
+
+async def test_patch_with_the_feature_off_keeps_stored_connections(
+    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str
+) -> None:
+    """A config PATCH that omits connections keeps them when the feature is off; null clears."""
+    async with make_client("", False) as client:
+        created = await client.post(
+            "/v1/projects", json={"name": "p", "config": {"host_id": "h", **CODEX_PROJECT}}
+        )
+        project_id = created.json()["id"]
+        patched = await client.patch(f"/v1/projects/{project_id}", json={"config": {"icon": "x"}})
+        assert patched.status_code == 200, patched.text
+        stored = SqlAlchemyProjectStore(db_uri).get(project_id, user_id=None)
+        assert stored is not None and stored.config["connections"] == CODEX_PROJECT["connections"]
+        assert stored.config["icon"] == "x" and "host_id" not in stored.config
+
+        cleared = await client.patch(
+            f"/v1/projects/{project_id}", json={"config": {"connections": None}}
+        )
+        assert cleared.status_code == 200, cleared.text
+    stored = SqlAlchemyProjectStore(db_uri).get(project_id, user_id=None)
+    assert stored is not None and "connections" not in stored.config

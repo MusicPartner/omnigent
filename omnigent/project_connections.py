@@ -25,6 +25,7 @@ import asyncio
 import json
 import re
 from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard
@@ -43,6 +44,10 @@ if TYPE_CHECKING:
     from omnigent.stores.project_store import ProjectStore
 
 CONNECTIONS_KEY = "connections"
+
+#: Set for a project ``PATCH`` whose config omits ``connections``: the store's own
+#: update then keeps the stored value, in the transaction that writes the config.
+KEEP_STORED_CONNECTIONS: ContextVar[bool] = ContextVar("keep_stored_connections", default=False)
 SOURCE_HARNESS_NATIVE = "harness-native"
 SOURCE_MANAGED = "managed"
 #: Server config key: every new top-level session must name a project.
