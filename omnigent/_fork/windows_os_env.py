@@ -87,6 +87,18 @@ def _search_content(original: Any, module: Any) -> Any:
     return windows_content_search.wrap_search_content(original, module)
 
 
+def _delete_beneath(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_delete
+
+    return windows_os_delete.wrap_delete_beneath(original)
+
+
+def _read_regular_file_beneath(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.wrap_read_regular_file_beneath(original, module)
+
+
 def _stdout_response(original: Any, module: Any) -> Any:
     from omnigent.tools import windows_local
 
@@ -232,5 +244,23 @@ register(
         _powershell_argv,
         "9fb7cd720a298277",
         "run PowerShell without a profile or prompts, with plain-text errors",
+    )
+)
+register(
+    Patch(
+        _OS_ENV,
+        "_delete_beneath",
+        _delete_beneath,
+        "fae037731bd8dc06",
+        "delete through held no-follow handles; Windows lacks dir_fd",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "read_regular_file_beneath",
+        _read_regular_file_beneath,
+        "7a4ad9edf28bf0fc",
+        "read through held no-follow handles; Windows lacks dir_fd",
     )
 )

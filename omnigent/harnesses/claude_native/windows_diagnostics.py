@@ -12,30 +12,19 @@ handle" is the resolved directory ``Path``.
 
 from __future__ import annotations
 
-import ctypes
 import os
 import stat
-from ctypes import wintypes
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from omnigent import windows_reparse
 from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 from omnigent.inner.windows_private_path import protect_private_path
 from omnigent.native.windows_mux_shim import _ModuleProxy
 from omnigent.windows_reparse import is_link_or_reparse
 
 _POSIX_ONLY_FLAGS = ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")
-
-_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
-_GENERIC_READ = 0x80000000
-_GENERIC_WRITE = 0x40000000
-_SHARE_ALL = 0x7  # read | write | delete
-_CREATE_NEW = 1
-_OPEN_EXISTING = 3
-_FILE_ATTRIBUTE_NORMAL = 0x80
-_OPEN_REPARSE_POINT = 0x00200000
-_INVALID_HANDLE = ctypes.c_void_p(-1).value
 
 
 def open_directory(path: Path) -> Path:
@@ -62,32 +51,13 @@ def prepare_directory(path: Path) -> None:
 
 def _create_file_handle(path: Path, *, write: bool) -> int:
     """Open or create *path* without following a link; return a C runtime fd."""
-    import msvcrt
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
-    kernel.CreateFileW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        ctypes.c_void_p,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.HANDLE,
-    ]
-    kernel.CreateFileW.restype = wintypes.HANDLE
-    handle = kernel.CreateFileW(
-        str(path),
-        _GENERIC_WRITE if write else _GENERIC_READ,
-        _SHARE_ALL,
-        None,
-        _CREATE_NEW if write else _OPEN_EXISTING,
-        _FILE_ATTRIBUTE_NORMAL | _OPEN_REPARSE_POINT,
-        None,
+    return windows_reparse.create_file_fd(
+        path,
+        windows_reparse.GENERIC_WRITE if write else windows_reparse.GENERIC_READ,
+        windows_reparse.SHARE_ALL,
+        windows_reparse.CREATE_NEW if write else windows_reparse.OPEN_EXISTING,
+        windows_reparse.FILE_ATTRIBUTE_NORMAL | windows_reparse.FILE_FLAG_OPEN_REPARSE_POINT,
     )
-    if handle in (None, _INVALID_HANDLE):
-        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
-    flags = (os.O_WRONLY if write else os.O_RDONLY) | os.O_BINARY  # type: ignore[attr-defined]
-    return msvcrt.open_osfhandle(handle, flags)  # type: ignore[attr-defined]
 
 
 def open_file(directory: Path, filename: str) -> int:
@@ -100,11 +70,10 @@ def open_file(directory: Path, filename: str) -> int:
     os.lstat(path)
     fd = _create_file_handle(path, write=False)
     info = os.fstat(fd)
-    attributes = getattr(info, "st_file_attributes", 0)
     if (
         not stat.S_ISREG(info.st_mode)
         or info.st_nlink != 1
-        or attributes & _FILE_ATTRIBUTE_REPARSE_POINT
+        or windows_reparse.is_reparse_stat(info)
     ):
         os.close(fd)
         raise OSError("Diagnostic input is not an owned regular file")

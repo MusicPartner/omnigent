@@ -2730,6 +2730,82 @@ MARKER_ENTRIES = (
     ),
 )
 
+# tests/runner/test_environment_filesystem.py, which the Windows stable subset runs whole
+_ENV_FS = "tests/runner/test_environment_filesystem.py::"
+_POSIX_ABSOLUTE_URL = (
+    "builds the absolute URL as '/' plus a POSIX path; a Windows drive path becomes '/C:...', "
+    "which the runner treats as outside the session's reach"
+)
+_CRLF_FIXTURE = (
+    "writes the fixture with Path.write_text, which stores CRLF on Windows, "
+    "then compares LF content"
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_ENV_FS}test_delete_refused_by_permissions_is_403",
+        "posix_only",
+        "seals the parent with chmod(0o500), which does not stop deletes on Windows",
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_delete_unlistable_nonempty_directory_is_not_treated_as_empty",
+        "posix_only",
+        f"denies listing with chmod(0o000), which Windows ignores, and {_POSIX_ABSOLUTE_URL}",
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_absolute_delete_without_exit_status_is_a_failure",
+        "posix_only",
+        f"fakes a failed POSIX rm command and {_POSIX_ABSOLUTE_URL}",
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_write_outside_workspace_accepted_for_an_unconfined_environment",
+        "posix_only",
+        _POSIX_ABSOLUTE_URL,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_edit_and_delete_outside_workspace_round_trip",
+        "posix_only",
+        _POSIX_ABSOLUTE_URL,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_read_file_content_has_no_agent_line_cap",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_multi_repo_routes_bind_session_git_and_preserve_repository_metadata",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_intent_to_add_file_is_listed_and_diffed_as_created",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_default_read_still_follows_a_symlink_into_a_read_grant",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env_grant_reach.py::test_delete_under_a_searchable_unreadable_directory",
+        "posix_only",
+        "makes the parent search-only with chmod(0o300), which Windows ignores",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env_grant_reach.py::test_delete_refused_by_permissions_is_not_reported_missing",
+        "posix_only",
+        "seals the parent with chmod(0o500), which does not stop deletes on Windows",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env_grant_reach.py::test_delete_refuses_when_safe_traversal_is_unavailable",
+        "posix_only",
+        "fails os.open inside upstream's dir_fd walker, which Windows replaces "
+        "(tests/inner/test_os_env_delete_windows.py)",
+    ),
+)
+
 # Upstream timing tests that fail about once in ten runs on Windows when process shutdown is
 # slow. Non-strict xfail keeps a pass a pass and stops one slow run from failing the sweep.
 if sys.platform == "win32":

@@ -1,13 +1,22 @@
-"""Windows probe transport and absolute-path rule for the environment filesystem."""
+"""Windows probe transport, absolute-path rule and no-follow reads for environment files."""
 
 from __future__ import annotations
 
 import functools
 import os
+import stat
 import sys
+from pathlib import Path
 from typing import Any
 
 from omnigent.runner.python_probe import ScriptCommand, windows_python_argv
+from omnigent.windows_reparse import (
+    FILE_READ_ATTRIBUTES,
+    GENERIC_READ,
+    hold_directories,
+    is_reparse_stat,
+    open_handle,
+)
 
 
 def _probe_argv(script: str) -> list[str]:
@@ -63,3 +72,55 @@ def wrap_is_absolute_request(original: Any, module: Any) -> Any:
         return result
 
     return is_absolute_request
+
+
+def read_regular_file_beneath(root: Path, rel: str, max_bytes: int) -> bytes | None:
+    """Read at most ``max_bytes + 1`` bytes of the regular file *root*/*rel* (Windows form).
+
+    Same contract as upstream ``environment_filesystem.read_regular_file_beneath``:
+    neither *root* nor any component below it may be a link, junction or other
+    reparse point, and *rel* may not step outside *root*. The directories stay
+    held while the file is opened, so none can be swapped in between.
+
+    :param root: Absolute, resolved directory, e.g. a workspace root.
+    :param rel: ``/``-separated path relative to *root*, e.g. ``"src/main.py"``.
+    :param max_bytes: Read cap; one more byte is read so callers see overflow.
+    :returns: The bytes read, or ``None`` when the path is unsafe, not a regular
+        file or unreadable.
+    """
+    parts = rel.split("/")
+    # A backslash or drive colon would let pathlib re-root or split a component.
+    if any(part in ("", ".", "..") or "\\" in part or ":" in part for part in parts):
+        return None
+    try:
+        with hold_directories(root, parts[:-1], follow_base=False) as parent:
+            fd = open_handle(parent / parts[-1], GENERIC_READ | FILE_READ_ATTRIBUTES)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or is_reparse_stat(info):
+            return None
+        chunks: list[bytes] = []
+        remaining = max_bytes + 1
+        while remaining > 0 and (chunk := os.read(fd, remaining)):
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def wrap_read_regular_file_beneath(original: Any, module: Any) -> Any:
+    """Route ``read_regular_file_beneath`` to the held-handle form on Windows."""
+
+    @functools.wraps(original)
+    def wrapper(root: Path, rel: str, max_bytes: int) -> bytes | None:
+        if module.IS_WINDOWS:
+            return read_regular_file_beneath(root, rel, max_bytes)
+        result: bytes | None = original(root, rel, max_bytes)
+        return result
+
+    return wrapper
