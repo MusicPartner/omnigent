@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-370 patches on 147 upstream modules.
+369 patches on 147 upstream modules.
 
 ## `omnigent._platform`
 
@@ -110,7 +110,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_write_private_file` | `windows_claude_bridge.py` | retry a bridge state replace while another process holds the file open |
 | `ensure_claude_workspace_trusted` | `windows_claude_bridge.py` | serialise trust writes so concurrent starts keep every --add-dir entry |
 | `_wait_for_claude_prompt_ready` | `windows_claude_bridge.py` | log the screen when a panel keeps covering the input box |
-| `augment_claude_args` | `windows_claude_bridge.py` | merge a project-routed launch's --settings files into Omnigent's settings |
 | `_claude_pane_state` | `windows_claude_bridge.py` | report no exit status for a dead pane: psmux's field is a placeholder |
 
 ## `omnigent.harnesses.claude_native.caller_settings`
