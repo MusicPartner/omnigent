@@ -30,6 +30,7 @@ from omnigent.db.envelope import EnvelopeCipherUnavailableError, EnvelopeDecodeE
 from omnigent.entities import Project
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.factory.project_settings import factory_enabled, project_config_view
+from omnigent.project_connections import connections_enabled
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.server.routes._session_create_validation import (
@@ -392,7 +393,11 @@ def create_projects_router(
                 ):
                     await _validate_factory_runtime(request, user_id, body.config)
                 expected_runtime_config = current.config
-        before = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        before = (
+            await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+            if connections_enabled(request)
+            else None
+        )
         update_kwargs: dict[str, Any] = {
             "user_id": user_id,
             "name": body.name,
