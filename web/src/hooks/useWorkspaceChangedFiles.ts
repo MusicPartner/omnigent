@@ -37,6 +37,7 @@ import { isTempConvId } from "@/lib/tempConversationId";
 import {
   isAbsoluteHostLocation,
   isWindowsAbsolutePath,
+  isWindowsDriveRoot,
   resolveWindowsChatPath,
   uncBrowseSegment,
   windowsParentLocation,
@@ -761,9 +762,8 @@ export function finderQueryPrefix(location: string): string {
 export function joinBrowseLocation(location: string, relative: string): string {
   if (!relative) return location;
   if (!location) return relative;
-  return location === "/" || /^[A-Za-z]:\/$/.test(location)
-    ? `${location}${relative}`
-    : `${location}/${relative}`;
+  if (isWindowsDriveRoot(location)) return `${location}${relative}`;
+  return location === "/" ? `/${relative}` : `${location}/${relative}`;
 }
 
 /**
@@ -1242,15 +1242,17 @@ export function useWorkspaceFileExists(
   // Parent of a root-level file (no slash) is "" — the workspace root
   // listing. For an absolute candidate the parent keeps its leading slash
   // ("/etc/hosts" → "/etc", "/foo" → "/") so the fetch routes via base=host.
-  const parentDir = candidate
-    ? isWindowsAbsolutePath(candidate)
-      ? windowsParentLocation(candidate)
-      : candidate.startsWith("/")
-        ? candidate.slice(0, candidate.lastIndexOf("/")) || "/"
-        : candidate.includes("/")
-          ? candidate.slice(0, candidate.lastIndexOf("/"))
-          : ""
+  const posixParentDir = candidate
+    ? candidate.startsWith("/")
+      ? candidate.slice(0, candidate.lastIndexOf("/")) || "/"
+      : candidate.includes("/")
+        ? candidate.slice(0, candidate.lastIndexOf("/"))
+        : ""
     : null;
+  const parentDir =
+    candidate && isWindowsAbsolutePath(candidate)
+      ? windowsParentLocation(candidate)
+      : posixParentDir;
   const query = useQuery({
     // Distinct prefix from `useWorkspaceDirectory` ("workspace-dir") because
     // this query tolerates 404 and that one throws — they must not share a
