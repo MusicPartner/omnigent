@@ -271,3 +271,46 @@ def test_every_windows_collection_error_module_has_a_recorded_reason() -> None:
     for module in registry._WINDOWS_COLLECTION_ERRORS:
         assert module in entries, f"{module} is skipped at collection without a recorded reason"
         assert entries[module].reason.strip()
+
+
+@pytest.mark.parametrize("key", sorted(registry._UPSTREAM_FIXTURE_REPLACEMENTS))
+def test_every_fixture_replacement_names_a_real_upstream_fixture(key: tuple[str, str]) -> None:
+    path, name = key
+    assert name in _defined_names(REPO_ROOT / path), f"fixture is gone: {path}::{name}"
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_fixture_setup_swaps_only_listed_upstream_fixtures_on_windows(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    original = object()
+    listed = SimpleNamespace(
+        baseid="tests/runtime/harnesses/test_executor_adapter.py",
+        argname="short_tmp_parent",
+        func=original,
+    )
+    other_file = SimpleNamespace(
+        baseid="tests/runtime/harnesses/test_other.py", argname="short_tmp_parent", func=original
+    )
+    monkeypatch.setattr(registry.sys, "platform", platform)
+    for fixturedef in (listed, other_file):
+        hook = registry.pytest_fixture_setup(fixturedef, None)  # type: ignore[arg-type]
+        next(hook)
+        with pytest.raises(StopIteration):
+            hook.send(None)
+
+    expected = registry._short_tmp_parent_in_system_tempdir if platform == "win32" else original
+    assert listed.func is expected
+    assert other_file.func is original
+
+
+def test_short_tmp_parent_replacement_is_created_and_removed() -> None:
+    import tempfile
+
+    fixture = registry._short_tmp_parent_in_system_tempdir()
+    parent = next(fixture)
+    assert parent.is_dir()
+    assert parent.parent == Path(tempfile.gettempdir())
+    with pytest.raises(StopIteration):
+        next(fixture)
+    assert not parent.exists()
