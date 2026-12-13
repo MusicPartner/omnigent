@@ -314,6 +314,48 @@ def test_the_host_process_hooks_sit_on_its_hello_and_connection_frame_methods() 
     asyncio.run(process._dispatch_host_frame(object(), host.HostCentralSettingsFrame({})))
 
 
+class _SettingsTunnel:
+    """A tunnel that delivers one central settings frame after the hello, then closes."""
+
+    def __init__(self, frame: str) -> None:
+        self.frames = [frame]
+        self.privacy_at_send: list[object] = []
+
+    async def send(self, data: str) -> None:
+        self.privacy_at_send.append(state.central_value("outbound_privacy"))
+
+    async def recv(self) -> str:
+        if self.frames:
+            return self.frames.pop()
+        raise ConnectionError("test disconnect")
+
+
+async def test_the_host_receive_loop_forgets_at_hello_and_applies_the_servers_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-hook ``_encode_frame`` / ``_raise_connection_error_from_raw`` if this fails.
+
+    ``HostProcess._serve_frames`` is not fingerprinted; the central settings ride on
+    the hello's encode and on the receive loop's connection-frame check.
+    """
+    from omnigent.host import connect
+    from omnigent.host.identity import HostIdentity
+
+    state.apply_host_values({"outbound_privacy": False})
+    process = connect.HostProcess(
+        identity=HostIdentity(host_id="host_central", name="central-test"),
+        server_url="http://localhost:8000",
+    )
+    monkeypatch.setattr(process, "_start_capability_discovery", lambda: None)
+    tunnel = _SettingsTunnel(_settings_frame({"outbound_privacy": True}))
+
+    with pytest.raises(ConnectionError, match="test disconnect"):
+        await process._serve_frames(tunnel)  # type: ignore[arg-type]
+
+    assert tunnel.privacy_at_send[0] is None, "kept values must be forgotten before the hello"
+    assert state.central_value("outbound_privacy") is True, "the receive loop must apply the frame"
+
+
 def test_a_host_is_pushed_the_values_only_when_it_advertises_the_capability() -> None:
     central = _serve(
         {"outbound_privacy": _row(ENFORCED, True)},
