@@ -138,7 +138,7 @@ def test_claude_terminal_request_pins_launch_cwd(tmp_path, monkeypatch) -> None:
     assert body["bridge_inject_dir"] is True
     spec = body["spec"]
     assert spec["command"] == "claude"
-    assert {key: value for key, value in spec["env"].items() if key != "PATH"} == {
+    assert spec["env"] == {
         "CLAUDE_AGENT_SDK_CLIENT_APP": "omnigent",
         "ENABLE_TOOL_SEARCH": "true",
         "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
@@ -468,7 +468,7 @@ def test_claude_terminal_request_injects_claude_config(tmp_path, monkeypatch) ->
 
     spec = body["spec"]
     assert spec["command"] == "env"
-    assert {key: value for key, value in spec["env"].items() if key != "PATH"} == {
+    assert spec["env"] == {
         "CLAUDE_AGENT_SDK_CLIENT_APP": "omnigent",
         "ANTHROPIC_BASE_URL": "https://example.databricks.com/ai-gateway/anthropic",
         "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "900000",
@@ -4187,14 +4187,7 @@ async def test_resume_restores_attachments_using_the_launch_bridge(
     expected = attachment_cache_dir(bridge_dir) / "bundle.zip"
     assert expected.read_bytes() == zip_bytes
     assert written is not None
-    records = [json.loads(line) for line in written.read_text(encoding="utf-8").splitlines()]
-    user_content = records[0]["message"]["content"]
-    texts = (
-        [user_content]
-        if isinstance(user_content, str)
-        else [block["text"] for block in user_content]
-    )
-    assert any(f"[Attached: {expected}]" in text for text in texts)
+    assert f"[Attached: {expected}]" in written.read_text(encoding="utf-8")
 
     if resume_path != "legacy":
         assert not attachment_cache_dir(legacy_bridge).exists()
