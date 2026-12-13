@@ -434,6 +434,7 @@ jobs:
           tests/inner/test_acp_executor_windows.py
           tests/server/routes/test_session_delete_stops_runner.py
           tests/tools/test_windows_shell_tool.py
+          tests/tools/builtins/test_load_skill.py
           tests/host/test_windows_worktree_release.py
           tests/dev/test_prepare_checkout.py
           tests/cli/test_host_daemon_env_windows.py
@@ -456,6 +457,7 @@ jobs:
           tests/stores/test_local_artifact_store_concurrency_fork.py
           tests/runner/test_transient_failure_logging_fork.py
           tests/runner/test_windows_agent_bundle_fork.py
+          tests/runner/test_claude_terminal_launch_env_windows.py
           tests/server/routes/test_mcp_declined_retry_fork.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
@@ -987,6 +989,7 @@ jobs:
           tests/inner/test_acp_executor_windows.py
           tests/server/routes/test_session_delete_stops_runner.py
           tests/tools/test_windows_shell_tool.py
+          tests/tools/builtins/test_load_skill.py
           tests/host/test_windows_worktree_release.py
           tests/dev/test_prepare_checkout.py
           tests/cli/test_host_daemon_env_windows.py
@@ -1009,6 +1012,7 @@ jobs:
           tests/stores/test_local_artifact_store_concurrency_fork.py
           tests/runner/test_transient_failure_logging_fork.py
           tests/runner/test_windows_agent_bundle_fork.py
+          tests/runner/test_claude_terminal_launch_env_windows.py
           tests/server/routes/test_mcp_declined_retry_fork.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py

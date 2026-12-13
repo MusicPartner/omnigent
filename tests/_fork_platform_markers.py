@@ -2728,6 +2728,35 @@ MARKER_ENTRIES = (
         "posix_only",
         "asserts a forward-slash ~/.omnigent display path; Windows keeps backslashes",
     ),
+    MarkerEntry(
+        "tests/runner/test_app_claude_native_launch_args.py::"
+        "test_claude_terminal_launch_env_expands_the_pane_locale_default",
+        "posix_only",
+        "the pane adds its UTF-8 locale default only off Windows (_apply_utf8_locale_default)",
+    ),
+    MarkerEntry(
+        "tests/runner/test_app_claude_native_launch_args.py::"
+        "test_claude_terminal_env_unsets_tmux_for_bash_tool_commands",
+        "posix_only",
+        "sources the tmux-scrub env file through a POSIX bash; Windows bash.exe can be the "
+        "WSL launcher, which cannot read a Windows path",
+    ),
+    *(
+        MarkerEntry(
+            "tests/runner/test_app_claude_native_launch_args.py::"
+            "test_auto_create_claude_terminal_seeds_env_chdir_with_relative_config_dir"
+            f"[{case}]",
+            "posix_only",
+            "asserts the trust key as str(resolve()); Windows keys projects by as_posix() "
+            "(tests/runner/test_claude_terminal_launch_env_windows.py)",
+        )
+        for case in (
+            "relative-config",
+            "empty-config",
+            "wrapped-user-scopes",
+            "direct-user-scopes",
+        )
+    ),
 )
 
 # Upstream timing tests that fail about once in ten runs on Windows when process shutdown is

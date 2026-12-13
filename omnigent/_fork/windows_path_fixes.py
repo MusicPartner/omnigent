@@ -53,6 +53,10 @@ def _clone_hooks_path(original: Any, module: Any) -> Any:
     return _fixes().wrap_git_clone_hooks_path(original, module)
 
 
+def _skill_resource_paths(original: Any, module: Any) -> Any:
+    return _fixes().wrap_skill_resource_paths(original)
+
+
 _PATCHES = [
     (
         "omnigent.server.routes._workspace_validation",
@@ -130,6 +134,13 @@ _PATCHES = [
         _clone_hooks_path,
         "7f6d84effadfd43c",
         "use the platform null device for the clone's core.hooksPath",
+    ),
+    (
+        "omnigent.tools.builtins.load_skill",
+        "list_skill_resources",
+        _skill_resource_paths,
+        "9733eefd73e9a452",
+        "list skill resources with '/' separators on Windows, as read_skill_file documents",
     ),
     (
         "omnigent.host.git_worktree",
