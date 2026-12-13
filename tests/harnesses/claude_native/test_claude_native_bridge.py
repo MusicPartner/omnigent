@@ -90,10 +90,6 @@ from tests._helpers.live_server import terminate_process
 from tests._helpers.native_bridge import isolated_subprocess_bridge_root, write_dead_owner_marker
 from tests._helpers.stdio_jsonrpc import read_json_line, write_json_line
 
-_TEST_TMUX_SOCKET_PATH = (
-    Path("C:/tmp/example/tmux.sock") if os.name == "nt" else Path("/tmp/example/tmux.sock")
-)
-
 
 @pytest.fixture(autouse=True)
 def _trust_tmp_bridge_parent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -346,9 +342,6 @@ def test_prepare_bridge_dir_restricts_filesystem_permissions(
     design doc §12 the dir must be 0o700 and bearer files 0o600. A
     regression here would be invisible without an explicit stat assertion.
     """
-    if os.name == "nt":
-        pytest.skip("POSIX mode bits are not the Windows ACL contract")
-
     import stat
 
     monkeypatch.setattr("omnigent.harnesses.claude_native.bridge._TRUSTED_PARENT", tmp_path)
@@ -385,9 +378,6 @@ def test_prepare_bridge_dir_refuses_symlinked_ancestor(
     attacker controls. A regression that removes the validation — or
     swaps it back to plain mkdir — would let this attack succeed.
     """
-    if os.name == "nt":
-        pytest.skip("requires POSIX symlink privileges")
-
     # Layout: tmp_path is the trusted parent. Place a "claude-native"
     # symlink that points at a separate attacker-controlled directory
     # before any prepare_bridge_dir() call runs.
@@ -2255,21 +2245,21 @@ def test_read_transcript_items_from_offset_skips_existing_prefix(
         + "\n"
         for index in range(100)
     )
-    with transcript_path.open("w", encoding="utf-8", newline="") as handle:
-        handle.write(
-            prefix
-            + json.dumps(
-                {
-                    "type": "assistant",
-                    "uuid": "assistant-new",
-                    "message": {
-                        "role": "assistant",
-                        "content": [{"type": "text", "text": "new output"}],
-                    },
-                }
-            )
-            + "\n"
+    transcript_path.write_text(
+        prefix
+        + json.dumps(
+            {
+                "type": "assistant",
+                "uuid": "assistant-new",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "new output"}],
+                },
+            }
         )
+        + "\n",
+        encoding="utf-8",
+    )
     prefix_offset = len(prefix.encode("utf-8"))
     _fail_if_path_reads_before_offset(monkeypatch, transcript_path, prefix_offset)
 
@@ -2922,20 +2912,20 @@ def test_read_transcript_line_cursor_migration_preserves_legacy_source_ids(
         )
         + "\n"
     )
-    with transcript_path.open("w", encoding="utf-8", newline="") as handle:
-        handle.write(
-            first_record
-            + json.dumps(
-                {
-                    "type": "assistant",
-                    "message": {
-                        "role": "assistant",
-                        "content": [{"type": "text", "text": "new output"}],
-                    },
-                }
-            )
-            + "\n"
+    transcript_path.write_text(
+        first_record
+        + json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "new output"}],
+                },
+            }
         )
+        + "\n",
+        encoding="utf-8",
+    )
 
     migrated = claude_native_bridge.read_transcript_items_since_with_position(
         transcript_path,
@@ -3238,8 +3228,10 @@ def test_read_hook_events_from_offset_skips_existing_prefix(
     prefix = "".join(
         json.dumps({"payload": {"hook_event_name": "SessionStart"}}) + "\n" for _index in range(50)
     )
-    with hooks_path.open("w", encoding="utf-8", newline="") as handle:
-        handle.write(prefix + json.dumps({"payload": {"hook_event_name": "Stop"}}) + "\n")
+    hooks_path.write_text(
+        prefix + json.dumps({"payload": {"hook_event_name": "Stop"}}) + "\n",
+        encoding="utf-8",
+    )
     prefix_offset = len(prefix.encode("utf-8"))
     _fail_if_path_reads_before_offset(monkeypatch, hooks_path, prefix_offset)
 
@@ -4593,9 +4585,6 @@ def test_generated_claude_subprocesses_pin_runner_tmpdir(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """MCP and Python hooks use the temp root that created the bridge."""
-    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", False)
-    monkeypatch.setattr("omnigent.native.shell.IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
     runner_tmpdir = tmp_path / "runner-tmp"
     bridge_dir = (
         runner_tmpdir
@@ -4736,9 +4725,8 @@ def test_augment_claude_args_materializes_api_key_helper(
     assert all("sk-sentinel-do-not-use" not in arg for arg in args)
     assert settings["apiKeyHelper"] == api_key_helper
     assert settings_path.parent == bridge_dir
-    if os.name != "nt":
-        assert bridge_dir.stat().st_mode & 0o777 == 0o700
-        assert settings_path.stat().st_mode & 0o777 == 0o600
+    assert bridge_dir.stat().st_mode & 0o777 == 0o700
+    assert settings_path.stat().st_mode & 0o777 == 0o600
 
 
 def test_augment_claude_args_threads_model_overrides_into_settings(tmp_path: Path) -> None:
@@ -5764,15 +5752,10 @@ def test_augment_claude_args_registers_permission_command_hook(
     assert "--conversation-url" not in session_start_command
     assert "conv_abc" not in session_start_command
     assert "companyAnnouncements" not in settings
-    # statusLine is intentionally injected (it's the only place Claude Code
-    # surfaces ``context_window`` on stdin). POSIX captures a raw file for the
-    # forwarder; Windows invokes the equivalent stdlib wrapper directly.
-    status_command = settings["statusLine"]["command"]
-    assert (
-        "context_raw.json" in status_command
-        if os.name != "nt"
-        else "omnigent.harnesses.claude_native.status" in status_command
-    )
+    # statusLine is now intentionally injected (it's the only place
+    # Claude Code surfaces ``context_window`` on stdin); ensure it
+    # captures to the raw file our forwarder normalizes.
+    assert "context_raw.json" in settings["statusLine"]["command"]
 
 
 def test_augment_claude_args_registers_user_prompt_submit_policy_hook(
@@ -5871,12 +5854,7 @@ def test_augment_claude_args_keeps_permission_hook_without_launch_session_id(
     session_start_command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
     assert "--conversation-url" not in session_start_command
     assert "companyAnnouncements" not in settings
-    status_command = settings["statusLine"]["command"]
-    assert (
-        "context_raw.json" in status_command
-        if os.name != "nt"
-        else "omnigent.harnesses.claude_native.status" in status_command
-    )
+    assert "context_raw.json" in settings["statusLine"]["command"]
 
 
 @pytest.mark.parametrize("diagnostics_enabled", [False, True], ids=["disabled", "enabled"])
@@ -6010,18 +5988,17 @@ def test_write_tmux_target_persists_socket_and_target(tmp_path: Path) -> None:
     """
     bridge_dir = tmp_path / "bridge"
     before = time.time()
-    socket_path = _TEST_TMUX_SOCKET_PATH
 
     write_tmux_target(
         bridge_dir,
-        socket_path=socket_path,
+        socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
         pid=12345,
     )
     after = time.time()
 
     payload = json.loads((bridge_dir / "tmux.json").read_text(encoding="utf-8"))
-    assert payload["socket_path"] == str(socket_path)
+    assert payload["socket_path"] == "/tmp/example/tmux.sock"
     assert payload["tmux_target"] == "claude:0.0"
     assert payload["pid"] == 12345
     assert before <= payload["updated_at"] <= after
@@ -6105,13 +6082,11 @@ _LEAVE_COPY_MODE = ["copy-mode", "-q", "-t", "claude:0.0", ";"]
         "large",
     ],
 )
-@pytest.mark.parametrize("windows", [False, True], ids=["tmux", "psmux"])
 def test_inject_user_message_pastes_content_then_submits(
     content: str,
     expected_payload: bytes,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    windows: bool,
 ) -> None:
     """
     Every message is delivered as one bracketed paste, then a separate Enter.
@@ -6125,18 +6100,13 @@ def test_inject_user_message_pastes_content_then_submits(
     regresses to send-keys argv delivery, drops the trailing Enter, or
     stops clearing the stale buffer.
     """
-    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", windows)
-    # The argv below names the bare program; resolving the installed psmux is tested elsewhere.
-    monkeypatch.setattr("omnigent.native.mux.psmux_on_path", lambda: None)
     monkeypatch.setattr("omnigent.harnesses.claude_native.bridge._TRUSTED_PARENT", tmp_path)
     bridge_dir = tmp_path / "bridge"
-    socket_path = _TEST_TMUX_SOCKET_PATH
     write_tmux_target(
         bridge_dir,
-        socket_path=socket_path,
+        socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
 
     captured: list[list[str]] = []
     loaded_payloads: list[bytes] = []
@@ -6189,22 +6159,19 @@ def test_inject_user_message_pastes_content_then_submits(
     # left as \n (not CR) is the anthropics/claude-code#52126 collapse.
     assert loaded_payloads == [expected_payload]
     assert load[:6] == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         "load-buffer",
         "-b",
         "omnigent-paste",
     ]
-    assert load[6:-1] == (["-t", "claude:0.0"] if windows else [])
-    assert Path(load[-1]).parent == bridge_dir
-    assert not Path(load[-1]).exists()
     # -p (bracketed-paste markers) dropped = newlines submit per-line in
     # the TUI; -d dropped = stale buffer copies accumulate server-side.
     assert paste == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         "paste-buffer",
         "-p",
         "-d",
@@ -6214,9 +6181,9 @@ def test_inject_user_message_pastes_content_then_submits(
         "claude:0.0",
     ]
     assert submit == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         *_LEAVE_COPY_MODE,
         "send-keys",
         "-t",
@@ -6268,43 +6235,6 @@ def test_paste_file_is_removed_when_payload_write_fails(
     assert len(created_paths) == 1
     assert not created_paths[0].exists()
     run_tmux.assert_not_called()
-
-
-@pytest.mark.parametrize("windows", [False, True], ids=["tmux", "psmux"])
-@pytest.mark.parametrize("failed_command", ["load-buffer", "paste-buffer"])
-def test_inject_user_message_buffer_failure_cleans_file_without_submitting(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    windows: bool,
-    failed_command: str,
-) -> None:
-    """A failed buffer operation cannot submit a partial or stale draft."""
-    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", windows)
-    monkeypatch.setattr(claude_native_bridge, "_TRUSTED_PARENT", tmp_path)
-    bridge_dir = tmp_path / "bridge"
-    write_tmux_target(bridge_dir, socket_path=_TEST_TMUX_SOCKET_PATH, tmux_target="claude:0.0")
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
-    commands: list[list[str]] = []
-
-    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
-        del kwargs
-        if "capture-pane" in cmd:
-            return SimpleNamespace(returncode=0, stdout=_composer_pane(), stderr="")
-        commands.append(cmd)
-        if cmd[3] == "load-buffer":
-            # v0.23 payload encoding: no trailing CR for content without a trailing backslash.
-            assert Path(cmd[-1]).read_bytes() == b"hello"
-        failed = cmd[3] == failed_command
-        return SimpleNamespace(returncode=int(failed), stdout="", stderr="buffer failed")
-
-    monkeypatch.setattr("subprocess.run", fake_run)
-    with pytest.raises(RuntimeError, match="buffer failed"):
-        inject_user_message(bridge_dir, content="hello")
-
-    assert not any(cmd[-1] == "Enter" for cmd in commands)
-    assert list(bridge_dir.glob("paste_*.bin")) == []
-    if failed_command == "load-buffer":
-        assert not any(cmd[3] == "paste-buffer" for cmd in commands)
 
 
 @pytest.mark.parametrize(
@@ -6383,10 +6313,9 @@ def test_inject_user_message_escapes_unsupported_slash_command_payload(
     space so Claude Code treats them as user text.
     """
     bridge_dir = tmp_path / "bridge"
-    socket_path = _TEST_TMUX_SOCKET_PATH
     write_tmux_target(
         bridge_dir,
-        socket_path=socket_path,
+        socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
 
@@ -7590,10 +7519,9 @@ def test_inject_control_key_sends_named_keystroke(
     web control silently does nothing.
     """
     bridge_dir = tmp_path / "bridge"
-    socket_path = _TEST_TMUX_SOCKET_PATH
     write_tmux_target(
         bridge_dir,
-        socket_path=socket_path,
+        socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
 
@@ -7625,9 +7553,9 @@ def test_inject_control_key_sends_named_keystroke(
     # Enter or extra key was appended; if 0, the call was skipped.
     assert len(captured) == 1, f"Expected 1 tmux send-keys call, got {len(captured)}."
     assert captured[0] == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         *_LEAVE_COPY_MODE,
         "send-keys",
         "-t",
@@ -7707,10 +7635,9 @@ def test_kill_session_issues_kill_session_on_target(
     is the only thing that ends the ``claude`` process.
     """
     bridge_dir = tmp_path / "bridge"
-    socket_path = _TEST_TMUX_SOCKET_PATH
     write_tmux_target(
         bridge_dir,
-        socket_path=socket_path,
+        socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="main",
     )
 
@@ -7743,9 +7670,9 @@ def test_kill_session_issues_kill_session_on_target(
     # name, it's the interrupt path and wouldn't terminate the pane.
     assert len(captured) == 1, f"Expected 1 tmux kill-session call, got {len(captured)}."
     assert captured[0] == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         "kill-session",
         "-t",
         "main",
@@ -7926,10 +7853,9 @@ def test_inject_slash_command_clears_draft_pastes_literal_then_enter(
     draft still gets the single blind submit.
     """
     bridge_dir = tmp_path / "bridge"
-    socket_path = _TEST_TMUX_SOCKET_PATH
     write_tmux_target(
         bridge_dir,
-        socket_path=socket_path,
+        socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
 
@@ -7953,11 +7879,6 @@ def test_inject_slash_command_clears_draft_pastes_literal_then_enter(
 
     monkeypatch.setattr("subprocess.run", _fake_run)
     monkeypatch.setattr(claude_native_bridge, "time", _VirtualClock())
-    monkeypatch.setattr(
-        claude_native_bridge,
-        "_wait_for_claude_prompt_ready",
-        lambda *_args, **_kwargs: None,
-    )
     claude_native_bridge.inject_slash_command(bridge_dir, command="/effort high")
 
     # Four keystroke calls in order: Space, composer clear, literal paste,
@@ -7970,9 +7891,9 @@ def test_inject_slash_command_clears_draft_pastes_literal_then_enter(
     refocus, clear, paste, submit = keystrokes
     assert refocus[-1] == "Space"
     assert clear == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         *_LEAVE_COPY_MODE,
         "send-keys",
         "-l",
@@ -7981,9 +7902,9 @@ def test_inject_slash_command_clears_draft_pastes_literal_then_enter(
         _CLEAR_ONE_ROW_COMPOSER,
     ]
     assert paste == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         *_LEAVE_COPY_MODE,
         "send-keys",
         "-l",
@@ -7992,9 +7913,9 @@ def test_inject_slash_command_clears_draft_pastes_literal_then_enter(
         "/effort high",
     ]
     assert submit == [
-        "psmux" if claude_native_bridge.IS_WINDOWS else "tmux",
+        "tmux",
         "-S",
-        str(socket_path),
+        "/tmp/example/tmux.sock",
         *_LEAVE_COPY_MODE,
         "send-keys",
         "-t",
@@ -11194,9 +11115,9 @@ def _redirect_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> Path:
     """
     Point ``Path.home()`` (and thus ``~/.claude.json``) at a temp dir.
 
-    ``Path.home()`` resolves ``~`` via ``$HOME`` on POSIX and
-    ``%USERPROFILE%`` on Windows, so set both names before checking the
-    resolved path.
+    ``Path.home()`` resolves ``~`` via ``$HOME`` on POSIX, so setting the
+    env var redirects the helper's reads/writes to *home* without
+    patching any production internals.
 
     :param monkeypatch: Pytest monkeypatch fixture.
     :param home: Temp directory to use as the fake home, e.g.
@@ -11205,19 +11126,11 @@ def _redirect_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> Path:
     """
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
     # Inherited selectors would move Claude's global config elsewhere.
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_CUSTOM_OAUTH_URL", raising=False)
     assert Path.home() == home  # guards against env-resolution surprises
     return home / ".claude.json"
-
-
-def _symlink_or_skip(link: Path, target: Path, *, target_is_directory: bool = False) -> None:
-    try:
-        link.symlink_to(target, target_is_directory=target_is_directory)
-    except OSError as exc:
-        pytest.skip(f"symlink creation is unavailable: {exc}")
 
 
 def test_ensure_trusted_creates_config_when_missing(
@@ -11252,10 +11165,10 @@ def test_ensure_trusted_creates_config_when_missing(
     assert data["hasSeenAutoDefaultNudge"] is True
     # Per-directory trust gate, keyed by the RESOLVED absolute path —
     # without this Claude shows "Do you trust the files in this folder?".
-    assert data["projects"][workspace.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+    assert data["projects"][str(workspace.resolve())]["hasTrustDialogAccepted"] is True
     # Without this Claude 2.1.326+ asks "Adding a new directory", and Escape exits.
-    assert data["projects"][added_dir.resolve().as_posix()]["hasTrustDialogAccepted"] is True
-    assert (tmp_path / "bridge-link" / "agent-skills").as_posix() not in data["projects"]
+    assert data["projects"][str(added_dir.resolve())]["hasTrustDialogAccepted"] is True
+    assert str(tmp_path / "bridge-link" / "agent-skills") not in data["projects"]
 
 
 def test_ensure_trusted_declines_auto_default_question_for_onboarded_user(
@@ -11276,7 +11189,7 @@ def test_ensure_trusted_declines_auto_default_question_for_onboarded_user(
     existing = {
         "oauthAccount": {"emailAddress": "user@example.com"},
         "hasCompletedOnboarding": True,
-        "projects": {workspace.resolve().as_posix(): {"hasTrustDialogAccepted": True}},
+        "projects": {str(workspace.resolve()): {"hasTrustDialogAccepted": True}},
     }
     config_path.write_text(json.dumps(existing))
 
@@ -11304,7 +11217,7 @@ def test_ensure_trusted_preserves_existing_state(
         "oauthAccount": {"emailAddress": "user@example.com"},
         "hasCompletedOnboarding": True,
         "projects": {
-            other_workspace.resolve().as_posix(): {
+            str(other_workspace.resolve()): {
                 "hasTrustDialogAccepted": True,
                 "lastSessionId": "sess_existing",
             },
@@ -11321,12 +11234,12 @@ def test_ensure_trusted_preserves_existing_state(
     assert data["oauthAccount"] == {"emailAddress": "user@example.com"}
     # The pre-existing sibling project is untouched, including its own
     # non-trust keys (a naive ``projects = {key: {...}}`` would drop it).
-    assert data["projects"][other_workspace.resolve().as_posix()] == {
+    assert data["projects"][str(other_workspace.resolve())] == {
         "hasTrustDialogAccepted": True,
         "lastSessionId": "sess_existing",
     }
     # The new workspace's trust gate was added alongside it.
-    assert data["projects"][workspace.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+    assert data["projects"][str(workspace.resolve())]["hasTrustDialogAccepted"] is True
 
 
 def test_ensure_trusted_idempotent_does_not_rewrite(
@@ -11351,8 +11264,8 @@ def test_ensure_trusted_idempotent_does_not_rewrite(
         "hasCompletedOnboarding": True,
         "hasSeenAutoDefaultNudge": True,
         "projects": {
-            workspace.resolve().as_posix(): {"hasTrustDialogAccepted": True},
-            added_dir.resolve().as_posix(): {"hasTrustDialogAccepted": True},
+            str(workspace.resolve()): {"hasTrustDialogAccepted": True},
+            str(added_dir.resolve()): {"hasTrustDialogAccepted": True},
         },
     }
     # Compact, no indentation — distinct from the helper's indent=2 output.
@@ -11422,7 +11335,7 @@ def test_ensure_trusted_seeds_legacy_config_when_present(
     data = json.loads(legacy_path.read_text())
     assert data["oauthAccount"] == {"emailAddress": "user@example.com"}
     assert data["hasCompletedOnboarding"] is True
-    assert data["projects"][home.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+    assert data["projects"][str(home.resolve())]["hasTrustDialogAccepted"] is True
     # Writing the file Claude ignores would leave the prompt in place.
     assert not home_config_path.exists()
 
@@ -11569,7 +11482,7 @@ def test_claude_global_config_path_removes_dot_dot_like_path_join(
     (workspace / "selected").mkdir(parents=True)
     elsewhere = tmp_path / "elsewhere" / "deep"
     elsewhere.mkdir(parents=True)
-    _symlink_or_skip(workspace / "link", elsewhere, target_is_directory=True)
+    (workspace / "link").symlink_to(elsewhere)
     home = {"HOME": str(tmp_path / "home")}
 
     for config_dir in ("x/../selected", "link/../selected", str(workspace / "x/../selected")):
@@ -11579,7 +11492,7 @@ def test_claude_global_config_path_removes_dot_dot_like_path_join(
     env = {**home, "CLAUDE_CONFIG_DIR": "x/../selected"}
     ensure_claude_workspace_trusted(workspace, env=env)
     data = json.loads((workspace / "selected" / ".claude.json").read_text())
-    assert data["projects"][workspace.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+    assert data["projects"][str(workspace.resolve())]["hasTrustDialogAccepted"] is True
     assert not (workspace / "x").exists()
     assert not runner_config.exists()
     (workspace / "selected" / ".config.json").write_text("{}")
@@ -11604,14 +11517,14 @@ def test_ensure_trusted_updates_a_symlinked_config_in_place(
     target.write_text(json.dumps({"oauthAccount": {"emailAddress": "user@example.com"}}))
     link = home / ".claude" / ".config.json"
     link.parent.mkdir()
-    _symlink_or_skip(link, target)
+    link.symlink_to(target)
 
     ensure_claude_workspace_trusted(home)
 
     assert link.is_symlink()
     data = json.loads(target.read_text())
     assert data["oauthAccount"] == {"emailAddress": "user@example.com"}
-    assert data["projects"][home.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+    assert data["projects"][str(home.resolve())]["hasTrustDialogAccepted"] is True
 
 
 def test_ensure_trusted_refuses_broken_or_looping_config_symlinks(
@@ -11628,7 +11541,7 @@ def test_ensure_trusted_refuses_broken_or_looping_config_symlinks(
     _redirect_home(monkeypatch, home)
     link = home / ".claude.json"
     missing_target = tmp_path / "elsewhere" / "claude.json"
-    _symlink_or_skip(link, missing_target)
+    link.symlink_to(missing_target)
 
     with pytest.raises(ValueError, match="broken or looping symlink"):
         ensure_claude_workspace_trusted(home)
@@ -11636,8 +11549,8 @@ def test_ensure_trusted_refuses_broken_or_looping_config_symlinks(
 
     link.unlink()
     loop = home / "loop.json"
-    _symlink_or_skip(loop, link)
-    _symlink_or_skip(link, loop)
+    loop.symlink_to(link)
+    link.symlink_to(loop)
     with pytest.raises(ValueError, match="broken or looping symlink"):
         ensure_claude_workspace_trusted(home)
 
@@ -11709,9 +11622,6 @@ def test_display_cost_approval_popup_builds_detached_tmux_command(
     run the wrong program, or omit an input the resolve POST needs — i.e.
     it silently wouldn't work.
     """
-    monkeypatch.setattr("omnigent.native.shell.IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
     bridge_dir = tmp_path / "bridge"
     bridge_dir.mkdir()
     (bridge_dir / "tmux.json").write_text(
@@ -11780,8 +11690,6 @@ def test_display_cost_approval_popup_honors_config_file_override(
     permission_hook.json. Without honoring the override the verdict POST would
     401 and silently lose the approval.
     """
-    monkeypatch.setattr("omnigent.native.shell.IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
     bridge_dir = tmp_path / "bridge"
     bridge_dir.mkdir()
     (bridge_dir / "tmux.json").write_text(
@@ -12432,7 +12340,7 @@ def test_read_message_deltas_skips_partial_trailing_line(tmp_path: Path) -> None
     bridge_dir.mkdir()
     complete = json.dumps({"message_id": "m1", "index": 0, "final": False, "delta": "done"}) + "\n"
     partial = json.dumps({"message_id": "m1", "index": 1, "final": True, "delta": "half"})  # no \n
-    (bridge_dir / "message_deltas.jsonl").write_bytes((complete + partial).encode("utf-8"))
+    (bridge_dir / "message_deltas.jsonl").write_text(complete + partial, encoding="utf-8")
 
     result = read_message_deltas_from_offset(bridge_dir, 0)
     # Only the newline-terminated record is returned...
@@ -13316,7 +13224,6 @@ def test_claude_pane_state_distinguishes_dead_pane_from_unanswered_probe(
     An answer carrying no usable flag is inconclusive too. The conditional
     format reports an unresolved target explicitly, even though tmux exits 0.
     """
-    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", False)
     responses: dict[str, Any] = {}
 
     def fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
@@ -13883,7 +13790,6 @@ def _picker_bridge_dir(tmp_path: Path) -> Path:
         socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
     return bridge_dir
 
 
@@ -15338,7 +15244,6 @@ def test_inject_user_message_restores_an_occupied_input_box_first(
         socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
 
     monkeypatch.setattr(claude_native_bridge, "time", _VirtualClock())
     captured: list[list[str]] = []
@@ -15852,7 +15757,6 @@ def test_inject_user_message_retries_a_swallowed_occupied_input_escape(
         socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
 
     escapes = {"n": 0}
     tui = {"pane": _REVERSE_SEARCH_PANE}
@@ -16776,18 +16680,15 @@ def test_claude_pane_ready_is_false_without_an_advertised_pane(tmp_path: Path) -
 def test_message_display_shell_command_round_trips(tmp_path: Path) -> None:
     """The generated MessageDisplay shell appender feeds the deltas reader.
 
-    Runs the exact command the settings install through the host shell with a
+    Runs the exact command the settings install through /bin/sh with a
     pretty-printed raw payload (proving the one-line flattening), then
     parses it back with the same reader the forwarder uses — the full
     chunk pipeline minus Claude itself.
     """
-    from omnigent._platform import default_shell_argv
-
     args = augment_claude_args((), bridge_dir=tmp_path)
     settings = _load_invocation_settings(args)
     command = settings["hooks"]["MessageDisplay"][0]["hooks"][0]["command"]
-    if os.name != "nt":
-        assert "python" not in command, f"per-chunk path must not spawn python: {command}"
+    assert "python" not in command, f"per-chunk path must not spawn python: {command}"
 
     payload = {
         "hook_event_name": "MessageDisplay",
@@ -16799,7 +16700,7 @@ def test_message_display_shell_command_round_trips(tmp_path: Path) -> None:
     for i in range(2):
         payload["index"] = i
         result = subprocess.run(
-            default_shell_argv(command),
+            ["/bin/sh", "-c", command],
             input=json.dumps(payload, indent=2),
             capture_output=True,
             text=True,
@@ -16822,23 +16723,17 @@ def test_statusline_shell_command_captures_and_chains(
     forwarder-side sync, and the chained command must receive the exact
     stdin Claude sent.
     """
-    from omnigent._platform import default_shell_argv
-    from omnigent.harnesses.claude_native.windows_hooks import status_shell_command
-
-    shell_argv = status_shell_command if os.name == "nt" else default_shell_argv
     from omnigent.harnesses.claude_native.status import CONTEXT_RAW_FILE, sync_raw_status_context
 
     chain_out = tmp_path / "chain_out.json"
-    chain_command = f"cat > {shlex.quote(chain_out.as_posix())}"
     monkeypatch.setattr(
         "omnigent.harnesses.claude_native.bridge.read_user_status_line_command",
-        lambda: chain_command,
+        lambda: f"cat > {chain_out}",
     )
     args = augment_claude_args((), bridge_dir=tmp_path)
     settings = _load_invocation_settings(args)
     command = settings["statusLine"]["command"]
-    if os.name != "nt":
-        assert "python" not in command, f"statusLine path must not spawn python: {command}"
+    assert "python" not in command, f"statusLine path must not spawn python: {command}"
 
     payload = json.dumps(
         {
@@ -16846,19 +16741,14 @@ def test_statusline_shell_command_captures_and_chains(
             "model": {"id": "claude-opus-4-8"},
         }
     )
-    result = subprocess.run(shell_argv(command), input=payload, capture_output=True, text=True)
+    result = subprocess.run(
+        ["/bin/sh", "-c", command], input=payload, capture_output=True, text=True
+    )
     assert result.returncode == 0, result.stderr
-    chained = chain_out.read_text("utf-8")
-    assert (chained if os.name != "nt" else chained.rstrip("\r\n")) == payload
+    assert (tmp_path / CONTEXT_RAW_FILE).read_text("utf-8") == payload
+    assert chain_out.read_text("utf-8") == payload
 
-    if os.name == "nt":
-        assert json.loads((tmp_path / "context.json").read_text("utf-8")) == {
-            "context_window_size": 500_000,
-            "model": "claude-opus-4-8",
-        }
-    else:
-        assert (tmp_path / CONTEXT_RAW_FILE).read_text("utf-8") == payload
-        sync_raw_status_context(tmp_path, None)
+    sync_raw_status_context(tmp_path, None)
     written = json.loads((tmp_path / "context.json").read_text("utf-8"))
     assert written == {"context_window_size": 500_000, "model": "claude-opus-4-8"}
 
@@ -17423,16 +17313,11 @@ async def test_curl_evaluate_policy_command_round_trips(
 ) -> None:
     """The generated curl hook command works against a live relay.
 
-    Runs the exact PreToolUse command the settings install through the host
-    shell: a DENY upstream must surface as deny hook output, and a
+    Runs the exact PreToolUse command the settings install through
+    /bin/sh: a DENY upstream must surface as deny hook output, and a
     bridge dir with no relay must replay stdin into the Python hook
     (which owns the direct-server path and fail-closed shaping).
     """
-    from omnigent._platform import default_shell_argv
-    from omnigent.harnesses.claude_native.windows_hooks import status_shell_command
-
-    shell_argv = status_shell_command if os.name == "nt" else default_shell_argv
-
     client = _ScriptedPolicyClient({"result": "POLICY_ACTION_DENY", "reason": "curl says no"})
     relay, bridge_dir = _hook_relay(tmp_path, monkeypatch, client)
     try:
@@ -17441,21 +17326,17 @@ async def test_curl_evaluate_policy_command_round_trips(
         pre_entries = [
             entry for entry in settings["hooks"]["PreToolUse"] if "matcher" not in entry
         ]
-        hook = pre_entries[0]["hooks"][0]
-        command = hook["command"]
-        assert "evaluate-policy" in hook.get("args", []) or "evaluate-policy" in command
-        process_argv = [command, *hook["args"]] if "args" in hook else shell_argv(command)
-        if os.name != "nt":
-            assert "curl" in command
-            # The Python hook must appear only as the relay-less fallback,
-            # after the curl fast path.
-            assert command.index("curl") < command.index("claude_native.hook")
+        command = pre_entries[0]["hooks"][0]["command"]
+        assert "curl" in command and "evaluate-policy" in command
+        # The Python hook must appear only as the relay-less fallback,
+        # after the curl fast path.
+        assert command.index("curl") < command.index("claude_native.hook")
 
         # Off-loop: the relay proxies through this test's event loop, so a
         # blocking subprocess.run here would deadlock the curl round trip.
         result = await asyncio.to_thread(
             subprocess.run,
-            process_argv,
+            ["/bin/sh", "-c", command],
             input=json.dumps(_PRE_TOOL_USE_PAYLOAD),
             capture_output=True,
             text=True,
@@ -17522,10 +17403,6 @@ async def test_curl_evaluate_policy_command_round_trips(
     )
     settings = _load_invocation_settings(args)
     pre_entries = [entry for entry in settings["hooks"]["PreToolUse"] if "matcher" not in entry]
-    hook = pre_entries[0]["hooks"][0]
-    process_argv = (
-        [hook["command"], *hook["args"]] if "args" in hook else shell_argv(hook["command"])
-    )
     # Leave only a second of the hook's deadline for the refused-connection wait.
     clock_dir = tmp_path / "clock"
     clock_dir.mkdir()
@@ -17533,7 +17410,7 @@ async def test_curl_evaluate_policy_command_round_trips(
     date.write_text(f"#!/bin/sh\necho {int(time.time()) - 539}\n", encoding="utf-8")
     date.chmod(0o755)
     result = subprocess.run(
-        process_argv,
+        ["/bin/sh", "-c", pre_entries[0]["hooks"][0]["command"]],
         input=json.dumps(_PRE_TOOL_USE_PAYLOAD),
         capture_output=True,
         text=True,
@@ -18913,7 +18790,6 @@ def test_hold_approval_wait_marker_refreshes_until_released(
     assert len(touches) == settled, "the refresher must stop when the block exits"
 
 
-@pytest.mark.parametrize("windows", [False, True], ids=["tmux", "psmux"])
 @pytest.mark.parametrize(
     ("policy", "local_override", "failure", "cleanup_fails"),
     [
@@ -18925,14 +18801,12 @@ def test_hold_approval_wait_marker_refreshes_until_released(
 )
 def test_usable_composer_height_restores_size_after_delivery(
     monkeypatch: pytest.MonkeyPatch,
-    windows: bool,
     policy: str,
     local_override: bool,
     failure: RuntimeError | None,
     cleanup_fails: bool,
 ) -> None:
     """Success, errors and cancellation release the temporary sizing override."""
-    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", windows)
     metadata = f"120 7 {policy}\n" + (f"{policy}\n" if local_override else "")
     run = Mock(
         side_effect=[
@@ -18957,8 +18831,6 @@ def test_usable_composer_height_restores_size_after_delivery(
             assert failure is None
         assert claude_native_bridge._INJECTION_CANCEL_EVENT.get() is cancelled
 
-    expected_mux = ["psmux" if windows else "tmux", "-S", "/tmp/sock"]
-    assert all(call.args[0][:3] == expected_mux for call in run.call_args_list)
     assert run.call_args_list[1].args[0][3:] == ["resize-window", "-t", "main", "-y", "24"]
     restore_policy = (
         ["set-option", "-w", "-t", "main", "window-size", policy]

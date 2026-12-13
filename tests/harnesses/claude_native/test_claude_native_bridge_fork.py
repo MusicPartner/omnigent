@@ -19,9 +19,9 @@ from omnigent.harnesses.claude_native.bridge import (
 from tests.harnesses.claude_native.test_claude_native_bridge import (  # noqa: F401
     _READY_PANE,
     _composer_pane,
-    _redirect_home,
     _trust_tmp_bridge_parent,
 )
+from tests.harnesses.claude_native.test_claude_native_bridge_windows import _redirect_home
 
 
 def test_windows_framework_context_hook_uses_native_quoting(

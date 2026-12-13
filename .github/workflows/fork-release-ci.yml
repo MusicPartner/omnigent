@@ -349,6 +349,7 @@ jobs:
           tests/harnesses/claude_native/test_windows_hook_transport.py
           tests/harnesses/claude_native/test_claude_native_bridge.py
           tests/harnesses/claude_native/test_claude_native_bridge_fork.py
+          tests/harnesses/claude_native/test_claude_native_bridge_windows.py
           tests/harnesses/claude_native/test_claude_native_status.py
           tests/test_native_shell.py
           dev/windows_launcher/build.py
@@ -596,6 +597,7 @@ jobs:
           tests/test_native_shell.py
           tests/harnesses/claude_native/test_claude_native_bridge.py
           tests/harnesses/claude_native/test_claude_native_bridge_fork.py
+          tests/harnesses/claude_native/test_claude_native_bridge_windows.py
           tests/harnesses/claude_native/test_claude_native_status.py
           tests/harnesses/claude_native/test_windows_hook_transport.py
           tests/test_native_resume_hint.py
@@ -875,6 +877,7 @@ jobs:
           tests/harnesses/claude_native/test_claude_native.py
           tests/harnesses/claude_native/test_claude_native_bridge.py
           tests/harnesses/claude_native/test_claude_native_bridge_fork.py
+          tests/harnesses/claude_native/test_claude_native_bridge_windows.py
           tests/harnesses/claude_native/forwarder
           -n 4 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
