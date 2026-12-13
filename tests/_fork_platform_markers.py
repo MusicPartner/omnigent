@@ -1914,7 +1914,10 @@ _PI = "tests/harnesses/pi_native/"
 _PI_CREDENTIALS = f"{_PI}test_pi_native_credentials.py::"
 
 # Module files that cannot be collected on Windows without a UTF-8 locale.
-_WINDOWS_COLLECTION_ERRORS = ("tests/scripts/test_open_code_review_workflow.py",)
+_WINDOWS_COLLECTION_ERRORS = (
+    "tests/scripts/test_open_code_review_workflow.py",
+    "tests/inner/egress/test_build_tool_download.py",
+)
 
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
@@ -2036,6 +2039,12 @@ MARKER_ENTRIES = (
         "test_a_cached_hosts_file_does_not_answer_for_another_config_dir",
         "posix_only",
         "fakes os.name as posix, which Windows path handling ignores",
+    ),
+    MarkerEntry(
+        _WINDOWS_COLLECTION_ERRORS[1],
+        "posix_only",
+        "imports fcntl at module level (upstream test for the sandbox build-tool download); "
+        "the product code is portable",
     ),
 )
 
