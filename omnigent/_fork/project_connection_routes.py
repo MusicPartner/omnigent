@@ -19,6 +19,7 @@ from omnigent.entities.conversation import Conversation
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_connections import (
     CONNECTIONS_KEY,
+    KEEP_STORED_CONNECTIONS,
     ProjectConnection,
     ProjectConnectionError,
     connections_enabled,
@@ -194,7 +195,8 @@ async def project_config_to_store(
     A ``PATCH`` whose config omits ``connections`` keeps the stored ones, so a
     client holding an older copy of the config never drops a binding; naming the
     key replaces them, and ``"connections": null`` clears them. While the
-    feature is off the config is stored as sent, with no project read. While it
+    feature is off the project is not read here; the store keeps the stored
+    connections. While it
     is on, the connections are validated and every managed binding the request
     adds or changes must be one the caller may bind.
 
@@ -203,7 +205,14 @@ async def project_config_to_store(
     :param config: The request's ``config``; ``None`` leaves the config unchanged.
     :raises ProjectConnectionError: On a malformed connection or an unbindable managed one.
     """
-    if config is None or not connections_enabled(request):
+    if config is None:
+        return None
+    enabled = connections_enabled(request)
+    KEEP_STORED_CONNECTIONS.set(not enabled and CONNECTIONS_KEY not in config)
+    if not enabled:
+        # No project read: the store keeps the stored connections when it writes.
+        if config.get(CONNECTIONS_KEY, 0) is None:
+            return {key: value for key, value in config.items() if key != CONNECTIONS_KEY}
         return config
     stored: dict[str, Any] = {}
     if project_id is not None:
