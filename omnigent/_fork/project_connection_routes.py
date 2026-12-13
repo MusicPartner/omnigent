@@ -208,7 +208,7 @@ async def project_config_to_store(
     if config is None:
         return None
     enabled = connections_enabled(request)
-    KEEP_STORED_CONNECTIONS.set(not enabled and CONNECTIONS_KEY not in config)
+    KEEP_STORED_CONNECTIONS.set(config if not enabled and CONNECTIONS_KEY not in config else None)
     if not enabled:
         # No project read: the store keeps the stored connections when it writes.
         if config.get(CONNECTIONS_KEY, 0) is None:
