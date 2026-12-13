@@ -9868,10 +9868,6 @@ async def test_parallel_safety_check_denials_share_one_retry_round() -> None:
     assert executor._clients["s"].safety_check_retries == 1
     # A denial after the round's backoff, from a step the stream has not shown yet,
     # starts a new round rather than joining the finished one for free.
-    # The wake-up can land a clock tick before the deadline (coarse Windows timers).
-    loop = asyncio.get_running_loop()
-    while loop.time() < executor._clients["s"].safety_check_backoff_until:
-        await asyncio.sleep(0.01)
     assert await denial("toolu_c") == {}
     assert executor._clients["s"].safety_check_failure is not None
 
