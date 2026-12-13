@@ -3458,6 +3458,25 @@ MARKER_ENTRIES = (
         "posix_only",
         "chmod(0) does not make a directory unsearchable on Windows",
     ),
+    MarkerEntry(
+        "tests/test_acp_cli_harnesses.py::test_spawn_env_forwards_cwd_sandbox_and_quotes_command",
+        "posix_only",
+        "a Windows Path renders /work/space with backslashes; the variant lives in "
+        "tests/test_acp_cli_harnesses_windows.py",
+    ),
+    MarkerEntry(
+        "tests/cli/test_update_check.py::test_pip_invocation_pins_to_running_interpreter",
+        "posix_only",
+        "Windows quotes the interpreter natively; the variant lives in "
+        "tests/cli/test_update_check_windows.py",
+    ),
+    MarkerEntry(
+        "tests/inner/test_harness_sandbox_decoding.py::"
+        "test_harness_credential_proxy_resolves_parent_secret",
+        "posix_only",
+        "the bwrap resolver also checks os.name; the variant lives in "
+        "tests/inner/test_harness_sandbox_decoding_windows.py",
+    ),
 )
 
 

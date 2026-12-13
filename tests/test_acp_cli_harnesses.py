@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import shlex
-from pathlib import PurePosixPath
+from pathlib import Path
 
 import pytest
 
@@ -95,7 +95,7 @@ def test_spawn_env_forwards_cwd_sandbox_and_quotes_command(
         fork=False,
     )
     env = _build_acp_cli_spawn_env(
-        _spec("fakecli", os_env=os_env), harness="fakecli", cwd=PurePosixPath("/work/space")
+        _spec("fakecli", os_env=os_env), harness="fakecli", cwd=Path("/work/space")
     )
 
     assert shlex.split(env["HARNESS_ACP_COMMAND"]) == [

@@ -943,9 +943,6 @@ def test_pip_invocation_pins_to_running_interpreter(monkeypatch: pytest.MonkeyPa
     to ``<sys.executable> -m pip`` keeps the upgrade in the running
     interpreter's environment.
     """
-    from omnigent.native import shell as native_shell
-
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
     monkeypatch.setattr(sys, "executable", "/opt/venv/bin/python")
     assert _pip_invocation() == "/opt/venv/bin/python -m pip"
     # An interpreter path with a space is shell-quoted so it survives the
