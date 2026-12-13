@@ -73,3 +73,16 @@ def test_pip_invocation_and_runner_preserve_windows_interpreter_path(
     monkeypatch.setattr(_subprocess, "run", _fake_run)
     assert update_check._run_upgrade_command(command, Console(stderr=True)) == 0
     assert captured == [["C:/Program Files/Python312/python.exe", "-m", "pip"]]
+
+
+def test_pip_invocation_pins_to_running_interpreter_with_posix_quoting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off Windows, ``_pip_invocation`` POSIX-quotes ``sys.executable``."""
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
+    monkeypatch.setattr(sys, "executable", "/opt/venv/bin/python")
+    assert update_check._pip_invocation() == "/opt/venv/bin/python -m pip"
+    monkeypatch.setattr(sys, "executable", "/Applications/My App/python")
+    assert update_check._pip_invocation() == "'/Applications/My App/python' -m pip"
+    monkeypatch.setattr(sys, "executable", "")
+    assert update_check._pip_invocation() == "pip"
