@@ -138,12 +138,6 @@ def _prepare_prompt(original: Any, module: Any) -> Any:
     return windows_bridge.prepare_prompt_for_injection
 
 
-def _routed_settings(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.claude_native import routed_settings
-
-    return routed_settings.wrap_augment_claude_args(original, module)
-
-
 def _turn_mark(original: Callable[..., Any], module: Any) -> Any:
     from omnigent._fork import claude_native_turn_end
 
@@ -377,15 +371,6 @@ register(
         _wait_for_prompt_ready,
         "771fa71d41abbdcc",
         "log the screen when a panel keeps covering the input box",
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
-        "augment_claude_args",
-        _routed_settings,
-        "1080c35bfe40d552",
-        "merge a project-routed launch's --settings files into Omnigent's settings",
     )
 )
 
