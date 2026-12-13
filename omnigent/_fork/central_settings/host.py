@@ -157,7 +157,7 @@ register(
         "omnigent.host.connect",
         "HostProcess._dispatch_host_frame",
         _dispatch_host_frame,
-        "f6fe930367cbccc8",
+        "2bb1baffe305a4a7",
         "apply the server's central settings frame in the host process",
     )
 )
@@ -166,7 +166,7 @@ register(
         "omnigent.host.connect",
         "HostProcess._serve_frames",
         _serve_frames,
-        "7701343126cf3427",
+        "05fb2ac9705cf550",
         "forget the kept central settings before each connect, so a stale value cannot apply",
     )
 )

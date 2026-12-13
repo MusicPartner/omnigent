@@ -18,7 +18,7 @@ register(
         "omnigent.server.routes.projects",
         "create_projects_router",
         _create_projects_router,
-        "fa3387d370babe6a",
+        "75ad6aeac3ee5d9f",
         "mount the project connection routes",
     )
 )
@@ -106,7 +106,7 @@ register(
         "omnigent.server.app",
         "create_app",
         _create_app,
-        "2f012d3d46bb3a9b",
+        "98c94d62ab9c4dbe",
         "record whether project connections are on for runner launches",
     )
 )
@@ -116,7 +116,7 @@ register(
         "omnigent.runner.session_init_protocol",
         "build_runner_session_init_payload",
         _session_init_payload,
-        "799460dc5393b6f5",
+        "4ae0a87d7e979480",
         "routed sessions launch as upstream while project connections are off",
     )
 )
@@ -134,7 +134,7 @@ register(
         "omnigent.server.routes._sessions.helpers",
         "_reject_server_reserved_label_seed",
         _reject_reserved_labels,
-        "3bcb0b54e0b6e52f",
+        "49cbb3a44703496c",
         "the project connection labels are server-owned",
     )
 )
@@ -159,7 +159,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_fetch_native_launch_snapshot",
         _fetch_native_launch_snapshot,
-        "b46c4df5129f7c80",
+        "2414c6c8756743bb",
         "a snapshot read ignores routing the server reports off",
     )
 )

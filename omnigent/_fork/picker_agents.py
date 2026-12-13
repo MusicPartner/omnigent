@@ -30,7 +30,7 @@ register(
         "omnigent.server.routes.hosts",
         "create_hosts_router",
         _hosts_router,
-        "c952a07568f4c804",
+        "b8a602c4d76b08ab",
         "add an ACP model-options route that keeps the acp:<slug> agent key",
     )
 )
@@ -48,7 +48,7 @@ register(
         "omnigent.server.routes.host_tunnel",
         "create_host_tunnel_router",
         _host_tunnel_router,
-        "c7dd490fdea8b7f2",
+        "6eb71a42d01b7bdd",
         "seed picker agents for acp:<slug> readiness keys a host advertises",
     )
 )

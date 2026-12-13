@@ -148,12 +148,26 @@ def wrap_orchestrator_skills(module: Any, original: Callable[..., None]) -> Call
     """Junction enabled framework skills into the bundle; drop junctions of disabled ones."""
 
     @functools.wraps(original)
-    def ensure(bundle_dir: Path, agent_spec: object, *, workflows_enabled: bool = False) -> None:
-        original(bundle_dir, agent_spec, workflows_enabled=workflows_enabled)
+    def ensure(
+        bundle_dir: Path,
+        agent_spec: object,
+        *,
+        workflows_enabled: bool = False,
+        session_triggers_enabled: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        original(
+            bundle_dir,
+            agent_spec,
+            workflows_enabled=workflows_enabled,
+            session_triggers_enabled=session_triggers_enabled,
+            **kwargs,
+        )
         if not IS_WINDOWS:
             return
         from omnigent.spec.skill_sources import (
             FRAMEWORK_SKILLS_DIR,
+            SESSION_TRIGGER_FRAMEWORK_SKILLS,
             WORKFLOW_FRAMEWORK_SKILLS,
             framework_skill_names,
         )
@@ -168,6 +182,8 @@ def wrap_orchestrator_skills(module: Any, original: Callable[..., None]) -> Call
             enabled.update(framework_skill_names(spec))
         if not workflows_enabled:
             enabled.difference_update(WORKFLOW_FRAMEWORK_SKILLS)
+        if not session_triggers_enabled:
+            enabled.difference_update(SESSION_TRIGGER_FRAMEWORK_SKILLS)
         for name, source in sources.items():
             target = Path(bundle_dir) / "skills" / name
             try:

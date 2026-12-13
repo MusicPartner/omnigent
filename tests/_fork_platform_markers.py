@@ -2449,7 +2449,7 @@ MARKER_ENTRIES = (
     *(
         MarkerEntry(f"{_CN_BRIDGE}{name}", "posix_only", _CN_MUX_PATH)
         for name in (
-            "test_inject_interrupt_sends_escape_keystroke",
+            "test_inject_control_key_sends_named_keystroke",
             "test_kill_session_issues_kill_session_on_target",
             "test_inject_slash_command_clears_draft_pastes_literal_then_enter",
             "test_usable_composer_height_restores_size_after_delivery[latest-False-None-False-psmux]",
