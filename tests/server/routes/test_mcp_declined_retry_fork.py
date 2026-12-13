@@ -6,11 +6,11 @@ import json
 
 import pytest
 
+from omnigent._fork.declined_elicitations import declined_mcp_elicitations
 from omnigent.entities.conversation import Conversation
 from omnigent.server.routes import sessions as sessions_mod
 from omnigent.server.routes._sessions.helpers import _apply_pending_policy_ask_writes
 from omnigent.server.routes.sessions import (
-    _declined_mcp_elicitations,
     _handle_mcp_tools_call,
     _pending_policy_ask_writes,
     _PendingPolicyAskWrites,
@@ -80,7 +80,7 @@ def _stub_spec_and_clean_state(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(sessions_mod, "_load_agent_spec_for_session", lambda conv, store: "spec")
     yield
     _pending_policy_ask_writes.pop(_ELICITATION_ID, None)
-    _declined_mcp_elicitations.pop(_ELICITATION_ID, None)
+    declined_mcp_elicitations.pop(_ELICITATION_ID, None)
 
 
 @pytest.mark.asyncio

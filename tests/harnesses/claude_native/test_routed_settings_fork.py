@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from omnigent.harnesses.claude_native import bridge
-from omnigent.harnesses.claude_native.routed_settings import mark_routed_launch
+from omnigent.harnesses.claude_native.routed_settings import mark_launch
 from omnigent.project_connections import ProjectConnectionError
 
 
@@ -42,7 +42,7 @@ def test_routed_launch_folds_the_settings_file_into_omnigents(
     project = _project_settings(tmp_path)
 
     def launch() -> list[str]:
-        mark_routed_launch()
+        mark_launch(routed=True, settings_env={})
         return bridge.augment_claude_args(("--settings", str(project)), bridge_dir=bridge_dir)
 
     args = _in_fresh_context(launch)
@@ -58,7 +58,7 @@ def test_mark_covers_only_the_next_launch(tmp_path: Path, bridge_dir: Path) -> N
     project = _project_settings(tmp_path)
 
     def launch_twice() -> list[str]:
-        mark_routed_launch()
+        mark_launch(routed=True, settings_env={})
         bridge.augment_claude_args((), bridge_dir=bridge_dir)
         return bridge.augment_claude_args(("--settings", str(project)), bridge_dir=bridge_dir)
 
@@ -86,7 +86,7 @@ def test_routed_launch_refuses_an_unreadable_settings_file(
     tmp_path: Path, bridge_dir: Path
 ) -> None:
     def launch() -> list[str]:
-        mark_routed_launch()
+        mark_launch(routed=True, settings_env={})
         return bridge.augment_claude_args(
             ("--settings", str(tmp_path / "missing.json")), bridge_dir=bridge_dir
         )

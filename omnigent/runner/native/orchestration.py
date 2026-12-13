@@ -94,25 +94,11 @@ from omnigent.native.native_dispatch import resolve_hook
 from omnigent.native.permission_modes import without_codex_permission_args
 from omnigent.pi_prompt import pi_prompt_args
 from omnigent.process_logging import process_log_reference
-from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
-    ProjectConnectionError,
-    ambient_credentials_to_strip,
-    split_routing_label,
 )
 from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
-from omnigent.runner.managed_connection_delivery import (
-    CODEX_PROVIDER_ID,
-    claude_env,
-    claude_model_for,
-    claude_settings_env,
-    codex_config_overrides,
-    codex_env,
-    fetch_managed_connection,
-    pin_claude_settings_env,
-)
 from omnigent.runner.memory_guidance import (
     claude_memory_import_note,
     codex_memory_import_note,
@@ -5954,12 +5940,14 @@ async def _auto_create_codex_terminal(
             model_reset_notice = (
                 f"{pick_to_reset} isn't available on this host; using {launched_label}."
             )
-    # A managed connection's provider override follows the login's pin, so rollouts
-    # and resumes name the managed provider; Codex refuses a provider change on resume.
-    _session_meta_provider = (
-        CODEX_PROVIDER_ID
-        if launch_config.managed_connection
-        else codex_session_meta_model_provider(_codex_launch)
+    # Fork seam: the project connection's provider, key and environment for this launch.
+    from omnigent._fork.project_connection_native import CodexConnectionLaunch
+
+    codex_connection = CodexConnectionLaunch(
+        launch_config, session_id, launch_config.policy_server_url
+    )
+    _session_meta_provider = codex_connection.provider or codex_session_meta_model_provider(
+        _codex_launch
     )
     # Cancel any surviving forwarder first so its teardown closes the OLD app-server,
     # not the one registered below — and so it can't mirror alongside the new one.
@@ -6063,15 +6051,7 @@ async def _auto_create_codex_terminal(
             str(cloned_rollout) if cloned_rollout is not None else None,
             extra={"session_id": session_id},
         )
-        if cloned_rollout is not None and launch_config.managed_connection:
-            from omnigent.harnesses.codex_native.app_server import (
-                _restamp_codex_rollout_model_provider,
-            )
-
-            # The clone keeps the source's provider; Codex refuses a provider change on resume.
-            await asyncio.to_thread(
-                _restamp_codex_rollout_model_provider, cloned_rollout, _session_meta_provider
-            )
+        await codex_connection.restamp_clone(cloned_rollout)
         if cloned_rollout is not None:
             # Resume our OWN clone via the existing resume path below.
             launch_config = dataclasses.replace(
@@ -6251,17 +6231,6 @@ async def _auto_create_codex_terminal(
         _codex_memory_import,
         workspace=workspace,
     )
-    # A managed connection: the key reaches only the app-server env; the generated
-    # provider block names that env var instead of holding the key.
-    managed_codex = (
-        await fetch_managed_connection(
-            launch_config.managed_connection,
-            session_id=session_id,
-            server_url=launch_config.policy_server_url,
-        )
-        if launch_config.managed_connection
-        else None
-    )
     # SDK initialization can block on DNS/auth before model discovery times out.
     # Keep it off the runner loop so heartbeats and other sessions can progress.
     app_server = await asyncio.to_thread(
@@ -6277,11 +6246,7 @@ async def _auto_create_codex_terminal(
             *_codex_launch.config_overrides,
             *mcp_overrides,
             *_codex_memory_overrides,
-            *(
-                codex_config_overrides(managed_codex, model_pick=launch_config.model_override)
-                if managed_codex
-                else []
-            ),
+            *await codex_connection.config_overrides(launch_config.model_override),
         ],
         bridge_dir=bridge_dir,
         ap_server_url=launch_config.policy_server_url,
@@ -6330,15 +6295,7 @@ async def _auto_create_codex_terminal(
     # session keeps codex's bundled catalog and never pays the probe.
     app_server.env.update(codex_extended_catalog_env(launch_config.routing_enabled))
     app_server.env.update(resource_registry.client_surface_env(session_id))
-    for name in ambient_credentials_to_strip(launch_config.project_connection):
-        app_server.env.pop(name, None)
-    # A connection on own login needs the Codex login the isolated home links to.
-    app_server.drop_credential_files = split_routing_label(launch_config.project_connection) == (
-        "codex",
-        True,
-    ) and not (managed_codex is not None and managed_codex.subscription)
-    if managed_codex is not None:
-        app_server.env.update(codex_env(managed_codex))
+    codex_connection.apply_env(app_server)
     # First-message model routing. Advertised in the same bridge dir the
     # ``UserPromptSubmit`` hook is pointed at (so the hook needs no env of
     # its own), and live before the app-server starts because the hook can
@@ -9316,8 +9273,7 @@ def _native_terminal_start_error_payload(
         runtime_name,
         error_id,
         exc,
-        # A refusal of the project's connection is expected: no stack.
-        exc_info=None if isinstance(exc, ProjectConnectionError) else exc,
+        exc_info=exc,
         extra=extra,
     )
     from omnigent.harnesses.claude_native.bridge import ClaudeNativeHookInterpreterMismatchError
@@ -10419,16 +10375,13 @@ async def _auto_create_claude_terminal(
         launch_model = resolve_bound_model(
             inference_config, "claude-native", session_model_override or unpinned_launch_model
         )
-    # A managed connection's key is fetched here and reaches only this terminal's env.
-    # Its own models govern the pick, not the host's catalog.
-    managed_delivered = None
-    if launch_metadata.managed_connection:
-        managed_delivered = await fetch_managed_connection(
-            launch_metadata.managed_connection, session_id=session_id, server_url=server_url
-        )
-        launch_model = claude_model_for(
-            managed_delivered, session_model_override or _claude_native_model_from_spec(agent_spec)
-        )
+    # Fork seam: the project connection's model, key and environment for this launch.
+    from omnigent._fork.project_connection_native import ClaudeConnectionLaunch
+
+    claude_connection = ClaudeConnectionLaunch(launch_metadata, session_id, server_url)
+    launch_model = await claude_connection.launch_model(
+        launch_model, session_model_override or _claude_native_model_from_spec(agent_spec)
+    )
     timings.mark("launch_config")
     # A pick the provider cannot serve is dropped only once the fallback
     # terminal is actually up, so a failed launch never loses it.
@@ -10442,7 +10395,7 @@ async def _auto_create_claude_terminal(
     launch_catalog: list[dict[str, object]] | None = None
     if (
         claude_binding is None
-        and managed_delivered is None
+        and not launch_metadata.managed_connection
         and (session_model_override or launch_model is None)
     ):
         from omnigent.harnesses.claude_native.main import (
@@ -10584,7 +10537,7 @@ async def _auto_create_claude_terminal(
         and not claude_config.subscription_auth
         and not claude_config.env.get("CLAUDE_CODE_USE_BEDROCK")
         and not _serves_canonical_anthropic_ids(claude_config)
-        and managed_delivered is None
+        and not launch_metadata.managed_connection
         and launch_model
     ):
         from omnigent.models.claude_model_vocabulary import model_id_with_1m_marker
@@ -10739,24 +10692,8 @@ async def _auto_create_claude_terminal(
 
     _harness_cfg = load_effective_config(workspace=workspace)
     launch_command = resolve_harness_command("claude-native", default="claude", cfg=_harness_cfg)
-    managed_claude_env: dict[str, str] = {}
-    managed_settings_env: dict[str, str] = {}
-    # A subscription connection runs on the host's own Claude login: keep its config
-    # directory and its login token variable, and strip every other credential.
-    managed_subscription = False
-    if managed_delivered is not None:
-        managed_claude_env = claude_env(managed_delivered)
-        managed_settings_env = claude_settings_env(managed_delivered)
-        managed_subscription = managed_delivered.subscription
-    claude_terminal_env_unset = [
-        *_claude_terminal_env_unset(claude_config),
-        *(
-            name
-            for name in ambient_credentials_to_strip(launch_metadata.project_connection)
-            if name not in managed_claude_env
-            and not (managed_subscription and name == "CLAUDE_CODE_OAUTH_TOKEN")
-        ),
-    ]
+    claude_terminal_env_unset = _claude_terminal_env_unset(claude_config)
+    claude_terminal_env_unset = claude_connection.env_unset(claude_terminal_env_unset)
 
     def claude_terminal_spec(
         args: Sequence[str], env: dict[str, str], **extra: Any
@@ -10813,10 +10750,6 @@ async def _auto_create_claude_terminal(
         if offer_claim is not None:
             release_claude_memory_import_offer(*offer_claim)
 
-    if launch_metadata.project_connection:
-        from omnigent.harnesses.claude_native.routed_settings import mark_routed_launch
-
-        mark_routed_launch()
     claude_args = augment_claude_args(
         base_claude_args,
         active_harnesses=runner_mcp_disabled_servers_active_harnesses(),
@@ -10845,8 +10778,6 @@ async def _auto_create_claude_terminal(
         # actually route; otherwise every submit would pay its round trip.
         turn_routing=_claude_turn_router is not None,
     )
-    # No user or repository settings file can redirect the managed key elsewhere.
-    pin_claude_settings_env(claude_args, managed_settings_env)
     skill_overlay = claude_agents_skill_overlay(bridge_dir)
     trusted_added_dirs = (skill_overlay,) if str(skill_overlay) in claude_args else ()
 
@@ -10876,15 +10807,7 @@ async def _auto_create_claude_terminal(
             ),
             **claude_terminal_relay_env(bridge_dir),
             **claude_auto_memory_env,
-            # A project-routed session gets its own config directory without
-            # the user's sign-in; their settings and MCP servers carry over.
-            **(
-                await asyncio.to_thread(claude_config_dir_env, bridge_dir)
-                if split_routing_label(launch_metadata.project_connection) == ("claude", True)
-                and not managed_subscription
-                else {}
-            ),
-            **managed_claude_env,
+            **await claude_connection.terminal_env(bridge_dir),
         },
         scrollback=50000,
         # Keep the private tmux server alive if the `claude` CLI exits (e.g. a
@@ -11950,9 +11873,7 @@ async def _launch_native_terminal(
             )
             return True
         except Exception as exc:
-            if _native_terminal_configuration_message(exc) is None and not isinstance(
-                exc, ProjectConnectionError
-            ):
+            if _native_terminal_configuration_message(exc) is None:
                 _logger.exception(
                     "Failed to auto-create %s terminal for %s",
                     agent.terminal_name,
@@ -12115,9 +12036,7 @@ async def _ensure_native_terminal(
                     exc,
                     extra={"session_id": ctx.session_id},
                 )
-            elif _native_terminal_configuration_message(exc) is None and not isinstance(
-                exc, ProjectConnectionError
-            ):
+            elif _native_terminal_configuration_message(exc) is None:
                 _logger.exception(
                     "%s terminal ensure failed for session=%s",
                     agent.display_name,

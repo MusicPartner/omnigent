@@ -41,6 +41,23 @@ register(
 )
 
 
+def _create_sessions_router(original: Any, module: Any) -> Any:
+    from omnigent.server.routes.sessions import fork_routes_wake
+
+    return fork_routes_wake.wrap_create_sessions_router(original)
+
+
+register(
+    Patch(
+        "omnigent.server.routes.sessions",
+        "create_sessions_router",
+        _create_sessions_router,
+        "4c5a2f68ef0417a1",
+        "mount the route that wakes a sleeping session's runner without a message",
+    )
+)
+
+
 def _runner_tunnel(original: Any, module: Any) -> Any:
     from omnigent.runner import fork_primary_session_exit
 

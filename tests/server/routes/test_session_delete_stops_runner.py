@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from omnigent._fork.session_delete_runner_stop import stop_runner_left_without_sessions
 from omnigent.server.routes import sessions as sessions_module
-from omnigent.server.routes.sessions.routes_events import _stop_runner_left_without_sessions
 
 pytestmark = pytest.mark.asyncio
 
@@ -28,7 +28,7 @@ async def _run(
 ) -> AsyncMock:
     stop = AsyncMock(return_value=True)
     with patch.object(sessions_module, "_stop_session_host_runner", stop):
-        await _stop_runner_left_without_sessions(
+        await stop_runner_left_without_sessions(
             runner_id,
             host_id,
             "conv_1",
