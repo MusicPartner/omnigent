@@ -137,6 +137,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/test_fork_runner_wake.py',
     'tests/server/test_fork_info_admin_features.py',
     'tests/server/test_fork_windows_server_paths.py',
+    'tests/server/test_fork_server_routes.py',
     'tests/runner/test_fork_missing_agent_log.py',
     'tests/inner/test_acp_copilot_policy_hook.py',
     'tests/inner/test_acp_policy_server_setting.py',
