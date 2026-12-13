@@ -3444,3 +3444,24 @@ MARKER_ENTRIES = (
         "tests/inner/test_claude_sdk_executor_windows.py",
     ),
 )
+
+# test_codex_executor.py: the Windows variants live in test_codex_executor_windows.py
+_CODEX_UPSTREAM = "tests/inner/test_codex_executor.py::"
+_CODEX_WINDOWS_VARIANT = (
+    "asserts POSIX modes, symlinks or HOME; the Windows variant lives in "
+    "tests/inner/test_codex_executor_windows.py"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_CODEX_UPSTREAM}{name}", "posix_only", _CODEX_WINDOWS_VARIANT)
+        for name in (
+            "test_app_server_start_uses_real_home_for_private_inherited_codex_home",
+            "test_disabled_mcp_applied_early_exit_relaunches_baseline",
+            "test_disabled_mcp_second_early_exit_is_final",
+            "test_materialize_codex_provider_config_backfills_only_missing_selected_provider",
+            "test_materialize_codex_provider_config_skips_unusable_optional_source",
+            "test_populate_codex_home_config_copies_remote_mcp_oauth_across_filesystems",
+        )
+    ),
+)

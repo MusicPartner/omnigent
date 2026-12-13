@@ -67,18 +67,6 @@ from omnigent.inner.model_signer import SignerLaunchConfig, SubprocessModelSigne
 from omnigent.native import _native_forwarder_health as native_forwarder_health
 
 
-def _codex_symlinks_available(tmp_path: Path) -> bool:
-    source = tmp_path / "symlink-probe-source"
-    source.write_text("probe")
-    try:
-        (tmp_path / "symlink-probe-link").symlink_to(source)
-    except OSError as exc:
-        if sys.platform == "win32" and exc.winerror == 1314:
-            return False
-        raise
-    return True
-
-
 @pytest.fixture(autouse=True)
 def _isolate_codex_config_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
@@ -3993,10 +3981,7 @@ def test_populate_codex_skills_all(tmp_path: Path) -> None:
     # (host-only) — the failure message would name the missing
     # entry.
     assert sorted(p.name for p in target.iterdir()) == ["alpha", "beta", "gamma"]
-    assert all(
-        (target / name).is_symlink() or (target / name).is_junction()
-        for name in ["alpha", "beta", "gamma"]
-    )
+    assert all((target / name).is_symlink() for name in ["alpha", "beta", "gamma"])
 
 
 def test_populate_codex_skills_none(tmp_path: Path) -> None:
@@ -4418,9 +4403,8 @@ async def test_embedded_codex_materializes_provider_auth_outside_argv(
         ]
         assert config["model_providers"]["omnigent_provider"]["auth"]["timeout_ms"] == 15000
         assert config["model_providers"]["omnigent_provider"]["wire_api"] == "responses"
-        if sys.platform != "win32":
-            assert stat.S_IMODE(codex_home.stat().st_mode) == 0o700
-            assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(codex_home.stat().st_mode) == 0o700
+        assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
         await session.close()
 
     assert not codex_home.exists()
@@ -4524,8 +4508,7 @@ def test_populate_codex_home_config_copies_remote_mcp_oauth_across_filesystems(
     assert not bridged.is_symlink()
     assert not bridged.samefile(source / ".credentials.json")
     assert bridged.read_text() == '{"linear|abc": {"access_token": "t"}}'
-    if os.name != "nt":
-        assert stat.S_IMODE(bridged.stat().st_mode) == 0o600
+    assert stat.S_IMODE(bridged.stat().st_mode) == 0o600
     bridged.write_text('{"linear|abc": {"access_token": "t2"}}')
     assert (source / ".credentials.json").read_text() == '{"linear|abc": {"access_token": "t"}}'
 
@@ -4652,8 +4635,7 @@ def test_populate_codex_home_config_minimal_mode_keeps_only_provider_routing(
 
     _populate_codex_home_config(target, source)
 
-    assert (target / "auth.json").is_symlink() == _codex_symlinks_available(tmp_path)
-    assert (target / "auth.json").read_text() == (source / "auth.json").read_text()
+    assert (target / "auth.json").is_symlink()
     assert not (target / "AGENTS.md").exists()
     config_text = (target / "config.toml").read_text()
     assert 'model_provider = "Databricks"' in config_text
@@ -4869,8 +4851,7 @@ def test_populate_codex_home_config_partial_files(tmp_path: Path) -> None:
 
     _populate_codex_home_config(target, source)
 
-    assert (target / "auth.json").is_symlink() == _codex_symlinks_available(tmp_path)
-    assert (target / "auth.json").read_text() == (source / "auth.json").read_text()
+    assert (target / "auth.json").is_symlink()
     assert not (target / "config.toml").exists()
 
 
@@ -4965,10 +4946,8 @@ def test_app_server_start_uses_real_home_for_private_inherited_codex_home(
         inherited ``CODEX_HOME``.
     :returns: None.
     """
-    symlinks_available = _codex_symlinks_available(tmp_path)
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
     inherited = home / ".omnigent" / "codex-native" / "abc123" / "codex-home"
     inherited.mkdir(parents=True)
     monkeypatch.setenv("CODEX_HOME", str(inherited))
@@ -5000,7 +4979,7 @@ def test_app_server_start_uses_real_home_for_private_inherited_codex_home(
             assert recorded_env is not None
             target_at_spawn = Path(recorded_env["CODEX_HOME"])
             assert target_at_spawn != inherited
-            assert (target_at_spawn / "auth.json").is_symlink() == symlinks_available
+            assert (target_at_spawn / "auth.json").is_symlink()
             assert not (target_at_spawn / "config.toml").is_symlink()
             assert (target_at_spawn / "config.toml").is_file()
             assert (target_at_spawn / "auth.json").read_text() == '{"auth_mode": "api_key"}'
@@ -5129,7 +5108,6 @@ def test_app_server_start_preserves_custom_home_from_inherited_private_symlink(
     """
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
     custom_home = tmp_path / "custom-codex-home"
     custom_home.mkdir()
     (custom_home / "auth.json").write_text('{"auth_mode": "custom"}')
@@ -5353,8 +5331,7 @@ def test_materialize_codex_provider_config_backfills_only_missing_selected_provi
     else:
         assert "gateway" not in providers
     assert (source / "config.toml").read_text() == original
-    if os.name == "posix":
-        assert config_path.stat().st_mode & 0o777 == 0o600
+    assert config_path.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("private_style", ["inline", "standard"])
@@ -5563,8 +5540,7 @@ def test_materialize_codex_provider_config_skips_unusable_optional_source(
     assert existing["base_url"] == "https://private.example.test"
     assert existing["request_max_retries"] == existing["stream_max_retries"] == 9
     assert source_path.read_bytes() == original_source
-    if os.name == "posix":
-        assert config_path.stat().st_mode & 0o777 == 0o600
+    assert config_path.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize(
@@ -6650,7 +6626,6 @@ def test_find_codex_cli_delegates_to_shared_resolver(monkeypatch):
         captured["env_var"] = env_var
         return "/opt/homebrew/bin/codex"
 
-    monkeypatch.setattr(ce, "IS_WINDOWS", False)
     monkeypatch.setattr(ce, "resolve_cli_binary", fake_resolve)
     assert ce._find_codex_cli() == "/opt/homebrew/bin/codex"
     assert captured == {"name": "codex", "env_var": "OMNIGENT_CODEX_PATH"}
@@ -6785,7 +6760,7 @@ class TestCodexAppServerSessionHomeStaging(unittest.TestCase):
         def _check(codex_home: Path) -> None:
             skills = codex_home / "skills"
             self.assertTrue(skills.is_dir())
-            self.assertTrue(skills.is_symlink() or skills.is_junction())
+            self.assertTrue(skills.is_symlink())
             self.assertTrue(skills.resolve().name.startswith("omnigent-codex-skills-"))
             self.assertEqual(list(skills.iterdir()), [])
 
@@ -7550,20 +7525,16 @@ def test_completed_turn_clears_certificate_evidence(turn: dict):
 
 
 @pytest.fixture
-def disabled_mcp_session(tmp_path, monkeypatch, request, set_disabled_mcp_server):
+def disabled_mcp_session(tmp_path, monkeypatch):
     from omnigent import mcp_disabled_servers as disabled
     from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers, launch_activation
-
-    if os.name != "posix":
-        # Windows mode bits can't satisfy the POSIX private-home contract.
-        request.getfixturevalue("mock_codex_session_home")
 
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "config"))
     isolate_codex_system_layers(monkeypatch, tmp_path / "etc-codex")
     source_home = tmp_path / "source-codex-home"
     source_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(source_home))
-    set_disabled_mcp_server("codex", "fixture")
+    disabled.set_disabled(disabled.ServerKey("codex", "fixture"), True)
     (source_home / "config.toml").write_text('[mcp_servers.fixture]\ncommand="true"\n')
     plans = []
     real_plan = disabled.plan_codex_launch
