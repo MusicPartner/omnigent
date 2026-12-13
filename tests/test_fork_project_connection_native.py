@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -294,3 +296,51 @@ async def test_a_codex_clone_is_restamped_only_for_a_managed_connection(
     await managed.restamp_clone(None)
     await managed.restamp_clone(rollout)
     assert provider() == CODEX_PROVIDER_ID
+
+
+def test_each_filtered_logger_name_is_an_orchestration_function_logging_the_stack() -> None:
+    """The refusal filter matches by function name; re-point it if upstream renames these."""
+    from omnigent.runner.native import orchestration
+
+    for name in project_connection_native._START_FAILURE_LOGGERS:
+        function = inspect.unwrap(getattr(orchestration, name))
+        assert inspect.isfunction(function) and function.__code__.co_name == name, name
+        assert "_logger.exception(" in inspect.getsource(function), (
+            f"{name} no longer logs the start failure with _logger.exception; "
+            "update _START_FAILURE_LOGGERS to the function that does"
+        )
+
+
+def test_a_refusal_through_the_runners_logger_is_logged_once_without_its_stack() -> None:
+    from omnigent.runner.native import orchestration
+
+    logger = orchestration._logger
+    records: list[logging.LogRecord] = []
+    handler = logging.Handler()
+    handler.emit = records.append  # type: ignore[method-assign]
+    logger.addHandler(handler)
+    refusal = ProjectConnectionError("The connection stores no key for Claude.")
+
+    def _launch_native_terminal() -> None:  # a filtered start-failure logger
+        try:
+            raise refusal
+        except ProjectConnectionError:
+            logger.exception("Failed to auto-create claude terminal")
+
+    try:
+        payload = orchestration._native_terminal_start_error_payload(
+            refusal, "Claude", session_id="conv_1"
+        )
+        _launch_native_terminal()
+        try:
+            raise ValueError("another failure")
+        except ValueError as error:
+            logger.warning("Unrelated failure", exc_info=error)
+    finally:
+        logger.removeHandler(handler)
+
+    assert refusal.message in payload["message"]
+    (start_failure, unrelated) = records
+    assert refusal.message in start_failure.getMessage()
+    assert start_failure.exc_info is None
+    assert unrelated.exc_info is not None
