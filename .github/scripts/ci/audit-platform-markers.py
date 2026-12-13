@@ -1,4 +1,4 @@
-"""Audit platform marker ownership against the pinned upstream test sources."""
+"""Audit platform marker ownership against the upstream test sources the fork builds on."""
 
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 FIXTURE_DIRECTORY = Path(__file__).with_name("fixtures")
+PROFILES_PATH = Path(__file__).with_name("release-profiles.json")
 # The fork pytest plugin that applies markers by node id instead of editing upstream tests.
 PLUGIN_PATH = Path("tests/_fork_platform_markers.py")
 
@@ -23,6 +24,51 @@ def fixture_path_for(baseline_sha: str) -> Path:
 
 class PlatformMarkerAuditError(RuntimeError):
     """The candidate changed a pinned test owner or its platform markers."""
+
+
+class UpstreamBaseline(NamedTuple):
+    """The upstream commit a checkout builds on and the stable release whose fixture applies.
+
+    The two match for a release profile. A rolling profile follows a newer upstream commit
+    and applies the fixture of the release it builds on.
+    """
+
+    sha: str
+    release_sha: str
+
+
+def _contains(repository_root: Path, sha: str, head: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", sha, head],
+            cwd=repository_root,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+def _pinned_fixture_exists(sha: str) -> bool:
+    path = fixture_path_for(sha)
+    return path.is_file() and _read_fixture(path).get("baselineSha") == sha
+
+
+def upstream_baseline(
+    repository_root: Path, head: str = "HEAD", profiles_path: Path = PROFILES_PATH
+) -> UpstreamBaseline:
+    """Return the newest release profile target that ``head`` contains.
+
+    A target without its own pinned fixture follows upstream from the profile's previous release.
+    """
+    profiles = json.loads(profiles_path.read_text(encoding="utf-8"))["profiles"]
+    for profile in reversed(profiles):
+        target = profile["targetStableSHA"]
+        if not _contains(repository_root, target, head):
+            continue
+        if _pinned_fixture_exists(target):
+            return UpstreamBaseline(target, target)
+        return UpstreamBaseline(target, profile["previousStableSHA"])
+    raise PlatformMarkerAuditError("The checkout contains no release profile target.")
 
 
 def _test_functions(tree: ast.AST) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -125,9 +171,15 @@ def audit_repository(
     repository_root: Path,
     baseline_sha: str,
     fixture_path: Path | None = None,
+    release_sha: str | None = None,
 ) -> list[str]:
-    fixture = _read_fixture(fixture_path or fixture_path_for(baseline_sha))
-    if baseline_sha != fixture.get("baselineSha"):
+    """Audit against ``baseline_sha``; a different ``release_sha`` names the fixture to apply.
+
+    The fixture pins its release's source hashes, so a followed baseline skips that check.
+    """
+    release_sha = release_sha or baseline_sha
+    fixture = _read_fixture(fixture_path or fixture_path_for(release_sha))
+    if release_sha != fixture.get("baselineSha"):
         raise PlatformMarkerAuditError(
             "The platform marker baseline SHA does not match the pinned fixture."
         )
@@ -143,7 +195,7 @@ def audit_repository(
             ["git", "show", f"{baseline_sha}:{path}"], cwd=repository_root
         )
         baseline_tree = ast.parse(baseline_source, filename=f"{baseline_sha}:{path}")
-        if _snapshot(baseline_tree) != (
+        if release_sha == baseline_sha and _snapshot(baseline_tree) != (
             expected["testCount"],
             expected["testDecoratorsSha256"],
         ):
@@ -158,13 +210,26 @@ def audit_repository(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline-sha", required=True)
+    baseline = parser.add_mutually_exclusive_group(required=True)
+    baseline.add_argument("--baseline-sha")
+    baseline.add_argument(
+        "--from-profiles",
+        action="store_true",
+        help="use the newest release profile target the checkout contains",
+    )
     parser.add_argument("--repository-root", type=Path, default=Path.cwd())
     arguments = parser.parse_args(argv)
+    repository_root = arguments.repository_root.resolve()
     try:
-        for result in audit_repository(
-            arguments.repository_root.resolve(), arguments.baseline_sha
-        ):
+        if arguments.from_profiles:
+            selected = upstream_baseline(repository_root)
+            print(f"Upstream baseline {selected.sha} (fixture {selected.release_sha})")
+            results = audit_repository(
+                repository_root, selected.sha, release_sha=selected.release_sha
+            )
+        else:
+            results = audit_repository(repository_root, arguments.baseline_sha)
+        for result in results:
             print(result)
     except (
         OSError,
