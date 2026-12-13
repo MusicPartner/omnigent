@@ -3410,6 +3410,12 @@ MARKER_ENTRIES = (
             "test_search_scopes_to_a_subdirectory",
         )
     ),
+    MarkerEntry(
+        "tests/inner/test_acp_executor.py::test_operator_passthrough_reaches_spawned_agent",
+        "posix_only",
+        "inline -c code does not survive the Windows command splitter; the Windows "
+        "variant lives in tests/inner/test_acp_executor_windows.py",
+    ),
 )
 
 
