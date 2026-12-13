@@ -688,7 +688,7 @@ jobs:
       - name: Focused Windows release regressions
         run: >-
           uv run pytest
-          tests/inner/test_codex_executor.py::test_populate_codex_home_config_copies_remote_mcp_oauth_across_filesystems
+          tests/inner/test_codex_executor_windows.py::test_populate_codex_home_config_copies_remote_mcp_oauth_across_filesystems
           tests/inner/test_os_env_grant_reach.py::test_delete_follows_parents_only_into_write_reach
           tests/inner/test_os_env_grant_reach.py::test_delete_removes_a_leaf_link_not_its_target
           tests/inner/test_os_env_grant_reach.py::test_delete_directory_needs_recursive_unless_empty
