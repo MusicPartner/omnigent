@@ -899,6 +899,15 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --group test --extra tracing
 
+      # The Windows search tests need ripgrep; windows-native installs it in its transport step.
+      - name: Install ripgrep
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
+            choco install ripgrep --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "ripgrep installation failed" }
+          }
+
       - name: Windows stable subset
         shell: pwsh
         run: .\scripts\windows_safe_pytest.ps1 -StableOnly
@@ -1173,6 +1182,7 @@ jobs:
     timeout-minutes: 45
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
+      PSMUX_VERSION: "3.4.0"
     steps:
       - name: Check out repo
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -1189,6 +1199,40 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked --group test --extra tracing
+
+      # The Windows search tests need ripgrep; windows-native installs it in its transport step.
+      - name: Install ripgrep
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
+            choco install ripgrep --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "ripgrep installation failed" }
+          }
+
+      - name: Install psmux
+        shell: pwsh
+        run: |
+          # Pinned release zip: independent of the runner's winget source.
+          $psmuxSha256 = 'A66B6BE7C13C6FA0DC3660A267B9E34EAA91A4EB7F07FBD55A0468018BD0F721'
+          $zip = Join-Path $env:RUNNER_TEMP "psmux-v$env:PSMUX_VERSION-windows-x64.zip"
+          $psmuxDir = Join-Path $env:RUNNER_TEMP 'psmux'
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest "https://github.com/psmux/psmux/releases/download/v$env:PSMUX_VERSION/psmux-v$env:PSMUX_VERSION-windows-x64.zip" -OutFile $zip
+              break
+            } catch {
+              if ($attempt -eq 3) { throw }
+              Start-Sleep -Seconds (10 * $attempt)
+            }
+          }
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($actual -ne $psmuxSha256) { throw "psmux zip SHA-256 $actual does not match the pinned $psmuxSha256" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $psmuxDir -Force
+          $psmuxDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$psmuxDir;$env:PATH"
+          $version = psmux --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch ('psmux ' + [regex]::Escape($env:PSMUX_VERSION) + '(?:\s|$)')) { throw "Unexpected psmux version: $version" }
+          $version
 
       # Exercise the full selection with native memory diagnostics.
       - name: Broader Windows unit sweep

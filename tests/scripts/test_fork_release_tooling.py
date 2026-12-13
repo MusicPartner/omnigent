@@ -553,13 +553,17 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
 
     native_baseline = baseline_workflow["jobs"]["windows-native"]
     baseline_by_name = {step["name"]: step for step in native_baseline["steps"]}
+    # Each lane installs the tools the old serial job had installed before its steps ran.
     lane_order = {
         "windows-seams": [
+            "Install ripgrep",
             "Windows stable subset",
             "Install psmux",
             "Upstream-compatibility seam regressions",
         ],
         "windows-broader": [
+            "Install ripgrep",
+            "Install psmux",
             "Broader Windows unit sweep",
             "Broader Windows sweep summary",
             "Upload broader Windows test evidence",
@@ -569,11 +573,11 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         lane_job = candidate_workflow["jobs"][lane_name]
         for key in ("needs", "if", "runs-on"):
             assert lane_job[key] == native_baseline[key], (lane_name, key)
-        expected_env = {"OMNIGENT_SKIP_WEB_UI": "true"}
-        if lane_name == "windows-seams":
-            expected_env["PSMUX_VERSION"] = candidate_workflow["jobs"]["windows-native"]["env"][
-                "PSMUX_VERSION"
-            ]
+        native_env = candidate_workflow["jobs"]["windows-native"]["env"]
+        expected_env = {
+            "OMNIGENT_SKIP_WEB_UI": "true",
+            "PSMUX_VERSION": native_env["PSMUX_VERSION"],
+        }
         assert lane_job["env"] == expected_env, lane_name
         lane_steps = {step["name"]: step for step in lane_job["steps"]}
         assert list(lane_steps)[: len(shared_setup)] == shared_setup, lane_name
@@ -582,10 +586,13 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
                 assert lane_steps[name].get(key) == baseline_by_name[name].get(key), (name, key)
         assert list(lane_steps)[len(shared_setup) :] == lane_order[lane_name], lane_name
         # "Install psmux" is copied: it also stays in windows-native.
-        copied = ["Install psmux"] if lane_name == "windows-seams" else []
+        copied = ["Install psmux"]
         native_candidate = {
             s["name"]: s for s in candidate_workflow["jobs"]["windows-native"]["steps"]
         }
+        # ripgrep is installed the same way as in windows-native's transport step.
+        transport_run = native_candidate["Verify local-tool and content-search transports"]["run"]
+        assert lane_steps["Install ripgrep"]["run"] in transport_run, lane_name
         for name in copied:
             assert lane_steps[name] == native_candidate[name], name
         for name in moved:
