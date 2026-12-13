@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
 import pytest
 
 from omnigent.tools.builtins.upload_file import safe_open, safe_resolve
-from tests._helpers.windows_reparse_points import convert_after_hold, convert_to_junction
+from tests._helpers.windows_reparse_points import (
+    convert_after_hold,
+    convert_to_junction,
+    without_normalized_names,
+)
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NTFS handles and junctions")
 
@@ -72,3 +77,28 @@ def test_links_directories_and_missing_files_are_refused(workspace: Path, outsid
         safe_open(workspace, workspace)
     with pytest.raises(FileNotFoundError):
         safe_open(workspace / "a" / "missing.txt", workspace)
+
+
+def test_without_normalized_names_a_file_is_still_read(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without_normalized_names(monkeypatch)
+
+    with safe_open(safe_resolve("a/report.txt", workspace), workspace) as handle:
+        assert handle.read() == b"mine"
+
+
+def test_the_file_is_closed_when_wrapping_it_fails(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.tools.builtins import windows_upload_file
+
+    def refuse(fd: int, mode: str) -> object:
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(windows_upload_file.os, "fdopen", refuse)
+        with pytest.raises(OSError):
+            safe_open(workspace / "a" / "report.txt", workspace)
+    # A leaked handle without delete sharing would refuse this.
+    (workspace / "a" / "report.txt").unlink()

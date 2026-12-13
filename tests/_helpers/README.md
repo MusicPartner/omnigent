@@ -44,7 +44,7 @@ retain configuration, fault injection and behavioral assertions.
 | A tool call's result text from captured mock-provider requests | `captured_tool_result` in [mock_llm.py](mock_llm.py) | [Nested-agent permission mode](../e2e/test_nested_agent_permission_mode_e2e.py) |
 | Hermetic stdio ACP agent process | `FAKE_ACP_AGENT_SCRIPT`, `FAKE_ACP_AGENT_REPLY` in [acp_agent.py](acp_agent.py) | [Files tab survives an ACP reply](../e2e_ui/files/test_files_tab_survives_acp_reply.py) |
 | Codex home with rollouts, `history_base` lineage and thread store | `CodexRollout`, `write_codex_thread_store` in [codex_rollout.py](codex_rollout.py) | [Codex import history](../e2e/test_host_import_codex_history_e2e.py) |
-| Turn an empty Windows directory into a junction in place, mid-walk, and read an entry's 8.3 short name | `convert_to_junction`, `short_name` in [windows_reparse_points.py](windows_reparse_points.py) | [Windows deletes](../inner/test_os_env_delete_windows.py), [Windows uploads](../tools/test_upload_file_windows.py) |
+| Turn an empty Windows directory into a junction in place, mid-walk, read an entry's 8.3 short name, and act as a share without normalized names | `convert_to_junction`, `short_name`, `without_normalized_names` in [windows_reparse_points.py](windows_reparse_points.py) | [Windows deletes](../inner/test_os_env_delete_windows.py), [Windows uploads](../tools/test_upload_file_windows.py) |
 
 ## Session inputs stay explicit
 

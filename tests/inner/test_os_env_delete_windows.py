@@ -20,6 +20,7 @@ from tests._helpers.windows_reparse_points import (
     convert_after_hold,
     convert_to_junction,
     short_name,
+    without_normalized_names,
 )
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NTFS handles, junctions and share modes")
@@ -337,7 +338,8 @@ def test_a_name_past_the_component_limit_does_not_wrap_to_a_shorter_one(workspac
     (workspace / "k").write_bytes(b"k")
     name = "k" + "x" * 32768
 
-    assert _delete(workspace, name)["code"] == "invalid_path"
+    # Upstream maps ENAMETOOLONG to delete_failed.
+    assert _delete(workspace, name)["code"] == "delete_failed"
     assert read_regular_file_beneath(workspace, name, 100) is None
     assert (workspace / "k").read_bytes() == b"k"
 
@@ -346,8 +348,19 @@ def test_a_name_past_the_component_limit_does_not_wrap_to_a_shorter_one(workspac
     ("name", "plain"),
     [("x" * 255, True), ("x" * 256, False), (_EMOJI * 127, True), (_EMOJI * 128, False)],
 )
-def test_is_plain_name_limits_utf16_units(name: str, plain: bool) -> None:
-    assert windows_reparse.is_plain_name(name) is plain
+def test_open_beneath_limits_names_to_255_utf16_units(
+    workspace: Path, name: str, plain: bool
+) -> None:
+    with hold_directories(workspace, (), follow_base=True) as root:
+        with pytest.raises(OSError) as raised:
+            windows_reparse.open_beneath(root, name, windows_reparse.FILE_READ_ATTRIBUTES)
+    expected = errno.ENOENT if plain else errno.ENAMETOOLONG
+    assert raised.value.errno == expected
+
+
+def test_a_name_past_the_limit_is_refused_before_any_open_on_delete(workspace: Path) -> None:
+    assert _delete(workspace, "src/" + "x" * 256)["code"] == "delete_failed"
+    assert _delete(workspace, "x" * 256 + "/main.py")["code"] == "delete_failed"
 
 
 def test_recursive_delete_removes_a_name_that_is_not_valid_utf16(workspace: Path) -> None:
@@ -405,3 +418,75 @@ def test_open_beneath_closes_the_handle_when_wrapping_it_fails(
                 windows_reparse.open_beneath(src, "main.py", access)
         # A leaked handle without delete sharing would refuse this.
         (workspace / "src" / "main.py").unlink()
+
+
+def test_without_normalized_names_plain_names_are_checked_against_the_listing(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without_normalized_names(monkeypatch)
+
+    assert read_regular_file_beneath(workspace, "SRC/PKG/MOD.PY", 100) == b"x = 1\n"
+    assert _delete(workspace, "src/main.py")["type"] == "file"
+    assert _delete(workspace, "src", recursive=True)["type"] == "directory"
+    assert not (workspace / "src").exists()
+
+
+def test_without_normalized_names_short_names_are_refused(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long_file = workspace / "longfilename.txt"
+    long_file.write_bytes(b"long")
+    short_file = short_name(long_file)
+    if short_file.lower() == long_file.name:
+        pytest.skip("8.3 short names are disabled on this volume")
+    without_normalized_names(monkeypatch)
+
+    assert _delete(workspace, short_file)["code"] == "invalid_path"
+    assert read_regular_file_beneath(workspace, short_file, 100) is None
+    assert long_file.read_bytes() == b"long"
+
+
+@pytest.mark.parametrize("replaced", [True, False], ids=["another-entry-takes-the-name", "gone"])
+def test_without_normalized_names_a_rename_between_open_and_check_is_refused(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, replaced: bool
+) -> None:
+    entry = workspace / "src" / "main.py"
+
+    def rename_away() -> None:
+        entry.rename(workspace / "src" / "moved.py")
+        if replaced:
+            entry.write_bytes(b"other")
+
+    with hold_directories(workspace, ("src",), follow_base=True) as src:
+        without_normalized_names(monkeypatch, rename_away)
+        # Delete sharing lets the entry be renamed while the open handle exists.
+        with pytest.raises(windows_reparse.AliasedNameError) as raised:
+            windows_reparse.open_beneath(
+                src,
+                "main.py",
+                windows_reparse.FILE_READ_ATTRIBUTES,
+                share=windows_reparse.SHARE_ALL,
+            )
+    assert raised.value.stored is None
+
+
+def test_without_normalized_names_or_file_ids_the_open_fails_closed(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without_normalized_names(monkeypatch)
+    monkeypatch.setattr(windows_reparse, "_file_id", lambda fd: 0)
+
+    assert _delete(workspace, "src/main.py")["code"] == "delete_failed"
+    assert (workspace / "src" / "main.py").exists()
+
+
+def test_other_name_query_failures_are_not_masked_by_the_listing(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(fd: int) -> str:
+        raise OSError(None, "Access is denied.", None, 5)
+
+    monkeypatch.setattr(windows_reparse, "_stored_name", denied)
+    monkeypatch.setattr(windows_reparse, "_listed_name", pytest.fail)
+
+    assert read_regular_file_beneath(workspace, "src/main.py", 100) is None

@@ -53,10 +53,10 @@ def safe_open(resolved: Path, workspace: Path) -> BinaryIO:
             raise OSError(errno.ELOOP, "file is a link or junction", parts[-1])
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError(f"Not a regular file: {resolved.name}")
+        return os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
         raise
-    return os.fdopen(fd, "rb")
 
 
 def wrap_safe_open(original: Callable[[Path, Path], BinaryIO]) -> Callable[[Path, Path], BinaryIO]:

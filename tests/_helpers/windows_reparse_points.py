@@ -6,7 +6,7 @@ import contextlib
 import ctypes
 import os
 import struct
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -94,3 +94,21 @@ def convert_after_hold(
             yield held
 
     monkeypatch.setattr(module, "hold_directories", hold)
+
+
+def without_normalized_names(
+    monkeypatch: pytest.MonkeyPatch, before_failing: Callable[[], None] | None = None
+) -> None:
+    """Make the normalized-name query fail as on SMB servers that do not answer it.
+
+    :param before_failing: Called inside each query before it fails, e.g. to
+        rename the entry between the open and the name check.
+    """
+    from omnigent import windows_reparse
+
+    def unsupported(fd: int) -> str:
+        if before_failing is not None:
+            before_failing()
+        raise OSError(None, "The request is not supported.", None, 50)  # ERROR_NOT_SUPPORTED
+
+    monkeypatch.setattr(windows_reparse, "_stored_name", unsupported)

@@ -49,10 +49,18 @@ class LinkComponentError(OSError):
 
 
 class AliasedNameError(OSError):
-    """An opened entry is stored under another name than requested, e.g. an 8.3 short name."""
+    """An opened entry is stored under another name than requested, e.g. an 8.3 short name.
 
-    def __init__(self, requested: str, stored: str) -> None:
-        super().__init__(errno.EINVAL, f"entry is stored as {stored!r}", requested)
+    *stored* is ``None`` when the entry no longer has the requested name, e.g. it
+    was renamed while it was being checked.
+    """
+
+    def __init__(self, requested: str, stored: str | None) -> None:
+        if stored is None:
+            reason = "entry was renamed while it was opened"
+        else:
+            reason = f"entry is stored as {stored!r}"
+        super().__init__(errno.EINVAL, reason, requested)
         self.stored = stored
 
 
@@ -172,6 +180,14 @@ _FILE_NORMALIZED_NAME_INFO = 24
 _CSTR_EQUAL = 2
 _MAX_NAME_UNITS = 255
 _MAX_PATH_BYTES = 32767 * 2
+# ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER: no normalized names.
+_NAME_QUERY_UNSUPPORTED = (1, 50, 87)
+_FILE_INTERNAL_INFORMATION = 6
+_FILE_ID_BOTH_DIRECTORY_INFORMATION = 37
+# FILE_ID_BOTH_DIR_INFORMATION: FileNameLength at 60, FileId at 96, FileName at 104.
+_ID_BOTH_DIR_NAME_LENGTH = 60
+_ID_BOTH_DIR_FILE_ID = 96
+_ID_BOTH_DIR_NAME = 104
 # FILE_FULL_DIR_INFO: NextEntryOffset at 0, FileNameLength at 60, FileName at 68.
 _DIR_ENTRY_NAME_LENGTH = 60
 _DIR_ENTRY_NAME = 68
@@ -194,6 +210,28 @@ def _ntdll() -> ctypes.WinDLL:  # type: ignore[name-defined]
         ctypes.c_uint32,
     ]
     ntdll.NtCreateFile.restype = ctypes.c_int32
+    ntdll.NtQueryDirectoryFile.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(_IoStatusBlock),
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_int,
+        ctypes.c_ubyte,
+        ctypes.POINTER(_UnicodeString),
+        ctypes.c_ubyte,
+    ]
+    ntdll.NtQueryDirectoryFile.restype = ctypes.c_int32
+    ntdll.NtQueryInformationFile.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_IoStatusBlock),
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_int,
+    ]
+    ntdll.NtQueryInformationFile.restype = ctypes.c_int32
     ntdll.RtlNtStatusToDosError.argtypes = [ctypes.c_int32]
     ntdll.RtlNtStatusToDosError.restype = ctypes.c_uint32
     return ntdll
@@ -226,8 +264,7 @@ def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_R
     if len(encoded) > _MAX_NAME_UNITS * 2:
         raise OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG), name)
     ntdll = _ntdll()
-    buffer = ctypes.create_string_buffer(encoded, len(encoded) + 2)
-    object_name = _UnicodeString(len(encoded), len(encoded) + 2, ctypes.addressof(buffer))
+    name_buffer, object_name = _unicode_string(encoded)
     attributes = _ObjectAttributes(
         ctypes.sizeof(_ObjectAttributes),
         _os_handle(directory),
@@ -250,6 +287,7 @@ def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_R
         None,
         0,
     )
+    del name_buffer  # kept alive until the call returns
     if status < 0:
         code = ntdll.RtlNtStatusToDosError(status)
         if code == _ERROR_INVALID_NAME:
@@ -268,13 +306,115 @@ def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_R
         raise
     if name:
         try:
-            stored = _stored_name(fd)
-            if not _same_name(stored, name):
-                raise AliasedNameError(name, stored)
+            _check_stored_name(directory, fd, name)
         except BaseException:
             os.close(fd)
             raise
     return fd
+
+
+def _unicode_string(encoded: bytes) -> tuple[ctypes.Array[ctypes.c_char], _UnicodeString]:
+    """Return a buffer holding *encoded* (UTF-16) and a ``UNICODE_STRING`` over it."""
+    buffer = ctypes.create_string_buffer(encoded, len(encoded) + 2)
+    return buffer, _UnicodeString(len(encoded), len(encoded) + 2, ctypes.addressof(buffer))
+
+
+def _check_stored_name(directory: int, fd: int, name: str) -> None:
+    """Refuse the entry *fd* holds unless it is stored as *name*, ignoring case.
+
+    Where the file system does not report normalized names, e.g. older SMB
+    servers, the parent directory's listing for *name* is checked instead.
+
+    :param directory: fd of the directory *name* was opened in.
+    :param fd: fd of the opened entry.
+    :param name: The requested entry name.
+    :raises AliasedNameError: When the entry is stored under another name.
+    :raises OSError: When neither the name nor the listing can be checked.
+    """
+    try:
+        stored = _stored_name(fd)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) not in _NAME_QUERY_UNSUPPORTED:
+            raise
+        stored = _listed_name(directory, fd, name)
+    if not _same_name(stored, name):
+        raise AliasedNameError(name, stored)
+
+
+def _listed_name(directory: int, fd: int, name: str) -> str:
+    """Return the long name the directory lists for *name*, if it is the entry *fd* holds.
+
+    A directory query for an 8.3 short name matches its entry but returns the
+    long name. The file ids must match, so an entry renamed onto *name* after
+    the open cannot stand in for the opened one.
+
+    :raises AliasedNameError: When *name* now lists another entry or none.
+    :raises OSError: When the listing or a file id is unavailable.
+    """
+    listing = open_beneath(directory, "", FILE_LIST_DIRECTORY, share=SHARE_ALL)
+    try:
+        listed_id, listed = _list_one(listing, name)
+    except FileNotFoundError:
+        raise AliasedNameError(name, None) from None
+    finally:
+        os.close(listing)
+    opened_id = _file_id(fd)
+    if not listed_id or not opened_id:
+        raise OSError(errno.EOPNOTSUPP, "file ids are not available to check the name", name)
+    if listed_id != opened_id:
+        raise AliasedNameError(name, None)
+    return listed
+
+
+def _list_one(listing: int, name: str) -> tuple[int, str]:
+    """Return the file id and long name of the one entry *name* matches in *listing*.
+
+    :param listing: fd of a directory opened with ``FILE_LIST_DIRECTORY``.
+    :raises OSError: When nothing matches or the directory cannot be queried.
+    """
+    ntdll = _ntdll()
+    pattern_buffer, pattern = _unicode_string(_utf16(name))
+    buffer = ctypes.create_string_buffer(_ID_BOTH_DIR_NAME + _MAX_NAME_UNITS * 2 + 8)
+    status = ntdll.NtQueryDirectoryFile(
+        _os_handle(listing),
+        None,
+        None,
+        None,
+        ctypes.byref(_IoStatusBlock()),
+        buffer,
+        len(buffer),
+        _FILE_ID_BOTH_DIRECTORY_INFORMATION,
+        True,
+        ctypes.byref(pattern),
+        True,
+    )
+    del pattern_buffer  # kept alive until the call returns
+    if status < 0:
+        raise ctypes.WinError(ntdll.RtlNtStatusToDosError(status))  # type: ignore[attr-defined]
+    (length,) = struct.unpack_from("<I", buffer, _ID_BOTH_DIR_NAME_LENGTH)
+    (file_id,) = struct.unpack_from("<Q", buffer, _ID_BOTH_DIR_FILE_ID)
+    raw = buffer.raw[_ID_BOTH_DIR_NAME : _ID_BOTH_DIR_NAME + length]
+    return int(file_id), raw.decode("utf-16-le", "surrogatepass")
+
+
+def _file_id(fd: int) -> int:
+    """Return the file id (``FileInternalInformation``) of the entry *fd* holds.
+
+    :raises OSError: When the handle cannot be queried.
+    """
+    ntdll = _ntdll()
+    buffer = ctypes.create_string_buffer(8)
+    status = ntdll.NtQueryInformationFile(
+        _os_handle(fd),
+        ctypes.byref(_IoStatusBlock()),
+        buffer,
+        len(buffer),
+        _FILE_INTERNAL_INFORMATION,
+    )
+    if status < 0:
+        raise ctypes.WinError(ntdll.RtlNtStatusToDosError(status))  # type: ignore[attr-defined]
+    (file_id,) = struct.unpack("<Q", buffer.raw)
+    return int(file_id)
 
 
 def _utf16(name: str) -> bytes:
@@ -385,14 +525,13 @@ def is_plain_name(name: str) -> bool:
     """Return whether *name* is one entry name Windows path parsing would not rewrite.
 
     Win32 drops a trailing dot or space (``keep.txt.`` names ``keep.txt``,
-    ``...`` names the parent), a colon selects a stream or drive, and NTFS stores
-    at most 255 UTF-16 units per name.
+    ``...`` names the parent), and a colon selects a stream or drive. Names over
+    255 UTF-16 units are refused by :func:`open_beneath` instead.
     """
     return (
         name not in ("", ".", "..")
         and not name.endswith((".", " "))
         and not any(char in name for char in "\\/:\0")
-        and len(_utf16(name)) <= _MAX_NAME_UNITS * 2
     )
 
 
