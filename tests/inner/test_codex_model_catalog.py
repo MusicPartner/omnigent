@@ -472,7 +472,6 @@ def test_the_catalog_probe_runs_off_the_event_loop(
 @pytest.mark.parametrize(
     "stdout",
     [
-        None,
         # Not JSON at all — a codex that printed a banner or an error.
         "not json",
         # JSON, but not an object.
@@ -489,7 +488,7 @@ def test_the_catalog_probe_runs_off_the_event_loop(
 def test_a_malformed_probe_result_keeps_the_bundled_catalog(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    stdout: str | None,
+    stdout: str,
 ) -> None:
     """``model_catalog_json`` replaces codex's catalog, so a bad probe must not
     become that file — the session keeps codex's bundled one (fail open)."""
@@ -498,7 +497,7 @@ def test_a_malformed_probe_result_keeps_the_bundled_catalog(
         returncode = 0
         stderr = ""
 
-        def __init__(self, out: str | None) -> None:
+        def __init__(self, out: str) -> None:
             self.stdout = out
 
     monkeypatch.setattr(codex_executor, "_MODEL_CATALOG_CACHE", {})
@@ -585,6 +584,47 @@ def test_a_users_own_catalog_choice_wins(tmp_path: Path) -> None:
 
     assert set_codex_model_catalog_path(config, tmp_path / "ours.json") is False
     assert config.read_text() == 'model_catalog_json = "/mine.json"\n'
+
+
+def test_required_brokered_catalog_is_bundled_private_and_credential_free(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    class _Completed:
+        returncode = 0
+        stdout = json.dumps(_catalog()).encode()
+        stderr = b""
+
+    def _run(argv: list[str], **kwargs: object) -> _Completed:
+        captured["argv"] = argv
+        captured.update(kwargs)
+        return _Completed()
+
+    monkeypatch.setattr(codex_executor.subprocess, "run", _run)
+
+    catalog_path = write_required_brokered_model_catalog(tmp_path, codex_path="/bin/codex")
+
+    assert captured["argv"] == ["/bin/codex", "debug", "models", "--bundled"]
+    assert captured["timeout"] == 10.0
+    assert captured["check"] is False
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env["HOME"] == str(tmp_path)
+    assert env["CODEX_HOME"] == str(tmp_path)
+    assert "DATABRICKS_TOKEN" not in env
+    assert "OPENAI_API_KEY" not in env
+    assert "HTTP_PROXY" not in env
+    assert "HTTPS_PROXY" not in env
+    assert json.loads(catalog_path.read_text()) == _catalog()
+    assert catalog_path.stat().st_mode & 0o777 == 0o600
+
+    import tomllib
+
+    config = tomllib.loads((tmp_path / "config.toml").read_text())
+    assert config["model_catalog_json"] == str(catalog_path)
+    assert (tmp_path / "config.toml").stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize(

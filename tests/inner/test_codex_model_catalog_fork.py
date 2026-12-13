@@ -8,8 +8,32 @@ from pathlib import Path
 import pytest
 
 from omnigent.inner import codex_executor
-from omnigent.inner.codex_executor import write_required_brokered_model_catalog
+from omnigent.inner.codex_executor import (
+    write_codex_model_catalog,
+    write_required_brokered_model_catalog,
+)
 from tests.inner.test_codex_model_catalog import _catalog
+
+
+def test_a_probe_without_stdout_keeps_the_bundled_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A probe whose captured stdout is ``None`` keeps codex's bundled catalog."""
+
+    class _Completed:
+        returncode = 0
+        stderr = ""
+        stdout = None
+
+    monkeypatch.setattr(codex_executor, "_MODEL_CATALOG_CACHE", {})
+    monkeypatch.setattr(codex_executor, "_MODEL_CATALOG_FAILURES", {})
+    monkeypatch.setattr(codex_executor._proc, "run_isolated", lambda *a, **k: _Completed())
+
+    assert codex_executor.read_codex_model_catalog("/bin/codex", tmp_path) is None
+    written = write_codex_model_catalog(tmp_path, codex_path="/bin/codex", source_home=tmp_path)
+    assert written is None
+    assert not (tmp_path / "model_catalog.json").exists()
 
 
 @pytest.mark.posix_only
