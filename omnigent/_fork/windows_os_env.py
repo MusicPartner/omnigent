@@ -10,6 +10,7 @@ from omnigent._fork.patches import Patch, register
 
 _OS_ENV = "omnigent.inner.os_env"
 _FILESYSTEM = "omnigent.runner.environment_filesystem"
+_UPLOAD_FILE = "omnigent.tools.builtins.upload_file"
 _SEARCH = "omnigent.runner.content_search"
 _SEARCH_SOURCE = "omnigent.workspace_content_search"
 _LOCAL = "omnigent.tools.local"
@@ -85,6 +86,24 @@ def _search_content(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_content_search
 
     return windows_content_search.wrap_search_content(original, module)
+
+
+def _delete_beneath(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_delete
+
+    return windows_os_delete.wrap_delete_beneath(original)
+
+
+def _read_regular_file_beneath(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.wrap_read_regular_file_beneath(original, module)
+
+
+def _safe_open(original: Any, module: Any) -> Any:
+    from omnigent.tools.builtins import windows_upload_file
+
+    return windows_upload_file.wrap_safe_open(original)
 
 
 def _stdout_response(original: Any, module: Any) -> Any:
@@ -232,5 +251,32 @@ register(
         _powershell_argv,
         "9fb7cd720a298277",
         "run PowerShell without a profile or prompts, with plain-text errors",
+    )
+)
+register(
+    Patch(
+        _OS_ENV,
+        "_delete_beneath",
+        _delete_beneath,
+        "fae037731bd8dc06",
+        "delete through held no-follow handles; Windows lacks dir_fd",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "read_regular_file_beneath",
+        _read_regular_file_beneath,
+        "7a4ad9edf28bf0fc",
+        "read through held no-follow handles; Windows lacks dir_fd",
+    )
+)
+register(
+    Patch(
+        _UPLOAD_FILE,
+        "safe_open",
+        _safe_open,
+        "ae2d82550baafba7",
+        "open uploads through held no-follow handles; Windows lacks dir_fd",
     )
 )

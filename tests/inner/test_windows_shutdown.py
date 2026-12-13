@@ -241,7 +241,10 @@ def test_terminate_tree_does_not_break_an_unverifiable_root(
     assert len(windows_tree.census) == 1
 
 
-@pytest.mark.parametrize("pid", [0, 1, -1, _proc.os.getpid()])
+# Stable ids: a pid in the id makes each xdist worker collect a different test.
+@pytest.mark.parametrize(
+    "pid", [0, 1, -1, _proc.os.getpid()], ids=["zero", "one", "negative", "self"]
+)
 def test_terminate_tree_does_not_break_invalid_or_self_pid(
     pid: int, windows_tree: SimpleNamespace
 ) -> None:
