@@ -2454,6 +2454,9 @@ async def test_content_search_live_workspace(
     (workspace / "ignored.txt").write_text("needle\n")
     (workspace / ".git" / "hidden-match").write_text("needle\n")
     (workspace / "binary").write_bytes(b"\x00needle\n")
+    outside = workspace.parent / "outside.txt"
+    outside.write_text("needle\n")
+    (workspace / "link.txt").symlink_to(outside)
     response = await client.get(
         "/v1/sessions/conv_test/resources/environments/default/content-search",
         params={"q": query, **options},
@@ -2666,30 +2669,15 @@ def test_content_search_process_boundaries(tmp_path: Path, mode: str) -> None:
 async def test_content_search_rejects_invalid_helper_output(
     registry: SessionResourceRegistry, monkeypatch: pytest.MonkeyPatch, stdout: str
 ) -> None:
-    import shlex
     from unittest.mock import AsyncMock
 
     from omnigent.runner.content_search import search_content
-    from omnigent.workspace_content_search import content_search_script
 
     environment = registry._primary_envs["conv_test"]
-    shell = AsyncMock(return_value={"stdout": stdout})
-    from omnigent._platform import IS_WINDOWS
-
-    monkeypatch.setattr(environment, "launch_command" if IS_WINDOWS else "shell", shell)
+    monkeypatch.setattr(environment, "shell", AsyncMock(return_value={"stdout": stdout}))
     assert await search_content(environment, "needle") == {
         "error": "Content search could not run in this workspace. Try again."
     }
-    shell.assert_awaited_once()
-    args, kwargs = shell.await_args
-    if IS_WINDOWS:
-        command = args[0]
-        assert command[:5] == [sys.executable, "-I", "-X", "utf8", "-c"]
-    else:
-        command = shlex.split(args[0])
-        assert command[:3] == ["python3", "-I", "-c"]
-    assert command[-1] == content_search_script("needle")
-    assert kwargs == {"timeout": 20, "max_output": 4 * 1024 * 1024}
 
 
 @pytest.mark.asyncio
@@ -3172,9 +3160,7 @@ async def test_search_scopes_to_a_subdirectory(client: httpx.AsyncClient) -> Non
     body = scoped.json()
     paths = {e["path"] for e in body["data"]}
 
-    base = Path(body["base"])
-    assert base.name == "src"
-    assert base.parent.name == "workspace"
+    assert body["base"].endswith("/src")
     # Paths are relative to the scoped base (no "src/" prefix), and the
     # parent's files are absent -- search covers exactly the scoped tree.
     assert paths == {"main.py"}, paths

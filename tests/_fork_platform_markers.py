@@ -2836,4 +2836,21 @@ MARKER_ENTRIES = (
         "asserts POSIX mode bits; the credential-free half runs in "
         "tests/inner/test_codex_model_catalog_fork.py",
     ),
+    # test_environment_filesystem.py: Windows variants in test_environment_filesystem_fork.py
+    *(
+        MarkerEntry(
+            f"tests/runner/test_environment_filesystem.py::{name}",
+            "posix_only",
+            "the Windows variant lives in tests/runner/test_environment_filesystem_fork.py",
+        )
+        for name in (
+            "test_content_search_rejects_invalid_helper_output",
+            "test_search_scopes_to_a_subdirectory",
+        )
+    ),
 )
+
+# The upstream live content search links a file outside the workspace.
+_CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
+    "tests/runner/test_environment_filesystem.py::test_content_search_live_workspace",
+}
