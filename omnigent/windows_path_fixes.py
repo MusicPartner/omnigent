@@ -175,3 +175,17 @@ def wrap_native_worktree_list(original: Callable[..., list[Any]]) -> Callable[..
         ]
 
     return wrapper
+
+
+def wrap_skill_resource_paths(original: Callable[..., list[str]]) -> Callable[..., list[str]]:
+    """Report skill resource paths with ``/`` separators, as ``read_skill_file`` documents."""
+
+    @functools.wraps(original)
+    def wrapper(skill: Any) -> list[str]:
+        resources = original(skill)
+        if not IS_WINDOWS:
+            return resources
+        # Windows file names cannot contain a backslash, so every one is a separator.
+        return [path.replace("\\", "/") for path in resources]
+
+    return wrapper

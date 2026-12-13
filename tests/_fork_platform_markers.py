@@ -2733,6 +2733,111 @@ MARKER_ENTRIES = (
         "posix_only",
         "asserts a forward-slash ~/.omnigent display path; Windows keeps backslashes",
     ),
+    MarkerEntry(
+        "tests/runner/test_app_claude_native_launch_args.py::"
+        "test_claude_terminal_launch_env_expands_the_pane_locale_default",
+        "posix_only",
+        "the pane adds its UTF-8 locale default only off Windows (_apply_utf8_locale_default)",
+    ),
+    MarkerEntry(
+        "tests/runner/test_app_claude_native_launch_args.py::"
+        "test_claude_terminal_env_unsets_tmux_for_bash_tool_commands",
+        "posix_only",
+        "sources the tmux-scrub env file through a POSIX bash; Windows bash.exe can be the "
+        "WSL launcher, which cannot read a Windows path",
+    ),
+    *(
+        MarkerEntry(
+            "tests/runner/test_app_claude_native_launch_args.py::"
+            "test_auto_create_claude_terminal_seeds_env_chdir_with_relative_config_dir"
+            f"[{case}]",
+            "posix_only",
+            "asserts the trust key as str(resolve()); Windows keys projects by as_posix() "
+            "(tests/runner/test_claude_terminal_launch_env_windows.py)",
+        )
+        for case in (
+            "relative-config",
+            "empty-config",
+            "wrapped-user-scopes",
+            "direct-user-scopes",
+        )
+    ),
+)
+
+# tests/runner/test_environment_filesystem.py, which the Windows stable subset runs whole
+_ENV_FS = "tests/runner/test_environment_filesystem.py::"
+_POSIX_ABSOLUTE_URL = (
+    "builds the absolute URL as '/' plus a POSIX path; a Windows drive path becomes '/C:...', "
+    "which the runner treats as outside the session's reach"
+)
+_CRLF_FIXTURE = (
+    "writes the fixture with Path.write_text, which stores CRLF on Windows, "
+    "then compares LF content"
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_ENV_FS}test_delete_refused_by_permissions_is_403",
+        "posix_only",
+        "seals the parent with chmod(0o500), which does not stop deletes on Windows",
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_delete_unlistable_nonempty_directory_is_not_treated_as_empty",
+        "posix_only",
+        f"denies listing with chmod(0o000), which Windows ignores, and {_POSIX_ABSOLUTE_URL}",
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_absolute_delete_without_exit_status_is_a_failure",
+        "posix_only",
+        f"fakes a failed POSIX rm command and {_POSIX_ABSOLUTE_URL}",
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_write_outside_workspace_accepted_for_an_unconfined_environment",
+        "posix_only",
+        _POSIX_ABSOLUTE_URL,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_edit_and_delete_outside_workspace_round_trip",
+        "posix_only",
+        _POSIX_ABSOLUTE_URL,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_read_file_content_has_no_agent_line_cap",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_multi_repo_routes_bind_session_git_and_preserve_repository_metadata",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_intent_to_add_file_is_listed_and_diffed_as_created",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        f"{_ENV_FS}test_default_read_still_follows_a_symlink_into_a_read_grant",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env_grant_reach.py::test_delete_under_a_searchable_unreadable_directory",
+        "posix_only",
+        "makes the parent search-only with chmod(0o300), which Windows ignores",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env_grant_reach.py::test_delete_refused_by_permissions_is_not_reported_missing",
+        "posix_only",
+        "seals the parent with chmod(0o500), which does not stop deletes on Windows",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env_grant_reach.py::test_delete_refuses_when_safe_traversal_is_unavailable",
+        "posix_only",
+        "fails os.open inside upstream's dir_fd walker, which Windows replaces "
+        "(tests/inner/test_os_env_delete_windows.py)",
+    ),
 )
 
 # Upstream timing tests that fail about once in ten runs on Windows when process shutdown is
@@ -3081,3 +3186,26 @@ def pytest_fixture_setup(
 _CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
     "tests/runner/test_environment_filesystem.py::test_content_search_live_workspace",
 }
+# Upstream writes "aé" with the locale encoding: one byte per character under the Windows
+# ANSI code page, so the 2-byte cap never truncates. The fork sibling writes UTF-8 explicitly.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py::"
+        "test_read_text_byte_cap_truncates_on_utf8_boundary",
+        "posix_only",
+        "write_text without an encoding writes cp1252 under the ANSI code page; the variant "
+        "lives in tests/runner/test_environment_filesystem_fork.py",
+    ),
+)
+
+# The test cleanup removes git object files, which git writes read-only; Windows refuses that.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py::"
+        "test_listings_sharing_a_failed_scan_each_report_it_and_the_next_listing_rescans",
+        "posix_only",
+        "its cleanup deletes read-only git object files, which Windows refuses",
+    ),
+)
