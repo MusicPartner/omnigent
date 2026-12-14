@@ -1,0 +1,81 @@
+"""Concurrent cold loads of one agent must not read a racing realpath as a link redirect."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from omnigent import windows_resolve
+from omnigent.runtime.agent_cache import AgentCache
+from omnigent.stores.artifact_store.local import LocalArtifactStore
+from tests._helpers.session import bundle_files
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows realpath")
+
+_AGENT = "0123456789abcdef0123456789abcdef"
+_CONFIG = b"spec_version: 1\nname: example\nexecutor:\n  config:\n    harness: claude-sdk\n"
+
+
+def _cache(tmp_path: Path) -> AgentCache:
+    store = LocalArtifactStore(str(tmp_path / "artifacts"))
+    store.put(f"{_AGENT}/one", bundle_files({"config.yaml": _CONFIG}))
+    return AgentCache(artifact_store=store, cache_dir=tmp_path / "cache")
+
+
+def test_an_extended_prefix_from_a_racing_realpath_is_not_a_redirect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = _cache(tmp_path)
+    expected = cache._cache_path(_AGENT)
+    plain_resolve = Path.resolve
+
+    def racing_resolve(self: Path, strict: bool = False) -> Path:
+        resolved = plain_resolve(self, strict=strict)
+        return Path("\\\\?\\" + str(resolved)) if self.name == _AGENT else resolved
+
+    monkeypatch.setattr(Path, "resolve", racing_resolve)
+    assert cache._cache_path(_AGENT) == expected
+    assert windows_resolve.resolve_plain(Path("\\\\?\\UNC\\server\\share\\x")) == Path(
+        "\\\\server\\share\\x"
+    )
+
+
+def test_a_junction_at_the_agent_path_is_still_refused(tmp_path: Path) -> None:
+    cache = _cache(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (tmp_path / "cache").mkdir()
+    subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(tmp_path / "cache" / _AGENT), str(outside)],
+        check=True,
+        capture_output=True,
+    )
+    with pytest.raises(ValueError, match="unsafe agent id"):
+        cache._cache_path(_AGENT)
+
+
+def test_concurrent_cold_loads_of_one_agent_all_succeed(tmp_path: Path) -> None:
+    errors: list[BaseException] = []
+    for attempt in range(40):
+        store = LocalArtifactStore(str(tmp_path / "artifacts"))
+        store.put(f"{_AGENT}/one", bundle_files({"config.yaml": _CONFIG}))
+        cache = AgentCache(artifact_store=store, cache_dir=tmp_path / f"cache{attempt}")
+        barrier = threading.Barrier(4)
+
+        def load(cache: AgentCache = cache, barrier: threading.Barrier = barrier) -> None:
+            barrier.wait()
+            try:
+                cache.load(_AGENT, f"{_AGENT}/one")
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=load) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert errors == []
