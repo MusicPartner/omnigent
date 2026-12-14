@@ -71,6 +71,12 @@ def _normalize_shells(original: Any, module: Any) -> Any:
     return windows_shells.wrap_normalize_interactive_shells(original)
 
 
+def _host_reported_shells(original: Any, module: Any) -> Any:
+    from omnigent import windows_interactive_shells as windows_shells
+
+    return windows_shells.normalize_host_reported_shells
+
+
 def _resolve_shell(original: Any, module: Any) -> Any:
     from omnigent import windows_interactive_shells as windows_shells
 
@@ -124,6 +130,20 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _normalize_shells,
         "dd7df3535f6ae1fd",
         "accept native Windows shells",
+    ),
+    *(
+        (
+            module_name,
+            "normalize_interactive_shells",
+            _host_reported_shells,
+            # The imported name is already the _platform wrapper above, pinned here.
+            "f9e57e0080416a3c",
+            "keep a host's reported shells whatever platform the server runs on",
+        )
+        for module_name in (
+            "omnigent.server.host_registry",
+            "omnigent.server.routes._sessions.common",
+        )
     ),
     (
         _PLATFORM,

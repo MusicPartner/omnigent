@@ -207,3 +207,34 @@ def test_pi_patch_is_registered() -> None:
 def test_unhashable_shell_entries_are_ignored(windows: None) -> None:
     normalize = windows_shells.wrap_normalize_interactive_shells(lambda shells: ["upstream"])
     assert normalize([["cmd"], {"cmd": 1}, "cmd"]) == ["cmd"]
+
+
+@pytest.mark.parametrize("server_on_windows", [True, False])
+def test_the_server_keeps_every_shell_a_host_reports(
+    monkeypatch: pytest.MonkeyPatch, server_on_windows: bool
+) -> None:
+    """A host's inventory is the host's: the server's platform must not filter it."""
+    from omnigent.server.host_registry import HostRegistry
+    from omnigent.server.routes._sessions.common import host_interactive_shells_for_request
+    from tests.server.test_host_registry import FakeWebSocket, _make_hello
+
+    monkeypatch.setattr(_platform, "IS_WINDOWS", server_on_windows)
+    registry = HostRegistry()
+    for host_id, reported, kept in (
+        ("host_posix", ["zsh", "invalid", "zsh", "fish", "bash"], ["zsh", "fish", "bash"]),
+        (
+            "host_windows",
+            ["pwsh", "cmd.exe", "powershell", "cmd", "bash"],
+            ["pwsh", "powershell", "cmd", "bash"],
+        ),
+    ):
+        hello = _make_hello()
+        hello.interactive_shells = reported
+        registry.register(host_id, FakeWebSocket(), hello, owner="alice")  # type: ignore[arg-type]
+        assert registry.interactive_shells(host_id) == kept
+        assert (
+            host_interactive_shells_for_request(
+                host_id, host_registry=registry, runner_router=None
+            )
+            == kept
+        )
