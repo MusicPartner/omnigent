@@ -877,10 +877,8 @@ class CallerProcessFilesystem:
     def _target(self, path: str) -> tuple[str, str]:
         """Path to hand the helper, plus the prefix for returned entry paths.
 
-        For a relative request the helper is given the validated relative
-        path (it runs with cwd at the environment root) and entries are
-        reported under that same prefix, unchanged. For an absolute request
-        the helper is given the resolved absolute path and entries are
+        For a relative request see :meth:`_relative_target`. For an absolute
+        request the helper is given the resolved absolute path and entries are
         reported relative to it — the response envelope carries the base.
 
         :param path: Client-supplied path.
@@ -888,8 +886,31 @@ class CallerProcessFilesystem:
         """
         if self._absolute(path):
             return str(self._resolve(path)), ""
+        return self._relative_target(path)
+
+    def _relative_target(self, path: str) -> tuple[str, str]:
+        """Confine a relative request as read does, and name it for the helper.
+
+        The path is resolved inside the environment root, so a link leading
+        out of it is refused unless outward links are admitted, as for read.
+        The helper (cwd at the root) is given the resolved path relative to
+        the root, which has no link components left, or the admitted link's
+        resolved target. Entries keep the requested path as their prefix.
+
+        :param path: Client-supplied relative path; ``""`` for the root.
+        :returns: ``(target, prefix)``.
+        :raises InvalidPath: On an absolute or traversing path, or one whose
+            resolved location escapes the root.
+        :raises PathUnreachable: When an admitted outward link's target is
+            out of reach.
+        """
         validated = _validate_path(path) if path else ""
-        return validated or ".", validated
+        resolved = self._resolve(validated)
+        try:
+            target = str(resolved.relative_to(self._root))
+        except ValueError:
+            target = str(resolved)
+        return target, validated
 
     async def list_dir(
         self,
@@ -1114,6 +1135,13 @@ stop = False
 root = os.path.abspath(start)
 # A bare root ('/', 'C:\') already ends in the separator the slice skips.
 cut = len(root.rstrip(os.sep)) + 1
+# os.walk(followlinks=False) skips symlinked dirs but walks into a Windows
+# junction, which islink() does not report; isjunction() is Python 3.12+.
+isjunction = getattr(os.path, 'isjunction', lambda p: False)
+
+
+def is_link(path):
+    return os.path.islink(path) or isjunction(path)
 
 
 def rel(dirpath, name):
@@ -1166,10 +1194,13 @@ def scan(walk_root, defer):
                 # workspace. os.walk(followlinks=False) never crosses symlinks
                 # mid-tree; deferring only real dirs keeps that boundary intact.
                 full = os.path.join(dirpath, d)
-                if not os.path.islink(full):
+                if not is_link(full):
                     deferred.append(full)
             kept.append(d)
-        dirnames[:] = [d for d in kept if not (defer and d in depri)]
+        dirnames[:] = [
+            d for d in kept
+            if not (defer and d in depri) and not isjunction(os.path.join(dirpath, d))
+        ]
         for dname in kept:
             # Count then check `> budget`, not `>= budget`: a tree of exactly
             # `budget` entries is fully enumerable and must not report truncated.
@@ -1448,12 +1479,15 @@ print(json.dumps({'r': results, 't': truncated}))
     async def stat(self, path: str) -> FilesystemEntry:
         """Return metadata for a single path via the sandboxed helper.
 
+        Confined like :meth:`list_dir`, so a link out of the root is refused.
+
         :param path: Relative path within the environment.
         :returns: The filesystem entry.
         :raises FilesystemPathNotFound: If the path does not exist.
+        :raises InvalidPath: If the path is absolute or escapes the root.
         """
-        validated = _validate_path(path) if path else ""
-        info = await self._helper_stat(validated or ".")
+        target, validated = self._relative_target(path)
+        info = await self._helper_stat(target)
         if info is None:
             raise FilesystemPathNotFound(f"Path {path!r} not found")
         name = os.path.basename(validated) if validated else ""

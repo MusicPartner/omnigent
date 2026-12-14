@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-350 patches on 142 upstream modules.
+351 patches on 142 upstream modules.
 
 ## `omnigent._platform`
 
@@ -772,7 +772,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `IS_WINDOWS` | `windows_os_env.py` | expose the host platform flag the probe wrappers read |
 | `CallerProcessFilesystem._run_python_probe` | `windows_os_env.py` | run filesystem probes by argv on Windows |
-| `is_absolute_request` | `windows_os_env.py` | accept Windows drive-letter and UNC paths |
+| `is_absolute_request` | `windows_os_env.py` | accept full Windows drive and UNC share paths, not C:name, \x or device paths |
+| `_validate_path` | `windows_os_env.py` | refuse relative paths with a Windows drive, share, device prefix or root |
 | `_python_script_command` | `windows_os_env.py` | remember the script so a local Windows probe can run by argv |
 | `_run_os_env_async` | `windows_os_env.py` | run marked filesystem probes by argv on Windows |
 | `read_regular_file_beneath` | `windows_os_env.py` | read through held no-follow handles; Windows lacks dir_fd |
