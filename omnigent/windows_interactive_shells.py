@@ -75,6 +75,25 @@ def wrap_normalize_interactive_shells(
     return normalize_interactive_shells
 
 
+def normalize_host_reported_shells(shells: object) -> list[str]:
+    """Normalize a connected host's shell inventory on the server, whatever the server runs on.
+
+    The inventory describes the host, so a Windows server keeps a Linux host's ``zsh`` and a
+    Linux server keeps a Windows host's ``pwsh``. Unknown names still drop out.
+
+    :param shells: The host-reported names, e.g. ``["zsh", "bash"]`` or ``["pwsh", "cmd"]``.
+    :returns: Known shell basenames in input order, without duplicates.
+    """
+    if not isinstance(shells, (list, tuple)):
+        return []
+    known = _platform._KNOWN_INTERACTIVE_SHELLS | _WINDOWS_SHELL_NAMES
+    normalized: list[str] = []
+    for shell in shells:
+        if isinstance(shell, str) and shell in known and shell not in normalized:
+            normalized.append(shell)
+    return normalized
+
+
 def wrap_resolve_interactive_shell(
     original: Callable[[str], str | None],
 ) -> Callable[[str], str | None]:
