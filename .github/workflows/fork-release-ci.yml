@@ -471,6 +471,7 @@ jobs:
           tests/server/routes/test_mcp_declined_retry_fork.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
+          tests/runner/test_fork_environment_filesystem_confinement.py
           tests/test_harness_misc_windows.py
           tests/test_host_cli_windows.py
           tests/onboarding/test_native_harness_gate_windows.py
@@ -1036,6 +1037,7 @@ jobs:
           tests/server/routes/test_mcp_declined_retry_fork.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
+          tests/runner/test_fork_environment_filesystem_confinement.py
           tests/test_harness_misc_windows.py
           tests/test_host_cli_windows.py
           tests/onboarding/test_native_harness_gate_windows.py
