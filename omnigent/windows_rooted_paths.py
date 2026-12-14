@@ -1,10 +1,10 @@
-"""Which client paths carry a Windows drive, share, device prefix or root.
+"""Which client paths name a full Windows location: a drive path or a UNC share path.
 
-A workspace-relative path must have none of them. ``os.path.isabs`` is False
-for a drive-relative ``C:name`` and for a bare ``C:``, so a validator built on
-it accepts both, and joining one onto the workspace root names a path on that
-drive's current directory instead. These rules use ``ntpath`` on every
-platform, so they name the Windows forms whatever platform runs the check.
+``os.path.isabs`` is True for ``\\x`` and the ``\\\\?\\`` device namespace, so a
+browse route built on it takes them as absolute. Only a full drive path or a
+UNC share path names one location whatever the current drive; everything else
+is left to the relative validator, which refuses any drive, share or root.
+These rules use ``ntpath`` on every platform.
 """
 
 from __future__ import annotations
@@ -12,16 +12,6 @@ from __future__ import annotations
 import ntpath
 
 _SEPARATORS = "\\/"
-
-
-def has_drive_or_root(path: str) -> bool:
-    """Whether *path* names a drive, UNC share, device namespace or root.
-
-    True for ``C:``, ``C:name``, ``C:/x``, ``/x``, ``\\x``, ``\\\\server\\share``,
-    ``\\\\?\\C:\\x`` and ``\\\\.\\pipe\\x``; False for ``a/b`` and ``a\\b``.
-    """
-    drive, root, _ = ntpath.splitroot(path)
-    return bool(drive or root)
 
 
 def _is_device_drive(drive: str) -> bool:

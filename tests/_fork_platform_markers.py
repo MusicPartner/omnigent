@@ -4786,18 +4786,6 @@ MARKER_ENTRIES = (
         )
     ),
     *(
-        MarkerEntry(
-            f"{_R}test_filesystem_path_isolation_e2e.py::{name}",
-            "posix_only",
-            "expects forward-slash entry paths; Windows listings report native backslash "
-            "paths and accept them back",
-        )
-        for name in (
-            "test_reach_scope_follows_a_symlinked_directory_out_of_the_workspace",
-            "test_reach_scope_under_a_confined_policy_needs_a_grant[read-grant]",
-        )
-    ),
-    *(
         MarkerEntry(f"{_R}{target}", "posix_only", _MODE_BITS)
         for target in (
             "test_session_prs.py::test_independent_repos_and_restart",
@@ -5063,19 +5051,14 @@ MARKER_ENTRIES = (
     ),
 )
 # Windows sweep: runner environment filesystem confinement
-_ISOLATION = "tests/runner/test_filesystem_path_isolation_e2e.py::"
-_POSIX_ROOTED_PATH = (
-    "sends the POSIX absolute path /etc/...; a Windows runner refuses a root-relative path as "
-    "invalid_path before any reach check (tests/runner/test_fork_environment_filesystem_"
-    "confinement.py covers the Windows forms)"
-)
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
-    *(
-        MarkerEntry(f"{_ISOLATION}{name}", "posix_only", _POSIX_ROOTED_PATH)
-        for name in (
-            "test_absolute_path_refused_when_the_environment_is_confined",
-            "test_absolute_path_served_when_the_environment_is_unconfined",
-        )
+    MarkerEntry(
+        "tests/runner/test_filesystem_path_isolation_e2e.py::"
+        "test_absolute_path_refused_when_the_environment_is_confined",
+        "posix_only",
+        "sends the POSIX absolute path /etc/passwd; a Windows runner refuses a root-relative "
+        "path as invalid_path before any reach check (tests/runner/test_fork_environment_"
+        "filesystem_confinement.py covers the Windows forms)",
     ),
 )
