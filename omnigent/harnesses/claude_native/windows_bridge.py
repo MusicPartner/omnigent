@@ -136,8 +136,13 @@ _TRUST_ANSWERING: ContextVar[Path | None] = ContextVar(
 
 @contextlib.contextmanager
 def workspace_trust_allowed() -> Iterator[None]:
-    """Let a first readiness wait inside this block answer the workspace-trust dialog."""
-    token = _TRUST_ALLOWED.set(True)
+    """On Windows, let a first readiness wait inside this block answer the workspace-trust dialog.
+
+    Elsewhere the trust upstream pre-accepts in ``~/.claude.json`` holds; its reclaim runs as is.
+    """
+    from omnigent.harnesses.claude_native import bridge
+
+    token = _TRUST_ALLOWED.set(bool(bridge.IS_WINDOWS))
     try:
         yield
     finally:
@@ -239,10 +244,10 @@ def prepare_prompt_for_injection(
     *,
     timeout_s: float,
 ) -> None:
-    """Before a terminal's first message, wait for its prompt and answer the trust dialog."""
+    """On Windows, wait for a terminal's first prompt and answer the trust dialog."""
     from omnigent.harnesses.claude_native import bridge
 
-    if (bridge_dir / PROMPT_READY_FILE).exists():
+    if not bridge.IS_WINDOWS or (bridge_dir / PROMPT_READY_FILE).exists():
         return
     with workspace_trust_allowed():
         bridge._reclaim_and_wait_for_prompt(
