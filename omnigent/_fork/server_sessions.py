@@ -69,7 +69,7 @@ register(
         "omnigent.runner.transports.ws_tunnel.serve",
         "serve_tunnel",
         _runner_tunnel,
-        "dfdf3c2ad174cb2b",
+        "902a95a966cd1516",
         "drain a runner whose primary session was deleted instead of idling for an hour",
     )
 )
@@ -86,7 +86,7 @@ register(
         "omnigent.runner.app",
         "_spec_resolve_error_detail",
         _spec_resolve_error_detail,
-        "df1e125f1235e644",
+        "3a8a798f5292fcd8",
         "log a deleted session's missing agent as one line instead of a traceback",
     )
 )
