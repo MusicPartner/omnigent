@@ -137,12 +137,9 @@ def _resolved(path: Path) -> Path:
     Windows sometimes keeps the ``\\\\?\\`` prefix while a concurrent write creates a
     component, which made a path inside the scope look like an escape.
     """
-    resolved = path.resolve()
-    if os.name != "nt":
-        return resolved
-    from omnigent import windows_paths
+    from omnigent.windows_resolve import resolve_plain
 
-    return Path(windows_paths.without_verbatim_prefix(str(resolved)))
+    return resolve_plain(path)
 
 
 def _move_space_dir(source: Path, target: Path) -> None:

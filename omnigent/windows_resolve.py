@@ -12,9 +12,6 @@ from pathlib import Path
 
 from omnigent._platform import IS_WINDOWS
 
-_EXTENDED = "\\\\?\\"
-_EXTENDED_UNC = "\\\\?\\UNC\\"
-
 
 def resolve_plain(path: Path) -> Path:
     """Resolve *path* non-strictly; on Windows, drop an extended-length prefix.
@@ -25,9 +22,6 @@ def resolve_plain(path: Path) -> Path:
     resolved = path.resolve(strict=False)
     if not IS_WINDOWS:
         return resolved
-    text = str(resolved)
-    if text.startswith(_EXTENDED_UNC):
-        return Path("\\\\" + text[len(_EXTENDED_UNC) :])
-    if text.startswith(_EXTENDED):
-        return Path(text[len(_EXTENDED) :])
-    return resolved
+    from omnigent import windows_paths
+
+    return Path(windows_paths.without_verbatim_prefix(str(resolved)))
