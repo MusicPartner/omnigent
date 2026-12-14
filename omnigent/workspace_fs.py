@@ -535,7 +535,8 @@ class WorkspaceReader:
                 # A non-UTF-8 name comes back surrogate-escaped; no JSON or protobuf
                 # answer can carry it, so skip it rather than fail the listing.
                 continue
-            child_rel = os.path.join(validated, name) if validated else name
+            # Workspace paths use "/" on every host, as the leaf paths below do.
+            child_rel = f"{validated}/{name}" if validated else name
             entry = _describe_entry(resolved / name, name, child_rel)
             if entry is not None:
                 entries.append(entry)

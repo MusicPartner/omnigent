@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-332 patches on 141 upstream modules.
+340 patches on 143 upstream modules.
 
 ## `omnigent._platform`
 
@@ -400,12 +400,29 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_FIXED_CONFIGURATION` | `windows_path_fixes.py` | use the platform null device for core.hooksPath, not a drive-relative dev/null |
+| `_Popen` | `windows_processes.py` | start each search and Git child with overlapped pipes in a kill-on-close job |
+| `_kill_group` | `windows_processes.py` | kill a search or Git child's job instead of its POSIX process group |
+| `_EXIT_WATCHERS` | `windows_processes.py` | watch a search or Git child's exit through a process handle |
+| `runs_on_this_host` | `windows_processes.py` | let listings ask Git what it ignores without POSIX process groups |
 
 ## `omnigent.host.workspace_git.working_copy`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `read_base_file` | `windows_text_encoding.py` | serve cp1252 and BOM-prefixed base blobs as UTF-8 text |
+| `_validate_path` | `windows_path_fixes.py` | name host workspace paths with '/' separators on Windows |
+
+## `omnigent.host.workspace_search`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_validate_path` | `windows_path_fixes.py` | name host workspace paths with '/' separators on Windows |
+
+## `omnigent.host.workspace_text_priority`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_validate_path` | `windows_path_fixes.py` | name host workspace paths with '/' separators on Windows |
 
 ## `omnigent.inner._proc`
 
@@ -1043,3 +1060,4 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_cap_file_bytes` | `windows_text_encoding.py` | show cp1252 files as text and drop a UTF-8 BOM in the file viewer |
 | `WorkspaceReader.diff` | `windows_text_encoding.py` | decode the changed file's after-text as cp1252 instead of U+FFFD; answer 503 when the session's runner is needed |
 | `WorkspaceReader.changes` | `windows_text_encoding.py` | answer 503 runner_required when the session's runner is needed |
+| `_validate_path` | `windows_path_fixes.py` | name host workspace paths with '/' separators on Windows |

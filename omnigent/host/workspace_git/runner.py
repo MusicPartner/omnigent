@@ -443,6 +443,15 @@ async def _exit_of(pid: int) -> None:
     raise failure
 
 
+# Starts each child; the fork starts it in a kill-on-close job on Windows.
+_Popen = subprocess.Popen
+
+
+def _kill_group(pid: int) -> None:
+    """Kill the process group ``pid`` leads (the fork kills its job on Windows)."""
+    os.killpg(pid, signal.SIGKILL)
+
+
 class OwnedProcess:
     """A child leading its own session, whose whole group this runner owns.
 
@@ -478,7 +487,7 @@ class OwnedProcess:
         """Kill the whole group; the leader is unreaped, so the group id is still ours."""
         if self.returncode is None:
             with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(self.pid, signal.SIGKILL)
+                _kill_group(self.pid)
 
     async def close(self) -> int:
         """Kill what is left of the group, then reap the leader and close its pipes.
@@ -520,7 +529,7 @@ async def start_owned_process(
     :param limit: The output stream's line-length limit, for ``readline``.
     :raises OSError: When the program can't start.
     """
-    process = subprocess.Popen(
+    process = _Popen(
         argv,
         cwd=cwd,
         env=env,
@@ -545,7 +554,7 @@ async def start_owned_process(
     except BaseException:
         # Still unreaped, so the group id is still this child's.
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, signal.SIGKILL)
+            _kill_group(process.pid)
         for transport in transports:
             transport.close()
         process.wait()

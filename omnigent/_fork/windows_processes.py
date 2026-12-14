@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -11,6 +12,7 @@ from omnigent._fork.patches import Patch, register
 _PLATFORM = "omnigent._platform"
 _CODEX_EXECUTOR = "omnigent.inner.codex_executor"
 _PI_AUTH = "omnigent.harnesses.pi_native.auth_command"
+_WORKSPACE_RUNNER = "omnigent.host.workspace_git.runner"
 
 
 def _remove_worktree(original: Any, module: Any) -> Any:
@@ -23,6 +25,38 @@ def _handle_remove_worktree(original: Any, module: Any) -> Any:
     from omnigent.host import windows_worktree_release
 
     return windows_worktree_release.wrap_handle_remove_worktree(original)
+
+
+def _owned_popen(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return original
+    from omnigent.host import windows_owned_process
+
+    return windows_owned_process.OwnedPopen
+
+
+def _kill_group(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return original
+    from omnigent.host import windows_owned_process
+
+    return windows_owned_process.kill_job
+
+
+def _exit_watchers(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return original
+    from omnigent.host import windows_owned_process
+
+    return windows_owned_process.exit_watchers(original, module)
+
+
+def _runs_on_this_host(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return original
+    from omnigent.host import windows_owned_process
+
+    return windows_owned_process.wrap_runs_on_this_host(module)
 
 
 def _create_worktree(original: Any, module: Any) -> Any:
@@ -146,6 +180,34 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _handle_remove_worktree,
         "2e6513300e68d6ec",
         "mark runners stopped by worktree cleanup as intentional exits",
+    ),
+    (
+        _WORKSPACE_RUNNER,
+        "_Popen",
+        _owned_popen,
+        None,
+        "start each search and Git child with overlapped pipes in a kill-on-close job",
+    ),
+    (
+        _WORKSPACE_RUNNER,
+        "_kill_group",
+        _kill_group,
+        "31691da1c4e54312",
+        "kill a search or Git child's job instead of its POSIX process group",
+    ),
+    (
+        _WORKSPACE_RUNNER,
+        "_EXIT_WATCHERS",
+        _exit_watchers,
+        None,
+        "watch a search or Git child's exit through a process handle",
+    ),
+    (
+        _WORKSPACE_RUNNER,
+        "runs_on_this_host",
+        _runs_on_this_host,
+        "9b6441c1ac7c3490",
+        "let listings ask Git what it ignores without POSIX process groups",
     ),
 ):
     register(Patch(_module, _attr, _factory, _fingerprint, _why))
