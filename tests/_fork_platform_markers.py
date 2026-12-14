@@ -3406,3 +3406,126 @@ _CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
     "tests/repl/test_session_log_sdk.py::"
     "test_collect_log_files_skips_missing_directories_zips_and_duplicates",
 }
+# Windows sweep: import-console
+# These modules call os.geteuid() only in skipif decorators at import.
+_GETEUID_AT_IMPORT_MODULES = (
+    *_GETEUID_AT_IMPORT_MODULES,
+    "tests/cli/test_cli.py",
+    "tests/host/test_mcp_inventory.py",
+)
+
+# Upstream modules that fail at import on Windows and cannot collect without an upstream edit.
+_IMPORT_FAILURES = {
+    "tests/dev/test_dogfood.py": (
+        "dev/dogfood/dogfood.py imports fcntl at module level; the dogfood updater needs "
+        "Linux systemd user services"
+    ),
+    "tests/host/test_chrome_browser_host.py": (
+        "parametrizes with signal.SIGHUP at import; upstream skips the whole module on Windows "
+        "(fake Chrome uses POSIX signals)"
+    ),
+    "tests/host/test_chrome_profile_setup.py": (
+        "imports test_chrome_browser_host, which needs signal.SIGHUP at import; upstream skips "
+        "the module on Windows (fake Chrome uses POSIX pipes)"
+    ),
+    "tests/host/test_crash_reporting.py": (
+        "parametrizes a Windows-skipped test with signal.SIGHUP at import; the 12 portable tests "
+        "pass on Windows when the module collects"
+    ),
+    "tests/host/test_runner_zygote.py": (
+        "parametrizes with signal.SIGKILL at import; the runner zygote forks and is POSIX-only "
+        "(upstream marks the module posix_only)"
+    ),
+    "tests/terminals/test_program_status.py": (
+        "imports tty (termios) at module level; the program-status PTY relay is POSIX-only "
+        "(Windows coverage: tests/terminals/test_program_status_windows.py)"
+    ),
+    "tests/test_host_daemon_telemetry_helpers.py": (
+        "imports the pexpect E2E module test_host_daemon_telemetry_env_e2e, which Windows "
+        "does not collect"
+    ),
+    "tests/test_terminal_screen_helper.py": (
+        "imports pexpect, which is not installed on Windows; upstream skips the module there"
+    ),
+}
+_WINDOWS_COLLECTION_ERRORS = (*_WINDOWS_COLLECTION_ERRORS, *_IMPORT_FAILURES)
+
+_CLI = "tests/cli/test_cli.py::"
+_NATIVE_CONSOLE_REFUSED = (
+    "omni claude/codex refuse to attach the Windows console; Windows starts native sessions "
+    "from the web UI"
+)
+_CLI_SUBPROCESS_PROXY = (
+    "patches omnigent.cli.subprocess.run to fake node/tmux; on Windows omnigent.cli.subprocess "
+    "is the fork's argv-rewriting proxy, so the probe in cli_config runs the real binary"
+)
+_DIRECTORY_MODE_BITS = "denies access with POSIX directory mode bits, which Windows ignores"
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(MarkerEntry(path, "posix_only", reason) for path, reason in _IMPORT_FAILURES.items()),
+    *(
+        MarkerEntry(f"{_CLI}{name}", "posix_only", _NATIVE_CONSOLE_REFUSED)
+        for name in (
+            "test_codex_command_resume_binds_session_and_passes_unknown_args",
+            "test_codex_command_bare_resume_requests_picker",
+            "test_codex_command_session_legacy_alias_routes_to_session_id",
+            "test_codex_command_session_and_resume_mutually_exclusive",
+            "test_codex_command_env_var_passes_command_to_run_codex_native",
+            "test_codex_command_honors_config_command_when_env_absent",
+            "test_codex_command_env_var_overrides_config_command",
+            "test_codex_cli_persists_raw_args_not_config_merged",
+            "test_codex_cli_no_pass_through_persists_empty_args",
+            "test_codex_args_no_config_is_cli_args_only",
+            "test_codex_cli_rejects_runner_owned_transport_args",
+            "test_claude_command_resume_binds_session_and_passes_unknown_args",
+            "test_claude_command_short_r_binds_omnigent_session",
+            "test_claude_command_bare_resume_requests_picker",
+            "test_claude_command_session_legacy_alias_routes_to_session_id",
+            "test_claude_command_session_and_resume_mutually_exclusive",
+            "test_claude_command_profile_startup_threads_profiler",
+            "test_claude_command_use_native_config_bypasses_databricks_auth",
+            "test_claude_command_flag_is_deprecated",
+            "test_claude_applies_auto_open_conversation_config",
+            "test_codex_applies_auto_open_conversation_config",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_CLI}{name}", "posix_only", _CLI_SUBPROCESS_PROXY)
+        for name in (
+            "test_node_dependency_problem_too_old",
+            "test_node_version_trims_and_handles_failure",
+            "test_tmux_dependency_problem_too_old",
+            "test_warn_missing_harness_dependencies_lists_all_gaps",
+        )
+    ),
+    MarkerEntry(
+        f"{_CLI}test_bundle_reports_inaccessible_skill_paths", "posix_only", _DIRECTORY_MODE_BITS
+    ),
+    MarkerEntry(
+        "tests/host/test_mcp_inventory.py::"
+        "test_unreadable_plugin_install_path_skips_only_that_plugin",
+        "posix_only",
+        _DIRECTORY_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/host/test_mcp_inventory.py::test_a_status_path_that_is_not_a_regular_file_is_ignored",
+        "posix_only",
+        "creates the non-regular status path with os.mkfifo, which Windows lacks",
+    ),
+    MarkerEntry(
+        f"{_CLI}test_bundle_upload_rewrites_mcp_file_only_when_a_value_expands",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(f"{_CLI}test_config_set_global_writes_file", "posix_only", _POSIX_PATH_LITERALS),
+    MarkerEntry(
+        f"{_CLI}test_qwen_auth_configured_reads_settings_selected_type", "posix_only", _HOME_ONLY
+    ),
+    MarkerEntry(
+        f"{_CLI}test_setup_invalid_provider_is_a_user_error_not_a_crash",
+        "posix_only",
+        "expects the full config path; pytest's temp dir lies under the Windows user profile, "
+        "so the error shows it home-relative",
+    ),
+)
