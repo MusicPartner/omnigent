@@ -4446,3 +4446,309 @@ def _userprofile_follows_test_home(
             setenv("USERPROFILE", value)
 
     monkeypatch.setenv = setenv_mirroring_home  # type: ignore[method-assign]
+
+
+# Windows sweep: root (top-level tests/test_*.py)
+_SWEEP_NO_USERPROFILE = (
+    "replaces os.environ with a dict without USERPROFILE; the acp and pi spawn-env "
+    "builders call Path.home(), which Windows cannot resolve then"
+)
+_SWEEP_DELETED_CWD = "removes the current working directory, which Windows refuses while in use"
+_SWEEP_REFUSED_CONNECT = (
+    "expects an immediate ConnectionRefusedError from a closed loopback port; Windows "
+    "retries a refused connect for about 2 s, past the test's 1 s timeout"
+)
+_SWEEP_SH_SCRIPT = (
+    "runs an extensionless #!/bin/sh script as the opener or CLI, which Windows cannot "
+    "execute or find on PATH without a PATHEXT suffix"
+)
+_SWEEP_JSON_BACKSLASH = (
+    "splices a Windows path unescaped into JSON config, so its backslashes break it"
+)
+_SWEEP_O_NONBLOCK = "its e2e diagnostic helper opens files with os.O_NONBLOCK, which Windows lacks"
+_SWEEP_PID_RANGE = (
+    "2147483648 overflows a POSIX pid_t but is a valid Windows process id, so the dead "
+    "owner's directory is correctly reaped"
+)
+_SWEEP_WINDOWS_SHELLS = (
+    "pins zsh as $SHELL; Windows declares its pwsh, powershell and cmd terminals"
+)
+_SWEEP_GH_CONFIG = "expects gh's ~/.config/gh; gh on Windows keeps its login under %APPDATA%"
+_SWEEP_POSIX_ABSOLUTE = "uses /-rooted paths as absolute paths; Windows needs a drive or UNC root"
+_SWEEP_CRLF = "writes its fixture in text mode, so Windows adds a CR to every line"
+_SWEEP_NON_UTF8_NAME = (
+    "creates a file name with a non-UTF-8 byte; Windows names are UTF-16, so the bytes "
+    "path raises UnicodeDecodeError instead of the OSError the test skips on"
+)
+_SWEEP_INVALID_NAME = "puts '?' in a directory name, which Windows file names cannot hold"
+_SWEEP_PATH_ONLY_ENV = (
+    "starts the server with a PATH-only environment; without SYSTEMROOT a Windows Python "
+    "child cannot load Winsock (_overlapped)"
+)
+_SWEEP_PLAIN_AB = (
+    "its host helper captures stdout with a plain 'ab' handle, which a Windows child writes "
+    "at its own offset over the other writer's line; product process logs are append-only "
+    "(tests/test_process_logging_fork.py)"
+)
+# Features Windows refuses or lacks by design.
+_SWEEP_CONSOLE_ATTACH = (
+    "Windows refuses `omni claude` and `omni codex` console attach (windows_cli_common)"
+)
+_SWEEP_KIRO_GATED = (
+    "native Kiro stays gated off on Windows until its load-buffer paste is verified "
+    "against psmux (windows_harness_gate)"
+)
+_SWEEP_POSIX_UNINSTALLER = (
+    "runs scripts/uninstall_oss.sh; Windows uninstalls with scripts/uninstall_windows_bundle.ps1"
+)
+_SWEEP_REPRO_ENV = (
+    "dev/repro_env runs in the Linux CI reproduction sandbox (killpg, waitid, AF_UNIX relays)"
+)
+_SWEEP_RESILIENCE_LAB = (
+    "the native resilience lab freezes process groups with SIGSTOP and reads logs through "
+    "dir_fd and O_NOFOLLOW, which Windows lacks"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_NO_USERPROFILE)
+        for target in (
+            "tests/test_agent_spawn_env_canary.py::test_acp_agent_declaration_passes_only_what_it_names",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_does_not_leak_host_secrets[acp]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_does_not_leak_host_secrets[pi]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_honors_operator_passthrough[acp]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_honors_operator_passthrough[pi]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_preserves_forge_cli_settings[acp]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_preserves_forge_cli_settings[pi]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_still_yields_a_usable_environment[acp]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builder_still_yields_a_usable_environment[pi]",
+            "tests/test_agent_spawn_env_canary.py::test_real_builders_pass_browser",
+            "tests/test_agent_spawn_env_canary.py::test_real_builders_pass_git_ca_paths",
+            "tests/test_agent_spawn_env_canary.py::test_real_builders_pass_node_extra_ca_certs",
+            "tests/test_agent_spawn_env_canary.py::test_real_builders_pass_ssh_auth_sock",
+            "tests/test_agent_spawn_env_canary.py::test_real_builders_pass_variables_forwarded_for_the_session",
+            "tests/test_agent_spawn_env_canary.py::test_real_builders_strip_desktop_session",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_DELETED_CWD)
+        for target in (
+            "tests/test_config.py::test_load_effective_config_returns_global_when_cwd_deleted",
+            "tests/test_config.py::test_load_local_config_explicit_path_unaffected_by_missing_cwd",
+            "tests/test_config.py::test_load_local_config_returns_empty_when_cwd_deleted",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _MODE_BITS)
+        for target in (
+            "tests/test_configuration_profile.py::test_reviewed_import_and_recovery[accept]",
+            "tests/test_git_credential_github.py::test_configure_host_gh_writes_hosts_yml",
+            "tests/test_hermes_native_bridge.py::test_write_policy_hook_config_creates_expected_files",
+            "tests/test_install_ledger.py::test_install_ledger_round_trip_and_mode",
+            "tests/test_opencode_native_bridge.py::test_copy_opencode_database_for_fork_releases_claims",
+            "tests/test_opencode_native_bridge.py::test_ensure_auth_secret_is_stable_and_0600",
+            "tests/test_opencode_native_bridge.py::test_prepare_bridge_dir_creates_xdg_roots",
+            "tests/test_opencode_native_bridge.py::test_seed_opencode_auth_copies_user_auth",
+            "tests/test_opencode_native_provider.py::test_write_opencode_instructions_writes_global_agents_md",
+            "tests/test_opencode_native_provider.py::test_write_provider_config_is_0600_and_valid_json",
+            "tests/test_ui_fixture_configuration.py::test_mock_config_backup_survives_and_blocks_overwrite",
+            "tests/test_ui_fixture_configuration.py::test_worker_replaces_and_restores_an_inherited_suite_config_home",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_SH_SCRIPT)
+        for target in (
+            "tests/test_conversation_browser.py::test_desktop_linux_delayed_opener_failure",
+            "tests/test_model_catalog_store.py::test_binary_identity_resolves_a_bare_name_through_path",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_REFUSED_CONNECT)
+        for target in ("tests/test_conversation_browser.py::test_desktop_requires_acknowledgment",)
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _POSIX_PATH_LITERALS)
+        for target in (
+            "tests/test_goose_native_bridge.py::test_capture_goose_pane_distinguishes_missing_dead_and_empty",
+            "tests/test_goose_native_bridge.py::test_inject_fails_fast_when_the_tui_exited",
+            "tests/test_goose_native_bridge.py::test_inject_gives_up_waiting_for_render_after_the_commit_timeout",
+            "tests/test_goose_native_bridge.py::test_inject_interrupt_sends_escape",
+            "tests/test_goose_native_bridge.py::test_inject_pastes_content_then_submits_with_one_enter",
+            "tests/test_goose_native_bridge.py::test_inject_removes_the_paste_file_when_tmux_fails",
+            "tests/test_goose_native_bridge.py::test_inject_submits_blind_when_content_has_no_usable_needle",
+            "tests/test_goose_native_bridge.py::test_inject_waits_for_the_paste_to_render_before_enter",
+            "tests/test_goose_native_bridge.py::test_kill_session_kills_the_tmux_session",
+            "tests/test_goose_native_bridge.py::test_send_goose_pane_keys_forwards_each_key",
+            "tests/test_goose_native_bridge.py::test_wait_for_tmux_info_polls_until_advertised",
+            "tests/test_goose_native_bridge.py::test_write_and_read_tmux_target_round_trip",
+            "tests/test_hermes_native.py::test_launched_terminal_from_payload_decodes_tmux_metadata",
+            "tests/test_hermes_native_bridge.py::test_write_then_read_tmux_target_roundtrip",
+            "tests/test_native_wrappers_shared.py::test_attach_direct_tmux_runs_tmux_without_nested_env",
+            "tests/test_opencode_native_provider.py::test_build_omnigent_mcp_server_points_serve_mcp_at_bridge_dir",
+            "tests/test_process_logging.py::test_process_log_reference_names_this_process_log_file",
+            "tests/test_qwen_native_forwarder.py::test_inject_interrupt_sends_escape",
+            "tests/test_qwen_native_forwarder.py::test_kill_session_kills_target",
+            "tests/test_qwen_native_forwarder.py::test_tmux_target_round_trip",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_KIRO_GATED)
+        for target in (
+            "tests/test_harness_readiness.py::test_kiro_native_harnesses_gate_on_kiro_cli",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_CONSOLE_ATTACH)
+        for target in (
+            "tests/test_harness_startup_config.py::test_native_cli_persists_raw_args_not_config_merged",
+            "tests/test_startup_events.py::test_native_callback_tracks_backend_failure_before_launch",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_WINDOWS_SHELLS)
+        for target in (
+            "tests/test_hermes_native.py::test_materialize_agent_spec_is_terminal_first_hermes_native",
+            "tests/test_opencode_native.py::test_materialize_spec_defaults_no_model",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _HOME_ONLY)
+        for target in (
+            "tests/test_install_ledger.py::test_deep_backfill_observes_external_config_and_launch_agents",
+            "tests/test_native_codex_provider.py::test_ambient_builtin_provider_routes_without_login",
+            "tests/test_native_codex_provider.py::test_ambient_openai_selection_still_marks_login_required",
+            "tests/test_native_codex_provider.py::test_config_provider_shadowed_by_nondefault_explicit_entry_still_pins",
+            "tests/test_native_codex_provider.py::test_explicit_legacy_profile_table_routes_without_login",
+            "tests/test_native_codex_provider.py::test_explicit_profile_selecting_builtin_routes_without_login",
+            "tests/test_native_codex_provider.py::test_explicit_profile_selecting_openai_overrides_ambient_builtin[False]",
+            "tests/test_native_codex_provider.py::test_malformed_profile_selector_defers_to_launch_arg_validation",
+            "tests/test_native_codex_provider.py::test_no_provider_and_no_codex_login_marks_login_required",
+            "tests/test_native_codex_provider.py::test_resolve_native_codex_launch_subscription_no_login_falls_through_to_key",
+            "tests/test_native_codex_provider.py::test_resolve_native_codex_launch_undismissed_config_provider_routes_via_pin",
+            "tests/test_native_codex_provider.py::test_shadowed_config_detection_uses_active_profile_provider",
+            "tests/test_native_codex_provider.py::test_unknown_profile_does_not_pin_ambient_builtin",
+            "tests/test_opencode_native_provider.py::test_managed_connect_opencode_config_is_v2",
+            "tests/test_qwen_native_forwarder.py::test_qwen_session_recording_exists_is_workspace_scoped",
+            "tests/test_qwen_native_forwarder.py::test_qwen_session_recording_path_is_workspace_scoped",
+            "tests/test_session_import.py::test_codex_discovery_includes_configured_and_private_homes",
+            "tests/test_session_import.py::test_codex_discovery_skips_unreadable_private_bridge",
+            "tests/test_session_import.py::test_codex_private_discovery_uses_producer_bridge_root",
+            "tests/test_session_import.py::test_list_recent_codex_sessions_excludes_non_interactive_sources",
+            "tests/test_session_import.py::test_list_recent_codex_sessions_includes_archived_and_deduplicates",
+            "tests/test_session_import.py::test_list_recent_codex_sessions_lists_a_reverted_thread_once",
+            "tests/test_session_import.py::test_list_recent_codex_sessions_uses_the_id_the_loader_resolves",
+            "tests/test_session_import.py::test_list_recent_kiro_sessions_requires_metadata",
+            "tests/test_session_import.py::test_load_codex_session_reads_a_private_fork_whose_base_is_in_another_home",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_POSIX_ABSOLUTE)
+        for target in (
+            "tests/test_kiro_native_permissions.py::test_write_permission_matches_recorded_path_before_delivering[accept-/workspace/kiro-approval-check.txt-True-keys0]",
+            "tests/test_kiro_native_permissions.py::test_write_permission_matches_recorded_path_before_delivering[decline-/workspace/kiro-approval-check.txt-True-keys1]",
+            "tests/test_opencode_native_state.py::test_conflicting_write_keeps_original",
+            "tests/test_opencode_native_state.py::test_path_hashes_conversation_id",
+            "tests/test_opencode_native_state.py::test_write_and_read_round_trips",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_CRLF)
+        for target in (
+            "tests/test_kiro_native_session_forwarder.py::test_read_new_kiro_messages_holds_offset_at_partial_trailing_line",
+            "tests/test_workspace_fs.py::test_diff_returns_before_and_after_for_modified_file",
+            "tests/test_workspace_fs.py::test_read_text_file_has_no_agent_line_cap",
+            "tests/test_workspace_fs.py::test_read_text_file_returns_utf8_content",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_PLAIN_AB)
+        for target in (
+            "tests/test_local_server_helper.py::test_host_failed_readiness_reaps_child_and_retains_isolated_diagnostics",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_PATH_ONLY_ENV)
+        for target in (
+            "tests/test_local_server_helper.py::test_stack_startup_failure_closes_started_processes[runner-False]",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_O_NONBLOCK)
+        for target in (
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_metadata_is_bounded_and_excludes_private_values[at-limit-parsed]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_metadata_is_bounded_and_excludes_private_values[malformed-unreadable_or_invalid]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_metadata_is_bounded_and_excludes_private_values[missing-envelope-parsed]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_metadata_is_bounded_and_excludes_private_values[nondict-servers-parsed]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_metadata_is_bounded_and_excludes_private_values[nonobject-envelope-parsed]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_metadata_is_bounded_and_excludes_private_values[ordinary-parsed]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_metadata_is_bounded_and_excludes_private_values[oversize-oversized]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_traceback_and_junit_exclude_request_bodies[timeout-strict]",
+            "tests/test_mcp_disabled_servers_coverage.py::test_native_failure_traceback_and_junit_exclude_request_bodies[timeout-switch]",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_JSON_BACKSLASH)
+        for target in (
+            "tests/test_model_catalog.py::test_sdk_workers_read_only_the_catalog_of_the_cli_they_launch[claude-probe-command]",
+            "tests/test_model_catalog.py::test_sdk_workers_read_only_the_catalog_of_the_cli_they_launch[codex-native-command]",
+            "tests/test_model_catalog.py::test_sdk_workers_read_only_the_catalog_of_the_cli_they_launch[codex-sdk-command]",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_PID_RANGE)
+        for target in (
+            "tests/test_native_bridge_common.py::test_prune_ignores_non_dir_entries_and_bad_markers[out-of-range]",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_GH_CONFIG)
+        for target in (
+            "tests/test_opencode_native_app_server.py::test_filtered_server_env_keeps_host_gh_login_visible[home_config]",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_REPRO_ENV)
+        for target in (
+            "tests/test_repro_doctor.py::test_tool_availability_is_refreshed_after_install",
+            "tests/test_repro_doctor.py::test_undecodable_command_output_is_unknown",
+            "tests/test_repro_environment.py::test_relay_preserves_response_after_client_half_close",
+            "tests/test_repro_environment.py::test_relay_shutdown_closes_an_open_stream",
+            "tests/test_repro_environment.py::test_relays_streams_and_reconnects_without_restarting_service",
+            "tests/test_repro_environment.py::test_stop_during_startup_is_successful_cancellation",
+            "tests/test_repro_environment.py::test_supervisor_terminates_children_when_relay_cleanup_fails",
+            "tests/test_repro_execution.py::test_exception_after_spawn_terminates_and_reaps_child",
+            "tests/test_repro_execution.py::test_group_wait_failure_preserves_command_result",
+            "tests/test_repro_execution.py::test_interrupted_command_remains_incomplete",
+            "tests/test_repro_execution.py::test_live_descendant_output_is_not_hashed",
+            "tests/test_repro_execution.py::test_oversized_output_line_is_omitted_without_losing_following_lines",
+            "tests/test_repro_execution.py::test_startup_signal_is_recorded_and_delivered_once",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_RESILIENCE_LAB)
+        for target in (
+            "tests/test_resilience_lab.py::test_failure_report_projects_and_caps_runner_status_publications[False]",
+            "tests/test_resilience_lab.py::test_frozen_skips_unreaped_child_and_resumes_parent",
+            "tests/test_resilience_lab.py::test_status_log_tail_rejects_an_ancestor_swapped_before_open",
+            "tests/test_resilience_lab.py::test_status_publications_bound_log_reads",
+            "tests/test_resilience_lab.py::test_status_publications_include_bounded_history_before_completion",
+            "tests/test_resilience_lab.py::test_status_publications_reject_linked_or_nonregular_logs",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_INVALID_NAME)
+        for target in (
+            "tests/test_session_import.py::test_load_codex_session_reads_rollout_named_by_threads_rollout_path[codex?query]",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_POSIX_UNINSTALLER)
+        for target in ("tests/test_uninstall_oss.py",)
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _SWEEP_NON_UTF8_NAME)
+        for target in (
+            "tests/test_workspace_fs.py::test_list_directory_skips_a_non_utf8_name_and_pages_past_it",
+        )
+    ),
+)
