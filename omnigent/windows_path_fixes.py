@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import ntpath
 import os
 import re
 import subprocess
@@ -23,18 +24,35 @@ _EXTENDED_PATH_PREFIX = "\\\\?\\"
 
 
 def wrap_workspace_relative_path(original: Callable[[str], str]) -> Callable[[str], str]:
-    """Give a validated workspace path "/" separators, as the host workspace API names paths.
+    """Refuse drive and UNC paths, and give the rest "/" separators, on Windows.
+
+    ``isabs`` is False for a drive-relative ``C:name``, so upstream accepts it,
+    and joining it onto the workspace root names a file in that drive's
+    current directory instead. A path with a drive, UNC share or root is never
+    workspace-relative, so it is refused before anything joins it.
 
     ``normpath`` treats "/" and "\\" alike on Windows and returns "\\"; the
     traversal checks run on that normalized path first, so swapping the
     separator afterwards names the same confined path.
+
+    :raises InvalidPath: For a path with a drive, UNC share or root.
     """
     if not IS_WINDOWS:
         return original
 
+    def refuse_rooted(path: str) -> None:
+        drive, root, _ = ntpath.splitroot(path)
+        if drive or root:
+            from omnigent.entities.environment_filesystem import InvalidPath
+
+            raise InvalidPath("Absolute paths are not allowed")
+
     @functools.wraps(original)
     def wrapper(relative_path: str) -> str:
-        return original(relative_path).replace("\\", "/")
+        refuse_rooted(relative_path)
+        validated = original(relative_path)
+        refuse_rooted(validated)  # "a/../C:x" normalizes to "C:x"
+        return validated.replace("\\", "/")
 
     return wrapper
 

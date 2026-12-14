@@ -609,7 +609,7 @@ def _entry(item: ListedEntry, *, is_symlink: bool, ignored: bool = False) -> Ent
 
 def _symlinks(root: Path, paths: list[str]) -> set[str]:
     """The ``paths`` under ``root`` that are symlinks themselves."""
-    return {path for path in paths if (root / path).is_symlink()}
+    return {path for path in paths if (root / path).is_symlink() or (root / path).is_junction()}
 
 
 def _reader_at(
