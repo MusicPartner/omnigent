@@ -14,6 +14,7 @@ import os
 import shutil
 import sys
 import textwrap
+import time
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +79,66 @@ async def test_closing_a_child_ends_the_descendants_it_started(tmp_path: Path) -
 
     grandchild.wait(timeout=10)  # raises TimeoutExpired if it outlived the job
     assert process.returncode is not None
+
+
+@windows_only
+async def test_a_child_runs_only_once_it_is_in_its_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow job assignment can't let a descendant start outside the job."""
+    from omnigent.host import windows_owned_process
+
+    assign = windows_owned_process.contain_process_tree
+
+    def slow_assign(pid: int) -> Any:
+        time.sleep(0.5)  # long enough for a running child to start its grandchild
+        return assign(pid)
+
+    monkeypatch.setattr(windows_owned_process, "contain_process_tree", slow_assign)
+    process = await _start(_PARENT, tmp_path)
+    grandchild = psutil.Process(int(await process.stdout.readline()))
+    try:
+        await process.close()
+        grandchild.wait(timeout=10)  # raises TimeoutExpired if it started outside the job
+    finally:
+        with contextlib.suppress(psutil.Error):
+            grandchild.kill()
+
+
+@windows_only
+async def test_a_child_that_cannot_join_its_job_never_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.host import windows_owned_process
+
+    def refuse(pid: int) -> Any:
+        time.sleep(0.5)  # a running child would have started by now
+        raise OSError("no job")
+
+    monkeypatch.setattr(windows_owned_process, "contain_process_tree", refuse)
+    marker = tmp_path / "ran"
+
+    with pytest.raises(OSError, match="no job"):
+        await _start(f"open({str(marker)!r}, 'w').close()", tmp_path)
+    time.sleep(0.5)
+
+    assert not marker.exists()
+
+
+@windows_only
+async def test_a_killed_child_reports_it_was_killed(tmp_path: Path) -> None:
+    """As on POSIX (-SIGKILL), so a killed Git is never read as a success."""
+    running = await _start("import time; time.sleep(60)", tmp_path)
+    stopped_early = await _start("import time; time.sleep(60)", tmp_path)
+    finished = await _start("raise SystemExit(3)", tmp_path)
+
+    stopped_early.kill()
+    await stopped_early.exited()
+    await finished.exited()
+
+    assert await running.close() == -9
+    assert await stopped_early.close() == -9
+    assert await finished.close() == 3
 
 
 @windows_only
@@ -320,6 +381,25 @@ def test_a_folder_chain_stops_at_a_junction(tmp_path: Path) -> None:
 def _drive_relative() -> str:
     """A name in the current directory of this drive, which is outside any workspace."""
     return f"{Path.cwd().drive}outside.txt"
+
+
+@windows_only
+@pytest.mark.parametrize("path", ["../outside.txt", "up/outside.txt", "UP/outside.txt"])
+@pytest.mark.parametrize("operation", ["stat", "link"])
+def test_stat_and_link_refuse_a_parent_outside_the_workspace(
+    tmp_path: Path, path: str, operation: str
+) -> None:
+    """The cases the upstream stat and link refusal test checks, without its FIFO."""
+    import _winapi
+
+    root = _workspace(tmp_path)
+    _winapi.CreateJunction(str(tmp_path), str(root / "up"))
+    reader = WorkspaceReader(root)
+    call = reader.stat_entry if operation == "stat" else reader.read_link_text
+
+    with pytest.raises(WorkspaceReaderError) as refused:
+        call(path)
+    assert refused.value.status == 400
 
 
 @windows_only
