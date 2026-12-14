@@ -28,10 +28,6 @@ def _process_log_path(original: Any, module: Any) -> Any:
     return _fixes().wrap_create_process_log_path(original)
 
 
-def _append_only_process_log(original: Any, module: Any) -> Any:
-    return _fixes().wrap_open_process_log_file(original)
-
-
 def _bridge_tmpdir(original: Any, module: Any) -> Any:
     return _fixes().wrap_windows_tmpdir(original)
 
@@ -92,13 +88,6 @@ _PATCHES = [
         _process_log_path,
         "3deef00cc5fa3b97",
         "keep ':' out of log file names, where it opens an NTFS data stream",
-    ),
-    (
-        "omnigent.process_logging",
-        "open_process_log_file",
-        _append_only_process_log,
-        "9c823c88dbcf7427",
-        "give children an append-only log handle so their stdout never overwrites log records",
     ),
     (
         "omnigent.harnesses.antigravity_native.bridge",
