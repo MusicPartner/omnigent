@@ -127,7 +127,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_fetch_native_launch_snapshot",
         _fetch_native_launch_snapshot,
-        "2414c6c8756743bb",
+        "095f152cce66e796",
         "a snapshot read ignores routing the server reports off",
     )
 )
@@ -161,7 +161,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_native_terminal_start_error_payload",
         _native_terminal_start_error_payload,
-        "9de379ad6ae8c237",
+        "197891e08b154712",
         "a refused project connection shows its own message as the start failure, logged "
         "once without a stack",
     )
