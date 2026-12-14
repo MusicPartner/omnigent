@@ -15,11 +15,22 @@ import shutil
 import sys
 import textwrap
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
+from connectrpc.code import Code
+from connectrpc.errors import ConnectError
 
+from omnigent.api.workspace.v1alpha1.workspace_pb2 import (
+    FILE_SEARCH_MODE_SUBSTRING,
+    FILE_SEARCH_SOURCE_WORKING_TREE,
+    SearchFilesRequest,
+    SearchTextRequest,
+    SearchTextResponse,
+)
 from omnigent.host.workspace_git import runner
+from omnigent.host.workspace_search import search_files, search_text
 from omnigent.workspace_fs import WorkspaceReader, WorkspaceReaderError
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects")
@@ -191,3 +202,155 @@ def test_a_listing_refuses_an_absolute_path(tmp_path: Path) -> None:
     with pytest.raises(WorkspaceReaderError) as refused:
         reader.list_directory(str(tmp_path), limit=10, after=None)
     assert refused.value.status == 400
+
+
+def _junction_workspace(tmp_path: Path) -> Path:
+    """A workspace whose ``j`` is a junction to a folder outside it holding a secret."""
+    import _winapi
+
+    root = tmp_path / "ws"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "outsidesecret.txt").write_text("PASSWORD=hunter2\n")
+    (outside / "sub").mkdir()
+    (outside / "sub" / "outsidesecret.txt").write_text("PASSWORD=hunter2\n")
+    (root / "inside.txt").write_text("nothing here\n")
+    _winapi.CreateJunction(str(outside), str(root / "j"))
+    return root
+
+
+def _secret_paths(paths: list[str]) -> list[str]:
+    return [path for path in paths if "outsidesecret" in path]
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "fields",
+    [{"path": "j"}, {"include_directories": ["j"]}, {"include_directories": ["j/sub"]}],
+    ids=["path", "include", "beneath"],
+)
+async def test_a_file_search_refuses_a_scope_through_a_junction(
+    tmp_path: Path, fields: dict[str, Any]
+) -> None:
+    request = SearchFilesRequest(
+        query="secret",
+        mode=FILE_SEARCH_MODE_SUBSTRING,
+        source=FILE_SEARCH_SOURCE_WORKING_TREE,
+        **fields,
+    )
+
+    with pytest.raises(ConnectError) as refused:
+        await search_files(_junction_workspace(tmp_path), request)
+    assert refused.value.code is Code.INVALID_ARGUMENT
+
+
+@windows_only
+async def test_a_file_search_never_walks_into_a_junction(tmp_path: Path) -> None:
+    request = SearchFilesRequest(
+        query="secret",
+        mode=FILE_SEARCH_MODE_SUBSTRING,
+        source=FILE_SEARCH_SOURCE_WORKING_TREE,
+        include_git_ignored=True,
+    )
+
+    response = await search_files(_junction_workspace(tmp_path), request)
+
+    assert _secret_paths([result.entry.path for result in response.results]) == []
+
+
+@windows_only
+@pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")
+async def test_a_text_search_never_reads_through_a_junction(tmp_path: Path) -> None:
+    root = _junction_workspace(tmp_path)
+
+    with pytest.raises(ConnectError) as refused:
+        await _search_text(root, include_directories=["j"])
+    unscoped = await _search_text(root)
+
+    assert refused.value.code is Code.INVALID_ARGUMENT
+    assert [m.line for r in unscoped for m in r.matches] == []
+
+
+async def _search_text(root: Path, **fields: Any) -> list[SearchTextResponse]:
+    request = SearchTextRequest(query="hunter2", **fields)
+    return [response async for response in search_text(root, request)]
+
+
+@windows_only
+def test_a_junction_is_stated_and_read_as_a_link(tmp_path: Path) -> None:
+    reader = WorkspaceReader(_junction_workspace(tmp_path))
+
+    described, is_link = reader.stat_entry("j")
+    text = reader.read_link_text("j")
+
+    assert (described["name"], is_link) == ("j", True)
+    assert text.rstrip(b"\\").endswith(b"outside")
+
+
+@windows_only
+@pytest.mark.parametrize("operation", ["stat", "link", "list", "read"])
+def test_nothing_is_reached_through_a_junction(tmp_path: Path, operation: str) -> None:
+    reader = WorkspaceReader(_junction_workspace(tmp_path))
+    calls = {
+        "stat": lambda: reader.stat_entry("j/outsidesecret.txt"),
+        "link": lambda: reader.read_link_text("j/outsidesecret.txt"),
+        "list": lambda: reader.list_directory("j", limit=10, after=None),
+        "read": lambda: reader.read_file_bytes("j/outsidesecret.txt"),
+    }
+
+    with pytest.raises(WorkspaceReaderError) as refused:
+        calls[operation]()
+    assert refused.value.status == 400
+
+
+@windows_only
+def test_a_folder_chain_stops_at_a_junction(tmp_path: Path) -> None:
+    root = _junction_workspace(tmp_path)
+    (root / "a").mkdir()
+    (root / "j").rename(root / "a" / "j")  # "a" holds only the junction
+
+    page = WorkspaceReader(root).list_directory(
+        "", limit=10, after=None, collapse_single_child_directories=True
+    )
+
+    assert {e["name"]: e.get("leaf_directory_path") for e in page.data}["a"] is None
+
+
+def _drive_relative() -> str:
+    """A name in the current directory of this drive, which is outside any workspace."""
+    return f"{Path.cwd().drive}outside.txt"
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "path",
+    [_drive_relative(), Path.cwd().drive, "\\\\server\\share\\x", "\\x", "a/../C:x"],
+    ids=["drive-relative", "drive", "unc", "rooted", "normalized-to-drive"],
+)
+@pytest.mark.parametrize("operation", ["stat", "link", "list"])
+def test_drive_and_unc_paths_are_refused(tmp_path: Path, path: str, operation: str) -> None:
+    reader = WorkspaceReader(_workspace(tmp_path))
+    calls = {
+        "stat": lambda: reader.stat_entry(path),
+        "link": lambda: reader.read_link_text(path),
+        "list": lambda: reader.list_directory(path, limit=10, after=None),
+    }
+
+    with pytest.raises(WorkspaceReaderError) as refused:
+        calls[operation]()
+    assert refused.value.status == 400
+
+
+@windows_only
+async def test_a_search_refuses_a_drive_relative_scope(tmp_path: Path) -> None:
+    request = SearchFilesRequest(
+        query="outside",
+        mode=FILE_SEARCH_MODE_SUBSTRING,
+        source=FILE_SEARCH_SOURCE_WORKING_TREE,
+        path=_drive_relative(),
+    )
+
+    with pytest.raises(ConnectError) as refused:
+        await search_files(_workspace(tmp_path), request)
+    assert refused.value.code is Code.INVALID_ARGUMENT

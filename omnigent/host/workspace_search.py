@@ -213,7 +213,7 @@ def _link_entry(workspace: Path, location: str, path: str, own: os.stat_result) 
 
 
 def _symlinks(root: Path, paths: Sequence[str]) -> set[str]:
-    return {path for path in paths if (root / path).is_symlink()}
+    return {path for path in paths if (root / path).is_symlink() or (root / path).is_junction()}
 
 
 def _result(
