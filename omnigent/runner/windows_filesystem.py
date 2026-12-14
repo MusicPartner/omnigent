@@ -18,7 +18,7 @@ from omnigent.windows_reparse import (
     is_reparse_stat,
     open_beneath,
 )
-from omnigent.windows_rooted_paths import has_drive_or_root, is_qualified_path
+from omnigent.windows_rooted_paths import is_qualified_path
 
 
 def _probe_argv(script: str) -> list[str]:
@@ -68,7 +68,8 @@ def wrap_is_absolute_request(original: Any, module: Any) -> Any:
 
     Only those take the browse route. ``C:x``, ``C:``, ``/x``, ``\\x`` and the
     ``\\\\?\\`` and ``\\\\.\\`` device namespaces are not absolute here, so they
-    reach ``_validate_path``, which refuses them.
+    reach ``_validate_path``, which refuses them with the host workspace rule
+    (``omnigent.windows_path_fixes.wrap_workspace_relative_path``).
     """
 
     @functools.wraps(original)
@@ -79,32 +80,6 @@ def wrap_is_absolute_request(original: Any, module: Any) -> Any:
         return result
 
     return is_absolute_request
-
-
-def wrap_validate_path(original: Any, module: Any) -> Any:
-    """Refuse a relative path that carries a Windows drive, share, device prefix or root.
-
-    ``isabs`` is False for ``C:name`` and ``C:``, so upstream accepts them, and
-    the helper scripts then resolve them against that drive's current
-    directory, outside the workspace. Checked before and after normalization:
-    ``a/../C:x`` normalizes to ``C:x``.
-
-    :raises InvalidPath: For a path with a drive, UNC share, device prefix or root.
-    """
-
-    @functools.wraps(original)
-    def _validate_path(relative_path: str) -> str:
-        if not module.IS_WINDOWS:
-            result: str = original(relative_path)
-            return result
-        if has_drive_or_root(relative_path):
-            raise module.InvalidPath("Absolute paths are not allowed")
-        validated: str = original(relative_path)
-        if has_drive_or_root(validated):
-            raise module.InvalidPath("Absolute paths are not allowed")
-        return validated
-
-    return _validate_path
 
 
 def read_regular_file_beneath(root: Path, rel: str, max_bytes: int) -> bytes | None:

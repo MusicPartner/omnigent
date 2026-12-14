@@ -33,22 +33,18 @@ _ROOTED = ["C:", "C:name", "c:name", "C:/x", "/x", "\\x", "\\\\?\\C:\\x", "\\\\.
 _windows_only = pytest.mark.skipif(os.name != "nt", reason="drive-relative paths and junctions")
 
 
+@_windows_only
 @pytest.mark.parametrize(
-    "path", [*_ROOTED, "\\\\server\\share\\x", "//server/share/x", "a/../C:x"]
+    "path", [*_ROOTED, "\\\\server\\share\\x", "//server/share/x", "a/../C:x", "a\\..\\c:x"]
 )
-def test_relative_validation_refuses_drive_share_device_and_root_prefixes(
-    monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
-
+def test_relative_validation_refuses_drive_share_device_and_root_prefixes(path: str) -> None:
     with pytest.raises(InvalidPath):
         environment_filesystem._validate_path(path)
 
 
-def test_relative_validation_keeps_plain_relative_paths(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
-
-    assert environment_filesystem._validate_path("a/b/../c.txt") == os.path.join("a", "c.txt")
+@_windows_only
+def test_relative_validation_keeps_plain_relative_paths_with_forward_slashes() -> None:
+    assert environment_filesystem._validate_path("a\\b/../c.txt") == "a/c.txt"
     assert environment_filesystem._validate_path("name:stream") == "name:stream"
 
 
@@ -221,11 +217,29 @@ async def test_search_neither_starts_in_nor_walks_into_a_junction_out_of_the_roo
 
 @_windows_only
 @pytest.mark.asyncio
+async def test_nested_listing_names_entries_and_pages_with_forward_slashes(
+    filesystem: CallerProcessFilesystem, layout: Path
+) -> None:
+    nested = layout / "workspace" / "name" / "deeper"
+    nested.mkdir()
+    for file_name in ("one.txt", "two.txt"):
+        (nested / file_name).write_text("x")
+
+    first = await filesystem.list_dir("name\\deeper", limit=1, order="asc")
+    assert [entry.path for entry in first.data] == ["name/deeper/one.txt"]
+    assert (await filesystem.stat("name\\deeper\\one.txt")).path == "name/deeper/one.txt"
+    for cursor in ("name/deeper/one.txt", "name\\deeper\\one.txt"):
+        second = await filesystem.list_dir("name/deeper", limit=1, order="asc", after=cursor)
+        assert [entry.path for entry in second.data] == ["name/deeper/two.txt"]
+
+
+@_windows_only
+@pytest.mark.asyncio
 async def test_a_junction_inside_the_root_behaves_like_a_posix_symlink_there(
     filesystem: CallerProcessFilesystem, layout: Path
 ) -> None:
     listed = await filesystem.list_dir("in")
-    assert [entry.path for entry in listed.data] == [os.path.join("in", "a.txt")]
+    assert [entry.path for entry in listed.data] == ["in/a.txt"]
     entry = await filesystem.stat("in/a.txt")
     assert (entry.type, entry.bytes) == ("file", 5)
     assert (await filesystem.read("in/a.txt")).data == b"alpha"

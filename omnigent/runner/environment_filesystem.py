@@ -964,7 +964,9 @@ class CallerProcessFilesystem:
                 "def cursor_index(cursor):",
                 "    if cursor is None: return None",
                 "    if prefix:",
-                "        start = prefix + os.sep",
+                # Entry ids use '/', like the host reader; accept a native one too.
+                "        if os.sep != '/': cursor = cursor.replace(os.sep, '/')",
+                "        start = prefix + '/'",
                 "        if not cursor.startswith(start): return None",
                 "        cursor = cursor[len(start):]",
                 "    try: return names.index(cursor)",
@@ -1018,7 +1020,8 @@ class CallerProcessFilesystem:
             raise RuntimeError(f"Invalid directory listing for {path!r}") from exc
         for item in raw["es"]:
             name = item["n"]
-            rel = os.path.join(prefix, name) if prefix else name
+            # '/' on every platform, as the host reader and search name entries.
+            rel = f"{prefix}/{name}" if prefix else name
             entry_type: Literal["file", "directory"] = "directory" if item["t"] == "d" else "file"
             entries.append(
                 FilesystemEntry(

@@ -80,9 +80,10 @@ def _is_absolute(original: Any, module: Any) -> Any:
 
 
 def _validate_relative(original: Any, module: Any) -> Any:
-    from omnigent.runner import windows_filesystem
+    # The host workspace validator's rule: refuse a drive, share or root, then use '/'.
+    from omnigent._fork.windows_path_fixes import _workspace_relative_path
 
-    return windows_filesystem.wrap_validate_path(original, module)
+    return _workspace_relative_path(original, module)
 
 
 def _search_script(original: Any, module: Any) -> Any:
@@ -188,7 +189,7 @@ register(
         "_validate_path",
         _validate_relative,
         "a179a3c2101f6225",
-        "refuse relative paths with a Windows drive, share, device prefix or root",
+        "refuse Windows drive, share and root paths and use '/', as the host workspace does",
     )
 )
 register(
