@@ -3529,3 +3529,257 @@ MARKER_ENTRIES = (
         "so the error shows it home-relative",
     ),
 )
+
+# Windows sweep: host daemon, service and CLI
+_HOST = "tests/host/"
+_DAEMON_LIFECYCLE = f"{_HOST}test_daemon_lifecycle.py::"
+_CLI_HOST = f"{_HOST}test_cli_host.py::"
+_DATABRICKS_CREDENTIAL = f"{_HOST}test_databricks_credential.py::"
+_FLOCK_LIFECYCLE = (
+    "needs fcntl.flock; on Windows the daemon, workspace and maintenance locks "
+    "report 'unavailable' and the host falls back to the recorded-pid check"
+)
+_HOST_SERVICE = "launchd/systemd host service; Windows refuses host services by design"
+_WARM_POD = "warm-pool bootstrap runs inside a Linux sandbox Pod (fcntl, /run, exec)"
+_HOME_AND_SYSTEMROOT = (
+    "the subprocess environment carries HOME but not USERPROFILE or SYSTEMROOT; "
+    "Windows Path.home() and Winsock need them"
+)
+_CLEARED_PROFILE = (
+    "clears os.environ, dropping the USERPROFILE the host keeps for runners "
+    "(WINDOWS_ENV_PASSTHROUGH); Windows Path.home() then fails"
+)
+_SIGHUP_HELPER = "its helper module tests/host/test_chrome_browser_host.py reads signal.SIGHUP"
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_DAEMON_LIFECYCLE}{name}", "posix_only", _FLOCK_LIFECYCLE)
+        for name in (
+            "test_acquire_flocks_the_record_and_preserves_content",
+            "test_acquire_creates_record_when_absent",
+            "test_different_targets_can_be_claimed_concurrently",
+            "test_record_flock_is_held_states",
+            "test_background_daemon_claims_record_before_connecting",
+            "test_background_daemon_loser_exits_before_connecting",
+            "test_daemon_owner_is_live_flock_then_pid",
+            "test_live_daemon_conflict_uses_flock_then_pid",
+            "test_workspace_lock_admits_one_daemon_per_host_and_workspace",
+            "test_daemon_yields_when_another_daemon_holds_the_workspace",
+            "test_daemon_yields_to_an_older_version_daemon_on_the_workspace",
+            "test_daemon_without_flock_yields_to_current_workspace_record",
+            "test_daemon_bounds_its_total_workspace_probe_time",
+            "test_read_daemon_records_loads_old_records_and_skips_lock_files",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_CLI_HOST}{name}", "posix_only", _FLOCK_LIFECYCLE)
+        for name in (
+            "test_foreground_host_holds_the_workspace_lock_while_connected",
+            "test_foreground_host_exits_before_connecting_when_the_workspace_is_held",
+            "test_foreground_host_connects_once_a_starting_daemon_yields_the_workspace",
+            "test_claim_foreground_workspace_names_the_daemon_holding_it",
+        )
+    ),
+    MarkerEntry(
+        f"{_HOST}test_maintenance.py::test_permanent_lock_failure_does_not_retry_forever",
+        "posix_only",
+        _FLOCK_LIFECYCLE,
+    ),
+    MarkerEntry(
+        f"{_DAEMON_LIFECYCLE}test_monitor_terminates_after_record_delete",
+        "posix_only",
+        "unlinks the record while the 10 ms ownership poll may hold it open; Windows "
+        "refuses to delete an open file (host stop deletes it only after the daemon exits)",
+    ),
+    *(
+        MarkerEntry(f"{_CLI_HOST}{name}", "posix_only", _HOST_SERVICE)
+        for name in (
+            "test_host_enable_subcommand_installs_user_service",
+            "test_host_enable_lets_running_turns_finish_before_replacing_the_host",
+            "test_host_enable_does_not_wait_on_a_dead_daemon",
+            "test_host_enable_keeps_running_host_when_wrapper_is_missing",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_HOST}test_service.py::{name}", "posix_only", _HOST_SERVICE)
+        for name in (
+            "test_enable_launchd_user_service",
+            "test_disable_launchd_user_service",
+            "test_disable_launchd_tolerates_stale_print_during_async_unload",
+            "test_disable_launchd_removes_plist_even_when_job_never_unloads",
+            "test_enable_systemd_user_service",
+            "test_wrapper_launched_service_survives_interpreter_cache_cleanup",
+            "test_wrapper_command_keeps_quoted_words",
+            "test_service_persists_explicit_host_credentials_privately",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_HOST}test_warm_bootstrap.py::{name}", "posix_only", _WARM_POD)
+        for name in (
+            "test_private_assignment_and_credential_free_status",
+            "test_same_assignment_retries_do_not_rewrite_private_file",
+            "test_bound_pod_cannot_change_assignment",
+            "test_concurrent_allocators_cannot_overwrite_assignment",
+            "test_uid_is_rechecked_when_reading_or_building_environment",
+            "test_host_waits_then_execs_existing_host_command_with_assigned_environment",
+            "test_termination_forwards_to_preparation_and_allows_restart",
+            "test_prepare_environment_output_redaction_and_restart",
+            "test_idle_containers_terminate_promptly",
+            "test_activation_line_does_not_wait_for_websocket_stdin_close",
+            "test_preparation_failure_never_starts_host",
+        )
+    ),
+    MarkerEntry(
+        f"{_HOST}test_session_env.py::"
+        "test_requested_session_env_reads_listed_names_and_skips_unset_ones",
+        "posix_only",
+        "Windows refuses OMNIGENT_SESSION_ENV_PASSTHROUGH by design: the handoff file "
+        "cannot be restricted to the user",
+    ),
+    MarkerEntry(
+        f"{_CLI_HOST}test_host_stop_treats_zombie_daemon_as_dead",
+        "posix_only",
+        "makes a zombie child with os.fork",
+    ),
+    MarkerEntry(
+        f"{_CLI_HOST}test_host_stop_drops_stale_foreign_daemon_record",
+        "posix_only",
+        "injects EPERM through os.kill; Windows stops a daemon through the creation-time "
+        "checked process-tree stop in omnigent/host/windows_daemon.py",
+    ),
+    *(
+        MarkerEntry(f"{_DATABRICKS_CREDENTIAL}{name}", "posix_only", _MODE_BITS)
+        for name in ("test_sidecar_records_broker_coords_privately",)
+    ),
+    *(
+        MarkerEntry(f"{_DATABRICKS_CREDENTIAL}{name}", "posix_only", _HOME_AND_SYSTEMROOT)
+        for name in (
+            "test_cli_reads_complete_sidecar_during_host_reconfiguration",
+            "test_token_cli_retries_outage_but_preserves_rejection",
+        )
+    ),
+    MarkerEntry(
+        f"{_HOST}test_jcode_databricks.py::TestConnectJcodeGatewayEnv::"
+        "test_writes_session_private_config_and_returns_env",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    MarkerEntry(
+        f"{_HOST}test_jcode_databricks.py::TestConnectJcodeGatewayEnv::"
+        "test_home_0700_and_config_0600",
+        "posix_only",
+        _MODE_BITS,
+    ),
+    *(
+        MarkerEntry(
+            f"{_HOST}test_git_clone.py::{name}",
+            "posix_only",
+            "its last assertion reads POSIX 0o750 mode bits; the kept-content and "
+            "no-follow assertions before it pass on Windows",
+        )
+        for name in (
+            "test_failed_clone_keeps_a_replaced_directory_and_its_permissions",
+            "test_failed_clone_does_not_follow_a_symlink_swapped_in",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_HOST}test_local_server.py::"
+            f"test_process_runtime_ownership_uses_its_environment_and_working_directory[{case}]",
+            "posix_only",
+            "gives the process home as HOME; on Windows the home is USERPROFILE, as "
+            "Path.home() reads it",
+        )
+        for case in ("owner-None-True", "owner-~/.omnigent-True", "owner-~///.omnigent-True")
+    ),
+    MarkerEntry(
+        f"{_HOST}test_local_server.py::test_spawn_local_server_preserves_runtime_and_workspace"
+        "[module]",
+        "posix_only",
+        "emulates python -m with runpy.run_module without alter_sys, so __main__ is the probe "
+        "script and the fork's apply_main patches it; a real python -m omnigent.cli works",
+    ),
+    MarkerEntry(
+        f"{_HOST}test_mcp_tools.py::test_http_worker_inherits_only_network_settings",
+        "posix_only",
+        "sets NO_PROXY and no_proxy to different values; Windows environment names are "
+        "case-insensitive",
+    ),
+    MarkerEntry(
+        f"{_HOST}test_skills.py::test_session_catalog_handles_host_skill_symlink_race",
+        "posix_only",
+        "injects the race through os.readlink, which Windows Path.resolve() does not call",
+    ),
+    MarkerEntry(
+        f"{_HOST}test_skill_content.py::"
+        "test_installed_skill_identity_survives_collisions_and_invocation_filters",
+        "posix_only",
+        "creates a skill directory named toolkit:lint; Windows file names cannot contain ':'",
+    ),
+    *(
+        MarkerEntry(f"{_HOST}test_connect.py::{name}", "posix_only", _SIGHUP_HELPER)
+        for name in (
+            "test_the_switch_never_answers_on_for_a_chrome_whose_supervisor_died",
+            "test_the_chrome_browser_switch_explains_why_it_cant_turn_on",
+        )
+    ),
+    MarkerEntry(
+        f"{_HOST}test_connect.py::"
+        "test_handle_launch_does_not_ask_to_install_a_resolvable_pi_that_never_answers",
+        "posix_only",
+        "puts an extensionless #!/bin/sh pi launcher on PATH, which Windows does not resolve",
+    ),
+    MarkerEntry(
+        f"{_HOST}test_acp_env.py::test_acp_env_exclusion_reaches_vendor_through_daemon_and_runner",
+        "posix_only",
+        _CLEARED_PROFILE,
+    ),
+)
+
+
+@pytest.fixture(autouse=True)
+def _hide_real_user_skills_from_host_walk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apply ``_hide_real_user_skills`` to ``discover_host_skills`` too.
+
+    That walk calls the parser's own ``_discover_skills``. Windows puts ``%TEMP%``
+    under the user profile, so the host's extracted agent bundle walks up into the
+    real ``~/.agents/skills`` past a test's patched ``Path.home()``.
+    """
+    from omnigent.spec import parser
+
+    discover = parser._discover_skills
+
+    def discover_skipping_real_home(skills_dir: Path, *args: object, **kwargs: object) -> list:
+        if skills_dir.resolve() in _REAL_HOME_SKILL_DIRS:
+            return []
+        return discover(skills_dir, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parser, "_discover_skills", discover_skipping_real_home)
+
+
+def _keep_windows_system_root() -> None:
+    """Keep SYSTEMROOT in isolated runtimes; Windows sockets fail to load without it."""
+    from tests._helpers import live_server
+
+    original = live_server.isolated_process_env
+    if getattr(original, "_keeps_system_root", False):
+        return
+
+    def isolated_process_env(*args: object, **kwargs: object) -> dict[str, str]:
+        env = original(*args, **kwargs)  # type: ignore[arg-type]
+        present = {name.upper() for name in env}
+        for name in ("SYSTEMROOT", "WINDIR"):
+            if name not in present and name in os.environ:
+                env[name] = os.environ[name]
+        return env
+
+    isolated_process_env._keeps_system_root = True  # type: ignore[attr-defined]
+    isolated_process_env._sets_userprofile = True  # type: ignore[attr-defined]
+    for module in list(sys.modules.values()):
+        if getattr(module, "isolated_process_env", None) is original:
+            module.isolated_process_env = isolated_process_env  # type: ignore[attr-defined]
+
+
+if os.name == "nt":
+    _keep_windows_system_root()
