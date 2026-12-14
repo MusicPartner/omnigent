@@ -13,12 +13,13 @@ from omnigent.native.shell import shell_join, split_command
 def wrap_pip_invocation(
     module_globals: dict[str, Any], original: Callable[..., str]
 ) -> Callable[..., str]:
-    """Quote the pip prefix for the host's command splitter on Windows."""
+    """Re-quote upstream's POSIX-quoted pip prefix for the Windows command splitter."""
 
     def _pip_invocation(*args: Any, **kwargs: Any) -> str:
+        prefix = original(*args, **kwargs)
         if not module_globals["IS_WINDOWS"] or not sys.executable:
-            return original(*args, **kwargs)
-        return shell_join([sys.executable, "-m", "pip"])
+            return prefix
+        return shell_join(shlex.split(prefix))
 
     return _pip_invocation
 
