@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import os
 import shutil
+import subprocess
 import sys
 import textwrap
 import time
@@ -180,16 +181,18 @@ async def test_a_git_call_past_its_deadline_ends_with_its_descendants(tmp_path: 
     python = sys.executable.replace("\\", "/")
     # A shell alias: Git starts sh, which starts Python, which records its id and sleeps.
     record = f"open({marker.as_posix()!r}, 'w').write(str(os.getpid()))"
-    alias = f'alias.sleep=!"{python}" -c "import os, time; {record}; time.sleep(60)"'
+    alias = f'!"{python}" -c "import os, time; {record}; time.sleep(60)"'
+    repository = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)
+    subprocess.run(["git", "-C", str(repository), "config", "alias.sleep", alias], check=True)
     started = asyncio.get_running_loop().time()
 
     with pytest.raises(runner.GitError) as stopped:
         await runner._run(
-            tmp_path,
+            repository,
             ["sleep"],
             deadline=runner.Deadline(5),
             slots=[runner._host_semaphore()],
-            configuration=[alias],
         )
 
     assert stopped.value.problem is runner.GitProblem.TIMEOUT

@@ -2867,17 +2867,6 @@ MARKER_ENTRIES = (
     ),
 )
 
-# The test cleanup removes git object files, which git writes read-only; Windows refuses that.
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    MarkerEntry(
-        "tests/runner/test_environment_filesystem.py::"
-        "test_listings_sharing_a_failed_scan_each_report_it_and_the_next_listing_rescans",
-        "posix_only",
-        "its cleanup deletes read-only git object files, which Windows refuses",
-    ),
-)
-
 
 # Windows sweep: CLI, REPL and terminal frontends
 # A runner session's central outbound privacy turns the update notice off, and an MSI install's
@@ -3108,5 +3097,12 @@ MARKER_ENTRIES = (
         "sends the POSIX absolute path /etc/passwd; a Windows runner refuses a root-relative "
         "path as invalid_path before any reach check (tests/runner/test_fork_environment_"
         "filesystem_confinement.py covers the Windows forms)",
+    ),
+    MarkerEntry(
+        "tests/runner/test_filesystem_path_isolation_e2e.py::"
+        "test_absolute_path_served_when_the_environment_is_unconfined",
+        "posix_only",
+        "sends the POSIX absolute path /etc/hosts; a Windows runner refuses a root-relative "
+        "path as invalid_path even when the environment is unconfined",
     ),
 )
