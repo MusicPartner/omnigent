@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-344 patches on 144 upstream modules.
+346 patches on 145 upstream modules.
 
 ## `omnigent._platform`
 
@@ -898,8 +898,15 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `normalize_interactive_shells` | `windows_processes.py` | keep a host's reported shells whatever platform the server runs on |
 | `HostRegistry.__init__` | `server_sessions.py` | let policies find a session's host to tell its shell dialect |
 | `HostRegistry.send_text` | `server_runner_settings.py` | refuse ACP launches to hosts that cannot apply the server's acp_policy.all_tools |
+
+## `omnigent.server.routes._sessions.common`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `normalize_interactive_shells` | `windows_processes.py` | keep a host's reported shells whatever platform the server runs on |
 
 ## `omnigent.server.routes._sessions.helpers`
 

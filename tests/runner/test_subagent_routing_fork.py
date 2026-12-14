@@ -50,6 +50,41 @@ def test_advertisement_replaces_a_planted_link_instead_of_writing_through_it(
     assert json.loads(path.read_text(encoding="utf-8"))["token"] == "secret"
 
 
+def test_advertisement_replaces_a_planted_symlink_and_leaves_its_target_alone(
+    tmp_path: Path,
+) -> None:
+    """A symlink planted at the advertisement name must not lead the token elsewhere."""
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+
+    outside = tmp_path / "outside.json"
+    outside.write_text("not yours", encoding="utf-8")
+    bridge = tmp_path / "bridge"
+    bridge.mkdir()
+    try:
+        os.symlink(outside, bridge / subagent_routing.ADVERTISEMENT_FILE)
+    except OSError as exc:
+        pytest.skip(f"symlink privilege missing: {exc}")
+
+    path = subagent_routing.write_advertisement(bridge, url="http://127.0.0.1:1", token="tok")
+
+    assert not path.is_symlink()
+    _WindowsOwnerAcl().verify(path, directory=False)
+    assert outside.read_text(encoding="utf-8") == "not yours"
+
+
+def test_the_turn_router_writes_through_the_owner_only_writer(tmp_path: Path) -> None:
+    """turn_routing bound the name at import; its advertisements must be owner-only too."""
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+    from omnigent.runner import turn_routing
+
+    path = turn_routing.write_advertisement(
+        tmp_path, url="http://127.0.0.1:1", token="tok", filename="turn_router.json"
+    )
+
+    assert path.name == "turn_router.json"
+    _WindowsOwnerAcl().verify(path, directory=False)
+
+
 @pytest.mark.asyncio
 async def test_a_smart_routing_session_gets_its_router(tmp_path: Path) -> None:
     async with httpx.AsyncClient(base_url="http://server.invalid") as server_client:
