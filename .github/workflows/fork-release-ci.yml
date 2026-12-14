@@ -518,6 +518,8 @@ jobs:
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_windows_jobobject_fail_closed_fork.py
+          tests/util/test_fork_thread_pool_watchdog.py
+          tests/db/test_fork_db_upgrade_hint.py
           tests/test_project_connections.py
           tests/test_project_connection_models.py
           tests/test_fork_project_connection_create.py
@@ -1084,6 +1086,8 @@ jobs:
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_windows_jobobject_fail_closed_fork.py
+          tests/util/test_fork_thread_pool_watchdog.py
+          tests/db/test_fork_db_upgrade_hint.py
           tests/test_project_connections.py
           tests/test_project_connection_models.py
           tests/test_fork_project_connection_create.py
