@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, passthrough, register
 
 _PLATFORM = "omnigent._platform"
 _CODEX_EXECUTOR = "omnigent.inner.codex_executor"
@@ -37,7 +37,7 @@ def _owned_popen(original: Any, module: Any) -> Any:
 
 def _kill_group(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
-        return original
+        return passthrough(original)
     from omnigent.host import windows_owned_process
 
     return windows_owned_process.kill_job
@@ -53,7 +53,7 @@ def _exit_watchers(original: Any, module: Any) -> Any:
 
 def _runs_on_this_host(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
-        return original
+        return passthrough(original)
     from omnigent.host import windows_owned_process
 
     return windows_owned_process.wrap_runs_on_this_host(module)

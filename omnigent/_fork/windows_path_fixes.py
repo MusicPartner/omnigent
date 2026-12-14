@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, passthrough, register
 
 _HOST_WORKSPACE_PATH_REASON = "name host workspace paths with '/' separators on Windows"
 _HOST_WORKSPACE_LINK_REASON = "refuse junctions in host workspace paths as POSIX refuses symlinks"
@@ -49,12 +49,14 @@ def _native_worktree_list(original: Any, module: Any) -> Any:
 
 
 def _workspace_relative_path(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
     return _fixes().wrap_workspace_relative_path(original)
 
 
 def _workspace_lstat_beneath(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
-        return original
+        return passthrough(original)
     from omnigent import windows_workspace_links
 
     return windows_workspace_links.wrap_lstat_beneath(original)

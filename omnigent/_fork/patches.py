@@ -14,6 +14,7 @@ whose ``main()`` path reaches a patched name must call it (guarded in
 from __future__ import annotations
 
 import contextlib
+import functools
 import sys
 import warnings
 from collections.abc import Callable
@@ -67,6 +68,20 @@ _TOPICS = (
     "omnigent._fork.azure_devops_cli_login",
 )
 _ORIGINAL_ATTR = "__fork_original__"
+
+
+def passthrough(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap *original* unchanged, for a fingerprinted hook that only acts on one platform.
+
+    Returning *original* itself would leave the patch uninstalled there, and modules that
+    import the name would hold a different object than on the patched platform.
+    """
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        return original(*args, **kwargs)
+
+    return wrapper
 
 
 class Patch:
