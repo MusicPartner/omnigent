@@ -43,6 +43,20 @@ def long_path(path: str) -> str:
         head = parent
 
 
+def without_verbatim_prefix(path: str) -> str:
+    """Return *path* without a ``\\\\?\\`` (or ``\\\\?\\UNC\\``) prefix.
+
+    ``os.path.realpath`` keeps the prefix when it cannot confirm the plain spelling, which
+    happens while another thread creates or renames a component, so one call can return
+    ``\\\\?\\C:\\a\\b`` and the next ``C:\\a\\b`` for the same entry. Both name it.
+    """
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[len("\\\\?\\UNC\\") :]
+    if path.startswith("\\\\?\\"):
+        return path[len("\\\\?\\") :]
+    return path
+
+
 def normalize_temp_environment(environ: MutableMapping[str, str] | None = None) -> None:
     """Rewrite the temp-root variables in long form so this process and its children agree."""
     if not IS_WINDOWS:
