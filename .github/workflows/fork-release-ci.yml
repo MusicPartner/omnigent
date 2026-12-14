@@ -450,6 +450,7 @@ jobs:
           tests/tools/test_windows_shell_tool.py
           tests/tools/builtins/test_load_skill.py
           tests/host/test_windows_worktree_release.py
+          tests/host/test_fork_workspace_windows.py
           tests/dev/test_prepare_checkout.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
@@ -1020,6 +1021,7 @@ jobs:
           tests/tools/test_windows_shell_tool.py
           tests/tools/builtins/test_load_skill.py
           tests/host/test_windows_worktree_release.py
+          tests/host/test_fork_workspace_windows.py
           tests/dev/test_prepare_checkout.py
           tests/cli/test_host_daemon_env_windows.py
           tests/runner/test_app_pane_reaper_target.py
