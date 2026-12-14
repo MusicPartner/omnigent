@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-370 patches on 147 upstream modules.
+369 patches on 147 upstream modules.
 
 ## `omnigent._platform`
 
@@ -753,7 +753,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `create_process_log_path` | `windows_path_fixes.py` | keep ':' out of log file names, where it opens an NTFS data stream |
-| `open_process_log_file` | `windows_path_fixes.py` | give children an append-only log handle so their stdout never overwrites log records |
 | `configure_process_logging` | `process_logging_quiet_http.py` | keep per-request httpx INFO lines out of the process log |
 
 ## `omnigent.repl._tmux_pane`
