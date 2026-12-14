@@ -438,6 +438,9 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Ruff Windows integration surfaces",
         "Install psmux",
         "Windows hook and shell consumer tests",
+        # The Windows bridge cases moved to test_claude_native_bridge_windows.py.
+        "Verify candidate buffer routing and paste failure safety",
+        "Claude chat paste routing and failure safety",
     }
     expected_additions = {
         "terminal-preparation-contracts": [
