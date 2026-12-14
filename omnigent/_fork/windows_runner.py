@@ -43,9 +43,11 @@ def _terminal_all(original: Any, module: Any) -> Any:
 
 
 def _ws_common_asyncio(original: Any, module: Any) -> Any:
+    from omnigent._fork.mux_proxies import _host_mux_is_windows
     from omnigent.native import windows_mux_shim
 
-    return windows_mux_shim.proxy_asyncio(original, lambda: bool(module.IS_WINDOWS))
+    # The same flag as mux_program(), so the argv head and this rewrite always agree.
+    return windows_mux_shim.proxy_asyncio(original, _host_mux_is_windows)
 
 
 def _claude_shutil(original: Any, module: Any) -> Any:
@@ -126,6 +128,14 @@ def _windows_agent_bundle(name: str) -> Any:
     return factory
 
 
+def _write_routing_advertisement(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_routing_advertisement
+
+    return windows_routing_advertisement.wrap_write_advertisement(
+        original, module.ADVERTISEMENT_FILE
+    )
+
+
 def _delete_bridge_dirs(original: Any, module: Any) -> Any:
     from omnigent.native import windows_bridge_cleanup
 
@@ -144,6 +154,15 @@ for _name in _BACKEND_NAMES:
         )
     )
 register(Patch(_TERMINALS, "__all__", _terminal_all, None, "list the re-exported backends"))
+register(
+    Patch(
+        "omnigent.runner.subagent_routing",
+        "write_advertisement",
+        _write_routing_advertisement,
+        "6cbbc34ae135ef4b",
+        "write the routing token advertisement with an owner-only DACL; Windows has no fchmod",
+    )
+)
 register(
     Patch(
         _WS_COMMON,

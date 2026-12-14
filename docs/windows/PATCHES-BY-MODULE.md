@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-337 patches on 138 upstream modules.
+340 patches on 140 upstream modules.
 
 ## `omnigent._platform`
 
@@ -798,6 +798,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `build_runner_session_init_payload` | `project_connections_topic.py` | routed sessions launch as upstream while project connections are off |
 
+## `omnigent.runner.subagent_routing`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `write_advertisement` | `windows_runner.py` | write the routing token advertisement with an owner-only DACL; Windows has no fchmod |
+
 ## `omnigent.runner.tool_dispatch`
 
 | Name | Topic | Reason |
@@ -879,8 +885,15 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `normalize_interactive_shells` | `windows_processes.py` | keep a host's reported shells whatever platform the server runs on |
 | `HostRegistry.__init__` | `server_sessions.py` | let policies find a session's host to tell its shell dialect |
 | `HostRegistry.send_text` | `server_runner_settings.py` | refuse ACP launches to hosts that cannot apply the server's acp_policy.all_tools |
+
+## `omnigent.server.routes._sessions.common`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `normalize_interactive_shells` | `windows_processes.py` | keep a host's reported shells whatever platform the server runs on |
 
 ## `omnigent.server.routes._sessions.helpers`
 
