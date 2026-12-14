@@ -1537,7 +1537,7 @@ def _require_existing_sqlite_db(db_uri: str) -> None:
     db_path = Path(url.database)
     if not db_path.exists():
         raise click.ClickException(
-            f"Database file {str(db_path)!r} does not exist. Check the path in "
+            f"Database file '{db_path}' does not exist. Check the path in "
             f"the database URL — db-upgrade upgrades an existing Omnigent "
             f"database and will not create one."
         )

@@ -59,3 +59,18 @@ def test_windows_stale_record_is_decided_once_and_never_signalled(
     assert wrapper(record, force=True) == "stale"
     assert upstream_calls == []
     assert cli.calls == ["delete"]
+
+
+def test_windows_record_of_an_exited_daemon_is_dropped_as_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``host stop`` must not report "Stopped" for a daemon that had already exited."""
+    cli = _cli()
+
+    def _gone(pid: int) -> Any:
+        raise windows_daemon.psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr(windows_daemon.psutil, "Process", _gone)
+    wrapper = windows_daemon.terminate_daemon(lambda record, **kw: "up", cli_module=cli)
+    assert wrapper(SimpleNamespace(pid=7, target="t"), force=False) == "stale"
+    assert cli.calls == ["delete"]
