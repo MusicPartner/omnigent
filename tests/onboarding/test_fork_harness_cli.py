@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -48,6 +49,60 @@ def test_curl_installer_kept_on_posix(monkeypatch):
 def test_cli_without_windows_installer_keeps_current_command(monkeypatch):
     _set_windows(monkeypatch, True)
     assert harness_install.harness_install_command("devin")[:2] == ["bash", "-c"]
+
+
+def test_opencode_installs_through_powershell_not_bash_on_windows(monkeypatch):
+    """A bare ``bash`` on Windows is the WSL launcher, which installs out of the host's reach."""
+    _set_windows(monkeypatch, True)
+    argv = harness_install.harness_install_command(harness_install.OPENCODE_KEY)
+    assert argv[0] == "powershell.exe"
+    assert f"npm install -g {harness_install._OPENCODE_PACKAGE}" in argv[-1]
+    _set_windows(monkeypatch, False)
+    argv = harness_install.harness_install_command(harness_install.OPENCODE_KEY)
+    assert argv == ["bash", "-c", harness_install._OPENCODE_INSTALL_SCRIPT]
+
+
+def _run_opencode_installer(tmp_path: Path, monkeypatch, *, v1_installed: bool):
+    """Run the Windows OpenCode installer against a fake ``npm.cmd`` that logs its calls."""
+    calls = tmp_path / "npm-calls.log"
+    ls_exit = 0 if v1_installed else 1
+    (tmp_path / "npm.cmd").write_text(
+        f'@>>"{calls}" echo %*\r\n@if "%1"=="ls" exit /b {ls_exit}\r\n@exit /b 0\r\n',
+        encoding="utf-8",
+    )
+    _set_windows(monkeypatch, True)
+    argv = harness_install.harness_install_command(harness_install.OPENCODE_KEY)
+    system_root = Path(os.environ["SYSTEMROOT"])
+    path = os.pathsep.join(
+        [
+            str(tmp_path),
+            str(system_root / "System32"),
+            str(system_root / "System32/WindowsPowerShell/v1.0"),
+        ]
+    )
+    result = subprocess.run(
+        argv, capture_output=True, text=True, env={**os.environ, "PATH": path}, timeout=60
+    )
+    logged = calls.read_text().splitlines() if calls.exists() else []
+    return result, logged
+
+
+@pytest.mark.windows_only
+def test_windows_opencode_installer_refuses_while_v1_owns_the_binary(tmp_path, monkeypatch):
+    result, logged = _run_opencode_installer(tmp_path, monkeypatch, v1_installed=True)
+    assert result.returncode == 1
+    assert "omnigent-setup: OpenCode 1.x (opencode-ai) is installed" in result.stderr
+    assert logged == ["ls -g opencode-ai --depth=0"]
+
+
+@pytest.mark.windows_only
+def test_windows_opencode_installer_installs_the_pinned_package(tmp_path, monkeypatch):
+    result, logged = _run_opencode_installer(tmp_path, monkeypatch, v1_installed=False)
+    assert result.returncode == 0, result.stderr
+    assert logged == [
+        "ls -g opencode-ai --depth=0",
+        f"install -g {harness_install._OPENCODE_PACKAGE}",
+    ]
 
 
 def test_npm_install_command_unchanged_on_windows(monkeypatch):
