@@ -25,7 +25,8 @@ _logger = logging.getLogger(__name__)
 
 # Vendor PowerShell installers by CLI binary name; CLIs without a verified Windows
 # installer (Cursor, Kiro, Devin, Kimi, Antigravity) are omitted. Sources: Claude Code
-# setup docs (code.claude.com/docs/en/setup) and the Hermes Agent README.
+# setup docs (code.claude.com/docs/en/setup) and the Hermes Agent README. OpenCode's
+# npm installer is built by ``_opencode_windows_install_script``.
 _WINDOWS_INSTALL_SCRIPTS: dict[str, str] = {
     "claude": "irm https://claude.ai/install.ps1 | iex",
     "hermes": "irm https://hermes-agent.nousresearch.com/install.ps1 | iex",
@@ -43,9 +44,35 @@ _POWERSHELL_PREFIX = (
 _PATHEXT_FALLBACK = ".COM;.EXE;.BAT;.CMD"
 
 
+def _opencode_windows_install_script() -> str:
+    """PowerShell form of the upstream OpenCode ``bash -c`` installer.
+
+    A bare ``bash`` on Windows resolves through the System32 search before
+    ``PATH``, so the upstream script ran under the WSL launcher: it hung, or
+    installed OpenCode inside the WSL distribution where the host cannot run it.
+    This keeps the same refusal when OpenCode 1.x (``opencode-ai``) owns the
+    global ``opencode`` binary, then installs the pinned package with the
+    Windows npm.
+    """
+    from omnigent.onboarding import harness_install
+
+    refusal = (
+        f"{harness_install._INSTALLER_REASON_PREFIX}OpenCode 1.x (opencode-ai) is installed "
+        "and owns the global 'opencode' binary. Omnigent does not remove packages; run "
+        "'npm rm -g opencode-ai' yourself, then rerun setup."
+    )
+    return (
+        "npm ls -g opencode-ai --depth=0 *> $null; "
+        f'if ($LASTEXITCODE -eq 0) {{ [Console]::Error.WriteLine("{refusal}"); exit 1 }}; '
+        f"npm install -g {harness_install._OPENCODE_PACKAGE}; exit $LASTEXITCODE"
+    )
+
+
 def windows_installer_argv(binary: str) -> list[str] | None:
     """Return the PowerShell installer argv for *binary*, or ``None`` if it has none."""
     script = _WINDOWS_INSTALL_SCRIPTS.get(binary)
+    if script is None and binary == "opencode":
+        script = _opencode_windows_install_script()
     if script is None:
         return None
     return [*_POWERSHELL_PREFIX, script]
