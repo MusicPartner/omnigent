@@ -5448,3 +5448,237 @@ MARKER_ENTRIES = (
         )
     ),
 )
+
+# Windows sweep: host workspace service
+_WORKSPACE_SERVICE = "tests/host/test_workspace_service.py::"
+_WORKSPACE_FIFO = (
+    "the workspace helper creates a FIFO with os.mkfifo, which Windows lacks; Windows stat "
+    "and link refusals (.., a junction, C:name) are in tests/host/test_fork_workspace_windows.py"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_WORKSPACE_SERVICE}{name}", "posix_only", _WORKSPACE_FIFO)
+        for name in (
+            "test_stat_path_describes_a_path_as_its_parents_listing_does",
+            "test_stat_and_link_refusals_map_to_connect_codes",
+            "test_read_link_text_returns_a_links_own_text_wherever_it_points",
+        )
+    ),
+    MarkerEntry(
+        f"{_WORKSPACE_SERVICE}test_list_directory_lists_plainly_where_git_cant_run",
+        "posix_only",
+        "simulates a host without process groups by deleting os.killpg, which Windows never "
+        "has; the Windows runner owns Git through job objects instead",
+    ),
+)
+
+# Windows sweep: terminals and server
+_STAGING_REFUSED = (
+    "terminal file staging is refused on Windows by design (unsupported_platform): it needs "
+    "O_NOFOLLOW, directory-relative opens and POSIX owner modes"
+)
+_STAGING_POSIX_ATTRS = "patches POSIX os attributes (O_*, geteuid, fchmod) that Windows lacks"
+_PSMUX_CHAINED_LAUNCH = (
+    "starts its pane with `set-option ; new-session` on a fresh socket; psmux runs set-option "
+    "before any server exists and fails (the product's psmux launch uses a config file)"
+)
+_UPSTREAM_TMUX_TERMINAL = (
+    "launches an upstream tmux terminal, which Windows refuses; Windows runs the psmux backend"
+)
+_SHELL_INSPECTION = (
+    "reads the pane shell's executable through /proc or libproc; Windows answers unknown by design"
+)
+_GIT_BASH_PWD = "runs Git Bash, whose pwd prints /tmp-style POSIX paths, not native separators"
+_TERMINAL_FILES_REFUSED = (
+    "the runner refuses terminal file staging on Windows at the probe (unsupported_platform)"
+)
+_REMOTE_PREP_SCRIPT = (
+    "runs the remote Linux sandbox's workspace-prep shell script through local bash with "
+    "Windows paths"
+)
+_SWEEP_SERVER_ROUTES = "tests/server/routes/"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/terminals/test_file_staging.py::{name}", "posix_only", _STAGING_REFUSED
+        )
+        for name in (
+            "test_a_full_disk_while_making_a_level_refuses",
+            "test_a_level_swapped_for_a_link_before_the_create_writes_nothing_outside",
+            "test_a_sandboxed_terminal_stages_in_its_private_write_root",
+            "test_a_sandboxed_terminal_without_a_safe_root_is_refused",
+            "test_a_staging_dir_the_terminal_made_read_only_refuses_rather_than_raising",
+            "test_a_terminals_own_writes_count_toward_its_quota_but_never_the_runners",
+            "test_an_anchor_swapped_after_its_check_refuses_and_leaves_nothing",
+            "test_an_unsandboxed_terminal_stages_in_the_data_dir",
+            "test_case_fold_twins_land_in_their_own_drops",
+            "test_discard_ignores_a_path_outside_the_terminals_staging",
+            "test_discard_removes_one_drop_and_frees_its_quota",
+            "test_quota_counts_only_the_layout",
+            "test_refuses_a_file_over_the_cap",
+            "test_refuses_a_lower_level_others_can_read",
+            "test_refuses_a_name_that_cant_be_one_file",
+            "test_refuses_a_shared_writable_anchor",
+            "test_refuses_a_symlinked_anchor",
+            "test_refuses_a_symlinked_lower_level",
+            "test_refuses_past_the_runner_quota_across_terminals",
+            "test_refuses_past_the_terminal_quota_rather_than_evicting",
+            "test_refuses_when_the_name_appears_before_the_create",
+            "test_removal_a_terminal_blocks_leaves_entries_and_logs_no_name",
+            "test_removal_leaves_anything_deeper_than_the_layout",
+            "test_removal_of_a_drop_dir_swapped_for_a_link_leaves_its_target",
+            "test_removal_unlinks_a_swapped_in_link_and_never_follows_it",
+            "test_remove_clears_the_terminal_and_keeps_others",
+            "test_removes_a_partial_file_when_the_write_fails",
+            "test_replaces_refused_characters_in_the_name",
+            "test_stages_a_private_file_in_a_fresh_drop_dir",
+            "test_sweep_keeps_a_terminal_another_runner_still_runs_until_stale",
+            "test_sweep_removes_dead_terminals_and_stale_staging",
+            "test_the_anchor_check_refuses_what_staging_would_and_creates_nothing",
+            "test_the_runner_quota_frees_what_a_removed_terminal_staged",
+            "test_the_same_name_twice_is_never_reused",
+            "test_the_sweeper_sweeps_at_start_and_keeps_going",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"tests/terminals/test_file_staging.py::{name}", "posix_only", _STAGING_POSIX_ATTRS
+        )
+        for name in (
+            "test_refuses_where_any_posix_primitive_is_missing",
+            "test_refuses_an_anchor_owned_by_someone_else",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"tests/terminals/test_control_bridge.py::{name}", "posix_only", _PSMUX_CHAINED_LAUNCH
+        )
+        for name in (
+            "test_close_after_client_disconnect_does_not_escape_teardown",
+            "test_control_attach_pins_client_term_over_inherited_dumb",
+            "test_control_bridge_burst_then_exit_delivers_full_tail",
+            "test_control_bridge_coalesces_burst_when_send_lags",
+            "test_control_bridge_forwards_recent_copy_buffer_as_text_frame",
+            "test_control_bridge_ignores_copy_without_recent_input",
+            "test_control_bridge_lists_tmux_answers_before_any_pane_output",
+            "test_control_bridge_outer_cancellation_joins_child_tasks",
+            "test_control_bridge_read_only_drops_input",
+            "test_control_bridge_read_only_viewer_does_not_block_harness_send_keys",
+            "test_control_bridge_seeds_streams_and_detaches",
+            "test_control_bridge_streams_large_output_burst",
+            "test_seed_alternate_screen_does_not_leak_primary_history",
+            "test_seed_plain_shell_replays_no_modes",
+            "test_seed_recovers_primary_screen_scrollback",
+            "test_seed_rejoins_soft_wrapped_lines",
+            "test_seed_replays_alt_screen_and_mouse_modes",
+            "test_seed_restores_cursor_position",
+            "test_tmux_clipboard_buffer_read_is_exact_and_bounded",
+        )
+    ),
+    MarkerEntry(
+        "tests/terminals/test_control_bridge.py::"
+        "test_seed_full_height_pane_does_not_scroll_or_shift_cursor",
+        "posix_only",
+        "needs pyte, which the Windows install excludes",
+    ),
+    MarkerEntry(
+        "tests/terminals/test_control_bridge.py::"
+        "test_native_pbcopy_uses_consent_transport_not_host_clipboard",
+        "posix_only",
+        f"a /bin/sh pbcopy shim; {_UPSTREAM_TMUX_TERMINAL}",
+    ),
+    MarkerEntry(
+        "tests/terminals/test_shell_inspection_tmux.py", "posix_only", _UPSTREAM_TMUX_TERMINAL
+    ),
+    *(
+        MarkerEntry(
+            f"tests/terminals/test_shell_inspection.py::{name}", "posix_only", _SHELL_INSPECTION
+        )
+        for name in (
+            "test_reads_the_file_a_real_process_runs",
+            "test_reads_a_real_process_table_for_the_pane",
+        )
+    ),
+    *(
+        MarkerEntry(f"tests/terminals/test_registry_io.py::{name}", "posix_only", _GIT_BASH_PWD)
+        for name in (
+            "test_working_directory_change_persists_across_sends",
+            "test_launched_shell_starts_in_spec_cwd",
+            "test_cwd_override_anchors_live_shell_in_subdirectory",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_SWEEP_SERVER_ROUTES}test_terminal_files_route.py::{name}",
+            "posix_only",
+            _TERMINAL_FILES_REFUSED,
+        )
+        for name in (
+            "test_stages_the_file_on_the_terminals_host_and_answers_its_path",
+            "test_only_the_owner_may_send",
+            "test_takes_a_file_of_exactly_ten_mib_and_refuses_one_byte_more",
+            "test_a_body_that_isnt_its_declared_length_forwards_nothing",
+            "test_a_stalled_body_times_out_and_frees_its_slot",
+            "test_a_second_file_for_the_session_waits_its_turn",
+            "test_a_data_dir_staging_would_refuse_is_refused_at_the_probe",
+            "test_reaches_the_terminals_runner_by_control_routing",
+            "test_says_a_quota_refusal_the_runner_answers_after_its_probe",
+        )
+    ),
+    MarkerEntry(
+        "tests/server/test_managed_hosts.py::test_resume_agent_sandbox_prepares_recorded_workspace",
+        "posix_only",
+        _REMOTE_PREP_SCRIPT,
+    ),
+    *(
+        MarkerEntry(
+            f"{_SWEEP_SERVER_ROUTES}test_sessions_upload_limits.py::"
+            f"test_empty_policy_refuses_default_filesystem_types[bundle.zip-{content_type}]",
+            "posix_only",
+            "Windows mimetypes reads the registry, which names .zip application/x-zip-compressed",
+        )
+        for content_type in ("application/zip", "text/plain")
+    ),
+    MarkerEntry(
+        "tests/server/integration/test_session_resources_rest.py::"
+        "test_file_tools_round_trip_through_the_real_server",
+        "posix_only",
+        "writes its LF fixture with write_text, which stores CRLF on Windows",
+    ),
+    MarkerEntry(
+        "tests/server/integration/test_sandbox_profile_launch.py::"
+        "test_profile_acceptance_failure_rolls_back_session_and_preserves_reusable_upload[multipart]",
+        "posix_only",
+        "splits str(Path) artifact names on '/'; Windows joins them with backslashes",
+    ),
+    MarkerEntry(
+        f"{_SWEEP_SERVER_ROUTES}test_extensions_routes.py::"
+        "test_development_bundle_overrides_are_explicit_and_loud",
+        "posix_only",
+        "puts a raw Windows path into a JSON string; its backslashes are invalid escapes",
+    ),
+    MarkerEntry(
+        "tests/server/test_admin_list.py::test_loader_unreadable_file_is_empty",
+        "posix_only",
+        "uses os.geteuid and chmod 000",
+    ),
+    MarkerEntry(
+        "tests/server/test_subagent_routing.py::test_router_dir_for_session_is_owner_only",
+        "posix_only",
+        "asserts POSIX mode bits 0o700 on the router directory",
+    ),
+    MarkerEntry(
+        "tests/server/test_turn_routing.py::test_a_declined_create_route_keeps_the_turn_hook"
+        "[claude-native]",
+        "posix_only",
+        "searches the hook's command string; Windows registers it in exec form (command + args)",
+    ),
+    MarkerEntry(
+        "tests/server/test_plane_processes.py::"
+        "test_two_process_planes_share_data_without_sharing_routes_or_workers[explicit-planes]",
+        "posix_only",
+        "passes the server only PATH and LANG; a Windows Python needs SYSTEMROOT for Winsock",
+    ),
+)
