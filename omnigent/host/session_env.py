@@ -173,8 +173,12 @@ def consume_session_env_handoff(session_id: str, handoff_id: str | None) -> dict
     path = _handoff_path(session_id, handoff_id)
     try:
         # O_NONBLOCK keeps a planted FIFO from stalling the launch in open();
-        # the fstat below then rejects anything but a regular file.
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        # the fstat below then rejects anything but a regular file. Windows has
+        # no O_NONBLOCK and no FIFOs in the file namespace.
+        fd = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
     except FileNotFoundError:
         return {}
     except OSError as exc:
