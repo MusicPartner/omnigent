@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from typing import Any
 
@@ -61,8 +60,10 @@ def test_absolute_request_follows_the_platform_path_rule(monkeypatch: pytest.Mon
     assert environment_filesystem.is_absolute_request("/tmp/work")
     assert not environment_filesystem.is_absolute_request("relative/path")
     monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
-    assert environment_filesystem.is_absolute_request(os.path.abspath("work"))
+    # Windows paths as literals: the rule must not depend on the test host's separator.
+    assert environment_filesystem.is_absolute_request("C:\\work")
     assert not environment_filesystem.is_absolute_request("relative/path")
+    assert not environment_filesystem.is_absolute_request("C:work")
 
 
 def test_probe_argv_runs_the_interpreter_in_isolated_mode() -> None:
