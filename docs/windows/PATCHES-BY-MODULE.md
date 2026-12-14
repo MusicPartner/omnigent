@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-345 patches on 140 upstream modules.
+349 patches on 141 upstream modules.
 
 ## `omnigent._platform`
 
@@ -406,24 +406,33 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_EXIT_WATCHERS` | `windows_processes.py` | watch a search or Git child's exit through a process handle |
 | `runs_on_this_host` | `windows_processes.py` | let listings ask Git what it ignores without POSIX process groups |
 
+## `omnigent.host.workspace_git.snapshot_capture`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `lstat_beneath` | `windows_path_fixes.py` | refuse junctions in host workspace paths as POSIX refuses symlinks |
+
 ## `omnigent.host.workspace_git.working_copy`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `read_base_file` | `windows_text_encoding.py` | serve cp1252 and BOM-prefixed base blobs as UTF-8 text |
 | `_validate_path` | `windows_path_fixes.py` | name host workspace paths with '/' separators on Windows |
+| `lstat_beneath` | `windows_path_fixes.py` | refuse junctions in host workspace paths as POSIX refuses symlinks |
 
 ## `omnigent.host.workspace_search`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_validate_path` | `windows_path_fixes.py` | name host workspace paths with '/' separators on Windows |
+| `lstat_beneath` | `windows_path_fixes.py` | refuse junctions in host workspace paths as POSIX refuses symlinks |
 
 ## `omnigent.host.workspace_text_priority`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_validate_path` | `windows_path_fixes.py` | name host workspace paths with '/' separators on Windows |
+| `lstat_beneath` | `windows_path_fixes.py` | refuse junctions in host workspace paths as POSIX refuses symlinks |
 
 ## `omnigent.inner._proc`
 

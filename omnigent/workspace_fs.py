@@ -217,6 +217,8 @@ def single_child_chain(directory: Path) -> list[str]:
                     break
                 if not is_utf8_encodable(first.name) or not first.is_dir(follow_symlinks=False):
                     break
+                if first.is_junction():  # a link on Windows, as a symlink is
+                    break
         except OSError:
             break
         names.append(first.name)
@@ -400,7 +402,7 @@ class WorkspaceReader:
         if collapse_single_child_directories:
             for entry in page:
                 child = resolved / entry["name"]
-                if entry["type"] != "directory" or child.is_symlink():
+                if entry["type"] != "directory" or child.is_symlink() or child.is_junction():
                     continue
                 chain = single_child_chain(child)
                 if chain:
@@ -443,7 +445,7 @@ class WorkspaceReader:
         entry = _describe_entry(full, full.name, leaf)
         if entry is None or not is_utf8_encodable(full.name):
             raise WorkspaceReaderError(404, "not_found", f"Path {path!r} not found")
-        return entry, full.is_symlink()
+        return entry, full.is_symlink() or full.is_junction()
 
     def read_link_text(self, path: str) -> bytes:
         """Return a symlink's own text, without following it.
@@ -464,7 +466,7 @@ class WorkspaceReader:
             st = full.lstat()
         except OSError as exc:
             raise WorkspaceReaderError(404, "not_found", f"Path {path!r} not found") from exc
-        if not stat.S_ISLNK(st.st_mode):
+        if not stat.S_ISLNK(st.st_mode) and not full.is_junction():
             raise WorkspaceReaderError(412, "not_a_symlink", f"Path {path!r} is not a symlink")
         try:
             target = os.readlink(os.fsencode(full))

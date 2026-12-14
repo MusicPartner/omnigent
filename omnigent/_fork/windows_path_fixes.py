@@ -4,11 +4,13 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
 
 _HOST_WORKSPACE_PATH_REASON = "name host workspace paths with '/' separators on Windows"
+_HOST_WORKSPACE_LINK_REASON = "refuse junctions in host workspace paths as POSIX refuses symlinks"
 _BRIDGE_TMPDIR_REASON = "default the MCP relay TMPDIR to the Windows temp dir, not /tmp"
 
 
@@ -48,6 +50,14 @@ def _native_worktree_list(original: Any, module: Any) -> Any:
 
 def _workspace_relative_path(original: Any, module: Any) -> Any:
     return _fixes().wrap_workspace_relative_path(original)
+
+
+def _workspace_lstat_beneath(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return original
+    from omnigent import windows_workspace_links
+
+    return windows_workspace_links.wrap_lstat_beneath(original)
 
 
 def _git_fixed_configuration(original: Any, module: Any) -> Any:
@@ -174,6 +184,34 @@ _PATCHES = [
         _workspace_relative_path,
         "a179a3c2101f6225",
         _HOST_WORKSPACE_PATH_REASON,
+    ),
+    (
+        "omnigent.host.workspace_search",
+        "lstat_beneath",
+        _workspace_lstat_beneath,
+        "96c8e7d0d493d3cf",
+        _HOST_WORKSPACE_LINK_REASON,
+    ),
+    (
+        "omnigent.host.workspace_text_priority",
+        "lstat_beneath",
+        _workspace_lstat_beneath,
+        "96c8e7d0d493d3cf",
+        _HOST_WORKSPACE_LINK_REASON,
+    ),
+    (
+        "omnigent.host.workspace_git.working_copy",
+        "lstat_beneath",
+        _workspace_lstat_beneath,
+        "96c8e7d0d493d3cf",
+        _HOST_WORKSPACE_LINK_REASON,
+    ),
+    (
+        "omnigent.host.workspace_git.snapshot_capture",
+        "lstat_beneath",
+        _workspace_lstat_beneath,
+        "96c8e7d0d493d3cf",
+        _HOST_WORKSPACE_LINK_REASON,
     ),
     (
         "omnigent.host.git_worktree",
