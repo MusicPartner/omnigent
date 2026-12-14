@@ -74,7 +74,18 @@ def _skill_resource_paths(original: Any, module: Any) -> Any:
     return _fixes().wrap_skill_resource_paths(original)
 
 
+def _spa_static_get_response(original: Any, module: Any) -> Any:
+    return _fixes().wrap_spa_static_get_response(original)
+
+
 _PATCHES = [
+    (
+        "omnigent.server.app",
+        "_SPAStaticFiles.get_response",
+        _spa_static_get_response,
+        "a32a794377e3c317",
+        "give the web UI mount URL-style paths so unknown API routes 404 and assets cache",
+    ),
     (
         "omnigent.server.routes._workspace_validation",
         "validate_workspace",
