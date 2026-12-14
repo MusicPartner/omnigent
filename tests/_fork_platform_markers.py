@@ -4770,3 +4770,355 @@ MARKER_ENTRIES = (
         "old round (fails about 1 run in 4)",
     ),
 )
+
+
+# Windows sweep: harnesses, runtime and small folders
+_HM_AGY = (
+    "native antigravity is refused on Windows (windows_harness_gate); drives its POSIX launch"
+)
+_HM_KIMI = "native kimi is refused on Windows (windows_harness_gate)"
+_HM_NO_SYSTEMROOT = (
+    "starts Python with an environment lacking SYSTEMROOT; asyncio then cannot load Winsock"
+)
+_HM_PIPE_SELECT = "its stdio helper select()s on a pipe; Windows select() takes only sockets"
+_HM_BARE_BASH = "runs bare `bash`, which Windows resolves to the System32 WSL launcher before PATH"
+_HM_WRITE_CRLF = "writes LF text with write_text, which Windows writes as CRLF"
+_HM_CHILD_CRLF = "compares a text-mode child's stdout bytes with LF; Windows prints CRLF"
+_HM_TOML_PATH = "writes a Windows path unescaped into a TOML basic string"
+_HM_JSON_PATH = (
+    "builds JSON around a Windows path with an f-string; backslashes are invalid escapes"
+)
+_HM_TMP_UNDER_HOME = (
+    "expects the full temp path; Windows temp sits under the profile, shown as ~/..."
+)
+_HM_POSIX_SCRIPT = "launches a shebang script as the app server; Windows cannot execute it"
+_HM_CMD_SHELL = "Windows runs the provider auth command through cmd.exe /c, not sh -c"
+_HM_HOOK_DIALECT = "Windows Codex hooks name the PowerShell tool, not Bash (windows_hook_dialect)"
+_HM_COPILOT_GATEWAY = "Copilot through the Databricks gateway is refused on Windows by design"
+_HM_NO_FIFO = "creates a FIFO with os.mkfifo, which Windows lacks"
+_HM_NO_SIGKILL = "sends signal.SIGKILL, which Windows lacks"
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    # Native harnesses refused on Windows.
+    *(
+        MarkerEntry(f"tests/harnesses/antigravity_native/{path}", "posix_only", _HM_AGY)
+        for path in (
+            "test_antigravity_native.py::"
+            "test_launch_and_record_advertises_tmux_target_when_pane_exposed",
+            "test_antigravity_native_bridge.py",
+            "test_antigravity_native_credentials.py::"
+            "test_agy_cli_reports_invalid_credentials_without_crash_reporting",
+            "test_antigravity_native_credentials.py::"
+            "test_cli_and_readiness_handle_malformed_databricks_profile",
+            "test_antigravity_native_gateway.py::"
+            "test_selected_cli_oauth_profile_reaches_cli_with_isolated_environment",
+            "test_antigravity_native_gateway.py::"
+            "test_supervisor_closes_gateway_when_real_child_exits",
+            "test_antigravity_native_launch.py::TestAgyBinaryPath::test_error_mentions_fallback_path",
+            "test_antigravity_native_rpc.py",
+        )
+    ),
+    *(
+        MarkerEntry(path, "posix_only", _HM_NO_SYSTEMROOT)
+        for path in (
+            "tests/harnesses/antigravity_native/test_antigravity_native_auth_helper_imports.py::"
+            "test_auth_helper_does_not_import_model_catalog",
+            "tests/harnesses/antigravity_native/test_antigravity_native_gateway.py::"
+            "test_supervisor_uses_installed_packages_from_workspace",
+            "tests/test_cursor_native_usage.py::TestRecordUsageCli::test_module_main_entrypoint",
+        )
+    ),
+    MarkerEntry(
+        "tests/test_kimi_native_forwarder.py::TestForwardLoopEdges::test_replayed_turn_edge_is_deduped",
+        "posix_only",
+        _HM_KIMI,
+    ),
+    MarkerEntry(
+        "tests/test_devin_native.py::TestAgentRule::test_a_home_workspace_refuses_the_rule",
+        "posix_only",
+        _HOME_ONLY,
+    ),
+    MarkerEntry(
+        "tests/test_devin_native.py::TestLaunchArgs::test_always_passes_config_and_export",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    # Codex native.
+    *(
+        MarkerEntry(f"tests/harnesses/codex_native/{path}", "posix_only", _POSIX_PATH_LITERALS)
+        for path in (
+            "app_server/test_launch_config.py::test_build_codex_native_server_owns_add_dir_roots",
+            "app_server/test_router_hooks.py::test_trust_step_covers_router_hooks_when_routing_armed",
+            "app_server/test_router_hooks.py::"
+            "test_trust_step_trusts_user_hooks_only_when_trust_all_enabled",
+            "test_codex_native_launch_args.py::"
+            "test_profile_materialization_preserves_layers_and_private_edits",
+            "test_codex_native_launch_args.py::test_remote_resume_add_dir_preserves_configured_roots",
+            "test_codex_native_launch_args.py::test_fresh_remote_tui_leaves_add_dir_to_the_app_server",
+            # "/repo" is not an absolute path on Windows.
+            "test_codex_native_state.py::test_write_and_read_launch_state_round_trips",
+            "test_codex_native_state.py::test_launch_state_path_hashes_conversation_id",
+            "test_codex_native_state.py::test_conflicting_launch_state_write_keeps_original",
+        )
+    ),
+    *(
+        MarkerEntry(f"tests/harnesses/codex_native/{path}", "posix_only", _MODE_BITS)
+        for path in (
+            "app_server/test_mcp_config.py::test_mcp_refresh_atomically_replaces_private_symlink",
+            "app_server/test_mcp_config.py::test_start_writes_fresh_mcp_config_without_leading_blanks",
+            "test_codex_native_launch_args.py::test_profile_update_recovers_after_interrupted_write",
+            "test_mcp_bridge_startup_trace.py::"
+            "test_entry_point_traces_only_enabled_phases_without_payloads",
+        )
+    ),
+    *(
+        MarkerEntry(f"tests/harnesses/codex_native/{path}", "posix_only", _CN_RESUME_HINT)
+        for path in (
+            "test_codex_native.py::test_local_run_prints_resume_hint_after_attach",
+            "test_codex_native.py::test_local_run_resume_hint_follows_native_new_rotation",
+            "session/test_local_sessions.py::test_local_run_prints_resume_hint_after_attach",
+            "session/test_local_sessions.py::test_local_run_resume_hint_follows_native_new_rotation",
+        )
+    ),
+    *(
+        MarkerEntry(f"tests/harnesses/codex_native/{path}", "posix_only", _HM_CHILD_CRLF)
+        for path in (
+            "test_codex_native_app_server_stderr.py::test_stderr_draining_keeps_child_responsive",
+            "test_codex_native_continuous_diagnostics.py::"
+            "test_blocked_exporter_does_not_block_child_or_shutdown",
+        )
+    ),
+    *(
+        MarkerEntry(f"tests/harnesses/codex_native/{path}", "posix_only", _HOME_ONLY)
+        for path in (
+            "test_codex_native_launch_args.py::"
+            "test_codex_paths_expand_home_without_resolving_symlinks",
+            "test_skill_discovery.py::test_menu_matches_codex_repo_skill_precedence",
+        )
+    ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/app_server/test_session_profiles.py::"
+        "test_native_codex_materializes_provider_auth_for_app_server_and_tui",
+        "posix_only",
+        _HM_CMD_SHELL,
+    ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/app_server/test_startup.py::"
+        "test_start_recovers_a_preinitialization_failure_on_the_same_transport",
+        "posix_only",
+        _HM_POSIX_SCRIPT,
+    ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/app_server/test_startup.py::"
+        "test_wait_until_ready_names_a_missing_model_provider",
+        "posix_only",
+        _HM_TMP_UNDER_HOME,
+    ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/forwarder/test_turn_errors.py::"
+        "test_error_during_compaction_reports_the_previous_model_it_ran_on",
+        "posix_only",
+        _HM_TOML_PATH,
+    ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/test_codex_native_hook.py::"
+        "test_no_policy_allow_lets_installed_command_answer_in_shell",
+        "posix_only",
+        _HOOK_SH,
+    ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/test_codex_native_hook.py::"
+        "test_pre_tool_use_converts_posts_and_returns_deny",
+        "posix_only",
+        _HM_HOOK_DIALECT,
+    ),
+    # Runtime.
+    *(
+        MarkerEntry(
+            f"tests/runtime/test_claude_credential_provenance.py::{name}", "posix_only", _HOME_ONLY
+        )
+        for name in (
+            "test_terminal_model_access_uses_parent_settings_only_without_explicit_gateway",
+            "test_user_settings_helper_cannot_select_saved_oauth_for_custom_gateway",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"tests/runtime/test_copilot_spawn_env.py::{name}", "posix_only", _HM_COPILOT_GATEWAY
+        )
+        for name in (
+            "test_default_databricks_provider_routes_no_auth_session",
+            "test_setup_databricks_choice_outranks_stored_github_token",
+        )
+    ),
+    MarkerEntry(
+        "tests/runtime/test_goose_spawn_env.py::test_spawn_env_sets_bridge_dir_and_ansi_theme",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    MarkerEntry(
+        "tests/runtime/test_kiro_spawn_env.py::test_spawn_env_sets_only_the_bridge_dir",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    MarkerEntry(
+        "tests/runtime/test_kiro_spawn_env.py::test_spawn_env_creates_bridge_dir_with_0700",
+        "posix_only",
+        _MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/runtime/test_inference_routing.py::"
+        "test_saved_runner_config_keeps_old_route_after_host_profile_edit",
+        "posix_only",
+        _MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/runtime/test_filesystem_registry.py::"
+        "test_git_untracked_lines_never_read_through_links_or_fifos",
+        "posix_only",
+        _HM_NO_FIFO,
+    ),
+    MarkerEntry(
+        "tests/runtime/test_filesystem_registry.py::test_git_untracked_lines_stop_at_the_caps",
+        "posix_only",
+        _HM_WRITE_CRLF,
+    ),
+    MarkerEntry(
+        "tests/runtime/test_filesystem_registry.py::"
+        "test_multi_repo_routing_follows_what_the_latest_listing_found",
+        "posix_only",
+        "rewrites a worktree .git file with write_text; Git for Windows marks it hidden, "
+        "which write_text cannot open",
+    ),
+    MarkerEntry(
+        "tests/runtime/test_filesystem_registry.py::"
+        "test_multi_repo_parent_preserves_head_changes_and_recovers_without_hooks",
+        "posix_only",
+        "reuses one request reader across the scenario; Windows git calls outlast its "
+        "eight-second per-request budget",
+    ),
+    *(
+        MarkerEntry(
+            f"tests/runtime/test_provider_spawn_env_ambient_isolation.py::{name}",
+            "posix_only",
+            "its injected run sets sys.platform to darwin inside a Windows pytest process",
+        )
+        for name in (
+            "test_affected_tests_isolate_claude_keychain",
+            "test_affected_tests_isolate_live_ollama",
+        )
+    ),
+    # Spec.
+    MarkerEntry(
+        "tests/spec/test_parser.py::test_discover_host_skills_skips_unreadable_skill_file",
+        "posix_only",
+        _MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/spec/test_skill_sources.py::test_plugin_command_over_size_limit_is_skipped",
+        "posix_only",
+        f"{_HM_WRITE_CRLF}, pushing the at-limit command over 1 MiB",
+    ),
+    MarkerEntry(
+        "tests/spec/test_skill_sources.py::"
+        "test_plugin_manifest_command_path_outside_plugin_is_skipped",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    # Testing helpers.
+    MarkerEntry("tests/testing/test_process_reaper.py", "posix_only", _HM_PIPE_SELECT),
+    MarkerEntry(
+        "tests/testing/test_mcp_e2e_cleanup.py::"
+        "test_mcp_cleanup_only_signals_its_own_runtime[True-True]",
+        "posix_only",
+        "assumes one process per Popen of sys.executable; a Windows venv launcher starts "
+        "the base interpreter as a second, matching process",
+    ),
+    MarkerEntry(
+        "tests/llms/test_usage_observer.py::test_records_survive_sigkill",
+        "posix_only",
+        _HM_NO_SIGKILL,
+    ),
+    # Small folders.
+    *(
+        MarkerEntry(path, "posix_only", _HM_BARE_BASH)
+        for path in (
+            "tests/benchmarks/test_ui_workflow.py::test_benchmark_command_selects_comparison_mode",
+            "tests/benchmarks/test_ui_workflow.py::test_baseline_is_first_parent_of_shallow_test_merge",
+            "tests/deploy/test_databricks_build_script.py::"
+            "test_build_script_propagates_api_only_mode_to_wheel_builds",
+        )
+    ),
+    MarkerEntry(
+        "tests/benchmarks/test_benchmark_smoke.py::"
+        "test_teardown_kills_terminals_under_the_bench_tmpdir",
+        "posix_only",
+        "the benchmark teardown finds tmux servers by socket file; psmux creates none",
+    ),
+    *(
+        MarkerEntry(
+            f"tests/dev/lint/test_lint_reference_policy.py::test_staged_only_and_existing_lines[{sep}]",
+            "posix_only",
+            f"{_HM_WRITE_CRLF}; with Git for Windows' core.autocrlf a control character "
+            "stops the conversion, so git reports every line as added",
+        )
+        # Node ids show the separators ASCII-escaped.
+        for sep in (r"\r", r"\x0b", r"\x1c", r"\x1d", r"\x1e")
+    ),
+    MarkerEntry(
+        "tests/extensions/test_assets.py::test_parses_only_existing_absolute_development_roots",
+        "posix_only",
+        _HM_JSON_PATH,
+    ),
+    MarkerEntry(
+        "tests/extensions/test_cli.py::test_extensions_doctor_honors_development_override",
+        "posix_only",
+        _HM_JSON_PATH,
+    ),
+    MarkerEntry(
+        "tests/sandbox/test_sandbox.py::"
+        "test_default_sandbox_for_platform_raises_on_unsupported_platform",
+        "posix_only",
+        "Windows has the fork's windows_jobobject sandbox backend",
+    ),
+    MarkerEntry(
+        "tests/spaces/test_space_user_folders.py::"
+        "test_a_viewer_reaches_no_ones_drafts_or_space_session",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    MarkerEntry(
+        "tests/spaces/test_space_templates.py::"
+        "test_drafts_stay_in_the_uploaders_own_folder_until_published",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    MarkerEntry(
+        "tests/stores/test_account_revocation.py::"
+        "test_with_spaces_off_deleting_an_account_only_notes_its_spaces_cleanup",
+        "posix_only",
+        "expects the .locks file to remain; filelock deletes it on release on Windows",
+    ),
+    MarkerEntry(
+        "tests/stores/test_project_store.py::test_delete_factory_project_keeps_default_sql",
+        "posix_only",
+        "the fork unfiles a deleted project's conversations first "
+        "(tests/stores/test_fork_project_delete_unfiles.py)",
+    ),
+)
+
+
+@pytest.fixture(autouse=True)
+def _hide_real_user_skills_from_host_walk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Extend ``_hide_real_user_skills`` to the parser's own copy used by the host-skill walk."""
+    from omnigent.spec import parser
+
+    discover = parser._discover_skills
+
+    def discover_skipping_real_home(skills_dir: Path, *args: object, **kwargs: object) -> list:
+        if skills_dir.resolve() in _REAL_HOME_SKILL_DIRS:
+            return []
+        return discover(skills_dir, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parser, "_discover_skills", discover_skipping_real_home)
