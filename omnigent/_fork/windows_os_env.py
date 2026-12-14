@@ -79,6 +79,12 @@ def _is_absolute(original: Any, module: Any) -> Any:
     return windows_filesystem.wrap_is_absolute_request(original, module)
 
 
+def _validate_relative(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.wrap_validate_path(original, module)
+
+
 def _search_script(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_content_search
 
@@ -173,7 +179,16 @@ register(
         "is_absolute_request",
         _is_absolute,
         "065fbd93397e8e7c",
-        "accept Windows drive-letter and UNC paths",
+        "accept full Windows drive and UNC share paths, not C:name, \\x or device paths",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "_validate_path",
+        _validate_relative,
+        "a179a3c2101f6225",
+        "refuse relative paths with a Windows drive, share, device prefix or root",
     )
 )
 register(
