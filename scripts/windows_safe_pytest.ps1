@@ -303,6 +303,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/util/test_fork_thread_pool_watchdog.py',
     'tests/db/test_fork_db_upgrade_hint.py',
     'tests/stores/test_space_store_windows.py',
+    'tests/spaces/test_fork_space_preview_encoding.py',
     '-m', 'not posix_only',
     '-p', 'no:cacheprovider', '-q'
 )

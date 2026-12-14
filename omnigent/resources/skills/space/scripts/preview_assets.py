@@ -76,7 +76,7 @@ def _host_policy(spaces_web: Path) -> str:
     ``frame-src 'none'`` there is what stops the space from navigating its own frame elsewhere.
     """
     source = _FRAME_SOURCE
-    text = (spaces_web / "host" / "SpaceFrame.tsx").read_text()
+    text = (spaces_web / "host" / "SpaceFrame.tsx").read_text(encoding="utf-8")
     block = _const_block(
         text,
         r"export function buildSpaceHostDocument\(.*?\): string \{(.*?)\n\}",
@@ -90,7 +90,7 @@ def _host_policy(spaces_web: Path) -> str:
 
 def _csp_and_sandbox(spaces_web: Path) -> tuple[str, str]:
     source = _FRAME_SOURCE
-    text = (spaces_web / "host" / "SpaceFrame.tsx").read_text()
+    text = (spaces_web / "host" / "SpaceFrame.tsx").read_text(encoding="utf-8")
     block = _const_block(
         text,
         r"export const SPACE_CONTENT_SECURITY_POLICY = \[(.*?)\]\.join\(\"; \"\);",
@@ -105,7 +105,7 @@ def _csp_and_sandbox(spaces_web: Path) -> tuple[str, str]:
 
 def _protocol(spaces_web: Path) -> dict:
     source = f"sdk/{_PROTOCOL_SOURCE}"
-    text = (spaces_web / "sdk" / _PROTOCOL_SOURCE).read_text()
+    text = (spaces_web / "sdk" / _PROTOCOL_SOURCE).read_text(encoding="utf-8")
     version = re.search(r"export const SPACE_PROTOCOL_VERSION = (\d+);", text)
     if version is None:
         raise ValueError(f"{source}: no SPACE_PROTOCOL_VERSION")
@@ -146,7 +146,7 @@ def _protocol(spaces_web: Path) -> dict:
 
 def _theme_token_names(spaces_web: Path) -> list[str]:
     source = f"sdk/{_DESIGN_KIT_SOURCE}"
-    text = (spaces_web / "sdk" / _DESIGN_KIT_SOURCE).read_text()
+    text = (spaces_web / "sdk" / _DESIGN_KIT_SOURCE).read_text(encoding="utf-8")
     sources = _const_block(
         text, r"export const SPACE_THEME_TOKEN_SOURCES = \{(.*?)\} as const;", source
     )
@@ -192,12 +192,12 @@ def render_assets(spaces_web: Path) -> dict[str, str]:
     longer have the structure this reader expects, which is the failure a test should catch.
     """
     runtime = _template_literal(
-        (spaces_web / "sdk" / _RUNTIME_SOURCE).read_text(),
+        (spaces_web / "sdk" / _RUNTIME_SOURCE).read_text(encoding="utf-8"),
         "OMNIGENT_SDK_RUNTIME_SOURCE",
         f"sdk/{_RUNTIME_SOURCE}",
     )
     kit = _template_literal(
-        (spaces_web / "sdk" / _DESIGN_KIT_SOURCE).read_text(),
+        (spaces_web / "sdk" / _DESIGN_KIT_SOURCE).read_text(encoding="utf-8"),
         "SPACE_DESIGN_KIT_CSS",
         f"sdk/{_DESIGN_KIT_SOURCE}",
     )
@@ -215,6 +215,6 @@ def write_assets(spaces_web: Path, target_dir: Path) -> list[Path]:
     written = []
     for name, content in render_assets(spaces_web).items():
         path = target_dir / name
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8")
         written.append(path)
     return written
