@@ -3074,3 +3074,27 @@ _CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
     "tests/repl/test_session_log_sdk.py::"
     "test_collect_log_files_skips_missing_directories_zips_and_duplicates",
 }
+
+# Windows sweep: host workspace service
+_WORKSPACE_SERVICE = "tests/host/test_workspace_service.py::"
+_WORKSPACE_FIFO = (
+    "the workspace helper creates a FIFO with os.mkfifo, which Windows lacks; the same "
+    "escape refusals pass there with a plain file (tests/host/test_fork_workspace_windows.py)"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_WORKSPACE_SERVICE}{name}", "posix_only", _WORKSPACE_FIFO)
+        for name in (
+            "test_stat_path_describes_a_path_as_its_parents_listing_does",
+            "test_stat_and_link_refusals_map_to_connect_codes",
+            "test_read_link_text_returns_a_links_own_text_wherever_it_points",
+        )
+    ),
+    MarkerEntry(
+        f"{_WORKSPACE_SERVICE}test_list_directory_lists_plainly_where_git_cant_run",
+        "posix_only",
+        "simulates a host without process groups by deleting os.killpg, which Windows never "
+        "has; the Windows runner owns Git through job objects instead",
+    ),
+)
