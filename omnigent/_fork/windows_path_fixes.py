@@ -8,6 +8,7 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register
 
+_HOST_WORKSPACE_PATH_REASON = "name host workspace paths with '/' separators on Windows"
 _BRIDGE_TMPDIR_REASON = "default the MCP relay TMPDIR to the Windows temp dir, not /tmp"
 
 
@@ -43,6 +44,10 @@ def _native_worktree_root(original: Any, module: Any) -> Any:
 
 def _native_worktree_list(original: Any, module: Any) -> Any:
     return _fixes().wrap_native_worktree_list(original)
+
+
+def _workspace_relative_path(original: Any, module: Any) -> Any:
+    return _fixes().wrap_workspace_relative_path(original)
 
 
 def _git_fixed_configuration(original: Any, module: Any) -> Any:
@@ -141,6 +146,34 @@ _PATCHES = [
         _skill_resource_paths,
         "9733eefd73e9a452",
         "list skill resources with '/' separators on Windows, as read_skill_file documents",
+    ),
+    (
+        "omnigent.workspace_fs",
+        "_validate_path",
+        _workspace_relative_path,
+        "a179a3c2101f6225",
+        _HOST_WORKSPACE_PATH_REASON,
+    ),
+    (
+        "omnigent.host.workspace_search",
+        "_validate_path",
+        _workspace_relative_path,
+        "a179a3c2101f6225",
+        _HOST_WORKSPACE_PATH_REASON,
+    ),
+    (
+        "omnigent.host.workspace_text_priority",
+        "_validate_path",
+        _workspace_relative_path,
+        "a179a3c2101f6225",
+        _HOST_WORKSPACE_PATH_REASON,
+    ),
+    (
+        "omnigent.host.workspace_git.working_copy",
+        "_validate_path",
+        _workspace_relative_path,
+        "a179a3c2101f6225",
+        _HOST_WORKSPACE_PATH_REASON,
     ),
     (
         "omnigent.host.git_worktree",

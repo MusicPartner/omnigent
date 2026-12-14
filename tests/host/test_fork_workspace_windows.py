@@ -1,0 +1,193 @@
+"""The host workspace on Windows: owned search and Git children, and listing paths.
+
+The runner's children (Git, ripgrep, the content search script) live in a
+kill-on-close job on Windows, so killing one ends its descendants too, and a
+descendant can't leave the job. Listings name entries with "/" on every host
+and stay confined to the workspace.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import shutil
+import sys
+import textwrap
+from pathlib import Path
+
+import psutil
+import pytest
+
+from omnigent.host.workspace_git import runner
+from omnigent.workspace_fs import WorkspaceReader, WorkspaceReaderError
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects")
+
+# Starts a grandchild that sleeps, prints its id, then sleeps itself.
+_PARENT = textwrap.dedent(
+    """
+    import subprocess, sys, time
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    print(child.pid, flush=True)
+    time.sleep(60)
+    """
+)
+
+# Asks to start a sleeping grandchild outside the job, then prints its id or "refused".
+_BREAKAWAY = textwrap.dedent(
+    """
+    import subprocess, sys, time
+    try:
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB,
+        )
+    except OSError:
+        print("refused", flush=True)
+    else:
+        print(child.pid, flush=True)
+    time.sleep(60)
+    """
+)
+
+
+async def _start(script: str, tmp_path: Path) -> runner.OwnedProcess:
+    return await runner.start_owned_process(
+        [sys.executable, "-I", "-c", script], cwd=tmp_path, env=dict(os.environ)
+    )
+
+
+@windows_only
+async def test_closing_a_child_ends_the_descendants_it_started(tmp_path: Path) -> None:
+    process = await _start(_PARENT, tmp_path)
+    grandchild = psutil.Process(int(await process.stdout.readline()))
+
+    await process.close()
+
+    grandchild.wait(timeout=10)  # raises TimeoutExpired if it outlived the job
+    assert process.returncode is not None
+
+
+@windows_only
+async def test_a_descendant_asking_to_break_away_still_ends_with_the_job(tmp_path: Path) -> None:
+    """Windows refuses the breakaway, or (inside an outer job) keeps the grandchild in ours."""
+    process = await _start(_BREAKAWAY, tmp_path)
+    line = (await process.stdout.readline()).strip()
+    grandchild = None if line == b"refused" else psutil.Process(int(line))
+
+    await process.close()
+
+    if grandchild is not None:
+        grandchild.wait(timeout=10)  # raises TimeoutExpired if it left the job
+
+
+@windows_only
+async def test_a_child_reads_its_input_and_reports_its_exit_status(tmp_path: Path) -> None:
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not installed")
+    process = await runner.start_owned_process(
+        [git, "hash-object", "--stdin"], cwd=tmp_path, env=dict(os.environ), stdin=b"hello"
+    )
+    try:
+        output = await process.stdout.read()
+        await process.exited()
+    finally:
+        returncode = await process.close()
+
+    assert (output.strip(), returncode) == (b"b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0", 0)
+    assert runner.runs_on_this_host()
+
+
+@windows_only
+async def test_a_git_call_past_its_deadline_ends_with_its_descendants(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    marker = tmp_path / "sleeper.pid"
+    python = sys.executable.replace("\\", "/")
+    # A shell alias: Git starts sh, which starts Python, which records its id and sleeps.
+    record = f"open({marker.as_posix()!r}, 'w').write(str(os.getpid()))"
+    alias = f'alias.sleep=!"{python}" -c "import os, time; {record}; time.sleep(60)"'
+    started = asyncio.get_running_loop().time()
+
+    with pytest.raises(runner.GitError) as stopped:
+        await runner._run(
+            tmp_path,
+            ["sleep"],
+            deadline=runner.Deadline(5),
+            slots=[runner._host_semaphore()],
+            configuration=[alias],
+        )
+
+    assert stopped.value.problem is runner.GitProblem.TIMEOUT
+    assert asyncio.get_running_loop().time() - started < 15
+    sleeper = int(marker.read_text())
+    with contextlib.suppress(psutil.NoSuchProcess):
+        psutil.Process(sleeper).wait(timeout=10)  # TimeoutExpired if it outlived Git
+
+
+def _workspace(tmp_path: Path) -> Path:
+    root = tmp_path / "workspace"
+    (root / "src" / "deep" / "leaf").mkdir(parents=True)
+    (root / "src" / "main.py").write_text("")
+    (tmp_path / "outside.txt").write_text("secret")
+    return root
+
+
+def test_a_subfolder_listing_names_entries_with_forward_slashes(tmp_path: Path) -> None:
+    reader = WorkspaceReader(_workspace(tmp_path))
+
+    page = reader.list_directory(
+        "src", limit=10, after=None, collapse_single_child_directories=True
+    )
+
+    assert [(e["path"], e.get("leaf_directory_path")) for e in page.data] == [
+        ("src/deep", "src/deep/leaf"),
+        ("src/main.py", None),
+    ]
+    assert [e["path"] for e in reader.list_directory("src/deep", limit=10, after=None).data] == [
+        "src/deep/leaf"
+    ]
+
+
+def test_a_stat_names_a_path_as_its_parents_listing_does(tmp_path: Path) -> None:
+    reader = WorkspaceReader(_workspace(tmp_path))
+    listed = reader.list_directory("src/deep", limit=10, after=None).data
+
+    described, is_link = reader.stat_entry("src/deep/leaf")
+
+    assert (described, is_link) == (listed[0], False)
+
+
+@pytest.mark.parametrize(
+    "escape",
+    [
+        "..",
+        "../outside.txt",
+        pytest.param("..\\outside.txt", marks=windows_only),
+        "up",
+        "up/outside.txt",
+    ],
+)
+def test_a_listing_refuses_paths_that_leave_the_workspace(tmp_path: Path, escape: str) -> None:
+    root = _workspace(tmp_path)
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(tmp_path), str(root / "up"))  # needs no symlink privilege
+    else:
+        (root / "up").symlink_to("..")
+    reader = WorkspaceReader(root)
+
+    with pytest.raises(WorkspaceReaderError) as refused:
+        reader.list_directory(escape, limit=10, after=None)
+    assert refused.value.status == 400
+
+
+def test_a_listing_refuses_an_absolute_path(tmp_path: Path) -> None:
+    reader = WorkspaceReader(_workspace(tmp_path))
+
+    with pytest.raises(WorkspaceReaderError) as refused:
+        reader.list_directory(str(tmp_path), limit=10, after=None)
+    assert refused.value.status == 400

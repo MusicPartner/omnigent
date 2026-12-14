@@ -22,6 +22,23 @@ _DEFAULT_POSIX_TMPDIR = "/tmp"
 _EXTENDED_PATH_PREFIX = "\\\\?\\"
 
 
+def wrap_workspace_relative_path(original: Callable[[str], str]) -> Callable[[str], str]:
+    """Give a validated workspace path "/" separators, as the host workspace API names paths.
+
+    ``normpath`` treats "/" and "\\" alike on Windows and returns "\\"; the
+    traversal checks run on that normalized path first, so swapping the
+    separator afterwards names the same confined path.
+    """
+    if not IS_WINDOWS:
+        return original
+
+    @functools.wraps(original)
+    def wrapper(relative_path: str) -> str:
+        return original(relative_path).replace("\\", "/")
+
+    return wrapper
+
+
 def wrap_validate_workspace(original: Callable[..., Any]) -> Callable[..., Any]:
     """Reject a Windows workspace the runner could not spawn with as its cwd."""
 

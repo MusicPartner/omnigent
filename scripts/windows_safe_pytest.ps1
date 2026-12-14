@@ -170,6 +170,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/tools/test_windows_shell_tool.py',
     'tests/tools/builtins/test_load_skill.py',
     'tests/host/test_windows_worktree_release.py',
+    'tests/host/test_fork_workspace_windows.py',
     'tests/dev/test_prepare_checkout.py',
     'tests/inner/test_codex_windows.py',
     'tests/inner/test_codex_windows_mcp_login.py',
