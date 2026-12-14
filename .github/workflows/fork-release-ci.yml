@@ -406,6 +406,7 @@ jobs:
           tests/host/test_windows_gone_session_runners.py
           tests/host/test_windows_runner_pool.py
           tests/onboarding/test_fork_harness_cli.py
+          tests/onboarding/test_fork_harness_accounts_windows.py
           tests/harnesses/claude_native/test_claude_native_windows_hook_rewrite.py
           tests/harnesses/claude_native/test_memory_permission_hook.py
           tests/harnesses/claude_native/test_caller_settings_windows.py
@@ -971,6 +972,7 @@ jobs:
           tests/host/test_windows_gone_session_runners.py
           tests/host/test_windows_runner_pool.py
           tests/onboarding/test_fork_harness_cli.py
+          tests/onboarding/test_fork_harness_accounts_windows.py
           tests/harnesses/claude_native/test_claude_native_windows_hook_rewrite.py
           tests/harnesses/claude_native/test_memory_permission_hook.py
           tests/harnesses/claude_native/test_caller_settings_windows.py

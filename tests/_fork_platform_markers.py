@@ -3783,3 +3783,256 @@ def _keep_windows_system_root() -> None:
 
 if os.name == "nt":
     _keep_windows_system_root()
+
+
+# Windows sweep: onboarding
+_ONB = "tests/onboarding/"
+_ONB_SANDBOX_SCRIPT = (
+    "runs a script rendered for the Linux sandbox through the local sh/bash; on Windows "
+    "`bash` resolves to the WSL launcher and the script sees Windows paths and no python3"
+)
+_ONB_UPLOAD_SOURCE = (
+    "expects the local upload source as the POSIX string /tmp/...; Windows Path uses backslashes"
+)
+_ONB_NATIVE_REFUSED = (
+    "native Cursor, Kiro, Goose and Antigravity are refused on Windows by design "
+    "(omnigent/native/windows_harness_gate.py), so readiness reports False"
+)
+_ONB_NATIVE_DEVIN_TMUX = (
+    "uses native Devin, refused on Windows by design (windows_harness_gate.py), and Windows "
+    "readiness never runs the `tmux -V` probe (psmux replaces tmux)"
+)
+_ONB_WHICH_HIDES_PSMUX = (
+    "stubs shutil.which for every name, so the Windows native gate finds no psmux and reports "
+    "the native harness False before the binary probe"
+)
+_ONB_SHEBANG_FAKE = (
+    "fakes the CLI as an extensionless shebang script, which Windows cannot find on PATH or start"
+)
+_ONB_ACCOUNT_SHEBANG = (
+    f"{_ONB_SHEBANG_FAKE} "
+    "(Windows variants: tests/onboarding/test_fork_harness_accounts_windows.py)"
+)
+_ONB_OPENCODE_BASH = (
+    "pins or runs the POSIX `bash -c` OpenCode installer; a bare `bash` is the WSL launcher on "
+    "Windows, which installs through PowerShell (tests/onboarding/test_fork_harness_cli.py)"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_ONB}sandboxes/test_base.py::{name}", "posix_only", _ONB_SANDBOX_SCRIPT)
+        for name in (
+            "test_supervise_host_command_restarts_only_on_crash",
+            "test_supervise_host_command_clamps_the_restart_backoff",
+            "test_capture_logs_tails_host_stdout_and_newest_process_logs",
+            "test_start_host_resolves_home_and_creates_workspace_in_one_command",
+            "test_materialized_config_routes_pi_to_the_gateway",
+            "test_render_host_config_write_command_creates_config_from_scratch",
+            "test_render_host_config_write_command_honors_omnigent_config_home",
+            "test_render_host_config_write_command_merges_providers_and_replaces_other_keys",
+            "test_render_host_config_write_command_survives_hostile_yaml_content",
+            "test_render_host_config_write_command_replaces_previously_injected_entries",
+            "test_render_host_config_write_command_empty_payload_removes_injected_config",
+            "test_render_host_config_write_command_preserves_user_created_entries",
+            "test_render_host_config_write_command_rename_after_user_edit_leaves_no_stale_default",
+            "test_render_host_config_write_command_interrupted_write_keeps_complete_file",
+            "test_render_host_config_write_command_empty_payload_without_marker_is_noop",
+            "test_render_host_config_write_command_corrupt_marker_degrades_to_additive",
+        )
+    ),
+    # Every test that runs the pod script through local bash: they hang or pass depending on
+    # whether a WSL distribution answers, so the whole family is marked.
+    *(
+        MarkerEntry(
+            f"{_ONB}sandboxes/test_kubernetes.py::{name}", "posix_only", _ONB_SANDBOX_SCRIPT
+        )
+        for name in (
+            "test_failed_clone_removes_scoped_credential_config",
+            "test_clone_credentials_keep_launch_token_out_of_argv_and_config",
+            "test_clone_credential_config_is_private_at_creation",
+            "test_credential_wiring_drift_aborts_before_clone",
+            "test_empty_launch_token_aborts_before_clone",
+            "test_disconnected_broker_keeps_ambient_git_token_helper",
+            "test_credential_python_ignores_workspace_package_shadow",
+            "test_credential_python_ignores_pythonpath_package_shadow",
+            "test_workspace_prep_classifies_checkout_at_target",
+            "test_workspace_prep_refuses_malformed_directory_repo",
+            "test_workspace_prep_refuses_concurrent_target_writer",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_ONB}sandboxes/test_lambda_microvm_start_host.py::{name}",
+            "posix_only",
+            _ONB_SANDBOX_SCRIPT,
+        )
+        for name in (
+            "test_a_crashed_host_is_restarted_by_the_supervisor",
+            "test_host_config_json_is_installed_before_the_host_starts",
+            "test_second_run_keeps_the_checkout_and_starts_the_host",
+        )
+    ),
+    MarkerEntry(
+        f"{_ONB}sandboxes/test_daytona.py::test_put_ships_file_via_filesystem_api",
+        "posix_only",
+        _ONB_UPLOAD_SOURCE,
+    ),
+    MarkerEntry(
+        f"{_ONB}sandboxes/test_microsandbox.py::test_put_copies_via_guest_fs",
+        "posix_only",
+        _ONB_UPLOAD_SOURCE,
+    ),
+    *(
+        MarkerEntry(f"{_ONB}test_harness_readiness.py::{name}", "posix_only", _ONB_NATIVE_REFUSED)
+        for name in (
+            *(
+                f"test_cli_harness_configured_only_when_binary_installed[{spelling}]"
+                for spelling in (
+                    "cursor-native",
+                    "native-cursor",
+                    "kiro-native",
+                    "native-kiro",
+                    "antigravity-native",
+                    "native-antigravity",
+                    "goose-native",
+                    "native-goose",
+                )
+            ),
+            "test_antigravity_native_requires_credential",
+            "test_unanswered_version_probe_still_requires_antigravity_credential",
+            "test_native_cursor_keys_off_binary_not_api_key",
+            "test_configured_harness_map_reports_version_too_low_for_outdated_clis",
+            "test_timed_out_version_probe_reports_cli_unresponsive_and_passes_launch_gates",
+            "test_configured_harness_map_all_true_with_clis",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_ONB}test_harness_readiness.py::{name}", "posix_only", _ONB_NATIVE_DEVIN_TMUX
+        )
+        for name in (
+            "test_native_readiness_requires_supported_tmux",
+            "test_native_readiness_recovers_when_tmux_is_repaired",
+            "test_configured_harness_map_probes_tmux_once",
+            "test_undecodable_tmux_version_reads_as_unavailable",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_ONB}test_harness_readiness.py::{name}", "posix_only", _ONB_WHICH_HIDES_PSMUX
+        )
+        for name in (
+            "test_auth_aware_native_harness_reports_binary_missing",
+            "test_configured_harness_map_gates_only_cli_harnesses",
+            *(
+                f"test_pi_readiness_uses_selected_executable[{case}]"
+                for case in (
+                    "None-0.85.1-True-OMNIGENT_PI_PATH",
+                    "None-0.85.1-True-HARNESS_PI_PATH",
+                    "0.84.1-0.85.1-True-OMNIGENT_PI_PATH",
+                    "0.84.1-0.85.1-True-HARNESS_PI_PATH",
+                )
+            ),
+        )
+    ),
+    MarkerEntry(
+        f"{_ONB}test_harness_readiness.py::test_unanswered_pi_version_probe_is_not_reported_as_outdated",
+        "posix_only",
+        _ONB_SHEBANG_FAKE,
+    ),
+    MarkerEntry(
+        f"{_ONB}test_harness_readiness.py::test_configured_harness_map_probes_codex_readiness_once",
+        "posix_only",
+        "Windows keeps native Codex readiness in its own cache entry per spelling (keyed on "
+        "psmux), so Codex is probed once per entry, not once per map",
+    ),
+    *(
+        MarkerEntry(f"{_ONB}test_harness_accounts.py::{name}", "posix_only", _ONB_ACCOUNT_SHEBANG)
+        for name in (
+            "test_cancelled_claude_probe_kills_descendants",
+            "test_claude_and_pi_probes_use_supported_json_commands",
+            "test_claude_logout_uses_supported_cli",
+            "test_codex_explicit_revocation_is_expired",
+            "test_codex_login_and_logout_use_app_server",
+            "test_codex_login_rejects_non_https_verification_url",
+            "test_codex_probe_reads_chatgpt_identity_from_app_server",
+            "test_codex_probe_skips_notifications_buffered_before_response",
+            "test_codex_refresh_token_is_only_requested_explicitly",
+            "test_inconclusive_and_logged_out_probes_are_not_expired",
+            "test_opencode_probe_includes_env_and_config_sources",
+            "test_opencode_probe_returns_only_non_secret_metadata",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_ONB}test_harness_install.py::{name}", "posix_only", _ONB_SHEBANG_FAKE)
+        for name in (
+            "test_try_install_prepends_resolved_dir_so_login_can_find_binary",
+            "test_install_harness_cli_refreshes_user_local_bin",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_ONB}test_harness_install.py::{name}", "posix_only", _ONB_OPENCODE_BASH)
+        for name in (
+            "test_opencode_install_never_removes_v1_package",
+            "test_install_harness_cli_runs_opencode_guard_and_install",
+            "test_try_install_opencode_reports_the_v1_guard_refusal",
+            "test_opencode_install_script_blocks_when_v1_present",
+            "test_opencode_install_script_installs_when_v1_absent",
+        )
+    ),
+    MarkerEntry(
+        f"{_ONB}test_interactive.py::test_select_arrow_keys_work_in_both_cursor_modes",
+        "posix_only",
+        "drives the menu through the POSIX pty module, which needs termios",
+    ),
+    MarkerEntry(
+        f"{_ONB}test_secrets.py::test_secrets_file_created_0600_even_under_permissive_umask",
+        "posix_only",
+        _MODE_BITS,
+    ),
+)
+
+# Windows Copilot readiness also requires the github-copilot-sdk package, which the Windows
+# test environment never installs; with it installed these tests run.
+if sys.platform == "win32":
+    import importlib.util
+
+    if importlib.util.find_spec("copilot") is None:
+        MARKER_ENTRIES = (
+            *MARKER_ENTRIES,
+            *(
+                MarkerEntry(
+                    f"{_ONB}test_harness_readiness.py::{name}",
+                    "skip",
+                    "Windows Copilot readiness requires the github-copilot-sdk package, "
+                    "which this environment does not install",
+                )
+                for name in (
+                    "test_copilot_ready_via_gh_cli_login_without_stored_token",
+                    "test_copilot_ready_via_default_databricks_provider",
+                    "test_copilot_ready_via_databricks_workspace_profile",
+                )
+            ),
+        )
+
+
+# Onboarding tests point HOME at a temporary home (ambient detection, Hermes, provider
+# config, CLI wiring cleanup). Windows reads the home directory from USERPROFILE, so the
+# fixture below mirrors the test's HOME there and the tests keep running.
+@pytest.fixture(autouse=True)
+def _userprofile_follows_test_home(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make ``monkeypatch.setenv("HOME", ...)`` also set USERPROFILE in onboarding tests."""
+    if sys.platform != "win32":
+        return
+    if not request.node.nodeid.replace("\\", "/").startswith(_ONB):
+        return
+    setenv = monkeypatch.setenv
+
+    def setenv_mirroring_home(name: str, value: str, prepend: str | None = None) -> None:
+        setenv(name, value, prepend)
+        if name == "HOME":
+            setenv("USERPROFILE", value)
+
+    monkeypatch.setenv = setenv_mirroring_home  # type: ignore[method-assign]
