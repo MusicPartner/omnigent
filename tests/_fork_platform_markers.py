@@ -4776,6 +4776,13 @@ MARKER_ENTRIES = (
         "the failed interrupt gets a 0.05 s timeout before the force-close; with Windows' "
         "15.6 ms timer ticks on a loaded CI runner the model's next tool calls run first",
     ),
+    MarkerEntry(
+        "tests/terminals/test_pane_reaper.py::test_loop_reaps_idle_pane",
+        "posix_only",
+        "asyncio fires the 0.01 s sleeps at once under Windows' 15.6 ms clock tick, so the "
+        "test's one-second wait and every scan see the same monotonic time and nothing "
+        "ever counts as idle",
+    ),
 )
 
 
