@@ -4342,3 +4342,21 @@ MARKER_ENTRIES = (
         )
     ),
 )
+# Windows sweep: inner (Claude SDK executor)
+_SDK_EXECUTOR = "tests/inner/test_claude_sdk_executor.py::"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_SDK_EXECUTOR}test_resolve_sandbox_cwd_roots_relative_at_runner_workspace",
+        "posix_only",
+        "chdirs to the POSIX path /tmp, which exists on Windows only when \\tmp happens to exist "
+        "on the current drive",
+    ),
+    MarkerEntry(
+        f"{_SDK_EXECUTOR}test_parallel_safety_check_denials_share_one_retry_round",
+        "posix_only",
+        "asyncio fires a timer up to its clock resolution early (about 15.6 ms on Windows), so "
+        "the 0.05 s backoff wait ends just before the deadline and the next denial joins the "
+        "old round (fails about 1 run in 4)",
+    ),
+)
