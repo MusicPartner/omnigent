@@ -32,6 +32,9 @@ _MAX_SUMMARY_LOCATIONS = 5
 _PACKAGE_PARENT = str(Path(omnigent.__file__).resolve().parent.parent) + os.sep
 _PACKAGE_ROOT = _PACKAGE_PARENT + "omnigent" + os.sep
 _STDLIB_ROOT = str(Path(sysconfig.get_paths()["stdlib"]).resolve()) + os.sep
+# Frame filenames keep the unresolved spelling: a Python installed behind a link (uv's
+# minor-version directory link) reports stdlib frames under the link, not its target.
+_STDLIB_ROOTS = (_STDLIB_ROOT, os.path.normpath(sysconfig.get_paths()["stdlib"]) + os.sep)
 
 
 def _probe() -> None:
@@ -42,7 +45,7 @@ def _location(frame: FrameType) -> str:
     """Format a frame as ``"omnigent/x.py:12 in fn"``, or by basename outside the package."""
     filename = frame.f_code.co_filename
     if filename.startswith(_PACKAGE_PARENT):
-        filename = filename[len(_PACKAGE_PARENT) :]
+        filename = filename[len(_PACKAGE_PARENT) :].replace(os.sep, "/")
     else:
         filename = os.path.basename(filename)
     return f"{filename}:{frame.f_lineno} in {frame.f_code.co_name}"
@@ -59,7 +62,7 @@ def _worker_location(frame: FrameType | None) -> str:
                 first_frame = frame
             if filename.startswith(_PACKAGE_ROOT):
                 return _location(frame)
-            if first_outside_stdlib is None and not filename.startswith(_STDLIB_ROOT):
+            if first_outside_stdlib is None and not filename.startswith(_STDLIB_ROOTS):
                 first_outside_stdlib = frame
             frame = frame.f_back
         chosen = first_outside_stdlib or first_frame

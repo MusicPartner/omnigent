@@ -284,6 +284,8 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/runner/test_environment_filesystem.py',
     'tests/runner/test_environment_filesystem_fork.py',
     'tests/runner/test_native_terminal_start_error_payload_fork.py',
+    'tests/util/test_fork_thread_pool_watchdog.py',
+    'tests/db/test_fork_db_upgrade_hint.py',
     '-m', 'not posix_only',
     '-p', 'no:cacheprovider', '-q'
 )
