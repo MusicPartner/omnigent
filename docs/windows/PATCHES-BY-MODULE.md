@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-340 patches on 140 upstream modules.
+341 patches on 140 upstream modules.
 
 ## `omnigent._platform`
 
@@ -873,6 +873,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `_SPAStaticFiles.get_response` | `windows_path_fixes.py` | give the web UI mount URL-style paths so unknown API routes 404 and assets cache |
 | `_ensure_default_acp_agents` | `picker_agents.py` | seed a Copilot picker agent beside the ACP rows |
 
 ## `omnigent.server.graceful_shutdown`
