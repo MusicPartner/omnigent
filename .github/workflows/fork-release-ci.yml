@@ -394,6 +394,7 @@ jobs:
           tests/host/test_local_server_windows_binds.py
           tests/test_attachment_text_decoding.py
           tests/host/test_connect_windows_env.py
+          tests/host/test_fork_session_env_windows.py
           tests/host/test_windows_gone_session_runners.py
           tests/host/test_windows_runner_pool.py
           tests/onboarding/test_fork_harness_cli.py
@@ -952,6 +953,7 @@ jobs:
           tests/terminals/test_windows_psmux_orphans.py
           tests/host/test_local_server_windows_binds.py
           tests/host/test_connect_windows_env.py
+          tests/host/test_fork_session_env_windows.py
           tests/host/test_windows_gone_session_runners.py
           tests/host/test_windows_runner_pool.py
           tests/onboarding/test_fork_harness_cli.py
