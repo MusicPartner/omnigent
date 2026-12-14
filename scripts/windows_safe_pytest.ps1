@@ -201,6 +201,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/cli/test_features_running_host.py',
     'tests/deploy/test_docker_entrypoint_managed_connections_fork.py',
     'tests/cli/test_windows_token_lock_timeout_fork.py',
+    'tests/cli/test_agent_bundle_fork.py',
     'tests/harnesses/codex_native/test_codex_native_fork.py',
     'tests/server/integration/test_mock_anthropic_messages_fork.py',
     'tests/server/routes/test_terminal_attach_fork.py',

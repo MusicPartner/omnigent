@@ -7001,7 +7001,8 @@ def _bundle_files(source: Path) -> Iterator[tuple[Path, str]]:
                     code=ErrorCode.INVALID_INPUT,
                 )
             if name in files and real.is_file():
-                yield real, str(rel)
+                # Tar member names use "/" on every client OS.
+                yield real, rel.as_posix()
 
 
 def _resolve_bundle_env_vars(source: Path) -> dict[str, str]:
@@ -7058,7 +7059,7 @@ def _resolve_bundle_env_vars(source: Path) -> dict[str, str]:
             if not isinstance(raw, dict):
                 continue
             if _expand_mcp_server_env_vars(raw, expand_env_vars):
-                arcname = str(yaml_file.relative_to(source))
+                arcname = yaml_file.relative_to(source).as_posix()
                 resolved[arcname] = yaml.dump(
                     raw,
                     default_flow_style=False,
