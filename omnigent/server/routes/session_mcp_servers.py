@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import io
 import logging
+import posixpath
 import tarfile
 import tempfile
 from dataclasses import dataclass
@@ -955,17 +956,26 @@ def _normalize_tarinfo(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo:
 
 def _tar_gz_dir(bundle_dir: Path, *, original_bundle: bytes | None = None) -> bytes:
     """Pack a bundle directory into deterministic ``.tar.gz`` bytes."""
-    # extract_safe drops attributes; restore only executable bits from the validated archive.
+    # extract_safe drops attributes; carry only executable bits over from the validated
+    # archive. They go into the tar members, not through chmod: Windows has no execute bit.
+    executable: set[str] = set()
     if original_bundle is not None:
         with tarfile.open(fileobj=io.BytesIO(original_bundle), mode="r:*") as archive:
-            for member in archive:
-                path = bundle_dir / member.name
-                if member.isfile() and path.is_file():
-                    path.chmod(0o644 | (member.mode & 0o111))
+            executable = {
+                posixpath.normpath(member.name)
+                for member in archive
+                if member.isfile() and member.mode & 0o111
+            }
+
+    def _member(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo:
+        if tarinfo.isfile() and posixpath.normpath(tarinfo.name) in executable:
+            tarinfo.mode |= 0o111
+        return _normalize_tarinfo(tarinfo)
+
     buf = io.BytesIO()
     with (
         gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz,
         tarfile.open(fileobj=gz, mode="w") as tf,
     ):
-        tf.add(str(bundle_dir), arcname=".", filter=_normalize_tarinfo)
+        tf.add(str(bundle_dir), arcname=".", filter=_member)
     return buf.getvalue()

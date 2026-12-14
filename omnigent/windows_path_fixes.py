@@ -290,3 +290,22 @@ def wrap_skill_resource_paths(original: Callable[..., list[str]]) -> Callable[..
         return [path.replace("\\", "/") for path in resources]
 
     return wrapper
+
+
+def wrap_spa_static_get_response(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Give the web UI mount URL-style paths; Starlette hands it OS separators.
+
+    ``StaticFiles.get_path`` joins the route with ``os.path.join``, so on Windows the
+    mount sees ``v1\\nope``. Its API-namespace 404, SPA fallback and ``assets/`` cache
+    policy all split on ``/``: an unknown ``/v1`` route answered the HTML shell with 200
+    and hashed assets lost their immutable caching. Starlette has already removed ``..``
+    and still confines the lookup to the dist directory, so only the separators change.
+    """
+
+    @functools.wraps(original)
+    async def get_response(self: Any, path: str, scope: Any) -> Any:
+        if IS_WINDOWS:
+            path = path.replace("\\", "/")
+        return await original(self, path, scope)
+
+    return get_response
