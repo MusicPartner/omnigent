@@ -3099,19 +3099,14 @@ MARKER_ENTRIES = (
     ),
 )
 # Windows sweep: runner environment filesystem confinement
-_ISOLATION = "tests/runner/test_filesystem_path_isolation_e2e.py::"
-_POSIX_ROOTED_PATH = (
-    "sends the POSIX absolute path /etc/...; a Windows runner refuses a root-relative path as "
-    "invalid_path before any reach check (tests/runner/test_fork_environment_filesystem_"
-    "confinement.py covers the Windows forms)"
-)
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
-    *(
-        MarkerEntry(f"{_ISOLATION}{name}", "posix_only", _POSIX_ROOTED_PATH)
-        for name in (
-            "test_absolute_path_refused_when_the_environment_is_confined",
-            "test_absolute_path_served_when_the_environment_is_unconfined",
-        )
+    MarkerEntry(
+        "tests/runner/test_filesystem_path_isolation_e2e.py::"
+        "test_absolute_path_refused_when_the_environment_is_confined",
+        "posix_only",
+        "sends the POSIX absolute path /etc/passwd; a Windows runner refuses a root-relative "
+        "path as invalid_path before any reach check (tests/runner/test_fork_environment_"
+        "filesystem_confinement.py covers the Windows forms)",
     ),
 )
