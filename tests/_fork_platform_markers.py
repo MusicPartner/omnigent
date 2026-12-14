@@ -3078,8 +3078,8 @@ _CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
 # Windows sweep: host workspace service
 _WORKSPACE_SERVICE = "tests/host/test_workspace_service.py::"
 _WORKSPACE_FIFO = (
-    "the workspace helper creates a FIFO with os.mkfifo, which Windows lacks; the same "
-    "escape refusals pass there with a plain file (tests/host/test_fork_workspace_windows.py)"
+    "the workspace helper creates a FIFO with os.mkfifo, which Windows lacks; Windows stat "
+    "and link refusals (.., a junction, C:name) are in tests/host/test_fork_workspace_windows.py"
 )
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
