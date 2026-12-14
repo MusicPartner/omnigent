@@ -288,3 +288,20 @@ for _attr, _leaf, _fingerprint in (
             "walk local agent configs without dir_fd, still refusing links and junctions",
         )
     )
+
+
+def _write_advertisement(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_subagent_routing
+
+    return windows_subagent_routing.wrap_write_advertisement(module, original)
+
+
+register(
+    Patch(
+        "omnigent.runner.subagent_routing",
+        "write_advertisement",
+        _write_advertisement,
+        "6cbbc34ae135ef4b",
+        "write the routing token file with an owner-only DACL; Windows has no os.fchmod",
+    )
+)
