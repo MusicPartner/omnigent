@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-331 patches on 140 upstream modules.
+332 patches on 141 upstream modules.
 
 ## `omnigent._platform`
 
@@ -783,6 +783,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `build_runner_session_init_payload` | `project_connections_topic.py` | routed sessions launch as upstream while project connections are off |
+
+## `omnigent.runner.subagent_routing`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `write_advertisement` | `windows_runner.py` | write the routing token file with an owner-only DACL; Windows has no os.fchmod |
 
 ## `omnigent.runner.tool_dispatch`
 
