@@ -848,6 +848,16 @@ def _verify_db_revision_is_supported(
         ) from exc
 
 
+def _shell_quoted_uri(db_uri: str) -> str:
+    """Quote *db_uri* for the manual upgrade command the operator copies.
+
+    Windows gets a PowerShell literal: ``repr`` would double every backslash of the path.
+    """
+    if os.name == "nt":
+        return "'" + db_uri.replace("'", "''") + "'"
+    return repr(db_uri)
+
+
 def _initialize_or_verify_schema(
     engine: Engine, db_uri: str, *, schema_policy: SchemaPolicy = "create"
 ) -> None:
@@ -915,7 +925,7 @@ def _initialize_or_verify_schema(
                 f"(found revision {current!r}, expected {head!r}) "
                 f"and automatic migration failed. Take a backup of your database, then run\n"
                 f"\n"
-                f"    omnigent debug db-upgrade {db_uri!r}\n"
+                f"    omnigent debug db-upgrade {_shell_quoted_uri(db_uri)}\n"
                 f"\n"
                 f"to inspect or retry the migration manually."
             ) from exc
@@ -927,7 +937,7 @@ def _initialize_or_verify_schema(
                 f"(started at {current!r}, now at {migrated!r}, expected {head!r}). "
                 f"Take a backup of your database, then run\n"
                 f"\n"
-                f"    omnigent debug db-upgrade {db_uri!r}\n"
+                f"    omnigent debug db-upgrade {_shell_quoted_uri(db_uri)}\n"
                 f"\n"
                 f"to inspect or retry the migration manually."
             )
