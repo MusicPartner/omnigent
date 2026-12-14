@@ -5129,3 +5129,322 @@ def _hide_real_user_skills_from_host_walk(monkeypatch: pytest.MonkeyPatch) -> No
         return discover(skills_dir, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(parser, "_discover_skills", discover_skipping_real_home)
+
+
+# Windows sweep: runner
+_R = "tests/runner/"
+_R_HOME_LOG = (
+    "expects the full runner log path; pytest's temp dir lies under the Windows user "
+    "profile, so the runner names it home-relative (~/...)"
+)
+_R_NATIVE_PASTE = (
+    "native harness refused on Windows by design: its input paste uses an untargeted "
+    "tmux load-buffer that psmux could deliver to the wrong pane"
+)
+_R_STAGING = "terminal file staging is refused on Windows by design (unsupported_platform)"
+_R_TMUX_BUILDER = (
+    "drives the tmux terminal builder with a linux_bwrap policy; Windows creates terminals "
+    f"through psmux, and {_W082_MODEL_ACCESS}"
+)
+_R_CRLF_FIXTURE = "writes its LF fixture with write_text, which adds CR on Windows"
+_R_CANCEL_INFO = (
+    "deliberate on every OS: the fork logs an interrupted or deleted turn's cancellation at "
+    "INFO and upstream pins ERROR (covered by tests/runner/test_turn_cancel_log.py)"
+)
+_R_CHECKOUTS = (
+    f"{_R}test_session_prs.py::test_shell_calls_infer_the_pr_of_each_checkout_they_ran_git_in"
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    # Native Windows paths are covered by tests/runner/test_session_prs_fork.py.
+    *(
+        MarkerEntry(f"{_R_CHECKOUTS}[{case}]", "posix_only", _POSIX_PATH_LITERALS)
+        for case in (
+            "ampersand-redirect-keeps-the-cd",
+            "bash-pipe-ampersand-does-not-restore-the-directory",
+            "chained-or-cd-stays-linear",
+            "codex-workdir",
+            "eight-possible-directories-are-tracked",
+            "escaped-eval-stays-in-this-shell",
+            "escaped-greater-then-ampersand-is-a-separator",
+            "escaped-greater-then-pipe-is-a-separator",
+            "escaped-quote-inside-an-array-keeps-the-cd",
+            "eval-cd-stays-in-this-shell",
+            "exit-in-an-unexecuted-branch-does-not-end-tracking",
+            "git-dash-C",
+            "noclobber-redirect-keeps-the-cd",
+            "or-exit-fallback-keeps-the-cd-directory",
+            "or-exit-then-and-keeps-the-success-path",
+            "or-fallback-that-continues-may-run-in-either-directory",
+            "pipeline-after-a-redirect-keeps-the-cd",
+            "quoted-eval-stays-in-this-shell",
+            "relative-cd",
+            "stream-redirect-before-and-keeps-the-cd",
+            "stream-redirect-in-a-command-keeps-the-cd",
+            "subshell-cd-applies-inside-the-subshell",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "posix_only", _POSIX_PATH_LITERALS)
+        for target in (
+            "test_app_spec_workdir_paths.py::test_absolute_path_left_untouched",
+            "test_codex_startup_telemetry.py::"
+            "test_codex_exit_watch_decision[True-True-/tmp/t/tmux.sock-True-None]",
+            "test_filesystem_path_isolation_e2e.py::"
+            "test_absolute_path_served_when_the_environment_is_unconfined",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_R}test_filesystem_path_isolation_e2e.py::{name}",
+            "posix_only",
+            "expects forward-slash entry paths; Windows listings report native backslash "
+            "paths and accept them back",
+        )
+        for name in (
+            "test_reach_scope_follows_a_symlinked_directory_out_of_the_workspace",
+            "test_reach_scope_under_a_confined_policy_needs_a_grant[read-grant]",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "posix_only", _MODE_BITS)
+        for target in (
+            "test_session_prs.py::test_independent_repos_and_restart",
+            "test_session_prs_rollback.py::test_legacy_file_contains_only_github",
+            "test_runner_filesystem_hardening.py::test_session_workspace_created_with_0700",
+            "test_runner_filesystem_hardening.py::test_per_session_workspace_has_0700_permissions",
+            "test_background_session_title.py::test_codex_native_title_uses_ephemeral_tool_free_exec",
+            "test_chrome_browser_state.py::test_round_trip_keeps_every_field",
+            # The Windows DACL is covered by tests/runner/test_subagent_routing_fork.py.
+            "test_subagent_router_launch.py::"
+            "test_advertisement_is_written_owner_only_with_no_leftover_temp",
+            "test_app_sessions_native_terminals_autocreate.py::"
+            "test_native_policy_hook_setup_keeps_tunnel_pings_responsive",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "posix_only", _R_HOME_LOG)
+        for target in (
+            "test_enforce_sandbox_gate.py::"
+            "test_agent_revision_with_unevaluable_start_policy_blocks_dispatch",
+            *(
+                "test_enforce_sandbox_gate.py::test_session_init_checks_sandbox_before_spawn"
+                f"[{case}]"
+                for case in (
+                    "codex-default-windows",
+                    "codex-unsupported-type-type",
+                    "antigravity-unsupported-type-type",
+                    "antigravity-linux_bwrap-sandbox",
+                )
+            ),
+            "test_app_session_init_cache_reset_race.py::"
+            "test_lazy_metadata_policy_failure_is_structured_and_recovers",
+            "test_app_sessions_native_terminals_autocreate.py::"
+            "test_publish_native_terminal_start_error_emits_failed_status_only",
+            *(
+                f"test_runner_dispatch.py::{name}"
+                for name in (
+                    "test_client_safe_error_detail_preserves_configuration_repairs",
+                    "test_runner_background_spawn_failed_reaches_subscribers_with_detail",
+                    "test_runner_failed_status_carries_setup_error_message",
+                    "test_runner_post_refuses_message_when_history_load_lacks_credentials",
+                    "test_runner_post_releases_turn_when_spec_resolution_fails",
+                    "test_runner_stream_spawn_failed_reaches_subscribers_with_detail",
+                    "test_spec_resolve_error_detail_names_structured_cause",
+                    "test_spec_resolve_error_detail_relays_credential_remedy",
+                )
+            ),
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "posix_only", _R_NATIVE_PASTE)
+        for target in (
+            *(
+                "test_antigravity_credential_errors.py::"
+                f"test_saved_credentials_reach_runner_error_response[{case}-startup]"
+                for case in ("missing-secret", "incompatible-url", "malformed-profile")
+            ),
+            *(
+                "test_app_sessions_native_terminals_autocreate.py::"
+                f"test_create_session_antigravity_auto_create_guard_skips_rotation_targets[{case}]"
+                for case in (
+                    "fresh_session_creates",
+                    "active_is_self_creates",
+                    "dead_terminal_under_active_creates",
+                )
+            ),
+            *(
+                "test_app_sessions_native_terminals_autocreate.py::"
+                f"test_native_launch_arms_resolve_agent_spec_for_terminal[{harness}]"
+                for harness in ("goose", "hermes", "kiro")
+            ),
+            "test_cursor_native_interrupt_outcome.py::test_cursor_interrupt_delivers_actual_stop_outcome"
+            "[completed-idle-VERDICT: 3 citations, all check out.-True]",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}test_terminal_files.py::{name}", "posix_only", _R_STAGING)
+        for name in (
+            "test_says_its_terminal_takes_files_before_any_body",
+            "test_stages_a_private_file_and_answers_its_path",
+            "test_replaces_a_refused_character_the_server_let_through",
+            "test_refuses_a_name_that_cant_be_staged[..-invalid_name]",
+            "test_a_sandboxed_terminal_with_only_its_workspace_writable_is_refused",
+            "test_a_sandboxed_terminal_stages_in_its_private_dir",
+            "test_closing_the_terminal_removes_its_staged_files",
+            "test_a_shell_that_exits_removes_its_staged_files",
+            "test_a_transferred_terminal_keeps_its_staged_files_under_the_new_session",
+            "test_the_sweep_keeps_live_terminals_and_removes_the_rest",
+            "test_a_terminal_moved_during_the_write_loses_only_that_file",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}test_claude_terminal_model_access.py::{name}", "posix_only", reason)
+        for name, reason in (
+            *(
+                (name, _R_TMUX_BUILDER)
+                for name in (
+                    "test_rest_terminal_cold_harness_override_keeps_bundle_and_credentials_private",
+                    "test_rest_terminal_effective_harness_controls_model_access",
+                    "test_rest_terminal_omitted_sandbox_uses_platform_default_and_model_access",
+                    "test_rest_terminal_own_policy_follows_effective_harness_for_bundle_grants",
+                    "test_rest_terminal_safe_fork_copies_workspace_with_model_access",
+                    "test_rest_terminal_safe_independent_policy_gets_automatic_model_access",
+                    "test_rest_terminal_unsandboxed_fork_does_not_resolve_model_auth",
+                    "test_rest_terminal_without_os_env_keeps_unsandboxed_default",
+                    "test_terminal_tool_session_resolver_controls_harness_and_bundle",
+                    "test_unresolved_session_spec_blocks_sdk_terminal_only[codex-native]",
+                    *(
+                        f"test_terminal_tool_without_resolver_rejects_only_sdk_containment[{case}]"
+                        for case in (
+                            "sdk-explicit-optout",
+                            "sdk-call-optout",
+                            "claude-native-default",
+                            "codex-native-default",
+                            "other-harness-explicit-sandbox",
+                        )
+                    ),
+                )
+            ),
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_R}test_app_sessions_native_events_lifecycle.py::{name}",
+            "posix_only",
+            _WINDOWS_CODEX_STOP,
+        )
+        for name in (
+            "test_events_codex_native_interrupt_genuine_app_server_error_still_503[stop_session-response_error]",
+            "test_events_codex_native_interrupt_genuine_app_server_error_still_503[stop_session-connect]",
+            "test_events_codex_native_interrupt_genuine_app_server_error_still_503[stop_session-request]",
+            "test_events_codex_native_interrupt_genuine_app_server_error_still_503[stop_session-close]",
+            "test_events_codex_native_repeated_stop_after_completed_turn_stays_204",
+            "test_events_codex_native_stop_after_completed_turn_is_noop_not_503[stop_session]",
+            "test_events_codex_native_stop_clears_resolved_bridge_not_conv_default[stop_session]",
+            *(
+                "test_events_interrupt_on_codex_native_before_its_thread_cancels_the_held_turn"
+                f"[{state}-stop_session]"
+                for state in (
+                    "no-thread",
+                    "idle-thread",
+                    "mcp-starting",
+                    "accepted-in-flight-labelled",
+                )
+            ),
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "posix_only", _CN_HOOK_EXEC_FORM)
+        for target in (
+            "test_app_sessions_native_terminals_autocreate.py::"
+            "test_auto_create_claude_terminal_registers_permission_hook",
+            "test_app_sessions_native_terminals_autocreate.py::"
+            "test_a_routed_claude_native_launch_keeps_the_spawn_gate_and_the_pin",
+            "test_app_sessions_native_terminals_autocreate.py::"
+            "test_an_auto_harness_launch_without_a_cost_control_stamp_is_still_routed",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "posix_only", _R_CRLF_FIXTURE)
+        for target in (
+            "test_azure_devops_provider.py::test_file_diff_reads_local_commits_with_git",
+            "test_azure_devops_provider.py::test_file_diff_without_a_reference_diffs_the_checkout",
+            "test_azure_devops_provider.py::"
+            "test_pr_diff_fetches_the_pr_and_diffs_it_from_the_merge_base",
+            "test_runner_dispatch.py::test_sys_session_create_bundle_mode_uploads_child_under_caller",
+            "test_comment_relay.py::test_native_observer_uses_first_original_and_skips_git_reads[True]",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "skip", _R_CANCEL_INFO)
+        for target in (
+            "test_app_sessions_native_supervision.py::"
+            "test_background_cancellation_records_request_and_state[interrupt]",
+            "test_app_sessions_native_supervision.py::"
+            "test_background_cancellation_records_request_and_state[delete]",
+            *(
+                "test_runner_dispatch.py::test_background_setup_failure_preserves_replacement_turn"
+                f"[{phase}-cancelled]"
+                for phase in ("starting", "running", "finished")
+            ),
+        )
+    ),
+    *(
+        MarkerEntry(f"{_R}{target}", "posix_only", reason)
+        for target, reason in (
+            *(
+                (
+                    f"test_skills.py::{name}",
+                    "pins Path.home only; pytest's temp dir lies under the Windows user profile, "
+                    "so the workspace walk also finds the profile's .agents/skills",
+                )
+                for name in (
+                    "test_invocation_available_skills_unions_workspace_and_bundle_host_skills",
+                    "test_invocation_available_skills_native_shape_finds_workspace_skill",
+                    "test_session_skills_cache_ttl_expiry_rediscovers",
+                )
+            ),
+            (
+                "test_session_resources.py::test_reset_state_rematerializes_env_from_new_agent_spec",
+                "its agent spec requests a linux_bwrap sandbox, which is Linux-only",
+            ),
+            *(
+                (
+                    f"test_claude_os_callback_isolation.py::{name}",
+                    "reads the callback config from an inherited pass_fds descriptor; Windows "
+                    "passes it through a short-lived private file",
+                )
+                for name in (
+                    "test_callback_keeps_synthetic_proxy_env_and_config_after_model_scrubbing",
+                    "test_callback_spawn_has_private_env_protected_bundle_and_authenticated_relay",
+                )
+            ),
+            (
+                "test_app_sessions_native_terminals_autocreate.py::"
+                "test_codex_tui_resume_omits_permission_overrides_for_configured_launch"
+                "[preset_with_newer_wrapper]",
+                "probes the Codex version through a #!/bin/sh wrapper script, which Windows "
+                "cannot run",
+            ),
+            (
+                "test_native_terminal_workspace_dir.py::test_removed_worktree_is_the_real_shape",
+                "removes the process's current directory, which Windows refuses",
+            ),
+            (
+                "test_background_work_reports.py::"
+                "test_an_unanswered_report_gives_way_to_the_newest_value",
+                "assumes a 10 ms request deadline outlasts 20 event-loop turns; the Windows "
+                "monotonic clock advances in about 15.6 ms steps, so the deadline can pass first",
+            ),
+            (
+                "test_runner_dispatch.py::"
+                "test_runner_os_env_change_restoring_the_original_leaves_changes"
+                "[line-endings-changed]",
+                "expects an edit to rewrite an LF file with os.linesep; on Windows the edit "
+                "keeps the file's LF endings, so the revert restores it exactly",
+            ),
+        )
+    ),
+)
