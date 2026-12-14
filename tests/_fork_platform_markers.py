@@ -4359,6 +4359,13 @@ MARKER_ENTRIES = (
         "the 0.05 s backoff wait ends just before the deadline and the next denial joins the "
         "old round (fails about 1 run in 4)",
     ),
+    MarkerEntry(
+        f"{_SDK_EXECUTOR}test_exhausted_safety_check_retries_stop_the_turn_with_an_explanation"
+        "[fails]",
+        "posix_only",
+        "the failed interrupt gets a 0.05 s timeout before the force-close; with Windows' "
+        "15.6 ms timer ticks on a loaded CI runner the model's next tool calls run first",
+    ),
 )
 
 

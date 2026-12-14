@@ -96,14 +96,15 @@ def wrap_open_process_log_file(original: Callable[..., Any]) -> Callable[..., An
     """Hand children an append-only process log handle so their output never overwrites it.
 
     A child process writes its stdout/stderr through the handle the parent passes and
-    its log records through its own appending file handler on the same path.
+    its log records through its own appending file handler on the same path. Installed on
+    every platform so importers bind one function; POSIX keeps upstream's handle.
     """
-    if not IS_WINDOWS:
-        return original
 
     @functools.wraps(original)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         path, handle = original(*args, **kwargs)
+        if not IS_WINDOWS:
+            return path, handle
         handle.close()
         return path, open_append_only(path)
 
