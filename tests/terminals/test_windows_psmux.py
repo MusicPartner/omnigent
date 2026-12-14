@@ -113,8 +113,10 @@ async def test_windows_claude_role_launch_uses_supported_status_fallback(
         command=sys.executable,
         args=[
             "-c",
-            "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('started'); "
-            "print('claude-role-fallback', flush=True)",
+            # Stays running: a child that exits before the launch's liveness check reads as a
+            # terminal that died during launch, which a loaded runner makes likely.
+            "import sys, time; from pathlib import Path; Path(sys.argv[1]).write_text('started'); "
+            "print('claude-role-fallback', flush=True); time.sleep(120)",
             str(marker),
         ],
         os_env=OSEnvSpec(
