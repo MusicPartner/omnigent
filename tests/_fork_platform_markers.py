@@ -3596,3 +3596,346 @@ def pytest_fixture_setup(
 _CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
     "tests/runner/test_environment_filesystem.py::test_content_search_live_workspace",
 }
+# Upstream writes "aé" with the locale encoding: one byte per character under the Windows
+# ANSI code page, so the 2-byte cap never truncates. The fork sibling writes UTF-8 explicitly.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py::"
+        "test_read_text_byte_cap_truncates_on_utf8_boundary",
+        "posix_only",
+        "write_text without an encoding writes cp1252 under the ANSI code page; the variant "
+        "lives in tests/runner/test_environment_filesystem_fork.py",
+    ),
+)
+
+# The test cleanup removes git object files, which git writes read-only; Windows refuses that.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runner/test_environment_filesystem.py::"
+        "test_listings_sharing_a_failed_scan_each_report_it_and_the_next_listing_rescans",
+        "posix_only",
+        "its cleanup deletes read-only git object files, which Windows refuses",
+    ),
+)
+
+
+# Windows sweep: CLI, REPL and terminal frontends
+# A runner session's central outbound privacy turns the update notice off, and an MSI install's
+# update folder replaces the upstream update check; tests run on such a machine inherit both.
+_AMBIENT_RUNNER_ENV = (
+    *_AMBIENT_RUNNER_ENV,
+    "OMNIGENT_SERVER_OUTBOUND_PRIVACY",
+    "OMNIGENT_UPDATE_URL",
+    "OMNIGENT_UPDATE_SIGNER",
+)
+
+# Upstream files that fake the home with HOME alone; Windows expanduser reads USERPROFILE, so
+# without this they read (and the setup menus write) the developer's real profile.
+_HOME_ONLY_FILES = frozenset(
+    {
+        "tests/cli/test_configure_models.py",
+        "tests/cli/test_import.py",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _home_env_names_the_home_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Let ``HOME`` choose the home directory on Windows for the files listed above."""
+    if sys.platform != "win32":
+        return
+    if request.node.nodeid.replace("\\", "/").split("::", 1)[0] not in _HOME_ONLY_FILES:
+        return
+    import ntpath
+
+    windows_expanduser = ntpath.expanduser
+
+    def expanduser(path: str) -> str:
+        home = os.environ.get("HOME")
+        text = os.fspath(path)
+        if home and (text == "~" or text.startswith(("~/", "~\\"))):
+            return home + text[1:]
+        return windows_expanduser(path)
+
+    monkeypatch.setattr(ntpath, "expanduser", expanduser)
+
+
+_CONSOLE_ATTACH = (
+    "omni claude and omni codex refuse the local console attach on Windows by design "
+    "(windows_cli_common.local_attach_unsupported_message)"
+)
+_TWO_PROCESS_SERVER = "two-process server mode needs POSIX process supervision; Windows refuses it"
+_COPILOT_DATABRICKS = "Windows refuses the Databricks Copilot gateway (windows_copilot_gateway)"
+_GLOBAL_SUBPROCESS_RUN = (
+    "patches the process-wide subprocess.run with a fake that rejects capture_output, which "
+    "the Windows setup prerequisite check (psmux version) also calls"
+)
+_LEGACY_CONSOLE_LINKS = (
+    "rich drops OSC 8 links when the process console lacks VT processing (legacy Windows mode); "
+    "the test Console does not pin legacy_windows=False"
+)
+_SMART_ROUTING = "tests/cli/test_smart_routing_cli.py::"
+_SERVER_LIFECYCLE = "tests/cli/test_server_lifecycle.py::"
+_CONFIGURE_MODELS = "tests/cli/test_configure_models.py::"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_SMART_ROUTING}{name}", "posix_only", _CONSOLE_ATTACH)
+        for name in (
+            "test_a_prompt_with_smart_routing_is_rejected",
+            "test_smart_routing_with_a_resume_is_rejected",
+            "test_a_subcommand_arms_the_session_and_launches_bare",
+            "test_an_explicit_model_survives_arming",
+            "test_a_subcommand_falls_back_to_a_fresh_session",
+            "test_a_create_rejected_for_a_non_routing_reason_says_so_and_still_launches",
+            "test_an_unavailable_preflight_blocks_the_launch",
+            "test_smart_routing_entry_points_error_on_an_ungatewayed_harness",
+        )
+    ),
+    MarkerEntry(
+        "tests/cli/test_backend.py::test_claude_command_routes_server_through_ensure_backend",
+        "posix_only",
+        _CONSOLE_ATTACH,
+    ),
+    *(
+        MarkerEntry(
+            f"{_SERVER_LIFECYCLE}test_pair_configuration_resolution[{case}]",
+            "posix_only",
+            _TWO_PROCESS_SERVER,
+        )
+        for case in ("foreground-config-parity", "ipv6-cli-bare", "ipv6-cli-bracketed")
+    ),
+    *(
+        MarkerEntry(f"{_SERVER_LIFECYCLE}{name}", "posix_only", _POSIX_PATH_LITERALS)
+        for name in (
+            "test_server_status_json",
+            "test_server_status_text_reports_log_path",
+            "test_server_background_spawns",
+            "test_server_background_reuses",
+            "test_server_start_alias_still_starts_background_server",
+        )
+    ),
+    *(
+        MarkerEntry(target, "posix_only", _POSIX_PATH_LITERALS)
+        for target in (
+            "tests/cli/test_integration_slack.py::test_slack_logs_prints_path",
+            "tests/cli/test_crash_handler.py::test_first_party_sdk_shown_even_in_site_packages",
+            f"{_CONFIGURE_MODELS}test_setup_imports_openclaw_agents",
+        )
+    ),
+    MarkerEntry(
+        "tests/cli/test_crash_handler.py::test_save_report_writes_and_rotates",
+        "posix_only",
+        _MODE_BITS,
+    ),
+    *(
+        MarkerEntry(f"tests/cli/test_backend.py::{name}", "posix_only", _LEGACY_CONSOLE_LINKS)
+        for name in (
+            "test_host_status_links_the_full_server_url_when_display_is_shortened",
+            "test_host_status_links_the_daemon_log_path",
+        )
+    ),
+    MarkerEntry(
+        "tests/cli/test_backend.py::test_host_stop_foreign_daemon_reports_cleared_not_stopped",
+        "posix_only",
+        "fakes another user's daemon with an os.kill EPERM; the Windows stop verifies the pid "
+        "with psutil and never calls os.kill",
+    ),
+    MarkerEntry(
+        "tests/cli/test_backend.py::test_host_http_json_marks_connection_refused_unreachable",
+        "posix_only",
+        "Windows reports a refused loopback connect after about 2 s of SYN retries, so the "
+        "test's 2 s timeout fires first",
+    ),
+    MarkerEntry(
+        "tests/cli/test_chat.py::test_start_local_server_spawns_runner_as_sibling",
+        "posix_only",
+        "its fake Popen rejects creationflags, which the Windows server spawn passes",
+    ),
+    MarkerEntry(
+        "tests/cli/test_host_daemon_env.py::"
+        "test_host_daemon_env_preserves_proxy_vars_and_provider_secret_split",
+        "posix_only",
+        "sets HTTP_PROXY and http_proxy to different values; Windows environment names are "
+        "case-insensitive",
+    ),
+    *(
+        MarkerEntry(f"{_CONFIGURE_MODELS}{name}", "posix_only", _GLOBAL_SUBPROCESS_RUN)
+        for name in (
+            "test_cursor_install_now_invokes_runner_without_index",
+            "test_antigravity_install_now_invokes_runner_without_index",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_CONFIGURE_MODELS}{name}", "posix_only", _COPILOT_DATABRICKS)
+        for name in (
+            "test_copilot_menu_selects_databricks_profile_and_shows_it",
+            "test_copilot_menu_databricks_choice_notes_stored_token_is_unused",
+            "test_overview_copilot_row_reports_selected_databricks_backend",
+            "test_copilot_menu_header_matches_the_effective_backend[auto-default-databricks]",
+            "test_overview_copilot_row_matches_the_effective_backend[auto-default-databricks]",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"tests/frontends/sdk/test_multiline_links.py::"
+            f"test_streaming_link_split_across_chunks_keeps_complete_target[{flush}]",
+            "posix_only",
+            "prompt_toolkit's Windows console output writes cursor-visibility escapes into the "
+            "captured stdout before the first streamed line",
+        )
+        for flush in ("newline", "space", "end")
+    ),
+    MarkerEntry(
+        "tests/repl/test_logs_command.py::"
+        "test_write_logs_zip_contains_only_explicit_current_session_files",
+        "posix_only",
+        "writes its log fixtures with write_text, which uses CRLF line endings on Windows",
+    ),
+    *(
+        MarkerEntry(
+            f"tests/repl/test_resume_picker.py::{name}",
+            "posix_only",
+            "drives the picker through a POSIX pty and termios",
+        )
+        for name in (
+            "test_pick_conversation_tty_enter_selects_highlighted_row",
+            "test_pick_conversation_tty_down_then_enter_selects_highlighted_row",
+            "test_pick_conversation_tty_works_inside_running_event_loop",
+            "test_pick_conversation_tty_down_crosses_page_boundary",
+            "test_pick_conversation_tty_esc_cancels",
+        )
+    ),
+)
+# The upstream test links a log file to an alias path.
+_CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
+    "tests/repl/test_session_log_sdk.py::"
+    "test_collect_log_files_skips_missing_directories_zips_and_duplicates",
+}
+# Windows sweep: import-console
+# These modules call os.geteuid() only in skipif decorators at import.
+_GETEUID_AT_IMPORT_MODULES = (
+    *_GETEUID_AT_IMPORT_MODULES,
+    "tests/cli/test_cli.py",
+    "tests/host/test_mcp_inventory.py",
+)
+
+# Upstream modules that fail at import on Windows and cannot collect without an upstream edit.
+_IMPORT_FAILURES = {
+    "tests/dev/test_dogfood.py": (
+        "dev/dogfood/dogfood.py imports fcntl at module level; the dogfood updater needs "
+        "Linux systemd user services"
+    ),
+    "tests/host/test_chrome_browser_host.py": (
+        "parametrizes with signal.SIGHUP at import; upstream skips the whole module on Windows "
+        "(fake Chrome uses POSIX signals)"
+    ),
+    "tests/host/test_chrome_profile_setup.py": (
+        "imports test_chrome_browser_host, which needs signal.SIGHUP at import; upstream skips "
+        "the module on Windows (fake Chrome uses POSIX pipes)"
+    ),
+    "tests/host/test_crash_reporting.py": (
+        "parametrizes a Windows-skipped test with signal.SIGHUP at import; the 12 portable tests "
+        "pass on Windows when the module collects"
+    ),
+    "tests/host/test_runner_zygote.py": (
+        "parametrizes with signal.SIGKILL at import; the runner zygote forks and is POSIX-only "
+        "(upstream marks the module posix_only)"
+    ),
+    "tests/terminals/test_program_status.py": (
+        "imports tty (termios) at module level; the program-status PTY relay is POSIX-only "
+        "(Windows coverage: tests/terminals/test_program_status_windows.py)"
+    ),
+    "tests/test_host_daemon_telemetry_helpers.py": (
+        "imports the pexpect E2E module test_host_daemon_telemetry_env_e2e, which Windows "
+        "does not collect"
+    ),
+    "tests/test_terminal_screen_helper.py": (
+        "imports pexpect, which is not installed on Windows; upstream skips the module there"
+    ),
+}
+_WINDOWS_COLLECTION_ERRORS = (*_WINDOWS_COLLECTION_ERRORS, *_IMPORT_FAILURES)
+
+_CLI = "tests/cli/test_cli.py::"
+_NATIVE_CONSOLE_REFUSED = (
+    "omni claude/codex refuse to attach the Windows console; Windows starts native sessions "
+    "from the web UI"
+)
+_CLI_SUBPROCESS_PROXY = (
+    "patches omnigent.cli.subprocess.run to fake node/tmux; on Windows omnigent.cli.subprocess "
+    "is the fork's argv-rewriting proxy, so the probe in cli_config runs the real binary"
+)
+_DIRECTORY_MODE_BITS = "denies access with POSIX directory mode bits, which Windows ignores"
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(MarkerEntry(path, "posix_only", reason) for path, reason in _IMPORT_FAILURES.items()),
+    *(
+        MarkerEntry(f"{_CLI}{name}", "posix_only", _NATIVE_CONSOLE_REFUSED)
+        for name in (
+            "test_codex_command_resume_binds_session_and_passes_unknown_args",
+            "test_codex_command_bare_resume_requests_picker",
+            "test_codex_command_session_legacy_alias_routes_to_session_id",
+            "test_codex_command_session_and_resume_mutually_exclusive",
+            "test_codex_command_env_var_passes_command_to_run_codex_native",
+            "test_codex_command_honors_config_command_when_env_absent",
+            "test_codex_command_env_var_overrides_config_command",
+            "test_codex_cli_persists_raw_args_not_config_merged",
+            "test_codex_cli_no_pass_through_persists_empty_args",
+            "test_codex_args_no_config_is_cli_args_only",
+            "test_codex_cli_rejects_runner_owned_transport_args",
+            "test_claude_command_resume_binds_session_and_passes_unknown_args",
+            "test_claude_command_short_r_binds_omnigent_session",
+            "test_claude_command_bare_resume_requests_picker",
+            "test_claude_command_session_legacy_alias_routes_to_session_id",
+            "test_claude_command_session_and_resume_mutually_exclusive",
+            "test_claude_command_profile_startup_threads_profiler",
+            "test_claude_command_use_native_config_bypasses_databricks_auth",
+            "test_claude_command_flag_is_deprecated",
+            "test_claude_applies_auto_open_conversation_config",
+            "test_codex_applies_auto_open_conversation_config",
+        )
+    ),
+    *(
+        MarkerEntry(f"{_CLI}{name}", "posix_only", _CLI_SUBPROCESS_PROXY)
+        for name in (
+            "test_node_dependency_problem_too_old",
+            "test_node_version_trims_and_handles_failure",
+            "test_tmux_dependency_problem_too_old",
+            "test_warn_missing_harness_dependencies_lists_all_gaps",
+        )
+    ),
+    MarkerEntry(
+        f"{_CLI}test_bundle_reports_inaccessible_skill_paths", "posix_only", _DIRECTORY_MODE_BITS
+    ),
+    MarkerEntry(
+        "tests/host/test_mcp_inventory.py::"
+        "test_unreadable_plugin_install_path_skips_only_that_plugin",
+        "posix_only",
+        _DIRECTORY_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/host/test_mcp_inventory.py::test_a_status_path_that_is_not_a_regular_file_is_ignored",
+        "posix_only",
+        "creates the non-regular status path with os.mkfifo, which Windows lacks",
+    ),
+    MarkerEntry(
+        f"{_CLI}test_bundle_upload_rewrites_mcp_file_only_when_a_value_expands",
+        "posix_only",
+        _CRLF_FIXTURE,
+    ),
+    MarkerEntry(f"{_CLI}test_config_set_global_writes_file", "posix_only", _POSIX_PATH_LITERALS),
+    MarkerEntry(
+        f"{_CLI}test_qwen_auth_configured_reads_settings_selected_type", "posix_only", _HOME_ONLY
+    ),
+    MarkerEntry(
+        f"{_CLI}test_setup_invalid_provider_is_a_user_error_not_a_crash",
+        "posix_only",
+        "expects the full config path; pytest's temp dir lies under the Windows user profile, "
+        "so the error shows it home-relative",
+    ),
+)
