@@ -145,7 +145,9 @@ def resolve_assets() -> dict[str, str]:
     written into the source tree.
     """
     if all((PREVIEW_DIR / name).is_file() for name in GENERATED_FILE_NAMES):
-        return {name: (PREVIEW_DIR / name).read_text() for name in GENERATED_FILE_NAMES}
+        return {
+            name: (PREVIEW_DIR / name).read_text(encoding="utf-8") for name in GENERATED_FILE_NAMES
+        }
     # In a checkout the skill is at <repo>/omnigent/resources/skills/space.
     checkout_root = SKILL_DIR.parents[3] if len(SKILL_DIR.parents) > 3 else SKILL_DIR
     spaces_web = checkout_root / "web" / "src" / "spaces"
@@ -210,7 +212,7 @@ def frame_document(html: str, assets: dict[str, str], nonce: str) -> str:
 
 def host_page(host_policy: str) -> str:
     """The parent document: it carries the app's policy, so the space cannot navigate its frame."""
-    fake_host = (PREVIEW_DIR / "fake_host.js").read_text()
+    fake_host = (PREVIEW_DIR / "fake_host.js").read_text(encoding="utf-8")
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Local space preview</title>'
         f'<meta http-equiv="Content-Security-Policy" content="{host_policy}">'
@@ -741,7 +743,7 @@ def run_combination(
 def read_input(path: Path, label: str) -> str:
     """A text input; a missing or unreadable file is a setup error with its path named."""
     try:
-        return path.read_text()
+        return path.read_text(encoding="utf-8")
     except OSError as error:
         raise PreviewError(
             f"cannot read the {label} file {path}: {error.strerror or error}"
@@ -795,7 +797,7 @@ def main(argv: list[str]) -> int:
     html = read_input(args.page, "page")
     seed = read_json_input(args.seed, "seed") if args.seed else {}
     steps = read_json_input(args.steps, "steps") if args.steps else []
-    palette = json.loads((PREVIEW_DIR / "palette.json").read_text())
+    palette = json.loads((PREVIEW_DIR / "palette.json").read_text(encoding="utf-8"))
     palette.pop("_note", None)
     try:
         assets = resolve_assets()
@@ -867,7 +869,7 @@ def main(argv: list[str]) -> int:
         if not check["ok"]
     ]
     report = {"page": str(args.page), "results": results, "failed_checks": failed}
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
+    (args.out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     if unavailable is not None:
         print(
             f"{BROWSER_UNAVAILABLE}: {unavailable}\n"
