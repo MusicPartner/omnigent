@@ -163,7 +163,8 @@ def _walk_files(cwd: str) -> list[str]:
         for fname in sorted(filenames):
             if fname.startswith("."):
                 continue
-            rel_path = str(rel / fname) if depth > 0 else fname
+            # Forward slashes on every platform, matching ``git ls-files`` and typed queries.
+            rel_path = (rel / fname).as_posix() if depth > 0 else fname
             results.append(rel_path)
     return results
 

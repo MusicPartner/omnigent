@@ -150,8 +150,9 @@ def terminate_daemon(upstream: Callable[..., str], *, cli_module: Any) -> Callab
         try:
             birth = psutil.Process(record.pid).create_time()
         except psutil.NoSuchProcess:
+            # No live daemon was stopped, so report the record as stale, as upstream does.
             cli._delete_daemon_record(record)
-            return cli._STOP_TERMINATED
+            return cli._STOP_DROPPED_STALE
         except psutil.AccessDenied as exc:
             raise click.ClickException(f"Cannot verify daemon {record.pid} ownership.") from exc
         if not cli._pid_is_recorded_daemon(record):
