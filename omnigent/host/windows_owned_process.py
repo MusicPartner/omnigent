@@ -7,12 +7,16 @@ every search and Git call failed there:
 
 - the Proactor loop can't read the plain pipes ``subprocess.Popen`` makes, so
   each child gets overlapped output pipes instead;
-- there are no process groups, so each child starts in its own Job Object and
-  killing it closes the job, which ends the child and every descendant in it;
+- there are no process groups, so each child is created suspended, put in its
+  own Job Object and only then resumed, so it and every descendant it starts
+  are in the job from their first instruction. Killing it ends the job;
 - there is no ``waitid``/``pidfd``, so the exit is watched through a process
   handle. The child's ``Popen`` holds a handle to it until the runner is done
   with it, so its process id can't be reused before then: opening it again by
   id reaches the same process.
+
+A child the runner kills while it runs reports ``-9``, as a POSIX child killed
+by ``SIGKILL`` does, so a killed Git never reads as a success.
 """
 
 from __future__ import annotations
@@ -28,16 +32,26 @@ from asyncio import windows_utils
 from collections.abc import Awaitable, Callable, Sequence
 from typing import IO, Any, Protocol, cast
 
-from omnigent.inner.sandbox import ContainmentHandle
+import psutil
+
 from omnigent.inner.windows_jobobject_sandbox import contain_process_tree
 
 _SYNCHRONIZE = 0x0010_0000
-_PROCESS_TERMINATE = 0x0001
 _WAIT_TIMEOUT = 0x102
-_ERROR_ACCESS_DENIED = 5
+# Suspended until it is in its job; its own process group, so the host's Ctrl+C
+# doesn't reach it; and a hidden console instead of a new window.
+_CREATION_FLAGS = (
+    getattr(subprocess, "CREATE_SUSPENDED", 0x4)
+    | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+    | getattr(subprocess, "CREATE_NO_WINDOW", 0x0800_0000)
+)
+# The status Windows gives the processes a kill ends; never read as the child's own.
+_KILL_EXIT_CODE = 1
+# What a child killed while it ran reports: POSIX's -SIGKILL.
+KILLED_RETURNCODE = -9
 
-# The job of each started child not killed yet, by process id.
-_JOBS: dict[int, ContainmentHandle] = {}
+# Each started child the runner hasn't killed yet, by process id.
+_OWNED: dict[int, OwnedPopen] = {}
 
 
 class _WinFunction(Protocol):
@@ -51,7 +65,6 @@ class _WinFunction(Protocol):
 class _Kernel32(Protocol):
     OpenProcess: _WinFunction
     WaitForSingleObject: _WinFunction
-    TerminateProcess: _WinFunction
     CloseHandle: _WinFunction
 
 
@@ -62,22 +75,20 @@ def _kernel32() -> _Kernel32:
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.WaitForSingleObject.restype = wintypes.DWORD
     kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel32.TerminateProcess.restype = wintypes.BOOL
-    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     kernel32.CloseHandle.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     return cast(_Kernel32, kernel32)
 
 
-def _open(pid: int, access: int) -> int:
-    """A new handle to the child ``pid``.
+def _resume(pid: int) -> None:
+    """Let the suspended child ``pid`` run.
 
-    :raises ProcessLookupError: When no process has that id.
+    :raises OSError: When it can't be resumed.
     """
-    handle = _kernel32().OpenProcess(access, False, pid)
-    if not handle:
-        raise ProcessLookupError(cast(Any, ctypes).get_last_error(), f"No process {pid}")
-    return handle
+    try:
+        psutil.Process(pid).resume()
+    except psutil.Error as error:
+        raise OSError(f"Couldn't resume process {pid}: {error}") from error
 
 
 # pyrefly: ignore[missing-attribute]  # asyncio.windows_utils.Popen exists only on Windows
@@ -87,7 +98,7 @@ class OwnedPopen(windows_utils.Popen):
     Its input, when piped, stays a plain pipe: the runner writes it from a thread.
 
     :raises OSError: When the child can't start or can't join its job; a child
-        that started is then ended and its pipes are closed before this raises.
+        that was created is then ended before it ran, and its pipes are closed.
     """
 
     def __init__(self, args: Sequence[str], *, stdin: int | None = None, **options: Any) -> None:
@@ -97,6 +108,7 @@ class OwnedPopen(windows_utils.Popen):
             child_end, feed_end = os.pipe()
             feed = open(feed_end, "wb", buffering=0)  # noqa: SIM115  # the runner closes it
             stdin = child_end
+        options["creationflags"] = options.get("creationflags", 0) | _CREATION_FLAGS
         try:
             super().__init__(args, stdin=stdin, **options)
         except BaseException:
@@ -108,11 +120,20 @@ class OwnedPopen(windows_utils.Popen):
                 os.close(child_end)
         if feed is not None:
             self.stdin = feed
+        self._killed = False
         try:
-            _JOBS[self.pid] = contain_process_tree(self.pid)
+            self._job = contain_process_tree(self.pid)
         except OSError:
+            self._discard()  # still suspended: it never ran, so nothing else started
+            raise
+        try:
+            _resume(self.pid)
+        except OSError:
+            self._job.terminate(_KILL_EXIT_CODE)
+            self._job.close()
             self._discard()
             raise
+        _OWNED[self.pid] = self
 
     def _discard(self) -> None:
         with contextlib.suppress(OSError):
@@ -122,11 +143,39 @@ class OwnedPopen(windows_utils.Popen):
                 pipe.close()
         self.wait()
 
+    def kill_tree(self) -> None:
+        """End the child, if it still runs, and every descendant in its job."""
+        running = super().poll() is None
+        self._job.terminate(_KILL_EXIT_CODE)
+        self._job.close()
+        self._killed = running
+
+    def poll(self) -> int | None:
+        code = super().poll()
+        return self._reported(code)
+
+    def wait(self, timeout: float | None = None) -> int:
+        code = super().wait(timeout)
+        reported = self._reported(code)
+        assert reported is not None
+        return reported
+
+    def _reported(self, code: int | None) -> int | None:
+        if code is not None and self._killed:
+            self.returncode = KILLED_RETURNCODE
+            return KILLED_RETURNCODE
+        return code
+
 
 async def handle_exit(pid: int, poll_seconds: float) -> None:
-    """Return once ``pid`` has exited; waiting on a handle reaps nothing on Windows."""
+    """Return once ``pid`` has exited; waiting on a handle reaps nothing on Windows.
+
+    :raises ProcessLookupError: When no process has that id.
+    """
     kernel32 = _kernel32()
-    handle = _open(pid, _SYNCHRONIZE)
+    handle = kernel32.OpenProcess(_SYNCHRONIZE, False, pid)
+    if not handle:
+        raise ProcessLookupError(cast(Any, ctypes).get_last_error(), f"No process {pid}")
     try:
         while kernel32.WaitForSingleObject(handle, 0) == _WAIT_TIMEOUT:
             await asyncio.sleep(poll_seconds)
@@ -135,21 +184,14 @@ async def handle_exit(pid: int, poll_seconds: float) -> None:
 
 
 def kill_job(pid: int) -> None:
-    """End ``pid`` and every descendant in its job; just ``pid`` once its job is gone.
+    """End the child ``pid`` and every descendant in its job.
 
-    :raises PermissionError: When ``pid`` has no job left and has already exited.
+    :raises ProcessLookupError: When the runner owns no such child, or it was killed already.
     """
-    job = _JOBS.pop(pid, None)
-    if job is not None:
-        job.close()  # kill-on-close ends every process still in the job
-        return
-    kernel32 = _kernel32()
-    handle = _open(pid, _PROCESS_TERMINATE)
-    try:
-        if not kernel32.TerminateProcess(handle, 1):
-            raise PermissionError(_ERROR_ACCESS_DENIED, f"Process {pid} has already exited")
-    finally:
-        kernel32.CloseHandle(handle)
+    owned = _OWNED.pop(pid, None)
+    if owned is None:
+        raise ProcessLookupError(f"No owned process {pid}")
+    owned.kill_tree()
 
 
 def exit_watchers(

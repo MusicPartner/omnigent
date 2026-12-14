@@ -123,6 +123,7 @@ class _Kernel32(Protocol):
     SetInformationJobObject: _WinFunction
     OpenProcess: _WinFunction
     AssignProcessToJobObject: _WinFunction
+    TerminateJobObject: _WinFunction
     CloseHandle: _WinFunction
 
 
@@ -149,6 +150,13 @@ class _JobHandle:
 
     def __init__(self, handle: int) -> None:
         self._handle: int | None = handle
+
+    def terminate(self, exit_code: int) -> None:
+        """End every process in the job now, each with ``exit_code``; the handle stays open."""
+        if self._handle is not None and not _kernel32().TerminateJobObject(
+            wintypes.HANDLE(self._handle), exit_code
+        ):
+            _LOGGER.debug("windows_jobobject: TerminateJobObject failed for job handle")
 
     def close(self) -> None:
         if self._handle is None:
@@ -356,6 +364,8 @@ def _configure_prototypes() -> None:
     k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k.AssignProcessToJobObject.restype = wintypes.BOOL
     k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    k.TerminateJobObject.restype = wintypes.BOOL
+    k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     k.CloseHandle.restype = wintypes.BOOL
     k.CloseHandle.argtypes = [wintypes.HANDLE]
 
