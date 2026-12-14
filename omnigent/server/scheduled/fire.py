@@ -234,11 +234,6 @@ _PROMPT_SEND_PROGRESS: ContextVar[_PromptSendProgress | None] = ContextVar(
     "scheduled_prompt_send_progress", default=None
 )
 
-# How long to wait for a freshly launched runner to connect before giving up on
-# dispatching the prompt this fire. The session + grant are already persisted, so
-# a timeout leaves an owner-visible session the runner can still pick up later.
-_RUNNER_CONNECT_TIMEOUT_S = 30.0
-
 # The path stat'd on the resolved host to derive a fallback workspace for a task
 # that pinned no workspace (research / summaries / chat-only). The runner still
 # needs a real cwd and the DB check constraint
@@ -3084,6 +3079,7 @@ def _make_connected_host_dispatch(deps: FireDeps) -> LaunchDispatch:
             _launch_runner_on_host,
             _wait_for_runner_client,
         )
+        from omnigent.server.routes.sessions.routes_events import _relaunch_connect_timeout_s
 
         with fire_stage("runner_start", session_id=conv.id):
             if deps.host_registry is None or deps.host_store is None:
@@ -3116,12 +3112,14 @@ def _make_connected_host_dispatch(deps: FireDeps) -> LaunchDispatch:
             if attempt.error is not None:
                 raise RuntimeError(f"host launch failed: {attempt.error}")
 
+            # A spawn the host confirmed may still be booting, so it gets the longer wait
+            # a session relaunch gives it. A timeout leaves the session for the next run.
             runner_client = await _wait_for_runner_client(
                 conv.id,
                 deps.runner_router,
                 deps.tunnel_registry,
                 runner_id=attempt.runner_id,
-                timeout_s=_RUNNER_CONNECT_TIMEOUT_S,
+                timeout_s=_relaunch_connect_timeout_s(acknowledged=attempt.acknowledged),
             )
             if runner_client is None:
                 raise RuntimeError("runner did not connect before timeout")

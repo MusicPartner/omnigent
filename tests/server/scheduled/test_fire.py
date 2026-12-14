@@ -1696,8 +1696,9 @@ async def test_explicit_owner_is_granted() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("acknowledged", "connect_wait_s"), [(False, 30.0), (True, 60.0)])
 async def test_connected_host_dispatch_uses_resolved_local_owner(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, acknowledged: bool, connect_wait_s: float
 ) -> None:
     import omnigent.server.routes._host_launch as host_launch
     import omnigent.server.routes.sessions as sessions_routes
@@ -1715,9 +1716,10 @@ async def test_connected_host_dispatch_uses_resolved_local_owner(
     async def _launch_runner_on_host(
         conv: Any, conversation_store: Any, host_registry: Any, conn: Any
     ) -> Any:
-        return type("Attempt", (), {"error": None, "runner_id": "runner_1"})()
+        return sessions_routes._HostLaunchAttempt(runner_id="runner_1", acknowledged=acknowledged)
 
-    async def _wait_for_runner_client(*args: Any, **kwargs: Any) -> object:
+    async def _wait_for_runner_client(*args: Any, timeout_s: float, **kwargs: Any) -> object:
+        captured["timeout_s"] = timeout_s
         return object()
 
     async def _ensure_runner_session_initialized(*args: Any, **kwargs: Any) -> None:
@@ -1755,6 +1757,8 @@ async def test_connected_host_dispatch_uses_resolved_local_owner(
     await dispatch(_FakeConversation(id="conv_1", agent_id="ag_1"), _task(user_id=None))
 
     assert captured["user_id"] == RESERVED_USER_LOCAL
+    # A spawn the host confirmed may still be booting, so it gets the longer wait.
+    assert captured["timeout_s"] == connect_wait_s
     # The kickoff names the bundle it runs, so the runner sees a later reinstall.
     assert captured["agent_revision"] == "ag_1/rev1"
 
