@@ -221,7 +221,8 @@ def _edit_agent_bundle(bundle: bytes, patch: AgentConfigPatch | None) -> tuple[b
                         raise _not_editable(
                             "An existing bundle asset occupies the instruction path"
                         )
-                    path.write_text(instructions, encoding="utf-8")
+                    # Bytes, so Windows newline translation can't change what was saved.
+                    path.write_bytes(instructions.encode("utf-8"))
                     config["instructions"] = path.name
                 else:
                     config["instructions"] = ""
