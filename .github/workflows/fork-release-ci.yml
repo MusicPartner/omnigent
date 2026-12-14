@@ -213,8 +213,8 @@ jobs:
           uv run --no-sync pytest
           tests/test_native_mux.py
           tests/dev/lint/test_lint_session_list_visibility.py
-          tests/harnesses/claude_native/test_claude_native_bridge.py::test_inject_user_message_pastes_content_then_submits
-          tests/harnesses/claude_native/test_claude_native_bridge.py::test_inject_user_message_buffer_failure_cleans_file_without_submitting
+          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_pastes_content_then_submits
+          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_buffer_failure_cleans_file_without_submitting
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
           --junitxml=isolation-buffer-routing.xml
 
@@ -868,8 +868,8 @@ jobs:
       - name: Claude chat paste routing and failure safety
         run: >-
           uv run pytest
-          tests/harnesses/claude_native/test_claude_native_bridge.py::test_inject_user_message_pastes_content_then_submits
-          tests/harnesses/claude_native/test_claude_native_bridge.py::test_inject_user_message_buffer_failure_cleans_file_without_submitting
+          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_pastes_content_then_submits
+          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_buffer_failure_cleans_file_without_submitting
           -n 0 -p no:cacheprovider -q
 
       - name: Windows command-line parsing helper
