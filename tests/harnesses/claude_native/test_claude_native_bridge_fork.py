@@ -56,6 +56,7 @@ def test_prompt_preparation_preserves_pending_approval_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """First-launch trust handling never types through a live approval wait."""
+    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", True)
     monkeypatch.setattr(claude_native_bridge, "_has_approval_wait", lambda _dir: True)
     monkeypatch.setattr(claude_native_bridge, "_capture_pane", lambda *args: _READY_PANE)
     send = Mock(side_effect=AssertionError("pending approval received a keystroke"))
@@ -73,6 +74,7 @@ def test_first_injection_does_not_escape_a_partially_rendered_startup_screen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A composer-less startup frame is not an established-pane overlay."""
+    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", True)
     bridge_dir = tmp_path / "bridge"
     write_tmux_target(
         bridge_dir,
@@ -110,6 +112,7 @@ def test_first_injection_confirms_the_exact_workspace_trust_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The host-selected workspace gate is accepted without a blind Escape."""
+    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", True)
     bridge_dir = tmp_path / "bridge"
     write_tmux_target(
         bridge_dir,

@@ -21,10 +21,10 @@ from fastapi import FastAPI
 from omnigent.errors import OmnigentError
 from omnigent.factory.beta import slack_link
 from omnigent.factory.beta.slack_link import SlackLinkBody
-from omnigent.factory.beta.store import WORKSPACE_SCOPE
+from omnigent.factory.beta.store import WORKSPACE_SCOPE, BetaClaimTakenError
 from omnigent.factory.project_settings import SqlAlchemyFactorySettingsStore
 from omnigent.factory.share_provider import SqlProjectShareProvider
-from omnigent.server.auth import LEVEL_MANAGE
+from omnigent.server.auth import LEVEL_MANAGE, LEVEL_READ
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
 from tests._helpers.statements import recorded_statements
 from tests.server.test_factory_beta import ALICE, BOB
@@ -447,6 +447,108 @@ async def test_a_claim_follows_its_link_through_unlink_and_project_delete(
         "channel_id": CHANNEL,
         "took_over": True,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "relationship",
+    [
+        # Guards owner guidance; missed because conflicts discarded the holder.
+        "owner",
+        # Guards shared-project guidance; missed because conflicts ignored access.
+        "member",
+        # Guards project and owner privacy; missed because a known holder looks safe to name.
+        "unrelated",
+        # Guards undecidable claims; missed because known holders were never distinguished.
+        "undecidable",
+    ],
+)
+async def test_slack_link_conflict_identifies_only_accessible_holders(
+    make: Any, db_uri: str, relationship: str
+) -> None:
+    from omnigent.db.beta_factory_models import SqlBetaFactoryDoc
+    from omnigent.db.db_models import current_workspace_id
+    from omnigent.factory.beta.kinds import DOC_KINDS
+
+    app, client, holder, _ = await make("factory", opted_in=True, people=True)
+    assert (await _link(client, holder)).status_code == 200
+    actor = ALICE if relationship == "owner" else BOB
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"X-Forwarded-Email": actor},
+    ) as caller:
+        target = (await caller.post("/v1/projects", json={"name": "Target"})).json()["id"]
+        app.state.factory.settings.update(target, actor_user_id=actor, changes={"enabled": True})
+        if relationship == "member":
+            entity = app.state.factory.project(holder)
+            SqlProjectShareProvider(db_uri).grant(entity, actor, LEVEL_READ, actor=ALICE)
+        if relationship == "undecidable":
+            with app.state.factory.beta._engine.begin() as connection:
+                connection.execute(
+                    sa.update(SqlBetaFactoryDoc)
+                    .where(
+                        SqlBetaFactoryDoc.workspace_id == current_workspace_id(),
+                        SqlBetaFactoryDoc.project_id == WORKSPACE_SCOPE,
+                        SqlBetaFactoryDoc.kind == DOC_KINDS[slack_link.CLAIM_KIND].code,
+                        SqlBetaFactoryDoc.doc_key == CHANNEL.encode(),
+                    )
+                    .values(payload=sa.type_coerce(b"damaged", sa.LargeBinary))
+                )
+        refused = await _link(caller, target)
+    assert refused.status_code == 409, refused.text
+    expected = {
+        "owner": (
+            "That Slack channel is linked to your project Board. "
+            "Open its Slack settings and unlink it there first."
+        ),
+        "member": (
+            "That Slack channel is linked to Board, owned by Alice. Ask Alice to unlink it first."
+        ),
+        "unrelated": (
+            "That Slack channel is linked to another project. A channel belongs to one "
+            "project, so unlink it there first."
+        ),
+        "undecidable": (
+            "That Slack channel is linked to another project. A channel belongs to one "
+            "project, so unlink it there first."
+        ),
+    }
+    body = refused.json()["error"]
+    assert body["message"] == expected[relationship]
+    # Only a member who can open the holder gets its link details; other errors keep their shape.
+    assert body.get("details") == (
+        {"holder_project": {"id": holder, "name": "Board"}} if relationship == "member" else None
+    )
+    if relationship == "undecidable":
+        assert set(body) == {"code", "message"}
+    if relationship in {"unrelated", "undecidable"}:
+        assert "Board" not in refused.text and holder not in refused.text
+        assert "Alice" not in refused.text and ALICE not in refused.text
+    if relationship == "undecidable":
+        with pytest.raises(BetaClaimTakenError) as conflict:
+            app.state.factory.beta.put_with_claim(
+                target,
+                slack_link.BINDING_KIND,
+                uuid.uuid4().hex,
+                {"v": 1, "channel_id": CHANNEL},
+                claim_kind=slack_link.CLAIM_KIND,
+            )
+        assert conflict.value.holder_project_id is None
+
+
+@pytest.mark.asyncio
+async def test_slack_link_conflict_names_the_owners_project_without_sign_in(make: Any) -> None:
+    """Guards the single-person server; missed because an unnamed owner looked unknown."""
+    app, client, holder, _ = await make("factory", opted_in=True)
+    assert (await _link(client, holder)).status_code == 200
+    target = (await client.post("/v1/projects", json={"name": "Target"})).json()["id"]
+    app.state.factory.settings.update(target, actor_user_id=None, changes={"enabled": True})
+    refused = await _link(client, target)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["message"].startswith(
+        "That Slack channel is linked to your project "
+    )
 
 
 @pytest.mark.asyncio
@@ -1041,6 +1143,81 @@ async def test_failed_unlink_holds_its_claim_until_retry(make: Any) -> None:
     assert (await client.delete(path)).status_code == 200
     assert _claim(app) is None
     assert app.state.scheduled_task_store.get(task.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scheduler_running", [True, False])
+async def test_unlink_leaves_a_long_run_history_to_a_running_scheduler(
+    make: Any, db_uri: str, scheduler_running: bool
+) -> None:
+    """With the persistent scheduler running, its purge clears a watcher's history, not Unlink."""
+    from unittest.mock import Mock
+
+    from omnigent.server.scheduled.dispatch_scheduler import PersistentTaskScheduler
+    from tests._helpers.statements import is_write_statement, recorded_statements
+
+    app, client, project, binding, task = await _manager(make)
+    if scheduler_running:
+        app.state.scheduled_task_scheduler = Mock(spec=PersistentTaskScheduler)
+    tasks = app.state.scheduled_task_store
+    runs = 500
+    for index in range(runs):
+        tasks.create_run(uuid.uuid4().hex, task.id, "succeeded", index)
+    page = tasks._deleted_task_purge_batch_size
+    with recorded_statements(db_uri) as statements:
+        unlinked = await client.delete(f"{_links(project)}/{binding['id']}")
+    assert unlinked.status_code == 200, unlinked.text
+    assert _claim(app) is None
+    run_deletes = [
+        sql
+        for sql in statements
+        if is_write_statement(sql)
+        and sql.lstrip().upper().startswith("DELETE FROM SCHEDULED_TASK_RUNS")
+    ]
+    if not scheduler_running:
+        # Nothing would purge it later, so Unlink drains the history itself, as before.
+        assert len(run_deletes) == runs // page
+        assert tasks.get(task.id) is None
+        return
+    # One purge page, one batched delete; on main the request purged every page.
+    assert len(run_deletes) == 1
+    assert tasks.get(task.id).state == "deleted"
+    assert len(tasks.list_runs(task.id, limit=runs)[0]) == runs - page
+
+    # The scheduler's existing deleted-task purge finishes the history, a page per pass.
+    cursor = None
+    for _ in range(runs // page + 2):
+        cursor = tasks.purge_deleted_tasks(after=cursor)
+        if tasks.get(task.id) is None:
+            break
+    assert tasks.get(task.id) is None
+    assert tasks.list_runs(task.id, limit=runs)[0] == []
+
+
+@pytest.mark.asyncio
+async def test_unlink_deferring_history_keeps_its_grant_cleanup_outcome(
+    make: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leaving history to the scheduler doesn't turn a grant cleanup failure into a 409."""
+    from unittest.mock import Mock
+
+    from omnigent.server.scheduled.dispatch_scheduler import PersistentTaskScheduler
+
+    app, client, project, binding, _task = await _manager(make)
+    app.state.scheduled_task_scheduler = Mock(spec=PersistentTaskScheduler)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("permission store unavailable")
+
+    # The permission store is down for every grant cleanup path.
+    permissions = app.state.factory.slack_manager_permissions
+    for method in ("delete_for_scheduled_task", "list_for_scheduled_task"):
+        monkeypatch.setattr(permissions, method, refuse)
+    unlinked = await client.delete(f"{_links(project)}/{binding['id']}")
+    assert unlinked.status_code == 200, unlinked.text
+    assert _claim(app) is None
+    audit = (await client.get(f"/v1/projects/{project}/slack/audit")).json()["data"]
+    assert "manager_removed_grant_cleanup_failed" in [event["action"] for event in audit]
 
 
 def _features(app: FastAPI, features: str) -> None:

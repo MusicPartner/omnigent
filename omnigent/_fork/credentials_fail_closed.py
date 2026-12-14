@@ -69,7 +69,7 @@ register(
         "omnigent.onboarding.provider_config",
         "resolve_secret",
         _resolve_secret,
-        "4e25d8437552b1c2",
+        "e6ba0b4d79999f4a",
         "refuse a secret reference that resolves to an empty value",
     )
 )

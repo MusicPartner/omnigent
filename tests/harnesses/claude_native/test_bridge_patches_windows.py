@@ -245,6 +245,7 @@ _TRUST_PANE = "\n".join(
 
 def _first_ready_wait(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Mock, list[dict[str, Any]]]:
     """The first-readiness wrapper around a recording original, with a recording gate."""
+    monkeypatch.setattr(bridge, "IS_WINDOWS", True)
     waits: list[dict[str, Any]] = []
     monkeypatch.setattr(
         bridge,
@@ -307,6 +308,26 @@ def test_first_ready_wait_runs_the_upstream_reclaim_otherwise(
     assert waits == []
 
 
+def test_off_windows_a_first_delivery_runs_the_upstream_reclaim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper, original, waits = _first_ready_wait(monkeypatch)
+    monkeypatch.setattr(bridge, "IS_WINDOWS", False)
+    reclaims = Mock()
+    monkeypatch.setattr(bridge, "_reclaim_and_wait_for_prompt", reclaims)
+
+    with windows_bridge.workspace_trust_allowed():
+        wrapper(tmp_path, "/tmp/sock", "main", timeout_s=30.0, ready_timeout_s=None)
+    windows_bridge.prepare_prompt_for_injection(tmp_path, "/tmp/sock", "main", timeout_s=30.0)
+
+    original.assert_called_once_with(
+        tmp_path, "/tmp/sock", "main", timeout_s=30.0, ready_timeout_s=None
+    )
+    reclaims.assert_not_called()
+    assert waits == []
+    assert not (tmp_path / windows_bridge.PROMPT_READY_FILE).exists()
+
+
 def test_first_ready_wait_records_no_marker_when_the_prompt_never_renders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -365,7 +386,8 @@ def test_capture_sends_nothing_while_an_approval_waits(
     assert sent == []
 
 
-def test_slash_commands_may_answer_the_trust_dialog() -> None:
+def test_slash_commands_may_answer_the_trust_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bridge, "IS_WINDOWS", True)
     seen: list[bool] = []
     wrapped = windows_bridge.wrap_allow_workspace_trust(
         lambda: seen.append(windows_bridge._TRUST_ALLOWED.get())
