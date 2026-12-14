@@ -3098,3 +3098,20 @@ MARKER_ENTRIES = (
         "has; the Windows runner owns Git through job objects instead",
     ),
 )
+# Windows sweep: runner environment filesystem confinement
+_ISOLATION = "tests/runner/test_filesystem_path_isolation_e2e.py::"
+_POSIX_ROOTED_PATH = (
+    "sends the POSIX absolute path /etc/...; a Windows runner refuses a root-relative path as "
+    "invalid_path before any reach check (tests/runner/test_fork_environment_filesystem_"
+    "confinement.py covers the Windows forms)"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_ISOLATION}{name}", "posix_only", _POSIX_ROOTED_PATH)
+        for name in (
+            "test_absolute_path_refused_when_the_environment_is_confined",
+            "test_absolute_path_served_when_the_environment_is_unconfined",
+        )
+    ),
+)
