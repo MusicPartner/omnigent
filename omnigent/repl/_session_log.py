@@ -158,12 +158,13 @@ def collect_log_files(log_paths: list[Path]) -> list[tuple[Path, str]]:
         if resolved in seen:
             continue
         seen.add(resolved)
-        arcname = str(Path(path.parent.name) / path.name)
+        # Archive names use forward slashes on every platform.
+        arcname = f"{path.parent.name}/{path.name}"
         if arcname in used_arcnames:
             # Extremely uncommon, but two explicit files can share
             # parent-dir + filename (e.g. temp dirs in tests). Keep
             # both by prefixing a stable ordinal.
-            arcname = str(Path(path.parent.name) / f"{len(used_arcnames):02d}-{path.name}")
+            arcname = f"{path.parent.name}/{len(used_arcnames):02d}-{path.name}"
         used_arcnames.add(arcname)
         files.append((path, arcname))
     return sorted(files, key=lambda item: item[1])
