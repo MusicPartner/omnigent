@@ -43,9 +43,11 @@ def _terminal_all(original: Any, module: Any) -> Any:
 
 
 def _ws_common_asyncio(original: Any, module: Any) -> Any:
+    from omnigent._fork.mux_proxies import _host_mux_is_windows
     from omnigent.native import windows_mux_shim
 
-    return windows_mux_shim.proxy_asyncio(original, lambda: bool(module.IS_WINDOWS))
+    # The same flag as mux_program(), so the argv head and this rewrite always agree.
+    return windows_mux_shim.proxy_asyncio(original, _host_mux_is_windows)
 
 
 def _claude_shutil(original: Any, module: Any) -> Any:
