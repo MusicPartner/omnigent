@@ -4,6 +4,7 @@
 import { attachmentFilename } from "./attachments";
 import type { UploadProgressListener } from "./host";
 import { authenticatedFetch } from "./identity";
+import { isWindowsAbsolutePath } from "./terminalPathWord";
 
 /** At most this many files are sent for one drop or paste, one after another. */
 export const TERMINAL_FILES_PER_GESTURE = 10;
@@ -111,7 +112,7 @@ export async function sendTerminalFile(
       } catch {
         staged = undefined;
       }
-      return typeof staged === "string" && staged.startsWith("/")
+      return typeof staged === "string" && (staged.startsWith("/") || isWindowsAbsolutePath(staged))
         ? { ok: true, path: staged }
         : UNCERTAIN;
     }

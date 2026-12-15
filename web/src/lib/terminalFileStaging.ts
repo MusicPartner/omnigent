@@ -6,7 +6,7 @@ import {
   TERMINAL_FILES_PER_GESTURE,
   type TerminalFileSent,
 } from "./terminalFilesApi";
-import { terminalPathsInput } from "./terminalPathWord";
+import { terminalStagedPathsInput } from "./terminalPathWord";
 
 /** Sends one file; see `sendTerminalFile`. */
 export type TerminalFileSender = (
@@ -101,6 +101,6 @@ export async function stageTerminalFiles(
     paths.push(answer.path);
     before += file.size;
   }
-  const input = terminalPathsInput(paths);
+  const input = terminalStagedPathsInput(paths);
   return input === null ? { kind: "unsafe-name", staged: paths.length } : { kind: "type", input };
 }
