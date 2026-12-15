@@ -124,6 +124,9 @@ def test_service_functions_route_by_platform(
     assert fake_system["run_key"].values == {}
 
 
+@pytest.mark.skipif(
+    not hasattr(subprocess, "CREATE_NO_WINDOW"), reason="Windows process creation flags"
+)
 def test_launcher_starts_the_service_entry_with_a_hidden_console(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
