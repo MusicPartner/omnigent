@@ -38,7 +38,9 @@ def fake_system(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, ob
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(windows_service, "is_windows", lambda: True)
     monkeypatch.setattr(
-        windows_service, "_start_host", lambda command, env: events.append(("start", command))
+        windows_service,
+        "start_hidden_host",
+        lambda server_url, env=None: events.append(("start", server_url or "")),
     )
     monkeypatch.setattr(windows_service, "_stop_running_hosts", lambda: events.append(("stop",)))
     return {"run_key": run_key, "events": events, "pythonw": str(python.parent / "pythonw.exe")}
@@ -63,7 +65,7 @@ def test_enable_writes_hidden_logon_command_and_starts_host(
         ]
     )
     assert "secret" not in command
-    assert events == [("stop",), ("start", command)]
+    assert events == [("stop",), ("start", "https://example.com")]
     assert installed.label == "OmnigentHost"
 
 
@@ -122,9 +124,41 @@ def test_service_functions_route_by_platform(
     assert fake_system["run_key"].values == {}
 
 
-def test_supervise_restarts_after_failure_until_clean_exit() -> None:
-    codes = iter([1, 2, 0])
-    delays: list[float] = []
+def test_launcher_starts_the_service_entry_with_a_hidden_console(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A host without any console gives every child it starts (psmux, shells, runners,
+    # harness CLIs) a window of its own; a hidden console is inherited instead.
+    python = tmp_path / "python" / "pythonw.exe"
+    python.parent.mkdir()
+    python.write_text("")
+    (python.parent / "python.exe").write_text("")
+    monkeypatch.setattr(windows_service.sys, "executable", str(python))
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "state"))
+    started: list[dict[str, object]] = []
 
-    assert windows_service.supervise(lambda: next(codes), sleep=delays.append) == 0
-    assert delays == [windows_service.RESTART_DELAY_SECONDS] * 2
+    def fake_popen(args: list[str], **kwargs: object) -> None:
+        started.append({"args": args, **kwargs})
+
+    monkeypatch.setattr(windows_service.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        windows_service.sys, "argv", ["launcher", "--server", "https://example.com"]
+    )
+
+    assert windows_service.main() == 0
+
+    [call] = started
+    assert call["args"] == [
+        str(python.parent / "python.exe"),
+        "-X",
+        "utf8",
+        "-P",
+        "-m",
+        "omnigent.host.service_entry",
+        "--server",
+        "https://example.com",
+    ]
+    flags = call["creationflags"]
+    assert flags & 0x0800_0000  # CREATE_NO_WINDOW: a hidden console, inherited by children
+    assert not flags & 0x0000_0008  # never DETACHED_PROCESS: no console at all
+    assert call["stdin"] is subprocess.DEVNULL

@@ -1,7 +1,7 @@
 """Start the Omnigent host at Windows logon through the per-user ``Run`` registry key.
 
-No admin rights, no console window (``pythonw``), no secrets in the stored command:
-the host reads its credentials from the user's Omnigent config at startup.
+No admin rights, no visible window (a ``pythonw`` launcher starts the host with a hidden
+console), no secrets in the stored command: the host reads its credentials at startup.
 """
 
 from __future__ import annotations
@@ -13,8 +13,7 @@ import os
 import platform
 import subprocess
 import sys
-import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,8 +23,7 @@ from omnigent.process_logging import data_dir
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE_NAME = "OmnigentHost"
 ENTRY_MODULE = "omnigent.host.windows_service"
-# Pause before restarting a host that exited with an error.
-RESTART_DELAY_SECONDS = 10.0
+HOST_ENTRY_MODULE = "omnigent.host.service_entry"
 _STOP_TIMEOUT_SECONDS = 5.0
 
 
@@ -92,41 +90,82 @@ def _service() -> WindowsHostService:
     )
 
 
-def _windowless_python() -> str:
-    """Return ``pythonw.exe`` next to the running interpreter, so no console opens."""
-    candidate = Path(sys.executable).with_name("pythonw.exe")
-    return str(candidate if candidate.exists() else sys.executable)
+def _python(name: str) -> Path:
+    """Return interpreter *name* next to the running one (``pythonw`` runs the launcher)."""
+    return Path(sys.executable).with_name(name)
+
+
+def _mode_args(server_url: str | None) -> list[str]:
+    return ["--server", server_url] if server_url else ["--local"]
 
 
 def logon_command(server_url: str | None) -> str:
-    """Return the command line stored in the ``Run`` key."""
-    mode = ["--server", server_url] if server_url else ["--local"]
-    return subprocess.list2cmdline([_windowless_python(), "-P", "-m", ENTRY_MODULE, *mode])
-
-
-def _start_host(command: str, environment: Mapping[str, str]) -> None:
-    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
-    subprocess.Popen(
-        command,
-        env=dict(environment),
-        creationflags=flags,
-        close_fds=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    """Return the ``Run`` key command: a windowless launcher that starts the host and exits."""
+    launcher = _python("pythonw.exe")
+    executable = launcher if launcher.exists() else Path(sys.executable)
+    return subprocess.list2cmdline(
+        [str(executable), "-P", "-m", ENTRY_MODULE, *_mode_args(server_url)]
     )
 
 
+def host_command(server_url: str | None) -> list[str]:
+    """Return the host command: upstream's service entry, on the console interpreter.
+
+    ``-X utf8`` matches the UTF-8 mode the ``omni`` CLI re-runs itself with.
+    """
+    console = _python("python.exe")
+    executable = console if console.exists() else Path(sys.executable)
+    return [
+        str(executable),
+        "-X",
+        "utf8",
+        "-P",
+        "-m",
+        HOST_ENTRY_MODULE,
+        *_mode_args(server_url),
+    ]
+
+
+def start_hidden_host(
+    server_url: str | None, environment: Mapping[str, str] | None = None
+) -> None:
+    """Start the host with a hidden console, as the desktop app does, and return.
+
+    The host's children (runners, psmux, shells, harness CLIs) inherit that hidden console;
+    a host without any console would give each of them a window of its own.
+    """
+    log_path = _service().log_path
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+    with open(log_path, "ab") as log:
+        subprocess.Popen(
+            host_command(server_url),
+            env=None if environment is None else dict(environment),
+            creationflags=flags,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        )
+
+
 def _stop_running_hosts() -> None:
-    """Stop host processes started by this service, with their runner children."""
+    """Stop hosts this service started (launcher or service entry), with their children.
+
+    Hosts started by the desktop app or by hand run ``host --server`` and are left alone.
+    """
     import psutil
 
     own_pid = os.getpid()
     victims: list[psutil.Process] = []
     for proc in psutil.process_iter(["pid", "cmdline"]):
-        if proc.info["pid"] != own_pid and ENTRY_MODULE in (proc.info["cmdline"] or []):
+        cmdline = proc.info["cmdline"] or []
+        if proc.info["pid"] != own_pid and (
+            ENTRY_MODULE in cmdline or HOST_ENTRY_MODULE in cmdline
+        ):
             victims.append(proc)
-            victims.extend(proc.children(recursive=True))
+            with contextlib.suppress(psutil.Error):
+                victims.extend(proc.children(recursive=True))
     for proc in victims:
         with contextlib.suppress(psutil.Error):
             proc.terminate()
@@ -157,7 +196,7 @@ def enable(server_url: str | None, *, environment: Mapping[str, str]) -> Windows
     except OSError as exc:
         raise _error(f"Cannot write the Windows logon entry: {exc}") from exc
     _stop_running_hosts()
-    _start_host(command, environment)
+    start_hidden_host(server_url, environment)
     return _service()
 
 
@@ -171,35 +210,15 @@ def disable() -> WindowsHostService:
     return _service()
 
 
-def _redirect_output_to_log() -> None:
-    """Send stdout and stderr to the service log; ``pythonw`` has no console."""
-    log_path = _service().log_path
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log = open(log_path, "a", buffering=1, encoding="utf-8")  # noqa: SIM115
-    os.dup2(log.fileno(), 1)
-    os.dup2(log.fileno(), 2)
-    sys.stdout = sys.stderr = log
-
-
-def supervise(run: Callable[[], int], *, sleep: Callable[[float], Any] = time.sleep) -> int:
-    """Run the host, restarting it after a failure; a clean exit ends the service."""
-    while run() != 0:
-        sleep(RESTART_DELAY_SECONDS)
-    return 0
-
-
 def main() -> int:
-    """Entry point of the logon-started host."""
-    from omnigent.host.service_entry import run
-
-    parser = argparse.ArgumentParser(description="Omnigent host logon service")
+    """Logon entry: start the hidden host and exit; that host exits if another one runs."""
+    parser = argparse.ArgumentParser(description="Omnigent host logon launcher")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--server")
     mode.add_argument("--local", action="store_true")
     args = parser.parse_args()
-    server = "" if args.local else args.server
-    _redirect_output_to_log()
-    return supervise(lambda: run(server))
+    start_hidden_host(None if args.local else args.server)
+    return 0
 
 
 if __name__ == "__main__":
