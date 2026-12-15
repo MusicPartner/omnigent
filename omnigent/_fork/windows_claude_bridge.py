@@ -358,7 +358,7 @@ register(
         _BRIDGE,
         "ensure_claude_workspace_trusted",
         _ensure_workspace_trusted,
-        "0b78a45ab0df7f86",
+        "c176d5c808107768",
         "serialise trust writes so concurrent starts keep every --add-dir entry",
     )
 )
