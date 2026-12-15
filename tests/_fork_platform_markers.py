@@ -43,6 +43,16 @@ _WINDOWS_CODEX_STOP = (
     "(covered by tests/runner/test_native_interrupt_runner_fork.py)"
 )
 
+_STAGING_WINDOWS_TESTS = "tests/terminals/test_file_staging_windows.py"
+_STAGING_MODE_BITS = (
+    f"asserts POSIX mode bits, chmod or os.mkdir; Windows form in {_STAGING_WINDOWS_TESTS}"
+)
+_STAGING_SUPPORTED = "Windows stages terminal files through handle-relative opens"
+_STAGING_SYMLINKS = (
+    f"needs symlink privilege or a rename of a held directory; junction form in "
+    f"{_STAGING_WINDOWS_TESTS}"
+)
+
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
         "tests/runner/test_app_sessions_native_events_lifecycle.py::"
@@ -1328,6 +1338,116 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "Windows names an ACP execute request PowerShell "
         "(covered by tests/inner/test_acp_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_stages_a_private_file_in_a_fresh_drop_dir",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_a_shared_writable_anchor",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_an_anchor_owned_by_someone_else",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_a_lower_level_others_can_read",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_removal_a_terminal_blocks_leaves_entries_and_logs_no_name",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_a_staging_dir_the_terminal_made_read_only_refuses_rather_than_raising",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_a_full_disk_while_making_a_level_refuses",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/runner/test_terminal_files.py::test_stages_a_private_file_and_answers_its_path",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/server/routes/test_terminal_files_route.py::test_stages_the_file_on_the_terminals_host_and_answers_its_path",
+        "posix_only",
+        _STAGING_MODE_BITS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_on_windows",
+        "posix_only",
+        _STAGING_SUPPORTED,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_where_any_posix_primitive_is_missing",
+        "posix_only",
+        _STAGING_SUPPORTED,
+    ),
+    MarkerEntry(
+        "tests/runner/test_terminal_files.py::test_refuses_on_windows",
+        "posix_only",
+        _STAGING_SUPPORTED,
+    ),
+    MarkerEntry(
+        "tests/runner/test_terminal_files.py::test_a_runner_without_posix_file_primitives_starts_and_says_files_are_unavailable",
+        "posix_only",
+        _STAGING_SUPPORTED,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_a_symlinked_anchor",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_the_anchor_check_refuses_what_staging_would_and_creates_nothing",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_a_symlinked_lower_level",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_refuses_when_the_name_appears_before_the_create",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_a_level_swapped_for_a_link_before_the_create_writes_nothing_outside",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_an_anchor_swapped_after_its_check_refuses_and_leaves_nothing",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_removal_unlinks_a_swapped_in_link_and_never_follows_it",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/terminals/test_file_staging.py::test_removal_of_a_drop_dir_swapped_for_a_link_leaves_its_target",
+        "posix_only",
+        _STAGING_SYMLINKS,
+    ),
+    MarkerEntry(
+        "tests/server/routes/test_terminal_files_route.py::test_a_data_dir_staging_would_refuse_is_refused_at_the_probe",
+        "posix_only",
+        _STAGING_SYMLINKS,
     ),
 )
 

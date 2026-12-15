@@ -259,7 +259,10 @@ def _private_attributes(kernel, security, user: str, *, directory: bool):
         kernel.LocalFree(descriptor)
 
 
-def _validate_security(kernel, security, handle, user: str, *, cache: bool) -> None:
+def _validate_security(
+    kernel, security, handle, user: str, *, cache: bool, any_access: bool = False
+) -> None:
+    """Refuse an untrusted owner or grant; *any_access* also refuses read-only grants."""
     owner, dacl, descriptor = w.LPVOID(), w.LPVOID(), w.LPVOID()
     error = security.GetSecurityInfo(
         handle, 1, 5, ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(descriptor)
@@ -292,7 +295,7 @@ def _validate_security(kernel, security, handle, user: str, *, cache: bool) -> N
             if kind == 1 or flags & 8:
                 continue
             rights = ctypes.c_uint32.from_address(address + 4).value
-            mutation = 0x500D0156 if cache else 0x500D0152
+            mutation = 0xFFFFFFFF if any_access else 0x500D0156 if cache else 0x500D0152
             if (
                 rights & mutation
                 and _sid_text(kernel, security, address + 8) not in trusted_grants

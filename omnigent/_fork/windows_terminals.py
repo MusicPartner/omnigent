@@ -160,3 +160,33 @@ for _attr, _factory, _fingerprint in (
             "record the owner's creation time so a reused Windows PID is not taken for the owner",
         )
     )
+
+
+def _file_staging(windows_name: str) -> Any:
+    def factory(original: Any, module: Any) -> Any:
+        from omnigent.terminals import windows_file_staging
+
+        return windows_file_staging.route(original, getattr(windows_file_staging, windows_name))
+
+    return factory
+
+
+for _attr, _windows_name, _fingerprint in (
+    ("staging_supported", "staging_supported", "83ee7fd46cd273db"),
+    ("_open_anchor", "open_anchor", "e2fff82741645f74"),
+    ("_open_level", "open_level", "dcc305c31b81f6a5"),
+    ("_write", "write", "7c12234f740b386a"),
+    ("_regular_bytes", "regular_bytes", "be7925af9be7c5a6"),
+    ("_listed_keys", "listed_keys", "57bee3ad061f19ba"),
+    ("_remove_area", "remove_area", "18f3293cb66ff871"),
+    ("TerminalFileStaging.discard", "discard", "b5f9cdc98159db4b"),
+):
+    register(
+        Patch(
+            "omnigent.terminals.file_staging",
+            _attr,
+            _file_staging(_windows_name),
+            _fingerprint,
+            "stage terminal files on Windows with handle-relative no-follow opens",
+        )
+    )

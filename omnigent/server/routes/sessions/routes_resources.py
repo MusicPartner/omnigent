@@ -5165,7 +5165,8 @@ def register_resources_routes(
             path = resp.json().get("path")
         except (ValueError, AttributeError):
             path = None
-        if not isinstance(path, str) or not path.startswith("/"):
+        # A Windows runner answers a drive or UNC path.
+        if not isinstance(path, str) or not (path.startswith("/") or ntpath.isabs(path)):
             raise refused(502, "failed")
         return {"path": path}
 
