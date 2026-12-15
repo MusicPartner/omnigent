@@ -48,6 +48,14 @@ def _contains(repository_root: Path, sha: str, head: str) -> bool:
     )
 
 
+def _commit_time(repository_root: Path, sha: str) -> int:
+    return int(
+        subprocess.check_output(
+            ["git", "log", "-1", "--format=%ct", sha], cwd=repository_root, text=True
+        )
+    )
+
+
 def _pinned_fixture_exists(sha: str) -> bool:
     path = fixture_path_for(sha)
     return path.is_file() and _read_fixture(path).get("baselineSha") == sha
@@ -61,14 +69,22 @@ def upstream_baseline(
     A target without its own pinned fixture follows upstream from the profile's previous release.
     """
     profiles = json.loads(profiles_path.read_text(encoding="utf-8"))["profiles"]
-    for profile in reversed(profiles):
-        target = profile["targetStableSHA"]
-        if not _contains(repository_root, target, head):
-            continue
-        if _pinned_fixture_exists(target):
-            return UpstreamBaseline(target, target)
-        return UpstreamBaseline(target, profile["previousStableSHA"])
-    raise PlatformMarkerAuditError("The checkout contains no release profile target.")
+    contained = [
+        profile
+        for profile in reversed(profiles)
+        if _contains(repository_root, profile["targetStableSHA"], head)
+    ]
+    if not contained:
+        raise PlatformMarkerAuditError("The checkout contains no release profile target.")
+    # Release tags sit on bump commits later tags do not contain, so order by commit time: a
+    # rolling target listed last can be older than a newer release the checkout also contains.
+    newest = max(
+        contained, key=lambda profile: _commit_time(repository_root, profile["targetStableSHA"])
+    )
+    target = newest["targetStableSHA"]
+    if _pinned_fixture_exists(target):
+        return UpstreamBaseline(target, target)
+    return UpstreamBaseline(target, newest["previousStableSHA"])
 
 
 def _test_functions(tree: ast.AST) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:

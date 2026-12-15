@@ -26,10 +26,12 @@ const inputs = {
   V024_PLATFORM_MARKER_BASELINE_SHA: "0814a5599d516862ab6e1bfd5e5c09a31f76c559",
   V025_ISOLATION_SOURCE_SHA: "00e7d36899c59a894a68f3b99f0da2910c546ed9",
   V025_PLATFORM_MARKER_BASELINE_SHA: "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
+  V026_ISOLATION_SOURCE_SHA: "55e6bd28a0e135fcf63a9b2bef6f095103022745",
+  V026_PLATFORM_MARKER_BASELINE_SHA: "b966114f344ebe80bc5d5315fbd42f97a2571905",
 };
 const candidateSHA = "96ee061d690a26ef37f9d432a98231105fa68d9f";
 
-test("version-1 profiles preserve the existing release baseline meanings and the v0.23, v0.24, v0.25 and rolling profiles", () => {
+test("version-1 profiles preserve the existing release baseline meanings and the v0.23, v0.24, v0.25, v0.26 and rolling profiles", () => {
   assert.deepEqual(validateReleaseProfiles(profiles), profiles);
   const resolved = profiles.profiles.map((profile) =>
     resolveReleaseProfile(profiles, inputs, {
@@ -74,6 +76,11 @@ test("version-1 profiles preserve the existing release baseline meanings and the
       {
         id: "v0.25-integration",
         baselineSHA: inputs.V025_ISOLATION_SOURCE_SHA,
+        baselineCheck: "ancestor",
+      },
+      {
+        id: "v0.26-integration",
+        baselineSHA: inputs.V026_ISOLATION_SOURCE_SHA,
         baselineCheck: "ancestor",
       },
       // The nightly merge moves this baseline; follow-rolling-upstream.test.mjs covers its value.

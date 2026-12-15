@@ -35,6 +35,9 @@ V024_ISOLATION_SOURCE = "5a14531b226016f0dcaaf5d07593b85a9d0481f0"
 V025_BRANCH = "windows-parity/v0.25-integration"
 V025_MARKER_BASELINE = "19841e21189790ff0b3608f6c4d9d3366e3be7ee"
 V025_ISOLATION_SOURCE = "00e7d36899c59a894a68f3b99f0da2910c546ed9"
+V026_BRANCH = "windows-parity/v0.26-integration"
+V026_MARKER_BASELINE = "b966114f344ebe80bc5d5315fbd42f97a2571905"
+V026_ISOLATION_SOURCE = "55e6bd28a0e135fcf63a9b2bef6f095103022745"
 RUNNER_PINS = {"ubuntu-latest": "ubuntu-24.04", "windows-latest": "windows-2025"}
 # The one branch rule every fork gate uses; it also holds on pull requests (base branch).
 BRANCH_GATE = "startsWith(github.base_ref || github.ref_name, 'windows-parity/')"
@@ -53,7 +56,7 @@ def _normalize_workflow(value):
         return [
             _normalize_workflow(item)
             for item in value
-            if item not in (V023_BRANCH, V024_BRANCH, V025_BRANCH)
+            if item not in (V023_BRANCH, V024_BRANCH, V025_BRANCH, V026_BRANCH)
         ]
     if isinstance(value, str):
         value = RUNNER_PINS.get(value, value).replace(BRANCH_GATE, _ISOLATION_GATE)
@@ -132,7 +135,7 @@ def _profile(profile_id: str) -> dict:
 
 def test_upstream_baseline_is_the_newest_profile_target_the_checkout_contains() -> None:
     # Release targets keep their pinned fixtures even when a newer rolling profile exists.
-    for release in (V024_MARKER_BASELINE, V025_MARKER_BASELINE):
+    for release in (V024_MARKER_BASELINE, V025_MARKER_BASELINE, V026_MARKER_BASELINE):
         assert _audit.upstream_baseline(ROOT, head=release) == _audit.UpstreamBaseline(
             release, release
         )
@@ -150,6 +153,7 @@ def test_upstream_baseline_is_the_newest_profile_target_the_checkout_contains() 
         pytest.param(V023_MARKER_BASELINE, "platform-markers.0339.json", "0814", id="v0.23"),
         pytest.param(V024_MARKER_BASELINE, "platform-markers.0814.json", "0339", id="v0.24"),
         pytest.param(V025_MARKER_BASELINE, "platform-markers.1984.json", "0339", id="v0.25"),
+        pytest.param(V026_MARKER_BASELINE, "platform-markers.b966.json", "1984", id="v0.26"),
     ],
 )
 def test_audit_selects_the_fixture_matching_each_baseline_sha(
@@ -288,6 +292,36 @@ def test_v025_profile_inputs_and_gates_mirror_the_v024_branch() -> None:
     # The v0.25 candidate expands no contract node, so it keeps the exact diff.
     assert "V025" not in node_step["run"]
     assert not _compare_nodes_fixture(V025_MARKER_BASELINE).exists()
+
+
+def test_v026_profile_inputs_and_gates_mirror_the_v025_branch() -> None:
+    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
+    assert manifest["V026_ISOLATION_SOURCE_SHA"] == V026_ISOLATION_SOURCE
+    assert manifest["V026_PLATFORM_MARKER_BASELINE_SHA"] == V026_MARKER_BASELINE
+    assert _profile("v0.26-integration") == {
+        "id": "v0.26-integration",
+        "ref": f"refs/heads/{V026_BRANCH}",
+        "previousStableSHA": V025_MARKER_BASELINE,
+        "targetStableSHA": V026_MARKER_BASELINE,
+        "baselineInput": "V026_ISOLATION_SOURCE_SHA",
+        "verificationMode": "ancestor",
+    }
+
+    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    _assert_gates_use_the_branch_rule(raw)
+    steps = raw["jobs"]["terminal-preparation-contracts"]["steps"]
+    audit_step = next(
+        step
+        for step in steps
+        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
+    )
+    assert 'marker_baseline="$V026_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
+    node_step = next(
+        step for step in steps if step.get("name") == "Verify the same contract nodes"
+    )
+    # The v0.26 candidate expands no contract node, so it keeps the exact diff.
+    assert "V026" not in node_step["run"]
+    assert not _compare_nodes_fixture(V026_MARKER_BASELINE).exists()
 
 
 _compare_nodes = _load_script("compare_contract_nodes", "compare-contract-nodes.py")
@@ -1249,22 +1283,11 @@ def test_a_posix_marker_may_live_in_the_fork_plugin_but_not_nowhere() -> None:
 
 
 # Fork-added tests that no CI job runs on purpose, with the reason.
-_CHERRY_PICKED_UPSTREAM = (
-    "upstream test that arrived with a cherry-picked upstream fix, newer than the pinned "
-    "baseline; upstream CI runs it and the next integration makes it part of the baseline"
-)
 _MANUAL_FORK_TESTS = {
     "tests/e2e_ui/windows/test_psmux_terminal_evidence.py": "writes browser evidence, gated by "
     "OMNIGENT_WINDOWS_EVIDENCE",
     "tests/terminals/test_real_claude_windows_capture.py": "needs an installed claude.exe, gated "
     "by OMNIGENT_REAL_CLAUDE_EXE",
-    "tests/e2e/test_runner_tunnel_rate_limit_messages_e2e.py": "upstream end-to-end test newer "
-    "than the pinned baseline; the orchestrator runs it after merging",
-    "tests/e2e/test_host_tunnel_rate_limit_backoff.py": _CHERRY_PICKED_UPSTREAM,
-    "tests/e2e/test_runner_tunnel_rate_limit_backoff.py": _CHERRY_PICKED_UPSTREAM,
-    "tests/e2e/test_running_sub_agent_restore_e2e.py": _CHERRY_PICKED_UPSTREAM,
-    "tests/server/integration/test_session_create_runner_notify.py": _CHERRY_PICKED_UPSTREAM,
-    "tests/server/test_opentelemetry_api_dependency.py": _CHERRY_PICKED_UPSTREAM,
 }
 # Directories the broader Windows sweep runs whole.
 _SWEPT_TEST_DIRECTORIES = ("tests/inner/", "tests/runtime/harnesses/")

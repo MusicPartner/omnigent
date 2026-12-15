@@ -51,6 +51,14 @@
       "verificationMode": "ancestor"
     },
     {
+      "id": "v0.26-integration",
+      "ref": "refs/heads/windows-parity/v0.26-integration",
+      "previousStableSHA": "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
+      "targetStableSHA": "b966114f344ebe80bc5d5315fbd42f97a2571905",
+      "baselineInput": "V026_ISOLATION_SOURCE_SHA",
+      "verificationMode": "ancestor"
+    },
+    {
       "id": "rolling-upstream",
       "ref": "refs/heads/windows-parity/rolling-upstream",
       "previousStableSHA": "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
