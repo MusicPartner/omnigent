@@ -1326,6 +1326,80 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     ),
     # Rolling merge 2026-12-15: upstream behaviour that differs on Windows by design.
     MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::test_history_reload_replays_the_reference_line",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_large_text_upload_reaches_a_sandbox_that_shows_the_uploads_folder",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_large_text_upload_reaches_the_model_as_a_workspace_file",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_non_utf8_text_upload_is_written_as_the_text_the_model_would_read",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_resumed_client_delivers_an_upload_sent_after_tool_history",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_resumed_client_delivers_only_the_new_upload",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_single_line_upload_needs_a_shell_to_be_read_in_parts[True-input_text]",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::test_text_upload_budget_boundary[over-budget]",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_text_upload_budget_boundary[together-over-budget]",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_claude_sdk_executor.py::"
+        "test_upload_with_unsafe_filename_is_delivered_under_a_safe_name",
+        "posix_only",
+        "large text uploads stay inline on Windows: no no-follow write primitives for the "
+        "workspace uploads folder (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_genie_executor.py::TestConfigOverridesInFile::"
+        "test_session_skills_come_from_its_own_home[codex]",
+        "posix_only",
+        "fakes the home through HOME; Windows reads USERPROFILE, so the user's real skills appear",
+    ),
+    MarkerEntry(
         "tests/inner/test_native_attachments.py::"
         "test_workspace_attachment_lands_in_uploads_folder_and_leaves_git_clean",
         "posix_only",
