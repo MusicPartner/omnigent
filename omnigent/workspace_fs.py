@@ -33,7 +33,6 @@ search, and file content work identically in both modes.
 from __future__ import annotations
 
 import base64
-import bisect
 import mimetypes
 import os
 import re
@@ -395,10 +394,8 @@ class WorkspaceReader:
         :raises WorkspaceReaderError: 404 when ``path`` is not a readable directory.
         """
         resolved = self._resolve(path)
-        entries = self._list_entries(path, resolved)
-        # Ids sort like names (one shared parent), so the cursor needn't still exist.
-        start = bisect.bisect_right([e["id"] for e in entries], after) if after else 0
-        page = entries[start : start + limit]
+        entries = self._list_entries(path, resolved, after=after, limit=limit + 1)
+        page = entries[:limit]
         if collapse_single_child_directories:
             for entry in page:
                 child = resolved / entry["name"]
@@ -411,7 +408,7 @@ class WorkspaceReader:
             data=page,
             first_id=page[0]["id"] if page else None,
             last_id=page[-1]["id"] if page else None,
-            has_more=start + limit < len(entries),
+            has_more=len(entries) > limit,
         )
 
     def read_file_bytes(self, path: str) -> FileBytes:
@@ -517,12 +514,22 @@ class WorkspaceReader:
             "has_more": page.has_more,
         }
 
-    def _list_entries(self, rel: str, resolved: Path) -> list[ListedEntry]:
+    def _list_entries(
+        self,
+        rel: str,
+        resolved: Path,
+        *,
+        after: str | None = None,
+        limit: int | None = None,
+    ) -> list[ListedEntry]:
         """List a resolved directory's entries in name order.
 
         Classifies entries by target type (follows symlinks) and skips
         per-entry ``OSError`` (e.g. a broken symlink) so one bad entry
         does not fail the listing — matching the runner's ``list_dir``.
+
+        :param after: Skip entry ids through this cursor before reading metadata.
+        :param limit: Stop after this many readable entries, when given.
         """
         validated = _validate_path(rel) if rel else ""
         entries: list[ListedEntry] = []
@@ -539,9 +546,13 @@ class WorkspaceReader:
                 continue
             # Workspace paths use "/" on every host, as the leaf paths below do.
             child_rel = f"{validated}/{name}" if validated else name
+            if after and child_rel <= after:
+                continue
             entry = _describe_entry(resolved / name, name, child_rel)
             if entry is not None:
                 entries.append(entry)
+                if limit is not None and len(entries) >= limit:
+                    break
         return entries
 
     def _read_file(

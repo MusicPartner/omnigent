@@ -57,7 +57,7 @@ register(
         "omnigent.server.routes._sessions.orchestration",
         "_resolve_elicitation",
         _resolve_elicitation,
-        "704b7d14b97424d9",
+        "4586d170e68fb86d",
         "drop a request_secret answer from the stored verdicts",
     )
 )

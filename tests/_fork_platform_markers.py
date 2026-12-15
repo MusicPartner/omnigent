@@ -1302,8 +1302,80 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
         "tests/inner/test_copilot_executor.py::test_permission_policy_input_name_and_args",
         "posix_only",
-        "Windows names a Copilot shell request PowerShell and adds its command "
+        "Windows names a Copilot shell request PowerShell "
         "(covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::test_native_permission_policy_normalizes_arguments",
+        "posix_only",
+        "Windows names a Copilot shell request PowerShell "
+        "(covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::test_native_write_path_normalization",
+        "posix_only",
+        "expects native separators for paths outside the worktree; Windows policies get the "
+        "'/' form (covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::"
+        "test_invalid_native_requests_rejected_before_policy_and_approval",
+        "posix_only",
+        "refuses 'dir\\target.txt'; on Windows a backslash is the separator Copilot uses "
+        "(covered by tests/inner/test_copilot_executor_windows.py)",
+    ),
+    # Rolling merge 2026-12-15: upstream behaviour that differs on Windows by design.
+    MarkerEntry(
+        "tests/inner/test_native_attachments.py::"
+        "test_workspace_attachment_lands_in_uploads_folder_and_leaves_git_clean",
+        "posix_only",
+        "Windows has no no-follow write primitives, so large text uploads stay inline "
+        "instead of being saved to the workspace (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_native_attachments.py::"
+        "test_workspace_attachment_drops_leading_dots_so_sandboxes_show_it",
+        "posix_only",
+        "Windows has no no-follow write primitives, so large text uploads stay inline "
+        "instead of being saved to the workspace (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_native_attachments.py::"
+        "test_unnamed_workspace_attachment_keeps_one_name_per_content",
+        "posix_only",
+        "Windows has no no-follow write primitives, so large text uploads stay inline "
+        "instead of being saved to the workspace (missing Windows feature)",
+    ),
+    MarkerEntry(
+        "tests/inner/test_native_attachments.py::"
+        "test_workspace_attachment_reference_line_opens_with_the_attached_marker",
+        "posix_only",
+        "builds the reference line from the POSIX path /repo, which Windows renders as \\repo",
+    ),
+    MarkerEntry(
+        "tests/inner/test_native_attachments.py::"
+        "test_attachments_are_not_written_without_no_follow_primitives",
+        "posix_only",
+        "Windows places attachments through non-reparse handles instead of the removed "
+        "primitives (covered by tests/inner/test_windows_attachments.py)",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_hook.py::"
+        "test_mcp_elicitation_hook_forwards_form_and_returns_verdict",
+        "posix_only",
+        "reads the POSIX hook command; Windows rewrites the Elicitation hook to argv form, "
+        "and the hook itself answers the same on Windows",
+    ),
+    MarkerEntry(
+        "tests/test_workspace_fs.py::test_list_directory_stats_only_the_page_and_one_lookahead",
+        "posix_only",
+        "expects native separators in nested entry ids; the fork lists '/' on every host",
+    ),
+    MarkerEntry(
+        "tests/onboarding/test_harness_readiness.py::"
+        "test_genie_readiness_honors_the_genie_path_override[True-True]",
+        "posix_only",
+        "uses a #!/bin/sh script as the genie binary, which Windows cannot run",
     ),
     MarkerEntry(
         "tests/inner/test_acp_executor.py::test_extract_tool_call_prefers_title",
@@ -1314,7 +1386,7 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
         "tests/inner/test_copilot_executor.py::test_permission_policy_deny_rejects_native_tool",
         "posix_only",
-        "Windows names a Copilot shell request PowerShell and adds its command "
+        "Windows names a Copilot shell request PowerShell "
         "(covered by tests/inner/test_copilot_executor_windows.py)",
     ),
     MarkerEntry(

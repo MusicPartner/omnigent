@@ -347,10 +347,6 @@ TRIGGER_SERVICE_NAMES = (
 )
 # A task doesn't record its template, so, like the web form (``isTriggerPrompt`` in
 # web/src/components/scheduled/triggerTemplates.ts), recognize the opening sentence.
-_TRIGGER_PROMPT_OPENINGS = tuple(
-    f"This automation watches {source} and starts one Omnigent session"
-    for source in TRIGGER_SERVICE_NAMES
-)
 # The trigger form saves its state as the prompt's first line; the model never sees it.
 # Keep in sync with TRIGGER_HEADER_PATTERN in web/src/components/scheduled/triggerTemplates.ts.
 _TRIGGER_HEADER = re.compile(r"<!-- omnigent-trigger v\d+ [^\n]* -->\n")
@@ -425,7 +421,20 @@ def strip_trigger_header(prompt: str) -> str:
 
 def is_trigger_prompt(prompt: str) -> bool:
     """Whether ``prompt`` was rendered from a trigger template, by its opening sentence."""
-    return strip_trigger_header(prompt).startswith(_TRIGGER_PROMPT_OPENINGS)
+    return trigger_service_name(prompt) is not None
+
+
+def trigger_service_name(prompt: str) -> str | None:
+    """The service named by a trigger-template prompt, without exposing its rules."""
+    body = strip_trigger_header(prompt)
+    return next(
+        (
+            source
+            for source in TRIGGER_SERVICE_NAMES
+            if body.startswith(f"This automation watches {source} and starts one Omnigent session")
+        ),
+        None,
+    )
 
 
 def fits_reminder(task: ScheduledTask) -> bool:

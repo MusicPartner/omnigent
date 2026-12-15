@@ -152,7 +152,7 @@ for _attr, _factory, _fp, _why in (
     (
         "_populate_codex_home_config",
         _populate_codex_home,
-        "8b017e8eb2336f86",
+        "e7a53200113d16a1",
         "sync credentials and junction shared dirs where Windows cannot create a symlink",
     ),
 ):

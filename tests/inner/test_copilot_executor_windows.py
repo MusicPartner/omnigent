@@ -41,26 +41,18 @@ async def test_windows_native_powershell_reaches_copilot_child(
     await ex.close()
 
 
-@pytest.mark.parametrize(
-    ("is_windows", "expected"),
-    [
-        (
-            True,
-            ("PowerShell", {"kind": "shell", "fullCommandText": "$n = 3", "command": "$n = 3"}),
-        ),
-        (False, ("shell", {"kind": "shell", "fullCommandText": "$n = 3"})),
-    ],
-)
+@pytest.mark.parametrize(("is_windows", "expected_name"), [(True, "PowerShell"), (False, "shell")])
 def test_copilot_shell_request_reaches_policies_as_powershell(
-    monkeypatch: pytest.MonkeyPatch, is_windows: bool, expected: tuple[str, dict[str, str]]
+    monkeypatch: pytest.MonkeyPatch, is_windows: bool, expected_name: str
 ) -> None:
-    """Shell policies read ``command``; Copilot sends ``fullCommandText`` and runs PowerShell."""
+    """The Copilot CLI runs shell commands with PowerShell on Windows."""
     from omnigent import _platform
     from omnigent.inner.copilot_executor import _permission_policy_input
     from tests.inner.test_copilot_executor import _perm_request
 
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
 
+    expected = (expected_name, {"kind": "shell", "fullCommandText": "$n = 3", "command": "$n = 3"})
     assert _permission_policy_input(_perm_request("shell", fullCommandText="$n = 3")) == expected
     assert _permission_policy_input(_perm_request("mcp", tool_name="fetch")) == (
         "fetch",
@@ -88,3 +80,47 @@ def test_copilot_shell_variables_are_not_asked_but_deletes_are_denied(
     assert allowed is None or allowed["result"] == "ALLOW"
     denied = verdict("Remove-Item -Recurse -Force C:\\")
     assert isinstance(denied, dict) and denied["result"] == "DENY"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+async def test_copilot_windows_write_paths_reach_policies_relative_to_the_worktree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Copilot names Windows write targets with backslashes; policies see the same paths."""
+    from tests.inner.test_copilot_executor import _perm_request, _verdict
+
+    _install_fake_copilot(monkeypatch)
+    root = tmp_path / "worktree"
+    root.mkdir()
+    executor = CopilotExecutor(cwd=str(root), github_token="test-token")
+    seen: list[str] = []
+
+    async def evaluate(phase: str, event: dict[str, dict[str, str]]) -> object:
+        seen.append(event["arguments"]["path"])
+        return _verdict("POLICY_ACTION_ALLOW")
+
+    executor._policy_evaluator = evaluate
+    outside = tmp_path / "outside.txt"
+    cases = [
+        (str(root / "src" / "a.py"), "src/a.py"),
+        ("src\\b.py", "src/b.py"),
+        (str(outside), outside.resolve().as_posix()),
+    ]
+    for path, expected in cases:
+        decision = await executor._on_permission_request(_perm_request("write", fileName=path), {})
+        assert decision.kind == "approve-once"
+        assert seen[-1] == expected
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+@pytest.mark.parametrize("path", ["\\\\192.0.2.1\\share\\x.txt", "//192.0.2.1/share/x.txt"])
+async def test_copilot_windows_unc_write_paths_are_refused_before_resolving(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
+    """Resolving a UNC path would contact its host before any policy runs."""
+    from tests.inner.test_copilot_executor import _perm_request
+
+    _install_fake_copilot(monkeypatch)
+    executor = CopilotExecutor(cwd=str(tmp_path), github_token="test-token")
+    decision = await executor._on_permission_request(_perm_request("write", fileName=path), {})
+    assert decision.kind == "reject"

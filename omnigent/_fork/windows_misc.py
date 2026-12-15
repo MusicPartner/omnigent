@@ -43,6 +43,12 @@ def _copilot_policy_input(original: Any, module: Any) -> Any:
     return wrap_permission_policy_input(original)
 
 
+def _copilot_write_path(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_copilot_policy import wrap_normalize_write_path
+
+    return wrap_normalize_write_path(original, module._PermissionPolicyInputError)
+
+
 def _acp_tool_call(original: Any, module: Any) -> Any:
     from omnigent.inner.windows_acp_policy import wrap_extract_tool_call
 
@@ -170,7 +176,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "_harness_availability",
         _copilot_cli_login_readiness,
-        "afeab32dbf86e24b",
+        "e839936ce133c95c",
         "count a `copilot login` session as a Copilot credential when no token resolves",
     )
 )
@@ -242,8 +248,17 @@ register(
         "omnigent.inner.copilot_executor",
         "_permission_policy_input",
         _copilot_policy_input,
-        "a201ef65a8b7adf2",
-        "give shell policies a Copilot shell request's command text (PowerShell on Windows)",
+        "b8d1a64943ed20c5",
+        "name a Copilot shell request PowerShell on Windows",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "_normalize_copilot_write_path",
+        _copilot_write_path,
+        "c7aa5df15076cd40",
+        "read backslashes in a Copilot write path as Windows separators",
     )
 )
 register(

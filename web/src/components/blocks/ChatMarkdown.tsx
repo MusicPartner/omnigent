@@ -37,6 +37,7 @@ import {
   parsePullRequestRefHref,
   pullRequestRefUrl,
   remarkPullRequestRefs,
+  type PullRequestRefOptions,
   type PullRequestRef,
 } from "@/components/ai-elements/pullRequestRefs";
 import {
@@ -452,7 +453,7 @@ function ChatLinkPin({
  * (long-press on touch): with no href, neither the browser nor the desktop shell
  * offers to copy it.
  */
-function WorkspaceFileLink({
+export function WorkspaceFileLink({
   href,
   children,
   className,
@@ -1527,7 +1528,7 @@ export function FilePathAwareMessageResponse({
 }: React.ComponentProps<typeof MessageResponse> & {
   breaks?: boolean;
   literalHtml?: boolean;
-  linkPullRequestRefs?: boolean;
+  linkPullRequestRefs?: boolean | PullRequestRefOptions;
   personMentions?: readonly PersonMentionForm[];
   roleMentions?: readonly RoleMentionForm[];
   leadingCommand?: string;
@@ -1557,7 +1558,14 @@ export function FilePathAwareMessageResponse({
             ...Object.values(defaultRemarkPlugins),
             // Before the leading command split: PR splitting rebuilds text nodes, which
             // would drop its `kbd` tag, and its new nodes have no source position.
-            ...(linkPullRequestRefs ? [remarkPullRequestRefs] : []),
+            ...(linkPullRequestRefs
+              ? [
+                  [
+                    remarkPullRequestRefs,
+                    typeof linkPullRequestRefs === "object" ? linkPullRequestRefs : {},
+                  ] as [typeof remarkPullRequestRefs, PullRequestRefOptions],
+                ]
+              : []),
             ...(mentionForms.length > 0
               ? [
                   [remarkPersonMentions, mentionForms, personMentionMarker] as [
@@ -1663,6 +1671,7 @@ export function ProseMarkdown({
   allowWorkspaceImages,
   personMentions,
   roleMentions,
+  linkPullRequestRefs,
 }: {
   children: string;
   className?: string;
@@ -1670,6 +1679,7 @@ export function ProseMarkdown({
   allowWorkspaceImages?: boolean;
   personMentions?: readonly PersonMentionForm[];
   roleMentions?: readonly RoleMentionForm[];
+  linkPullRequestRefs?: boolean | PullRequestRefOptions;
 }) {
   return (
     <FilePathAwareMessageResponse
@@ -1680,6 +1690,7 @@ export function ProseMarkdown({
       allowWorkspaceImages={allowWorkspaceImages}
       personMentions={personMentions}
       roleMentions={roleMentions}
+      linkPullRequestRefs={linkPullRequestRefs}
       className={cn(PROSE_MARKDOWN_CLASS, className)}
     >
       {children}

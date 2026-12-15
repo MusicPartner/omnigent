@@ -78,7 +78,7 @@ for _module, _attr, _factory, _fingerprint, _reason in (
         "omnigent.policies.builtins.github",
         "github_policy",
         _shell_gate,
-        "0fb6074df33958f3",
+        "0835f58c912c8e99",
         "see git.exe, gh.exe and Windows wrapper commands",
     ),
     (
@@ -99,7 +99,7 @@ for _module, _attr, _factory, _fingerprint, _reason in (
         "omnigent.policies.builtins.cel",
         "cel_policy",
         _shell_alias,
-        "40ae68d88413c52b",
+        "66f090c5ac1fd210",
         "judge PowerShell and Codex shell calls as Bash too",
     ),
     (

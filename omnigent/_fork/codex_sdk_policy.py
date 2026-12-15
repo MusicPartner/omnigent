@@ -37,13 +37,13 @@ for _attr, _factory, _fp, _why in (
     (
         "CodexExecutor._ensure_app_session",
         _ensure_app_session,
-        "c128b23dff1303d8",
+        "25efc8dfda300003",
         "hand each Codex session the executor's policy evaluator",
     ),
     (
         "_CodexAppServerSession._start_unchecked",
         _start_unchecked,
-        "503d6e11cefeccbd",
+        "19e85a988457f47f",
         "run the PreToolUse policy gate and trust its hook",
     ),
     (
