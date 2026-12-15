@@ -3135,3 +3135,13 @@ MARKER_ENTRIES = (
         "(tests/host/test_windows_daemon_locks.py fails the lock helper instead)",
     ),
 )
+# Windows host autostart (W-413)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/host/test_service.py::test_host_service_rejects_unsupported_platform",
+        "posix_only",
+        "the fork installs the host service on Windows through the Run key "
+        "(tests/host/test_windows_service.py)",
+    ),
+)

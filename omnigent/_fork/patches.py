@@ -33,6 +33,7 @@ _TOPICS = (
     "omnigent._fork.windows_claude_bridge",
     "omnigent._fork.windows_os_env",
     "omnigent._fork.windows_host_cli",
+    "omnigent._fork.windows_host_service",
     "omnigent._fork.windows_runner",
     "omnigent._fork.windows_cursor_bridge",
     "omnigent._fork.windows_misc",
