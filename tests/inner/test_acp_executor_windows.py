@@ -92,6 +92,8 @@ async def test_operator_passthrough_reaches_spawned_agent(
             ),
             "XAI_API_KEY": "canary-xai",
             "UNRELATED_API_KEY": "canary-unlisted",
+            # Windows resolves Path.home() only from USERPROFILE; the spawn path reads state there.
+            "USERPROFILE": str(tmp_path),
         },
         server_url="http://server",
         runner_id="runner_test",

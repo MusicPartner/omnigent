@@ -4599,7 +4599,7 @@ async def test_a_new_sessions_runner_that_never_connected_is_rate_limited_while_
         return SimpleNamespace(conv=conv, conn=object())
 
     async def _launch_runner_on_host(*args: Any) -> Any:
-        return SimpleNamespace(error=None, runner_id="runner_1")
+        return SimpleNamespace(error=None, runner_id="runner_1", acknowledged=False)
 
     async def _never_connects(*args: Any, **kwargs: Any) -> None:
         return None

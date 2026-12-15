@@ -724,7 +724,7 @@ async def test_a_deferred_new_session_start_leaves_no_unused_runner_running(
         runner_id = f"runner_{len(host.launched) + 1}"
         host.launched.append(runner_id)
         host.live.add(runner_id)
-        return SimpleNamespace(error=None, runner_id=runner_id)
+        return SimpleNamespace(error=None, runner_id=runner_id, acknowledged=False)
 
     async def wait_for_runner(*_: Any, runner_id: str, **__: Any) -> Any:
         # While the limit lasts, the runner's tunnel never connects.
