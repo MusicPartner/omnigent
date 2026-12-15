@@ -3106,3 +3106,32 @@ MARKER_ENTRIES = (
         "path as invalid_path even when the environment is unconfined",
     ),
 )
+# Windows sweep: host daemon locks live in a sidecar file (tests/host/test_windows_daemon_locks.py)
+_DAEMON_LIFECYCLE = "tests/host/test_daemon_lifecycle.py::"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_DAEMON_LIFECYCLE}test_acquire_flocks_the_record_and_preserves_content",
+        "posix_only",
+        "imports fcntl and flocks the record file itself; Windows locks a sidecar .lock file "
+        "(tests/host/test_windows_daemon_locks.py)",
+    ),
+    MarkerEntry(
+        f"{_DAEMON_LIFECYCLE}test_acquire_creates_record_when_absent",
+        "posix_only",
+        "expects acquire to create the record file; Windows creates only the sidecar .lock "
+        "file (tests/host/test_windows_daemon_locks.py)",
+    ),
+    MarkerEntry(
+        f"{_DAEMON_LIFECYCLE}test_monitor_terminates_after_record_delete",
+        "posix_only",
+        "deletes the record while the 10 ms monitor poll has it open, which Windows refuses "
+        "(tests/host/test_windows_daemon_locks.py retries the delete)",
+    ),
+    MarkerEntry(
+        "tests/host/test_maintenance.py::test_permanent_lock_failure_does_not_retry_forever",
+        "posix_only",
+        "fakes a lock failure by patching os.open, which filelock does not call on Windows "
+        "(tests/host/test_windows_daemon_locks.py fails the lock helper instead)",
+    ),
+)

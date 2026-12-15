@@ -41,6 +41,7 @@ _TOPICS = (
     "omnigent._fork.windows_policies",
     "omnigent._fork.windows_path_fixes",
     "omnigent._fork.windows_locks_and_secrets",
+    "omnigent._fork.windows_daemon_locks",
     "omnigent._fork.windows_processes",
     "omnigent._fork.picker_agents",
     "omnigent._fork.server_sessions",

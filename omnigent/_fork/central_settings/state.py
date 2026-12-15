@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent import windows_file_locks
 from omnigent._fork.central_settings import registry
 from omnigent._fork.central_settings.registry import (
     ENFORCED,
@@ -322,10 +323,16 @@ def _applied_path() -> Path:
     return state_dir() / APPLIED_FILE_NAME
 
 
+@windows_file_locks.wrap_retry_on_sharing_violation
+def _read_applied_text(path: Path) -> str:
+    """Read the file, waiting out a writer replacing it on Windows."""
+    return path.read_text(encoding="utf-8")
+
+
 def _read_applied_file() -> dict[str, Any]:
     path = _applied_path()
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(_read_applied_text(path))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -350,17 +357,13 @@ def _write_applied_file(values: Mapping[str, Any]) -> None:
     path = _applied_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(
-                {
-                    "settings": {
-                        name: list(v) if isinstance(v, tuple) else v for name, v in values.items()
-                    }
+        windows_file_locks.write_json_with_retry(
+            path,
+            {
+                "settings": {
+                    name: list(v) if isinstance(v, tuple) else v for name, v in values.items()
                 }
-            ),
-            encoding="utf-8",
+            },
         )
-        os.replace(temporary, path)
     except OSError:
         _LOGGER.warning("could not save central settings to %s", path, exc_info=True)
