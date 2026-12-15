@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-369 patches on 147 upstream modules.
+370 patches on 147 upstream modules.
 
 ## `omnigent._platform`
 
@@ -523,7 +523,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `CopilotExecutor._ensure_session` | `windows_misc.py` | tell a token-less user to run `copilot login` when the session cannot start |
 | `_ambient_github_token` | `windows_misc.py` | use a `copilot login` session before the `gh` CLI token, in the Copilot CLI's order |
-| `_permission_policy_input` | `windows_misc.py` | give shell policies a Copilot shell request's command text (PowerShell on Windows) |
+| `_permission_policy_input` | `windows_misc.py` | name a Copilot shell request PowerShell on Windows |
+| `_normalize_copilot_write_path` | `windows_misc.py` | read backslashes in a Copilot write path as Windows separators |
 
 ## `omnigent.inner.copilot_harness`
 

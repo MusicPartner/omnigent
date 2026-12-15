@@ -98,7 +98,7 @@ register(
         _ATTACHMENTS,
         "materialize_attachment",
         _materialize,
-        "075c71a03b7aac33",
+        "38f2526421404eb3",
         "place attachments through non-reparse handles (no dir_fd or O_NOFOLLOW)",
     )
 )

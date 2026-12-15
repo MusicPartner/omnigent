@@ -84,7 +84,7 @@ register(
         "omnigent.runner.session_init_protocol",
         "build_runner_session_init_payload",
         _session_init_payload,
-        "4ae0a87d7e979480",
+        "adb1b5817486585d",
         "routed sessions launch as upstream while project connections are off",
     )
 )

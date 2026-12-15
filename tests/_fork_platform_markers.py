@@ -43,16 +43,6 @@ _WINDOWS_CODEX_STOP = (
     "(covered by tests/runner/test_native_interrupt_runner_fork.py)"
 )
 
-_STAGING_WINDOWS_TESTS = "tests/terminals/test_file_staging_windows.py"
-_STAGING_MODE_BITS = (
-    f"asserts POSIX mode bits, chmod or os.mkdir; Windows form in {_STAGING_WINDOWS_TESTS}"
-)
-_STAGING_SUPPORTED = "Windows stages terminal files through handle-relative opens"
-_STAGING_SYMLINKS = (
-    f"needs symlink privilege or a rename of a held directory; junction form in "
-    f"{_STAGING_WINDOWS_TESTS}"
-)
-
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
         "tests/runner/test_app_sessions_native_events_lifecycle.py::"
@@ -1312,7 +1302,7 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
         "tests/inner/test_copilot_executor.py::test_permission_policy_input_name_and_args",
         "posix_only",
-        "Windows names a Copilot shell request PowerShell and adds its command "
+        "Windows names a Copilot shell request PowerShell "
         "(covered by tests/inner/test_copilot_executor_windows.py)",
     ),
     MarkerEntry(
@@ -1470,7 +1460,7 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
         "tests/inner/test_copilot_executor.py::test_permission_policy_deny_rejects_native_tool",
         "posix_only",
-        "Windows names a Copilot shell request PowerShell and adds its command "
+        "Windows names a Copilot shell request PowerShell "
         "(covered by tests/inner/test_copilot_executor_windows.py)",
     ),
     MarkerEntry(
@@ -1484,116 +1474,6 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "Windows names an ACP execute request PowerShell "
         "(covered by tests/inner/test_acp_executor_windows.py)",
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_stages_a_private_file_in_a_fresh_drop_dir",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_a_shared_writable_anchor",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_an_anchor_owned_by_someone_else",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_a_lower_level_others_can_read",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_removal_a_terminal_blocks_leaves_entries_and_logs_no_name",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_a_staging_dir_the_terminal_made_read_only_refuses_rather_than_raising",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_a_full_disk_while_making_a_level_refuses",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/runner/test_terminal_files.py::test_stages_a_private_file_and_answers_its_path",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/server/routes/test_terminal_files_route.py::test_stages_the_file_on_the_terminals_host_and_answers_its_path",
-        "posix_only",
-        _STAGING_MODE_BITS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_on_windows",
-        "posix_only",
-        _STAGING_SUPPORTED,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_where_any_posix_primitive_is_missing",
-        "posix_only",
-        _STAGING_SUPPORTED,
-    ),
-    MarkerEntry(
-        "tests/runner/test_terminal_files.py::test_refuses_on_windows",
-        "posix_only",
-        _STAGING_SUPPORTED,
-    ),
-    MarkerEntry(
-        "tests/runner/test_terminal_files.py::test_a_runner_without_posix_file_primitives_starts_and_says_files_are_unavailable",
-        "posix_only",
-        _STAGING_SUPPORTED,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_a_symlinked_anchor",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_the_anchor_check_refuses_what_staging_would_and_creates_nothing",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_a_symlinked_lower_level",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_refuses_when_the_name_appears_before_the_create",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_a_level_swapped_for_a_link_before_the_create_writes_nothing_outside",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_an_anchor_swapped_after_its_check_refuses_and_leaves_nothing",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_removal_unlinks_a_swapped_in_link_and_never_follows_it",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/terminals/test_file_staging.py::test_removal_of_a_drop_dir_swapped_for_a_link_leaves_its_target",
-        "posix_only",
-        _STAGING_SYMLINKS,
-    ),
-    MarkerEntry(
-        "tests/server/routes/test_terminal_files_route.py::test_a_data_dir_staging_would_refuse_is_refused_at_the_probe",
-        "posix_only",
-        _STAGING_SYMLINKS,
     ),
 )
 
@@ -3125,297 +3005,6 @@ if sys.platform == "win32":
         ),
     )
 
-# Upstream writes "aé" with the locale encoding: one byte per character under the Windows
-# ANSI code page, so the 2-byte cap never truncates. The fork sibling writes UTF-8 explicitly.
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    MarkerEntry(
-        "tests/runner/test_environment_filesystem.py::"
-        "test_read_text_byte_cap_truncates_on_utf8_boundary",
-        "posix_only",
-        "write_text without an encoding writes cp1252 under the ANSI code page; the variant "
-        "lives in tests/runner/test_environment_filesystem_fork.py",
-    ),
-)
-
-
-# Windows sweep: CLI, REPL and terminal frontends
-# A runner session's central outbound privacy turns the update notice off, and an MSI install's
-# update folder replaces the upstream update check; tests run on such a machine inherit both.
-_AMBIENT_RUNNER_ENV = (
-    *_AMBIENT_RUNNER_ENV,
-    "OMNIGENT_SERVER_OUTBOUND_PRIVACY",
-    "OMNIGENT_UPDATE_URL",
-    "OMNIGENT_UPDATE_SIGNER",
-)
-
-# Upstream files that fake the home with HOME alone; Windows expanduser reads USERPROFILE, so
-# without this they read (and the setup menus write) the developer's real profile.
-_HOME_ONLY_FILES = frozenset(
-    {
-        "tests/cli/test_configure_models.py",
-        "tests/cli/test_import.py",
-    }
-)
-
-
-@pytest.fixture(autouse=True)
-def _home_env_names_the_home_for_upstream_tests(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Let ``HOME`` choose the home directory on Windows for the files listed above."""
-    if sys.platform != "win32":
-        return
-    if request.node.nodeid.replace("\\", "/").split("::", 1)[0] not in _HOME_ONLY_FILES:
-        return
-    import ntpath
-
-    windows_expanduser = ntpath.expanduser
-
-    def expanduser(path: str) -> str:
-        home = os.environ.get("HOME")
-        text = os.fspath(path)
-        if home and (text == "~" or text.startswith(("~/", "~\\"))):
-            return home + text[1:]
-        return windows_expanduser(path)
-
-    monkeypatch.setattr(ntpath, "expanduser", expanduser)
-
-
-_CONSOLE_ATTACH = (
-    "omni claude and omni codex refuse the local console attach on Windows by design "
-    "(windows_cli_common.local_attach_unsupported_message)"
-)
-_TWO_PROCESS_SERVER = "two-process server mode needs POSIX process supervision; Windows refuses it"
-_COPILOT_DATABRICKS = "Windows refuses the Databricks Copilot gateway (windows_copilot_gateway)"
-_GLOBAL_SUBPROCESS_RUN = (
-    "patches the process-wide subprocess.run with a fake that rejects capture_output, which "
-    "the Windows setup prerequisite check (psmux version) also calls"
-)
-_LEGACY_CONSOLE_LINKS = (
-    "rich drops OSC 8 links when the process console lacks VT processing (legacy Windows mode); "
-    "the test Console does not pin legacy_windows=False"
-)
-_SMART_ROUTING = "tests/cli/test_smart_routing_cli.py::"
-_SERVER_LIFECYCLE = "tests/cli/test_server_lifecycle.py::"
-_CONFIGURE_MODELS = "tests/cli/test_configure_models.py::"
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    *(
-        MarkerEntry(f"{_SMART_ROUTING}{name}", "posix_only", _CONSOLE_ATTACH)
-        for name in (
-            "test_a_prompt_with_smart_routing_is_rejected",
-            "test_smart_routing_with_a_resume_is_rejected",
-            "test_a_subcommand_arms_the_session_and_launches_bare",
-            "test_an_explicit_model_survives_arming",
-            "test_a_subcommand_falls_back_to_a_fresh_session",
-            "test_a_create_rejected_for_a_non_routing_reason_says_so_and_still_launches",
-            "test_an_unavailable_preflight_blocks_the_launch",
-            "test_smart_routing_entry_points_error_on_an_ungatewayed_harness",
-        )
-    ),
-    MarkerEntry(
-        "tests/cli/test_backend.py::test_claude_command_routes_server_through_ensure_backend",
-        "posix_only",
-        _CONSOLE_ATTACH,
-    ),
-    *(
-        MarkerEntry(
-            f"{_SERVER_LIFECYCLE}test_pair_configuration_resolution[{case}]",
-            "posix_only",
-            _TWO_PROCESS_SERVER,
-        )
-        for case in ("foreground-config-parity", "ipv6-cli-bare", "ipv6-cli-bracketed")
-    ),
-    *(
-        MarkerEntry(f"{_SERVER_LIFECYCLE}{name}", "posix_only", _POSIX_PATH_LITERALS)
-        for name in (
-            "test_server_status_json",
-            "test_server_status_text_reports_log_path",
-            "test_server_background_spawns",
-            "test_server_background_reuses",
-            "test_server_start_alias_still_starts_background_server",
-        )
-    ),
-    *(
-        MarkerEntry(target, "posix_only", _POSIX_PATH_LITERALS)
-        for target in (
-            "tests/cli/test_integration_slack.py::test_slack_logs_prints_path",
-            "tests/cli/test_crash_handler.py::test_first_party_sdk_shown_even_in_site_packages",
-            f"{_CONFIGURE_MODELS}test_setup_imports_openclaw_agents",
-        )
-    ),
-    MarkerEntry(
-        "tests/cli/test_crash_handler.py::test_save_report_writes_and_rotates",
-        "posix_only",
-        _MODE_BITS,
-    ),
-    *(
-        MarkerEntry(f"tests/cli/test_backend.py::{name}", "posix_only", _LEGACY_CONSOLE_LINKS)
-        for name in (
-            "test_host_status_links_the_full_server_url_when_display_is_shortened",
-            "test_host_status_links_the_daemon_log_path",
-        )
-    ),
-    MarkerEntry(
-        "tests/cli/test_backend.py::test_host_stop_foreign_daemon_reports_cleared_not_stopped",
-        "posix_only",
-        "fakes another user's daemon with an os.kill EPERM; the Windows stop verifies the pid "
-        "with psutil and never calls os.kill",
-    ),
-    MarkerEntry(
-        "tests/cli/test_backend.py::test_host_http_json_marks_connection_refused_unreachable",
-        "posix_only",
-        "Windows reports a refused loopback connect after about 2 s of SYN retries, so the "
-        "test's 2 s timeout fires first",
-    ),
-    MarkerEntry(
-        "tests/cli/test_chat.py::test_start_local_server_spawns_runner_as_sibling",
-        "posix_only",
-        "its fake Popen rejects creationflags, which the Windows server spawn passes",
-    ),
-    MarkerEntry(
-        "tests/cli/test_host_daemon_env.py::"
-        "test_host_daemon_env_preserves_proxy_vars_and_provider_secret_split",
-        "posix_only",
-        "sets HTTP_PROXY and http_proxy to different values; Windows environment names are "
-        "case-insensitive",
-    ),
-    *(
-        MarkerEntry(f"{_CONFIGURE_MODELS}{name}", "posix_only", _GLOBAL_SUBPROCESS_RUN)
-        for name in (
-            "test_cursor_install_now_invokes_runner_without_index",
-            "test_antigravity_install_now_invokes_runner_without_index",
-        )
-    ),
-    *(
-        MarkerEntry(f"{_CONFIGURE_MODELS}{name}", "posix_only", _COPILOT_DATABRICKS)
-        for name in (
-            "test_copilot_menu_selects_databricks_profile_and_shows_it",
-            "test_copilot_menu_databricks_choice_notes_stored_token_is_unused",
-            "test_overview_copilot_row_reports_selected_databricks_backend",
-            "test_copilot_menu_header_matches_the_effective_backend[auto-default-databricks]",
-            "test_overview_copilot_row_matches_the_effective_backend[auto-default-databricks]",
-        )
-    ),
-    *(
-        MarkerEntry(
-            f"tests/frontends/sdk/test_multiline_links.py::"
-            f"test_streaming_link_split_across_chunks_keeps_complete_target[{flush}]",
-            "posix_only",
-            "prompt_toolkit's Windows console output writes cursor-visibility escapes into the "
-            "captured stdout before the first streamed line",
-        )
-        for flush in ("newline", "space", "end")
-    ),
-    MarkerEntry(
-        "tests/repl/test_logs_command.py::"
-        "test_write_logs_zip_contains_only_explicit_current_session_files",
-        "posix_only",
-        "writes its log fixtures with write_text, which uses CRLF line endings on Windows",
-    ),
-    *(
-        MarkerEntry(
-            f"tests/repl/test_resume_picker.py::{name}",
-            "posix_only",
-            "drives the picker through a POSIX pty and termios",
-        )
-        for name in (
-            "test_pick_conversation_tty_enter_selects_highlighted_row",
-            "test_pick_conversation_tty_down_then_enter_selects_highlighted_row",
-            "test_pick_conversation_tty_works_inside_running_event_loop",
-            "test_pick_conversation_tty_down_crosses_page_boundary",
-            "test_pick_conversation_tty_esc_cancels",
-        )
-    ),
-)
-# The upstream test links a log file to an alias path.
-_CODEX_SYMLINK_TESTS = _CODEX_SYMLINK_TESTS | {
-    "tests/repl/test_session_log_sdk.py::"
-    "test_collect_log_files_skips_missing_directories_zips_and_duplicates",
-}
-
-# Windows sweep: host workspace service
-_WORKSPACE_SERVICE = "tests/host/test_workspace_service.py::"
-_WORKSPACE_FIFO = (
-    "the workspace helper creates a FIFO with os.mkfifo, which Windows lacks; Windows stat "
-    "and link refusals (.., a junction, C:name) are in tests/host/test_fork_workspace_windows.py"
-)
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    *(
-        MarkerEntry(f"{_WORKSPACE_SERVICE}{name}", "posix_only", _WORKSPACE_FIFO)
-        for name in (
-            "test_stat_path_describes_a_path_as_its_parents_listing_does",
-            "test_stat_and_link_refusals_map_to_connect_codes",
-            "test_read_link_text_returns_a_links_own_text_wherever_it_points",
-        )
-    ),
-    MarkerEntry(
-        f"{_WORKSPACE_SERVICE}test_list_directory_lists_plainly_where_git_cant_run",
-        "posix_only",
-        "simulates a host without process groups by deleting os.killpg, which Windows never "
-        "has; the Windows runner owns Git through job objects instead",
-    ),
-)
-# Windows sweep: runner environment filesystem confinement
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    MarkerEntry(
-        "tests/runner/test_filesystem_path_isolation_e2e.py::"
-        "test_absolute_path_refused_when_the_environment_is_confined",
-        "posix_only",
-        "sends the POSIX absolute path /etc/passwd; a Windows runner refuses a root-relative "
-        "path as invalid_path before any reach check (tests/runner/test_fork_environment_"
-        "filesystem_confinement.py covers the Windows forms)",
-    ),
-    MarkerEntry(
-        "tests/runner/test_filesystem_path_isolation_e2e.py::"
-        "test_absolute_path_served_when_the_environment_is_unconfined",
-        "posix_only",
-        "sends the POSIX absolute path /etc/hosts; a Windows runner refuses a root-relative "
-        "path as invalid_path even when the environment is unconfined",
-    ),
-)
-# Windows sweep: host daemon locks live in a sidecar file (tests/host/test_windows_daemon_locks.py)
-_DAEMON_LIFECYCLE = "tests/host/test_daemon_lifecycle.py::"
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    MarkerEntry(
-        f"{_DAEMON_LIFECYCLE}test_acquire_flocks_the_record_and_preserves_content",
-        "posix_only",
-        "imports fcntl and flocks the record file itself; Windows locks a sidecar .lock file "
-        "(tests/host/test_windows_daemon_locks.py)",
-    ),
-    MarkerEntry(
-        f"{_DAEMON_LIFECYCLE}test_acquire_creates_record_when_absent",
-        "posix_only",
-        "expects acquire to create the record file; Windows creates only the sidecar .lock "
-        "file (tests/host/test_windows_daemon_locks.py)",
-    ),
-    MarkerEntry(
-        f"{_DAEMON_LIFECYCLE}test_monitor_terminates_after_record_delete",
-        "posix_only",
-        "deletes the record while the 10 ms monitor poll has it open, which Windows refuses "
-        "(tests/host/test_windows_daemon_locks.py retries the delete)",
-    ),
-    MarkerEntry(
-        "tests/host/test_maintenance.py::test_permanent_lock_failure_does_not_retry_forever",
-        "posix_only",
-        "fakes a lock failure by patching os.open, which filelock does not call on Windows "
-        "(tests/host/test_windows_daemon_locks.py fails the lock helper instead)",
-    ),
-)
-# Windows host autostart (W-413)
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    MarkerEntry(
-        "tests/host/test_service.py::test_host_service_rejects_unsupported_platform",
-        "posix_only",
-        "the fork installs the host service on Windows through the Run key "
-        "(tests/host/test_windows_service.py)",
-    ),
-)
 
 # Upstream test helpers the fork replaces while the upstream tests that call them run on
 # Windows, keyed by test file: (module holding the replacements, helper names).
@@ -3698,6 +3287,7 @@ MARKER_ENTRIES = (
         )
     ),
 )
+
 # test_app_claude_native_launch_args.py skips a test with os.geteuid() at import.
 _GETEUID_AT_IMPORT_MODULES = (
     *_GETEUID_AT_IMPORT_MODULES,
@@ -5349,18 +4939,6 @@ MARKER_ENTRIES = (
         )
     ),
     *(
-        MarkerEntry(
-            f"{_R}test_filesystem_path_isolation_e2e.py::{name}",
-            "posix_only",
-            "expects forward-slash entry paths; Windows listings report native backslash "
-            "paths and accept them back",
-        )
-        for name in (
-            "test_reach_scope_follows_a_symlinked_directory_out_of_the_workspace",
-            "test_reach_scope_under_a_confined_policy_needs_a_grant[read-grant]",
-        )
-    ),
-    *(
         MarkerEntry(f"{_R}{target}", "posix_only", _MODE_BITS)
         for target in (
             "test_session_prs.py::test_independent_repos_and_restart",
@@ -5833,5 +5411,45 @@ MARKER_ENTRIES = (
         "test_two_process_planes_share_data_without_sharing_routes_or_workers[explicit-planes]",
         "posix_only",
         "passes the server only PATH and LANG; a Windows Python needs SYSTEMROOT for Winsock",
+    ),
+)
+# Windows sweep: runner environment filesystem confinement
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runner/test_filesystem_path_isolation_e2e.py::"
+        "test_absolute_path_refused_when_the_environment_is_confined",
+        "posix_only",
+        "sends the POSIX absolute path /etc/passwd; a Windows runner refuses a root-relative "
+        "path as invalid_path before any reach check (tests/runner/test_fork_environment_"
+        "filesystem_confinement.py covers the Windows forms)",
+    ),
+)
+# Windows host autostart (W-413)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/host/test_service.py::test_host_service_rejects_unsupported_platform",
+        "posix_only",
+        "the fork installs the host service on Windows through the Run key "
+        "(tests/host/test_windows_service.py)",
+    ),
+)
+# Windows terminal file staging: upstream's Windows refusal tests do not apply
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            target,
+            "posix_only",
+            "Windows stages terminal files through handle-relative opens "
+            "(tests/terminals/test_file_staging_windows.py)",
+        )
+        for target in (
+            "tests/terminals/test_file_staging.py::test_refuses_on_windows",
+            "tests/runner/test_terminal_files.py::test_refuses_on_windows",
+            "tests/runner/test_terminal_files.py::"
+            "test_a_runner_without_posix_file_primitives_starts_and_says_files_are_unavailable",
+        )
     ),
 )

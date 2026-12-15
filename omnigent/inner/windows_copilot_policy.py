@@ -1,9 +1,8 @@
-"""Give policies the command text of a Copilot shell permission request on Windows.
+"""Copilot permission requests on Windows: PowerShell shell calls and backslash paths.
 
-Copilot's shell request carries the command as ``fullCommandText``, while the
-shell policies read ``command``, so they saw no command at all. On Windows the
-Copilot CLI runs shell commands with PowerShell, so the call is named
-``PowerShell`` for the Windows shell analysis.
+The Copilot CLI runs shell commands with PowerShell on Windows, so its shell
+request is named ``PowerShell`` for the Windows shell analysis. It also names
+write targets with backslashes, which the upstream path normalisation refuses.
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ from typing import Any
 from omnigent import _platform
 
 _COPILOT_SHELL_KIND = "shell"
-_COMMAND_TEXT_KEY = "fullCommandText"
 _WINDOWS_SHELL_TOOL = "PowerShell"
 
 _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
@@ -23,25 +21,44 @@ _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
 
 def shell_policy_input(name: str, arguments: dict[str, Any]) -> _PolicyInput:  # type: ignore[explicit-any]
     """
-    Name a Copilot shell request ``PowerShell`` on Windows and add its ``command``.
+    Name a Copilot shell request ``PowerShell`` on Windows.
 
     :param name: Policy tool name, e.g. ``"shell"``.
-    :param arguments: The request's wire form, e.g. ``{"kind": "shell", "fullCommandText": "ls"}``.
+    :param arguments: Policy arguments, e.g. ``{"kind": "shell", "command": "ls"}``.
     :returns: ``(name, arguments)``, unchanged for other requests.
     """
-    command = arguments.get(_COMMAND_TEXT_KEY)
-    if not _platform.IS_WINDOWS or name != _COPILOT_SHELL_KIND or not isinstance(command, str):
+    if not _platform.IS_WINDOWS or name != _COPILOT_SHELL_KIND:
         return name, arguments
-    return _WINDOWS_SHELL_TOOL, {**arguments, "command": command}
+    return _WINDOWS_SHELL_TOOL, arguments
 
 
 def wrap_permission_policy_input(
-    original: Callable[[Any], _PolicyInput],  # type: ignore[explicit-any]
-) -> Callable[[Any], _PolicyInput]:  # type: ignore[explicit-any]
+    original: Callable[..., _PolicyInput],
+) -> Callable[..., _PolicyInput]:
     """Wrap ``_permission_policy_input`` with :func:`shell_policy_input`."""
 
     @functools.wraps(original)
-    def _permission_policy_input(request: Any) -> _PolicyInput:  # type: ignore[explicit-any]
-        return shell_policy_input(*original(request))
+    def _permission_policy_input(request: Any, **kwargs: Any) -> _PolicyInput:  # type: ignore[explicit-any]
+        return shell_policy_input(*original(request, **kwargs))
 
     return _permission_policy_input
+
+
+def wrap_normalize_write_path(
+    original: Callable[..., str], invalid: type[Exception]
+) -> Callable[..., str]:
+    """On Windows, read a backslash in a Copilot write path as the separator it is.
+
+    A UNC or device path (``\\\\host\\share``, ``//?/...``) is refused with *invalid*
+    before resolving it would contact the named host.
+    """
+
+    @functools.wraps(original)
+    def _normalize_copilot_write_path(path: str, **kwargs: Any) -> str:  # type: ignore[explicit-any]
+        if _platform.IS_WINDOWS:
+            path = path.replace("\\", "/")
+            if path.startswith("//"):
+                raise invalid("Copilot write path is invalid.")
+        return original(path, **kwargs)
+
+    return _normalize_copilot_write_path

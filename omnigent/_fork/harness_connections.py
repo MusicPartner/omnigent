@@ -75,7 +75,7 @@ register(
         _RUNNER_APP,
         "_build_spawn_env_from_spec",
         _spawn_env,
-        "15429bb487e4a85a",
+        "ff460da9063fc45b",
         "hand a routed Copilot session's harness its managed connection as a BYOK provider",
     )
 )

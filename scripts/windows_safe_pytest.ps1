@@ -217,7 +217,6 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/cli/test_agent_bundle_fork.py',
     'tests/harnesses/codex_native/test_codex_native_fork.py',
     'tests/server/integration/test_mock_anthropic_messages_fork.py',
-    'tests/server/routes/test_terminal_attach_fork.py',
     'tests/test_model_catalog_store_fork.py',
     'tests/cli/test_configure_models_fork.py',
     'tests/inner/test_windows_sandbox_policy.py',

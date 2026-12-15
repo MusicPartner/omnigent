@@ -267,9 +267,15 @@ export const FilesPanel = memo(function FilesPanel({
 }: FilesPanelProps) {
   const { conversationId: routeId } = useParams<{ conversationId: string }>();
   const conversationId = sessionId ?? routeId;
-  // The runner went offline (e.g. its host restarted): session status is
-  // "failed". A brand-new session whose runner just hasn't started is never
-  // "failed", so this separates "asleep" from the normal empty state.
+  // The runner went offline (e.g. its host restarted): `sessionStatus`
+  // is "failed", set by `_on_runner_disconnect` server-side when the
+  // runner's tunnel drops (and also client-side in chatStore when the
+  // SSE stream itself dies). Either way the session can't be reached and
+  // a message reconnects it. A brand-new session whose runner just hasn't
+  // started is never "failed", so this distinguishes "asleep, send a
+  // message to reconnect" from a fresh session that should show the
+  // normal empty state — a real liveness signal, not an inference from
+  // chat history.
   const runnerWentOffline = useChatStore(
     (s) => s.conversationId === conversationId && s.sessionStatus === "failed",
   );
