@@ -574,14 +574,17 @@ def test_ensure_trusted_creates_config_when_missing(
     does not block on its TUI prompts.
     """
     config_path = _redirect_home(monkeypatch, tmp_path / "home")
+    monkeypatch.setattr(
+        "omnigent.harnesses.claude_native.bridge._BRIDGE_ROOT", tmp_path / "bridge"
+    )
     workspace = tmp_path / "worktrees" / "feature-x"
     workspace.mkdir(parents=True)
-    added_dir = tmp_path / "bridge" / "agent-skills"
+    added_dir = tmp_path / "bridge" / "session-a" / "agent-skills"
     added_dir.mkdir(parents=True)
     (tmp_path / "bridge-link").symlink_to(tmp_path / "bridge", target_is_directory=True)
 
     ensure_claude_workspace_trusted(
-        workspace, added_dirs=(tmp_path / "bridge-link" / "agent-skills",)
+        workspace, added_dirs=(tmp_path / "bridge-link" / "session-a" / "agent-skills",)
     )
 
     data = json.loads(config_path.read_text())
@@ -591,12 +594,17 @@ def test_ensure_trusted_creates_config_when_missing(
     # Declined auto-mode default question — without this Claude asks "Make
     # auto mode your default permission mode?" when settings pin another mode.
     assert data["hasSeenAutoDefaultNudge"] is True
+    # Declined "Try the new fullscreen renderer?" question (Claude Code 2.1.347+).
+    assert data["fullscreenUpsellSeenCount"] == 3
     # Per-directory trust gate, keyed by the RESOLVED absolute path —
     # without this Claude shows "Do you trust the files in this folder?".
     assert data["projects"][workspace.resolve().as_posix()]["hasTrustDialogAccepted"] is True
     # Without this Claude 2.1.326+ asks "Adding a new directory", and Escape exits.
-    assert data["projects"][added_dir.resolve().as_posix()]["hasTrustDialogAccepted"] is True
-    assert (tmp_path / "bridge-link" / "agent-skills").as_posix() not in data["projects"]
+    # The overlay is trusted through the resolved bridge root.
+    bridge_root = (tmp_path / "bridge").resolve()
+    assert data["projects"][bridge_root.as_posix()]["hasTrustDialogAccepted"] is True
+    assert added_dir.resolve().as_posix() not in data["projects"]
+    assert (tmp_path / "bridge-link").as_posix() not in data["projects"]
 
 
 def test_ensure_trusted_declines_auto_default_question_for_onboarded_user(
@@ -604,7 +612,7 @@ def test_ensure_trusted_declines_auto_default_question_for_onboarded_user(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    An onboarded, trusted config gains only the auto-mode default answer.
+    An onboarded, trusted config gains only the declined startup answers.
 
     Claude Code asks "Make auto mode your default permission mode?" at
     startup until this key is set, and its pre-selected "Yes" rewrites the
@@ -617,13 +625,18 @@ def test_ensure_trusted_declines_auto_default_question_for_onboarded_user(
     existing = {
         "oauthAccount": {"emailAddress": "user@example.com"},
         "hasCompletedOnboarding": True,
+        "fullscreenUpsellSeenCount": 1,
         "projects": {workspace.resolve().as_posix(): {"hasTrustDialogAccepted": True}},
     }
     config_path.write_text(json.dumps(existing))
 
     ensure_claude_workspace_trusted(workspace)
 
-    assert json.loads(config_path.read_text()) == {**existing, "hasSeenAutoDefaultNudge": True}
+    assert json.loads(config_path.read_text()) == {
+        **existing,
+        "hasSeenAutoDefaultNudge": True,
+        "fullscreenUpsellSeenCount": 3,
+    }
 
 
 def test_ensure_trusted_preserves_existing_state(
@@ -684,16 +697,19 @@ def test_ensure_trusted_idempotent_does_not_rewrite(
     no-op path (not merely that the values end up correct).
     """
     config_path = _redirect_home(monkeypatch, tmp_path / "home")
+    bridge_root = tmp_path / "bridge"
+    monkeypatch.setattr("omnigent.harnesses.claude_native.bridge._BRIDGE_ROOT", bridge_root)
     workspace = tmp_path / "worktrees" / "feature-z"
     workspace.mkdir(parents=True)
-    added_dir = tmp_path / "bridge" / "agent-skills"
+    added_dir = bridge_root / "session-a" / "agent-skills"
     added_dir.mkdir(parents=True)
     already = {
         "hasCompletedOnboarding": True,
         "hasSeenAutoDefaultNudge": True,
+        "fullscreenUpsellSeenCount": 3,
         "projects": {
             workspace.resolve().as_posix(): {"hasTrustDialogAccepted": True},
-            added_dir.resolve().as_posix(): {"hasTrustDialogAccepted": True},
+            bridge_root.resolve().as_posix(): {"hasTrustDialogAccepted": True},
         },
     }
     # Compact, no indentation — distinct from the helper's indent=2 output.
