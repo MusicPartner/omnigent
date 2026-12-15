@@ -11,11 +11,12 @@ import functools
 import logging
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
-
-from filelock import FileLock, Timeout
+from typing import TYPE_CHECKING, Any
 
 from omnigent._platform import IS_WINDOWS
+
+if TYPE_CHECKING:
+    from filelock import FileLock
 
 _logger = logging.getLogger(__name__)
 _LOCK_ATTR = "_windows_lock"
@@ -30,6 +31,9 @@ def _sidecar_path(record_path: Path) -> Path:
 
 def _try_lock(record_path: Path) -> FileLock | None:
     """Take the lock without waiting; ``None`` when another holder has it."""
+    # Imported here so importing this module needs no site-packages (sandbox exec launcher).
+    from filelock import FileLock, Timeout
+
     lock_path = _sidecar_path(record_path)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock = FileLock(str(lock_path), timeout=0)

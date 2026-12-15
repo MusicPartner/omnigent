@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-348 patches on 145 upstream modules.
+363 patches on 149 upstream modules.
 
 ## `omnigent._platform`
 
@@ -368,6 +368,14 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `HostProcess._dispatch_host_frame` | `central_settings.host.py` | apply the server's central settings frame in the host process |
 | `HostProcess._serve_frames` | `central_settings.host.py` | forget the kept central settings before each connect, so a stale value cannot apply |
 
+## `omnigent.host.daemon_lifecycle`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `record_flock_is_held` | `windows_daemon_locks.py` | two hosts for one target must exclude each other; Windows has no fcntl.flock |
+| `DaemonLifecycleLock.try_acquire` | `windows_daemon_locks.py` | two hosts for one target must exclude each other; Windows has no fcntl.flock |
+| `DaemonLifecycleLock.release` | `windows_daemon_locks.py` | two hosts for one target must exclude each other; Windows has no fcntl.flock |
+
 ## `omnigent.host.frames`
 
 | Name | Topic | Reason |
@@ -394,6 +402,20 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_terminate_pid` | `windows_host_cli.py` | stop a verified local server process tree on Windows |
 | `stop_local_omnigent_server` | `windows_host_cli.py` | pin the pidfile-tracked server to the pidfile age on Windows |
 | `_windows_server_birth` | `windows_host_cli.py` | expose the Windows server ownership check |
+
+## `omnigent.host.maintenance`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_maintenance_lock` | `windows_daemon_locks.py` | the cleanup pass must run in one host at a time; Windows has no fcntl.flock |
+
+## `omnigent.host.service`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `validate_user_host_service` | `windows_host_service.py` | install the host as a logon entry in the user's Run key on Windows |
+| `enable_user_host_service` | `windows_host_service.py` | install the host as a logon entry in the user's Run key on Windows |
+| `disable_user_host_service` | `windows_host_service.py` | install the host as a logon entry in the user's Run key on Windows |
 
 ## `omnigent.host.workspace_git.runner`
 
@@ -995,6 +1017,19 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `TmuxTerminalMuxBackend` | `windows_runner.py` | re-export the terminal multiplexer backends |
 | `default_terminal_mux_backend` | `windows_runner.py` | re-export the terminal multiplexer backends |
 | `__all__` | `windows_runner.py` | list the re-exported backends |
+
+## `omnigent.terminals.file_staging`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `staging_supported` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
+| `_open_anchor` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
+| `_open_level` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
+| `_write` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
+| `_regular_bytes` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
+| `_listed_keys` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
+| `_remove_area` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
+| `TerminalFileStaging.discard` | `windows_terminals.py` | stage terminal files on Windows with handle-relative no-follow opens |
 
 ## `omnigent.terminals.program_status`
 

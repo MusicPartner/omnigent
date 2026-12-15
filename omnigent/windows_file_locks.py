@@ -12,9 +12,10 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
-from filelock import FileLock, Timeout
-
 from omnigent._platform import IS_WINDOWS
+
+# ``filelock`` is imported where a lock is taken: omnigent's package import must work in
+# processes started without site-packages (the sandbox exec launcher).
 
 # Claude Code keeps ``~/.claude.json`` open for long stretches while several sessions
 # start, so back off up to about 7 s in total before giving up.
@@ -33,6 +34,8 @@ def wrap_token_file_lock(module: Any, original: Callable[..., Any]) -> Callable[
 
     @contextlib.contextmanager
     def token_file_lock(timeout: float | None) -> Iterator[None]:
+        from filelock import FileLock, Timeout
+
         lock_path = module._token_file_path().with_suffix(".lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = FileLock(str(lock_path), timeout=-1 if timeout is None else max(0.0, timeout))
@@ -138,6 +141,8 @@ def wrap_ensure_claude_workspace_trusted(
     ) -> None:
         if not IS_WINDOWS:
             return original(workspace, env, added_dirs=added_dirs)
+        from filelock import FileLock, Timeout
+
         lock_path = Path(module._BRIDGE_ROOT_PARENT) / "claude-config.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         try:
