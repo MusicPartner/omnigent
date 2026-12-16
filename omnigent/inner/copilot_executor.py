@@ -70,6 +70,7 @@ import os
 import re
 import signal
 import time
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -77,6 +78,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
+from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
 
 from .copilot_tool_hook import EvaluatedToolCalls, build_pre_tool_use_hook
@@ -572,6 +574,9 @@ class CopilotExecutor(Executor):
         self._ask_question_handler: (
             Callable[[dict[str, Any]], Awaitable[dict[str, Any] | str]] | None
         ) = None
+        # Installed by the runtime adapter; shows an MCP server's form elicitation (e.g. a
+        # user-configured ask_user tool) as the web form. ``None`` declines those requests.
+        self._form_elicitation_handler: FormElicitationHandler | None = None
         # Built-in tool calls already policy-checked by the pre-tool hook or the
         # permission request, so a call seen by both is counted once.
         self._evaluated_tool_calls = EvaluatedToolCalls()
@@ -783,6 +788,35 @@ class CopilotExecutor(Executor):
             outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE, freeform=True
         )
 
+    async def _on_elicitation_request(self, context: Mapping[str, Any]) -> dict[str, object]:
+        """Answer an MCP server's form elicitation through the web form.
+
+        Installed as ``interaction.on_elicitation_request``. The SDK only sends it when a
+        handler is set, so a server's ``ask_user`` tool stops failing with "declined".
+        A ``url`` elicitation (OAuth and similar) cannot be shown here, so it is declined.
+
+        :param context: SDK ``ElicitationContext``, e.g. ``{"message": "Which colour?",
+            "requestedSchema": {...}, "mode": "form"}``.
+        :returns: SDK ``ElicitationResult``: ``{"action": "accept", "content": {...}}`` on
+            submit, otherwise the action the user took.
+        """
+        handler = self._form_elicitation_handler
+        if handler is None:
+            return {"action": "cancel"}
+        if context.get("mode", "form") != "form":
+            return {"action": "decline"}
+        params = ElicitationRequestParams(
+            mode="form",
+            message=str(context.get("message") or ""),
+            requestedSchema=context.get("requestedSchema"),
+        )
+        try:
+            result = await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
+        except Exception:  # a failed form must not abort the SDK session
+            logger.exception("Copilot elicitation failed; cancelling the request")
+            return {"action": "cancel"}
+        return result.model_dump(exclude_none=True)
+
     async def _ensure_session(
         self,
         state: _CopilotSessionState,
@@ -879,6 +913,12 @@ class CopilotExecutor(Executor):
                 "interaction": {
                     "on_user_input_request": (
                         self._on_user_input_request if self._ask_question_handler else None
+                    ),
+                    # Pin the legacy {question, choices} ask_user the question bridge answers;
+                    # the runtime's default shape is not fixed by this client.
+                    "ask_user_variant": "legacy",
+                    "on_elicitation_request": (
+                        self._on_elicitation_request if self._form_elicitation_handler else None
                     ),
                 },
                 "hooks": {"handlers": {"on_pre_tool_use": self._pre_tool_use_hook}},
@@ -1293,6 +1333,10 @@ _ASK_USER_UNAVAILABLE = (
     "The user could not be asked this question in the web UI. "
     "Ask it, with its options, in a normal chat message instead."
 )
+
+FormElicitationHandler: TypeAlias = Callable[
+    [str, ElicitationRequestParams], Awaitable[ElicitationResult]
+]
 
 
 def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
