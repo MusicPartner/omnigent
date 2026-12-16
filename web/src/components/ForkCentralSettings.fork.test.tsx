@@ -227,11 +227,11 @@ describe("ForkCentralSettings", () => {
     render(<ForkCentralSettings />);
     const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
     expect(within(hosts).getByText("Applies on 98 of 100 hosts · 2 cannot apply")).toBeVisible();
-    expect(
-      within(hosts).getByText(
-        "1 host: Runs an older client that cannot apply central settings - Old host",
-      ),
-    ).toBeVisible();
+    const failure = within(hosts).getByRole("listitem");
+    expect(failure).toHaveTextContent(
+      "Old host: Runs an older client that cannot apply central settings",
+    );
+    expect(failure).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
     expect(within(hosts).getByText("and 1 more cannot apply")).toBeVisible();
     expect(within(hosts).getByRole("button", { name: "Show all 100 hosts" })).toBeVisible();
   });
@@ -254,10 +254,12 @@ describe("ForkCentralSettings", () => {
     expect(row("outbound_privacy").getByText("No hosts connected.")).toBeVisible();
   });
 
-  it("notes when a setting applies to new sessions and when a host may stay stricter", () => {
+  it("words the timing note so it does not repeat the hosts line, and notes a stricter host", () => {
     mockSettings([listSetting, boolSetting({ stricter_locally: true })]);
     render(<ForkCentralSettings />);
-    expect(row("azure_devops_hosts").getByText("Applies to new sessions.")).toBeVisible();
+    expect(row("azure_devops_hosts").getByText("Takes effect in new sessions.")).toBeVisible();
+    expect(row("outbound_privacy").getByText("Takes effect immediately.")).toBeVisible();
+    expect(row("azure_devops_hosts").queryByText(/^Applies to/)).toBeNull();
     expect(
       row("outbound_privacy").getByText(/may keep this stricter locally, but cannot loosen/),
     ).toBeVisible();

@@ -12,12 +12,12 @@ from omnigent._fork.central_settings import registry
 from omnigent._fork.central_settings.host_status import (
     APPLIES,
     EXCEPTION_PREVIEW_LIMIT,
-    OLDER_CLIENT_REASON,
-    SETTING_UNSUPPORTED_REASON,
+    MINIMUM_HOST_VERSION,
     UNSUPPORTED,
     HostStatus,
     host_status,
     live_host_statuses,
+    older_host_reason,
     page_hosts,
     summarize_hosts,
 )
@@ -29,7 +29,7 @@ assert _LOCAL_ONLY is not None and not _LOCAL_ONLY.host_delivered
 
 
 def _row(host_id: str, name: str, status: str = APPLIES) -> HostStatus:
-    reason = None if status == APPLIES else OLDER_CLIENT_REASON
+    reason = None if status == APPLIES else older_host_reason("0.24")
     return HostStatus(host_id, name, status, reason)
 
 
@@ -37,10 +37,13 @@ def _row(host_id: str, name: str, status: str = APPLIES) -> HostStatus:
 class _Connection:
     name: str | None
     capabilities: list[str]
+    version: str = ""
     hello: Any = field(init=False)
 
     def __post_init__(self) -> None:
-        self.hello = SimpleNamespace(name=self.name, capabilities=self.capabilities)
+        self.hello = SimpleNamespace(
+            name=self.name, capabilities=self.capabilities, version=self.version
+        )
 
 
 class _Hosts:
@@ -69,11 +72,20 @@ class TestHostStatus:
         )
         assert row.status == APPLIES
         older = host_status(_HOST_DELIVERED, "h2", "Beta", [registry.CAP_AZURE_DEVOPS_SERVER])
-        assert older == HostStatus("h2", "Beta", UNSUPPORTED, OLDER_CLIENT_REASON)
+        assert older == HostStatus("h2", "Beta", UNSUPPORTED, older_host_reason(""))
 
-    def test_a_host_without_the_setting_capability_cannot_apply_it(self) -> None:
-        row = host_status(_LOCAL_ONLY, "h1", "Alpha", [])
-        assert row == HostStatus("h1", "Alpha", UNSUPPORTED, SETTING_UNSUPPORTED_REASON)
+    def test_a_host_without_the_setting_capability_names_the_version_it_needs(self) -> None:
+        row = host_status(_LOCAL_ONLY, "h1", "Alpha", [], "0.24.1")
+        assert row == HostStatus(
+            "h1",
+            "Alpha",
+            UNSUPPORTED,
+            f"Runs Omnigent 0.24.1; needs {MINIMUM_HOST_VERSION} or newer",
+        )
+        assert MINIMUM_HOST_VERSION == "0.25"
+
+    def test_an_unreported_version_says_an_older_omnigent(self) -> None:
+        assert older_host_reason("") == "Runs an older Omnigent; needs 0.25 or newer"
 
     def test_a_local_only_setting_applies_with_its_capability_alone(self) -> None:
         row = host_status(_LOCAL_ONLY, "h1", "Alpha", [_LOCAL_ONLY.capability])
@@ -129,7 +141,7 @@ class TestSummarizeHosts:
             "host_id": "h0",
             "name": "Host 00",
             "status": UNSUPPORTED,
-            "reason": OLDER_CLIENT_REASON,
+            "reason": older_host_reason("0.24"),
         }
 
     def test_the_preview_limit_is_a_parameter(self) -> None:
@@ -148,7 +160,11 @@ class TestPageHosts:
     def test_pages_the_matching_hosts_and_reports_the_match_count(self) -> None:
         page, total = page_hosts(self._ROWS, status="all", query="", offset=1, limit=2)
         assert total == 4
-        assert [row.host_id for row in page] == ["h2", "h3"]
+        assert [row.host_id for row in page] == ["h4", "h1"]
+
+    def test_hosts_that_cannot_apply_come_first_in_the_all_view(self) -> None:
+        page, _ = page_hosts(self._ROWS, status="all", query="", offset=0, limit=2)
+        assert [row.host_id for row in page] == ["h2", "h4"]
 
     def test_a_status_filter_counts_only_matching_hosts(self) -> None:
         page, total = page_hosts(self._ROWS, status=UNSUPPORTED, query="", offset=0, limit=10)

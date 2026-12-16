@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -18,8 +18,11 @@ import {
   CENTRAL_SETTING_HOST_PAGE_SIZE,
   CENTRAL_SETTING_HOST_SEARCH_LIMIT,
   CENTRAL_SETTING_INLINE_HOST_LIMIT,
-  centralSettingHostGroupText,
+  centralSettingGroupReasonText,
+  centralSettingHostFilterCount,
   centralSettingHostLabel,
+  centralSettingHostNameParts,
+  centralSettingHostNameSeparator,
   centralSettingHostRangeText,
   centralSettingHostSummaryText,
   centralSettingInlineHostsText,
@@ -28,9 +31,32 @@ import {
   type CentralSetting,
   type CentralSettingHost,
   type CentralSettingHostFilter,
+  type CentralSettingHostGroup,
 } from "@/lib/forkCentralSettings";
 
 const FILTERS: CentralSettingHostFilter[] = ["all", "applies", "unsupported"];
+
+/** The warning tone of the "Cannot apply" pill, reused for the failure lines. */
+const WARNING_TEXT_CLASS = "text-[#8f5c0a] dark:text-warning";
+
+/** One failure line: the hosts that cannot apply first, then why. A host name never breaks. */
+function HostGroupLine({ group }: { group: CentralSettingHostGroup }) {
+  const { shown, more } = centralSettingHostNameParts(group.hosts.map(centralSettingHostLabel));
+  return (
+    <li className={`flex items-start gap-1.5 ${WARNING_TEXT_CLASS}`}>
+      <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        {shown.map((name, index) => (
+          <Fragment key={name}>
+            {centralSettingHostNameSeparator(index, shown.length, more)}
+            <span className="whitespace-nowrap">{name}</span>
+          </Fragment>
+        ))}
+        {more > 0 && ` and ${more} more`}: {centralSettingGroupReasonText(group)}
+      </span>
+    </li>
+  );
+}
 
 /**
  * Under a setting: the names of a few hosts, or else the counts and the hosts that cannot apply,
@@ -82,7 +108,7 @@ export function CentralSettingHostSummary({ setting }: { setting: CentralSetting
       {groups.length > 0 && (
         <ul className="flex flex-col gap-1">
           {groups.map((group) => (
-            <li key={group.reason}>{centralSettingHostGroupText(group)}</li>
+            <HostGroupLine key={group.reason} group={group} />
           ))}
         </ul>
       )}
@@ -115,7 +141,7 @@ function HostRow({ host }: { host: CentralSettingHost }) {
         className={
           applies
             ? "border-transparent bg-success/15 text-success"
-            : "border-transparent bg-warning/15 text-[#8f5c0a] dark:text-warning"
+            : `border-transparent bg-warning/15 ${WARNING_TEXT_CLASS}`
         }
       >
         {applies ? <CheckIcon aria-hidden /> : <TriangleAlertIcon aria-hidden />}
@@ -183,7 +209,8 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
             <TabsList aria-label="Host status">
               {FILTERS.map((filter) => (
                 <TabsTrigger key={filter} value={filter}>
-                  {CENTRAL_SETTING_HOST_FILTER_LABELS[filter]}
+                  {CENTRAL_SETTING_HOST_FILTER_LABELS[filter]}{" "}
+                  {centralSettingHostFilterCount(setting.host_summary, filter)}
                 </TabsTrigger>
               ))}
             </TabsList>

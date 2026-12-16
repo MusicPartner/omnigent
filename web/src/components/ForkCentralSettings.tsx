@@ -143,9 +143,11 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
         </div>
       )}
       <CentralSettingHostSummary setting={setting} />
-      {setting.applies === "new_sessions" && (
-        <p className="text-xs text-muted-foreground">Applies to new sessions.</p>
-      )}
+      <p className="text-xs text-muted-foreground">
+        {setting.applies === "new_sessions"
+          ? "Takes effect in new sessions."
+          : "Takes effect immediately."}
+      </p>
       {setting.stricter_locally && (
         <p className="text-xs text-muted-foreground">
           A host may keep this stricter locally, but cannot loosen an enforced value.

@@ -5,7 +5,8 @@ import {
   centralSettingDraft,
   centralSettingErrorMessage,
   centralSettingForcesOn,
-  centralSettingHostGroupText,
+  centralSettingGroupReasonText,
+  centralSettingHostFilterCount,
   centralSettingHostLabel,
   centralSettingHostNamesText,
   centralSettingHostRangeText,
@@ -79,18 +80,24 @@ describe("central setting reasons and groups", () => {
     ]);
   });
 
-  it("truncates a list of names after three and counts the rest", () => {
-    expect(centralSettingHostNamesText(["a", "b"])).toBe("a, b");
-    expect(centralSettingHostNamesText(["a", "b", "c", "d", "e"])).toBe("a, b, c, and 2 more");
+  it("joins names with and, truncating after three and counting the rest", () => {
+    expect(centralSettingHostNamesText(["a"])).toBe("a");
+    expect(centralSettingHostNamesText(["a", "b"])).toBe("a and b");
+    expect(centralSettingHostNamesText(["a", "b", "c"])).toBe("a, b and c");
+    expect(centralSettingHostNamesText(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2 more");
   });
 
-  it("writes one line per reason with its count and names, dropping a trailing full stop", () => {
-    expect(
-      centralSettingHostGroupText({
-        reason: "Needs the flag.",
-        hosts: [{ host_id: "1", name: "dev-laptop", status: "unsupported", reason: null }],
-      }),
-    ).toBe("1 host: Needs the flag - dev-laptop");
+  it("drops a trailing full stop from a group's reason", () => {
+    expect(centralSettingGroupReasonText({ reason: "Needs the flag.", hosts: [] })).toBe(
+      "Needs the flag",
+    );
+  });
+
+  it("counts the hosts each filter segment holds", () => {
+    const counts = summary(118, 2);
+    expect(centralSettingHostFilterCount(counts, "all")).toBe(120);
+    expect(centralSettingHostFilterCount(counts, "applies")).toBe(118);
+    expect(centralSettingHostFilterCount(counts, "unsupported")).toBe(2);
   });
 });
 

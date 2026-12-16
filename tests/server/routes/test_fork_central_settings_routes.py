@@ -42,11 +42,14 @@ class _Permissions:
 class _Connection:
     name: str
     capabilities: list[str]
+    version: str = ""
     sent: list[str] = field(default_factory=list)
 
     @property
     def hello(self) -> SimpleNamespace:
-        return SimpleNamespace(name=self.name, capabilities=self.capabilities)
+        return SimpleNamespace(
+            name=self.name, capabilities=self.capabilities, version=self.version
+        )
 
     def enqueue(self, data: str, **_: Any) -> None:
         self.sent.append(data)
@@ -367,20 +370,20 @@ def test_summary_caps_the_exceptions_and_counts_the_rest() -> None:
     ]
 
 
-def test_an_exception_names_why_a_host_cannot_apply_a_host_delivered_setting() -> None:
+def test_an_exception_names_the_version_a_host_needs_for_a_host_delivered_setting() -> None:
     client, _ = _client(
         features={Feature.AZURE_DEVOPS_SERVER},
-        connections={"host-old": _Connection("Older", [registry.CAP_AZURE_DEVOPS_SERVER])},
+        connections={
+            "host-old": _Connection("Older", [registry.CAP_AZURE_DEVOPS_SERVER], "0.24.0")
+        },
         store=_Store(),
     )
     row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][0]
     [exception] = row["host_summary"]["exceptions"]
-    assert exception["reason"] == (
-        "Runs an older client that cannot apply central settings. Update it to apply this setting."
-    )
+    assert exception["reason"] == "Runs Omnigent 0.24.0; needs 0.25 or newer"
 
 
-def test_an_exception_names_why_a_host_cannot_apply_a_setting_it_does_not_support() -> None:
+def test_an_exception_for_a_host_with_an_unknown_version_says_an_older_omnigent() -> None:
     client, _ = _client(
         features={Feature.CREDENTIALS_FAIL_CLOSED},
         connections={"host-old": _Connection("Older", [])},
@@ -388,12 +391,10 @@ def test_an_exception_names_why_a_host_cannot_apply_a_setting_it_does_not_suppor
     )
     row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][0]
     [exception] = row["host_summary"]["exceptions"]
-    assert exception["reason"] == (
-        "Runs a client that does not support this setting. Update it to apply this setting."
-    )
+    assert exception["reason"] == "Runs an older Omnigent; needs 0.25 or newer"
 
 
-def test_hosts_page_lists_every_host_in_name_order_with_its_total() -> None:
+def test_hosts_page_lists_hosts_that_cannot_apply_first_with_the_total() -> None:
     client, _ = _client(
         features={Feature.OUTBOUND_PRIVACY},
         connections=_many_hosts(120, unsupported_every=17),
@@ -411,7 +412,8 @@ def test_hosts_page_lists_every_host_in_name_order_with_its_total() -> None:
         2,
         3,
     )
-    assert [host["name"] for host in body["hosts"]] == ["Host 002", "Host 003", "Host 004"]
+    # The seven hosts that cannot apply come first, so offset 2 starts inside them.
+    assert [host["name"] for host in body["hosts"]] == ["Host 035", "Host 052", "Host 069"]
 
 
 def test_hosts_page_defaults_to_fifty_rows() -> None:
@@ -441,7 +443,8 @@ def test_hosts_page_filters_by_status_and_by_name() -> None:
 
     by_name = client.get(path, params={"q": "HOST 01"}, headers={"X-User": ADMIN}).json()
     assert by_name["total"] == 10
-    assert [host["name"] for host in by_name["hosts"]] == [f"Host {i:03d}" for i in range(10, 20)]
+    names = [f"Host {i:03d}" for i in range(10, 20)]
+    assert [host["name"] for host in by_name["hosts"]] == ["Host 018", *names[:8], "Host 019"]
 
 
 def test_hosts_page_is_empty_when_no_host_matches() -> None:

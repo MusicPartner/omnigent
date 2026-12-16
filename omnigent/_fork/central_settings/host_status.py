@@ -22,12 +22,14 @@ EXCEPTION_PREVIEW_LIMIT = 5
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 
-OLDER_CLIENT_REASON = (
-    "Runs an older client that cannot apply central settings. Update it to apply this setting."
-)
-SETTING_UNSUPPORTED_REASON = (
-    "Runs a client that does not support this setting. Update it to apply this setting."
-)
+# Central settings reached hosts in this release; an older host cannot apply any of them.
+MINIMUM_HOST_VERSION = "0.25"
+
+
+def older_host_reason(version: str) -> str:
+    """Why a host without the capability cannot apply a setting, naming what it runs and needs."""
+    runs = f"Runs Omnigent {version}" if version else "Runs an older Omnigent"
+    return f"{runs}; needs {MINIMUM_HOST_VERSION} or newer"
 
 
 @dataclass(frozen=True)
@@ -61,14 +63,21 @@ class HostStatus:
 
 
 def host_status(
-    setting: CentralSetting, host_id: str, name: str, capabilities: Iterable[str]
+    setting: CentralSetting,
+    host_id: str,
+    name: str,
+    capabilities: Iterable[str],
+    version: str = "",
 ) -> HostStatus:
-    """Whether a host that advertised *capabilities* applies *setting*, and why not."""
+    """Whether a host that advertised *capabilities* applies *setting*, and why not.
+
+    Both capabilities first shipped in :data:`MINIMUM_HOST_VERSION`, so a host without either one
+    runs an older Omnigent; *version* is what the host reported, or empty when unknown.
+    """
     caps = list(capabilities)
-    if setting.host_delivered and registry.CAP_CENTRAL_SETTINGS not in caps:
-        return HostStatus(host_id, name, UNSUPPORTED, OLDER_CLIENT_REASON)
-    if setting.capability not in caps:
-        return HostStatus(host_id, name, UNSUPPORTED, SETTING_UNSUPPORTED_REASON)
+    host_delivery_missing = setting.host_delivered and registry.CAP_CENTRAL_SETTINGS not in caps
+    if host_delivery_missing or setting.capability not in caps:
+        return HostStatus(host_id, name, UNSUPPORTED, older_host_reason(version))
     return HostStatus(host_id, name, APPLIES, None)
 
 
@@ -83,7 +92,12 @@ def live_host_statuses(setting: CentralSetting, host_registry: Any) -> list[Host
         conn = host_registry.get(host_id)
         if conn is None:
             continue
-        rows.append(host_status(setting, host_id, conn.hello.name or "", conn.hello.capabilities))
+        hello = conn.hello
+        rows.append(
+            host_status(
+                setting, host_id, hello.name or "", hello.capabilities, hello.version or ""
+            )
+        )
     return sorted(rows, key=_sort_key)
 
 
@@ -111,7 +125,8 @@ def page_hosts(
     """One page of the hosts matching *status* and *query*, and how many hosts match in all.
 
     *status* is ``all``, ``applies`` or ``unsupported``. *query* matches the display name, case
-    insensitively; an empty query matches every name.
+    insensitively; an empty query matches every name. Hosts that cannot apply come first, each
+    group in name order.
 
     :raises ValueError: *status* is not one of :data:`FILTER_STATUSES`.
     """
@@ -123,4 +138,6 @@ def page_hosts(
         for row in statuses
         if (status == FILTER_ALL or row.status == status) and needle in row.display_name.casefold()
     ]
+    # Hosts that cannot apply come first so a failure never sits on a later page.
+    matching.sort(key=lambda row: row.status == APPLIES)
     return matching[offset : offset + limit], len(matching)

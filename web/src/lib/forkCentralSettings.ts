@@ -85,6 +85,15 @@ export const CENTRAL_SETTING_HOST_FILTER_LABELS: Record<CentralSettingHostFilter
   unsupported: "Cannot apply",
 };
 
+/** The number of hosts a filter segment holds, from the setting's host counts. */
+export function centralSettingHostFilterCount(
+  summary: CentralSettingHostSummary,
+  filter: CentralSettingHostFilter,
+): number {
+  if (filter === "all") return summary.total;
+  return filter === "applies" ? summary.applies : summary.unsupported;
+}
+
 /**
  * One setting from `GET /v1/central-settings`; `value` has the type `value_type` names.
  * `allowed_values` null means any value of the type; a bool `[true]` means Enforced is on only.
@@ -233,23 +242,40 @@ export function groupCentralSettingHostsByReason(
   return [...groups].map(([reason, groupHosts]) => ({ reason, hosts: groupHosts }));
 }
 
-/** "a, b, c, and 2 more": the first few names, the rest counted. */
+/** The first few names to show, and how many more there are. */
+export function centralSettingHostNameParts(
+  names: string[],
+  previewCount: number = CENTRAL_SETTING_NAME_PREVIEW_COUNT,
+): { shown: string[]; more: number } {
+  const shown = names.slice(0, previewCount);
+  return { shown, more: names.length - shown.length };
+}
+
+/** The separator before name `index` of `shown`: "and" before the last name when none are left over. */
+export function centralSettingHostNameSeparator(
+  index: number,
+  shownCount: number,
+  more: number,
+): string {
+  if (index === 0) return "";
+  return index === shownCount - 1 && more === 0 ? " and " : ", ";
+}
+
+/** "a, b, c and 2 more", "a and b" or "a": the first few names, the rest counted. */
 export function centralSettingHostNamesText(
   names: string[],
   previewCount: number = CENTRAL_SETTING_NAME_PREVIEW_COUNT,
 ): string {
-  const shown = names.slice(0, previewCount);
-  const more = names.length - shown.length;
-  return more > 0 ? `${shown.join(", ")}, and ${more} more` : shown.join(", ");
+  const { shown, more } = centralSettingHostNameParts(names, previewCount);
+  const joined = shown
+    .map((name, index) => centralSettingHostNameSeparator(index, shown.length, more) + name)
+    .join("");
+  return more > 0 ? `${joined} and ${more} more` : joined;
 }
 
-/** "4 hosts: The setting needs the flag - build-agent-017, dev-laptop-033, and 2 more". */
-export function centralSettingHostGroupText(group: CentralSettingHostGroup): string {
-  const count = group.hosts.length;
-  const noun = count === 1 ? "host" : "hosts";
-  const reason = group.reason.endsWith(".") ? group.reason.slice(0, -1) : group.reason;
-  const names = centralSettingHostNamesText(group.hosts.map(centralSettingHostLabel));
-  return `${count} ${noun}: ${reason} - ${names}`;
+/** A group's reason without its closing full stop, for the line "hosts: reason". */
+export function centralSettingGroupReasonText(group: CentralSettingHostGroup): string {
+  return group.reason.endsWith(".") ? group.reason.slice(0, -1) : group.reason;
 }
 
 /** The request path for one page of a setting's host list; the filters go in the query string. */
