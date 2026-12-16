@@ -1238,7 +1238,8 @@ describe("NewChatLandingScreen project prefill", () => {
   });
 
   it.each([
-    { label: "the catalog default", model: undefined, sentModel: undefined, sentEffort: "xhigh" },
+    // The fork pins the displayed catalog default, so it rides the create too.
+    { label: "the catalog default", model: undefined, sentModel: "gpt-5.5", sentEffort: "xhigh" },
     { label: "a pinned model", model: "gpt-mini", sentModel: "gpt-mini", sentEffort: undefined },
   ])(
     "checks a Codex project effort against $label's ladder",
@@ -1260,8 +1261,9 @@ describe("NewChatLandingScreen project prefill", () => {
 
   it.each([
     { routing: "off", sentModel: "gpt-mini", sentEffort: "low" },
-    // Remembered routing drops the remembered model, so the default model's ladder applies.
-    { routing: "on", sentModel: undefined, sentEffort: "xhigh" },
+    // Remembered routing drops the remembered model, so the default model's ladder applies
+    // (the fork pins that catalog default).
+    { routing: "on", sentModel: "gpt-5.5", sentEffort: "xhigh" },
   ])(
     "checks a modelless Codex project effort against the seeded model (remembered routing $routing)",
     async ({ routing, sentModel, sentEffort }) => {
@@ -1335,15 +1337,14 @@ describe("NewChatLandingScreen project prefill", () => {
           isLoading: false,
         }) as ReturnType<typeof useProjectConfig>,
     );
-    // Codex's catalog default model runs unpinned (no model_override), so
-    // remembering it means sending no model again.
+    // The fork pins Codex's catalog default model, so remembering it sends it again.
     const expectAlphaStart = (body: Record<string, unknown>) => {
       expect(body).toMatchObject({
         agent_id: CODEX_AGENT_ID,
         reasoning_effort: "high",
         workspace: RECENT_WORKSPACE,
+        model_override: "gpt-5.5",
       });
-      expect("model_override" in body).toBe(false);
     };
 
     renderLanding();
