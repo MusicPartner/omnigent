@@ -2,6 +2,7 @@
 // or clear the project's binding. Copilot binds only managed connections. Drafts live in
 // `useProjectConnectionDrafts`; the dialog's Save writes them.
 
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -91,8 +92,8 @@ function FamilyConnection({
   const options = (managed ?? []).filter((c) => c.harnesses.includes(family));
 
   const modelIds = parseModelIds(draft.modelsText);
-  const boundMissing =
-    stored?.connectionId != null && !(managed ?? []).some((c) => c.id === stored.connectionId);
+  const boundConnection = (managed ?? []).find((c) => c.id === stored?.connectionId);
+  const boundMissing = stored?.connectionId != null && boundConnection === undefined;
 
   return (
     <div
@@ -105,16 +106,13 @@ function FamilyConnection({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-ui">{label}</span>
-        <span
-          className="text-muted-foreground text-sm"
-          data-testid={`project-connection-${family}-current`}
-        >
+        <Badge variant="secondary" data-testid={`project-connection-${family}-current`}>
           {stored === null
             ? "No connection"
             : stored.source === "managed"
-              ? "Managed connection"
-              : `Harness configuration: ${(family === "codex" ? stored.codexProfile : stored.claudeSettings) ?? ""}`}
-        </span>
+              ? `Bound: ${boundConnection?.name ?? (managed === null ? "managed connection" : "unavailable connection")}`
+              : "Bound: harness configuration"}
+        </Badge>
       </div>
 
       <Select
@@ -127,7 +125,7 @@ function FamilyConnection({
         <SelectContent>
           <SelectItem value="none">None</SelectItem>
           {!managedOnly && <SelectItem value="native">The harness's own configuration</SelectItem>}
-          {managed !== null && <SelectItem value="managed">A managed connection</SelectItem>}
+          {managed !== null && <SelectItem value="managed">Managed connection</SelectItem>}
         </SelectContent>
       </Select>
 

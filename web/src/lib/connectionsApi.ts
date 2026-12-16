@@ -22,6 +22,11 @@ export const COPILOT_CONNECTION_NOTE =
 
 export const CONNECTION_BACKENDS = ["generic", "litellm", "archestra"] as const;
 export type ConnectionBackend = (typeof CONNECTION_BACKENDS)[number];
+export const BACKEND_LABELS: Record<ConnectionBackend, string> = {
+  generic: "Generic",
+  litellm: "LiteLLM",
+  archestra: "Archestra",
+};
 
 /** The only backend whose gateway reads a passthrough key. */
 export const PASSTHROUGH_BACKEND: ConnectionBackend = "archestra";

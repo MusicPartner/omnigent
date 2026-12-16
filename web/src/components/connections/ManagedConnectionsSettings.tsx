@@ -33,6 +33,7 @@ import {
   useUpdateManagedConnection,
 } from "@/hooks/useConnections";
 import {
+  BACKEND_LABELS,
   CONNECTION_BACKENDS,
   CONNECTION_FAMILIES,
   type ConnectionBackend,
@@ -45,7 +46,7 @@ import {
   type ManagedConnectionDraft,
   PASSTHROUGH_KEY_LABEL,
   REPORTING_KEY_LABEL,
-  autoModelFamilies,
+  autoModelWarning,
   buildCreateBody,
   buildPatchBody,
   draftFromConnection,
@@ -53,7 +54,6 @@ import {
   emptyManagedDraft,
   gatewayDraftUnsaved,
   gatewayHostChanged,
-  harnessNames,
   inferenceKeyHint,
   inferenceUsers,
   keySummary,
@@ -61,6 +61,7 @@ import {
   modelCountLabel,
   passthroughKeyHint,
   passthroughOffered,
+  passthroughOnly,
   passthroughUsers,
   reportingKeyApplies,
   reportingKeyHint,
@@ -76,6 +77,14 @@ import { ManagedConnectionModels } from "./ManagedConnectionModels";
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
+
+/** What each backend is for, shown under the Backend select for the one chosen. */
+const BACKEND_HINTS: Record<ConnectionBackend, string> = {
+  generic:
+    "Generic works with any gateway that speaks the harness's API. Choose LiteLLM or Archestra for those products.",
+  litellm: "For a LiteLLM proxy. It serves every API at its root, so leave the route empty.",
+  archestra: "For an Archestra gateway. Its route is the model router unless you name an agent.",
+};
 
 function Row({
   label,
@@ -256,7 +265,7 @@ function ManagedConnectionForm({
                 <SelectContent>
                   {CONNECTION_BACKENDS.map((backend) => (
                     <SelectItem key={backend} value={backend}>
-                      {backend}
+                      {BACKEND_LABELS[backend]}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -271,9 +280,8 @@ function ManagedConnectionForm({
               />
             </Row>
           </div>
-          <p className="-mt-2 text-muted-foreground text-sm">
-            generic fits any gateway that speaks the harness's API; pick litellm or archestra for
-            those products.
+          <p className="-mt-2 text-muted-foreground text-sm" data-testid="mc-backend-hint">
+            {BACKEND_HINTS[draft.backend]}
           </p>
           <div
             className={
@@ -448,12 +456,11 @@ function ConnectionRow({
 }) {
   const remove = useDeleteManagedConnection();
   const [confirming, setConfirming] = useState(false);
+  const autoWarning = autoModelWarning(connection);
+  // The keys are masked on the edit form, which labels each one; the list shows what they do.
   return (
-    <li
-      className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3"
-      data-testid={`managed-connection-${connection.id}`}
-    >
-      <div className="flex min-w-0 flex-col">
+    <li className="flex items-start gap-4 py-3" data-testid={`managed-connection-${connection.id}`}>
+      <div className="flex min-w-0 flex-1 basis-0 flex-col">
         <span className="flex flex-wrap items-center gap-2 font-medium text-ui">
           {connection.name}
           <Badge variant={connection.scope === "shared" ? "secondary" : "outline"}>
@@ -466,31 +473,14 @@ function ConnectionRow({
         <span className="text-muted-foreground text-sm" data-testid="mc-row-access">
           {keySummary(connection)}
         </span>
-        <span className="text-muted-foreground text-sm" data-testid="mc-row-keys">
-          {modelCountLabel(connection.models)}
-          {(
-            [
-              [PASSTHROUGH_KEY_LABEL, connection.passthrough_key],
-              [INFERENCE_KEY_LABEL, connection.api_key],
-              [REPORTING_KEY_LABEL, connection.budget_key],
-            ] as const
-          ).map(([label, mask]) =>
-            mask ? (
-              <span key={label}>
-                {" · "}
-                {label} <code>{mask}</code>
-              </span>
-            ) : null,
-          )}
+        <span className="text-muted-foreground text-sm" data-testid="mc-row-models">
+          {passthroughOnly(connection) && connection.models.length === 0
+            ? "Uses your own sign-in"
+            : modelCountLabel(connection.models)}
         </span>
-        {connection.auto_models &&
-          connection.auto_models.status !== "ok" &&
-          autoModelFamilies(connection).length > 0 && (
-            <span className="text-amber-600 text-sm dark:text-amber-400">
-              No automatic model for {harnessNames(autoModelFamilies(connection))}:{" "}
-              {connection.auto_models.message}
-            </span>
-          )}
+        {autoWarning && (
+          <span className="text-amber-600 text-sm dark:text-amber-400">{autoWarning}</span>
+        )}
       </div>
       {canChange && (
         <div className="flex shrink-0 gap-1">

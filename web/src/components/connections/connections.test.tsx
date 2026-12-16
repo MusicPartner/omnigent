@@ -89,7 +89,8 @@ describe("ManagedConnectionsSettings", () => {
 
     renderWithClient(<ManagedConnectionsSettings />);
     expect(await screen.findByText("Team gateway")).toBeInTheDocument();
-    expect(screen.getByText("****abcd")).toBeInTheDocument();
+    // Keys are masked on the edit form only, not on the list.
+    expect(screen.queryByText("****abcd")).toBeNull();
   });
 
   it("edits without echoing the key, and sends a key only after Replace key", async () => {
@@ -232,6 +233,31 @@ describe("ManagedConnectionsSettings", () => {
     expect(screen.getByRole("radio", { name: "Claude default claude-sonnet-5" })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: "Codex default gpt-6-luna" })).toBeChecked();
     expect(screen.getByTestId("mc-model-gpt-6-luna")).toHaveTextContent("auto");
+    expect(screen.getByTitle("Added automatically from the gateway")).toHaveTextContent("auto");
+  });
+
+  it("offers a default only in a harness that uses the model, and names the API", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...CONNECTION,
+        models: [
+          { id: "claude-haiku-5", harnesses: ["claude"], wire_api: "chat" },
+          { id: "gpt-6-luna", harnesses: ["codex"], wire_api: "responses" },
+          { id: "unlabelled", harnesses: ["codex"] },
+        ],
+      },
+    ]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    // Codex does not use claude-haiku-5, so it has no default radio for that row.
+    expect(screen.queryByRole("radio", { name: "Codex default claude-haiku-5" })).toBeNull();
+    expect(
+      screen.getByRole("radio", { name: "Claude default claude-haiku-5" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(screen.getByTestId("mc-model-claude-haiku-5")).toHaveTextContent("Chat API");
+    expect(screen.getByTestId("mc-model-gpt-6-luna")).toHaveTextContent("Responses API");
+    expect(screen.getByTestId("mc-model-unlabelled")).toHaveTextContent("Not reported");
   });
 
   it("discovers models, saves the chosen default and leaves the automatic pick to the server", async () => {
@@ -270,6 +296,7 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
     await waitFor(() => expect(api.discoverManagedConnectionModels).toHaveBeenCalledWith("c1"));
     expect(await screen.findByTestId("mc-unlisted")).toHaveTextContent("gpt-5-retired");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Codex uses gpt-6-luna" }));
     fireEvent.click(screen.getByRole("radio", { name: "Codex default gpt-6-luna" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
@@ -311,13 +338,13 @@ describe("ManagedConnectionsSettings", () => {
     );
   });
 
-  it("names the two keys on the form and on the row", async () => {
+  it("names the two keys on the form, not on the list", async () => {
     api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, budget_key: "****wxyz" }]);
     renderWithClient(<ManagedConnectionsSettings />);
-    expect(await screen.findByTestId("mc-row-keys")).toHaveTextContent(
-      "Inference API key ****abcd · Reporting API key ****wxyz",
-    );
+    expect(await screen.findByTestId("mc-row-models")).toHaveTextContent("no models");
+    expect(screen.queryByText("****wxyz")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
     const keys = screen.getByTestId("mc-keys");
     expect(keys).toHaveTextContent(/Inference API key.*Used by Claude, Codex/);
     // A generic gateway has no use for a reporting key: the form does not ask for one.
@@ -339,7 +366,7 @@ describe("ManagedConnectionsSettings", () => {
     });
     expect(document.querySelector("#mc-agent")).toBeNull();
     fireEvent.click(screen.getByRole("combobox", { name: "Backend" }));
-    fireEvent.click(await screen.findByRole("option", { name: "archestra" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Archestra" }));
     expect(document.querySelector("#mc-route")).toHaveValue("/v1/model-router");
     fireEvent.change(document.querySelector("#mc-agent") as HTMLInputElement, {
       target: { value: "agent-7" },
@@ -356,6 +383,20 @@ describe("ManagedConnectionsSettings", () => {
       backend: "archestra",
       route: "/v1/model-router/agent-7",
     });
+  });
+
+  it("names the backends and explains only the one selected", async () => {
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
+    expect(screen.getByTestId("mc-backend-hint")).toHaveTextContent(/^Generic works with any/);
+    expect(screen.getByTestId("mc-backend-hint")).not.toHaveTextContent(/Archestra gateway/);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Backend" }));
+    const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
+    expect(names).toEqual(["Generic", "LiteLLM", "Archestra"]);
+    fireEvent.click(screen.getByRole("option", { name: "LiteLLM" }));
+    expect(screen.getByTestId("mc-backend-hint")).toHaveTextContent(/^For a LiteLLM proxy/);
+    expect(screen.getByTestId("mc-backend-hint")).not.toHaveTextContent(/Generic works/);
   });
 
   it("shows the gateway's rejection from Discover and holds Discover until a route change is saved", async () => {
@@ -388,9 +429,51 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    expect(await screen.findByText(/No automatic model for Codex/)).toBeInTheDocument();
+    const sentence =
+      "Codex has no automatic model on this connection: the gateway lists no suitable model or could not be reached. Codex uses its own default; add a model below to choose one.";
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(/own default model/);
+    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(sentence);
+  });
+
+  it("names every harness without an automatic model, by display name, in one sentence", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...CONNECTION,
+        auto_models: {
+          status: "failed",
+          // A stored message can list families this connection lacks; the sentence must not.
+          message: "The gateway lists no suitable model for claude, codex, copilot",
+          families: ["claude", "codex"],
+          checked_at: 1,
+        },
+      },
+    ]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    const sentence =
+      "Claude, Codex have no automatic model on this connection: the gateway lists no suitable model or could not be reached. They use their own default; add a model below to choose one.";
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText(/copilot/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(sentence);
+  });
+
+  it("drops a passthrough harness from the automatic-model sentence", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...CONNECTION,
+        passthrough_families: ["claude"],
+        auto_models: {
+          status: "failed",
+          message: "The gateway is unreachable (ConnectError)",
+          families: ["claude", "codex"],
+          checked_at: 1,
+        },
+      },
+    ]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByText(/^Codex has no automatic model/)).toBeInTheDocument();
+    expect(screen.queryByText(/Claude has no automatic model/)).toBeNull();
   });
 });
 
@@ -479,13 +562,26 @@ describe("ProjectConnectionsSection", () => {
   it("shows the current binding for each family and no per-harness Save", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={config} />);
     expect(screen.getByTestId("project-connection-codex-current")).toHaveTextContent(
-      "Harness configuration: team-a",
+      "Bound: harness configuration",
     );
     expect(screen.getByTestId("project-connection-claude-current")).toHaveTextContent(
       "No connection",
     );
     expect(screen.queryByRole("button", { name: /^Save (Claude|Codex)$/ })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+  });
+
+  it("shows a managed binding as Bound to the connection's name", async () => {
+    api.listManagedConnections.mockResolvedValue([CONNECTION]);
+    const managedConfig = {
+      connections: { claude: { source: "managed", connection_id: "c1", enforce: true } },
+    };
+    renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("project-connection-claude-current")).toHaveTextContent(
+        "Bound: Team gateway",
+      ),
+    );
   });
 
   it("saves nothing until Save, then writes only the families that changed", async () => {
@@ -531,7 +627,7 @@ describe("ProjectConnectionsSection", () => {
     api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
     await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
-    await chooseSource("codex", "A managed connection");
+    await chooseSource("codex", "Managed connection");
     fireEvent.click(screen.getByRole("combobox", { name: "Codex managed connection" }));
     // Only the connection that allows Codex is offered.
     expect(screen.queryByRole("option", { name: /Team gateway/ })).toBeNull();
@@ -556,7 +652,7 @@ describe("ProjectConnectionsSection", () => {
     );
     const copilot = screen.getByTestId("project-connection-copilot");
     fireEvent.click(copilot.querySelector("[role=combobox]") as HTMLElement);
-    const managed = await screen.findByRole("option", { name: "A managed connection" });
+    const managed = await screen.findByRole("option", { name: "Managed connection" });
     expect(screen.queryByRole("option", { name: "The harness's own configuration" })).toBeNull();
     fireEvent.click(managed);
     fireEvent.click(screen.getByRole("combobox", { name: "Copilot managed connection" }));
@@ -578,6 +674,6 @@ describe("ProjectConnectionsSection", () => {
     const claude = screen.getByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
     await screen.findByRole("option", { name: "None" });
-    expect(screen.queryByRole("option", { name: "A managed connection" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Managed connection" })).toBeNull();
   });
 });

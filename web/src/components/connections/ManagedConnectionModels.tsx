@@ -28,16 +28,17 @@ import type {
 import {
   type DraftModel,
   addDraftModel,
-  autoModelFamilies,
+  autoModelWarning,
   harnessNames,
   mergeDiscovery,
   setDefaultModel,
   toggleModelHarness,
 } from "@/lib/connectionsForm";
 
+/** The API names a model's wire API and a test show; a model's wire API is one of the first two. */
 const API_LABELS: Record<ModelTestApi, string> = {
   responses: "Responses API",
-  chat: "Chat Completions",
+  chat: "Chat API",
   messages: "Anthropic Messages (Claude Code)",
 };
 
@@ -167,7 +168,7 @@ function ModelTest({
           type="button"
           variant="outline"
           size="sm"
-          className="self-center"
+          className="w-full sm:col-span-2 lg:col-span-1 lg:w-auto lg:self-center"
           disabled={!connection || blocked !== null || !row}
           loading={test.isPending}
           onClick={() => {
@@ -231,7 +232,7 @@ export function ManagedConnectionModels({
   const [removed, setRemoved] = useState<string[]>([]);
   const [newModel, setNewModel] = useState("");
   const auto = connection?.auto_models;
-  const autoFamilies = connection ? autoModelFamilies(connection) : [];
+  const autoWarning = connection ? autoModelWarning(connection) : null;
   const inference = harnesses.filter((family) => !passthroughFamilies.includes(family));
   const passthrough = harnesses.filter((family) => passthroughFamilies.includes(family));
   const blocked = gatewayCallsBlocked(connection, unsaved);
@@ -293,13 +294,12 @@ export function ManagedConnectionModels({
               </p>
             )}
             {blocked && canDiscover && <p className="text-muted-foreground text-sm">{blocked}</p>}
-            {auto && auto.status !== "ok" && autoFamilies.length > 0 && (
+            {autoWarning && (
               <p
                 className="text-amber-600 text-sm dark:text-amber-400"
                 data-testid="mc-auto-status"
               >
-                No automatic model for {harnessNames(autoFamilies)}:{" "}
-                {auto.message.replace(/\.?$/, ".")} Those harnesses run on their own default model.
+                {autoWarning}
               </p>
             )}
             {auto && auto.status === "ok" && auto.message && (
@@ -341,6 +341,7 @@ export function ManagedConnectionModels({
                 <tbody>
                   {models.map((row) => {
                     const found = discovered.get(row.id);
+                    const wireApi = row.details.wire_api ?? found?.wire_api;
                     return (
                       <tr
                         key={row.id}
@@ -350,7 +351,11 @@ export function ManagedConnectionModels({
                         <td className="py-1.5 pr-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <code className="text-sm">{row.id}</code>
-                            {row.auto && <Badge variant="outline">auto</Badge>}
+                            {row.auto && (
+                              <Badge variant="outline" title="Added automatically from the gateway">
+                                auto
+                              </Badge>
+                            )}
                             {found?.unusable && <Badge variant="outline">{found.unusable}</Badge>}
                           </div>
                           {(row.details.display_name || found) && (
@@ -362,7 +367,7 @@ export function ManagedConnectionModels({
                           )}
                         </td>
                         <td className="py-1.5 pr-3 text-sm">
-                          {row.details.wire_api ?? found?.wire_api ?? "unknown"}
+                          {wireApi ? API_LABELS[wireApi] : "Not reported"}
                         </td>
                         {harnesses.map((family) => {
                           const label = harnessNames([family]);
@@ -388,20 +393,22 @@ export function ManagedConnectionModels({
                                     )
                                   }
                                 />
-                                <label className="flex items-center gap-1 text-sm">
-                                  <input
-                                    type="radio"
-                                    className="accent-primary"
-                                    name={`mc-default-${family}`}
-                                    aria-label={`${label} default ${row.id}`}
-                                    checked={row.defaults.includes(family)}
-                                    disabled={notServed}
-                                    onChange={() =>
-                                      onChange(setDefaultModel(models, row.id, family))
-                                    }
-                                  />
-                                  default
-                                </label>
+                                {/* A default belongs to a harness that uses the model: ticking comes first. */}
+                                {used && (
+                                  <label className="flex items-center gap-1 text-sm">
+                                    <input
+                                      type="radio"
+                                      className="accent-primary"
+                                      name={`mc-default-${family}`}
+                                      aria-label={`${label} default ${row.id}`}
+                                      checked={row.defaults.includes(family)}
+                                      onChange={() =>
+                                        onChange(setDefaultModel(models, row.id, family))
+                                      }
+                                    />
+                                    default
+                                  </label>
+                                )}
                               </div>
                             </td>
                           );
