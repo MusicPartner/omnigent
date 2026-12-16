@@ -1855,29 +1855,28 @@ def test_gateway_session_options_match_the_installed_sdk() -> None:
     """The fake client accepts anything, so check the real SDK's signatures."""
     client_module = pytest.importorskip("copilot.client")
     session_module = pytest.importorskip("copilot.session")
-    provider_keys = (
-        session_module.ProviderConfig.__required_keys__
-        | session_module.ProviderConfig.__optional_keys__
-    )
+    provider_keys = set(session_module.NamedProviderConfig.__annotations__)
     gateway = CopilotGatewayConfig(host=_GATEWAY_HOST, auth_command="true")
     for model in ("databricks-claude-sonnet-4-6", "databricks-gpt-5-5", "databricks-llama-4"):
         assert set(gateway_provider_config(gateway, model, "bearer")) <= provider_keys
-    session_keys = {
-        "model",
-        "streaming",
-        "system_message",
-        "tools",
-        "on_permission_request",
-        "working_directory",
-        "reasoning_effort",
-        "provider",
-    }
-    for method in (
-        client_module.CopilotClient.create_session,
-        client_module.CopilotClient.resume_session,
-    ):
-        assert session_keys <= set(inspect.signature(method).parameters)
-    client_keys = {"working_directory", "log_level", "use_logged_in_user"}
+    model_keys = set(session_module.ProviderModelConfig.__annotations__)
+    assert {"id", "provider", "wire_model", "max_prompt_tokens"} <= model_keys
+    for options in (client_module.CreateSessionOptions, client_module.ResumeSessionOptions):
+        assert {
+            "model",
+            "system_message",
+            "working_directory",
+            "permissions",
+            "events",
+            "tools",
+            "interaction",
+            "hooks",
+            "inference",
+            "github",
+        } <= set(options.__annotations__)
+    inference_keys = set(client_module.SessionInferenceOptions.__annotations__)
+    assert {"reasoning_effort", "providers", "models", "default_provider"} <= inference_keys
+    client_keys = {"mode", "runtime", "github", "observability"}
     assert client_keys <= set(inspect.signature(client_module.CopilotClient).parameters)
 
 

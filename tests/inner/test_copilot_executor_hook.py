@@ -41,7 +41,8 @@ async def test_session_registers_pre_tool_use_hook(monkeypatch: pytest.MonkeyPat
     state = _install_fake_copilot(monkeypatch, [[]])
     executor = CopilotExecutor(github_token="fixture-token")
     _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
-    assert state["create_kwargs"][0]["hooks"] == {"on_pre_tool_use": executor._pre_tool_use_hook}
+    hooks = state["create_kwargs"][0]["hooks"]
+    assert hooks == {"handlers": {"on_pre_tool_use": executor._pre_tool_use_hook}}
     await executor.close()
 
 

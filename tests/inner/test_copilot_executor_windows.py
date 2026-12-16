@@ -34,7 +34,7 @@ async def test_windows_native_powershell_reaches_copilot_child(
     monkeypatch.setenv("OMNIGENT_TEST_PARENT_VALUE", "preserved")
     ex = CopilotExecutor(github_token="fixture-token")
     _ = [event async for event in ex.run_turn([_user("hi")], [], "")]
-    child_env = state["client_kwargs"][0]["env"]
+    child_env = state["client_kwargs"][0]["runtime"]["env"]
     assert child_env["PATH"] == f"{native.resolve()};{original_path}"
     assert child_env["OMNIGENT_TEST_PARENT_VALUE"] == "preserved"
     assert os.environ["PATH"] == original_path
