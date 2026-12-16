@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessStartup } from "@/hooks/useHosts";
-import { startupSourceText } from "./harnessStartupSource";
+import { startupMissingExecutableText, startupSourceText } from "./harnessStartupSource";
 
 const HOST = "Example machine";
 
@@ -46,6 +46,18 @@ describe("startupSourceText", () => {
   it("reports the default Copilot CLI command when no entry is configured", () => {
     const text = startupSourceText("acp:copilot-cli", HOST, startup({ command: "copilot" }));
     expect(text).toBe(`Default command on ${HOST}.`);
+  });
+
+  it("explains an unresolved SDK default runtime instead of reporting a missing executable", () => {
+    expect(startupMissingExecutableText("copilot", startup({ command: "copilot" }))).toBe(
+      "Resolved when the Copilot SDK starts its runtime.",
+    );
+    expect(
+      startupMissingExecutableText("copilot", startup({ command: "microsoft-copilot-sdk" })),
+    ).toBe("Executable not found.");
+    expect(startupMissingExecutableText("acp:copilot-cli", startup({ command: "copilot" }))).toBe(
+      "Executable not found.",
+    );
   });
 
   it("keeps the native CLI wording for Claude and Codex", () => {
