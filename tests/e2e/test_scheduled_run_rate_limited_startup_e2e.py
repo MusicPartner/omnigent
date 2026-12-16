@@ -32,7 +32,9 @@ from tests._helpers.polling import poll_until
 from tests._helpers.runner_tunnel_limiter import RunnerTunnelLimiter
 from tests.e2e.conftest import lookup_agent_id, upload_agent
 
-_LIMIT_S = 60.0
+# Longer than the 60 s a dispatch waits for a runner its host confirmed starting, so
+# the limit still stops a startup.
+_LIMIT_S = 90.0
 # How long the occurrence may take to start once the limit lifts.
 _START_AFTER_LIMIT_S = 150.0
 _UNFINISHED = {"pending", "scheduled", "starting", "running", "queued"}
@@ -60,7 +62,7 @@ def _runs(client: httpx.Client, task_id: str) -> list[dict]:
     return response.json()["runs"]
 
 
-@pytest.mark.timeout(420)
+@pytest.mark.timeout(480)
 def test_automation_fired_during_runner_rate_limit_runs_once_the_limit_lifts(
     tmp_path: Path, mock_llm_server_url: str
 ) -> None:
