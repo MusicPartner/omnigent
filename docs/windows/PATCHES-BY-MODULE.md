@@ -93,7 +93,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_pin_runner_tmpdir` | `windows_claude_bridge.py` | Windows commands carry no POSIX env prefix |
-| `build_hook_settings` | `windows_claude_bridge.py` | policy hook timeouts; rewrite POSIX hook commands for native Windows |
+| `build_hook_settings` | `windows_claude_bridge.py` | rewrite POSIX hook commands for native Windows |
 | `write_tmux_target` | `windows_claude_bridge.py` | a replacement pane must prove prompt readiness again |
 | `ClaudeNativeToolRelay.__init__` | `windows_claude_bridge.py` | remember the relay token that identifies this relay |
 | `ClaudeNativeToolRelay.close` | `windows_claude_bridge.py` | unlink the relay file only when url and token both match |

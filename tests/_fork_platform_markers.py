@@ -1838,31 +1838,6 @@ def _cmd_launcher_for_upstream_mechanics_tests(
         monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "cmd")
 
 
-# Upstream hook-deadline tests script clocks and servers around Claude's default 600 s
-# hook timeout; the fork's day-long timeout (policy_hook_timeout) would move that deadline.
-_DEFAULT_HOOK_TIMEOUT_TESTS = (
-    "tests/test_native_policy_hook.py::",
-    "tests/harnesses/claude_native/test_claude_native_hook.py::",
-    "tests/harnesses/claude_native/test_claude_native_bridge.py::",
-    "tests/harnesses/claude_native/test_claude_native_hook_fork.py::",
-    "tests/harnesses/claude_native/test_claude_native_bridge_fork.py::",
-)
-
-
-@pytest.fixture(autouse=True)
-def _default_claude_hook_timeout_for_upstream_deadline_tests(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Run upstream hook-deadline tests against Claude's default 600 s hook timeout."""
-    nodeid = request.node.nodeid.replace("\\", "/")
-    if not any(nodeid.startswith(prefix) for prefix in _DEFAULT_HOOK_TIMEOUT_TESTS):
-        return
-    from omnigent.harnesses.claude_native import bridge, hook
-
-    monkeypatch.setattr(bridge, "_CLAUDE_POLICY_HOOK_TIMEOUT_S", 600.0)
-    monkeypatch.setattr(hook, "_CLAUDE_POLICY_HOOK_TIMEOUT_S", 600.0)
-
-
 # The peer-send outage grid fakes an unreachable network by patching socket.socket.connect;
 # the Windows proactor loop connects through ConnectEx and never calls it.
 MARKER_ENTRIES = (

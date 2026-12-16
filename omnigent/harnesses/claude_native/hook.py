@@ -1238,8 +1238,6 @@ def _main_evaluate_policy(argv: list[str]) -> int:
     args = _parse_evaluate_policy_args(argv)
     if args.hook_started_at is not None:
         hook_started_at = args.hook_started_at
-    # The settings that launched this hook name its timeout; the deadline follows it.
-    hook_timeout_s = args.hook_timeout_s or _CLAUDE_POLICY_HOOK_TIMEOUT_S
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw or "{}")
@@ -1316,7 +1314,7 @@ def _main_evaluate_policy(argv: list[str]) -> int:
         _EVALUATE_POLICY_TIMEOUT_S,
         "evaluate-policy hook",
         reauth=reauth,
-        absolute_deadline=policy_hook_deadline(hook_timeout_s, hook_started_at),
+        absolute_deadline=policy_hook_deadline(_CLAUDE_POLICY_HOOK_TIMEOUT_S, hook_started_at),
     )
     if resp is None:
         return _fail_closed(api_error or (reauth.failure_reason if reauth else None))
@@ -1413,6 +1411,8 @@ def _parse_evaluate_policy_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--bridge-dir", required=True)
     parser.add_argument("--hook-started-at", type=float)
+    # Ignored: hook settings written before 0.26 still pass it, and an argument error
+    # would let the tool run unchecked. Deprecated; remove in 0.27.
     parser.add_argument("--hook-timeout-s", type=float)
     return parser.parse_args(argv)
 

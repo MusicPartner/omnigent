@@ -117,7 +117,6 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/onboarding/test_fork_harness_cli.py',
     'tests/onboarding/test_fork_harness_accounts_windows.py',
     'tests/harnesses/claude_native/test_claude_native_windows_hook_rewrite.py',
-    'tests/harnesses/claude_native/test_policy_hook_timeout.py',
     'tests/host/test_windows_stale_temp_dirs.py',
     'tests/runner/test_native_psmux_gates.py',
     'tests/policies/test_windows_shell_policies.py',

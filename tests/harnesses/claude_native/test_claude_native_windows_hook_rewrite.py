@@ -13,7 +13,6 @@ import pytest
 
 import omnigent.cli  # noqa: F401  (installs the fork patches)
 from omnigent.harnesses.claude_native import bridge as claude_native_bridge
-from omnigent.harnesses.claude_native.policy_hook_timeout import POLICY_HOOK_TIMEOUT_S
 from omnigent.harnesses.claude_native.windows_hooks import (
     command_hook,
     windows_hook_settings,
@@ -142,14 +141,7 @@ def test_windows_evaluate_policy_hook_has_no_unexpanded_start_time(
                 assert "args" in hook, event
                 assert "--hook-started-at" not in hook["args"], event
                 assert "$" not in argv, event
-                assert hook["args"][-5:] == [
-                    "evaluate-policy",
-                    "--bridge-dir",
-                    str(bridge_dir),
-                    "--hook-timeout-s",
-                    str(int(POLICY_HOOK_TIMEOUT_S)),
-                ]
-                assert hook["timeout"] == POLICY_HOOK_TIMEOUT_S
+                assert hook["args"][-3:] == ["evaluate-policy", "--bridge-dir", str(bridge_dir)]
 
 
 def test_post_pass_does_not_mutate_input_and_is_idempotent(tmp_path: Path) -> None:
