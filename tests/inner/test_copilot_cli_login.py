@@ -75,7 +75,7 @@ async def test_client_gets_no_token_so_the_sdk_uses_the_cli_login(
     ex = CopilotExecutor()
     async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
         pass
-    assert state["client_kwargs"][0]["github_token"] is None
+    assert state["client_kwargs"][0]["github"]["token"] is None
     await ex.close()
 
 
@@ -85,7 +85,7 @@ async def test_configured_token_still_wins(monkeypatch: pytest.MonkeyPatch) -> N
     ex = CopilotExecutor()
     async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
         pass
-    assert state["client_kwargs"][0]["github_token"] == "gho_env"
+    assert state["client_kwargs"][0]["github"]["token"] == "gho_env"
     await ex.close()
 
 
@@ -114,7 +114,7 @@ async def test_copilot_login_comes_before_the_gh_cli_token(
     ex = CopilotExecutor()
     async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
         pass
-    assert state["client_kwargs"][0]["github_token"] == expected
+    assert state["client_kwargs"][0]["github"]["token"] == expected
     await ex.close()
 
 
@@ -164,7 +164,7 @@ def _fail_start_without_token(monkeypatch: pytest.MonkeyPatch, message: str) -> 
 
         def __init__(self, **kwargs: object) -> None:
             super().__init__(**kwargs)
-            self._token = kwargs.get("github_token")
+            self._token = (kwargs.get("github") or {}).get("token")
 
     monkeypatch.setattr(sys.modules["copilot"], "CopilotClient", _StaleLoginClient)
 
@@ -179,7 +179,7 @@ async def test_stale_login_retries_once_with_the_gh_cli_token(
     ex = CopilotExecutor()
     events = [e async for e in ex.run_turn([_user("hi")], tools=[], system_prompt="")]
     assert not [e for e in events if isinstance(e, ExecutorError)]
-    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None, "gho_gh_cli"]
+    assert [kwargs["github"]["token"] for kwargs in state["client_kwargs"]] == [None, "gho_gh_cli"]
     await ex.close()
 
 
@@ -193,7 +193,7 @@ async def test_stale_login_and_failing_gh_token_report_both(
     errors = [e for e in events if isinstance(e, ExecutorError)]
     assert errors and "gh CLI token" in errors[0].message
     assert COPILOT_LOGIN_HINT in errors[0].message
-    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None, "gho_gh_cli"]
+    assert [kwargs["github"]["token"] for kwargs in state["client_kwargs"]] == [None, "gho_gh_cli"]
 
 
 async def test_stale_login_does_not_retry_a_non_auth_failure(
@@ -205,7 +205,7 @@ async def test_stale_login_does_not_retry_a_non_auth_failure(
     events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
     errors = [e for e in events if isinstance(e, ExecutorError)]
     assert errors and "CLI version skew" in errors[0].message
-    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None]
+    assert [kwargs["github"]["token"] for kwargs in state["client_kwargs"]] == [None]
 
 
 @pytest.mark.parametrize("message", ["token limit exceeded", "credential helper crashed"])
@@ -217,7 +217,7 @@ async def test_stale_login_does_not_retry_on_words_that_only_look_like_auth(
     state = _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError(message))
     events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
     assert [e for e in events if isinstance(e, ExecutorError)]
-    assert [kwargs["github_token"] for kwargs in state["client_kwargs"]] == [None]
+    assert [kwargs["github"]["token"] for kwargs in state["client_kwargs"]] == [None]
 
 
 async def test_launch_errors_never_echo_a_token(monkeypatch: pytest.MonkeyPatch) -> None:

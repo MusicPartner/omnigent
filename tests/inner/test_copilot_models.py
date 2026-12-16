@@ -53,6 +53,9 @@ def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _FakeClient.fail = False
     module = types.ModuleType("copilot")
     module.CopilotClient = _FakeClient  # type: ignore[attr-defined]
+    module.RuntimeConnection = SimpleNamespace(  # type: ignore[attr-defined]
+        for_spawned_stdio=lambda **options: options
+    )
     monkeypatch.setitem(sys.modules, "copilot", module)
     monkeypatch.setattr(copilot_models, "_recent_failures", {})
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
@@ -107,10 +110,10 @@ async def test_missing_sdk_returns_none_without_a_warning(
 
 async def test_token_is_used_and_cli_login_passes_none(monkeypatch: pytest.MonkeyPatch) -> None:
     await copilot_models.copilot_model_rows()
-    assert _FakeClient.instances[-1].kwargs["github_token"] is None
+    assert _FakeClient.instances[-1].kwargs["github"]["token"] is None
     monkeypatch.setenv("GH_TOKEN", "gho_secret")
     await copilot_models.copilot_model_rows()
-    assert _FakeClient.instances[-1].kwargs["github_token"] == "gho_secret"
+    assert _FakeClient.instances[-1].kwargs["github"]["token"] == "gho_secret"
     # Different credential source kind, different catalog key.
     assert len(_FakeClient.instances) == 2
 

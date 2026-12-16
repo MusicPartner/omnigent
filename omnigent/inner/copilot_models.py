@@ -62,7 +62,7 @@ def _account_key(kind: str, token: str | None) -> str:
 
 def _sdk_version() -> str:
     try:
-        return importlib.metadata.version("github-copilot-sdk")
+        return importlib.metadata.version("microsoft-copilot-sdk")
     except importlib.metadata.PackageNotFoundError:
         return "unknown"
 
