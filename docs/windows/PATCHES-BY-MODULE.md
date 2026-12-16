@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-371 patches on 148 upstream modules.
+372 patches on 149 upstream modules.
 
 ## `omnigent._platform`
 
