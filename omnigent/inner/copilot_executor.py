@@ -233,11 +233,15 @@ def _with_byok_provider(
     model: str | None,
 ) -> dict[str, Any]:  # type: ignore[explicit-any]
     """Return *session_options* routed through a BYOK *provider*, with GitHub's Copilot API off."""
-    return {
+    options: dict[str, Any] = {  # type: ignore[explicit-any]
         **session_options,
         "github": {"capi": {"enabled": False}},
         "inference": {**session_options.get("inference", {}), **_byok_inference(provider, model)},
     }
+    if model is not None:
+        # The SDK selects a BYOK model by its provider-qualified id, ``provider/id``.
+        options["model"] = f"{_BYOK_PROVIDER_NAME}/{model}"
+    return options
 
 
 def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[str, object]:

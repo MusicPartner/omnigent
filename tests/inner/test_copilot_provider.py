@@ -115,8 +115,8 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     assert KEY_ENV not in os.environ
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
     (kwargs,) = state["create_kwargs"]
-    # The Copilot catalog model is not on the connection, so its default runs.
-    assert kwargs["model"] == "large"
+    # The catalog model is not on the connection, so its default runs, as ``provider/id``.
+    assert kwargs["model"] == "omnigent/large"
     (named,) = kwargs["inference"]["providers"]
     assert named["base_url"] == BASE_URL
     assert named["api_key"] == KEY
@@ -191,7 +191,7 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
     assert minted == []
     (named,) = kwargs["inference"]["providers"]
     assert named["base_url"] == BASE_URL
-    assert kwargs["model"] == "large"
+    assert kwargs["model"] == "omnigent/large"
 
 
 def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
