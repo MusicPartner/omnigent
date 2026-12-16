@@ -43,6 +43,7 @@ import {
   missingHarnessCredentialCopy,
   type HarnessCredentialKind,
 } from "@/lib/harnessSetup";
+import { startupSourceText } from "@/lib/harnessStartupSource";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import { BackButton, HarnessCatalog } from "./HarnessCatalog";
@@ -933,6 +934,7 @@ function HarnessDetail({
               />
             )}
             {credentialCard}
+            <StartupSettings host={host} harness={entry.harness} />
           </>
         ) : canFix ? (
           <>
@@ -1075,11 +1077,7 @@ function StartupSettings({ host, harness }: { host: Host; harness: string }) {
       </p>
     );
   }
-  const source = {
-    env: `From OMNIGENT_${harness.replace(/-native$/, "").toUpperCase()}_PATH on ${host.name}.`,
-    config: `From harness.${harness} in ~/.omnigent/config.yaml on ${host.name}.`,
-    default: `Default command on ${host.name}.`,
-  }[data.command_source];
+  const source = startupSourceText(harness, host.name, data);
   return (
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
