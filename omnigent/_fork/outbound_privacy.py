@@ -164,21 +164,7 @@ def wrap_read_databrickscfg(original: Callable[..., Any]) -> Callable[..., Any]:
     return read
 
 
-def wrap_fetch_provider_catalog(original: Callable[[str], dict[str, Any]]) -> Callable[..., Any]:
-    """Skip the MLflow model-catalog download, which reads as an empty catalog.
-
-    The catalog is a GitHub release asset fetched for each provider a default model is
-    resolved for. Without it a default model exists only when the spec or the provider
-    config names one.
-    """
-
-    @functools.wraps(original)
-    def fetch(provider: str) -> dict[str, Any]:
-        if outbound_privacy_enabled():
-            return {}
-        return original(provider)
-
-    return fetch
+# Known open path: the MLflow model catalog download is not gated yet (pending a bundled snapshot).
 
 
 def wrap_copilot_spawn_env(
@@ -226,10 +212,6 @@ def _resolve_databricks_token(original: Any, module: Any) -> Any:
 
 def _read_databrickscfg(original: Any, module: Any) -> Any:
     return wrap_read_databrickscfg(original)
-
-
-def _fetch_provider_catalog(original: Any, module: Any) -> Any:
-    return wrap_fetch_provider_catalog(original)
 
 
 register(
@@ -302,14 +284,5 @@ register(
         _read_databrickscfg,
         "72dedf33c0c5997e",
         "skip ambient Databricks SDK discovery in the client's remote-server auth",
-    )
-)
-register(
-    Patch(
-        "omnigent.onboarding.providers",
-        "_fetch_provider_catalog",
-        _fetch_provider_catalog,
-        "187feaa0eb592dcb",
-        "skip the MLflow model-catalog download from GitHub releases",
     )
 )

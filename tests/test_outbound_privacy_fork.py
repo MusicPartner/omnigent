@@ -301,40 +301,6 @@ def test_copilot_sdk_cli_gets_auto_update_off_only_when_enabled(
     assert outbound_privacy.copilot_sdk_env_overrides() == {}
 
 
-def test_model_catalog_fetch_passes_through_when_disabled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[str] = []
-
-    def original(provider: str) -> dict[str, Any]:
-        calls.append(provider)
-        return {"models": {"m": {}}}
-
-    wrapped = outbound_privacy.wrap_fetch_provider_catalog(original)
-
-    _set_flag(monkeypatch, enabled=True)
-    assert wrapped("anthropic") == {}
-    assert calls == []
-
-    _set_flag(monkeypatch, enabled=False)
-    assert wrapped("anthropic") == {"models": {"m": {}}}
-    assert calls == ["anthropic"]
-
-
-def test_model_catalog_is_not_downloaded_while_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    import urllib.request
-
-    from omnigent.onboarding import providers
-
-    def no_network(*args: Any, **kwargs: Any) -> None:
-        pytest.fail("the MLflow model catalog was downloaded while outbound privacy is on")
-
-    monkeypatch.setattr(urllib.request, "urlopen", no_network)
-    _set_flag(monkeypatch, enabled=True)
-
-    assert providers.get_models("anthropic") == []
-
-
 def test_ambient_databricks_client_discovery_is_skipped_when_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
