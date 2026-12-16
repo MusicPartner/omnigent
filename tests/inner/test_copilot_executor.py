@@ -39,6 +39,7 @@ from omnigent.inner.copilot_executor import (
     _permission_policy_input,
     _resolve_model,
     _resolve_reasoning_effort,
+    _with_byok_provider,
     gateway_provider_config,
 )
 from omnigent.inner.executor import (
@@ -1811,8 +1812,8 @@ async def test_gateway_session_uses_byok_provider_without_github_token(
     assert client_kwargs["github"] == {"use_logged_in_user": False}
     assert "github_token" not in client_kwargs
     create_kwargs = state["create_kwargs"][0]
-    # The ``databricks/`` route prefix is dropped; the endpoint name is kept.
-    assert create_kwargs["model"] == "databricks-claude-sonnet-4-6"
+    # The ``databricks/`` route prefix is dropped; the endpoint name is kept, as ``provider/id``.
+    assert create_kwargs["model"] == "omnigent/databricks-claude-sonnet-4-6"
     assert create_kwargs["github"] == {"capi": {"enabled": False}}
     [provider] = create_kwargs["inference"]["providers"]
     assert provider["name"] == "omnigent"
@@ -1827,6 +1828,25 @@ async def test_gateway_session_uses_byok_provider_without_github_token(
         }
     ]
     await ex.close()
+
+
+def test_with_byok_provider_qualifies_the_model_by_provider() -> None:
+    """A BYOK model is selected as ``provider/id``; a session without a model keeps none."""
+    provider: dict[str, object] = {"type": "openai", "max_prompt_tokens": 8000}
+    routed = _with_byok_provider(
+        {"model": "gpt-x", "inference": {"reasoning_effort": "high"}}, provider, "gpt-x"
+    )
+    assert routed["model"] == "omnigent/gpt-x"
+    assert routed["inference"]["reasoning_effort"] == "high"
+    assert routed["inference"]["models"] == [
+        {
+            "id": "gpt-x",
+            "provider": "omnigent",
+            "wire_model": "gpt-x",
+            "max_prompt_tokens": 8000,
+        }
+    ]
+    assert _with_byok_provider({"model": None}, provider, None)["model"] is None
 
 
 @pytest.mark.asyncio
@@ -1855,7 +1875,7 @@ async def test_gateway_token_refresh_resumes_same_session(
     assert provider["bearer_token"] == "fixture-bearer-2"
     assert provider["wire_api"] == "responses"
     assert resume_kwargs["github"] == {"capi": {"enabled": False}}
-    assert resume_kwargs["model"] == "databricks-gpt-5-5"
+    assert resume_kwargs["model"] == "omnigent/databricks-gpt-5-5"
     await ex.close()
 
 
