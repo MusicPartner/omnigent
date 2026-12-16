@@ -312,6 +312,32 @@ export function autoModelFamilies(connection: ManagedConnection): ConnectionFami
   return families.filter((family) => !connection.passthrough_families.includes(family));
 }
 
+/**
+ * The warning for the harnesses of a connection with no automatic model, or `null` when there is
+ * none. Built from the families, not the stored message: that can name families this connection
+ * does not have.
+ */
+export function autoModelWarning(connection: ManagedConnection): string | null {
+  const families = autoModelFamilies(connection);
+  if (connection.auto_models?.status === "ok" || families.length === 0) return null;
+  const several = families.length > 1;
+  const subject = harnessNames(families);
+  return (
+    `${subject} ${several ? "have" : "has"} no automatic model on this connection: the gateway ` +
+    "lists no suitable model or could not be reached. " +
+    `${several ? "They use their" : `${subject} uses its`} own default; add a model below to ` +
+    "choose one."
+  );
+}
+
+/** Whether every harness of a connection keeps its own sign-in: no inference key is used. */
+export function passthroughOnly(connection: ManagedConnection): boolean {
+  return (
+    connection.harnesses.length > 0 &&
+    connection.harnesses.every((family) => connection.passthrough_families.includes(family))
+  );
+}
+
 /** The Archestra model router; the server also uses it for an empty Archestra route. */
 export const ARCHESTRA_ROUTE = "/v1/model-router";
 

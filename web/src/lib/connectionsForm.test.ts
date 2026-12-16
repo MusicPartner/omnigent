@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { DiscoveredModel, ManagedConnection } from "./connectionsApi";
+import type {
+  AutoModelsStatus,
+  ConnectionFamily,
+  DiscoveredModel,
+  ManagedConnection,
+} from "./connectionsApi";
 import {
   ARCHESTRA_ROUTE,
   addDraftModel,
   archestraDefaultRoute,
+  autoModelWarning,
   buildCreateBody,
   buildModelEntries,
   buildPatchBody,
@@ -25,6 +31,7 @@ import {
   mergeDiscovery,
   parseModelIds,
   passthroughOffered,
+  passthroughOnly,
   passthroughUsers,
   projectConnectionProblem,
   readProjectConnection,
@@ -395,6 +402,57 @@ describe("passthrough harnesses", () => {
     expect(modelCountLabel([])).toBe("no models");
     expect(modelCountLabel([{ id: "a" }])).toBe("1 model");
     expect(modelCountLabel([{ id: "a" }, { id: "a" }, { id: "b" }])).toBe("2 models");
+  });
+
+  it("knows a connection whose every harness keeps its own sign-in", () => {
+    const both: ManagedConnection = {
+      ...STORED,
+      harnesses: ["claude", "codex"],
+      passthrough_families: ["claude", "codex"],
+    };
+    expect(passthroughOnly(both)).toBe(true);
+    expect(passthroughOnly({ ...both, passthrough_families: ["claude"] })).toBe(false);
+    expect(passthroughOnly({ ...both, harnesses: [], passthrough_families: [] })).toBe(false);
+  });
+});
+
+describe("automatic model warning", () => {
+  const withAuto = (
+    families: ConnectionFamily[],
+    status: AutoModelsStatus["status"] = "failed",
+    passthroughFamilies: ConnectionFamily[] = [],
+  ): ManagedConnection => ({
+    ...STORED,
+    harnesses: ["claude", "codex", "copilot"],
+    passthrough_families: passthroughFamilies,
+    auto_models: { status, message: "stored text", families, checked_at: 1 },
+  });
+
+  it("names one harness by display name and gives the next step", () => {
+    expect(autoModelWarning(withAuto(["claude"]))).toBe(
+      "Claude has no automatic model on this connection: the gateway lists no suitable model or " +
+        "could not be reached. Claude uses its own default; add a model below to choose one.",
+    );
+  });
+
+  it("names several harnesses in one sentence and uses the plural", () => {
+    expect(autoModelWarning(withAuto(["claude", "codex"]))).toBe(
+      "Claude, Codex have no automatic model on this connection: the gateway lists no suitable " +
+        "model or could not be reached. They use their own default; add a model below to choose one.",
+    );
+  });
+
+  it("leaves out a harness on passthrough, which keeps its own default", () => {
+    expect(autoModelWarning(withAuto(["claude", "codex"], "failed", ["claude"]))).toMatch(
+      /^Codex has no automatic model/,
+    );
+    expect(autoModelWarning(withAuto(["claude"], "failed", ["claude"]))).toBeNull();
+  });
+
+  it("is absent when the automatic pick succeeded or no harness needs one", () => {
+    expect(autoModelWarning(withAuto(["claude"], "ok"))).toBeNull();
+    expect(autoModelWarning(withAuto([]))).toBeNull();
+    expect(autoModelWarning(STORED)).toBeNull();
   });
 });
 
