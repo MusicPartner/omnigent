@@ -350,15 +350,7 @@ async def teardown_codex_native_app_server(session_id: str) -> None:
     try:
         await _cancel_auto_forwarder_task(session_id)
     finally:
-        try:
-            await app_server.close()
-        except Exception:
-            from omnigent.runner.native.windows_interrupt import STRICT_CODEX_TEARDOWN
-
-            # Only the Windows strict stop reports a failed close; cleanup callers continue.
-            if STRICT_CODEX_TEARDOWN.get():
-                raise
-            _logger.warning("Codex app-server close failed for %s", session_id, exc_info=True)
+        # Deregister before closing, as upstream does, so no reader finds a closing backend.
         registered_server = _AUTO_CODEX_APP_SERVERS.get(session_id)
         if registered_server is app_server:
             _AUTO_CODEX_APP_SERVERS.pop(session_id, None)
@@ -367,6 +359,18 @@ async def teardown_codex_native_app_server(session_id: str) -> None:
             _AUTO_CODEX_BRIDGE_DIRS.get(session_id) is bridge_dir
         ):
             _AUTO_CODEX_BRIDGE_DIRS.pop(session_id, None)
+        try:
+            await app_server.close()
+        except Exception:
+            from omnigent.runner.native.windows_interrupt import STRICT_CODEX_TEARDOWN
+
+            # Only the Windows strict stop reports a failed close, and keeps the backend
+            # registered so a retry can close it; cleanup callers continue.
+            if STRICT_CODEX_TEARDOWN.get():
+                if registered_server is app_server:
+                    _AUTO_CODEX_APP_SERVERS.setdefault(session_id, app_server)
+                raise
+            _logger.warning("Codex app-server close failed for %s", session_id, exc_info=True)
 
 
 async def teardown_all_codex_native_app_servers() -> None:
