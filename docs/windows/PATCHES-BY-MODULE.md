@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-372 patches on 149 upstream modules.
+379 patches on 149 upstream modules.
 
 ## `omnigent._platform`
 
@@ -686,12 +686,19 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `harness_install_command` | `windows_harness_cli.py` | install with the vendor PowerShell installer on Windows |
 | `try_install_harness_cli` | `windows_harness_cli.py` | skip the installer for a CLI that already works on Windows |
 | `run_isolated` | `windows_harness_cli.py` | probe timeout override, offline version managers, Windows not-recognized as missing |
+| `ui_installable_harnesses` | `copilot_harness_install.py` | allow the web to install the Copilot SDK (and the Copilot CLI on Windows) |
+| `ui_install_key` | `copilot_harness_install.py` | resolve the Copilot harness ids to their install keys |
+| `_all_harness_install` | `copilot_harness_install.py` | add the Copilot SDK and Copilot CLI install specs |
+| `_all_harness_name_to_key` | `copilot_harness_install.py` | gate the Copilot CLI readiness on its binary on PATH |
+| `harness_cli_installed` | `copilot_harness_install.py` | report the Copilot SDK installed from the SDK import, not a binary |
+| `harness_cli_version` | `copilot_harness_install.py` | report the installed Copilot SDK version |
 
 ## `omnigent.onboarding.harness_readiness`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_harness_availability` | `windows_misc.py` | count a `copilot login` session as a Copilot credential when no token resolves |
+| `configured_harness_map` | `copilot_harness_install.py` | report the Copilot CLI as binary-missing when its binary is not on PATH |
 
 ## `omnigent.onboarding.openclaw_config`
 
