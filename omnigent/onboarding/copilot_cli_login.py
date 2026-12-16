@@ -91,7 +91,7 @@ def wrap_harness_availability(
 ) -> Callable[[str], Any]:
     """Report Copilot ready when no token resolves but the CLI has a login.
 
-    Readiness also requires the ``github-copilot-sdk`` package: with a credential but no
+    Readiness also requires the ``microsoft-copilot-sdk`` package: with a credential but no
     SDK the harness was advertised as ready and every session failed at start.
     """
 
