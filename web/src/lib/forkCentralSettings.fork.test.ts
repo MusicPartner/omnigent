@@ -5,12 +5,84 @@ import {
   centralSettingDraft,
   centralSettingErrorMessage,
   centralSettingForcesOn,
+  centralSettingHostRangeText,
+  centralSettingHostsPath,
+  centralSettingHostSummaryText,
   centralSettingStateKey,
   centralSettingUpdate,
   parseCentralSettingListText,
   withSavedCentralSetting,
   type CentralSetting,
+  type CentralSettingHostSummary,
 } from "./forkCentralSettings";
+
+const NO_HOSTS: CentralSettingHostSummary = {
+  total: 0,
+  applies: 0,
+  unsupported: 0,
+  exceptions: [],
+  exceptions_total: 0,
+};
+
+function summary(applies: number, unsupported: number): CentralSettingHostSummary {
+  return {
+    total: applies + unsupported,
+    applies,
+    unsupported,
+    exceptions: [],
+    exceptions_total: unsupported,
+  };
+}
+
+describe("central setting host summary text", () => {
+  it("says every host applies when none is an exception", () => {
+    expect(centralSettingHostSummaryText(summary(100, 0))).toBe("Applies on all 100 hosts");
+    expect(centralSettingHostSummaryText(summary(1, 0))).toBe("Applies on 1 host");
+  });
+
+  it("gives the split with the number that cannot apply", () => {
+    expect(centralSettingHostSummaryText(summary(98, 2))).toBe(
+      "Applies on 98 of 100 hosts · 2 cannot apply",
+    );
+    expect(centralSettingHostSummaryText(summary(0, 1))).toBe(
+      "Applies on 0 of 1 host · 1 cannot apply",
+    );
+  });
+});
+
+describe("central setting host list path", () => {
+  it("names the setting, the status, the name filter and the page", () => {
+    expect(
+      centralSettingHostsPath({
+        name: "outbound_privacy",
+        status: "unsupported",
+        query: "build 01",
+        offset: 50,
+        limit: 50,
+      }),
+    ).toBe(
+      "/v1/central-settings/outbound_privacy/hosts?status=unsupported&q=build+01&offset=50&limit=50",
+    );
+  });
+
+  it("encodes the setting name", () => {
+    expect(
+      centralSettingHostsPath({ name: "a/b", status: "all", query: "", offset: 0, limit: 50 }),
+    ).toContain("/v1/central-settings/a%2Fb/hosts?");
+  });
+});
+
+describe("central setting host range text", () => {
+  it("shows the rows of the page within the total", () => {
+    expect(centralSettingHostRangeText(0, 50, 120)).toBe("Showing 1–50 of 120");
+    expect(centralSettingHostRangeText(100, 20, 120)).toBe("Showing 101–120 of 120");
+  });
+
+  it("says when no host matches", () => {
+    expect(centralSettingHostRangeText(0, 0, 0)).toBe("No hosts match");
+    expect(centralSettingHostRangeText(50, 0, 10)).toBe("No hosts match");
+  });
+});
 
 function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
   return {
@@ -26,7 +98,7 @@ function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "b
     pinned_reason: null,
     applies: "now",
     stricter_locally: true,
-    hosts: [],
+    host_summary: NO_HOSTS,
     ...overrides,
   } as CentralSetting;
 }
@@ -47,7 +119,7 @@ function listSetting(
     pinned_reason: null,
     applies: "new_sessions",
     stricter_locally: false,
-    hosts: [],
+    host_summary: NO_HOSTS,
     ...overrides,
   } as CentralSetting;
 }

@@ -73,10 +73,10 @@ class ForkServer:
         connection routes need a project store and the ACP model-options route a host store.
         The runner router gets the local runner transport the environment configures.
         """
+        from omnigent._fork.central_settings.routes import create_central_settings_router
         from omnigent.gateway_discovery import gateway_policy_from_config
         from omnigent.project_connections import project_required_from_config
         from omnigent.server import windows_runner_transport
-        from omnigent.server.routes.central_settings import create_central_settings_router
 
         windows_runner_transport.select_local_runner_transport(runner_router)
         app.state.project_store = project_store
