@@ -609,6 +609,21 @@ async def test_run_turn_streams_text_reasoning_and_usage(
 
 
 @pytest.mark.asyncio
+async def test_plain_github_route_sends_no_capi_option(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the BYOK routes turn GitHub's Copilot API off; the GitHub route keeps it on."""
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
+    ex = CopilotExecutor(github_token="gho_x", model="gpt-5")
+    _ = [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
+    client_github = state["client_kwargs"][0]["github"]
+    assert "capi" not in client_github
+    create_kwargs = state["create_kwargs"][0]
+    assert "github" not in create_kwargs
+    assert "providers" not in create_kwargs["inference"]
+    assert "default_provider" not in create_kwargs["inference"]
+    await ex.close()
+
+
+@pytest.mark.asyncio
 async def test_run_turn_emits_compaction_complete(monkeypatch: pytest.MonkeyPatch) -> None:
     # A successful SDK compaction surfaces as a CompactionComplete (before
     # TurnComplete) so the runner persists a compaction item and a resumed
@@ -1793,13 +1808,24 @@ async def test_gateway_session_uses_byok_provider_without_github_token(
     events = [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
     assert [e for e in events if isinstance(e, TurnComplete)]
     client_kwargs = state["client_kwargs"][0]
-    assert client_kwargs["use_logged_in_user"] is False
+    assert client_kwargs["github"] == {"use_logged_in_user": False}
     assert "github_token" not in client_kwargs
     create_kwargs = state["create_kwargs"][0]
     # The ``databricks/`` route prefix is dropped; the endpoint name is kept.
     assert create_kwargs["model"] == "databricks-claude-sonnet-4-6"
-    assert create_kwargs["provider"]["type"] == "anthropic"
-    assert create_kwargs["provider"]["bearer_token"] == "fixture-bearer-1"
+    assert create_kwargs["github"] == {"capi": {"enabled": False}}
+    [provider] = create_kwargs["inference"]["providers"]
+    assert provider["name"] == "omnigent"
+    assert provider["type"] == "anthropic"
+    assert provider["bearer_token"] == "fixture-bearer-1"
+    assert create_kwargs["inference"]["default_provider"] == "omnigent"
+    assert create_kwargs["inference"]["models"] == [
+        {
+            "id": "databricks-claude-sonnet-4-6",
+            "provider": "omnigent",
+            "wire_model": "databricks-claude-sonnet-4-6",
+        }
+    ]
     await ex.close()
 
 
@@ -1825,8 +1851,10 @@ async def test_gateway_token_refresh_resumes_same_session(
     assert len(state["create_kwargs"]) == 1
     [(resumed_id, resume_kwargs)] = state["resume_calls"]
     assert resumed_id == original_session_id
-    assert resume_kwargs["provider"]["bearer_token"] == "fixture-bearer-2"
-    assert resume_kwargs["provider"]["wire_api"] == "responses"
+    [provider] = resume_kwargs["inference"]["providers"]
+    assert provider["bearer_token"] == "fixture-bearer-2"
+    assert provider["wire_api"] == "responses"
+    assert resume_kwargs["github"] == {"capi": {"enabled": False}}
     assert resume_kwargs["model"] == "databricks-gpt-5-5"
     await ex.close()
 
