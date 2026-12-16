@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-370 patches on 147 upstream modules.
+371 patches on 148 upstream modules.
 
 ## `omnigent._platform`
 
@@ -986,6 +986,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `expand_env_vars` | `credentials_fail_closed.py` | refuse a spec value that references a variable set to an empty value |
+
+## `omnigent.spec.pi_skill_sources`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_resolve_pi_dist_dir` | `windows_pi_skill_sources.py` | find Pi's dist/ from the npm pi.CMD shim, which has no dist parent on Windows |
 
 ## `omnigent.stores.conversation_store.sqlalchemy_store`
 
