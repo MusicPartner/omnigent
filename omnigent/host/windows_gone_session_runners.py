@@ -20,8 +20,6 @@ from urllib.parse import quote
 
 import httpx
 
-from omnigent.server_rejection import send_waiting_out_rate_limits
-
 if TYPE_CHECKING:
     from omnigent.host.connect import HostProcess
 
@@ -59,10 +57,13 @@ def probe_gone_sessions(
                 return None
             gone: set[str] = set()
             for session_id in session_ids:
-                path = f"{server_url}/v1/sessions/{quote(session_id, safe='')}"
-                response = send_waiting_out_rate_limits(
-                    lambda path=path: client.get(path, params=_SESSION_PROBE_PARAMS)
+                response = client.get(  # custom-lint: disable=server-call-retry -- skipped on 429
+                    f"{server_url}/v1/sessions/{quote(session_id, safe='')}",
+                    params=_SESSION_PROBE_PARAMS,
                 )
+                # A rate-limited server answers nothing about the rest; the next sweep asks again.
+                if response.status_code == 429:
+                    return None
                 if response.status_code == 404:
                     gone.add(session_id)
             return gone
