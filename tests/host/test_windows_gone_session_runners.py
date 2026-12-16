@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
+from omnigent import server_rejection
 from omnigent.host import windows_gone_session_runners as sweep
 from omnigent.host.connect import _RunnerHandle
 from omnigent.host.identity import HOST_TOKEN_ENV_VAR
@@ -119,6 +122,36 @@ def test_probe_reports_missing_sessions_only_from_a_healthy_server(
 
     health["status"] = 502
     assert sweep.probe_gone_sessions(_SERVER, headers, ["conv_gone"]) is None
+
+
+def test_probe_waits_out_a_rate_limit_before_reading_a_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(
+        server_rejection, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleeps.append)
+    )
+    attempts: list[int] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200)
+        attempts.append(1)
+        if len(attempts) == 1:
+            return httpx.Response(429, headers={"retry-after": "1"})
+        return httpx.Response(404)
+
+    real_client = httpx.Client
+
+    def client(**kwargs: Any) -> httpx.Client:
+        kwargs.pop("verify")
+        return real_client(transport=httpx.MockTransport(answer), **kwargs)
+
+    monkeypatch.setattr(sweep.httpx, "Client", client)
+    headers = {"Authorization": "Bearer host-token"}
+    assert sweep.probe_gone_sessions(_SERVER, headers, ["conv_gone"]) == {"conv_gone"}
+    assert len(attempts) == 2
+    assert len(sleeps) == 1
 
 
 async def test_sweep_runs_beside_the_recovery_loop_until_the_connection_ends(

@@ -14,6 +14,7 @@ from omnigent._fork.project_connection_runner import (
     wrap_load_legacy_claude_launch_metadata,
 )
 from omnigent.runner.native import orchestration
+from omnigent.util import http_retry
 
 ROUTED = {
     "omnigent.project_connection": "codex+isolated",
@@ -50,6 +51,27 @@ async def test_only_an_explicit_off_counts(info: Any, status: int, off: bool) ->
     async with _client(info, status) as client:
         assert await server_says_connections_off(client) is off
     assert await server_says_connections_off(None) is False
+
+
+async def test_a_rate_limited_info_probe_is_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+
+    async def pause(seconds: float) -> None:
+        pauses.append(seconds)
+
+    monkeypatch.setattr(http_retry, "_sleep", pause)
+    statuses = iter([429, 200])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status = next(statuses)
+        body = {"features": {"project_connections": False}} if status == 200 else {}
+        return httpx.Response(status, json=body)
+
+    async with httpx.AsyncClient(
+        base_url="https://x.example.com", transport=httpx.MockTransport(handler)
+    ) as client:
+        assert await server_says_connections_off(client) is True
+    assert len(pauses) == 1
 
 
 async def _snapshot(**_: Any) -> dict[str, Any]:

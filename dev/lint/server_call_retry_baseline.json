@@ -1,5 +1,4 @@
 {
-  "omnigent/_fork/project_connection_runner.py": 1,
   "omnigent/cli.py": 8,
   "omnigent/debug_logging.py": 1,
   "omnigent/diagnostics.py": 1,
@@ -26,7 +25,6 @@
   "omnigent/harnesses/qwen_native/permissions.py": 2,
   "omnigent/host/connect.py": 1,
   "omnigent/host/daemon_launch.py": 6,
-  "omnigent/host/windows_gone_session_runners.py": 1,
   "omnigent/native/_native_post_delivery.py": 1,
   "omnigent/native/native_terminal.py": 2,
   "omnigent/onboarding/sandboxes/bootstrap.py": 1,
@@ -46,6 +44,5 @@
   "omnigent/runner/sign_in_watch.py": 1,
   "omnigent/runner/tool_dispatch.py": 27,
   "omnigent/runner/turn_routing.py": 2,
-  "omnigent/session_create_cli.py": 1,
   "omnigent/smart_routing_cli.py": 1
 }

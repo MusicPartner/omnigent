@@ -25,7 +25,11 @@ from omnigent.native.native_coding_agents import (
     NATIVE_CODING_AGENTS,
     native_coding_agent_for_harness,
 )
-from omnigent.server_rejection import ServerRejectionError, server_rejection
+from omnigent.server_rejection import (
+    ServerRejectionError,
+    send_waiting_out_rate_limits,
+    server_rejection,
+)
 from omnigent.util.json_types import JsonObject
 
 #: The server launches the runner on the host before it answers a host-bound
@@ -276,7 +280,9 @@ def delete_session(client: httpx.Client, session_id: str) -> bool:
         (the caller should then name the session so it can be cleaned up).
     """
     try:
-        resp = client.delete(f"/v1/sessions/{session_id}", timeout=_READ_TIMEOUT)
+        resp = send_waiting_out_rate_limits(
+            lambda: client.delete(f"/v1/sessions/{session_id}", timeout=_READ_TIMEOUT)
+        )
     except httpx.HTTPError:
         return False
     return resp.status_code < 400
