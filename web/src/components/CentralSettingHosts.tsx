@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { RadioGroupSegment, RadioGroupSegmented } from "@/components/ui/radio-group";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCentralSettingHosts } from "@/hooks/forkCentralSettings";
 import {
   CENTRAL_SETTING_HOST_FILTER_LABELS,
@@ -179,18 +179,15 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
               setOffset(0);
             }}
           />
-          <RadioGroupSegmented
-            aria-label="Host status"
-            value={status}
-            onValueChange={chooseStatus}
-            className="self-start gap-1"
-          >
-            {FILTERS.map((filter) => (
-              <RadioGroupSegment key={filter} value={filter}>
-                {CENTRAL_SETTING_HOST_FILTER_LABELS[filter]}
-              </RadioGroupSegment>
-            ))}
-          </RadioGroupSegmented>
+          <Tabs value={status} onValueChange={chooseStatus}>
+            <TabsList aria-label="Host status">
+              {FILTERS.map((filter) => (
+                <TabsTrigger key={filter} value={filter}>
+                  {CENTRAL_SETTING_HOST_FILTER_LABELS[filter]}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
       )}
       {error && (

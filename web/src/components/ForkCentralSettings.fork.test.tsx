@@ -182,7 +182,7 @@ describe("ForkCentralSettings", () => {
         (_, element) =>
           element?.tagName === "P" &&
           element.textContent ===
-            "Set by the server configuration (central_settings.outbound_privacy).",
+            "Set by the server configuration: central_settings.outbound_privacy",
       ),
     ).toBeVisible();
     expect(row("outbound_privacy").getByText("central_settings.outbound_privacy").tagName).toBe(

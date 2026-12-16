@@ -249,7 +249,7 @@ describe("CentralSettingHostSummary host dialog", () => {
     render(<CentralSettingHostSummary setting={setting} />);
     const dialog = openAllHosts("Show all 100 hosts");
     fireEvent.click(dialog.getByRole("button", { name: "Next" }));
-    fireEvent.click(dialog.getByRole("radio", { name: "Cannot apply" }));
+    fireEvent.mouseDown(dialog.getByRole("tab", { name: "Cannot apply" }));
     expect(lastQuery()).toMatchObject({ status: "unsupported", offset: 0 });
   });
 
@@ -258,14 +258,14 @@ describe("CentralSettingHostSummary host dialog", () => {
     render(<CentralSettingHostSummary setting={settingWithHosts(8, 1)} />);
     const dialog = openAllHosts("Show all 8 hosts");
     expect(dialog.queryByRole("searchbox")).toBeNull();
-    expect(dialog.queryByRole("radiogroup", { name: "Host status" })).toBeNull();
+    expect(dialog.queryByRole("tablist", { name: "Host status" })).toBeNull();
   });
 
   it("shows the search and status filter above ten hosts", () => {
     render(<CentralSettingHostSummary setting={setting} />);
     const dialog = openAllHosts("Show all 100 hosts");
     expect(dialog.getByRole("searchbox", { name: "Search hosts by name" })).toBeVisible();
-    expect(dialog.getByRole("radiogroup", { name: "Host status" })).toBeVisible();
+    expect(dialog.getByRole("tablist", { name: "Host status" })).toBeVisible();
   });
 
   it("pages forward and back by the page size when there is more than one page", () => {
