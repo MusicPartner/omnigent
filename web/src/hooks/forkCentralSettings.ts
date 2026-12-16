@@ -1,8 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   centralSettingErrorMessage,
+  centralSettingHostsPath,
   withSavedCentralSetting,
   type CentralSetting,
+  type CentralSettingHostPage,
+  type CentralSettingHostQuery,
   type CentralSettingUpdate,
 } from "@/lib/forkCentralSettings";
 import { authenticatedFetch } from "@/lib/identity";
@@ -22,6 +25,27 @@ export function useCentralSettings({ enabled = true }: { enabled?: boolean } = {
     queryKey: CENTRAL_SETTINGS_QUERY_KEY,
     queryFn: fetchCentralSettings,
     staleTime: 5_000,
+    enabled,
+  });
+}
+
+async function fetchCentralSettingHosts(
+  query: CentralSettingHostQuery,
+): Promise<CentralSettingHostPage> {
+  const res = await authenticatedFetch(centralSettingHostsPath(query));
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return (await res.json()) as CentralSettingHostPage;
+}
+
+/** One page of a setting's full host list, filtered by status and name (admin only). */
+export function useCentralSettingHosts(
+  query: CentralSettingHostQuery,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: ["central-settings", "hosts", query],
+    queryFn: () => fetchCentralSettingHosts(query),
+    placeholderData: keepPreviousData,
     enabled,
   });
 }

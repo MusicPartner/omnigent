@@ -5,10 +5,23 @@
 
 export type CentralSettingMode = "host_decides" | "enforced";
 
+export type CentralSettingHostStatus = "applies" | "unsupported";
+
+/** One connected host that a setting's page lists: applying, or not and why. */
 export interface CentralSettingHost {
   host_id: string;
   name: string;
-  status: "applies" | "unsupported";
+  status: CentralSettingHostStatus;
+  reason: string | null;
+}
+
+/** The counts for every connected host, and the first few that cannot apply the setting. */
+export interface CentralSettingHostSummary {
+  total: number;
+  applies: number;
+  unsupported: number;
+  exceptions: CentralSettingHost[];
+  exceptions_total: number;
 }
 
 interface CentralSettingFields {
@@ -21,8 +34,38 @@ interface CentralSettingFields {
   pinned_reason: string | null;
   applies: "new_sessions" | "now";
   stricter_locally: boolean;
+  host_summary: CentralSettingHostSummary;
+}
+
+/** The status filter of the full host list; `all` matches every host. */
+export type CentralSettingHostFilter = "all" | CentralSettingHostStatus;
+
+/** One page of `GET /v1/central-settings/{name}/hosts`. */
+export interface CentralSettingHostPage {
+  name: string;
+  total: number;
+  offset: number;
+  limit: number;
   hosts: CentralSettingHost[];
 }
+
+/** What the full host list asks for: a status filter, a name filter and one page. */
+export interface CentralSettingHostQuery {
+  name: string;
+  status: CentralSettingHostFilter;
+  query: string;
+  offset: number;
+  limit: number;
+}
+
+/** Rows per page of the full host list; the server's default. */
+export const CENTRAL_SETTING_HOST_PAGE_SIZE = 50;
+
+export const CENTRAL_SETTING_HOST_FILTER_LABELS: Record<CentralSettingHostFilter, string> = {
+  all: "All",
+  applies: "Applies",
+  unsupported: "Cannot apply",
+};
 
 /**
  * One setting from `GET /v1/central-settings`; `value` has the type `value_type` names.
@@ -127,6 +170,35 @@ export function centralSettingErrorMessage(status: number, body: unknown): strin
     STATUS_FALLBACK_MESSAGES[status] ??
     `Could not save the setting (HTTP ${status}).`
   );
+}
+
+/** The one-line count under a setting: "Applies on all 100 hosts", or the split when some cannot. */
+export function centralSettingHostSummaryText(summary: CentralSettingHostSummary): string {
+  const { total, applies, unsupported } = summary;
+  const hosts = total === 1 ? "host" : "hosts";
+  if (unsupported === 0) {
+    return total === 1 ? "Applies on 1 host" : `Applies on all ${total} hosts`;
+  }
+  const parts = [`Applies on ${applies} of ${total} ${hosts}`];
+  parts.push(`${unsupported} cannot apply`);
+  return parts.join(" · ");
+}
+
+/** The request path for one page of a setting's host list; the filters go in the query string. */
+export function centralSettingHostsPath(query: CentralSettingHostQuery): string {
+  const params = new URLSearchParams({
+    status: query.status,
+    q: query.query,
+    offset: String(query.offset),
+    limit: String(query.limit),
+  });
+  return `/v1/central-settings/${encodeURIComponent(query.name)}/hosts?${params.toString()}`;
+}
+
+/** "Showing 1–50 of 120" for the page shown, or "No hosts match" when nothing does. */
+export function centralSettingHostRangeText(offset: number, shown: number, total: number): string {
+  if (total === 0 || shown === 0) return "No hosts match";
+  return `Showing ${offset + 1}–${offset + shown} of ${total}`;
 }
 
 function errorMessageFromBody(body: unknown): string | undefined {

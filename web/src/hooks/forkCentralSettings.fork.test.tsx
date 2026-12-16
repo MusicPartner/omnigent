@@ -3,7 +3,11 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CentralSetting } from "@/lib/forkCentralSettings";
-import { useCentralSettings, useSaveCentralSetting } from "./forkCentralSettings";
+import {
+  useCentralSettingHosts,
+  useCentralSettings,
+  useSaveCentralSetting,
+} from "./forkCentralSettings";
 
 const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: fetchMock }));
@@ -21,7 +25,7 @@ const setting = {
   pinned_reason: null,
   applies: "new_sessions",
   stricter_locally: false,
-  hosts: [],
+  host_summary: { total: 0, applies: 0, unsupported: 0, exceptions: [], exceptions_total: 0 },
 } as CentralSetting;
 
 const savedSetting = { ...setting, mode: "enforced", value: true } as CentralSetting;
@@ -65,6 +69,45 @@ describe("useCentralSettings", () => {
       wrapper: wrapperWith(newClient()),
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("useCentralSettingHosts", () => {
+  const query = {
+    name: "credentials_fail_closed",
+    status: "unsupported" as const,
+    query: "build",
+    offset: 50,
+    limit: 50,
+  };
+
+  it("reads one filtered page of the host list", async () => {
+    const hostPage = { name: query.name, total: 1, offset: 50, limit: 50, hosts: [] };
+    fetchMock.mockResolvedValue(jsonResponse(200, hostPage));
+    const { result } = renderHook(() => useCentralSettingHosts(query), {
+      wrapper: wrapperWith(newClient()),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/v1/central-settings/credentials_fail_closed/hosts?status=unsupported&q=build&offset=50&limit=50",
+    );
+    expect(result.current.data).toEqual(hostPage);
+  });
+
+  it("does not fetch while disabled", () => {
+    renderHook(() => useCentralSettingHosts(query, { enabled: false }), {
+      wrapper: wrapperWith(newClient()),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed page with its status", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(404, { detail: "no central setting" }));
+    const { result } = renderHook(() => useCentralSettingHosts(query), {
+      wrapper: wrapperWith(newClient()),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error?.message).toMatch(/^404\b/);
   });
 });
 

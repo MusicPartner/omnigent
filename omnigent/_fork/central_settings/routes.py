@@ -1,4 +1,8 @@
-"""Admin routes for central settings: ``GET /v1/central-settings`` and ``PUT .../{name}``.
+"""Admin routes for central settings.
+
+``GET /v1/central-settings`` lists each setting with a host summary (counts and a capped list of
+the hosts that cannot apply it). ``GET /v1/central-settings/{name}/hosts`` pages through every
+host for one setting. ``PUT .../{name}`` changes a setting.
 
 Only settings whose release feature is on are listed or changeable. A change is pushed at
 once to connected hosts that advertise the capability; runners pick it up at their next launch.
@@ -6,13 +10,21 @@ once to connected hosts that advertise the capability; runners pick it up at the
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from omnigent._fork.central_settings import registry
 from omnigent._fork.central_settings.host import push_to_online_hosts
+from omnigent._fork.central_settings.host_status import (
+    DEFAULT_PAGE_SIZE,
+    FILTER_ALL,
+    MAX_PAGE_SIZE,
+    live_host_statuses,
+    page_hosts,
+    summarize_hosts,
+)
 from omnigent._fork.central_settings.registry import CentralSetting
 from omnigent._fork.central_settings.state import (
     CentralSettings,
@@ -34,31 +46,10 @@ class CentralSettingUpdate(BaseModel):
     value: object
 
 
-def _host_rows(setting: CentralSetting, host_registry: Any) -> list[dict[str, str]]:
-    """Each connected host and whether it applies *setting*."""
-    rows: list[dict[str, str]] = []
-    for host_id in host_registry.online_host_ids():
-        conn = host_registry.get(host_id)
-        if conn is None:
-            continue
-        capabilities = conn.hello.capabilities
-        applies = setting.capability in capabilities and (
-            not setting.host_delivered or registry.CAP_CENTRAL_SETTINGS in capabilities
-        )
-        rows.append(
-            {
-                "host_id": host_id,
-                "name": conn.hello.name,
-                "status": "applies" if applies else "unsupported",
-            }
-        )
-    return rows
-
-
 def setting_payload(
     setting: CentralSetting, central: CentralSettings, host_registry: Any
 ) -> dict[str, Any]:
-    """The admin view of one setting: its mode, value, pin and connected hosts."""
+    """The admin view of one setting: its mode, value, pin and a summary of its hosts."""
     mode, value, pin = central.current(setting)
     return {
         "name": setting.name,
@@ -75,7 +66,7 @@ def setting_payload(
         "allowed_values": list(setting.allowed_values)
         if setting.allowed_values is not None
         else None,
-        "hosts": _host_rows(setting, host_registry),
+        "host_summary": summarize_hosts(live_host_statuses(setting, host_registry)),
     }
 
 
@@ -89,7 +80,7 @@ def create_central_settings_router(
 
     @router.get("/central-settings")
     async def list_central_settings(request: Request) -> dict[str, list[dict[str, Any]]]:
-        """Every central setting whose release feature is on."""
+        """Every central setting whose release feature is on, each with its host summary."""
         await _require_admin(request, auth_provider, permission_store)
         host_registry = request.app.state.host_registry
         return {
@@ -98,6 +89,30 @@ def create_central_settings_router(
                 for setting in registry.SETTINGS
                 if central.setting_enabled(setting)
             ]
+        }
+
+    @router.get("/central-settings/{name}/hosts")
+    async def list_central_setting_hosts(
+        name: str,
+        request: Request,
+        status: Literal["all", "applies", "unsupported"] = FILTER_ALL,
+        q: str = Query("", max_length=200),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    ) -> dict[str, Any]:
+        """One page of the hosts a setting applies to, filtered by status and by name."""
+        await _require_admin(request, auth_provider, permission_store)
+        setting = registry.setting_named(name)
+        if setting is None or not central.setting_enabled(setting):
+            raise HTTPException(status_code=404, detail=f"no central setting {name!r}")
+        statuses = live_host_statuses(setting, request.app.state.host_registry)
+        hosts, total = page_hosts(statuses, status=status, query=q, offset=offset, limit=limit)
+        return {
+            "name": setting.name,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "hosts": [row.to_wire() for row in hosts],
         }
 
     @router.put("/central-settings/{name}")

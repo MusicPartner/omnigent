@@ -154,6 +154,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_fork_server_runner_settings.py',
     'tests/test_fork_request_secret.py',
     'tests/test_fork_central_settings_registry.py',
+    'tests/test_fork_central_settings_host_status.py',
     'tests/test_fork_project_connection_native.py',
     'tests/test_fork_central_settings_delivery.py',
     'tests/test_fork_cli_frontend_paths.py',

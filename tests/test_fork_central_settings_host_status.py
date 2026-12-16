@@ -1,0 +1,173 @@
+"""Host status for a central setting: the per-host rule, counts, capped exceptions and pages."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from omnigent._fork.central_settings import registry
+from omnigent._fork.central_settings.host_status import (
+    APPLIES,
+    EXCEPTION_PREVIEW_LIMIT,
+    OLDER_CLIENT_REASON,
+    SETTING_UNSUPPORTED_REASON,
+    UNSUPPORTED,
+    HostStatus,
+    host_status,
+    live_host_statuses,
+    page_hosts,
+    summarize_hosts,
+)
+
+_HOST_DELIVERED = registry.setting_named("azure_devops_server")
+_LOCAL_ONLY = registry.setting_named("credentials_fail_closed")
+assert _HOST_DELIVERED is not None and _HOST_DELIVERED.host_delivered
+assert _LOCAL_ONLY is not None and not _LOCAL_ONLY.host_delivered
+
+
+def _row(host_id: str, name: str, status: str = APPLIES) -> HostStatus:
+    reason = None if status == APPLIES else OLDER_CLIENT_REASON
+    return HostStatus(host_id, name, status, reason)
+
+
+@dataclass
+class _Connection:
+    name: str | None
+    capabilities: list[str]
+    hello: Any = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.hello = SimpleNamespace(name=self.name, capabilities=self.capabilities)
+
+
+class _Hosts:
+    def __init__(self, connections: dict[str, _Connection | None]) -> None:
+        self._connections = connections
+
+    def online_host_ids(self, workspace_id: int | None = None) -> list[str]:
+        return list(self._connections)
+
+    def get(self, host_id: str, workspace_id: int | None = None) -> _Connection | None:
+        return self._connections[host_id]
+
+
+class TestHostStatus:
+    def test_a_host_with_the_setting_applies(self) -> None:
+        caps = [registry.CAP_AZURE_DEVOPS_SERVER, registry.CAP_CENTRAL_SETTINGS]
+        row = host_status(_HOST_DELIVERED, "h1", "Alpha", caps)
+        assert row == HostStatus("h1", "Alpha", APPLIES, None)
+
+    def test_a_host_delivered_setting_needs_the_central_capability_too(self) -> None:
+        row = host_status(
+            _HOST_DELIVERED,
+            "h1",
+            "Alpha",
+            [registry.CAP_AZURE_DEVOPS_SERVER, registry.CAP_CENTRAL_SETTINGS],
+        )
+        assert row.status == APPLIES
+        older = host_status(_HOST_DELIVERED, "h2", "Beta", [registry.CAP_AZURE_DEVOPS_SERVER])
+        assert older == HostStatus("h2", "Beta", UNSUPPORTED, OLDER_CLIENT_REASON)
+
+    def test_a_host_without_the_setting_capability_cannot_apply_it(self) -> None:
+        row = host_status(_LOCAL_ONLY, "h1", "Alpha", [])
+        assert row == HostStatus("h1", "Alpha", UNSUPPORTED, SETTING_UNSUPPORTED_REASON)
+
+    def test_a_local_only_setting_applies_with_its_capability_alone(self) -> None:
+        row = host_status(_LOCAL_ONLY, "h1", "Alpha", [_LOCAL_ONLY.capability])
+        assert row.status == APPLIES
+
+    def test_display_name_falls_back_to_the_identifier(self) -> None:
+        assert _row("host-7", "").display_name == "host-7"
+        assert _row("host-7", "Build").display_name == "Build"
+
+
+class TestLiveHostStatuses:
+    def test_sorts_by_display_name_then_identifier_and_skips_vanished_hosts(self) -> None:
+        hosts = _Hosts(
+            {
+                "h3": _Connection("beta", [_LOCAL_ONLY.capability]),
+                "h1": _Connection("Alpha", [_LOCAL_ONLY.capability]),
+                "gone": None,
+                "h2": _Connection("", []),
+            }
+        )
+        rows = live_host_statuses(_LOCAL_ONLY, hosts)
+        assert [row.host_id for row in rows] == ["h1", "h3", "h2"]
+        assert [row.status for row in rows] == [APPLIES, APPLIES, UNSUPPORTED]
+
+    def test_no_connected_hosts_gives_no_rows(self) -> None:
+        assert live_host_statuses(_LOCAL_ONLY, _Hosts({})) == []
+
+
+class TestSummarizeHosts:
+    def test_no_hosts_counts_zero(self) -> None:
+        assert summarize_hosts([]) == {
+            "total": 0,
+            "applies": 0,
+            "unsupported": 0,
+            "exceptions": [],
+            "exceptions_total": 0,
+        }
+
+    def test_every_host_applying_has_no_exceptions(self) -> None:
+        summary = summarize_hosts([_row("a", "A"), _row("b", "B")])
+        assert (summary["total"], summary["applies"], summary["unsupported"]) == (2, 2, 0)
+        assert summary["exceptions"] == []
+        assert summary["exceptions_total"] == 0
+
+    def test_exceptions_are_capped_and_the_total_is_kept(self) -> None:
+        statuses = [_row(f"h{i}", f"Host {i:02d}", UNSUPPORTED) for i in range(12)]
+        statuses.append(_row("ok", "Ok", APPLIES))
+        summary = summarize_hosts(statuses)
+        assert (summary["total"], summary["applies"], summary["unsupported"]) == (13, 1, 12)
+        assert len(summary["exceptions"]) == EXCEPTION_PREVIEW_LIMIT
+        assert summary["exceptions_total"] == 12
+        assert summary["exceptions"][0] == {
+            "host_id": "h0",
+            "name": "Host 00",
+            "status": UNSUPPORTED,
+            "reason": OLDER_CLIENT_REASON,
+        }
+
+    def test_the_preview_limit_is_a_parameter(self) -> None:
+        statuses = [_row("a", "A", UNSUPPORTED), _row("b", "B", UNSUPPORTED)]
+        assert len(summarize_hosts(statuses, preview_limit=1)["exceptions"]) == 1
+
+
+class TestPageHosts:
+    _ROWS = [
+        _row("h1", "Alpha"),
+        _row("h2", "Beta", UNSUPPORTED),
+        _row("h3", "Gamma"),
+        _row("h4", "Delta", UNSUPPORTED),
+    ]
+
+    def test_pages_the_matching_hosts_and_reports_the_match_count(self) -> None:
+        page, total = page_hosts(self._ROWS, status="all", query="", offset=1, limit=2)
+        assert total == 4
+        assert [row.host_id for row in page] == ["h2", "h3"]
+
+    def test_a_status_filter_counts_only_matching_hosts(self) -> None:
+        page, total = page_hosts(self._ROWS, status=UNSUPPORTED, query="", offset=0, limit=10)
+        assert total == 2
+        assert [row.host_id for row in page] == ["h2", "h4"]
+
+    def test_a_name_filter_is_case_insensitive_and_trims_spaces(self) -> None:
+        page, total = page_hosts(self._ROWS, status="all", query="  AMM ", offset=0, limit=10)
+        assert (total, [row.host_id for row in page]) == (1, ["h3"])
+
+    def test_the_name_filter_matches_the_identifier_when_there_is_no_name(self) -> None:
+        rows = [_row("host-9", "")]
+        page, total = page_hosts(rows, status="all", query="host-9", offset=0, limit=10)
+        assert (total, [row.host_id for row in page]) == (1, ["host-9"])
+
+    def test_an_offset_past_the_end_gives_an_empty_page_with_the_total(self) -> None:
+        page, total = page_hosts(self._ROWS, status="all", query="", offset=10, limit=5)
+        assert (page, total) == ([], 4)
+
+    def test_an_unknown_status_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="status must be one of"):
+            page_hosts(self._ROWS, status="offline", query="", offset=0, limit=10)

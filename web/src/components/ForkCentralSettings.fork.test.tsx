@@ -7,9 +7,12 @@ import { ForkCentralSettings } from "./ForkCentralSettings";
 vi.mock("@/hooks/forkCentralSettings", () => ({
   useCentralSettings: vi.fn(),
   useSaveCentralSetting: vi.fn(),
+  useCentralSettingHosts: vi.fn(),
 }));
 
 const mutate = vi.fn();
+
+const NO_HOSTS = { total: 0, applies: 0, unsupported: 0, exceptions: [], exceptions_total: 0 };
 
 function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
   return {
@@ -25,7 +28,7 @@ function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "b
     pinned_reason: null,
     applies: "now",
     stricter_locally: true,
-    hosts: [],
+    host_summary: NO_HOSTS,
     ...overrides,
   } as CentralSetting;
 }
@@ -60,7 +63,7 @@ const listSetting = {
   pinned_reason: null,
   applies: "new_sessions",
   stricter_locally: false,
-  hosts: [],
+  host_summary: NO_HOSTS,
 } as CentralSetting;
 
 function mockSettings(settings: CentralSetting[]) {
@@ -167,22 +170,50 @@ describe("ForkCentralSettings", () => {
     ).toBeVisible();
   });
 
-  it("lists each host as applying or not supported, with a note for older clients", () => {
+  it("summarises the hosts and lists only the ones that cannot apply, with the reason", () => {
     mockSettings([
       boolSetting({
-        hosts: [
-          { host_id: "h1", name: "Build host", status: "applies" },
-          { host_id: "h2", name: "Old host", status: "unsupported" },
-        ],
+        host_summary: {
+          total: 100,
+          applies: 98,
+          unsupported: 2,
+          exceptions: [
+            {
+              host_id: "h2",
+              name: "Old host",
+              status: "unsupported",
+              reason: "Runs an older client that cannot apply central settings.",
+            },
+          ],
+          exceptions_total: 2,
+        },
       }),
     ]);
     render(<ForkCentralSettings />);
-    const hosts = screen.getByRole("list", { name: "Outbound privacy hosts" });
-    expect(within(hosts).getByText("Build host")).toBeVisible();
-    expect(within(hosts).getByText("Applies")).toBeVisible();
+    const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
+    expect(within(hosts).getByText("Applies on 98 of 100 hosts · 2 cannot apply")).toBeVisible();
     expect(within(hosts).getByText("Old host")).toBeVisible();
-    expect(within(hosts).getByText("Not supported")).toBeVisible();
-    expect(within(hosts).getByText(/Update it to apply this setting/)).toBeVisible();
+    expect(within(hosts).getByText(/older client that cannot apply/)).toBeVisible();
+    expect(within(hosts).getByText("and 1 more")).toBeVisible();
+    expect(within(hosts).getByRole("button", { name: "Show all hosts" })).toBeVisible();
+  });
+
+  it("says when every host applies, with no exception list", () => {
+    mockSettings([
+      boolSetting({
+        host_summary: { total: 3, applies: 3, unsupported: 0, exceptions: [], exceptions_total: 0 },
+      }),
+    ]);
+    render(<ForkCentralSettings />);
+    expect(row("outbound_privacy").getByText("Applies on all 3 hosts")).toBeVisible();
+    expect(row("outbound_privacy").queryByRole("listitem")).toBeNull();
+    expect(row("outbound_privacy").queryByText(/more$/)).toBeNull();
+  });
+
+  it("says when no host is connected", () => {
+    mockSettings([boolSetting()]);
+    render(<ForkCentralSettings />);
+    expect(row("outbound_privacy").getByText("No hosts connected.")).toBeVisible();
   });
 
   it("notes when a setting applies to new sessions and when a host may stay stricter", () => {

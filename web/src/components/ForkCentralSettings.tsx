@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { CentralSettingHostSummary } from "@/components/CentralSettingHosts";
 import { SettingsGroup } from "@/components/SettingsGroup";
 import { Button } from "@/components/ui/button";
 import { RadioGroupSegment, RadioGroupSegmented } from "@/components/ui/radio-group";
@@ -131,7 +132,7 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
           )}
         </div>
       )}
-      <HostStatuses setting={setting} />
+      <CentralSettingHostSummary setting={setting} />
       {setting.applies === "new_sessions" && (
         <p className="text-xs text-muted-foreground">Applies to new sessions.</p>
       )}
@@ -141,31 +142,5 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
         </p>
       )}
     </div>
-  );
-}
-
-function HostStatuses({ setting }: { setting: CentralSetting }) {
-  if (setting.hosts.length === 0) {
-    return <p className="text-sm text-muted-foreground">No hosts connected.</p>;
-  }
-  return (
-    <ul className="flex flex-col gap-2 text-sm" aria-label={`${setting.title} hosts`}>
-      {setting.hosts.map((host) => (
-        <li key={host.host_id} className="flex flex-col gap-0.5">
-          <div className="flex gap-2">
-            <span>{host.name || host.host_id}</span>
-            <span className="text-muted-foreground">
-              {host.status === "applies" ? "Applies" : "Not supported"}
-            </span>
-          </div>
-          {host.status === "unsupported" && (
-            <p className="text-xs text-muted-foreground">
-              This host runs an older client that cannot apply central settings. Update it to apply
-              this setting.
-            </p>
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
