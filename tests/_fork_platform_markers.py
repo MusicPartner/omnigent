@@ -1665,6 +1665,27 @@ MARKER_ENTRIES = (
 )
 
 
+# W-435: the gateway token command is a POSIX `sh -c` string built from tmp_path; Windows
+# backslashes are shell escapes, so the counter lands in the cwd. The fork refuses the
+# gateway on Windows before the executor runs (tests/inner/test_copilot_gateway_windows.py).
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/inner/test_copilot_executor.py::{name}",
+            "posix_only",
+            "POSIX sh token command with a Windows tmp_path; the fork refuses the Copilot "
+            "gateway on Windows (tests/inner/test_copilot_gateway_windows.py)",
+        )
+        for name in (
+            "test_gateway_session_uses_byok_provider_without_github_token",
+            "test_gateway_token_refresh_resumes_same_session",
+            "test_gateway_token_refresh_failure_fails_the_turn",
+        )
+    ),
+)
+
+
 def _matches(nodeid: str, target: str) -> bool:
     if "::" not in target:
         return nodeid.startswith(target + "::")
