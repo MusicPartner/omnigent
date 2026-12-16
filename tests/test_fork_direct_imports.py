@@ -57,6 +57,9 @@ _SEAMS: dict[str, Counter[str]] = {
     "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
+    # The Copilot SDK builds its CLI env inline in one method; one guarded line adds the
+    # privacy switch, because no function boundary exists to wrap.
+    "inner/copilot_executor.py": Counter({"omnigent._fork.outbound_privacy": 1}),
     "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),
     # One seam for everything the fork adds to the app: state, routes and host events.
     "server/app.py": Counter({"omnigent._fork.server_app": 1}),

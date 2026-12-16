@@ -852,6 +852,9 @@ class CopilotExecutor(Executor):
         from omnigent.inner.windows_powershell import prepare_native_powershell_env
 
         env = prepare_native_powershell_env(os.environ, installation_env=os.environ)
+        from omnigent._fork.outbound_privacy import copilot_sdk_env_overrides
+
+        env.update(copilot_sdk_env_overrides())
         if self._github_host:
             env[COPILOT_HOST_ENV_VAR] = self._github_host
         else:

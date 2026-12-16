@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-382 patches on 151 upstream modules.
+384 patches on 153 upstream modules.
 
 ## `omnigent._platform`
 
@@ -23,6 +23,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `AcpCliHarness.login_command` | `windows_cli_text.py` | quote setup command text for the Windows shell |
+
+## `omnigent.chat`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_read_databrickscfg` | `outbound_privacy.py` | skip ambient Databricks SDK discovery in the client's remote-server auth |
 
 ## `omnigent.cli`
 
@@ -718,6 +724,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `resolve_secret` | `credentials_fail_closed.py` | refuse a secret reference that resolves to an empty value |
+
+## `omnigent.onboarding.providers`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_fetch_provider_catalog` | `outbound_privacy.py` | skip the MLflow model-catalog download from GitHub releases |
 
 ## `omnigent.onboarding.secrets`
 
