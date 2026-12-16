@@ -60,7 +60,8 @@ def setting_payload(
         "mode": mode,
         "value": list(value) if isinstance(value, tuple) else value,
         "pinned": pin is not None,
-        "pinned_reason": pin.reason if pin is not None else None,
+        "pinned_source": pin.source if pin is not None else None,
+        "pinned_key": pin.key if pin is not None else None,
         "applies": setting.applies,
         "stricter_locally": setting.stricter_locally,
         "allowed_values": list(setting.allowed_values)

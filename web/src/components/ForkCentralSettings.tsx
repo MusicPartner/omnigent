@@ -22,7 +22,11 @@ import {
 export function ForkCentralSettings() {
   const { data: settings, error, isLoading } = useCentralSettings();
   return (
-    <SettingsGroup title="Central settings" testId="settings-group-central-settings">
+    <SettingsGroup
+      title="Central settings"
+      testId="settings-group-central-settings"
+      contentClassName="flex flex-col gap-4"
+    >
       <p className="text-sm text-muted-foreground">
         Set once for every host and agent. Hosts that cannot apply a setting are listed on its row.
       </p>
@@ -59,7 +63,7 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
 
   return (
     <div
-      className="flex flex-col gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0"
+      className="flex flex-col gap-3 border-t border-border pt-4"
       data-testid={`central-setting-${setting.name}`}
     >
       <div className="flex flex-col gap-1">
@@ -74,7 +78,15 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
             {valueText(setting)}
           </p>
           <p className="text-muted-foreground">
-            {setting.pinned_reason ?? "Set by the server configuration."}
+            {setting.pinned_source ?? "Set by the server configuration"}
+            {setting.pinned_key && (
+              <>
+                {" ("}
+                <code className="rounded bg-muted px-2 py-1 text-sm">{setting.pinned_key}</code>
+                {")"}
+              </>
+            )}
+            .
           </p>
         </div>
       ) : (

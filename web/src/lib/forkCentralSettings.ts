@@ -31,7 +31,10 @@ interface CentralSettingFields {
   modes: CentralSettingMode[];
   mode: CentralSettingMode;
   pinned: boolean;
-  pinned_reason: string | null;
+  /** Where a pin comes from, e.g. "Set by the server configuration"; null when not pinned. */
+  pinned_source: string | null;
+  /** The config key or environment variable holding the pin, shown as code; null when not pinned. */
+  pinned_key: string | null;
   applies: "new_sessions" | "now";
   stricter_locally: boolean;
   host_summary: CentralSettingHostSummary;
@@ -60,6 +63,21 @@ export interface CentralSettingHostQuery {
 
 /** Rows per page of the full host list; the server's default. */
 export const CENTRAL_SETTING_HOST_PAGE_SIZE = 50;
+
+/** At or below this many hosts, a setting names them inline and offers no "Show all" button. */
+export const CENTRAL_SETTING_INLINE_HOST_LIMIT = 5;
+
+/** The host dialog shows its search and status filter only above this many hosts. */
+export const CENTRAL_SETTING_HOST_SEARCH_LIMIT = 10;
+
+/** Host names listed after a reason before the rest are counted. */
+export const CENTRAL_SETTING_NAME_PREVIEW_COUNT = 3;
+
+/** The hosts of one reason that cannot apply a setting, for the reason's line under the setting. */
+export interface CentralSettingHostGroup {
+  reason: string;
+  hosts: CentralSettingHost[];
+}
 
 export const CENTRAL_SETTING_HOST_FILTER_LABELS: Record<CentralSettingHostFilter, string> = {
   all: "All",
@@ -182,6 +200,56 @@ export function centralSettingHostSummaryText(summary: CentralSettingHostSummary
   const parts = [`Applies on ${applies} of ${total} ${hosts}`];
   parts.push(`${unsupported} cannot apply`);
   return parts.join(" · ");
+}
+
+/** A host's name, or its id when the host has no name. */
+export function centralSettingHostLabel(host: CentralSettingHost): string {
+  return host.name || host.host_id;
+}
+
+/** "Applies on host-a, host-b" for the hosts that apply, or "Applies on no hosts". */
+export function centralSettingInlineHostsText(applyingNames: string[]): string {
+  return applyingNames.length === 0
+    ? "Applies on no hosts"
+    : `Applies on ${applyingNames.join(", ")}`;
+}
+
+/** A host's reason for display: first letter capitalised, or a fallback when the host gave none. */
+export function centralSettingReasonText(reason: string | null): string {
+  if (!reason) return "No reason given";
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
+
+/** The hosts that cannot apply a setting, grouped by their reason; each group keeps host order. */
+export function groupCentralSettingHostsByReason(
+  hosts: CentralSettingHost[],
+): CentralSettingHostGroup[] {
+  const groups = new Map<string, CentralSettingHost[]>();
+  for (const host of hosts) {
+    if (host.status !== "unsupported") continue;
+    const reason = centralSettingReasonText(host.reason);
+    groups.set(reason, [...(groups.get(reason) ?? []), host]);
+  }
+  return [...groups].map(([reason, groupHosts]) => ({ reason, hosts: groupHosts }));
+}
+
+/** "a, b, c, and 2 more": the first few names, the rest counted. */
+export function centralSettingHostNamesText(
+  names: string[],
+  previewCount: number = CENTRAL_SETTING_NAME_PREVIEW_COUNT,
+): string {
+  const shown = names.slice(0, previewCount);
+  const more = names.length - shown.length;
+  return more > 0 ? `${shown.join(", ")}, and ${more} more` : shown.join(", ");
+}
+
+/** "4 hosts: The setting needs the flag - build-agent-017, dev-laptop-033, and 2 more". */
+export function centralSettingHostGroupText(group: CentralSettingHostGroup): string {
+  const count = group.hosts.length;
+  const noun = count === 1 ? "host" : "hosts";
+  const reason = group.reason.endsWith(".") ? group.reason.slice(0, -1) : group.reason;
+  const names = centralSettingHostNamesText(group.hosts.map(centralSettingHostLabel));
+  return `${count} ${noun}: ${reason} - ${names}`;
 }
 
 /** The request path for one page of a setting's host list; the filters go in the query string. */

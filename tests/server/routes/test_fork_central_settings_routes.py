@@ -153,7 +153,8 @@ def test_a_row_reports_its_pin_reason_and_each_hosts_support() -> None:
     row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][0]
     assert row["name"] == "acp_policy_all_tools"
     assert row["pinned"] is True
-    assert row["pinned_reason"] == "set by the server configuration (acp_policy.all_tools)"
+    assert row["pinned_source"] == "Set by the server configuration"
+    assert row["pinned_key"] == "acp_policy.all_tools"
     assert row["mode"] == "enforced" and row["value"] is True
     assert row["allowed_values"] == [True, False]
     assert row["applies"] == "new_sessions"
