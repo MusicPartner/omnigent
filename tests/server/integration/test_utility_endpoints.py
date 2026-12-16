@@ -133,6 +133,11 @@ async def test_info_returns_expected_fields(client: httpx.AsyncClient) -> None:
         "terminal_file_upload": False,
         "comparison_patch_diffs": True,
         "github_read_budget": True,
+        # Fork release flags; off by default.
+        "acp_policy_all_tools": False,
+        "azure_devops_server": False,
+        "central_settings": False,
+        "outbound_privacy": False,
     }
     assert data["sibling_sessions"] is True
     # The Chrome browser's setup routes follow its flag.
