@@ -749,7 +749,7 @@ class CopilotExecutor(Executor):
     ) -> dict[str, object]:
         """Answer Copilot's ``ask_user`` tool through the web question form.
 
-        Installed as ``create_session(on_user_input_request=...)``; the SDK awaits
+        Installed as ``interaction.on_user_input_request`` of ``create_session``; the SDK awaits
         it in its own loop. A question with choices becomes one single-select
         question; one without cannot be shown as a form, so the model is told to
         ask in chat text.
