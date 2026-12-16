@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-372 patches on 149 upstream modules.
+375 patches on 151 upstream modules.
 
 ## `omnigent._platform`
 
@@ -401,6 +401,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `list_worktrees` | `windows_path_fixes.py` | list worktree paths with native separators like created worktrees |
 | `remove_worktree` | `windows_processes.py` | let exiting runners leave a worktree before Windows removes it |
 | `_create_worktree` | `windows_processes.py` | delete the branch a failed worktree create left behind |
+
+## `omnigent.host.harness_startup`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `SUPPORTED_HARNESSES` | `harness_startup_copilot.py` | let the launch-settings route and host accept the Copilot harnesses |
+| `describe_harness_startup` | `harness_startup_copilot.py` | describe Copilot launch settings instead of raising for the Copilot harnesses |
 
 ## `omnigent.host.local_server`
 
@@ -972,6 +979,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `validate_workspace` | `windows_path_fixes.py` | reject a workspace path too long for CreateProcess before the session is created |
+
+## `omnigent.server.routes.harness_startup`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `canonicalize_harness` | `harness_startup_copilot.py` | keep the acp:copilot-cli agent slug through the launch-settings route |
 
 ## `omnigent.server.routes.sessions`
 
