@@ -94,8 +94,11 @@ def wrap_harness_install_command(original: Callable[[str], list[str]], module: A
 
 def wrap_try_install_harness_cli(original: Callable[[str], Any], module: Any):
     """On Windows, skip the installer when the CLI is already usable."""
+    from omnigent.onboarding import fork_copilot_install
 
     def try_install_harness_cli(key: str) -> Any:
+        if key == fork_copilot_install.COPILOT_SDK_KEY:
+            return fork_copilot_install.install_copilot_sdk_for_host()
         if _platform.IS_WINDOWS:
             spec = module.harness_install_spec(key)
             installable = spec is not None and (spec.package or spec.install_command)

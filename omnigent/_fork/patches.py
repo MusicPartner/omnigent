@@ -56,6 +56,7 @@ _TOPICS = (
     "omnigent._fork.windows_pi_plugin_commands",
     "omnigent._fork.windows_pi_skill_sources",
     "omnigent._fork.windows_harness_cli",
+    "omnigent._fork.copilot_harness_install",
     "omnigent._fork.features_command",
     "omnigent._fork.server_runner_settings",
     "omnigent._fork.central_settings.host",
