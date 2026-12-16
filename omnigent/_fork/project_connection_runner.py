@@ -21,6 +21,7 @@ import httpx
 
 from omnigent._fork.project_connection_launch import is_routed, without_routing
 from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY, PROJECT_CONNECTION_LABEL_KEY
+from omnigent.util.http_retry import wait_out_rate_limits
 
 _logger = logging.getLogger(__name__)
 _INFO_TIMEOUT_S = 5.0
@@ -34,7 +35,10 @@ async def server_says_connections_off(server_client: httpx.AsyncClient | None) -
     if server_client is None:
         return False
     try:
-        response = await server_client.get("/v1/info", timeout=_INFO_TIMEOUT_S)
+        response = await wait_out_rate_limits(
+            lambda: server_client.get("/v1/info", timeout=_INFO_TIMEOUT_S),
+            budget_s=_INFO_TIMEOUT_S,
+        )
         info = response.json() if response.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return False

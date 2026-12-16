@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
 import click
 import httpx
 import pytest
 import respx
 
+from omnigent import server_rejection
 from omnigent._fork.host_workspace_path import is_host_absolute_path
 from omnigent.session_create_cli import MessageDenied, delete_session, queue_message
 from tests.cli.test_session_create import _BASE, _SESSION, _FakeServer, _invoke
@@ -124,6 +128,24 @@ def test_delete_session_calls_the_delete_route_and_reports_success() -> None:
     client = httpx.Client(base_url="http://server.example", transport=httpx.MockTransport(handler))
     assert delete_session(client, "conv_a") is True
     assert seen == [("DELETE", "/v1/sessions/conv_a")]
+
+
+def test_delete_session_waits_out_a_rate_limit_then_deletes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(
+        server_rejection, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleeps.append)
+    )
+    statuses = iter([429, 200])
+    client = httpx.Client(
+        base_url="http://server.example",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(next(statuses), json={"id": "conv_a", "deleted": True})
+        ),
+    )
+    assert delete_session(client, "conv_a") is True
+    assert len(sleeps) == 1
 
 
 def test_delete_session_reports_a_refused_or_unreachable_delete() -> None:
