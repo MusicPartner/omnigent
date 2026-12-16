@@ -3010,9 +3010,18 @@ def _prompt_install_copilot() -> str | None:
     """
     from rich.markup import escape as _rich_escape
 
-    from omnigent.onboarding.copilot_auth import COPILOT_EXTRA, install_copilot_sdk
+    from omnigent.onboarding.copilot_auth import (
+        COPILOT_EXTRA,
+        COPILOT_LEGACY_DISTRIBUTION,
+        copilot_legacy_sdk_installed,
+        install_copilot_sdk,
+    )
     from omnigent.onboarding.extra_install import extra_install_display
     from omnigent.onboarding.interactive import console, select
+
+    if copilot_legacy_sdk_installed():
+        # The extra install would leave the legacy package beside SDK 2, so offer no install.
+        return f"✗ Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}` first, then reinstall"
 
     cmd = extra_install_display(COPILOT_EXTRA)
     # ``select`` renders text through Rich markup; escape the literal
@@ -4014,10 +4023,12 @@ def _run_configure_harnesses_interactive() -> None:
     from omnigent.onboarding.configure_models import family_label
     from omnigent.onboarding.copilot_auth import (
         COPILOT_EXTRA,
+        COPILOT_LEGACY_DISTRIBUTION,
         COPILOT_TOKEN_ENV_VARS,
         copilot_databricks_provider_for_default_model,
         copilot_github_host,
         copilot_github_token_configured,
+        copilot_legacy_sdk_installed,
         copilot_sdk_installed,
     )
     from omnigent.onboarding.copilot_cli_login import copilot_login_credential
@@ -4512,15 +4523,13 @@ def _run_configure_harnesses_interactive() -> None:
         ):
             rows.append((COPILOT_KEY, "Copilot", "GitHub token", "ready", ""))
         elif not copilot_sdk_installed():
-            rows.append(
-                (
-                    COPILOT_KEY,
-                    "Copilot",
-                    "Not installed",
-                    "missing",
-                    _install_hint(extra_install_display(COPILOT_EXTRA)),
-                ),
+            # A leftover legacy package makes the extra install a no-op, so say what to remove.
+            hint = (
+                f"Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}`, then reinstall"
+                if copilot_legacy_sdk_installed()
+                else _install_hint(extra_install_display(COPILOT_EXTRA))
             )
+            rows.append((COPILOT_KEY, "Copilot", "Not installed", "missing", hint))
         elif login_credential := copilot_login_credential(copilot_github_host(config)):
             rows.append((COPILOT_KEY, "Copilot", login_credential, "ready", ""))
         else:

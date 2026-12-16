@@ -135,6 +135,16 @@ def _dist_version(name: str) -> str | None:
         return None
 
 
+# The SDK 1.x distribution. It ships the same ``copilot`` package as SDK 2, and the
+# extra install does not remove it, so setup must ask the user to uninstall it.
+COPILOT_LEGACY_DISTRIBUTION = "github-copilot-sdk"
+
+
+def copilot_legacy_sdk_installed() -> bool:
+    """Return whether the legacy ``github-copilot-sdk`` 1.x distribution is installed."""
+    return _dist_version(COPILOT_LEGACY_DISTRIBUTION) is not None
+
+
 def copilot_sdk_installed() -> bool:
     """Return whether the Copilot SDK (the optional extra) is importable.
 
@@ -148,14 +158,17 @@ def copilot_sdk_installed() -> bool:
     guard catches the ``ModuleNotFoundError`` it raises when a parent package is
     absent.
 
-    The ``microsoft-copilot-sdk`` distribution must be at major version 2. A
-    leftover legacy ``github-copilot-sdk`` 1.x beside it does not count as missing:
-    the extra install would not remove it, so setup would offer the install forever.
+    The legacy ``github-copilot-sdk`` 1.x also provides ``copilot``, so the
+    ``microsoft-copilot-sdk`` distribution must be installed at major version 2
+    and the legacy distribution must be absent.
 
     :returns: ``True`` when SDK 2 is installed and ``copilot`` is importable.
     """
     sdk_version = _dist_version("microsoft-copilot-sdk")
     if sdk_version is None or sdk_version.split(".", 1)[0] != "2":
+        return False
+    if copilot_legacy_sdk_installed():
+        # A legacy install alongside SDK 2 may have overwritten shared files.
         return False
     try:
         return importlib.util.find_spec("copilot") is not None
@@ -203,11 +216,12 @@ def _cache_copilot_runtime() -> None:
     """Download the SDK 2 runtime now so the first turn does not wait on it.
 
     Best effort: a failed download (offline, proxy) is retried by the SDK on the
-    first turn, so failures are ignored here.
+    first turn, so failures are ignored here. ``-P`` keeps a ``copilot/`` folder in
+    the current directory from shadowing the installed package.
     """
     try:
         subprocess.run(
-            [sys.executable, "-m", "copilot", "download-runtime"], check=False, timeout=600
+            [sys.executable, "-P", "-m", "copilot", "download-runtime"], check=False, timeout=600
         )
     except (OSError, subprocess.TimeoutExpired):
         return

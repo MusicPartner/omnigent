@@ -267,7 +267,7 @@ def _set_sdk_version(
     [
         ("2.0.0", None, True),
         ("2.3.1", None, True),
-        ("2.0.0", "1.0.0", True),
+        ("2.0.0", "1.0.0", False),
         (None, "1.0.0", False),
         ("1.0.0", None, False),
         ("3.0.0", None, False),
@@ -280,7 +280,7 @@ def test_copilot_sdk_installed_requires_sdk2_distribution(
     legacy_version: str | None,
     expected: bool,
 ) -> None:
-    """Only ``microsoft-copilot-sdk`` 2.x counts; a leftover legacy 1.x does not hide it."""
+    """Only a clean ``microsoft-copilot-sdk`` 2.x install counts, even when ``copilot`` imports."""
     _set_sdk_version(monkeypatch, sdk_version, legacy_version)
     monkeypatch.setattr(copilot_auth.importlib.util, "find_spec", lambda name: object())
     assert copilot_sdk_installed() is expected
@@ -385,7 +385,7 @@ def test_install_copilot_sdk_runs_command_then_rechecks(
     assert install_copilot_sdk() is True
     assert calls == [
         [extra_install.sys.executable, "-P", "-m", "pip", "install", "omnigent[copilot]"],
-        [extra_install.sys.executable, "-m", "copilot", "download-runtime"],
+        [extra_install.sys.executable, "-P", "-m", "copilot", "download-runtime"],
     ]
 
 
