@@ -1,4 +1,4 @@
-// The grid shows a host's low-disk warning as a banner; the setup page keeps its Machine row.
+// The harness pages never show a host's low-disk warning; the host badge keeps it.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -40,7 +40,7 @@ vi.mock("@/shell/NewChatDialog", () => ({ ComposerAgentIcon: () => <span /> }));
 
 const GIB = 1024 ** 3;
 
-function hostAt(level: "normal" | "low" | "critical"): Host {
+function lowDiskHost(): Host {
   return {
     host_id: "h1",
     name: "my-laptop",
@@ -48,13 +48,13 @@ function hostAt(level: "normal" | "low" | "critical"): Host {
     status: "online",
     configured_harnesses: { "claude-native": true },
     disk_status: {
-      level,
-      volumes: [{ path: "C:\\", free_bytes: 2 * GIB, total_bytes: 100 * GIB, level }],
+      level: "low",
+      volumes: [{ path: "C:\\", free_bytes: 2 * GIB, total_bytes: 100 * GIB, level: "low" }],
     } as Host["disk_status"],
   };
 }
 
-function renderGrid(path = "/settings/harnesses") {
+function renderSection(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -72,32 +72,17 @@ afterEach(() => {
   hosts = [];
 });
 
-describe("Harnesses grid disk warning", () => {
-  it.each([
-    ["low", "Disk space is low"],
-    ["critical", "Disk almost full"],
-  ] as const)("shows a %s disk as a banner without the Machine row", (level, text) => {
-    hosts = [hostAt(level)];
-    renderGrid();
-    const banner = screen.getByRole("status");
-    expect(banner).toHaveTextContent(text);
-    expect(banner).toHaveTextContent("C:\\: 2.0 GiB free of 100 GiB.");
-    expect(banner).toHaveTextContent("Free space to keep git writes and sessions working.");
-    expect(banner).toHaveClass("mb-6", "border-amber-500/40");
-    expect(screen.getAllByText("Machine")).toHaveLength(1); // the host picker label only
-  });
-
-  it("shows no banner while the disk is fine", () => {
-    hosts = [hostAt("normal")];
-    renderGrid();
+describe("Harnesses pages without a disk warning", () => {
+  it("shows no warning banner on the harness grid", () => {
+    hosts = [lowDiskHost()];
+    renderSection("/settings/harnesses");
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getAllByText("Machine")).toHaveLength(1); // the host picker label only
   });
 
-  it("keeps the Machine row with the warning on a harness's setup page", () => {
-    hosts = [hostAt("low")];
-    renderGrid("/settings/harnesses/claude-native");
+  it("keeps the Machine row but shows no warning on a harness's setup page", () => {
+    hosts = [lowDiskHost()];
+    renderSection("/settings/harnesses/claude-native");
     expect(screen.getByText("Machine")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Disk space is low");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

@@ -27,6 +27,14 @@ export function startupSourceText(
 // The host reports the SDK package name as the command while the SDK is not installed.
 const COPILOT_SDK_PACKAGE = "microsoft-copilot-sdk";
 
+/** Why a command has no resolved executable; the SDK's default runtime is resolved on first use. */
+export function startupMissingExecutableText(harness: string, startup: HarnessStartup): string {
+  if (harness === COPILOT_SDK && startup.command === COPILOT_SDK) {
+    return "Resolved when the Copilot SDK starts its runtime.";
+  }
+  return "Executable not found.";
+}
+
 function copilotSdkSourceText(hostName: string, startup: HarnessStartup): string {
   if (startup.command_source === "env") return `From COPILOT_CLI_PATH on ${hostName}.`;
   if (startup.command === COPILOT_SDK_PACKAGE)

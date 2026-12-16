@@ -1,5 +1,4 @@
 import { useHostDiskStatus } from "@/hooks/useHostDiskStatus";
-import { hostDiskWarning } from "@/lib/hostDiskStatus";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -46,7 +45,7 @@ import {
   missingHarnessCredentialCopy,
   type HarnessCredentialKind,
 } from "@/lib/harnessSetup";
-import { startupSourceText } from "@/lib/harnessStartupSource";
+import { startupMissingExecutableText, startupSourceText } from "@/lib/harnessStartupSource";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import { BackButton, HarnessCatalog } from "./HarnessCatalog";
@@ -79,7 +78,6 @@ import {
   settingsRuntimeChoiceProps,
 } from "./search/settingsOwnership";
 import { type SettingsControlProps, settingsControlProps } from "./search/settingsControl";
-import { DiskWarningDetails } from "./SettingsDiskWarning";
 import { SettingsForkHarnessRows } from "./SettingsForkHarnessRows";
 
 interface HarnessEntry {
@@ -295,12 +293,6 @@ export const SettingsHarnessesSection = () => {
               </Tabs>
             </div>
           </SettingsItem>
-          {selectedHost && hostDiskWarning(selectedHost) && (
-            <DiskWarningDetails
-              host={selectedHost}
-              className="mb-6 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-600 dark:text-amber-500"
-            />
-          )}
           {!selectedHost && <NoHostNotice loading={hostsLoading} />}
           {filtered.length === 0 && (
             <p className="text-ui text-muted-foreground">
@@ -1105,7 +1097,9 @@ function StartupSettings({ host, harness }: { host: Host; harness: string }) {
           {data.resolved_path ?? data.command}
         </code>
         {!data.resolved_path && (
-          <p className="text-xs text-muted-foreground">Executable not found.</p>
+          <p className="text-xs text-muted-foreground">
+            {startupMissingExecutableText(harness, data)}
+          </p>
         )}
       </div>
       <div className="flex flex-col gap-2">
