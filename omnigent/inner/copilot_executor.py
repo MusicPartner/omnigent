@@ -186,7 +186,7 @@ def gateway_provider_config(
     :param gateway: The gateway transport.
     :param model: Gateway model id, e.g. ``"databricks-claude-sonnet-4-6"``.
     :param bearer_token: A freshly minted workspace bearer token.
-    :returns: A ``ProviderConfig`` mapping for ``create_session(provider=...)``.
+    :returns: A provider mapping, wrapped into ``inference.providers`` by :func:`_byok_inference`.
     """
     from omnigent.databricks_ai_gateway import (
         COPILOT_AGENT,

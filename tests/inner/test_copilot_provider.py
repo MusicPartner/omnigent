@@ -117,8 +117,11 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     (kwargs,) = state["create_kwargs"]
     # The Copilot catalog model is not on the connection, so its default runs.
     assert kwargs["model"] == "large"
-    assert kwargs["provider"]["base_url"] == BASE_URL
-    assert kwargs["provider"]["api_key"] == KEY
+    (named,) = kwargs["inference"]["providers"]
+    assert named["base_url"] == BASE_URL
+    assert named["api_key"] == KEY
+    assert kwargs["inference"]["default_provider"] == named["name"]
+    assert kwargs["github"] == {"capi": {"enabled": False}}
 
 
 async def test_an_unrouted_copilot_sdk_session_has_no_provider(
@@ -131,7 +134,7 @@ async def test_an_unrouted_copilot_sdk_session_has_no_provider(
     )()
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
     (kwargs,) = state["create_kwargs"]
-    assert "provider" not in kwargs
+    assert "providers" not in kwargs["inference"]
     assert kwargs["model"] == "gpt-5-mini"
 
 
@@ -186,7 +189,8 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
     (kwargs,) = state["create_kwargs"]
     assert minted == []
-    assert kwargs["provider"]["base_url"] == BASE_URL
+    (named,) = kwargs["inference"]["providers"]
+    assert named["base_url"] == BASE_URL
     assert kwargs["model"] == "large"
 
 
