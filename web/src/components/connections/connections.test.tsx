@@ -338,6 +338,34 @@ describe("ManagedConnectionsSettings", () => {
     );
   });
 
+  it("shows the backend by its display name, not its stored id", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      { ...CONNECTION, backend: "litellm", base_url: "https://gateway.example.com" },
+    ]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByTestId("mc-row-url")).toHaveTextContent(
+      /^LiteLLM · https:\/\/gateway\.example\.com$/,
+    );
+  });
+
+  it("marks the automatic-model warning with an icon, not colour alone", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      {
+        ...CONNECTION,
+        auto_models: {
+          status: "failed",
+          message: "unreachable",
+          families: ["codex"],
+          checked_at: 1,
+        },
+      },
+    ]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    const warning = (await screen.findByText(/^Codex has no automatic model/)).closest("p");
+    expect(warning?.querySelector("svg")).not.toBeNull();
+    expect(warning).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
+  });
+
   it("names the two keys on the form, not on the list", async () => {
     api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, budget_key: "****wxyz" }]);
     renderWithClient(<ManagedConnectionsSettings />);
@@ -429,11 +457,15 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    const sentence =
-      "Codex has no automatic model on this connection: the gateway lists no suitable model or could not be reached. Codex uses its own default; add a model below to choose one.";
-    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    const stem =
+      "Codex has no automatic model on this connection: the gateway lists no suitable model or could not be reached. Codex uses its own default";
+    expect(
+      await screen.findByText(`${stem}. Edit the connection and add a model to choose one.`),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(sentence);
+    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(
+      `${stem}; add a model below to choose one.`,
+    );
   });
 
   it("names every harness without an automatic model, by display name, in one sentence", async () => {
@@ -450,12 +482,16 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    const sentence =
-      "Claude, Codex have no automatic model on this connection: the gateway lists no suitable model or could not be reached. They use their own default; add a model below to choose one.";
-    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    const stem =
+      "Claude and Codex have no automatic model on this connection: the gateway lists no suitable model or could not be reached. They use their own defaults";
+    expect(
+      await screen.findByText(`${stem}. Edit the connection and add a model to choose one.`),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/copilot/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(sentence);
+    expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(
+      `${stem}; add a model below to choose one.`,
+    );
   });
 
   it("drops a passthrough harness from the automatic-model sentence", async () => {

@@ -3,6 +3,7 @@
 // Discovery and tests use the inference API key; a harness on passthrough keeps its own login,
 // so its models cannot be listed or tested here and are added by hand.
 
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -197,6 +198,25 @@ function ModelTest({
   );
 }
 
+/** A warning on a connection: the same icon and amber tone as the harness cards, never colour alone. */
+export function ConnectionWarning({
+  children,
+  testId,
+}: {
+  children: React.ReactNode;
+  testId?: string;
+}) {
+  return (
+    <p
+      className="flex items-start gap-1.5 text-[#8f5c0a] text-sm dark:text-warning"
+      data-testid={testId}
+    >
+      <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
 /** Models a test can use: not those only passthrough harnesses use, which hold no key here. */
 function testableModels(models: DraftModel[], inference: ConnectionFamily[]): DraftModel[] {
   return models.filter(
@@ -232,7 +252,7 @@ export function ManagedConnectionModels({
   const [removed, setRemoved] = useState<string[]>([]);
   const [newModel, setNewModel] = useState("");
   const auto = connection?.auto_models;
-  const autoWarning = connection ? autoModelWarning(connection) : null;
+  const autoWarning = connection ? autoModelWarning(connection, "form") : null;
   const inference = harnesses.filter((family) => !passthroughFamilies.includes(family));
   const passthrough = harnesses.filter((family) => passthroughFamilies.includes(family));
   const blocked = gatewayCallsBlocked(connection, unsaved);
@@ -295,12 +315,7 @@ export function ManagedConnectionModels({
             )}
             {blocked && canDiscover && <p className="text-muted-foreground text-sm">{blocked}</p>}
             {autoWarning && (
-              <p
-                className="text-amber-600 text-sm dark:text-amber-400"
-                data-testid="mc-auto-status"
-              >
-                {autoWarning}
-              </p>
+              <ConnectionWarning testId="mc-auto-status">{autoWarning}</ConnectionWarning>
             )}
             {auto && auto.status === "ok" && auto.message && (
               <p className="text-muted-foreground text-sm" data-testid="mc-auto-note">

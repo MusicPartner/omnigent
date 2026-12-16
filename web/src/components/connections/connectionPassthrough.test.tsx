@@ -163,6 +163,9 @@ describe("the key rows", () => {
       "Used by Claude, Codex. They keep your own sign-in on this host; the key only identifies you to Archestra.",
     );
     expect(keys).toHaveTextContent("Used by Copilot");
+    expect(keys).toHaveTextContent(
+      "These harnesses keep the user's own sign-in; the gateway only receives the passthrough key.",
+    );
     expect(screen.getByTestId("mc-passthrough-key-masked")).toHaveTextContent("****1111");
     expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
   });
@@ -327,9 +330,9 @@ describe("the connection list", () => {
     ]);
     renderPage();
     expect(await screen.findByTestId("mc-row-access")).toHaveTextContent(
-      "Claude, Codex: passthrough · Copilot: Inference API key",
+      "Claude, Codex: your own sign-in · Copilot: Inference API key",
     );
-    expect(screen.getByTestId("mc-row-models")).toHaveTextContent(/^1 model$/);
+    expect(screen.getByTestId("mc-row-models")).toHaveTextContent(/^1 model added$/);
     expect(screen.queryByText("****1111")).toBeNull();
     expect(screen.queryByText("****wxyz")).toBeNull();
   });
@@ -351,7 +354,7 @@ describe("the connection list", () => {
       },
     ]);
     renderPage();
-    expect(await screen.findByTestId("mc-row-models")).toHaveTextContent(/^1 model$/);
+    expect(await screen.findByTestId("mc-row-models")).toHaveTextContent(/^1 model added$/);
   });
 });
 

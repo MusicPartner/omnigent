@@ -285,25 +285,25 @@ export function reportingKeyHint(backend: ConnectionBackend): string {
   return `Used only for usage reporting. ${never}`;
 }
 
-/** "Claude, Codex: passthrough · Copilot: Inference API key" for a list row. */
+/** "Claude, Codex: your own sign-in · Copilot: Inference API key" for a list row. */
 export function keySummary(connection: ManagedConnection): string {
   const passthrough = connection.harnesses.filter((family) =>
     connection.passthrough_families.includes(family),
   );
   const inference = connection.harnesses.filter((family) => !passthrough.includes(family));
   return [
-    passthrough.length > 0 && `${harnessNames(passthrough)}: passthrough`,
+    passthrough.length > 0 && `${harnessNames(passthrough)}: your own sign-in`,
     inference.length > 0 && `${harnessNames(inference)}: ${INFERENCE_KEY_LABEL}`,
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-/** "no models", "1 model" or "3 models" for the distinct ids of a connection. */
+/** "no models", "1 model added" or "3 models added" for the distinct ids of a connection. */
 export function modelCountLabel(models: readonly ManagedConnectionModel[]): string {
   const count = new Set(models.map((model) => model.id)).size;
   if (count === 0) return "no models";
-  return `${count} model${count === 1 ? "" : "s"}`;
+  return `${count} model${count === 1 ? "" : "s"} added`;
 }
 
 /** The automatic-model families still on the inference key; a stored result can predate a change. */
@@ -312,21 +312,37 @@ export function autoModelFamilies(connection: ManagedConnection): ConnectionFami
   return families.filter((family) => !connection.passthrough_families.includes(family));
 }
 
+/** "Claude", "Claude and Codex" or "Claude, Codex and Copilot". */
+function harnessNamesAnd(families: readonly ConnectionFamily[]): string {
+  const labels = families.map((family) => FAMILY_LABELS[family]);
+  const last = labels.pop();
+  return labels.length > 0 ? `${labels.join(", ")} and ${last}` : (last ?? "");
+}
+
+/** Where the warning shows: the connection list, or the edit form above its models table. */
+export type AutoModelWarningPlace = "list" | "form";
+
 /**
  * The warning for the harnesses of a connection with no automatic model, or `null` when there is
  * none. Built from the families, not the stored message: that can name families this connection
- * does not have.
+ * does not have. The next step points at the models table only in the form, where it is below.
  */
-export function autoModelWarning(connection: ManagedConnection): string | null {
+export function autoModelWarning(
+  connection: ManagedConnection,
+  place: AutoModelWarningPlace,
+): string | null {
   const families = autoModelFamilies(connection);
   if (connection.auto_models?.status === "ok" || families.length === 0) return null;
   const several = families.length > 1;
-  const subject = harnessNames(families);
+  const subject = harnessNamesAnd(families);
+  const nextStep =
+    place === "list"
+      ? ". Edit the connection and add a model to choose one."
+      : "; add a model below to choose one.";
   return (
     `${subject} ${several ? "have" : "has"} no automatic model on this connection: the gateway ` +
     "lists no suitable model or could not be reached. " +
-    `${several ? "They use their" : `${subject} uses its`} own default; add a model below to ` +
-    "choose one."
+    `${several ? "They use their own defaults" : `${subject} uses its own default`}${nextStep}`
   );
 }
 

@@ -72,7 +72,7 @@ import {
   withShared,
 } from "@/lib/connectionsForm";
 import { HarnessMultiSelect } from "./HarnessMultiSelect";
-import { ManagedConnectionModels } from "./ManagedConnectionModels";
+import { ConnectionWarning, ManagedConnectionModels } from "./ManagedConnectionModels";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -359,7 +359,7 @@ function ManagedConnectionForm({
           {passthroughOffered(draft) && (
             <Row
               label="Use a passthrough key for"
-              hint="These harnesses keep your own sign-in on this host and send the passthrough key; the others send the Inference API key."
+              hint="These harnesses keep the user's own sign-in; the gateway only receives the passthrough key."
               htmlFor="mc-passthrough-families"
             >
               <HarnessMultiSelect
@@ -456,7 +456,7 @@ function ConnectionRow({
 }) {
   const remove = useDeleteManagedConnection();
   const [confirming, setConfirming] = useState(false);
-  const autoWarning = autoModelWarning(connection);
+  const autoWarning = autoModelWarning(connection, "list");
   // The keys are masked on the edit form, which labels each one; the list shows what they do.
   return (
     <li className="flex items-start gap-4 py-3" data-testid={`managed-connection-${connection.id}`}>
@@ -468,7 +468,8 @@ function ConnectionRow({
           </Badge>
         </span>
         <span className="truncate text-muted-foreground text-sm" data-testid="mc-row-url">
-          {connection.backend} · {connection.base_url ?? connection.gateway_url + connection.route}
+          {BACKEND_LABELS[connection.backend]} ·{" "}
+          {connection.base_url ?? connection.gateway_url + connection.route}
         </span>
         <span className="text-muted-foreground text-sm" data-testid="mc-row-access">
           {keySummary(connection)}
@@ -478,9 +479,7 @@ function ConnectionRow({
             ? "Uses your own sign-in"
             : modelCountLabel(connection.models)}
         </span>
-        {autoWarning && (
-          <span className="text-amber-600 text-sm dark:text-amber-400">{autoWarning}</span>
-        )}
+        {autoWarning && <ConnectionWarning>{autoWarning}</ConnectionWarning>}
       </div>
       {canChange && (
         <div className="flex shrink-0 gap-1">

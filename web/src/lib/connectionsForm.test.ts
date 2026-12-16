@@ -395,13 +395,13 @@ describe("passthrough harnesses", () => {
       harnesses: ["claude", "codex", "copilot"],
       passthrough_families: ["claude", "codex"],
     };
-    expect(keySummary(stored)).toBe("Claude, Codex: passthrough · Copilot: Inference API key");
+    expect(keySummary(stored)).toBe("Claude, Codex: your own sign-in · Copilot: Inference API key");
     expect(keySummary({ ...stored, passthrough_families: [] })).toBe(
       "Claude, Codex, Copilot: Inference API key",
     );
     expect(modelCountLabel([])).toBe("no models");
-    expect(modelCountLabel([{ id: "a" }])).toBe("1 model");
-    expect(modelCountLabel([{ id: "a" }, { id: "a" }, { id: "b" }])).toBe("2 models");
+    expect(modelCountLabel([{ id: "a" }])).toBe("1 model added");
+    expect(modelCountLabel([{ id: "a" }, { id: "a" }, { id: "b" }])).toBe("2 models added");
   });
 
   it("knows a connection whose every harness keeps its own sign-in", () => {
@@ -428,31 +428,44 @@ describe("automatic model warning", () => {
     auto_models: { status, message: "stored text", families, checked_at: 1 },
   });
 
-  it("names one harness by display name and gives the next step", () => {
-    expect(autoModelWarning(withAuto(["claude"]))).toBe(
+  it("names one harness by display name and points at the models table in the form", () => {
+    expect(autoModelWarning(withAuto(["claude"]), "form")).toBe(
       "Claude has no automatic model on this connection: the gateway lists no suitable model or " +
         "could not be reached. Claude uses its own default; add a model below to choose one.",
     );
   });
 
-  it("names several harnesses in one sentence and uses the plural", () => {
-    expect(autoModelWarning(withAuto(["claude", "codex"]))).toBe(
-      "Claude, Codex have no automatic model on this connection: the gateway lists no suitable " +
-        "model or could not be reached. They use their own default; add a model below to choose one.",
+  it("tells the list to edit the connection, since nothing is below it", () => {
+    expect(autoModelWarning(withAuto(["claude"]), "list")).toBe(
+      "Claude has no automatic model on this connection: the gateway lists no suitable model or " +
+        "could not be reached. Claude uses its own default. Edit the connection and add a model to choose one.",
+    );
+  });
+
+  it("joins two harnesses with and and uses the plural", () => {
+    expect(autoModelWarning(withAuto(["claude", "codex"]), "form")).toBe(
+      "Claude and Codex have no automatic model on this connection: the gateway lists no suitable " +
+        "model or could not be reached. They use their own defaults; add a model below to choose one.",
+    );
+  });
+
+  it("joins three harnesses with commas and a final and", () => {
+    expect(autoModelWarning(withAuto(["claude", "codex", "copilot"]), "list")).toMatch(
+      /^Claude, Codex and Copilot have no automatic model .* They use their own defaults\. Edit the connection/,
     );
   });
 
   it("leaves out a harness on passthrough, which keeps its own default", () => {
-    expect(autoModelWarning(withAuto(["claude", "codex"], "failed", ["claude"]))).toMatch(
+    expect(autoModelWarning(withAuto(["claude", "codex"], "failed", ["claude"]), "form")).toMatch(
       /^Codex has no automatic model/,
     );
-    expect(autoModelWarning(withAuto(["claude"], "failed", ["claude"]))).toBeNull();
+    expect(autoModelWarning(withAuto(["claude"], "failed", ["claude"]), "form")).toBeNull();
   });
 
   it("is absent when the automatic pick succeeded or no harness needs one", () => {
-    expect(autoModelWarning(withAuto(["claude"], "ok"))).toBeNull();
-    expect(autoModelWarning(withAuto([]))).toBeNull();
-    expect(autoModelWarning(STORED)).toBeNull();
+    expect(autoModelWarning(withAuto(["claude"], "ok"), "form")).toBeNull();
+    expect(autoModelWarning(withAuto([]), "form")).toBeNull();
+    expect(autoModelWarning(STORED, "form")).toBeNull();
   });
 });
 
