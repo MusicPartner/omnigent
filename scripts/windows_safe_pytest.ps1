@@ -118,6 +118,8 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/onboarding/test_fork_harness_cli.py',
     'tests/onboarding/test_fork_copilot_harness_install.py',
     'tests/server/integration/test_fork_hosts_install_copilot.py',
+    'tests/native/test_native_resume_backup.py',
+    'tests/server/routes/test_subagent_archived_child_idempotency.py',
     'tests/onboarding/test_fork_harness_accounts_windows.py',
     'tests/harnesses/claude_native/test_claude_native_windows_hook_rewrite.py',
     'tests/host/test_windows_stale_temp_dirs.py',

@@ -5459,3 +5459,12 @@ MARKER_ENTRIES = (
         "runs the POSIX sh -c auth command (tests/inner/test_copilot_gateway_windows.py)",
     ),
 )
+# Terminal launch with a refused clipboard worker: the clipboard bridge listens on a unix socket
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/inner/test_terminal.py::test_clipboard_worker_refusal_preserves_terminal_launch",
+        "posix_only",
+        "uses unix domain sockets",
+    ),
+)
