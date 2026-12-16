@@ -27,7 +27,11 @@ import { isFeatureEnabled } from "@/lib/capabilities";
 import { ComposerAgentIcon } from "@/shell/NewChatDialog";
 import { useHarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
-import { HarnessVersionCheck, HarnessVersionFooter } from "@/pages/settings/HarnessVersionInfo";
+import {
+  HarnessVersionCheck,
+  HarnessVersionFooter,
+  HarnessVersionWarning,
+} from "@/pages/settings/HarnessVersionInfo";
 import {
   useHarnessStartup,
   useHosts,
@@ -292,6 +296,7 @@ export const SettingsHarnessesSection = () => {
                 </TabsList>
               </Tabs>
             </div>
+            <HarnessVersionWarning versions={harnessVersions} />
           </SettingsItem>
           {!selectedHost && <NoHostNotice loading={hostsLoading} />}
           {filtered.length === 0 && (
