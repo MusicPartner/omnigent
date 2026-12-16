@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-384 patches on 153 upstream modules.
+383 patches on 152 upstream modules.
 
 ## `omnigent._platform`
 
@@ -724,12 +724,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `resolve_secret` | `credentials_fail_closed.py` | refuse a secret reference that resolves to an empty value |
-
-## `omnigent.onboarding.providers`
-
-| Name | Topic | Reason |
-| --- | --- | --- |
-| `_fetch_provider_catalog` | `outbound_privacy.py` | skip the MLflow model-catalog download from GitHub releases |
 
 ## `omnigent.onboarding.secrets`
 
