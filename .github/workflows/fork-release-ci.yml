@@ -472,6 +472,7 @@ jobs:
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
           tests/test_fork_patch_listing.py
+          tests/test_fork_harness_startup_copilot.py
           tests/test_fork_server_runner_settings.py
           tests/test_fork_request_secret.py
           tests/test_fork_central_settings_registry.py
@@ -1062,6 +1063,7 @@ jobs:
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_patch_guards.py
           tests/test_fork_patch_listing.py
+          tests/test_fork_harness_startup_copilot.py
           tests/test_fork_server_runner_settings.py
           tests/test_fork_request_secret.py
           tests/test_fork_central_settings_registry.py

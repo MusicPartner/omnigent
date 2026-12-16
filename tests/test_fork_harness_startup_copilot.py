@@ -1,0 +1,190 @@
+"""Launch settings for the Copilot SDK and Copilot CLI (ACP) harnesses, unit and route level."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from omnigent import _platform
+from omnigent._fork import harness_startup_copilot as copilot_startup
+from omnigent.host import harness_startup as startup
+from omnigent.host.frames import CAP_HARNESS_STARTUP
+from omnigent.onboarding import acp_auth, copilot_auth
+from omnigent.server.routes import harness_startup as route
+
+HOST_ID = "0000000000000000000000000000beef"
+PASSTHROUGH_NAME = "EXAMPLE_PROVIDER_KEY"
+PASSTHROUGH_SECRET = "example-secret-value"
+
+
+def _write_executable(directory: Path, name: str) -> Path:
+    """Create an executable the PATH lookup finds on this platform (``.cmd`` on Windows)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    file_name = f"{name}.cmd" if os.name == "nt" else name
+    path = directory / file_name
+    path.write_text("@echo off\n" if os.name == "nt" else "#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def copilot_env(monkeypatch, tmp_path):
+    """Isolate config, PATH and fallback install dirs; return the mutable runner environment."""
+    config: dict[str, object] = {}
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    runner_env: dict[str, str] = {"PATH": str(bin_dir), PASSTHROUGH_NAME: PASSTHROUGH_SECRET}
+    monkeypatch.setattr(acp_auth, "load_config", lambda: config)
+    monkeypatch.setattr(_platform, "_cli_fallback_dirs", list)
+    monkeypatch.setattr(
+        "omnigent.host.connect._build_runner_env", lambda environ, **_: dict(runner_env)
+    )
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: False)
+    return SimpleNamespace(config=config, bin_dir=bin_dir, env=runner_env)
+
+
+def _configure_copilot_cli(config: dict[str, object], command: str, env_passthrough=()) -> None:
+    config["acp"] = {
+        "agents": [
+            {
+                "name": "Copilot CLI",
+                "command": command,
+                "env_passthrough": list(env_passthrough),
+            }
+        ]
+    }
+
+
+def test_supported_harnesses_add_copilot_without_dropping_native():
+    supported = startup.SUPPORTED_HARNESSES
+    assert {"claude-native", "codex-native"} <= supported
+    assert {"copilot", "acp:copilot-cli"} <= supported
+
+
+def test_route_canonicalization_keeps_the_acp_slug():
+    canonicalize = route.canonicalize_harness
+    assert canonicalize("acp:copilot-cli") == "acp:copilot-cli"
+    assert canonicalize("copilot") == "copilot"
+    # Other ACP agents and harnesses keep their upstream canonicalization.
+    assert canonicalize("acp:goose") == "acp"
+    assert canonicalize("pi-native") == "pi-native"
+
+
+def test_acp_configured_reports_config_command_and_hides_passthrough_values(copilot_env):
+    exe = _write_executable(copilot_env.bin_dir, "copilot")
+    _configure_copilot_cli(copilot_env.config, "copilot --acp", (PASSTHROUGH_NAME,))
+
+    result = startup.describe_harness_startup("acp:copilot-cli")
+
+    assert result.command == "copilot"
+    # Windows PATHEXT may return the suffix in another case, so compare case-folded paths.
+    assert os.path.normcase(result.resolved_path or "") == os.path.normcase(str(exe))
+    assert result.command_source == "config"
+    assert result.args == ["--acp"]
+    assert result.arg_count == 1
+    assert result.configured_command == "copilot --acp"
+    assert result.configured_args == ["--acp"]
+    assert result.environment is not None
+    assert result.environment.inherit is False
+    assert result.environment.variables == {PASSTHROUGH_NAME: copilot_startup._VALUE_HIDDEN}
+    assert PASSTHROUGH_SECRET not in result.model_dump_json()
+
+
+def test_acp_unconfigured_reports_the_default_command(copilot_env):
+    result = startup.describe_harness_startup("acp:copilot-cli")
+
+    assert result.command == "copilot"
+    assert result.args == ["--acp"]
+    assert result.command_source == "default"
+    assert result.configured_command is None
+    assert result.configured_args is None
+    assert result.resolved_path is None
+    assert result.environment is not None
+    assert result.environment.variables == {}
+
+
+def test_acp_missing_executable_reports_no_resolved_path(copilot_env):
+    _configure_copilot_cli(copilot_env.config, "copilot --acp")
+
+    result = startup.describe_harness_startup("acp:copilot-cli")
+
+    assert result.command_source == "config"
+    assert result.resolved_path is None
+
+
+def test_sdk_not_installed_reports_the_package_as_the_missing_command(copilot_env):
+    # The default fixture leaves the SDK uninstalled.
+    result = startup.describe_harness_startup("copilot")
+
+    assert result.command == "microsoft-copilot-sdk"
+    assert result.resolved_path is None
+    assert result.command_source == "default"
+    assert result.environment is not None
+    assert result.environment.inherit is True
+
+
+def test_sdk_default_reports_the_runtime_without_a_resolved_path(copilot_env, monkeypatch):
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
+
+    result = startup.describe_harness_startup("copilot")
+
+    assert result.command == "copilot"
+    assert result.command_source == "default"
+    assert result.resolved_path is None
+
+
+def test_sdk_runtime_override_reports_the_env_source(copilot_env, monkeypatch):
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
+    runtime = _write_executable(copilot_env.bin_dir.parent / "runtime", "copilot-runtime")
+    copilot_env.env["COPILOT_CLI_PATH"] = str(runtime)
+
+    result = startup.describe_harness_startup("copilot")
+
+    assert result.command_source == "env"
+    assert os.path.normcase(result.command) == os.path.normcase(str(runtime))
+    assert os.path.normcase(result.resolved_path or "") == os.path.normcase(str(runtime))
+
+
+@pytest.mark.parametrize("harness", ["copilot-native", "acp", "acp:copilot"])
+def test_other_copilot_spellings_stay_unsupported(copilot_env, harness):
+    with pytest.raises(ValueError):
+        startup.describe_harness_startup(harness)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "harness,expected_command",
+    [("copilot", "microsoft-copilot-sdk"), ("acp:copilot-cli", "copilot")],
+)
+async def test_route_answers_200_for_copilot_harnesses(
+    copilot_env, monkeypatch, harness, expected_command
+):
+    monkeypatch.setattr(route, "resolve_host_owner", lambda **_: None)
+    conn = SimpleNamespace(
+        hello=SimpleNamespace(capabilities=[CAP_HARNESS_STARTUP]), pending_harness_startup={}
+    )
+
+    def answer_from_host(_conn, _text: str) -> None:
+        # The host reply is the upstream describer's result for the requested harness.
+        future = next(iter(conn.pending_harness_startup.values()))
+        future.set_result(startup.describe_harness_startup(harness))
+
+    registry = SimpleNamespace(get=lambda host_id: conn, send_text=answer_from_host)
+    app = FastAPI()
+    app.include_router(
+        route.create_harness_startup_router(registry, SimpleNamespace(), auth_provider=None),
+        prefix="/v1",
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(f"/v1/hosts/{HOST_ID}/harnesses/{harness}/startup")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["command_source"] == "default"
+    assert body["command"] == expected_command
