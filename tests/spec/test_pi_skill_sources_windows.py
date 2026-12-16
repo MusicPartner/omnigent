@@ -75,16 +75,46 @@ def test_non_shim_executable_reaches_the_original_unchanged() -> None:
     assert seen == ["/usr/local/bin/pi"]
 
 
-def test_patch_wraps_only_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The registered factory returns the upstream resolver on POSIX and a wrapper on Windows."""
+def test_patch_passes_through_off_windows_and_follows_the_shim_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The patch wraps on every platform; only Windows follows the shim."""
+    shim, dist = _write_npm_shim_install(tmp_path / "npm")
+    seen: list[str] = []
 
-    def original(executable: str) -> None:
-        return None
+    def original(executable: str) -> Any:
+        seen.append(executable)
+        return pi_skill_sources._resolve_pi_dist_dir(executable)
 
-    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
-    assert make_patch(original, None) is original
-
-    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     wrapped: Any = make_patch(original, None)
     assert wrapped is not original
-    assert wrapped.__name__ == "_resolve_pi_dist_dir"
+
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
+    wrapped(str(shim))
+    assert seen == [str(shim)]
+
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
+    assert wrapped(str(shim)) == dist.resolve()
+
+
+def test_discovery_child_runs_with_the_pinned_home_as_its_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Node reads USERPROFILE for the home on Windows, so the child gets the pinned home there."""
+    seen: dict[str, Any] = {}
+
+    def run(*_args: Any, **kwargs: Any) -> Any:
+        seen.update(kwargs["env"])
+        raise OSError("stop after capturing the environment")
+
+    monkeypatch.setattr(pi_skill_sources.subprocess, "run", run)
+    home = tmp_path / "home"
+    pi_skill_sources._run_discovery_helper(
+        node="node",
+        dist_dir=tmp_path / "dist",
+        cwd=tmp_path,
+        agent_dir=tmp_path / "agent",
+        home=home,
+        warnings=[],
+    )
+    assert seen["HOME"] == seen["USERPROFILE"] == str(home)

@@ -131,7 +131,7 @@ def _run_discovery_helper(
     env = {
         **os.environ,
         "HOME": str(home),
-        # Node's os.homedir() reads USERPROFILE before HOME on Windows.
+        # On Windows Node's os.homedir() reads USERPROFILE, not HOME.
         "USERPROFILE": str(home),
         "PI_OFFLINE": "1",
         "PI_CODING_AGENT_DIR": str(agent_dir),

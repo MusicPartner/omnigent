@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -12,13 +13,18 @@ _MODULE = "omnigent.spec.pi_skill_sources"
 
 
 def _resolve_pi_dist_dir(original: Any, module: Any) -> Any:
-    from omnigent._platform import IS_WINDOWS
-
-    if not IS_WINDOWS:
-        return original
     from omnigent.inner import windows_pi
 
-    return windows_pi.wrap_pi_dist_dir_resolver(original)
+    windows_resolver = windows_pi.wrap_pi_dist_dir_resolver(original)
+
+    # Wraps on every platform (the guards check it) and passes through off Windows.
+    @functools.wraps(original)
+    def wrapper(executable: str) -> Any:
+        from omnigent._platform import IS_WINDOWS
+
+        return windows_resolver(executable) if IS_WINDOWS else original(executable)
+
+    return wrapper
 
 
 register(
