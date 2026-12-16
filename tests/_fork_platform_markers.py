@@ -4134,7 +4134,7 @@ MARKER_ENTRIES = (
     ),
 )
 
-# Windows Copilot readiness also requires the github-copilot-sdk package, which the Windows
+# Windows Copilot readiness also requires the microsoft-copilot-sdk package, which the Windows
 # test environment never installs; with it installed these tests run.
 if sys.platform == "win32":
     import importlib.util
@@ -4146,7 +4146,7 @@ if sys.platform == "win32":
                 MarkerEntry(
                     f"{_ONB}test_harness_readiness.py::{name}",
                     "skip",
-                    "Windows Copilot readiness requires the github-copilot-sdk package, "
+                    "Windows Copilot readiness requires the microsoft-copilot-sdk package, "
                     "which this environment does not install",
                 )
                 for name in (
@@ -5447,5 +5447,15 @@ MARKER_ENTRIES = (
             "tests/runner/test_terminal_files.py::"
             "test_a_runner_without_posix_file_primitives_starts_and_says_files_are_unavailable",
         )
+    ),
+)
+# Copilot gateway token helper: the fork refuses the Databricks Copilot gateway on Windows
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/inner/test_copilot_executor.py::"
+        "test_gateway_token_command_failure_is_reported_without_output",
+        "posix_only",
+        "runs the POSIX sh -c auth command (tests/inner/test_copilot_gateway_windows.py)",
     ),
 )
