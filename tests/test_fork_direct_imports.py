@@ -21,6 +21,8 @@ _SEAMS: dict[str, Counter[str]] = {
     # Fork-owned leaf; not an upstream file.
     "terminals/windows_registry.py": Counter({"omnigent._fork.repl_terminal_log": 1}),
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
+    # The ACP agent parser and its save path share one default: Copilot CLI opens file mentions.
+    "onboarding/acp_auth.py": Counter({"omnigent._fork.acp_copilot_file_mentions": 1}),
     "runner/app.py": Counter(
         {"omnigent._fork.repl_terminal_log": 1, "omnigent._fork.turn_cancel_log": 1}
     ),
