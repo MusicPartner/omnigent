@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from types import SimpleNamespace
 
 import pytest
 from fastapi.responses import Response
 
+from tests.budgets import budget
+from tests.runner.conftest import _FakeProcessManager, _ScriptedHarnessClient
+from tests.runner.helpers import NullServerClient
 from tests.runner.test_native_interrupt_runner import _FakeResourceRegistry, _make_runner
 
 
@@ -113,3 +118,55 @@ async def test_codex_stop_terminal_failure_does_not_publish_success(
     assert resp is not None and resp.status_code == 503
     assert captured["published"] == []
     assert captured["wakes"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expected_close", [True, False])
+async def test_required_codex_pane_exit_reaps_app_server_only_when_unexpected(
+    monkeypatch: pytest.MonkeyPatch, expected_close: bool
+) -> None:
+    """A pane closed by a delivery timeout keeps its Codex app server; other exits reap it."""
+    from omnigent.runner import app as runner_app
+    from omnigent.runner import create_runner_app
+    from omnigent.runner.app import _session_event_queues_ref
+    from omnigent.runner.native import orchestration
+    from omnigent.runner.resource_registry import TerminalExitEvent, TerminalLifecycle
+
+    session_id = uuid.uuid4().hex
+    teardown_calls: list[str] = []
+
+    async def _record_teardown(conv_id: str) -> None:
+        teardown_calls.append(conv_id)
+
+    monkeypatch.setattr(runner_app, "_TERMINAL_EXIT_RELEASE_GRACE_S", 0.0)
+    monkeypatch.setattr(runner_app, "_EXPECTED_CLOSE_RELEASE_GRACE_S", 0.0)
+    monkeypatch.setattr(
+        runner_app._native_runtime, "teardown_codex_native_app_server", _record_teardown
+    )
+    app_server = object()
+    monkeypatch.setitem(orchestration._AUTO_CODEX_APP_SERVERS, session_id, app_server)
+    app = create_runner_app(
+        process_manager=_FakeProcessManager(_ScriptedHarnessClient([])),  # type: ignore[arg-type]
+        server_client=NullServerClient(),  # type: ignore[arg-type]
+    )
+    publish_exit = app.state.session_resource_registry._terminal_exit_publisher
+    assert callable(publish_exit)
+
+    tasks_before = asyncio.all_tasks()
+    try:
+        publish_exit(
+            TerminalExitEvent(
+                session_id=session_id,
+                terminal_id="terminal_codex_main",
+                terminal_name="codex",
+                session_key="main",
+                lifecycle=TerminalLifecycle.REQUIRED,
+                expected_close=expected_close,
+            )
+        )
+        spawned = asyncio.all_tasks() - tasks_before
+        await asyncio.wait(spawned, timeout=budget(5.0))
+    finally:
+        _session_event_queues_ref.pop(session_id, None)
+
+    assert teardown_calls == ([] if expected_close else [session_id])
