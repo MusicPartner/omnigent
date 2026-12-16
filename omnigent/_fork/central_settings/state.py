@@ -35,18 +35,29 @@ CONFIG_SECTION = "central_settings"
 APPLIED_FILE_NAME = "central_settings.json"
 
 
+SOURCE_SERVER_CONFIG = "Set by the server configuration"
+SOURCE_SERVER_ENVIRONMENT = "Set by the server environment"
+
+
 @dataclass(frozen=True)
 class Pin:
     """A value the server config or environment fixes; the UI shows it read-only.
 
     :ivar mode: ``host_decides`` or ``enforced``.
     :ivar value: The enforced value, or ``None`` when the mode is ``host_decides``.
-    :ivar reason: Shown to the admin, e.g. ``"set by the server configuration (...)"``.
+    :ivar source: Where the pin comes from, e.g. ``"Set by the server configuration"``.
+    :ivar key: The config key or environment variable that holds the pin, shown as code.
     """
 
     mode: str
     value: Any
-    reason: str
+    source: str
+    key: str
+
+    @property
+    def reason(self) -> str:
+        """The sentence the admin sees, e.g. ``"Set by the server configuration (...)."``."""
+        return f"{self.source} ({self.key})."
 
 
 class CentralSettingError(Exception):
@@ -74,13 +85,13 @@ def _pin_from_config(setting: CentralSetting, config: Mapping[str, object]) -> P
     section = config.get(CONFIG_SECTION)
     named = section.get(setting.name) if isinstance(section, Mapping) else None
     legacy: object | None = None
-    legacy_reason = ""
+    legacy_key_path = ""
     if setting.pin_config is not None:
         legacy_section, legacy_key = setting.pin_config
         raw_section = config.get(legacy_section)
         if isinstance(raw_section, Mapping):
             legacy = raw_section.get(legacy_key)
-        legacy_reason = f"set by the server configuration ({legacy_section}.{legacy_key})"
+        legacy_key_path = f"{legacy_section}.{legacy_key}"
     if named is not None and legacy is not None:
         raise ValueError(
             f"{CONFIG_SECTION}.{setting.name} and its legacy key both set {setting.name}; keep one"
@@ -90,8 +101,8 @@ def _pin_from_config(setting: CentralSetting, config: Mapping[str, object]) -> P
     if legacy is not None:
         if setting.value_type == "string_list" and not legacy:
             return None
-        return Pin(ENFORCED, setting.normalize(legacy), legacy_reason)
-    reason = f"set by the server configuration ({CONFIG_SECTION}.{setting.name})"
+        return Pin(ENFORCED, setting.normalize(legacy), SOURCE_SERVER_CONFIG, legacy_key_path)
+    key_path = f"{CONFIG_SECTION}.{setting.name}"
     if isinstance(named, Mapping):
         mode = named.get("mode")
         if mode not in MODES:
@@ -99,8 +110,8 @@ def _pin_from_config(setting: CentralSetting, config: Mapping[str, object]) -> P
         if mode == ENFORCED and named.get("value") is None:
             raise ValueError(f"{CONFIG_SECTION}.{setting.name} enforced needs a value")
         value = None if named.get("value") is None else setting.normalize(named["value"])
-        return Pin(mode, value if mode == ENFORCED else None, reason)
-    return Pin(ENFORCED, setting.normalize(named), reason)
+        return Pin(mode, value if mode == ENFORCED else None, SOURCE_SERVER_CONFIG, key_path)
+    return Pin(ENFORCED, setting.normalize(named), SOURCE_SERVER_CONFIG, key_path)
 
 
 def load_pins(config: Mapping[str, object], environ: Mapping[str, str]) -> dict[str, Pin]:
@@ -122,7 +133,8 @@ def load_pins(config: Mapping[str, object], environ: Mapping[str, str]) -> dict[
                 pins[setting.name] = Pin(
                     ENFORCED,
                     value,
-                    f"set by the server environment ({setting.pin_env_var})",
+                    SOURCE_SERVER_ENVIRONMENT,
+                    setting.pin_env_var,
                 )
                 continue
         pin = _pin_from_config(setting, config)

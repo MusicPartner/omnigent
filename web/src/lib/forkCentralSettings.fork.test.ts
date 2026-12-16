@@ -5,9 +5,15 @@ import {
   centralSettingDraft,
   centralSettingErrorMessage,
   centralSettingForcesOn,
+  centralSettingHostGroupText,
+  centralSettingHostLabel,
+  centralSettingHostNamesText,
   centralSettingHostRangeText,
   centralSettingHostsPath,
   centralSettingHostSummaryText,
+  centralSettingInlineHostsText,
+  centralSettingReasonText,
+  groupCentralSettingHostsByReason,
   centralSettingStateKey,
   centralSettingUpdate,
   parseCentralSettingListText,
@@ -33,6 +39,60 @@ function summary(applies: number, unsupported: number): CentralSettingHostSummar
     exceptions_total: unsupported,
   };
 }
+
+describe("central setting inline host names", () => {
+  it("names the applying hosts, comma separated", () => {
+    expect(centralSettingInlineHostsText(["host-a", "host-b"])).toBe("Applies on host-a, host-b");
+    expect(centralSettingInlineHostsText(["host-a"])).toBe("Applies on host-a");
+  });
+
+  it("says no host applies when none does", () => {
+    expect(centralSettingInlineHostsText([])).toBe("Applies on no hosts");
+  });
+
+  it("uses the host id when the host has no name", () => {
+    expect(
+      centralSettingHostLabel({ host_id: "h7", name: "", status: "applies", reason: null }),
+    ).toBe("h7");
+    expect(
+      centralSettingHostLabel({ host_id: "h7", name: "Build", status: "applies", reason: null }),
+    ).toBe("Build");
+  });
+});
+
+describe("central setting reasons and groups", () => {
+  it("capitalises a reason and gives a fallback when there is none", () => {
+    expect(centralSettingReasonText("needs the flag.")).toBe("Needs the flag.");
+    expect(centralSettingReasonText(null)).toBe("No reason given");
+  });
+
+  it("groups the unsupported hosts by reason, in first-seen order, and skips applying hosts", () => {
+    const groups = groupCentralSettingHostsByReason([
+      { host_id: "1", name: "a", status: "unsupported", reason: "old client" },
+      { host_id: "2", name: "ok", status: "applies", reason: null },
+      { host_id: "3", name: "b", status: "unsupported", reason: "Old client" },
+      { host_id: "4", name: "c", status: "unsupported", reason: null },
+    ]);
+    expect(groups.map((group) => [group.reason, group.hosts.map((h) => h.name)])).toEqual([
+      ["Old client", ["a", "b"]],
+      ["No reason given", ["c"]],
+    ]);
+  });
+
+  it("truncates a list of names after three and counts the rest", () => {
+    expect(centralSettingHostNamesText(["a", "b"])).toBe("a, b");
+    expect(centralSettingHostNamesText(["a", "b", "c", "d", "e"])).toBe("a, b, c, and 2 more");
+  });
+
+  it("writes one line per reason with its count and names, dropping a trailing full stop", () => {
+    expect(
+      centralSettingHostGroupText({
+        reason: "Needs the flag.",
+        hosts: [{ host_id: "1", name: "dev-laptop", status: "unsupported", reason: null }],
+      }),
+    ).toBe("1 host: Needs the flag - dev-laptop");
+  });
+});
 
 describe("central setting host summary text", () => {
   it("says every host applies when none is an exception", () => {
@@ -95,7 +155,8 @@ function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "b
     value: false,
     allowed_values: null,
     pinned: false,
-    pinned_reason: null,
+    pinned_source: null,
+    pinned_key: null,
     applies: "now",
     stricter_locally: true,
     host_summary: NO_HOSTS,
@@ -116,7 +177,8 @@ function listSetting(
     value: ["devops.example.com", "tfs.example.com"],
     allowed_values: null,
     pinned: false,
-    pinned_reason: null,
+    pinned_source: null,
+    pinned_key: null,
     applies: "new_sessions",
     stricter_locally: false,
     host_summary: NO_HOSTS,

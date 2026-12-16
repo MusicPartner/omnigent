@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,8 +16,15 @@ import { useCentralSettingHosts } from "@/hooks/forkCentralSettings";
 import {
   CENTRAL_SETTING_HOST_FILTER_LABELS,
   CENTRAL_SETTING_HOST_PAGE_SIZE,
+  CENTRAL_SETTING_HOST_SEARCH_LIMIT,
+  CENTRAL_SETTING_INLINE_HOST_LIMIT,
+  centralSettingHostGroupText,
+  centralSettingHostLabel,
   centralSettingHostRangeText,
   centralSettingHostSummaryText,
+  centralSettingInlineHostsText,
+  centralSettingReasonText,
+  groupCentralSettingHostsByReason,
   type CentralSetting,
   type CentralSettingHost,
   type CentralSettingHostFilter,
@@ -24,56 +33,107 @@ import {
 const FILTERS: CentralSettingHostFilter[] = ["all", "applies", "unsupported"];
 
 /**
- * Under a setting: the host counts, the few hosts that cannot apply it, and a dialog that
- * pages through every host. The inline part stays the same size however many hosts connect.
+ * Under a setting: the names of a few hosts, or else the counts and the hosts that cannot apply,
+ * grouped by reason, and a dialog that pages through every host. Hosts that cannot apply are
+ * fetched in one page, so the inline part stays the same size however many hosts connect.
  */
 export function CentralSettingHostSummary({ setting }: { setting: CentralSetting }) {
   const [open, setOpen] = useState(false);
   const summary = setting.host_summary;
+  const namesInline = summary.total <= CENTRAL_SETTING_INLINE_HOST_LIMIT;
+  const hostsQuery = namesInline
+    ? {
+        name: setting.name,
+        status: "all" as const,
+        query: "",
+        offset: 0,
+        limit: CENTRAL_SETTING_INLINE_HOST_LIMIT,
+      }
+    : {
+        name: setting.name,
+        status: "unsupported" as const,
+        query: "",
+        offset: 0,
+        limit: CENTRAL_SETTING_HOST_PAGE_SIZE,
+      };
+  const listed = useCentralSettingHosts(hostsQuery, {
+    enabled: summary.total > 0 && (namesInline || summary.unsupported > 0),
+  });
   if (summary.total === 0) {
     return <p className="text-sm text-muted-foreground">No hosts connected.</p>;
   }
-  const hiddenExceptions = summary.exceptions_total - summary.exceptions.length;
+  const label = `${setting.title} hosts`;
+  const hostsLoaded = listed.data !== undefined;
+  const hosts = listed.data?.hosts ?? [];
+  const showNames = namesInline && hostsLoaded;
+  const applyingNames = hosts
+    .filter((host) => host.status === "applies")
+    .map(centralSettingHostLabel);
+  const groups = groupCentralSettingHostsByReason(hosts);
+  const unsupportedListed = groups.reduce((count, group) => count + group.hosts.length, 0);
+  const remaining = hostsLoaded ? summary.unsupported - unsupportedListed : 0;
   return (
-    <section aria-label={`${setting.title} hosts`} className="flex flex-col gap-2 text-sm">
-      <p>{centralSettingHostSummaryText(summary)}</p>
-      {summary.exceptions.length > 0 && (
-        <ul className="flex flex-col gap-2">
-          {summary.exceptions.map((host) => (
-            <CannotApplyRow key={host.host_id} host={host} />
+    <section aria-label={label} className="flex flex-col gap-2 text-sm">
+      <p>
+        {showNames
+          ? centralSettingInlineHostsText(applyingNames)
+          : centralSettingHostSummaryText(summary)}
+      </p>
+      {groups.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {groups.map((group) => (
+            <li key={group.reason}>{centralSettingHostGroupText(group)}</li>
           ))}
         </ul>
       )}
-      {hiddenExceptions > 0 && (
-        <p className="text-xs text-muted-foreground">and {hiddenExceptions} more</p>
+      {remaining > 0 && (
+        <p className="text-xs text-muted-foreground">and {remaining} more cannot apply</p>
       )}
-      <div>
-        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-          Show all hosts
-        </Button>
-      </div>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <CentralSettingHostsList setting={setting} />
-        </DialogContent>
-      </Dialog>
+      {!namesInline && (
+        <div>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+            Show all {summary.total} hosts
+          </Button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent className="flex max-h-[min(85vh,40rem)] flex-col overflow-hidden sm:max-w-lg">
+              <CentralSettingHostsList setting={setting} />
+            </DialogContent>
+          </Dialog>
+        </div>
+      )}
     </section>
   );
 }
 
-function CannotApplyRow({ host }: { host: CentralSettingHost }) {
+/** One host: its name and status pill in two columns, and the reason under a host that cannot apply. */
+function HostRow({ host }: { host: CentralSettingHost }) {
+  const applies = host.status === "applies";
   return (
-    <li className="flex flex-col gap-0.5">
-      <div className="flex gap-2">
-        <span>{host.name || host.host_id}</span>
-        <span className="text-muted-foreground">Cannot apply</span>
-      </div>
-      {host.reason && <p className="text-xs text-muted-foreground">{host.reason}</p>}
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5">
+      <span className="truncate">{centralSettingHostLabel(host)}</span>
+      <Badge
+        className={
+          applies
+            ? "border-transparent bg-success/15 text-success"
+            : "border-transparent bg-warning/15 text-[#8f5c0a] dark:text-warning"
+        }
+      >
+        {applies ? <CheckIcon aria-hidden /> : <TriangleAlertIcon aria-hidden />}
+        {applies ? "Applies" : "Cannot apply"}
+      </Badge>
+      {!applies && (
+        <p className="col-start-1 text-xs text-muted-foreground">
+          {centralSettingReasonText(host.reason)}
+        </p>
+      )}
     </li>
   );
 }
 
-/** The full host list for one setting: a name search, a status filter and paged rows. */
+/**
+ * The full host list for one setting: a header and filters that stay put, a scrolling list of
+ * rows, and a footer with the range and the pager.
+ */
 function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
   const [status, setStatus] = useState<CentralSettingHostFilter>("all");
   const [query, setQuery] = useState("");
@@ -88,6 +148,8 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
   });
   const total = data?.total ?? 0;
   const shown = data?.hosts.length ?? 0;
+  const searchShown = setting.host_summary.total > CENTRAL_SETTING_HOST_SEARCH_LIMIT;
+  const pagerShown = total > pageSize;
 
   function chooseStatus(value: string) {
     const filter = FILTERS.find((option) => option === value);
@@ -99,40 +161,44 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="shrink-0">
         <DialogTitle>{setting.title} hosts</DialogTitle>
         <DialogDescription>
           Every connected host, and whether it applies this setting.
         </DialogDescription>
       </DialogHeader>
-      <div className="flex flex-col gap-3">
-        <Input
-          type="search"
-          aria-label="Search hosts by name"
-          placeholder="Search by name"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setOffset(0);
-          }}
-        />
-        <RadioGroupSegmented
-          aria-label="Host status"
-          value={status}
-          onValueChange={chooseStatus}
-          className="self-start"
-        >
-          {FILTERS.map((filter) => (
-            <RadioGroupSegment key={filter} value={filter}>
-              {CENTRAL_SETTING_HOST_FILTER_LABELS[filter]}
-            </RadioGroupSegment>
-          ))}
-        </RadioGroupSegmented>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error.message}
-          </p>
-        )}
+      {searchShown && (
+        <div className="flex shrink-0 flex-col gap-3">
+          <Input
+            type="search"
+            aria-label="Search hosts by name"
+            placeholder="Search by name"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setOffset(0);
+            }}
+          />
+          <RadioGroupSegmented
+            aria-label="Host status"
+            value={status}
+            onValueChange={chooseStatus}
+            className="self-start gap-1"
+          >
+            {FILTERS.map((filter) => (
+              <RadioGroupSegment key={filter} value={filter}>
+                {CENTRAL_SETTING_HOST_FILTER_LABELS[filter]}
+              </RadioGroupSegment>
+            ))}
+          </RadioGroupSegmented>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="shrink-0 text-sm text-destructive">
+          {error.message}
+        </p>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {isLoading && <p className="text-sm text-muted-foreground">Loading...</p>}
         {data && (
           <ul
@@ -140,20 +206,14 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
             className={`flex flex-col gap-2 text-sm ${isPlaceholderData ? "opacity-60" : ""}`}
           >
             {data.hosts.map((host) => (
-              <li key={host.host_id} className="flex flex-col gap-0.5">
-                <div className="flex gap-2">
-                  <span>{host.name || host.host_id}</span>
-                  <span className="text-muted-foreground">
-                    {host.status === "applies" ? "Applies" : "Cannot apply"}
-                  </span>
-                </div>
-                {host.reason && <p className="text-xs text-muted-foreground">{host.reason}</p>}
-              </li>
+              <HostRow key={host.host_id} host={host} />
             ))}
           </ul>
         )}
-        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>{data ? centralSettingHostRangeText(offset, shown, total) : ""}</span>
+      </div>
+      <div className="flex shrink-0 items-center justify-between gap-3 text-xs text-muted-foreground">
+        <span>{data ? centralSettingHostRangeText(offset, shown, total) : ""}</span>
+        {pagerShown && (
           <div className="flex gap-2">
             <Button
               variant="outline"
@@ -172,7 +232,7 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
               Next
             </Button>
           </div>
-        </div>
+        )}
       </div>
     </>
   );

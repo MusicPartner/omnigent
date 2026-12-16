@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useCentralSettings, useSaveCentralSetting } from "@/hooks/forkCentralSettings";
+import {
+  useCentralSettingHosts,
+  useCentralSettings,
+  useSaveCentralSetting,
+} from "@/hooks/forkCentralSettings";
 import type { CentralSetting } from "@/lib/forkCentralSettings";
 import { ForkCentralSettings } from "./ForkCentralSettings";
 
@@ -25,7 +29,8 @@ function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "b
     value: false,
     allowed_values: null,
     pinned: false,
-    pinned_reason: null,
+    pinned_source: null,
+    pinned_key: null,
     applies: "now",
     stricter_locally: true,
     host_summary: NO_HOSTS,
@@ -60,7 +65,8 @@ const listSetting = {
   value: ["devops.example.com"],
   allowed_values: null,
   pinned: false,
-  pinned_reason: null,
+  pinned_source: null,
+  pinned_key: null,
   applies: "new_sessions",
   stricter_locally: false,
   host_summary: NO_HOSTS,
@@ -84,6 +90,12 @@ beforeEach(() => {
     mutate,
     isPending: false,
     error: null,
+  } as never);
+  vi.mocked(useCentralSettingHosts).mockReturnValue({
+    data: undefined,
+    error: null,
+    isLoading: false,
+    isPlaceholderData: false,
   } as never);
 });
 afterEach(cleanup);
@@ -156,7 +168,8 @@ describe("ForkCentralSettings", () => {
     mockSettings([
       boolSetting({
         pinned: true,
-        pinned_reason: "Set by the server configuration.",
+        pinned_source: "Set by the server configuration",
+        pinned_key: "central_settings.outbound_privacy",
         value: true,
         mode: "enforced",
       }),
@@ -164,27 +177,49 @@ describe("ForkCentralSettings", () => {
     render(<ForkCentralSettings />);
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(row("outbound_privacy").getByText("Set by the server configuration.")).toBeVisible();
+    expect(
+      row("outbound_privacy").getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent ===
+            "Set by the server configuration (central_settings.outbound_privacy).",
+      ),
+    ).toBeVisible();
+    expect(row("outbound_privacy").getByText("central_settings.outbound_privacy").tagName).toBe(
+      "CODE",
+    );
     expect(
       row("outbound_privacy").getByText((_, element) => element?.textContent === "Enforced · On"),
     ).toBeVisible();
   });
 
-  it("summarises the hosts and lists only the ones that cannot apply, with the reason", () => {
+  it("summarises the hosts and groups the ones that cannot apply by reason", () => {
+    vi.mocked(useCentralSettingHosts).mockReturnValue({
+      data: {
+        name: "outbound_privacy",
+        total: 2,
+        offset: 0,
+        limit: 50,
+        hosts: [
+          {
+            host_id: "h2",
+            name: "Old host",
+            status: "unsupported",
+            reason: "runs an older client that cannot apply central settings.",
+          },
+        ],
+      },
+      error: null,
+      isLoading: false,
+      isPlaceholderData: false,
+    } as never);
     mockSettings([
       boolSetting({
         host_summary: {
           total: 100,
           applies: 98,
           unsupported: 2,
-          exceptions: [
-            {
-              host_id: "h2",
-              name: "Old host",
-              status: "unsupported",
-              reason: "Runs an older client that cannot apply central settings.",
-            },
-          ],
+          exceptions: [],
           exceptions_total: 2,
         },
       }),
@@ -192,10 +227,13 @@ describe("ForkCentralSettings", () => {
     render(<ForkCentralSettings />);
     const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
     expect(within(hosts).getByText("Applies on 98 of 100 hosts · 2 cannot apply")).toBeVisible();
-    expect(within(hosts).getByText("Old host")).toBeVisible();
-    expect(within(hosts).getByText(/older client that cannot apply/)).toBeVisible();
-    expect(within(hosts).getByText("and 1 more")).toBeVisible();
-    expect(within(hosts).getByRole("button", { name: "Show all hosts" })).toBeVisible();
+    expect(
+      within(hosts).getByText(
+        "1 host: Runs an older client that cannot apply central settings - Old host",
+      ),
+    ).toBeVisible();
+    expect(within(hosts).getByText("and 1 more cannot apply")).toBeVisible();
+    expect(within(hosts).getByRole("button", { name: "Show all 100 hosts" })).toBeVisible();
   });
 
   it("says when every host applies, with no exception list", () => {

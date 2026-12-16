@@ -195,7 +195,7 @@ def test_legacy_config_keys_pin_their_settings() -> None:
         {},
     )
     assert pins["acp_policy_all_tools"] == state.Pin(
-        ENFORCED, True, "set by the server configuration (acp_policy.all_tools)"
+        ENFORCED, True, "Set by the server configuration", "acp_policy.all_tools"
     )
     assert pins["azure_devops_server"].value == ("dev.example.com",)
     assert "outbound_privacy" not in pins
@@ -213,7 +213,7 @@ def test_the_environment_host_list_wins_over_the_config_key() -> None:
     )
     assert pins["azure_devops_server"].value == ("env.example.com",)
     assert pins["azure_devops_server"].reason == (
-        "set by the server environment (OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS)"
+        "Set by the server environment (OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS)."
     )
 
 
@@ -237,7 +237,7 @@ def test_new_style_pin_can_fix_host_decides_or_enforce_a_value() -> None:
     )
     assert pins["outbound_privacy"].mode == ENFORCED
     assert pins["request_secret"] == state.Pin(
-        HOST_DECIDES, None, "set by the server configuration (central_settings.request_secret)"
+        HOST_DECIDES, None, "Set by the server configuration", "central_settings.request_secret"
     )
 
 
