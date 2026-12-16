@@ -209,6 +209,10 @@ _MIN_BYPASS_HOOK_TRUST_CODEX_VERSION = (0, 131, 0)
 _MIN_REMOTE_RESUME_PERMISSION_GUARD_CODEX_VERSION = (0, 154, 0)
 # Codex refuses turns on threads recorded under a provider other than its effective one.
 _MIN_MODEL_PROVIDER_CHECK_CODEX_VERSION = (0, 166, 0)
+# Codex honours ``notifications/tools/list_changed`` only behind this feature flag
+# from this release on (openai/codex#54656); it is off by default. Without it an
+# MCP server added mid-session never reaches the app-server's tool list.
+_MIN_MCP_TOOL_LIST_CHANGED_CODEX_VERSION = (0, 164, 0)
 _MODEL_MIGRATION_CATALOG_TIMEOUT_SECONDS = 3.0
 
 
@@ -2550,6 +2554,26 @@ def _configured_app_server_command() -> tuple[str, ...]:
     return resolve_codex_app_server_command(load_effective_config())
 
 
+def _mcp_tool_list_changed_override(codex_version: tuple[int, int, int] | None) -> str | None:
+    """
+    Return the ``-c`` override that lets Codex apply mid-session MCP tool changes.
+
+    Omnigent's relay MCP server advertises ``tools.listChanged`` and the runner
+    posts ``/tools-changed`` when an MCP server is added after launch. Codex only
+    acts on that notification behind ``features.mcp_tool_list_changed``, and only
+    from 0.164.0 on; an older or unknown CLI gets no override, so it never sees
+    an unrecognised key.
+
+    :param codex_version: Probed CLI version, e.g. ``(0, 178, 0)``, or ``None``
+        when the probe could not parse it.
+    :returns: ``"features.mcp_tool_list_changed=true"``, or ``None`` when the
+        CLI is too old or its version is unknown.
+    """
+    if codex_version is None or codex_version < _MIN_MCP_TOOL_LIST_CHANGED_CODEX_VERSION:
+        return None
+    return "features.mcp_tool_list_changed=true"
+
+
 def _tagged_codex_argv0(codex_path: str, registry_tag: str) -> str:
     """Return the argv[0] carrying the crash-reap tag for a registered app-server."""
     return f"{Path(codex_path).name} {codex_native_session_tag_cmdline_arg(registry_tag)}"
@@ -2936,6 +2960,12 @@ class CodexNativeAppServer:
             client_surface=self.env.get(CLIENT_SURFACE_ENV_VAR),
             app_server_command=self.app_server_command,
         )
+        mcp_tool_list_changed = _mcp_tool_list_changed_override(codex_version)
+        if (
+            mcp_tool_list_changed is not None
+            and mcp_tool_list_changed not in self.config_overrides
+        ):
+            self.config_overrides.append(mcp_tool_list_changed)
         _windows.apply_windows_sandbox_override(self, windows_sandbox)
         if effective_model:
             launch_catalog = await asyncio.to_thread(
