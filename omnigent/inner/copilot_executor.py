@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import logging
 import os
@@ -815,6 +816,12 @@ class CopilotExecutor(Executor):
                 "working_directory": cwd,
                 "reasoning_effort": reasoning_effort or None,
             }
+            if self._ask_question_handler is not None and _accepts_ask_user_variant(client):
+                # The CLI picks the ask_user shape from its client kind, which the SDK
+                # does not send. An elicitation shape with no elicitation handler is
+                # declined, so no question form appears; pin the legacy user-input
+                # request that ``_on_user_input_request`` answers.
+                session_options["ask_user_variant"] = "legacy"
             if provider is not None:
                 # ``provider`` matches the SDK's ``ProviderConfig`` TypedDict, which
                 # lives in the optional dependency.
@@ -1224,6 +1231,19 @@ _ASK_USER_UNAVAILABLE = (
 def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
     """Build the SDK ``UserInputResponse`` for *answer*."""
     return {"answer": answer, "wasFreeform": freeform}
+
+
+def _accepts_ask_user_variant(client: Any) -> bool:  # type: ignore[explicit-any]
+    """Whether the installed SDK's ``create_session`` takes ``ask_user_variant``.
+
+    The lockfile's older SDK has no such keyword, and passing it there would fail
+    every session start, so the keyword is sent only when the SDK declares it.
+    """
+    try:
+        parameters = inspect.signature(client.create_session).parameters
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return "ask_user_variant" in parameters
 
 
 class _PermissionPolicyInputError(ValueError):
