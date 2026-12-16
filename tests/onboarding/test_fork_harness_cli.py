@@ -143,6 +143,21 @@ def test_install_runs_when_cli_missing_on_windows(monkeypatch):
     assert result.installed is False
 
 
+def test_update_runs_the_installer_on_a_working_cli_on_windows(monkeypatch):
+    _set_windows(monkeypatch, True)
+    monkeypatch.setattr(harness_install, "harness_cli_installed", lambda *args, **kwargs: True)
+    ran: list[list[str]] = []
+
+    def fake_run(cmd, *, timeout):
+        ran.append(cmd)
+        return 1, ""
+
+    monkeypatch.setattr(harness_install, "_run_installer", fake_run)
+    monkeypatch.setattr(harness_install.shutil, "which", lambda name: name)
+    harness_install.try_install_harness_cli("anthropic", previous_version="2.1.160")
+    assert ran, "an update must run the installer even though the CLI already works"
+
+
 # --- fallback folders -------------------------------------------------------
 
 

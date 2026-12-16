@@ -92,19 +92,20 @@ def wrap_harness_install_command(original: Callable[[str], list[str]], module: A
     return harness_install_command
 
 
-def wrap_try_install_harness_cli(original: Callable[[str], Any], module: Any):
-    """On Windows, skip the installer when the CLI is already usable."""
+def wrap_try_install_harness_cli(original: Callable[..., Any], module: Any):
+    """On Windows, skip the installer when the CLI is already usable (not for an update)."""
     from omnigent.onboarding import fork_copilot_install
 
-    def try_install_harness_cli(key: str) -> Any:
+    def try_install_harness_cli(key: str, **kwargs: Any) -> Any:
         if key == fork_copilot_install.COPILOT_SDK_KEY:
             return fork_copilot_install.install_copilot_sdk_for_host()
-        if _platform.IS_WINDOWS:
+        # An update (previous_version given) must run the installer on a working CLI.
+        if _platform.IS_WINDOWS and kwargs.get("previous_version") is None:
             spec = module.harness_install_spec(key)
             installable = spec is not None and (spec.package or spec.install_command)
             if installable and module.harness_cli_installed(key):
                 return module.HarnessInstallResult(True, None)
-        return original(key)
+        return original(key, **kwargs)
 
     return try_install_harness_cli
 

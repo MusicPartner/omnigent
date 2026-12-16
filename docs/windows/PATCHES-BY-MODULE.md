@@ -684,7 +684,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `harness_install_command` | `windows_harness_cli.py` | install with the vendor PowerShell installer on Windows |
-| `try_install_harness_cli` | `windows_harness_cli.py` | skip the installer for a CLI that already works on Windows |
+| `try_install_harness_cli` | `windows_harness_cli.py` | skip the installer for a CLI that already works on Windows (not on an update) |
 | `run_isolated` | `windows_harness_cli.py` | probe timeout override, offline version managers, Windows not-recognized as missing |
 | `ui_installable_harnesses` | `copilot_harness_install.py` | allow the web to install the Copilot SDK (and the Copilot CLI on Windows) |
 | `ui_install_key` | `copilot_harness_install.py` | resolve the Copilot harness ids to their install keys |

@@ -52,8 +52,8 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _INSTALL,
         "try_install_harness_cli",
         _try_install,
-        "063f84189605e048",
-        "skip the installer for a CLI that already works on Windows",
+        "4a11a01fc42a345b",
+        "skip the installer for a CLI that already works on Windows (not on an update)",
     ),
     (
         _PLATFORM,
