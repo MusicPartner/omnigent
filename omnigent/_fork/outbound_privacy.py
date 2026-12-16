@@ -14,6 +14,7 @@ share a key with another fork leaf are composed into that leaf's factory instead
 from __future__ import annotations
 
 import functools
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -145,6 +146,41 @@ def wrap_resolve_databricks_token(original: Callable[..., Any]) -> Callable[...,
     return _resolve
 
 
+def wrap_read_databrickscfg(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Skip ambient Databricks SDK discovery in the ``omni`` client's remote-server auth.
+
+    With no profile named, the SDK walks ``~/.databrickscfg`` and mints a workspace OAuth
+    token: a workspace the user did not configure for Omnigent. A profile named by the
+    caller, or by ``DATABRICKS_CONFIG_PROFILE``, is configuration and still resolves.
+    """
+
+    @functools.wraps(original)
+    def read(profile: str | None = None) -> Any:
+        named = profile or os.environ.get("DATABRICKS_CONFIG_PROFILE")
+        if not named and outbound_privacy_enabled():
+            return None
+        return original(profile)
+
+    return read
+
+
+def wrap_fetch_provider_catalog(original: Callable[[str], dict[str, Any]]) -> Callable[..., Any]:
+    """Skip the MLflow model-catalog download, which reads as an empty catalog.
+
+    The catalog is a GitHub release asset fetched for each provider a default model is
+    resolved for. Without it a default model exists only when the spec or the provider
+    config names one.
+    """
+
+    @functools.wraps(original)
+    def fetch(provider: str) -> dict[str, Any]:
+        if outbound_privacy_enabled():
+            return {}
+        return original(provider)
+
+    return fetch
+
+
 def wrap_copilot_spawn_env(
     original: Callable[[Any], dict[str, str]],
 ) -> Callable[[Any], dict[str, str]]:
@@ -161,6 +197,11 @@ def wrap_copilot_spawn_env(
         return env
 
     return build
+
+
+def copilot_sdk_env_overrides() -> dict[str, str]:
+    """Environment entries for the Copilot CLI that the Copilot SDK spawns."""
+    return dict(COPILOT_PRIVACY_ENV) if outbound_privacy_enabled() else {}
 
 
 def _is_disabled(original: Any, module: Any) -> Any:
@@ -181,6 +222,14 @@ def _build_native_codex_app_server_argv(original: Any, module: Any) -> Any:
 
 def _resolve_databricks_token(original: Any, module: Any) -> Any:
     return wrap_resolve_databricks_token(original)
+
+
+def _read_databrickscfg(original: Any, module: Any) -> Any:
+    return wrap_read_databrickscfg(original)
+
+
+def _fetch_provider_catalog(original: Any, module: Any) -> Any:
+    return wrap_fetch_provider_catalog(original)
 
 
 register(
@@ -244,5 +293,23 @@ register(
         _resolve_databricks_token,
         "be9d538d21fbb3c3",
         "return no Databricks SDK credential while outbound privacy is on",
+    )
+)
+register(
+    Patch(
+        "omnigent.chat",
+        "_read_databrickscfg",
+        _read_databrickscfg,
+        "72dedf33c0c5997e",
+        "skip ambient Databricks SDK discovery in the client's remote-server auth",
+    )
+)
+register(
+    Patch(
+        "omnigent.onboarding.providers",
+        "_fetch_provider_catalog",
+        _fetch_provider_catalog,
+        "187feaa0eb592dcb",
+        "skip the MLflow model-catalog download from GitHub releases",
     )
 )

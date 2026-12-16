@@ -289,3 +289,98 @@ def test_adopted_databricks_auth_still_serves_tokens_when_enabled(
     source.adopt(stored_auth)  # type: ignore[arg-type]
 
     assert source.current_token() == "stored-token"
+
+
+def test_copilot_sdk_cli_gets_auto_update_off_only_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_flag(monkeypatch, enabled=True)
+    assert outbound_privacy.copilot_sdk_env_overrides() == {"COPILOT_AUTO_UPDATE": "false"}
+
+    _set_flag(monkeypatch, enabled=False)
+    assert outbound_privacy.copilot_sdk_env_overrides() == {}
+
+
+def test_model_catalog_fetch_passes_through_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def original(provider: str) -> dict[str, Any]:
+        calls.append(provider)
+        return {"models": {"m": {}}}
+
+    wrapped = outbound_privacy.wrap_fetch_provider_catalog(original)
+
+    _set_flag(monkeypatch, enabled=True)
+    assert wrapped("anthropic") == {}
+    assert calls == []
+
+    _set_flag(monkeypatch, enabled=False)
+    assert wrapped("anthropic") == {"models": {"m": {}}}
+    assert calls == ["anthropic"]
+
+
+def test_model_catalog_is_not_downloaded_while_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    import urllib.request
+
+    from omnigent.onboarding import providers
+
+    def no_network(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("the MLflow model catalog was downloaded while outbound privacy is on")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    _set_flag(monkeypatch, enabled=True)
+
+    assert providers.get_models("anthropic") == []
+
+
+def test_ambient_databricks_client_discovery_is_skipped_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str | None] = []
+
+    def original(profile: str | None = None) -> str:
+        calls.append(profile)
+        return "credentials"
+
+    wrapped = outbound_privacy.wrap_read_databrickscfg(original)
+    monkeypatch.delenv("DATABRICKS_CONFIG_PROFILE", raising=False)
+
+    _set_flag(monkeypatch, enabled=True)
+    assert wrapped(None) is None
+    assert wrapped() is None
+    assert calls == []
+
+    _set_flag(monkeypatch, enabled=False)
+    assert wrapped(None) == "credentials"
+    assert calls == [None]
+
+
+def test_named_databricks_profile_still_resolves_while_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str | None] = []
+
+    def original(profile: str | None = None) -> str:
+        calls.append(profile)
+        return "credentials"
+
+    wrapped = outbound_privacy.wrap_read_databrickscfg(original)
+    _set_flag(monkeypatch, enabled=True)
+    monkeypatch.delenv("DATABRICKS_CONFIG_PROFILE", raising=False)
+    assert wrapped("work") == "credentials"
+
+    monkeypatch.setenv("DATABRICKS_CONFIG_PROFILE", "work")
+    assert wrapped(None) == "credentials"
+    assert calls == ["work", None]
+
+
+def test_chat_reads_the_databricks_privacy_wrapper(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent import chat
+    from omnigent.inner import databricks_executor
+
+    _set_flag(monkeypatch, enabled=True)
+    monkeypatch.delenv("DATABRICKS_CONFIG_PROFILE", raising=False)
+    assert chat._read_databrickscfg is not databricks_executor._read_databrickscfg
+    assert chat._read_databrickscfg(None) is None
