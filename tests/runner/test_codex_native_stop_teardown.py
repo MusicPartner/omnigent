@@ -136,3 +136,20 @@ async def test_teardown_pops_registry_when_forwarder_cancel_raises(
 
     assert "session" not in orchestration._AUTO_CODEX_APP_SERVERS
     registered_server.close.assert_awaited_once_with()
+
+
+async def test_teardown_deregisters_the_server_before_closing_it(
+    registered_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A reader during a slow close must not find the closing backend.
+    registered_during_close: list[bool] = []
+
+    async def close() -> None:
+        registered_during_close.append("session" in orchestration._AUTO_CODEX_APP_SERVERS)
+
+    registered_server.close.side_effect = close
+    monkeypatch.setattr(orchestration, "_cancel_auto_forwarder_task", AsyncMock())
+
+    await orchestration.teardown_codex_native_app_server("session")
+
+    assert registered_during_close == [False]

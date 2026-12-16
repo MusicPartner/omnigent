@@ -1412,7 +1412,8 @@ def _parse_evaluate_policy_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--bridge-dir", required=True)
     parser.add_argument("--hook-started-at", type=float)
     # Ignored: hook settings written before 0.26 still pass it, and an argument error
-    # would let the tool run unchecked. Deprecated; remove in 0.27.
+    # would block every tool call and prompt until the session restarts. Deprecated;
+    # remove in 0.27.
     parser.add_argument("--hook-timeout-s", type=float)
     return parser.parse_args(argv)
 

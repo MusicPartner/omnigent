@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useHostModelOptions } from "@/hooks/useHosts";
 import { useHarnessEffortFamilies } from "@/lib/agentLabels";
+import { apiErrorFromResponse } from "@/lib/apiError";
 import { getOmnigentServerIdentity } from "@/lib/host";
 import { authenticatedFetch } from "@/lib/identity";
 import { isRetryableRequestError, queryRetryDelay } from "@/lib/queryRetry";
@@ -30,7 +31,8 @@ export async function fetchAcpModelOptions(
   const res = await authenticatedFetch(
     `/v1/hosts/${encodeURIComponent(hostId)}/acp-model-options/${encodeURIComponent(slug)}`,
   );
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  // An ApiError carries the status and Retry-After the query's retry policy reads.
+  if (!res.ok) throw await apiErrorFromResponse(res);
   const body = (await res.json()) as { models?: NativeModelOption[] };
   return body.models ?? [];
 }

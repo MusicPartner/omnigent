@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 
 describe("useWakeRunner", () => {
-  it("POSTs the wake for the session and rides out a rate limit", async () => {
+  it("POSTs the wake for the session through the rate-limit retry", async () => {
     const { result } = renderHook(() => useWakeRunner("session 1"), { wrapper });
 
     result.current.mutate();

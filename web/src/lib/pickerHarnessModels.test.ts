@@ -11,6 +11,7 @@ import {
   pickerHarnessModelSummary,
   pickerModelHarness,
 } from "@/lib/pickerHarnessModels";
+import { isRetryableRequestError } from "@/lib/queryRetry";
 import type { NativeModelOption } from "@/lib/types";
 
 const fetchMock = vi.hoisted(() => vi.fn());
@@ -99,6 +100,13 @@ describe("ACP model options", () => {
   it("fails on an error status so the picker falls back", async () => {
     fetchMock.mockResolvedValueOnce(new Response("{}", { status: 502, statusText: "Bad Gateway" }));
 
-    await expect(fetchAcpModelOptions("h", "copilot-cli")).rejects.toThrow("502");
+    await expect(fetchAcpModelOptions("h", "copilot-cli")).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("reports a lasting refusal as one the query does not retry", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 404, statusText: "Not Found" }));
+
+    const error = await fetchAcpModelOptions("h", "copilot-cli").catch((caught: unknown) => caught);
+    expect(isRetryableRequestError(error)).toBe(false);
   });
 });
