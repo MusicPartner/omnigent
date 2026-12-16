@@ -62,6 +62,7 @@ describe("RunnerWakeHint", () => {
     await screen.findByText(/waking agent/i);
     expect(authenticatedFetchMock).toHaveBeenCalledWith("/v1/sessions/conv%2Fidle/runner/wake", {
       method: "POST",
+      retryRateLimited: true,
     });
     finishWake(new Response(null, { status: 202 }));
     await waitFor(() => expect(invalidate).toHaveBeenCalled());
