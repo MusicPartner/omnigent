@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-370 patches on 147 upstream modules.
+371 patches on 148 upstream modules.
 
 ## `omnigent._platform`
 
@@ -65,6 +65,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `Path` | `windows_text_encoding.py` | let the Read/Write/Edit tools read cp1252 and keep a file's encoding and newlines |
+
+## `omnigent.config`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `save_global_config` | `windows_atomic_writes.py` | retry the atomic state replace while another process holds the file open |
 
 ## `omnigent.harnesses.antigravity_native.bridge`
 

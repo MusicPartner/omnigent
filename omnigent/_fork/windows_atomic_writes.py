@@ -29,8 +29,10 @@ _ATOMIC_WRITERS = (
     ("omnigent.harnesses.kiro_native.session_forwarder", "_write_state"),
     ("omnigent.native.policy_allow_cache", "_write_state"),
     ("omnigent.native._native_post_delivery", "_rewrite_dead_letter_entries"),
+    ("omnigent.config", "save_global_config"),
 )
 _FINGERPRINTS = {
+    ("omnigent.config", "save_global_config"): "66d6880f8d7173d9",
     ("omnigent.harnesses.claude_native.forwarder", "_write_json_atomic"): "277a2af9be18ccd5",
     ("omnigent.harnesses.claude_native.state", "write_launch_state"): "5770e9dfeff2d156",
     ("omnigent.harnesses.claude_native.state", "redirect_launch_state"): "54d56f15cb702407",
