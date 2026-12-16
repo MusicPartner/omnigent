@@ -841,7 +841,7 @@ function HarnessDetail({
           </div>
         </div>
       </div>
-      {host && (canSetup || hostDiskWarning(host)) && <MachineField host={host} />}
+      {host && canSetup && <MachineField host={host} />}
     </>
   );
   const credentialCard = (
@@ -982,7 +982,6 @@ function MachineField({ host }: { host: Host }) {
       <span className="text-ui text-muted-foreground">Machine</span>
       <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-ui">
         {host.name}
-        <DiskWarningDetails host={host} className="mt-2 text-amber-600 dark:text-amber-500" />
       </div>
     </div>
   );
