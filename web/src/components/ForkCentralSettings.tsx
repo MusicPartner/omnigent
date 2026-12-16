@@ -81,12 +81,10 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
             {setting.pinned_source ?? "Set by the server configuration"}
             {setting.pinned_key && (
               <>
-                {" ("}
+                {": "}
                 <code className="rounded bg-muted px-2 py-1 text-sm">{setting.pinned_key}</code>
-                {")"}
               </>
             )}
-            .
           </p>
         </div>
       ) : (
