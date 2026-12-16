@@ -84,6 +84,8 @@ describe("useSaveCentralSetting", () => {
       "/v1/central-settings/credentials_fail_closed",
       expect.objectContaining({
         method: "PUT",
+        retryRateLimited: true,
+        replaces: "central-setting:credentials_fail_closed",
         body: JSON.stringify({ mode: "enforced", value: true }),
       }),
     );

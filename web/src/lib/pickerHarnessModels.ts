@@ -6,6 +6,7 @@ import { useHostModelOptions } from "@/hooks/useHosts";
 import { useHarnessEffortFamilies } from "@/lib/agentLabels";
 import { getOmnigentServerIdentity } from "@/lib/host";
 import { authenticatedFetch } from "@/lib/identity";
+import { isRetryableRequestError, queryRetryDelay } from "@/lib/queryRetry";
 import {
   compactModelTriggerLabel,
   defaultModelLabel,
@@ -116,7 +117,9 @@ export function usePickerHarnessModels(
     queryFn: () => fetchAcpModelOptions(hostId as string, acpSlug as string),
     enabled: enabled && hostId !== null && acpSlug !== null,
     staleTime: 60_000,
-    retry: 1,
+    // One more try after a transient failure, none after a lasting refusal.
+    retry: (failureCount, error) => failureCount < 1 && isRetryableRequestError(error),
+    retryDelay: queryRetryDelay,
   });
   const { data, isLoading } = acpSlug !== null ? acp : sdk;
   const families = useHarnessEffortFamilies(harness !== null);

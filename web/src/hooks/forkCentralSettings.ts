@@ -39,6 +39,9 @@ export function useSaveCentralSetting() {
     }): Promise<CentralSetting> => {
       const res = await authenticatedFetch(`/v1/central-settings/${encodeURIComponent(name)}`, {
         method: "PUT",
+        retryRateLimited: true,
+        // A newer save of the same setting supersedes a retry still waiting out a 429.
+        replaces: `central-setting:${name}`,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(update),
       });

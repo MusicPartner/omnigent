@@ -171,6 +171,14 @@ export type ManagedConnectionPatch = Partial<
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
+/**
+ * One replacement key per field a connection patch sets, so a newer patch of the same field
+ * supersedes a rate-limited retry of an older one instead of being undone by it.
+ */
+function patchReplaces(id: string, body: object): string[] {
+  return Object.keys(body).map((field) => `managed-connection:${id}:${field}`);
+}
+
 /** The caller's own and shared connections; `null` when the server offers no routes or cipher. */
 export async function listManagedConnections(): Promise<ManagedConnection[] | null> {
   const res = await authenticatedFetch("/v1/managed-connections");
@@ -184,6 +192,7 @@ export async function createManagedConnection(
 ): Promise<ManagedConnection> {
   const res = await authenticatedFetch("/v1/managed-connections", {
     method: "POST",
+    retryRateLimited: true,
     headers: JSON_HEADERS,
     body: JSON.stringify(body),
   });
@@ -197,6 +206,8 @@ export async function updateManagedConnection(
 ): Promise<ManagedConnection> {
   const res = await authenticatedFetch(`/v1/managed-connections/${encodeURIComponent(id)}`, {
     method: "PATCH",
+    retryRateLimited: true,
+    replaces: patchReplaces(id, body),
     headers: JSON_HEADERS,
     body: JSON.stringify(body),
   });
@@ -208,7 +219,7 @@ export async function updateManagedConnection(
 export async function discoverManagedConnectionModels(id: string): Promise<ModelDiscovery> {
   const res = await authenticatedFetch(
     `/v1/managed-connections/${encodeURIComponent(id)}/discover`,
-    { method: "POST" },
+    { method: "POST", retryRateLimited: true },
   );
   if (!res.ok) throw await apiErrorFromResponse(res);
   return (await res.json()) as ModelDiscovery;
@@ -222,6 +233,7 @@ export async function testManagedConnectionModel(
 ): Promise<ModelTestResult> {
   const res = await authenticatedFetch(`/v1/managed-connections/${encodeURIComponent(id)}/test`, {
     method: "POST",
+    retryRateLimited: true,
     headers: JSON_HEADERS,
     body: JSON.stringify({ model, api, confirm: true }),
   });
@@ -234,6 +246,7 @@ export async function deleteManagedConnection(
 ): Promise<ConnectionSessionCounts | undefined> {
   const res = await authenticatedFetch(`/v1/managed-connections/${encodeURIComponent(id)}`, {
     method: "DELETE",
+    retryRateLimited: true,
   });
   if (!res.ok) throw await apiErrorFromResponse(res);
   return ((await res.json()) as { sessions?: ConnectionSessionCounts }).sessions;
@@ -253,6 +266,11 @@ export interface ProjectConnectionBody {
 /** A project as returned by a connection change, with the sessions a dropped connection touched. */
 export type ChangedProject = Project & { connection_sessions?: ConnectionSessionCounts };
 
+/** The key a project's binding for one family writes under: a bind and a clear share it. */
+function projectConnectionReplaces(projectId: string, family: ConnectionFamily): string {
+  return `project:${projectId}:connection:${family}`;
+}
+
 /** Bind a project's connection for one harness family; returns the updated project. */
 export async function setProjectConnection(
   projectId: string,
@@ -261,7 +279,13 @@ export async function setProjectConnection(
 ): Promise<ChangedProject> {
   const res = await authenticatedFetch(
     `/v1/projects/${encodeURIComponent(projectId)}/connections/${family}`,
-    { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(body) },
+    {
+      method: "PUT",
+      retryRateLimited: true,
+      replaces: projectConnectionReplaces(projectId, family),
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    },
   );
   if (!res.ok) throw await apiErrorFromResponse(res);
   return (await res.json()) as ChangedProject;
@@ -274,7 +298,11 @@ export async function clearProjectConnection(
 ): Promise<ChangedProject> {
   const res = await authenticatedFetch(
     `/v1/projects/${encodeURIComponent(projectId)}/connections/${family}`,
-    { method: "DELETE" },
+    {
+      method: "DELETE",
+      retryRateLimited: true,
+      replaces: projectConnectionReplaces(projectId, family),
+    },
   );
   if (!res.ok) throw await apiErrorFromResponse(res);
   return (await res.json()) as ChangedProject;

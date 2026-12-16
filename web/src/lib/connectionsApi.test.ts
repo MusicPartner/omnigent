@@ -1,6 +1,75 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { sessionsNotice } from "./connectionsApi";
+import {
+  clearProjectConnection,
+  createManagedConnection,
+  deleteManagedConnection,
+  discoverManagedConnectionModels,
+  sessionsNotice,
+  setProjectConnection,
+  testManagedConnectionModel,
+  updateManagedConnection,
+} from "./connectionsApi";
+
+const fetchMock = vi.hoisted(() => vi.fn());
+vi.mock("./identity", () => ({ authenticatedFetch: fetchMock }));
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async () => new Response("{}", { status: 200 }));
+});
+
+describe("connection writes ride out a rate limit", () => {
+  it("retries a create, discover, test and delete on their own", async () => {
+    await createManagedConnection({ name: "gw", gateway_url: "https://gw.example" });
+    await discoverManagedConnectionModels("conn-1");
+    await testManagedConnectionModel("conn-1", "m", "chat");
+    await deleteManagedConnection("conn-1");
+
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init).toMatchObject({ retryRateLimited: true });
+      expect(init).not.toHaveProperty("replaces");
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("names each patched field as its own replacement key", async () => {
+    await updateManagedConnection("conn-1", { name: "gw", api_key: null });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/v1/managed-connections/conn-1",
+      expect.objectContaining({
+        method: "PATCH",
+        retryRateLimited: true,
+        replaces: ["managed-connection:conn-1:name", "managed-connection:conn-1:api_key"],
+      }),
+    );
+  });
+
+  it("gives a bind and a clear of one project family the same replacement key", async () => {
+    await setProjectConnection("p1", "claude", { source: "managed" });
+    await clearProjectConnection("p1", "claude");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/v1/projects/p1/connections/claude",
+      expect.objectContaining({
+        method: "PUT",
+        retryRateLimited: true,
+        replaces: "project:p1:connection:claude",
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/v1/projects/p1/connections/claude",
+      expect.objectContaining({
+        method: "DELETE",
+        retryRateLimited: true,
+        replaces: "project:p1:connection:claude",
+      }),
+    );
+  });
+});
 
 describe("sessionsNotice", () => {
   it("says nothing when no session used the connection", () => {
