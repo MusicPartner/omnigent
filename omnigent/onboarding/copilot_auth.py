@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.metadata
 import importlib.util
 import subprocess
+import sys
 
 from omnigent.errors import OmnigentError
 from omnigent.onboarding.extra_install import extra_install_command
@@ -147,17 +148,14 @@ def copilot_sdk_installed() -> bool:
     guard catches the ``ModuleNotFoundError`` it raises when a parent package is
     absent.
 
-    The legacy ``github-copilot-sdk`` 1.x also provides ``copilot``, so the
-    ``microsoft-copilot-sdk`` distribution must be installed at major version 2
-    and the legacy distribution must be absent.
+    The ``microsoft-copilot-sdk`` distribution must be at major version 2. A
+    leftover legacy ``github-copilot-sdk`` 1.x beside it does not count as missing:
+    the extra install would not remove it, so setup would offer the install forever.
 
     :returns: ``True`` when SDK 2 is installed and ``copilot`` is importable.
     """
     sdk_version = _dist_version("microsoft-copilot-sdk")
     if sdk_version is None or sdk_version.split(".", 1)[0] != "2":
-        return False
-    if _dist_version("github-copilot-sdk") is not None:
-        # A legacy install alongside SDK 2 may have overwritten shared files.
         return False
     try:
         return importlib.util.find_spec("copilot") is not None
@@ -196,7 +194,23 @@ def install_copilot_sdk() -> bool:
     # Invalidate import caches so a just-installed package is seen without
     # restarting the process.
     importlib.invalidate_caches()
+    if copilot_sdk_installed():
+        _cache_copilot_runtime()
     return copilot_sdk_installed()
+
+
+def _cache_copilot_runtime() -> None:
+    """Download the SDK 2 runtime now so the first turn does not wait on it.
+
+    Best effort: a failed download (offline, proxy) is retried by the SDK on the
+    first turn, so failures are ignored here.
+    """
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "copilot", "download-runtime"], check=False, timeout=600
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
 
 
 def copilot_github_token_ref(config: dict[str, object] | None = None) -> str | None:
