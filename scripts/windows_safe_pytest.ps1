@@ -105,6 +105,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_windows_jobobject_fail_closed_fork.py',
     'tests/inner/test_windows_private_path_fork.py',
     'tests/inner/test_pi_plugin_commands_windows.py',
+    'tests/spec/test_pi_skill_sources_windows.py',
     'tests/spec/test_parser_windows.py',
     'tests/spec/test_validator_windows.py',
     'tests/scripts/test_install_oss_ps1.py',

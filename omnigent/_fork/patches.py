@@ -54,6 +54,7 @@ _TOPICS = (
     "omnigent._fork.acp_question",
     "omnigent._fork.windows_claude_diagnostics",
     "omnigent._fork.windows_pi_plugin_commands",
+    "omnigent._fork.windows_pi_skill_sources",
     "omnigent._fork.windows_harness_cli",
     "omnigent._fork.features_command",
     "omnigent._fork.server_runner_settings",

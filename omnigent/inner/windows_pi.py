@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import os
+import shutil
 import stat
 from collections.abc import Mapping
 from pathlib import Path
@@ -77,3 +78,17 @@ def wrap_read_bytes_refusing_links(module: Any, original: Any) -> Any:
         return original(path, limit, *args, follow_symlinks=follow_symlinks, **kwargs)
 
     return _read_bytes
+
+
+def wrap_pi_dist_dir_resolver(original: Any) -> Any:
+    """Locate Pi's ``dist/`` from the npm ``pi.CMD`` shim by following it to the package script.
+
+    The shim is a batch file, so its path has no ``dist`` parent; the package script
+    under ``node_modules`` does.
+    """
+
+    def _resolve_pi_dist_dir(executable: str) -> Any:
+        argv = windows_pi_spawn_argv(executable, os.environ, windows=True, which=shutil.which)
+        return original(argv[-1])
+
+    return _resolve_pi_dist_dir

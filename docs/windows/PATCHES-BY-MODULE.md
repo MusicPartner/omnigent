@@ -993,6 +993,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `expand_env_vars` | `credentials_fail_closed.py` | refuse a spec value that references a variable set to an empty value |
 
+## `omnigent.spec.pi_skill_sources`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_resolve_pi_dist_dir` | `windows_pi_skill_sources.py` | find Pi's dist/ from the npm pi.CMD shim, which has no dist parent on Windows |
+
 ## `omnigent.stores.conversation_store.sqlalchemy_store`
 
 | Name | Topic | Reason |
