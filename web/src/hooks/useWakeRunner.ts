@@ -28,7 +28,8 @@ export function useWakeRunner(conversationId: string) {
     mutationFn: async () => {
       const response = await authenticatedFetch(
         `/v1/sessions/${encodeURIComponent(conversationId)}/runner/wake`,
-        { method: "POST" },
+        // A wake sets no field a newer write could supersede; a 429 means it wasn't taken.
+        { method: "POST", retryRateLimited: true },
       );
       if (!response.ok) throw new Error(`Wake failed: ${response.status}`);
     },

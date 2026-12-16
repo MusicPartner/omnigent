@@ -6,6 +6,7 @@ import {
   isLastingRefusal,
   isRetryableRequestError,
   queryRetryDelay,
+  retryOnceIfTransient,
 } from "./queryRetry";
 import { noteRateLimited, resetRateLimitWindowForTests } from "./throttleWindow";
 
@@ -31,6 +32,19 @@ describe("isRetryableRequestError", () => {
   it("keeps retrying network failures and errors without a status", () => {
     expect(isRetryableRequestError(new TypeError("Failed to fetch"))).toBe(true);
     expect(isRetryableRequestError(new Error("500 Internal Server Error"))).toBe(true);
+  });
+});
+
+describe("retryOnceIfTransient", () => {
+  it("gives a transient failure one more try and no more", () => {
+    const transient = new Error("502 Bad Gateway");
+    expect(retryOnceIfTransient(0, transient)).toBe(true);
+    expect(retryOnceIfTransient(1, transient)).toBe(false);
+  });
+
+  it("never retries a refusal the same request meets again", () => {
+    expect(retryOnceIfTransient(0, new ApiError("no such host", 404, null))).toBe(false);
+    expect(retryOnceIfTransient(0, new ApiError("slow down", 429, null))).toBe(true);
   });
 });
 

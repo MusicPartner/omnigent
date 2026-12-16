@@ -37,6 +37,18 @@ export function isRetryableRequestError(error: unknown): boolean {
 }
 
 /**
+ * A `retry` policy for a query that gets one more try after a transient failure, paced by
+ * {@link queryRetryDelay}, and none after a refusal the same request meets again.
+ *
+ * @param failureCount - Failures so far, starting at 0.
+ * @param error - The failure.
+ * @returns `true` for the first failure when {@link isRetryableRequestError} says it can clear.
+ */
+export function retryOnceIfTransient(failureCount: number, error: unknown): boolean {
+  return failureCount < 1 && isRetryableRequestError(error);
+}
+
+/**
  * Whether the server refused a request for good: no session, no access, or no
  * such route. A read that hits one stops polling and hides what it showed.
  *
