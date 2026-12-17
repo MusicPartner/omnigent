@@ -1,0 +1,345 @@
+"""Copilot CLI's user-level MCP servers, skills and plugins for the host inventory.
+
+The Copilot SDK and the Copilot CLI (``acp:copilot-cli``) keep configuration in
+``$COPILOT_HOME`` (default ``~/.copilot``). The family asks the CLI for it with
+``mcp``, ``skill`` and ``plugin`` ``list --json`` and reports it in the shapes the
+other families use. Builtin, project and workspace entries are left out: the CLI
+ships them, or they belong to one checkout rather than to the user.
+
+Listing runs with the outbound-privacy switches, so it never triggers a CLI
+self-update or telemetry. A missing or failing CLI yields an empty family and a
+plain reason; it never fails the whole inventory.
+"""
+
+# ruff: noqa: ARG001
+
+from __future__ import annotations
+
+import functools
+import json
+import logging
+import os
+import subprocess
+import tempfile
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, TypeVar
+
+from omnigent._fork.outbound_privacy import COPILOT_PRIVACY_ENV
+from omnigent._fork.patches import Patch, register
+
+if TYPE_CHECKING:
+    from omnigent.host.mcp_inventory import ConfiguredMcpServer
+    from omnigent.spec.skill_sources import SkillSourceContext
+    from omnigent.spec.types import SkillSpec
+
+_logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+COPILOT_FAMILY = "copilot"
+# Both ids name the family. The skills route canonicalizes ``acp:copilot-cli`` to
+# ``acp``, so the Settings page asks for skills under ``copilot``.
+COPILOT_INVENTORY_HARNESSES = frozenset({"copilot", "acp:copilot-cli"})
+# Each listing starts the CLI (about 1 s here). The plugin page may run two inside a 15 s budget.
+COPILOT_LISTING_TIMEOUT_S = 10.0
+# Copilot's own sources: shipped with the CLI, or tied to one workspace.
+_NOT_USER_SOURCES = frozenset({"builtin", "project", "workspace"})
+_COPILOT_EXECUTABLE_NAME = "copilot"
+_TELEMETRY_ENV = {"COPILOT_TELEMETRY_DISABLED": "true"}
+_NOT_AVAILABLE = "Copilot skills not available: no Copilot CLI on this host."
+
+
+class CopilotListingError(Exception):
+    """A Copilot listing that could not be read; the message is a plain reason."""
+
+
+def copilot_cli_executable() -> str | None:
+    """The executable that lists Copilot's inventory on this host, or ``None``.
+
+    The ``acp:copilot-cli`` runtime wins when it is the ``copilot`` executable. An
+    SDK-only host uses the runtime that ``COPILOT_CLI_PATH`` names; the SDK's own
+    on-demand download is not resolved, so that host counts as having none.
+    """
+    from omnigent._fork.harness_startup_copilot import (
+        COPILOT_ACP_HARNESS,
+        COPILOT_SDK_HARNESS,
+        describe_copilot_startup,
+    )
+
+    acp = describe_copilot_startup(COPILOT_ACP_HARNESS)
+    if acp.resolved_path is not None and (
+        Path(acp.resolved_path).stem.lower() == _COPILOT_EXECUTABLE_NAME
+    ):
+        return acp.resolved_path
+    sdk = describe_copilot_startup(COPILOT_SDK_HARNESS)
+    if sdk.command_source == "env" and sdk.resolved_path is not None:
+        return sdk.resolved_path
+    return None
+
+
+def copilot_listing_env() -> dict[str, str]:
+    """The host environment with the outbound-privacy switches, for a read-only listing.
+
+    Applied whatever the outbound-privacy flag says: a listing is not a session, and
+    the CLI must not self-update or report telemetry while the host reads its config.
+    The config folder follows the host's home, as the other families' folders do, unless
+    the user set ``COPILOT_HOME``; the CLI would otherwise resolve its own home.
+    """
+    env = {**os.environ, **COPILOT_PRIVACY_ENV, **_TELEMETRY_ENV}
+    if not env.get("COPILOT_HOME"):
+        env["COPILOT_HOME"] = str(Path.home() / ".copilot")
+    return env
+
+
+def _run_listing(executable: str, *args: str) -> object:
+    """Run ``copilot <args> --json`` and parse its stdout.
+
+    :raises CopilotListingError: The command timed out, failed, or printed no JSON.
+    """
+    command = f"`copilot {' '.join(args)}`"
+    # The CLI labels skills by where they sit relative to its working directory, so an
+    # empty directory keeps every checkout's own entries out of the host's listing.
+    try:
+        with tempfile.TemporaryDirectory(prefix="copilot-inventory-") as empty_dir:
+            result = subprocess.run(
+                [executable, *args, "--json"],
+                cwd=empty_dir,
+                env=copilot_listing_env(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+                timeout=COPILOT_LISTING_TIMEOUT_S,
+                check=False,
+            )
+    except subprocess.TimeoutExpired:
+        raise CopilotListingError(
+            f"{command} timed out after {COPILOT_LISTING_TIMEOUT_S:g}s"
+        ) from None
+    except OSError:
+        raise CopilotListingError("the Copilot CLI could not be run") from None
+    if result.returncode != 0:
+        raise CopilotListingError(f"{command} exited {result.returncode}")
+    try:
+        return json.loads(result.stdout)
+    except ValueError:
+        raise CopilotListingError(f"{command} returned unreadable output") from None
+
+
+def _is_user_level(entry: Mapping[str, object]) -> bool:
+    return entry.get("source") not in _NOT_USER_SOURCES
+
+
+def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
+    """User-level MCP servers from ``copilot mcp list --json``, reduced to inventory summaries.
+
+    Entries keep ``env``, headers, arguments and URLs on the host only; the summary
+    carries the name, transport and the URL's host, as the other families do.
+    """
+    from omnigent.host.mcp_inventory import ConfiguredMcpServer, _summary
+
+    data = _run_listing(executable, "mcp", "list")
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        raise CopilotListingError("`copilot mcp list` returned unreadable output")
+    out: list[ConfiguredMcpServer] = []
+    for name, config in servers.items():
+        if not isinstance(config, Mapping) or not _is_user_level(config):
+            continue
+        plugin = config.get("sourcePlugin")
+        summary = _summary(
+            name, config, COPILOT_FAMILY, plugin if isinstance(plugin, str) and plugin else None
+        )
+        if summary is not None:
+            out.append(ConfiguredMcpServer(summary, config))
+    return out
+
+
+def copilot_skill_specs(executable: str, skills_filter: str | list[str]) -> list[SkillSpec]:
+    """Enabled user-level skills from ``copilot skill list --json``, filtered as the spec asks."""
+    from omnigent.host.plugins import MAX_PLUGIN_DESCRIPTION, MAX_PLUGIN_NAME, _text
+    from omnigent.spec.types import SkillSpec
+
+    if skills_filter == "none" or skills_filter == []:
+        return []
+    data = _run_listing(executable, "skill", "list")
+    if not isinstance(data, list):
+        raise CopilotListingError("`copilot skill list` returned unreadable output")
+    wanted = set(skills_filter) if isinstance(skills_filter, list) else None
+    out: list[SkillSpec] = []
+    for entry in data:
+        if not isinstance(entry, dict) or entry.get("enabled") is not True:
+            continue
+        if not _is_user_level(entry):
+            continue
+        name = _text(entry.get("name"), MAX_PLUGIN_NAME)
+        if not name or (wanted is not None and name not in wanted):
+            continue
+        description = _text(entry.get("description"), MAX_PLUGIN_DESCRIPTION) or ""
+        out.append(SkillSpec(name=name, description=description, content=""))
+    return out
+
+
+def copilot_plugin_rows(executable: str) -> list[dict[str, object]]:
+    """Installed user plugins from ``copilot plugin list --json``, in the plugin inventory shape.
+
+    The list has no per-plugin skills, so ``skills`` stays empty and ``has_hooks`` and
+    ``has_commands`` report false. MCP servers are attributed through each server's
+    ``sourcePlugin``; when that listing fails the plugins are still reported.
+    """
+    from omnigent.host.plugins import MAX_PLUGIN_ITEMS, MAX_PLUGIN_NAME, MAX_PLUGINS, _text
+    from omnigent.spec.skill_sources import _plugin_asset_id
+
+    data = _run_listing(executable, "plugin", "list")
+    if not isinstance(data, list):
+        raise CopilotListingError("`copilot plugin list` returned unreadable output")
+    plugins = [
+        entry
+        for entry in data
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and _is_user_level(entry)
+    ][:MAX_PLUGINS]
+    if not plugins:
+        return []
+    try:
+        servers = copilot_mcp_servers(executable)
+    except CopilotListingError as exc:
+        _logger.warning("Copilot plugin MCP servers not attributed: %s", exc)
+        servers = []
+    servers_by_plugin: dict[str, list[str]] = {}
+    for server in servers:
+        plugin = server.summary.get("plugin")
+        if plugin is not None:
+            servers_by_plugin.setdefault(plugin, []).append(server.summary["name"])
+    rows: list[dict[str, object]] = []
+    for entry in plugins:
+        raw_name = str(entry["name"])
+        name = _text(raw_name, MAX_PLUGIN_NAME)
+        if not name:
+            continue
+        marketplace = _text(entry.get("marketplace"), MAX_PLUGIN_NAME) or ""
+        key = f"{name}@{marketplace}"
+        # The raw name keys the attribution lookup; the row carries sanitized names.
+        server_names = servers_by_plugin.get(raw_name, [])[:MAX_PLUGIN_ITEMS]
+        rows.append(
+            {
+                "id": _plugin_asset_id(key, "plugin"),
+                "harness": COPILOT_FAMILY,
+                "name": name,
+                "marketplace": marketplace,
+                "version": _text(entry.get("version"), MAX_PLUGIN_NAME),
+                "description": None,
+                "enabled": entry.get("enabled") is True,
+                "skills": [],
+                "skill_entries": [],
+                "mcp_servers": [_text(item, MAX_PLUGIN_NAME) or "" for item in server_names],
+                "mcp_entries": [
+                    {
+                        "id": _plugin_asset_id(key, "mcp", item),
+                        "name": _text(item, MAX_PLUGIN_NAME) or "",
+                    }
+                    for item in server_names
+                ],
+                "has_hooks": False,
+                "has_commands": False,
+            }
+        )
+    return rows
+
+
+def _listing_or_empty(what: str, read: Callable[[str], list[_T]]) -> list[_T]:
+    """Read one family listing; an absent or failing CLI gives an empty list and a log line."""
+    try:
+        executable = copilot_cli_executable()
+        if executable is None:
+            return []
+        return read(executable)
+    except CopilotListingError as exc:
+        _logger.warning("Copilot %s not listed: %s", what, exc)
+    except Exception:
+        _logger.exception("Copilot %s listing failed", what)
+    return []
+
+
+def _copilot_skills_for(ctx: SkillSourceContext) -> list[SkillSpec]:
+    """Skills for the Settings catalog; a missing or failing CLI is reported as a warning."""
+
+    def incomplete(reason: str) -> list[SkillSpec]:
+        if ctx.warnings is not None:
+            ctx.warnings.append(reason)
+        return []
+
+    try:
+        executable = copilot_cli_executable()
+        if executable is None:
+            return incomplete(_NOT_AVAILABLE)
+        return copilot_skill_specs(executable, ctx.skills_filter)
+    except CopilotListingError as exc:
+        _logger.warning("Copilot skills not listed: %s", exc)
+        return incomplete(f"Copilot skills unavailable: {exc}.")
+    except Exception:
+        _logger.exception("Copilot skills listing failed")
+        return incomplete("Copilot skills unavailable; see the host log for details.")
+
+
+def _with_copilot_mcp(original: Callable[[], list[ConfiguredMcpServer]], module: object) -> object:
+    @functools.wraps(original)
+    def configured_mcp_servers() -> list[ConfiguredMcpServer]:
+        return [*original(), *_listing_or_empty("MCP servers", copilot_mcp_servers)]
+
+    return configured_mcp_servers
+
+
+def _with_copilot_plugins(
+    original: Callable[[], list[dict[str, object]]], module: object
+) -> object:
+    @functools.wraps(original)
+    def discover_plugins() -> list[dict[str, object]]:
+        from omnigent.host.plugins import MAX_PLUGINS
+
+        plugins = [*original(), *_listing_or_empty("plugins", copilot_plugin_rows)]
+        return plugins[:MAX_PLUGINS]
+
+    return discover_plugins
+
+
+def _with_copilot_skills(
+    original: Callable[[SkillSourceContext, str | None], list[SkillSpec]], module: object
+) -> object:
+    @functools.wraps(original)
+    def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
+        if harness not in COPILOT_INVENTORY_HARNESSES:
+            return original(ctx, harness)
+        return _copilot_skills_for(ctx)
+
+    return resolve_harness_skills
+
+
+register(
+    Patch(
+        "omnigent.host.mcp_inventory",
+        "configured_mcp_servers",
+        _with_copilot_mcp,
+        "99b18ca01d8e996d",
+        "list the Copilot CLI's user MCP servers beside the other families",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.plugins",
+        "discover_plugins",
+        _with_copilot_plugins,
+        "980d5a89cedf182c",
+        "list the Copilot CLI's user plugins beside Claude's",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.skills",
+        "resolve_harness_skills",
+        _with_copilot_skills,
+        "8d5c7fce5e6ee96e",
+        "list the Copilot CLI's user skills for the Copilot families, not the folder walk",
+    )
+)

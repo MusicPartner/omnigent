@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-384 patches on 152 upstream modules.
+387 patches on 155 upstream modules.
 
 ## `omnigent._platform`
 
@@ -430,6 +430,18 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_maintenance_lock` | `windows_daemon_locks.py` | the cleanup pass must run in one host at a time; Windows has no fcntl.flock |
 
+## `omnigent.host.mcp_inventory`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `configured_mcp_servers` | `copilot_inventory.py` | list the Copilot CLI's user MCP servers beside the other families |
+
+## `omnigent.host.plugins`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `discover_plugins` | `copilot_inventory.py` | list the Copilot CLI's user plugins beside Claude's |
+
 ## `omnigent.host.service`
 
 | Name | Topic | Reason |
@@ -437,6 +449,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `validate_user_host_service` | `windows_host_service.py` | install the host as a logon entry in the user's Run key on Windows |
 | `enable_user_host_service` | `windows_host_service.py` | install the host as a logon entry in the user's Run key on Windows |
 | `disable_user_host_service` | `windows_host_service.py` | install the host as a logon entry in the user's Run key on Windows |
+
+## `omnigent.host.skills`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `resolve_harness_skills` | `copilot_inventory.py` | list the Copilot CLI's user skills for the Copilot families, not the folder walk |
 
 ## `omnigent.host.workspace_git.runner`
 
