@@ -80,9 +80,11 @@ import {
   settingsRuntimeChoiceProps,
 } from "./search/settingsOwnership";
 import { type SettingsControlProps, settingsControlProps } from "./search/settingsControl";
-import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
+import { useAcpHarnessIds, useHarnessLabels, useHarnessSetupSteps } from "@/lib/agentLabels";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
 import { FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
+import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
+import { ModelConnectionsSection } from "./ForkHarnessModelConnections";
 
 // The native harness rows, derived from the shared native-agent registry so this
 // list stays in step with the rest of the app; descriptions come from the Settings
@@ -845,13 +847,27 @@ function HarnessDetail({
           description: "Managed credential via the Databricks Unity Gateway",
         }
       : { label: "Signed in", description: "Uses the harness's own login on this host" };
-  const credential =
+  const expiredCredential =
     account?.expired && status.reason === "needs-auth"
       ? {
           label: "Sign-in expired",
           description: `${accountDetails(account)} — new sessions on ${host?.name ?? "this host"} can’t use ${entry.name} until you sign in again.`,
         }
-      : presentedCredential;
+      : null;
+  // The Copilot and ACP copy (fork): the GitHub sign-in or the agent's own login, by machine.
+  const loginCommand =
+    useHarnessSetupSteps()[entry.harness]?.find((step) => step.kind === "auth")?.command ?? null;
+  const forkCopy = host
+    ? forkCredentialCopy({
+        harness: entry.harness,
+        kind: entry.kind,
+        account,
+        machine: host.name,
+        loginCommand,
+        fallbackLabel: presentedCredential.label,
+      })
+    : null;
+  const credential = expiredCredential ?? forkCopy ?? presentedCredential;
   const { detail, credential: credentialEntry } = useHarnessEntries(entry);
   const credentialAction = (name?: HarnessCredentialActionName) => ({
     label:
@@ -903,10 +919,11 @@ function HarnessDetail({
         description={
           account?.expired && credentialProblem
             ? credential.description
-            : credentialProblem && host
+            : credentialProblem && host && !forkCopy
               ? missingHarnessCredentialCopy(entry.harness, entry.name, host.name)
               : credential.description
         }
+        details={forkCopy?.details}
         ready={status.ready}
         warning={credentialProblem}
         showStatus={canSetup}
@@ -930,6 +947,9 @@ function HarnessDetail({
                 : undefined
         }
       />
+      {host && (
+        <ModelConnectionsSection harness={entry.harness} acp={entry.kind === "acp"} host={host} />
+      )}
     </SettingsItem>
   );
   const settings = host ? (
@@ -1310,6 +1330,7 @@ function StartupArguments({ args }: { args: string[] }) {
 function CredentialCard({
   label,
   description,
+  details,
   ready,
   warning,
   showStatus,
@@ -1318,6 +1339,8 @@ function CredentialCard({
 }: {
   label: string;
   description: string;
+  /** Further plain lines under the description, such as a Copilot model list. */
+  details?: string[];
   ready: boolean;
   warning: boolean;
   showStatus: boolean;
@@ -1347,6 +1370,11 @@ function CredentialCard({
           {label}
         </span>
         <span className="text-xs text-muted-foreground">{description}</span>
+        {details?.map((line) => (
+          <span key={line} className="text-xs text-muted-foreground">
+            {line}
+          </span>
+        ))}
       </span>
       {action ? (
         <span className="inline-flex h-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary px-2.5 text-ui text-primary-foreground">
