@@ -55,6 +55,8 @@ def _agent_cache_root(original: Any, module: Any) -> Any:
 
 
 def _agent_cache_path(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
     from omnigent import windows_resolve
 
     return windows_resolve.wrap_cache_path(original)
