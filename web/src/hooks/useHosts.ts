@@ -701,6 +701,8 @@ export interface HarnessStartup {
     variables: Record<string, string>;
     unset: string[];
   } | null;
+  /** MCP server names Omnigent passes an ACP agent in `session/new`; null when not reported. */
+  session_mcp_servers?: string[] | null;
 }
 
 export function useHarnessStartup(hostId: string, harness: string) {
