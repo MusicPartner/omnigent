@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-383 patches on 152 upstream modules.
+384 patches on 152 upstream modules.
 
 ## `omnigent._platform`
 
@@ -43,6 +43,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_stop_local_server_and_daemon` | `windows_host_cli.py` | raise a Windows daemon's failed stop after the server cleanup finished |
 | `_build_host_daemon_env` | `windows_host_cli.py` | default detached Windows daemons to UTF-8 stdio |
 | `host` | `windows_host_cli.py` | a host started from an old terminal uses the saved release flags |
+| `_echo_daemon_payloads` | `windows_host_service.py` | show whether the logon entry is on in Windows Startup apps in host status |
 | `_clone_github_source` | `windows_path_fixes.py` | use the platform null device for the clone's core.hooksPath |
 | `features_command` | `features_command.py` | register `omni features` on the root command group |
 
