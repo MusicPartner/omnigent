@@ -5468,3 +5468,14 @@ MARKER_ENTRIES = (
         "uses unix domain sockets",
     ),
 )
+# Cold-resume backup: the test's own eight threads os.replace onto one file at once
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/native/test_native_resume_backup.py::TestKeepOriginalHelper::"
+        "test_concurrent_resumes_keep_one_original",
+        "posix_only",
+        "concurrent os.replace onto one target; Windows refuses a rename onto a file "
+        "another rename is replacing (WinError 5)",
+    ),
+)
