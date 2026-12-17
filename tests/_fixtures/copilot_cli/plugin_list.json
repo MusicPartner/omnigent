@@ -1,0 +1,16 @@
+[
+  {
+    "name": "example-plugin",
+    "enabled": true,
+    "source": "user",
+    "marketplace": "example-market",
+    "version": "1.0.0"
+  },
+  {
+    "name": "example-bundled",
+    "enabled": false,
+    "source": "builtin",
+    "marketplace": "builtin",
+    "version": "0.1.0"
+  }
+]

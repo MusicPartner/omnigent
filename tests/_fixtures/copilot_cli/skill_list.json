@@ -1,0 +1,37 @@
+[
+  {
+    "name": "example-review",
+    "description": "Reviews a change against the team checklist.",
+    "source": "personal-agents",
+    "path": "/home/example/.copilot/skills/example-review/SKILL.md",
+    "enabled": true
+  },
+  {
+    "name": "example-paused",
+    "description": "Turned off in the CLI.",
+    "source": "personal-agents",
+    "path": "/home/example/.copilot/skills/example-paused/SKILL.md",
+    "enabled": false
+  },
+  {
+    "name": "example-inherited",
+    "description": "Found in a parent folder of the working directory.",
+    "source": "inherited",
+    "path": "/home/example/.agents/skills/example-inherited/SKILL.md",
+    "enabled": true
+  },
+  {
+    "name": "example-repo-skill",
+    "description": "Only for one checkout.",
+    "source": "project",
+    "path": "/home/example/work/repo/.github/skills/example-repo-skill/SKILL.md",
+    "enabled": true
+  },
+  {
+    "name": "example-bundled",
+    "description": "Shipped with the CLI.",
+    "source": "builtin",
+    "path": "/home/example/.local/share/copilot/builtin/example-bundled/SKILL.md",
+    "enabled": true
+  }
+]

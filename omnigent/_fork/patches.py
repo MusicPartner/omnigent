@@ -69,6 +69,7 @@ _TOPICS = (
     "omnigent._fork.outbound_privacy",
     "omnigent._fork.windows_copilot_gateway",
     "omnigent._fork.harness_startup_copilot",
+    "omnigent._fork.copilot_inventory",
     "omnigent._fork.request_secret",
     "omnigent._fork.azure_devops_mcp",
     "omnigent._fork.azure_devops_cli_login",

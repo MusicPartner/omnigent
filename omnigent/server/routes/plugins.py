@@ -45,7 +45,7 @@ class PluginSummary(BaseModel):
     id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     skill_entries: list[PluginAsset] | None = Field(default=None, max_length=MAX_PLUGIN_ITEMS)
     mcp_entries: list[PluginAsset] | None = Field(default=None, max_length=MAX_PLUGIN_ITEMS)
-    harness: Literal["claude"]
+    harness: Literal["claude", "copilot"]
     name: str = Field(min_length=1, max_length=MAX_PLUGIN_NAME)
     marketplace: str = Field(max_length=MAX_PLUGIN_NAME)
     version: str | None = Field(default=None, max_length=MAX_PLUGIN_NAME)
@@ -62,7 +62,7 @@ class PluginSummary(BaseModel):
 
 
 class PluginsResponse(BaseModel):
-    """Installed plugins reported by the host (Claude only)."""
+    """Installed plugins reported by the host (Claude and Copilot)."""
 
     plugins: list[PluginSummary] = Field(max_length=MAX_PLUGINS)
 

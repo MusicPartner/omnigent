@@ -1,0 +1,49 @@
+{
+  "mcpServers": {
+    "docs-http": {
+      "type": "http",
+      "url": "https://mcp.example.test/v1/mcp?access=example-query-secret",
+      "headers": {
+        "Authorization": "Bearer example-header-secret",
+        "X-MCP-Host": "example.test"
+      },
+      "tools": ["search_docs"],
+      "source": "user",
+      "enabled": true
+    },
+    "notes-stdio": {
+      "command": "example-notes",
+      "args": ["--serve", "--root", "/home/example/notes"],
+      "cwd": "/home/example/notes",
+      "env": {
+        "NOTES_TOKEN": "example-env-secret"
+      },
+      "tools": ["list_notes"],
+      "source": "user",
+      "enabled": true
+    },
+    "plugin-http": {
+      "type": "http",
+      "url": "https://plugin.example.test/mcp",
+      "tools": ["plugin_lookup"],
+      "source": "user",
+      "sourcePlugin": "example-plugin",
+      "sourcePluginVersion": "1.0.0",
+      "enabled": true
+    },
+    "disabled-http": {
+      "type": "http",
+      "url": "https://off.example.test/mcp",
+      "tools": [],
+      "source": "user",
+      "enabled": false
+    },
+    "builtin-http": {
+      "type": "http",
+      "url": "https://builtin.example.test/mcp",
+      "tools": ["read_file"],
+      "source": "builtin",
+      "enabled": true
+    }
+  }
+}
