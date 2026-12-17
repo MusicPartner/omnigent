@@ -324,7 +324,8 @@ describe("Harnesses grid", () => {
 
   it("says so when the deployment offers no harness", () => {
     hosts = [ONLINE];
-    curatedOut = new Set(NATIVE_CODING_AGENTS.map((spec) => spec.harness));
+    // The fork's Copilot SDK row is offered too, so curate it out with the native harnesses.
+    curatedOut = new Set([...NATIVE_CODING_AGENTS.map((spec) => spec.harness), "copilot"]);
     renderHarnesses();
 
     expect(screen.getByText("This server offers no harnesses to set up.")).toBeInTheDocument();
