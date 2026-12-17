@@ -92,6 +92,9 @@ def layout(tmp_path: Path) -> Path:
     if os.name == "nt":
         _junction(workspace / "out", outside)
         _junction(workspace / "in", workspace / "inner")
+    else:
+        (workspace / "out").symlink_to(outside)
+        (workspace / "in").symlink_to(workspace / "inner")
     return tmp_path
 
 
@@ -112,6 +115,42 @@ def filesystem(layout: Path) -> Iterator[CallerProcessFilesystem]:
         yield CallerProcessFilesystem(environment)
     finally:
         environment.close()
+
+
+@pytest.mark.parametrize(("is_windows", "target"), [(True, "inner"), (False, "in")])
+def test_only_windows_hands_the_helper_the_resolved_relative_target(
+    filesystem: CallerProcessFilesystem,
+    monkeypatch: pytest.MonkeyPatch,
+    is_windows: bool,
+    target: str,
+) -> None:
+    # Off Windows the helper gets the requested path, as upstream does.
+    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", is_windows)
+
+    assert filesystem._target("in") == (target, "in")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_windows", [True, False])
+async def test_only_windows_refuses_to_stat_through_a_link_out_of_the_root(
+    filesystem: CallerProcessFilesystem, monkeypatch: pytest.MonkeyPatch, is_windows: bool
+) -> None:
+    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", is_windows)
+    stat_targets: list[str] = []
+
+    async def helper_stat(target: str) -> dict[str, object]:
+        stat_targets.append(target)
+        return {"s": 1, "m": 0, "d": False, "l": False}
+
+    monkeypatch.setattr(filesystem, "_helper_stat", helper_stat)
+
+    if is_windows:
+        with pytest.raises(InvalidPath):
+            await filesystem.stat("out/secret.txt")
+        assert stat_targets == []
+    else:
+        assert (await filesystem.stat("out/secret.txt")).path == "out/secret.txt"
+        assert stat_targets == ["out/secret.txt"]
 
 
 @_windows_only

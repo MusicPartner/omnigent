@@ -19,7 +19,6 @@ from omnigent.server.auth import local_single_user_enabled
 from omnigent.spec import AgentSpec, _reject_unregistered_spec_policy_handlers
 from omnigent.spec import load as load_spec
 from omnigent.stores.artifact_store import ArtifactStore
-from omnigent.windows_resolve import resolve_plain
 
 _logger = logging.getLogger(__name__)
 
@@ -108,7 +107,7 @@ class AgentCache:
         """Resolve the cache root, memoizing it for absolute cache dirs."""
         cache_root = self._resolved_cache_root
         if cache_root is None:
-            cache_root = resolve_plain(self._cache_dir)
+            cache_root = self._cache_dir.resolve(strict=False)
             if self._cache_dir.is_absolute():
                 self._resolved_cache_root = cache_root
         return cache_root
@@ -147,7 +146,7 @@ class AgentCache:
             raise ValueError(f"unsafe agent id for cache path: {agent_id!r}")
         path = Path(normalized_path)
         # Re-resolve the candidate path on every call so symlink redirects are still rejected.
-        if path.parent != cache_root or resolve_plain(path) != path:
+        if path.parent != cache_root or path.resolve(strict=False) != path:
             raise ValueError(f"unsafe agent id for cache path: {agent_id!r}")
         return path
 

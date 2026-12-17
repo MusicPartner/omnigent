@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -340,3 +341,28 @@ def test_host_status_wrapper_shows_autostart_on_windows_only(
     monkeypatch.setattr(windows_service, "is_windows", lambda: False)
     wrapped([])
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("stored", "approval"),
+    [(b"\x02\x00\x00", b"\x02\x00\x00"), (5, None), ("text", None)],
+    ids=["binary", "dword", "string"],
+)
+def test_only_a_binary_startup_approval_is_read_as_one(
+    monkeypatch: pytest.MonkeyPatch, stored: object, approval: bytes | None
+) -> None:
+    class _Key:
+        def __enter__(self) -> _Key:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    fake_winreg = SimpleNamespace(
+        HKEY_CURRENT_USER=object(),
+        OpenKey=lambda root, path: _Key(),
+        QueryValueEx=lambda key, name: (stored, 0),
+    )
+    monkeypatch.setattr(windows_service, "_winreg", lambda: fake_winreg)
+
+    assert windows_service.RunKey().get_approval("omnigent-host") == approval

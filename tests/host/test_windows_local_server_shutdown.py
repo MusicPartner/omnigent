@@ -10,7 +10,7 @@ import click
 import psutil
 import pytest
 
-from omnigent import _platform
+from omnigent import _platform, cli
 from omnigent.host import local_server
 from omnigent.inner import windows_process_shutdown
 
@@ -133,3 +133,19 @@ def test_concurrently_cleared_record_is_a_safe_noop(
     monkeypatch.setattr(local_server, "_read_local_server_pid_file", read_then_clear)
     local_server.stop_local_omnigent_server()
     assert windows_server.stopped == []
+
+
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [
+        (local_server, "_terminate_pid"),
+        (local_server, "stop_local_omnigent_server"),
+        (cli, "_stop_local_server_and_daemon"),
+    ],
+)
+def test_the_windows_wrappers_keep_the_upstream_name_and_docstring(
+    module: object, name: str
+) -> None:
+    wrapped = getattr(module, name)
+    assert wrapped.__name__ == name
+    assert wrapped.__wrapped__.__doc__ == wrapped.__doc__

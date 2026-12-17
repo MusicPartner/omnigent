@@ -82,6 +82,59 @@ def wrap_is_absolute_request(original: Any, module: Any) -> Any:
     return is_absolute_request
 
 
+def confined_relative_target(fs: Any, module: Any, path: str) -> tuple[str, str]:
+    """Resolve a relative request inside the environment root, as read does.
+
+    A link or junction leading out of the root is refused unless outward links
+    are admitted. The helper (cwd at the root) is given the resolved path
+    relative to the root, which has no link left, or the admitted link's target.
+
+    :param fs: The ``CallerProcessFilesystem``.
+    :param module: ``omnigent.runner.environment_filesystem``.
+    :param path: Client-supplied relative path; ``""`` for the root.
+    :returns: ``(target, prefix)``; entries keep the requested path as prefix.
+    :raises InvalidPath: On an absolute or traversing path, or one whose
+        resolved location escapes the root.
+    :raises PathUnreachable: When an admitted outward link's target is out of reach.
+    """
+    validated = module._validate_path(path) if path else ""
+    resolved = fs._resolve(validated)
+    try:
+        target = str(resolved.relative_to(fs._root))
+    except ValueError:
+        target = str(resolved)
+    return target, validated
+
+
+def wrap_target(original: Any, module: Any) -> Any:
+    """On Windows, list and search a relative path at its confined, resolved location.
+
+    Upstream hands the helper the requested string, so a junction (which the
+    helper's walk does not treat as a link) out of the root was listed and searched.
+    """
+
+    @functools.wraps(original)
+    def _target(self: Any, path: str) -> tuple[str, str]:
+        if module.IS_WINDOWS and not self._absolute(path):
+            return confined_relative_target(self, module, path)
+        result: tuple[str, str] = original(self, path)
+        return result
+
+    return _target
+
+
+def wrap_stat(original: Any, module: Any) -> Any:
+    """On Windows, refuse to stat a relative path whose location escapes the root."""
+
+    @functools.wraps(original)
+    async def stat(self: Any, path: str) -> Any:
+        if module.IS_WINDOWS:
+            confined_relative_target(self, module, path)
+        return await original(self, path)
+
+    return stat
+
+
 def read_regular_file_beneath(root: Path, rel: str, max_bytes: int) -> bytes | None:
     """Read at most ``max_bytes + 1`` bytes of the regular file *root*/*rel* (Windows form).
 

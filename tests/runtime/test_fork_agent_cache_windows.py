@@ -44,6 +44,27 @@ def test_an_extended_prefix_from_a_racing_realpath_is_not_a_redirect(
     )
 
 
+def test_a_racing_prefix_on_the_cache_root_is_not_memoized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.runtime import agent_cache
+
+    # The fix is a registry patch; the upstream module imports no fork leaf.
+    assert not hasattr(agent_cache, "resolve_plain")
+    cache = _cache(tmp_path)
+    plain_resolve = Path.resolve
+
+    def racing_resolve(self: Path, strict: bool = False) -> Path:
+        resolved = plain_resolve(self, strict=strict)
+        return Path("\\\\?\\" + str(resolved)) if self.name == "cache" else resolved
+
+    monkeypatch.setattr(Path, "resolve", racing_resolve)
+    root = cache._resolve_cache_root()
+    assert not str(root).startswith("\\\\?\\")
+    assert cache._resolved_cache_root == root
+    assert cache._cache_path(_AGENT) == root / _AGENT
+
+
 def test_a_junction_at_the_agent_path_is_still_refused(tmp_path: Path) -> None:
     cache = _cache(tmp_path)
     outside = tmp_path / "outside"

@@ -877,8 +877,10 @@ class CallerProcessFilesystem:
     def _target(self, path: str) -> tuple[str, str]:
         """Path to hand the helper, plus the prefix for returned entry paths.
 
-        For a relative request see :meth:`_relative_target`. For an absolute
-        request the helper is given the resolved absolute path and entries are
+        For a relative request the helper is given the validated relative
+        path (it runs with cwd at the environment root) and entries are
+        reported under that same prefix, unchanged. For an absolute request
+        the helper is given the resolved absolute path and entries are
         reported relative to it — the response envelope carries the base.
 
         :param path: Client-supplied path.
@@ -886,31 +888,8 @@ class CallerProcessFilesystem:
         """
         if self._absolute(path):
             return str(self._resolve(path)), ""
-        return self._relative_target(path)
-
-    def _relative_target(self, path: str) -> tuple[str, str]:
-        """Confine a relative request as read does, and name it for the helper.
-
-        The path is resolved inside the environment root, so a link leading
-        out of it is refused unless outward links are admitted, as for read.
-        The helper (cwd at the root) is given the resolved path relative to
-        the root, which has no link components left, or the admitted link's
-        resolved target. Entries keep the requested path as their prefix.
-
-        :param path: Client-supplied relative path; ``""`` for the root.
-        :returns: ``(target, prefix)``.
-        :raises InvalidPath: On an absolute or traversing path, or one whose
-            resolved location escapes the root.
-        :raises PathUnreachable: When an admitted outward link's target is
-            out of reach.
-        """
         validated = _validate_path(path) if path else ""
-        resolved = self._resolve(validated)
-        try:
-            target = str(resolved.relative_to(self._root))
-        except ValueError:
-            target = str(resolved)
-        return target, validated
+        return validated or ".", validated
 
     async def list_dir(
         self,
@@ -1482,15 +1461,12 @@ print(json.dumps({'r': results, 't': truncated}))
     async def stat(self, path: str) -> FilesystemEntry:
         """Return metadata for a single path via the sandboxed helper.
 
-        Confined like :meth:`list_dir`, so a link out of the root is refused.
-
         :param path: Relative path within the environment.
         :returns: The filesystem entry.
         :raises FilesystemPathNotFound: If the path does not exist.
-        :raises InvalidPath: If the path is absolute or escapes the root.
         """
-        target, validated = self._relative_target(path)
-        info = await self._helper_stat(target)
+        validated = _validate_path(path) if path else ""
+        info = await self._helper_stat(validated or ".")
         if info is None:
             raise FilesystemPathNotFound(f"Path {path!r} not found")
         name = os.path.basename(validated) if validated else ""

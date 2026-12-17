@@ -851,10 +851,11 @@ def _verify_db_revision_is_supported(
 def _shell_quoted_uri(db_uri: str) -> str:
     """Quote *db_uri* for the manual upgrade command the operator copies.
 
-    Windows gets a PowerShell literal: ``repr`` would double every backslash of the path.
+    Windows gets double quotes, which PowerShell and cmd.exe both accept (a Windows
+    path cannot contain one); ``repr`` would double every backslash of the path.
     """
     if os.name == "nt":
-        return "'" + db_uri.replace("'", "''") + "'"
+        return f'"{db_uri}"'
     return repr(db_uri)
 
 
