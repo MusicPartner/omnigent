@@ -82,6 +82,7 @@ import {
 import { type SettingsControlProps, settingsControlProps } from "./search/settingsControl";
 import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
+import { FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
 
 // The native harness rows, derived from the shared native-agent registry so this
 // list stays in step with the rest of the app; descriptions come from the Settings
@@ -222,10 +223,12 @@ export const SettingsHarnessesSection = () => {
     () =>
       [
         ...NATIVE_HARNESS_ROWS,
+        ...FORK_GRID_ROWS,
         ...buildAcpHarnessRows({
           hosts: sortedHosts,
           builtinIds: acpHarnessIds,
           labels: harnessLabels,
+          displayNames: FORK_ACP_DISPLAY_NAMES,
         }),
       ].filter((row) => !curatedOut.has(row.harness)),
     [sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
