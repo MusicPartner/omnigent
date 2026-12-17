@@ -179,7 +179,7 @@ register(
         "omnigent.host.harness_startup",
         "describe_harness_startup",
         _describe,
-        "a929259acf21ccf7",
+        "7050e5ff0e8328a9",
         "describe Copilot launch settings instead of raising for the Copilot harnesses",
     )
 )
