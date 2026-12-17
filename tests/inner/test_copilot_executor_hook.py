@@ -104,6 +104,55 @@ async def test_call_seen_by_hook_then_permission_is_evaluated_once(
     await executor.close()
 
 
+@pytest.mark.parametrize("hook_first", [False, True])
+@pytest.mark.parametrize(
+    ("mode", "action", "managed", "outcome"),
+    [
+        ("auto", "ALLOW", False, "prompt"),
+        ("auto", "ASK", False, "prompt"),
+        ("auto", "DENY", False, "deny"),
+        ("auto", "UNSPECIFIED", False, "prompt"),
+        ("bypassPermissions", "ALLOW", False, "approve"),
+        ("bypassPermissions", "ASK", False, "prompt"),
+        ("bypassPermissions", "DENY", False, "deny"),
+        ("bypassPermissions", "UNSPECIFIED", False, "approve"),
+        ("bypassPermissions", "UNSPECIFIED", True, "prompt"),
+    ],
+)
+async def test_permission_mode_preserves_policy_decisions(
+    monkeypatch: pytest.MonkeyPatch,
+    hook_first: bool,
+    mode: str,
+    action: str,
+    managed: bool,
+    outcome: str,
+) -> None:
+    _install_fake_copilot(monkeypatch)
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
+    executor = CopilotExecutor(github_token="fixture-token")
+    evaluator = _recording_evaluator(f"POLICY_ACTION_{action}", "test policy")
+    executor._policy_evaluator = evaluator
+    approvals: list[str] = []
+
+    async def decline(name: str, args: dict[str, Any]) -> bool:
+        approvals.append(name)
+        return False
+
+    executor._elicitation_handler = decline
+    if hook_first:
+        await executor._pre_tool_use_hook(_hook_input("bash", {"command": "echo example"}), {})
+    decision = await executor._on_permission_request(
+        _shell_permission("echo example", "call-1"), {"managed_settings_enabled": managed}
+    )
+
+    assert len(evaluator.seen) == 1
+    assert len(approvals) == int(outcome == "prompt")
+    assert decision.kind == ("approve-once" if outcome == "approve" else "reject")
+    if outcome == "deny":
+        assert decision.feedback == "Denied by Omnigent policy: test policy"
+    await executor.close()
+
+
 @pytest.mark.asyncio
 async def test_permission_first_then_hook_is_evaluated_once(
     monkeypatch: pytest.MonkeyPatch,

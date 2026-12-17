@@ -711,11 +711,11 @@ class CopilotExecutor(Executor):
            ``POLICY_ACTION_DENY``, reject immediately without prompting the user.
            The model sees the denial and continues (individual call blocked, not
            the whole turn).
-        2. **User elicitation**: for any other outcome (ALLOW, ASK, or no
-           evaluator wired), invoke ``_elicitation_handler`` so the user can
-           approve or reject from the web-UI card. When no handler is wired
-           (single-process / pre-turn paths) the call is approved by default,
-           unless managed settings require human approval, then it is rejected.
+        2. **User elicitation**: invoke ``_elicitation_handler`` unless
+           ``HARNESS_COPILOT_PERMISSION_MODE=bypassPermissions`` and neither
+           policy nor managed settings require approval. ``ALLOW`` and
+           ``UNSPECIFIED`` both fall through, as in ACP. Without a handler,
+           the call is approved by default unless managed settings require approval.
         """
         from copilot.rpc import (  # lazy: optional dependency
             PermissionDecisionApproveOnce,
@@ -729,14 +729,29 @@ class CopilotExecutor(Executor):
 
         # Stage 1 — hard policy deny: block immediately, no elicitation.
         evaluator = self._policy_evaluator
-        already_evaluated = self._evaluated_tool_calls.claim(
-            getattr(request, "tool_call_id", None)
-        )
-        if evaluator is not None and not already_evaluated:
+        call_id = getattr(request, "tool_call_id", None)
+        previous = self._evaluated_tool_calls.claim(call_id)
+        action, reason = previous or ("", "")
+        if evaluator is not None and previous is None:
             verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": args})
-            if getattr(verdict, "action", "") == "POLICY_ACTION_DENY":
-                reason = getattr(verdict, "reason", "") or "blocked by policy"
-                return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {reason}")
+            action = getattr(verdict, "action", "") or ""
+            reason = getattr(verdict, "reason", "") or "blocked by policy"
+            self._evaluated_tool_calls.record(call_id, action, reason)
+        if action == "POLICY_ACTION_DENY":
+            return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {reason}")
+
+        managed_approval = _invocation.get("managed_settings_enabled", False) or (
+            getattr(request, "managed_approval_required", False) is True
+        )
+        # The server also uses ALLOW when no policy applies.
+        if (
+            action in {"", "POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"}
+            and not managed_approval
+            and os.environ.get("HARNESS_COPILOT_PERMISSION_MODE", "").strip()
+            == "bypassPermissions"
+        ):
+            logger.info("copilot permission allowed (bypassPermissions): tool=%s", name)
+            return PermissionDecisionApproveOnce()
 
         # Stage 2 — user elicitation: surface an approval card.
         handler = self._elicitation_handler
@@ -749,9 +764,7 @@ class CopilotExecutor(Executor):
 
         # No human to ask: never auto-approve what managed settings require a
         # person to approve (the SDK's ``approve_all`` refuses these too).
-        if _invocation.get("managed_settings_enabled", False) or (
-            getattr(request, "managed_approval_required", False) is True
-        ):
+        if managed_approval:
             return PermissionDecisionReject(feedback="Managed approval required")
         return PermissionDecisionApproveOnce()
 
