@@ -1,8 +1,9 @@
 import {
   type InventoryHarness,
-  INVENTORY_HARNESS_IDS,
   INVENTORY_HARNESSES,
+  INVENTORY_PAGE_HARNESS_IDS,
 } from "@/hooks/useHarnessInventory";
+import { COPILOT_SDK_ROW, FORK_ACP_DISPLAY_NAMES } from "@/lib/forkHarnessRows";
 import { HARNESS_CREDENTIAL_COPY } from "@/lib/harnessSetup";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 
@@ -202,7 +203,7 @@ export type HarnessCredentialEntry = SettingsEntry & {
 };
 
 function inventoryFamilyOf(harness: string): InventoryHarness | undefined {
-  return INVENTORY_HARNESSES.find((family) => INVENTORY_HARNESS_IDS[family] === harness);
+  return INVENTORY_HARNESSES.find((family) => INVENTORY_PAGE_HARNESS_IDS[family].includes(harness));
 }
 
 /** A harness's plugin page, reached from its Plugins tab: its own Skills and MCPs tabs. */
@@ -217,6 +218,8 @@ export type HarnessSkillEntry = SettingsEntry;
 export interface InventoryPageEntries {
   readonly family: InventoryHarness;
   readonly harness: InventoryPageHarnessId;
+  /** The harness page's own entry, whose tabs the inventory lists under. */
+  readonly detail: HarnessDetailEntry;
   readonly plugin: HarnessPluginEntry;
   readonly skill?: HarnessSkillEntry;
   readonly mcp: SettingsEntry;
@@ -224,17 +227,21 @@ export interface InventoryPageEntries {
 
 /**
  * The inventory a harness's page lists, with its entries. A harness without an inventory has
- * none of these pages.
+ * none of these pages. `detail` is the page's own entry, which the row built for it.
  */
-export function harnessInventoryPage(harness: string): InventoryPageEntries | undefined {
+export function harnessInventoryPage(
+  harness: string,
+  detail: HarnessDetailEntry,
+): InventoryPageEntries | undefined {
   const family = inventoryFamilyOf(harness);
   if (family === undefined || !isInventoryPageHarness(harness)) return undefined;
   return {
     family,
     harness,
-    plugin: HARNESS_PLUGIN_ENTRIES.entry(harness),
-    skill: hasSkillPage(family) ? HARNESS_SKILL_ENTRIES.entry(harness) : undefined,
-    mcp: MCP_SERVER_LIST_ENTRIES.entry(harness),
+    detail,
+    plugin: pluginEntryOf(harness),
+    skill: isSkillPageHarness(harness) ? HARNESS_SKILL_ENTRIES.entry(harness) : undefined,
+    mcp: mcpListEntryOf(harness),
   };
 }
 
@@ -263,10 +270,6 @@ export const SKILL_PAGE_FAMILIES = [
   "cursor",
 ] as const satisfies readonly InventoryHarness[];
 
-function hasSkillPage(family: InventoryHarness): boolean {
-  return (SKILL_PAGE_FAMILIES as readonly InventoryHarness[]).includes(family);
-}
-
 /** The skill-page harnesses by native id, which their skill entries are built for. */
 export const SKILL_PAGE_HARNESSES = [
   "claude-native",
@@ -280,15 +283,39 @@ export function isSkillPageHarness(harness: string): harness is SkillPageHarness
   return (SKILL_PAGE_HARNESSES as readonly string[]).includes(harness);
 }
 
-/** The harnesses whose page lists their inventory, by native id; their entries are built for these. */
-export const INVENTORY_PAGE_HARNESSES = [
+/** The Copilot harnesses, which read one configuration; the fork names their pages. */
+const FORK_PAGE_HARNESSES = ["copilot", "acp:copilot-cli"] as const;
+type ForkPageHarnessId = (typeof FORK_PAGE_HARNESSES)[number];
+
+const FORK_PAGE_NAMES: Readonly<Record<ForkPageHarnessId, string>> = {
+  copilot: COPILOT_SDK_ROW.name,
+  "acp:copilot-cli": FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"],
+};
+
+/** The native harnesses whose page lists their inventory; their entries are registered for search. */
+const NATIVE_INVENTORY_PAGE_HARNESSES = [
   "claude-native",
   "codex-native",
   "cursor-native",
   "pi-native",
 ] as const satisfies readonly NativeHarnessId[];
 
+/** The harnesses whose page lists their inventory. The fork's pages build their entries per row. */
+export const INVENTORY_PAGE_HARNESSES = [
+  ...NATIVE_INVENTORY_PAGE_HARNESSES,
+  ...FORK_PAGE_HARNESSES,
+] as const;
+
 export type InventoryPageHarnessId = (typeof INVENTORY_PAGE_HARNESSES)[number];
+
+function isForkPageHarness(harness: InventoryPageHarnessId): harness is ForkPageHarnessId {
+  return (FORK_PAGE_HARNESSES as readonly string[]).includes(harness);
+}
+
+/** A harness page's name: the registry's for a native harness, the fork's for a Copilot one. */
+function pageHarnessName(harness: InventoryPageHarnessId): string {
+  return isForkPageHarness(harness) ? FORK_PAGE_NAMES[harness] : harnessName(harness);
+}
 
 /** An MCP server list's entry, whose switch is its `enabled` part; only Claude's and Codex's lists have one. */
 export type McpServerListEntry = SettingsEntry & {
@@ -417,44 +444,51 @@ export function harnessRowEntries(row: {
   };
 }
 
-const INVENTORY_NATIVE_IDS = NATIVE_HARNESS_IDS.filter(
-  (harness) => inventoryFamilyOf(harness) !== undefined,
-);
-const SKILL_PAGE_NATIVE_IDS = INVENTORY_NATIVE_IDS.filter((harness) =>
-  hasSkillPage(inventoryFamilyOf(harness)!),
-);
-
 const PLUGIN_KINDS = ["Skills", "MCPs"] as const;
 
-/** Each inventory harness's plugin page, named by its own tabs; a link to it lands on the Plugins tab. */
+/** A harness page's plugin entry: its plugin page, named by its own tabs; a link lands on the Plugins tab. */
+function buildPluginEntry(harness: InventoryPageHarnessId): HarnessPluginEntry {
+  return settingsEntry({
+    id: `harness-${harnessEntryKey(harness)}-plugin`,
+    section: "harnesses",
+    harness,
+    page: pageHarnessName(harness),
+    label: "Plugin",
+    description: `A plugin's skills and MCP servers in ${pageHarnessName(harness)}.`,
+    keywords: ["plugin", "skills", "mcp"],
+    parts: { back: "Back to Plugins", tab: "Plugin view" },
+    partChoices: { tab: [...PLUGIN_KINDS] },
+    choiceTemplates: {
+      tab: Object.fromEntries(
+        PLUGIN_KINDS.map((kind) => [kind, { before: `${kind} · `, count: true }]),
+      ),
+    },
+    regions: { skills: OPENS_BY_NAME },
+    revealedBy: {
+      entry: `harness-${harnessEntryKey(harness)}-detail`,
+      part: "tab",
+      choice: "Plugins",
+    },
+  });
+}
+
 export const HARNESS_PLUGIN_ENTRIES = settingsEntryFamily({
   key: "harness-plugins",
-  members: INVENTORY_NATIVE_IDS,
-  build: (harness): HarnessPluginEntry =>
-    settingsEntry({
-      id: `harness-${harness}-plugin`,
-      section: "harnesses",
-      harness,
-      page: harnessName(harness),
-      label: "Plugin",
-      description: `A plugin's skills and MCP servers in ${harnessName(harness)}.`,
-      keywords: ["plugin", "skills", "mcp"],
-      parts: { back: "Back to Plugins", tab: "Plugin view" },
-      partChoices: { tab: [...PLUGIN_KINDS] },
-      choiceTemplates: {
-        tab: Object.fromEntries(
-          PLUGIN_KINDS.map((kind) => [kind, { before: `${kind} · `, count: true }]),
-        ),
-      },
-      regions: { skills: OPENS_BY_NAME },
-      revealedBy: { entry: `harness-${harness}-detail`, part: "tab", choice: "Plugins" },
-    }),
+  members: NATIVE_INVENTORY_PAGE_HARNESSES,
+  build: buildPluginEntry,
 });
+
+/** A harness page's plugin entry: the registered one for a native harness, built per row for a fork one. */
+function pluginEntryOf(harness: InventoryPageHarnessId): HarnessPluginEntry {
+  return isForkPageHarness(harness)
+    ? buildPluginEntry(harness)
+    : HARNESS_PLUGIN_ENTRIES.entry(harness);
+}
 
 /** Each skill-page family's skill page: the skill's own document, whose links are its content. */
 export const HARNESS_SKILL_ENTRIES = settingsEntryFamily({
   key: "harness-skills",
-  members: SKILL_PAGE_NATIVE_IDS,
+  members: SKILL_PAGE_HARNESSES,
   build: (harness): HarnessSkillEntry =>
     settingsEntry({
       id: `harness-${harness}-skill`,
@@ -483,53 +517,62 @@ const MCP_SERVER_REGIONS = {
  * Each inventory harness's MCP list on its page. Claude Code's and Codex's turn each server on
  * or off for Omnigent sessions; the other harnesses' only list them.
  */
-export const MCP_SERVER_LIST_ENTRIES = settingsEntryFamily({
-  key: "mcp-server-lists",
-  members: INVENTORY_NATIVE_IDS,
-  build: (harness): SettingsEntry => {
-    const name = harnessName(harness);
-    const family = inventoryFamilyOf(harness)!;
-    const list = {
-      id: `mcp-servers-${family}`,
-      section: "harnesses" as const,
-      harness,
-      page: harnessName(harness),
-      label: `MCP servers for ${name}`,
-      regions: { ...MCP_SERVER_REGIONS, listed: {} },
-      // The list isn't a row of its own, so its page's MCP servers tab stands in for it.
-      revealedBy: {
-        entry: `harness-${harness}-detail`,
-        part: "tab",
-        choice: INVENTORY_KIND_LABELS.mcps,
-      },
-    };
-    if (harness === "claude-native" || harness === "codex-native") {
-      return {
-        ...list,
-        description: `Turn each MCP server on or off for Omnigent sessions in ${name}.`,
-        keywords: [
-          "mcp",
-          "model context protocol",
-          "tools",
-          "plugins",
-          "servers",
-          "enable",
-          "disable",
-        ],
-        parts: { enabled: "Enable MCP server" },
-        // Named by the server it switches, and the harness it's for.
-        nameTemplates: { enabled: { before: "Enable MCP server: ", after: ` for ${family}` } },
-        // Only a server whose host reports it on or off has a switch; a plugin's may not.
-        presence: { enabled: { states: ["lists a switchable server"] } },
-      };
-    }
+function buildMcpListEntry(harness: InventoryPageHarnessId): SettingsEntry {
+  const name = pageHarnessName(harness);
+  const family = inventoryFamilyOf(harness)!;
+  const list = {
+    id: `mcp-servers-${harnessEntryKey(harness)}`,
+    section: "harnesses" as const,
+    harness,
+    page: name,
+    label: `MCP servers for ${name}`,
+    regions: { ...MCP_SERVER_REGIONS, listed: {} },
+    // The list isn't a row of its own, so its page's MCP servers tab stands in for it.
+    revealedBy: {
+      entry: `harness-${harnessEntryKey(harness)}-detail`,
+      part: "tab",
+      choice: INVENTORY_KIND_LABELS.mcps,
+    },
+  };
+  if (harness === "claude-native" || harness === "codex-native") {
     return {
       ...list,
-      description: `The MCP servers ${name} uses on a machine, and their tools.`,
-      keywords: ["mcp", "model context protocol", "tools", "servers"],
+      description: `Turn each MCP server on or off for Omnigent sessions in ${name}.`,
+      keywords: [
+        "mcp",
+        "model context protocol",
+        "tools",
+        "plugins",
+        "servers",
+        "enable",
+        "disable",
+      ],
+      parts: { enabled: "Enable MCP server" },
+      // Named by the server it switches, and the harness it's for.
+      nameTemplates: { enabled: { before: "Enable MCP server: ", after: ` for ${family}` } },
+      // Only a server whose host reports it on or off has a switch; a plugin's may not.
+      presence: { enabled: { states: ["lists a switchable server"] } },
     };
-  },
+  }
+  return {
+    ...list,
+    description: `The MCP servers ${name} uses on a machine, and their tools.`,
+    keywords: ["mcp", "model context protocol", "tools", "servers"],
+  };
+}
+
+export const MCP_SERVER_LIST_ENTRIES = settingsEntryFamily({
+  key: "mcp-server-lists",
+  members: NATIVE_INVENTORY_PAGE_HARNESSES,
+  build: buildMcpListEntry,
 });
+
+/** A harness page's MCP list: the registered one for a native harness, built per row for a fork one. */
+function mcpListEntryOf(harness: InventoryPageHarnessId): SettingsEntry {
+  return isForkPageHarness(harness)
+    ? buildMcpListEntry(harness)
+    : MCP_SERVER_LIST_ENTRIES.entry(harness);
+}
 
 export const HARNESS_SETTINGS: readonly SettingsEntry[] = [
   HARNESSES_GRID_ENTRY,

@@ -14,9 +14,13 @@ import type { SkillSummary } from "@/lib/types";
  * Families the host inventory covers. Pi has no brand glyph, so onboarding import
  * keeps to `BRAND_HARNESSES`; Settings lists every family here.
  */
-export type InventoryHarness = BrandHarness | "pi";
+export type InventoryHarness = BrandHarness | "pi" | "copilot";
 
-export const INVENTORY_HARNESSES: readonly InventoryHarness[] = [...BRAND_HARNESSES, "pi"];
+export const INVENTORY_HARNESSES: readonly InventoryHarness[] = [
+  ...BRAND_HARNESSES,
+  "pi",
+  "copilot",
+];
 
 /** The native spelling each family reports readiness and skills under. */
 export const INVENTORY_HARNESS_IDS: Record<InventoryHarness, string> = {
@@ -24,7 +28,23 @@ export const INVENTORY_HARNESS_IDS: Record<InventoryHarness, string> = {
   codex: "codex-native",
   cursor: "cursor-native",
   pi: "pi-native",
+  copilot: "copilot",
 };
+
+/**
+ * Every harness id whose page shows a family's inventory. The Copilot SDK and the Copilot CLI
+ * read one `~/.copilot`, so both ids belong to the `copilot` family.
+ */
+export const INVENTORY_PAGE_HARNESS_IDS: Record<InventoryHarness, readonly string[]> = {
+  claude: ["claude-native"],
+  codex: ["codex-native"],
+  cursor: ["cursor-native"],
+  pi: ["pi-native"],
+  copilot: ["copilot", "acp:copilot-cli"],
+};
+
+/** The families whose plugins come from the plugins endpoint, which carries their metadata. */
+export const PLUGIN_METADATA_FAMILIES: readonly InventoryHarness[] = ["claude", "copilot"];
 
 export interface InventoryCredential {
   harness: InventoryHarness;
@@ -151,10 +171,12 @@ export function installedHarnesses(
 ): InventoryHarness[] {
   const configured = host.configured_harnesses;
   if (!configured) return [...families];
-  return families.filter((harness) => {
-    const readiness = configured[INVENTORY_HARNESS_IDS[harness]];
-    return readiness !== undefined && readiness !== "binary-missing";
-  });
+  return families.filter((harness) =>
+    INVENTORY_PAGE_HARNESS_IDS[harness].some((id) => {
+      const readiness = configured[id];
+      return readiness !== undefined && readiness !== "binary-missing";
+    }),
+  );
 }
 
 export function isBrandHarness(value: string): value is BrandHarness {
@@ -349,14 +371,17 @@ export function useHarnessInventory(
       (harnesses as readonly string[]).includes(server.harness),
     );
     const assembled = buildInventoryContext(host, harnesses, skillsByHarness, servers);
-    // The metadata endpoint covers Claude; other families keep their existing inventory.
+    // The metadata endpoint covers its families; the others keep their existing inventory.
     if (!legacyPlugins) {
-      assembled.plugins = assembled.plugins.filter((plugin) => plugin.harness !== "claude");
+      assembled.plugins = assembled.plugins.filter(
+        (plugin) => !PLUGIN_METADATA_FAMILIES.includes(plugin.harness),
+      );
       for (const plugin of pluginData ?? []) {
-        if (plugin.harness !== "claude" || !harnesses.includes("claude")) continue;
+        if (!PLUGIN_METADATA_FAMILIES.includes(plugin.harness)) continue;
+        if (!harnesses.includes(plugin.harness)) continue;
         assembled.plugins.push({
           ...plugin,
-          id: plugin.id ?? `claude:${plugin.name}@${plugin.marketplace}`,
+          id: plugin.id ?? `${plugin.harness}:${plugin.name}@${plugin.marketplace}`,
         });
       }
     }

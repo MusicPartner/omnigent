@@ -1,0 +1,206 @@
+// Settings → Harnesses for the two Copilot harnesses: their MCP servers, Skills and Plugins tabs
+// come from the host inventory, read-only. The host, its inventory and the composer are stubbed.
+
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { HarnessInventory } from "@/hooks/useHarnessInventory";
+import type { HarnessStartup, Host } from "@/hooks/useHosts";
+import { SettingsHarnessesSection } from "./SettingsHarnessesSection";
+
+const mcpToolsProbe = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useMcpServerTools", () => ({
+  useMcpServerTools: (...args: unknown[]) => {
+    mcpToolsProbe(...args);
+    return { isPending: true };
+  },
+}));
+
+vi.mock("@/hooks/useCuratedOutHarnesses", () => ({
+  useCuratedOutHarnesses: () => new Set<string>(),
+}));
+
+vi.mock("@/lib/CapabilitiesContext", () => ({
+  useServerInfo: () => ({
+    databricks_features: true,
+    features: { harness_install: true },
+    installable_harnesses: [],
+  }),
+}));
+
+vi.mock("@/shell/NewChatDialog", () => ({
+  ComposerAgentIcon: () => <span data-testid="agent-icon" />,
+}));
+
+const STARTUP: HarnessStartup = {
+  command: "copilot",
+  resolved_path: "/opt/bin/copilot",
+  command_source: "config",
+  arg_count: 1,
+  args: ["--acp"],
+  configured_command: "copilot",
+  configured_args: ["--acp"],
+  environment: { inherit: true, variables: {}, unset: [] },
+  session_mcp_servers: ["omni-tools"],
+};
+
+let hosts: Host[] = [];
+vi.mock("@/hooks/useHosts", async (importActual) => ({
+  ...(await importActual()),
+  useHosts: () =>
+    useQuery({
+      queryKey: ["hosts", "copilot-pages"],
+      queryFn: () => Promise.resolve(hosts),
+      initialData: hosts,
+    }),
+  useHarnessStartup: () => ({ data: STARTUP, error: null, isPending: false }),
+  useRefreshHarnessAccounts: () => ({ data: undefined, isPending: false }),
+}));
+
+// Copilot's rows: an MCP server, a skill and a plugin that bundles one more server.
+const COPILOT_INVENTORY: HarnessInventory = {
+  status: "ready",
+  unavailable: [],
+  mcpUnsupported: false,
+  isEmpty: false,
+  context: {
+    credentials: [],
+    mcps: [{ id: "copilot:docs", name: "docs", harness: "copilot", detail: "docs.example.test" }],
+    skills: [{ id: "copilot:triage", name: "triage", harness: "copilot", description: "Sort" }],
+    plugins: [
+      {
+        id: "copilot-plugin",
+        name: "review-kit",
+        harness: "copilot",
+        skills: [],
+        skill_entries: [],
+        mcp_entries: [{ id: "lint-id", name: "lint" }],
+        marketplace: "github",
+        version: "2.0",
+        enabled: true,
+      },
+    ],
+  },
+};
+const EMPTY_INVENTORY: HarnessInventory = {
+  status: "ready",
+  unavailable: [],
+  mcpUnsupported: false,
+  isEmpty: true,
+  context: { credentials: [], mcps: [], skills: [], plugins: [] },
+};
+let inventory: HarnessInventory = COPILOT_INVENTORY;
+vi.mock("@/hooks/useHarnessInventory", async (importActual) => ({
+  ...(await importActual()),
+  useHarnessInventory: () => inventory,
+}));
+
+afterEach(() => {
+  cleanup();
+  hosts = [];
+  inventory = COPILOT_INVENTORY;
+  mcpToolsProbe.mockReset();
+});
+
+function renderAt(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <SettingsHarnessesSection />
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+}
+
+// Radix Tabs activate on focus; jsdom's synthetic click doesn't move focus.
+function selectTab(name: string) {
+  const tab = screen.getByRole("tab", { name });
+  fireEvent.focus(tab);
+  fireEvent.click(tab);
+}
+
+const SDK_ONLY: Host = {
+  host_id: "h1",
+  name: "my-laptop",
+  owner: "me",
+  status: "online",
+  configured_harnesses: { copilot: true },
+};
+
+const CLI_ONLY: Host = {
+  host_id: "h1",
+  name: "my-laptop",
+  owner: "me",
+  status: "online",
+  configured_harnesses: { "acp:copilot-cli": true },
+};
+
+describe("Copilot SDK page", () => {
+  it("lists its MCP servers, skills and plugins, read-only, from the Copilot configuration", () => {
+    hosts = [SDK_ONLY];
+    renderAt("/settings/harnesses/copilot");
+
+    expect(screen.getByRole("tab", { name: "MCP servers · 1" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
+    expect(screen.getByText("From your Copilot configuration.")).toBeTruthy();
+    expect(screen.getByTestId("catalog-row-docs")).toBeTruthy();
+    // Copilot rows have no switch and no tool probe.
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(mcpToolsProbe).not.toHaveBeenCalled();
+  });
+
+  it("opens no skill content page, since Copilot's skill contents aren't served", () => {
+    hosts = [SDK_ONLY];
+    renderAt("/settings/harnesses/copilot");
+
+    selectTab("Skills · 1");
+    const row = screen.getByTestId("catalog-row-triage");
+    expect(row.tagName).toBe("DIV");
+    fireEvent.click(row);
+    expect(screen.queryByText("Loading skill contents…")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "triage" })).toBeNull();
+  });
+
+  it("opens a plugin to its own MCP servers, read-only", () => {
+    hosts = [SDK_ONLY];
+    renderAt("/settings/harnesses/copilot");
+
+    selectTab("Plugins · 1");
+    fireEvent.click(screen.getByTestId("catalog-row-review-kit"));
+    selectTab("MCPs · 1");
+    expect(screen.getByRole("heading", { name: "review-kit" })).toBeTruthy();
+    expect(screen.getByTestId("catalog-row-lint")).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("shows the empty state, without an error, for a host that reports no Copilot rows", () => {
+    hosts = [SDK_ONLY];
+    inventory = EMPTY_INVENTORY;
+    renderAt("/settings/harnesses/copilot");
+
+    expect(screen.getByText("No MCP servers found on my-laptop.")).toBeTruthy();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+});
+
+describe("Copilot CLI page", () => {
+  it("lists the MCP servers Omnigent passes, then Copilot's own, under their own labels", () => {
+    hosts = [CLI_ONLY];
+    renderAt("/settings/harnesses/acp:copilot-cli");
+
+    const passed = screen.getByText("Passed by Omnigent").closest("section");
+    expect(passed).not.toBeNull();
+    expect(within(passed!).getByText("omni-tools")).toBeTruthy();
+    expect(screen.getByText("From your Copilot configuration.")).toBeTruthy();
+    expect(screen.getByTestId("catalog-row-docs")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
+  });
+});
