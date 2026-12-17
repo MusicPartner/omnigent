@@ -2228,6 +2228,7 @@ def ensure_claude_workspace_trusted(
     if not isinstance(projects, dict):
         raise ValueError(f"{config_path} 'projects' is not a JSON object; refusing to overwrite.")
     for directory in _claude_trusted_directories(workspace, added_dirs):
+        # Forward slashes on Windows match the key format Claude Code writes.
         project_key = directory.resolve().as_posix()
         project = projects.setdefault(project_key, {})
         if not isinstance(project, dict):
