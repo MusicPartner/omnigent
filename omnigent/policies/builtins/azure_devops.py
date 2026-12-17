@@ -15,6 +15,11 @@ One factory, :func:`azure_devops_policy`, gates three surfaces, on Azure DevOps 
   explicit Azure DevOps URL; a URL of another host is outside the policy. A remote alias
   such as ``origin`` cannot be resolved here, so a push to one asks before the force,
   delete and tag rules apply. A push whose options obscure the remote asks.
+  ``url.<base>.insteadOf`` and ``pushInsteadOf`` rewrite a remote URL before git uses it: a
+  push carrying one in ``-c``/``--config-env`` asks, a read through one is a read of an
+  unknown repository, and a ``git config`` command that sets one asks. The policy cannot see
+  rewrites (or remotes) already in the git configuration files or set through ``GIT_CONFIG_*``
+  environment variables, so a literal URL of another host stays outside the policy.
 - **az repos** commands: ``list``, ``show`` and ``pr checkout`` read; every other action
   writes. The repository comes from ``--org``, ``--project`` and ``--repository``; a
   command that names a pull request only by ``--id`` asks.
@@ -24,8 +29,10 @@ without a target branch, or completed or set to auto-complete without naming one
 
 Repositories match case-insensitively. An allowlist entry is a repository URL (Services or
 Server) or ``project/repo``, which matches that repository in any organization or
-collection. A call must name the project to match; most MCP calls rely on the server's
-default project, so their writes ask. The policy abstains while the ``azure_devops_server``
+collection. A URL entry matches only a call that names its organization: ``az repos`` without
+``--org`` and MCP calls use a default organization the policy cannot see, so they ask. A call
+must name the project to match; most MCP calls rely on the server's default project, so
+their writes ask. The policy abstains while the ``azure_devops_server``
 feature is off.
 
 A proxy tool (``proxy_tools``, default ``run_tool``, ``call_tool`` and ``execute_tool``) that a
@@ -166,6 +173,15 @@ _AZ_READ_ACTIONS = frozenset({"list", "show", "checkout"})
 _TRUE = frozenset({"true", "yes", "on", "1"})
 _FALSE = frozenset({"false", "no", "off", "0"})
 _EMBEDDED_URL = re.compile(r"[a-z][a-z0-9+.\-]*://\S+", re.IGNORECASE)
+# A `url.<base>.insteadOf` or `pushInsteadOf` key, as a `git config` operand or a `-c`,
+# `--config` or `--config-env` value: git rewrites matching remote URLs to <base>.
+_URL_REWRITE = re.compile(
+    r"(?:-c|--config=|--config-env=)?url\..+\.(?:push)?insteadof(?:=|$)", re.IGNORECASE
+)
+# Options of clone/fetch/pull/ls-remote whose value never names the repository read.
+_GIT_READ_NON_REPOSITORY_OPTIONS = frozenset(
+    {"-o", "--server-option", "--origin", "-c", "--config"}
+)
 # Options of clone/fetch/pull/ls-remote that take the next token as their value.
 _GIT_READ_VALUE_OPTIONS = frozenset(
     {
@@ -219,16 +235,19 @@ class _Repo:
     org: str | None = None
     base: str | None = None
 
-    def matches(self, entry: _Repo) -> bool:
-        """Whether this repository is the one *entry* names; unknown parts match anything."""
-        return (
-            self.project == entry.project
-            and self.repo == entry.repo
-            and all(
-                mine is None or theirs is None or mine == theirs
-                for mine, theirs in ((self.org, entry.org), (self.base, entry.base))
-            )
-        )
+    def matches(self, entry: _Repo) -> bool | None:
+        """Whether this repository is the one *entry* names.
+
+        A ``project/repo`` entry matches in any organization. ``None`` when *entry* names an
+        organization and this repository's organization is unknown.
+        """
+        if (self.project, self.repo) != (entry.project, entry.repo):
+            return False
+        if entry.org is None:
+            return True
+        if self.org is None:
+            return None
+        return (self.org, self.base) == (entry.org, entry.base)
 
 
 def _remote_repo(url: str) -> _Repo | None:
@@ -309,7 +328,15 @@ def _classify_mcp(canonical: str, arguments: Mapping[str, Any]) -> tuple[str, bo
     """Return ``("read" | "write" | "unknown", destructive)`` for an MCP call."""
     layers = _argument_layers(arguments)
     verb = next((w for w in _words(canonical) if w in _READ_VERBS | _WRITE_VERBS), None)
-    removes_branch = any(str(layer.get("deleteSourceBranch")).lower() in _TRUE for layer in layers)
+    # A pull request body, top-level or nested, carries the flag in its completion options.
+    completion = [
+        options
+        for layer in layers
+        if isinstance(options := layer.get("completionOptions"), Mapping)
+    ]
+    removes_branch = any(
+        str(layer.get("deleteSourceBranch")).lower() in _TRUE for layer in [*layers, *completion]
+    )
     destructive = verb in _DESTRUCTIVE_VERBS or removes_branch
     if any(layer.keys() & _WRITE_KEYS for layer in layers) or verb in _WRITE_VERBS:
         return "write", destructive
@@ -355,6 +382,21 @@ def _embedded_repos(arguments: list[str]) -> list[_Repo]:
         if repo is not None:
             repos.append(repo)
     return repos
+
+
+def _repository_tokens(arguments: list[str]) -> list[str]:
+    """Return the read arguments without the values of options that never name a repository."""
+    tokens = []
+    skip_value = False
+    for token in arguments:
+        if skip_value:
+            skip_value = False
+            continue
+        skip_value = token in _GIT_READ_NON_REPOSITORY_OPTIONS
+        option = token.partition("=")[0]
+        if option not in _GIT_READ_NON_REPOSITORY_OPTIONS and token[:2] not in {"-o", "-c"}:
+            tokens.append(token)
+    return tokens
 
 
 def _git_read_remote(arguments: list[str]) -> str | None:
@@ -449,11 +491,20 @@ def _azure_devops_policy(
     )
     tools = SHELL_TOOLS if shell_tools is None else frozenset(shell_tools)
 
-    def allowed(repo: _Repo, values: list[str] | None) -> bool:
+    def allowed(repo: _Repo, values: list[str] | None) -> bool | None:
+        """Whether an entry names *repo*; ``None`` if one would with a known organization."""
         # Entries resolve now: Server URLs count only while their host is configured.
-        return any(
-            (entry := _entry_repo(value)) is not None and repo.matches(entry)
+        results = {
+            repo.matches(entry)
             for value in values or []
+            if (entry := _entry_repo(value)) is not None
+        }
+        return True if True in results else (None if None in results else False)
+
+    def unknown_organization(repo: _Repo, what: str) -> PolicyResponse:
+        return _ask(
+            f"{what} does not name the organization of {repo.project}/{repo.repo}, which "
+            "the allowlist names only with its organization. Approve?"
         )
 
     def gate_read(repo: _Repo | None, what: str) -> PolicyResponse | None:
@@ -461,7 +512,10 @@ def _azure_devops_policy(
             return None
         if repo is None:
             return _ask(f"Reads are limited to configured repositories; {what} names none.")
-        if allowed(repo, read_repos):
+        permitted = allowed(repo, read_repos)
+        if permitted is None:
+            return unknown_organization(repo, what)
+        if permitted:
             return None
         return _deny(f"{deny_reason} Reading {repo.project}/{repo.repo} is not permitted.")
 
@@ -470,16 +524,18 @@ def _azure_devops_policy(
     ) -> PolicyResponse | None:
         if repo is None:
             return _ask(f"The repository {what} writes to could not be determined. Approve?")
-        if not allowed(repo, write_repos):
+        permitted = allowed(repo, write_repos)
+        if permitted is False:
             return _deny(f"{deny_reason} Writing to {repo.project}/{repo.repo} is not permitted.")
-        if allowed_branches:
-            if branches - allowed_branches:
-                return _deny(
-                    f"{deny_reason} Writes are limited to branches {sorted(allowed_branches)}; "
-                    f"{what} names {sorted(branches - allowed_branches)}."
-                )
-            if not branch_known:
-                return _ask(f"The branch {what} writes to could not be determined. Approve?")
+        if allowed_branches and branches - allowed_branches:
+            return _deny(
+                f"{deny_reason} Writes are limited to branches {sorted(allowed_branches)}; "
+                f"{what} names {sorted(branches - allowed_branches)}."
+            )
+        if permitted is None:
+            return unknown_organization(repo, what)
+        if allowed_branches and not branch_known:
+            return _ask(f"The branch {what} writes to could not be determined. Approve?")
         return None
 
     def check_mcp(raw_tool: str, arguments: Mapping[str, Any]) -> PolicyResponse | None:  # type: ignore[explicit-any]
@@ -512,11 +568,12 @@ def _azure_devops_policy(
         # branch the call does not show (the default branch on creation).
         target = _first_text(layers, ("targetRefName", "targetBranch"))
         branch_known = target is not None or not _pull_request_lands(canonical, layers)
+        # A delete is denied in any repository, as for az repos.
+        if destructive and not allow_destructive:
+            return _deny(f"{deny_reason} Destructive tool {label} is not permitted.")
         decision = gate_write(repo, branches, branch_known=branch_known, what=label)
         if decision is not None:
             return decision
-        if destructive and not allow_destructive:
-            return _deny(f"{deny_reason} Destructive tool {label} is not permitted.")
         if ask_before_mcp_writes:
             return _ask(f"Azure DevOps write {label} needs approval.")
         return None
@@ -529,12 +586,25 @@ def _azure_devops_policy(
         if index is None:
             return None
         subcommand, arguments = tokens[index], tokens[index + 1 :]
+        # A URL rewrite can turn the literal remote into any Azure DevOps repository.
+        rewritten = any(_URL_REWRITE.match(token) for token in tokens[1:])
+        if subcommand == "config":
+            reads = arguments[:1] in (["get"], ["list"]) or any(
+                token in {"-l", "--list"} or token.startswith("--get") for token in arguments
+            )
+            if rewritten and not reads:
+                return _ask("git config sets a url.<base>.insteadOf rewrite. Approve?")
+            return None
         if subcommand in _GIT_READS:
-            # Every Azure DevOps URL is judged, so a misread operand cannot hide one.
-            if repos := _embedded_repos(arguments):
-                decision: PolicyResponse | None = None
-                for named in repos:
-                    decision = _worse(decision, gate_read(named, f"git {subcommand}"))
+            # Every Azure DevOps URL that may name the repository is judged, so a misread
+            # operand cannot hide one.
+            repos = _embedded_repos(_repository_tokens(arguments))
+            decision: PolicyResponse | None = None
+            for named in repos:
+                decision = _worse(decision, gate_read(named, f"git {subcommand}"))
+            if rewritten:
+                return _worse(decision, gate_read(None, f"git {subcommand} with a URL rewrite"))
+            if repos:
                 return decision
             operand = _git_read_remote(arguments)
             if operand is not None and _looks_like_url(operand):
@@ -555,21 +625,32 @@ def _azure_devops_policy(
         else:
             remote, refspecs, flags = parsed
             repo = _remote_repo(remote) if remote is not None else None
-            if remote is not None and _looks_like_url(remote) and repo is None:
+            if remote is not None and _looks_like_url(remote) and repo is None and not rewritten:
                 # An explicit remote of another host is outside this policy.
                 return None
             repos = [repo] if repo is not None else []
             force = bool(
                 flags & {"--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror"}
-            ) or any(refspec.startswith("+") for refspec in refspecs)
-            delete = bool(flags & {"--delete", "-d", "--mirror", "--prune"}) or any(
-                refspec.startswith(":") for refspec in refspecs
             )
+            delete = bool(flags & {"--delete", "-d", "--mirror", "--prune"})
             tag = bool(flags & {"--tags", "--follow-tags", "--mirror"})
             bulk = bool(flags & {"--all", "--branches", "--mirror", "--prune"}) or not refspecs
         branches: set[str] = set()
-        for refspec in refspecs:
-            destination = refspec.lstrip("+").rpartition(":")[2] or refspec.lstrip("+")
+        pending = iter(refspecs)
+        for refspec in pending:
+            if refspec == "tag":
+                # `tag <name>` pushes refs/tags/<name>.
+                tag = True
+                next(pending, None)
+                continue
+            force = force or refspec.startswith("+")
+            source, _, destination = refspec.lstrip("+").partition(":")
+            if not source and not destination:
+                # `:` pushes every branch that exists on both sides.
+                bulk = True
+                continue
+            delete = delete or not source
+            destination = destination or source
             if destination.startswith("refs/tags/"):
                 tag = True
             elif branch := _normalize_branch(destination):
@@ -600,7 +681,7 @@ def _azure_devops_policy(
                 decision,
                 gate_write(target_repo, branches, branch_known=not unresolved, what="git push"),
             )
-        if parsed is None:
+        if parsed is None or rewritten:
             return _worse(decision, _ask("git push options obscure its remote. Approve?"))
         return decision
 
@@ -636,7 +717,7 @@ def _azure_devops_policy(
                 branches.add(branch)
         if words[0] == "ref" and (value := _option(options, "--name")):
             branches.add(_normalize_branch(value))
-        removes = str(_option(options, "--delete-source-branch")).lower() in _TRUE
+        removes = _flag_on(options, "--delete-source-branch")
         if (words[-1] == "delete" or removes) and not allow_destructive:
             return _deny(f"{deny_reason} `{command}` deletes and is not permitted.")
         # Ref commands, PR creation and PR completion land on a branch; without one named
