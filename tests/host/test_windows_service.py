@@ -237,6 +237,8 @@ def test_disable_removes_the_startup_approval(fake_system: dict[str, object]) ->
         ("entry", None, "on"),
         ("entry", ENABLED_IN_STARTUP_APPS, "on"),
         ("entry", DISABLED_IN_STARTUP_APPS, "off"),
+        ("entry", b"\x07" + bytes(11), "off"),
+        ("entry", b"\x06" + bytes(11), "on"),
         (None, DISABLED_IN_STARTUP_APPS, "not_set_up"),
     ],
 )

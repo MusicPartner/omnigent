@@ -31,9 +31,9 @@ HOST_ENTRY_MODULE = "omnigent.host.service_entry"
 _STOP_TIMEOUT_SECONDS = 5.0
 # Windowless launcher shipped beside pythonw.exe; older installs only have pythonw.exe.
 _LAUNCHER_NAMES = ("omnigent-host.exe", "pythonw.exe")
-# Approval value: first byte 0x02 is on, 0x03 is off; the other 11 bytes are a FILETIME.
+# Approval value: an even first byte (0x02, 0x06) is on, an odd one (0x03, 0x07) is off;
+# the other 11 bytes are a FILETIME.
 _STARTUP_ENABLED = b"\x02" + bytes(11)
-_STARTUP_DISABLED_MARK = 0x03
 
 AutostartState = Literal["on", "off", "not_set_up"]
 
@@ -112,7 +112,7 @@ _RUN_KEY = RunKey()
 
 def _startup_disabled(approval: bytes | None) -> bool:
     """Return whether Startup apps shows the Run entry as turned off."""
-    return approval is not None and approval[:1] == bytes([_STARTUP_DISABLED_MARK])
+    return bool(approval) and approval[0] & 1 == 1
 
 
 def is_windows() -> bool:
