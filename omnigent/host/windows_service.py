@@ -16,15 +16,26 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from omnigent.process_logging import data_dir
 
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+# Task Manager's Startup apps switch: a user's on/off choice for each Run value.
+STARTUP_APPROVED_RUN_KEY_PATH = (
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+)
 RUN_VALUE_NAME = "OmnigentHost"
 ENTRY_MODULE = "omnigent.host.windows_service"
 HOST_ENTRY_MODULE = "omnigent.host.service_entry"
 _STOP_TIMEOUT_SECONDS = 5.0
+# Windowless launcher shipped beside pythonw.exe; older installs only have pythonw.exe.
+_LAUNCHER_NAMES = ("omnigent-host.exe", "pythonw.exe")
+# Approval value: first byte 0x02 is on, 0x03 is off; the other 11 bytes are a FILETIME.
+_STARTUP_ENABLED = b"\x02" + bytes(11)
+_STARTUP_DISABLED_MARK = 0x03
+
+AutostartState = Literal["on", "off", "not_set_up"]
 
 
 @dataclass(frozen=True)
@@ -34,6 +45,8 @@ class WindowsHostService:
     path: Path
     label: str
     log_path: Path
+    # True when enabling turned autostart back on in Startup apps.
+    reenabled_in_startup_apps: bool = False
 
 
 def _winreg() -> Any:
@@ -42,7 +55,10 @@ def _winreg() -> Any:
 
 
 class RunKey:
-    """The current user's ``Run`` key; tests replace :data:`_RUN_KEY` with a fake."""
+    """The current user's ``Run`` key and its Startup apps approvals.
+
+    Tests replace :data:`_RUN_KEY` with a fake that has the same methods.
+    """
 
     def get(self, name: str) -> str | None:
         winreg = _winreg()
@@ -60,18 +76,43 @@ class RunKey:
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, command)
 
     def delete(self, name: str) -> None:
+        _delete_value(RUN_KEY_PATH, name)
+
+    def get_approval(self, name: str) -> bytes | None:
         winreg = _winreg()
 
         try:
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_SET_VALUE
-            ) as key:
-                winreg.DeleteValue(key, name)
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_APPROVED_RUN_KEY_PATH) as key:
+                return bytes(winreg.QueryValueEx(key, name)[0])
         except FileNotFoundError:
-            pass
+            return None
+
+    def set_approval(self, name: str, state: bytes) -> None:
+        winreg = _winreg()
+
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, STARTUP_APPROVED_RUN_KEY_PATH) as key:
+            winreg.SetValueEx(key, name, 0, winreg.REG_BINARY, state)
+
+    def delete_approval(self, name: str) -> None:
+        _delete_value(STARTUP_APPROVED_RUN_KEY_PATH, name)
+
+
+def _delete_value(key_path: str, name: str) -> None:
+    winreg = _winreg()
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, name)
+    except FileNotFoundError:
+        pass
 
 
 _RUN_KEY = RunKey()
+
+
+def _startup_disabled(approval: bytes | None) -> bool:
+    """Return whether Startup apps shows the Run entry as turned off."""
+    return approval is not None and approval[:1] == bytes([_STARTUP_DISABLED_MARK])
 
 
 def is_windows() -> bool:
@@ -82,11 +123,12 @@ def is_windows() -> bool:
     return sys.platform == "win32" and platform.system() == "Windows"
 
 
-def _service() -> WindowsHostService:
+def _service(*, reenabled_in_startup_apps: bool = False) -> WindowsHostService:
     return WindowsHostService(
         path=Path(f"HKCU\\{RUN_KEY_PATH}\\{RUN_VALUE_NAME}"),
         label=RUN_VALUE_NAME,
         log_path=data_dir() / "logs" / "host" / "service.log",
+        reenabled_in_startup_apps=reenabled_in_startup_apps,
     )
 
 
@@ -101,10 +143,12 @@ def _mode_args(server_url: str | None) -> list[str]:
 
 def logon_command(server_url: str | None) -> str:
     """Return the ``Run`` key command: a windowless launcher that starts the host and exits."""
-    launcher = _python("pythonw.exe")
-    executable = launcher if launcher.exists() else Path(sys.executable)
+    launcher = next(
+        (path for path in map(_python, _LAUNCHER_NAMES) if path.exists()),
+        Path(sys.executable),
+    )
     return subprocess.list2cmdline(
-        [str(executable), "-P", "-m", ENTRY_MODULE, *_mode_args(server_url)]
+        [str(launcher), "-P", "-m", ENTRY_MODULE, *_mode_args(server_url)]
     )
 
 
@@ -188,26 +232,71 @@ def validate(server_url: str | None, *, environment: Mapping[str, str]) -> None:
     logon_command(server_url)
 
 
+def autostart_state() -> AutostartState:
+    """Return whether the logon entry exists and Startup apps leaves it on."""
+    if _RUN_KEY.get(RUN_VALUE_NAME) is None:
+        return "not_set_up"
+    if _startup_disabled(_RUN_KEY.get_approval(RUN_VALUE_NAME)):
+        return "off"
+    return "on"
+
+
+def autostart_summary() -> str:
+    """Return the one-line autostart state for ``omni host status``."""
+    state = autostart_state()
+    if state == "on":
+        return "Autostart: on; the host starts at Windows logon."
+    if state == "off":
+        return (
+            "Autostart: off in Windows Startup apps. Turn it on in Task Manager > "
+            "Startup apps, or run omni host enable."
+        )
+    return "Autostart: not set up. Run omni host enable to start the host at Windows logon."
+
+
 def enable(server_url: str | None, *, environment: Mapping[str, str]) -> WindowsHostService:
     """Register the host to start at logon and start it now, replacing any earlier entry."""
     command = logon_command(server_url)
     try:
         _RUN_KEY.set(RUN_VALUE_NAME, command)
+        reenabled = _turn_on_in_startup_apps()
     except OSError as exc:
         raise _error(f"Cannot write the Windows logon entry: {exc}") from exc
     _stop_running_hosts()
     start_hidden_host(server_url, environment)
-    return _service()
+    return _service(reenabled_in_startup_apps=reenabled)
+
+
+def _turn_on_in_startup_apps() -> bool:
+    """Turn the entry on in Startup apps if the user turned it off; return whether it changed."""
+    if not _startup_disabled(_RUN_KEY.get_approval(RUN_VALUE_NAME)):
+        return False
+    _RUN_KEY.set_approval(RUN_VALUE_NAME, _STARTUP_ENABLED)
+    return True
 
 
 def disable() -> WindowsHostService:
-    """Remove the logon entry and stop the host it started."""
+    """Remove the logon entry and its Startup apps approval, and stop the host it started."""
     try:
         _RUN_KEY.delete(RUN_VALUE_NAME)
+        _RUN_KEY.delete_approval(RUN_VALUE_NAME)
     except OSError as exc:
         raise _error(f"Cannot remove the Windows logon entry: {exc}") from exc
     _stop_running_hosts()
     return _service()
+
+
+def _refresh_logon_entry(server_url: str | None) -> None:
+    """Rewrite a stored entry that names another command, such as an old pythonw.exe one.
+
+    A missing entry stays missing: the user removed it, so logon must not bring it back.
+    """
+    # A failed rewrite must not stop the host from starting.
+    with contextlib.suppress(OSError):
+        stored = _RUN_KEY.get(RUN_VALUE_NAME)
+        command = logon_command(server_url)
+        if stored is not None and stored != command:
+            _RUN_KEY.set(RUN_VALUE_NAME, command)
 
 
 def main() -> int:
@@ -217,7 +306,9 @@ def main() -> int:
     mode.add_argument("--server")
     mode.add_argument("--local", action="store_true")
     args = parser.parse_args()
-    start_hidden_host(None if args.local else args.server)
+    server_url = None if args.local else args.server
+    _refresh_logon_entry(server_url)
+    start_hidden_host(server_url)
     return 0
 
 
