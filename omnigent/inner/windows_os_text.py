@@ -3,6 +3,9 @@
 Replaces the UTF-8-only file operations so cp1252 files stay text, and edits keep a
 file's encoding, BOM and line endings. Command output is decoded as UTF-8, the
 console OEM code page, then cp1252 instead of the helper's locale.
+
+The caller rejects paths resolving outside the allowed roots at check time.
+A concurrent junction swap can still redirect the subsequent file operation.
 """
 
 from __future__ import annotations

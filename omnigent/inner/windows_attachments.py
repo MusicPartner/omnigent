@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
+from omnigent.windows_paths import is_dos_device_name
+
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
 _REPARSE_POINT = 0x400
 _DIRECTORY = 0x10
@@ -31,7 +33,6 @@ _MAX_BYTES = 50 * 1024 * 1024
 _FULL_ACCESS = 0x1F01FF
 _FILE_ACCESS = _FULL_ACCESS & ~0x20
 _TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
-_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
 
 
 class _SecurityAttributes(ctypes.Structure):
@@ -393,7 +394,7 @@ def _validate_name(name: str) -> None:
         or name in (".", "..")
         or name.endswith((".", " "))
         or any(character in '<>:"/\\|?*' or ord(character) < 32 for character in name)
-        or _RESERVED.match(name.split(".", 1)[0].rstrip(" ") + ".")
+        or is_dos_device_name(name)
         or name.split(".", 1)[0].rstrip(" ").upper() in {"CLOCK$", "CONIN$", "CONOUT$"}
     ):
         raise ValueError("Unsafe Windows attachment filename")

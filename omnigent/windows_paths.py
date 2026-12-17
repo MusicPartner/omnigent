@@ -8,6 +8,7 @@ spellings fails, so Omnigent expands short names where paths enter it.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from collections.abc import MutableMapping
 from typing import Any
@@ -16,6 +17,12 @@ from omnigent._platform import IS_WINDOWS
 
 # Temp roots that reach Omnigent and its children through the environment.
 _TEMP_VARIABLES = ("TEMP", "TMP", "TMPDIR", "OMNIGENT_HARNESS_TMP_PARENT")
+_DOS_DEVICE = re.compile(r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", re.I)
+
+
+def is_dos_device_name(name: str) -> bool:
+    """Whether a component names a DOS device, even with spaces before an extension."""
+    return _DOS_DEVICE.fullmatch(name.partition(".")[0].rstrip(" ")) is not None
 
 
 def long_path(path: str) -> str:

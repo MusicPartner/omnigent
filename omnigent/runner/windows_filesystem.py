@@ -85,9 +85,9 @@ def wrap_is_absolute_request(original: Any, module: Any) -> Any:
 def confined_relative_target(fs: Any, module: Any, path: str) -> tuple[str, str]:
     """Resolve a relative request inside the environment root, as read does.
 
-    A link or junction leading out of the root is refused unless outward links
-    are admitted. The helper (cwd at the root) is given the resolved path
-    relative to the root, which has no link left, or the admitted link's target.
+    Unless outward links are admitted, paths resolving outside the root at
+    check time are refused. A concurrent swap of a directory for a junction
+    can still redirect the helper after this check.
 
     :param fs: The ``CallerProcessFilesystem``.
     :param module: ``omnigent.runner.environment_filesystem``.
@@ -109,8 +109,8 @@ def confined_relative_target(fs: Any, module: Any, path: str) -> tuple[str, str]
 def wrap_target(original: Any, module: Any) -> Any:
     """On Windows, list and search a relative path at its confined, resolved location.
 
-    Upstream hands the helper the requested string, so a junction (which the
-    helper's walk does not treat as a link) out of the root was listed and searched.
+    Confinement rejects paths resolving outside the root at check time, but
+    cannot prevent a concurrent junction swap before the helper uses the path.
     """
 
     @functools.wraps(original)
@@ -124,7 +124,10 @@ def wrap_target(original: Any, module: Any) -> Any:
 
 
 def wrap_stat(original: Any, module: Any) -> Any:
-    """On Windows, refuse to stat a relative path whose location escapes the root."""
+    """On Windows, refuse relative paths that escape the root at check time.
+
+    A concurrent swap of a directory for a junction can still redirect stat.
+    """
 
     @functools.wraps(original)
     async def stat(self: Any, path: str) -> Any:
