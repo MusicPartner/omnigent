@@ -8,7 +8,7 @@ function frame(type: "snapshot" | "changed", counts: Record<string, number>): Se
     id,
     pending_elicitations_count,
   }));
-  return { type, items } as unknown as SessionUpdatesFrame;
+  return { type, items };
 }
 
 describe("observePendingElicitationCounts", () => {
@@ -32,10 +32,7 @@ describe("observePendingElicitationCounts", () => {
       ["b", 1],
     ]);
 
-    observePendingElicitationCounts(counts, queryClient, {
-      type: "removed",
-      ids: ["a"],
-    } as unknown as SessionUpdatesFrame);
+    observePendingElicitationCounts(counts, queryClient, { type: "removed", ids: ["a"] });
     expect([...counts.keys()]).toEqual(["b"]);
 
     observePendingElicitationCounts(counts, queryClient, frame("snapshot", { c: 1 }));

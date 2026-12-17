@@ -9,7 +9,12 @@ import { MessageResponse } from "./message";
 const GITHUB_ASSET =
   "https://github.com/user-attachments/assets/381e47c8-e3f1-4c3e-9b3d-aac5cfb3557b";
 
-function renderResponse(text: string, outboundPrivacy: boolean, allowAttachments = false) {
+function renderResponse(
+  text: string,
+  outboundPrivacy: boolean,
+  allowAttachments = false,
+  rehypePluginsAfterSanitizing = GITHUB_MARKDOWN_REHYPE_PLUGINS,
+) {
   const info: ServerInfo = {
     ...FALLBACK_SERVER_INFO,
     features: { outbound_privacy: outboundPrivacy },
@@ -18,7 +23,7 @@ function renderResponse(text: string, outboundPrivacy: boolean, allowAttachments
     <CapabilitiesProvider info={info}>
       <MessageResponse
         allowGitHubAttachmentImages={allowAttachments}
-        rehypePluginsAfterSanitizing={GITHUB_MARKDOWN_REHYPE_PLUGINS}
+        rehypePluginsAfterSanitizing={rehypePluginsAfterSanitizing}
       >
         {text}
       </MessageResponse>
@@ -51,6 +56,12 @@ describe("MessageResponse with outbound privacy", () => {
     const { container } = renderResponse("<p>done :tada:</p>", true);
 
     expect(container.querySelector("p")?.textContent).toBe("done :tada:");
+  });
+
+  it("leaves shortcodes as typed in a renderer without GitHub emoji when privacy is on", () => {
+    const { container } = renderResponse("done :tada:", true, false, []);
+
+    expect(container.textContent).toContain("done :tada:");
   });
 
   it("renders a glyph shortcode as its glyph when privacy is off", () => {

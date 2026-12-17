@@ -856,6 +856,7 @@ export const MessageResponse = memo(
     ]);
     const requestedRemarkPlugins = useRemarkPluginsForOutboundPrivacy(
       props.remarkPlugins,
+      rehypePluginsAfterSanitizing,
       outboundPrivacy,
     );
     const remarkPlugins = useMemo(

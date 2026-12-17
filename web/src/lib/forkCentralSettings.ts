@@ -168,13 +168,14 @@ export function centralSettingUpdate(
   return { mode: draft.mode, value: forcedOn ? true : draft.boolValue };
 }
 
+/** Whether saving the draft would change the setting; list text compares by its parsed entries. */
 export function centralSettingDirty(setting: CentralSetting, draft: CentralSettingDraft): boolean {
-  const saved = centralSettingDraft(setting);
-  return (
-    draft.mode !== saved.mode ||
-    draft.boolValue !== saved.boolValue ||
-    draft.listText !== saved.listText
-  );
+  if (draft.mode !== setting.mode) return true;
+  if (setting.value_type === "string_list") {
+    const entries = parseCentralSettingListText(draft.listText);
+    return JSON.stringify(entries) !== JSON.stringify(setting.value);
+  }
+  return draft.boolValue !== setting.value;
 }
 
 /** Identifies a row's server state. A change remounts the row so its draft follows the server. */
@@ -242,13 +243,13 @@ export function groupCentralSettingHostsByReason(
   return [...groups].map(([reason, groupHosts]) => ({ reason, hosts: groupHosts }));
 }
 
-/** The first few names to show, and how many more there are. */
-export function centralSettingHostNameParts(
-  names: string[],
+/** The first few names (or hosts) to show, and how many more there are. */
+export function centralSettingHostNameParts<Item>(
+  items: Item[],
   previewCount: number = CENTRAL_SETTING_NAME_PREVIEW_COUNT,
-): { shown: string[]; more: number } {
-  const shown = names.slice(0, previewCount);
-  return { shown, more: names.length - shown.length };
+): { shown: Item[]; more: number } {
+  const shown = items.slice(0, previewCount);
+  return { shown, more: items.length - shown.length };
 }
 
 /** The separator before name `index` of `shown`: "and" before the last name when none are left over. */

@@ -236,6 +236,39 @@ describe("ForkCentralSettings", () => {
     expect(within(hosts).getByRole("button", { name: "Show all 100 hosts" })).toBeVisible();
   });
 
+  it("lists two hosts that share a name as two hosts", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const reason = "runs an older client that cannot apply central settings.";
+    vi.mocked(useCentralSettingHosts).mockReturnValue({
+      data: {
+        name: "outbound_privacy",
+        total: 2,
+        offset: 0,
+        limit: 50,
+        hosts: [
+          { host_id: "h1", name: "Build host", status: "unsupported", reason },
+          { host_id: "h2", name: "Build host", status: "unsupported", reason },
+        ],
+      },
+      error: null,
+      isLoading: false,
+      isPlaceholderData: false,
+    } as never);
+    mockSettings([
+      boolSetting({
+        host_summary: { total: 2, applies: 0, unsupported: 2, exceptions: [], exceptions_total: 2 },
+      }),
+    ]);
+    render(<ForkCentralSettings />);
+    const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
+    expect(within(hosts).getByRole("listitem")).toHaveTextContent(
+      "Build host and Build host: Runs an older client",
+    );
+    const keyWarnings = consoleError.mock.calls.filter((args) => args.join(" ").includes("key"));
+    consoleError.mockRestore();
+    expect(keyWarnings).toEqual([]);
+  });
+
   it("says when every host applies, with no exception list", () => {
     mockSettings([
       boolSetting({

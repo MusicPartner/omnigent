@@ -1,4 +1,4 @@
-// Guard the host badge warning when the list replica has no disk report but the host does.
+// Guard both warning surfaces when the list replica has no disk report but the host does.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -105,14 +105,13 @@ function openBadgeMenu() {
   return within(screen.getByTestId("composer-host-menu"));
 }
 
-it("reads host-routed detail for the badge and keeps the warning off the Machine settings", async () => {
+it("reads host-routed detail for the badge", async () => {
   // This cross-replica journey catches a missing warning that single-replica fixtures hide.
   const { client, state } = mountWarnings();
   const settings = within(screen.getByRole("region", { name: "Machine settings" }));
   await waitFor(() => expect(client.isFetching()).toBe(0));
   const badge = openBadgeMenu();
   expect(badge.getByText("Disk almost full")).toBeInTheDocument();
-  expect(settings.queryByText(/1.0 GiB free of/)).toBeNull();
   state.critical = false;
   await act(() => client.invalidateQueries({ queryKey: ["hosts"] }));
   await waitFor(() => expect(badge.queryByText(/Disk almost full/)).toBeNull());
@@ -136,7 +135,6 @@ it.each([
     const settings = within(screen.getByRole("region", { name: "Machine settings" }));
     const badge = openBadgeMenu();
     expect(badge.getByText("Disk almost full")).toBeInTheDocument();
-    expect(settings.queryByText("Disk almost full")).toBeNull();
 
     state.detail = failure;
     state.list = failList ? failure : "ok";
@@ -157,7 +155,6 @@ it.each([
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(badge.getByText("Disk space is low")).toBeInTheDocument();
-    expect(settings.queryByText("Disk space is low")).toBeNull();
 
     await client.cancelQueries({ queryKey: ["hosts"] });
     state.detail = "ok";

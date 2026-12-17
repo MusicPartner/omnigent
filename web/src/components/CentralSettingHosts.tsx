@@ -41,15 +41,15 @@ const WARNING_TEXT_CLASS = "text-[#8f5c0a] dark:text-warning";
 
 /** One failure line: the hosts that cannot apply first, then why. A host name never breaks. */
 function HostGroupLine({ group }: { group: CentralSettingHostGroup }) {
-  const { shown, more } = centralSettingHostNameParts(group.hosts.map(centralSettingHostLabel));
+  const { shown, more } = centralSettingHostNameParts(group.hosts);
   return (
     <li className={`flex items-start gap-1.5 ${WARNING_TEXT_CLASS}`}>
       <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <span>
-        {shown.map((name, index) => (
-          <Fragment key={name}>
+        {shown.map((host, index) => (
+          <Fragment key={host.host_id}>
             {centralSettingHostNameSeparator(index, shown.length, more)}
-            <span className="whitespace-nowrap">{name}</span>
+            <span className="whitespace-nowrap">{centralSettingHostLabel(host)}</span>
           </Fragment>
         ))}
         {more > 0 && ` and ${more} more`}: {centralSettingGroupReasonText(group)}
