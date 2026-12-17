@@ -14,6 +14,7 @@ from typing import Any
 
 from omnigent._platform import IS_WINDOWS, default_shell_argv
 from omnigent.inner import windows_links
+from omnigent.windows_paths import is_dos_device_name
 
 # Longest directory CreateProcess accepts as a child's cwd (measured: 258 works, 259 fails).
 MAX_WORKSPACE_PATH_LENGTH = 258
@@ -24,7 +25,7 @@ _EXTENDED_PATH_PREFIX = "\\\\?\\"
 
 
 def wrap_workspace_relative_path(original: Callable[[str], str]) -> Callable[[str], str]:
-    """Refuse drive and UNC paths, and give the rest "/" separators, on Windows.
+    """Refuse rooted paths and DOS devices, and use "/" separators on Windows.
 
     ``isabs`` is False for a drive-relative ``C:name``, so upstream accepts it,
     and joining it onto the workspace root names a file in that drive's
@@ -33,23 +34,27 @@ def wrap_workspace_relative_path(original: Callable[[str], str]) -> Callable[[st
 
     ``normpath`` treats "/" and "\\" alike on Windows and returns "\\"; the
     traversal checks run on that normalized path first, so swapping the
-    separator afterwards names the same confined path.
+    separator afterwards names the same path. Callers check for resolution
+    outside the root separately; a concurrent junction swap can still redirect
+    a later access.
 
-    :raises InvalidPath: For a path with a drive, UNC share or root.
+    :raises InvalidPath: For a path with a drive, UNC share, root or DOS device.
     """
     if not IS_WINDOWS:
         return original
 
+    from omnigent.entities.environment_filesystem import InvalidPath
+
     def refuse_rooted(path: str) -> None:
         drive, root, _ = ntpath.splitroot(path)
         if drive or root:
-            from omnigent.entities.environment_filesystem import InvalidPath
-
             raise InvalidPath("Absolute paths are not allowed")
 
     @functools.wraps(original)
     def wrapper(relative_path: str) -> str:
         refuse_rooted(relative_path)
+        if any(is_dos_device_name(part) for part in relative_path.replace("\\", "/").split("/")):
+            raise InvalidPath("DOS device names are not allowed")
         validated = original(relative_path)
         refuse_rooted(validated)  # "a/../C:x" normalizes to "C:x"
         return validated.replace("\\", "/")

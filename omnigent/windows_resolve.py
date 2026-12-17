@@ -51,8 +51,9 @@ def wrap_cache_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str]
     """On Windows, run ``AgentCache._cache_path``'s checks with :func:`resolve_plain`.
 
     Upstream compares ``path.resolve(strict=False)`` with the path, so a racing
-    prefix on the agent directory reads as a link redirect. The checks are
-    upstream's; only the resolve differs, so a real redirect is still refused.
+    prefix on the agent directory reads as a link redirect. Paths resolving
+    outside the cache root at check time are refused, but a concurrent junction
+    swap can still redirect a later access.
     """
     if not IS_WINDOWS:
         return original
