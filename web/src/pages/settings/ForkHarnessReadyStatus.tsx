@@ -1,0 +1,33 @@
+import { cn } from "@/lib/utils";
+import type { SignInStatus } from "@/lib/forkCopilotAccount";
+
+export function ForkHarnessReadyStatus({
+  signIn,
+  credential,
+}: {
+  signIn: SignInStatus | null;
+  credential?: string;
+}) {
+  if (signIn) {
+    return (
+      <span
+        className={cn(
+          "text-xs",
+          signIn.tone === "warning"
+            ? "text-amber-600 dark:text-amber-500"
+            : "text-muted-foreground",
+        )}
+      >
+        {signIn.text}
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-col text-xs">
+      <span className="text-green-600 dark:text-green-400">Configured</span>
+      {credential && (
+        <span className="text-muted-foreground [overflow-wrap:anywhere]">{credential}</span>
+      )}
+    </span>
+  );
+}

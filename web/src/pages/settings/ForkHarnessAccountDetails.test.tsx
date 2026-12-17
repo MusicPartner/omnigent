@@ -542,7 +542,7 @@ describe("ACP agents", () => {
 });
 
 describe("Harnesses grid", () => {
-  it("separates native account text from readiness and names the ACP sign-in problem", () => {
+  it("keeps the native account separator and names the ACP sign-in problem", () => {
     hosts = [
       host({
         configured_harnesses: { "codex-native": true, grok: "needs-auth" },
@@ -555,7 +555,7 @@ describe("Harnesses grid", () => {
 
     const codex = within(screen.getByTestId("harness-card-codex-native"));
     expect(codex.getByText("Configured").nextElementSibling?.textContent).toBe(
-      "person@example.test (plus)",
+      "· person@example.test · plus",
     );
     expect(within(screen.getByTestId("harness-card-grok")).getByText("Not signed in")).toBeTruthy();
   });
