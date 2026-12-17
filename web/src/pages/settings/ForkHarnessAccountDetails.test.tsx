@@ -48,6 +48,7 @@ const STARTUP: HarnessStartup = {
   environment: { inherit: true, variables: {}, unset: [] },
   session_mcp_servers: [],
 };
+let startup = STARTUP;
 
 let hosts: Host[] = [];
 vi.mock("@/hooks/useHosts", async (importActual) => ({
@@ -58,7 +59,7 @@ vi.mock("@/hooks/useHosts", async (importActual) => ({
       queryFn: () => Promise.resolve(hosts),
       initialData: hosts,
     }),
-  useHarnessStartup: () => ({ data: STARTUP, error: null, isPending: false }),
+  useHarnessStartup: () => ({ data: startup, error: null, isPending: false }),
   useRefreshHarnessAccounts: () => ({ data: undefined, isPending: false }),
 }));
 
@@ -102,9 +103,6 @@ function versionView(
   };
 }
 
-const PASSTHROUGH_NOTE =
-  "Passthrough model connections can't use this sign-in. They read only Copilot's apps.json or hosts.json.";
-
 let setupSteps: Record<string, SetupStepWire[]> = {};
 vi.mock("@/lib/agentLabels", async (importActual) => ({
   ...(await importActual()),
@@ -129,6 +127,7 @@ afterEach(() => {
   cleanup();
   hosts = [];
   setupSteps = {};
+  startup = STARTUP;
   versions = {};
   connections = [];
   connectionsEnabled = true;
@@ -225,13 +224,15 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub as example-user (apps.json)")).toBeTruthy();
+    expect(screen.getByText("Signed in to GitHub as example-user (apps.json).")).toBeTruthy();
     expect(
-      screen.getByText("Copilot's own models: Local model · openai · localhost (no key)"),
+      screen.getByText(
+        "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key)",
+      ),
     ).toBeTruthy();
   });
 
-  it("says a credential-store sign-in is signed in, and notes passthrough can't use it only when a passthrough connection serves Copilot", () => {
+  it("does not warn about a credential-store sign-in when the connection uses a key", () => {
     hosts = [
       host({
         configured_harnesses: { copilot: true },
@@ -242,14 +243,10 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub as example-user (credential store)")).toBeTruthy();
-    expect(screen.queryByText(PASSTHROUGH_NOTE)).toBeNull();
-    cleanup();
-
-    connections = [connection({ passthrough_families: ["copilot"] })];
-    renderAt("/settings/harnesses/copilot");
-    openSettingsTab();
-    expect(screen.getByText(PASSTHROUGH_NOTE)).toBeTruthy();
+    expect(
+      screen.getByText("Signed in to GitHub as example-user (credential store)."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/connections? needs? attention/)).toBeNull();
   });
 
   it("says a machine with only an environment token is signed in through the environment", () => {
@@ -262,7 +259,7 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub through an environment variable")).toBeTruthy();
+    expect(screen.getByText("Signed in to GitHub through GH_TOKEN.")).toBeTruthy();
   });
 
   it("warns 'Not signed in to GitHub' instead of showing Configured when no sign-in is listed", () => {
@@ -277,16 +274,12 @@ describe("Copilot SDK page", () => {
 
     // The page header and the credential card both carry the status.
     expect(screen.getAllByText("Not signed in to GitHub")).toHaveLength(2);
-    expect(
-      screen.getByText(
-        "Sign in to GitHub Copilot on my-laptop, or use a model connection that has its own key.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText("copilot login", { selector: "code" })).toBeTruthy();
     expect(screen.queryByText("Configured")).toBeNull();
     expect(screen.getAllByText("Not signed in to GitHub")[0].className).toContain("amber");
   });
 
-  it("says 'Not reported' instead of Configured when the host reports no Copilot account", () => {
+  it("shows a neutral sign-in status when the machine reports no Copilot account", () => {
     hosts = [host({ configured_harnesses: { copilot: true } })];
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
@@ -296,7 +289,9 @@ describe("Copilot SDK page", () => {
         "Not reported by my-laptop. Update Omnigent on my-laptop to see its GitHub sign-in.",
       ),
     ).toBeTruthy();
-    expect(screen.getAllByText("Not reported")).toHaveLength(2);
+    const statuses = screen.getAllByText("Sign‑in not reported");
+    expect(statuses).toHaveLength(2);
+    expect(statuses.every((status) => !status.className.includes("amber"))).toBe(true);
     expect(screen.queryByText("Configured")).toBeNull();
   });
 
@@ -309,8 +304,11 @@ describe("Copilot SDK page", () => {
     ];
     renderAt("/settings/harnesses/copilot");
 
-    expect(screen.getByText("Configured")).toBeTruthy();
-    expect(screen.getByText("· GitHub account example-user · 1 own model")).toBeTruthy();
+    const configured = screen.getByText("Configured");
+    expect(configured.parentElement?.className).toContain("flex-col");
+    expect(configured.nextElementSibling?.textContent).toBe(
+      "GitHub account example-user (1 model of its own)",
+    );
   });
 
   it("names an environment sign-in by its kind in the header, never by its variable", () => {
@@ -322,12 +320,17 @@ describe("Copilot SDK page", () => {
     ];
     renderAt("/settings/harnesses/copilot");
 
-    expect(screen.getByText("· GitHub token from the environment")).toBeTruthy();
+    expect(screen.getByText("GitHub token from the environment")).toBeTruthy();
     expect(screen.queryByText(/GH_TOKEN/)).toBeNull();
   });
 
   it("shows an inference-key connection without a GitHub sign-in on this machine", () => {
-    hosts = [host({ configured_harnesses: { copilot: true } })];
+    hosts = [
+      host({
+        configured_harnesses: { copilot: true },
+        harness_accounts: { copilot: providersAccount() },
+      }),
+    ];
     connections = [connection({ name: "Team gateway" })];
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
@@ -335,8 +338,12 @@ describe("Copilot SDK page", () => {
     expect(screen.getByText("Model connections")).toBeTruthy();
     expect(screen.getByText("Team gateway")).toBeTruthy();
     expect(
-      screen.getByText("Uses the connection's key. No GitHub sign-in needed on this machine."),
+      screen.getByText("Uses the inference API key. No GitHub sign-in needed on this machine."),
     ).toBeTruthy();
+    expect(screen.getByText("Not signed in to GitHub. Works through Team gateway.")).toBeTruthy();
+    const statuses = screen.getAllByText("Not signed in to GitHub");
+    expect(statuses.every((status) => !status.className.includes("amber"))).toBe(true);
+    expect(screen.queryByText("copilot login", { selector: "code" })).toBeNull();
   });
 
   it("shows a passthrough connection as using the sign-in apps.json holds, in the plain style", () => {
@@ -352,36 +359,51 @@ describe("Copilot SDK page", () => {
 
     const line = screen.getByText("Uses your own GitHub Copilot sign-in on my-laptop.");
     expect(line.parentElement?.className).not.toContain("amber");
-    expect(screen.queryByText(PASSTHROUGH_NOTE)).toBeNull();
+    expect(screen.queryByText(/connections? needs? attention/)).toBeNull();
   });
 
-  it("warns when no sign-in a passthrough connection can use was found", () => {
+  it.each([
+    [1, "1 connection needs attention"],
+    [2, "2 connections need attention"],
+  ])("counts %i blocked connections and puts the remedy inside each card", (count, summary) => {
     hosts = [
       host({
         configured_harnesses: { copilot: true },
         harness_accounts: { copilot: providersAccount(STORE_SIGN_IN) },
       }),
     ];
-    connections = [connection({ passthrough_families: ["copilot"] })];
+    connections = Array.from({ length: count }, (_, index) =>
+      connection({
+        id: `c${index}`,
+        name: `Personal gateway ${index + 1}`,
+        passthrough_families: ["copilot"],
+      }),
+    );
     renderAt("/settings/harnesses/copilot");
+    expect(screen.getByText(summary)).toBeTruthy();
     openSettingsTab();
 
-    const line = screen.getByText(
-      "Needs your own GitHub Copilot sign-in on my-laptop. No sign-in this connection can use was found.",
-    );
-    expect(line.parentElement?.className).toContain("amber");
+    const cards = screen.getAllByRole("listitem");
+    expect(cards).toHaveLength(count);
+    for (const card of cards) {
+      expect(card.className).toContain("amber");
+      expect(card.textContent).toContain("It is in the credential store.");
+      expect(card.textContent).toContain("apps.json or hosts.json");
+      expect(within(card).getByText("copilot login", { selector: "code" })).toBeTruthy();
+    }
   });
 
-  it("warns when the machine does not report its sign-in for a passthrough connection", () => {
+  it("keeps an unreported passthrough sign-in neutral and points to an update", () => {
     hosts = [host({ configured_harnesses: { copilot: true } })];
     connections = [connection({ passthrough_families: ["copilot"] })];
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
     const line = screen.getByText(
-      "Needs your own GitHub Copilot sign-in on my-laptop. This machine does not report its sign-in.",
+      "Needs your own GitHub Copilot sign-in on my-laptop. Update Omnigent on my-laptop to check it.",
     );
-    expect(line.parentElement?.className).toContain("amber");
+    expect(line.parentElement?.className).not.toContain("amber");
+    expect(screen.queryByText(/connections? needs? attention/)).toBeNull();
   });
 
   it("says no model connection serves Copilot when none lists it", () => {
@@ -390,7 +412,11 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(screen.getByText("No model connections serve Copilot.")).toBeTruthy();
+    expect(screen.getByText(/No model connections serve Copilot/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Model connections" })).toHaveAttribute(
+      "href",
+      "/settings/connections",
+    );
   });
 
   it("says connections aren't available when the server offers none", () => {
@@ -414,7 +440,7 @@ describe("Copilot CLI page", () => {
     renderAt("/settings/harnesses/acp:copilot-cli");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub as example-user (apps.json)")).toBeTruthy();
+    expect(screen.getByText("Signed in to GitHub as example-user (apps.json).")).toBeTruthy();
     expect(
       screen.queryByText("Model connections don't apply: this agent uses its own sign-in."),
     ).toBeNull();
@@ -439,9 +465,11 @@ describe("ACP agents", () => {
     renderAt("/settings/harnesses/grok");
     openSettingsTab();
 
-    expect(
-      screen.getByText("Uses its own sign-in. Run grok login --device-auth on my-laptop."),
-    ).toBeTruthy();
+    expect(screen.getByText("Uses its own sign-in")).toBeTruthy();
+    const command = screen.getByText("grok login --device-auth", { selector: "code" });
+    expect(command.parentElement?.textContent).toBe(
+      "To switch accounts, run grok login --device-auth on my-laptop.",
+    );
     expect(
       screen.getByText("Model connections don't apply: this agent uses its own sign-in."),
     ).toBeTruthy();
@@ -453,12 +481,30 @@ describe("ACP agents", () => {
     openSettingsTab();
 
     expect(
-      screen.getByText("Uses its own sign-in. Run the agent's sign-in command on my-laptop."),
+      screen.getByText("Run the agent's sign-in command on my-laptop to switch accounts."),
     ).toBeTruthy();
     expect(
       screen.getByText("Model connections don't apply: this agent uses its own sign-in."),
     ).toBeTruthy();
   });
+
+  it.each([true, "needs-auth"] as const)(
+    "shows unresolved startup commands when readiness is %s",
+    (readiness) => {
+      startup = { ...STARTUP, resolved_path: null };
+      hosts = [host({ configured_harnesses: { "acp:my-agent": readiness } })];
+      renderAt("/settings/harnesses/acp:my-agent?tab=settings");
+
+      expect(screen.queryByText("Configured")).toBeNull();
+      expect(screen.getByText("Executable not found.").className).toContain("amber");
+      if (readiness === "needs-auth") {
+        expect(screen.getAllByText("Not signed in")).toHaveLength(2);
+        expect(screen.getByRole("button", { name: /Show sign-in steps/ })).toBeTruthy();
+      } else {
+        expect(screen.getByText("Executable not found").className).toContain("amber");
+      }
+    },
+  );
 
   it("titles a not-installed agent's card 'Sign-in' and says to install it first", () => {
     hosts = [host({ configured_harnesses: { grok: "binary-missing" } })];
@@ -489,11 +535,30 @@ describe("ACP agents", () => {
     hosts = [host({ configured_harnesses: { grok: true } })];
     renderAt("/settings/harnesses/grok");
 
+    expect(screen.getByRole("tablist").getAttribute("data-variant")).toBe("line");
+    expect(screen.getByRole("tab", { name: "MCP servers · 0" })).toBeTruthy();
     expect(screen.getByText("Omnigent passes no MCP servers to this agent.")).toBeTruthy();
   });
 });
 
 describe("Harnesses grid", () => {
+  it("separates native account text from readiness and names the ACP sign-in problem", () => {
+    hosts = [
+      host({
+        configured_harnesses: { "codex-native": true, grok: "needs-auth" },
+        harness_accounts: {
+          codex: { kind: "chatgpt", email: "person@example.test", plan: "plus" },
+        },
+      }),
+    ];
+    renderAt("/settings/harnesses");
+
+    const codex = within(screen.getByTestId("harness-card-codex-native"));
+    expect(codex.getByText("Configured").nextElementSibling?.textContent).toBe(
+      "person@example.test (plus)",
+    );
+    expect(within(screen.getByTestId("harness-card-grok")).getByText("Not signed in")).toBeTruthy();
+  });
   it("lists the Copilot CLI as not reported on an older host, with no version footer", () => {
     hosts = [host({ configured_harnesses: { "claude-native": true } })];
     versions = {

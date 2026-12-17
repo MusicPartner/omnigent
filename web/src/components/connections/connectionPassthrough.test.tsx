@@ -160,7 +160,7 @@ describe("the key rows", () => {
     await openForm(MIXED);
     const keys = screen.getByTestId("mc-keys");
     expect(keys).toHaveTextContent(
-      "Used by Claude, Codex. They keep your own sign-in on this host; the key only identifies you to Archestra.",
+      "Used by Claude, Codex, which keep your own sign-in on this machine; the key only identifies you to Archestra.",
     );
     expect(keys).toHaveTextContent("Used by Copilot");
     expect(keys).toHaveTextContent(
@@ -190,11 +190,17 @@ describe("the key rows", () => {
   it("removes a stored inference key that no harness uses", async () => {
     const unused: ManagedConnection = {
       ...MIXED,
-      passthrough_families: ["claude", "codex", "copilot"],
+      harnesses: ["claude"],
+      passthrough_families: ["claude"],
     };
     api.updateManagedConnection.mockResolvedValue(unused);
     await openForm(unused);
-    fireEvent.click(screen.getByRole("button", { name: "Remove key" }));
+    expect(
+      screen.getByText(/^Used by Claude, which keeps your own sign-in on this machine/),
+    ).toBeInTheDocument();
+    const removeKey = screen.getByRole("button", { name: "Remove key" });
+    expect(removeKey).toHaveClass("border-border");
+    fireEvent.click(removeKey);
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
     expect(api.updateManagedConnection.mock.calls[0][1]).toMatchObject({ api_key: null });
@@ -311,10 +317,11 @@ describe("models and test", () => {
   it("hides Discover and Test when no harness uses the inference key", async () => {
     await openForm({ ...MIXED, passthrough_families: ["claude", "codex", "copilot"] });
     expect(screen.queryByRole("button", { name: "Discover models" })).toBeNull();
+    expect(screen.queryByText(/Discover lists what the gateway serves/)).toBeNull();
     expect(screen.queryByTestId("mc-test-group")).toBeNull();
     expect(screen.getByTestId("mc-discover-unavailable")).toBeInTheDocument();
     // Models are still added by hand.
-    expect(screen.getByRole("textbox", { name: "Model id" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Model ID" })).toBeInTheDocument();
   });
 
   it("tests with the inference key only, never naming a harness", async () => {

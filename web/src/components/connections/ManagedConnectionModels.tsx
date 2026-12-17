@@ -137,7 +137,7 @@ function ModelTest({
   return (
     <div className="flex flex-col gap-3" data-testid="mc-test">
       <p className="text-muted-foreground text-sm">
-        Sends one short prompt to the model through the gateway with the Inference API key. It may
+        Sends one short prompt to the model through the gateway with the inference API key. It may
         cost tokens.
       </p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
@@ -279,26 +279,27 @@ export function ManagedConnectionModels({
       <SettingsGroup title="Models" testId="mc-models">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <span className="text-muted-foreground text-sm sm:max-w-[70%]">
-                Models are chosen per harness. Discover lists what the gateway serves each harness
-                with the key that harness sends. Tick the models each harness may use and pick its
-                default. A harness on the connection key with no model is offered every suitable one
-                automatically when you save.
-              </span>
-              {canDiscover && (
+            {canDiscover && (
+              <>
+                <p className="text-muted-foreground text-sm">
+                  Models are chosen per harness. Discover lists what the gateway serves with the
+                  inference API key. Select the models each harness may use and pick its default. A
+                  harness using the inference API key with no models selected is offered every
+                  suitable model automatically when you save.
+                </p>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="self-start"
                   disabled={blocked !== null}
                   loading={discover.isPending}
                   onClick={runDiscovery}
                 >
                   Discover models
                 </Button>
-              )}
-            </div>
+              </>
+            )}
             {passthrough.length > 0 && (
               <p className="text-muted-foreground text-sm" data-testid="mc-passthrough-models">
                 {passthrough.some((family) => family !== "copilot") &&
@@ -310,7 +311,7 @@ export function ManagedConnectionModels({
             )}
             {!canDiscover && (
               <p className="text-muted-foreground text-sm" data-testid="mc-discover-unavailable">
-                No harness uses the Inference API key, so there is nothing to discover or test.
+                No harness uses the inference API key, so there is nothing to discover or test.
               </p>
             )}
             {blocked && canDiscover && <p className="text-muted-foreground text-sm">{blocked}</p>}
@@ -438,8 +439,8 @@ export function ManagedConnectionModels({
           <div className="flex items-center gap-2">
             <Input
               id="mc-add-model"
-              aria-label="Model id"
-              placeholder="Add a model id by hand"
+              aria-label="Model ID"
+              placeholder="Add a model ID by hand"
               value={newModel}
               onChange={(e) => setNewModel(e.target.value)}
             />

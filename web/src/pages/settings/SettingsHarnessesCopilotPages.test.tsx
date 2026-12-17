@@ -148,9 +148,10 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
 
     expect(screen.getByRole("tab", { name: "MCP servers · 1" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "GitHub Copilot SDK" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
-    expect(screen.getByText("From your Copilot configuration.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "From your Copilot configuration" })).toBeTruthy();
     expect(screen.getByTestId("catalog-row-docs")).toBeTruthy();
     // Copilot rows have no switch and no tool probe.
     expect(screen.queryByRole("switch")).toBeNull();
@@ -196,11 +197,11 @@ describe("Copilot CLI page", () => {
     hosts = [CLI_ONLY];
     renderAt("/settings/harnesses/acp:copilot-cli");
 
-    const passed = screen.getByText("Passed by Omnigent").closest("section");
+    const passed = screen.getByRole("heading", { name: "Passed by Omnigent" }).closest("section");
     expect(passed).not.toBeNull();
     expect(within(passed!).getByText("omnigent")).toBeTruthy();
     expect(screen.queryByText(/Update .* to see its MCP servers/)).toBeNull();
-    expect(screen.getByText("From your Copilot configuration.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "From your Copilot configuration" })).toBeTruthy();
     expect(screen.getByTestId("catalog-row-docs")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();

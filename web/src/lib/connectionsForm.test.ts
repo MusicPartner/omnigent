@@ -324,7 +324,7 @@ describe("passthrough harnesses", () => {
     expect(managedDraftProblem(open, stored)).toBeNull();
     const moved = { ...open, gatewayUrl: "https://other.example.com" };
     expect(managedDraftProblem(moved, stored)).toBe(
-      "The gateway is on another host: enter its passthrough key.",
+      "The gateway is on another machine: enter its passthrough key.",
     );
   });
 

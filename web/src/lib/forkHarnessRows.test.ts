@@ -13,7 +13,11 @@ import {
 describe("fork grid rows", () => {
   it("adds the Copilot SDK as an SDK row on the main grid", () => {
     expect(FORK_GRID_ROWS).toEqual([COPILOT_SDK_ROW]);
-    expect(COPILOT_SDK_ROW).toMatchObject({ harness: "copilot", kind: "sdk" });
+    expect(COPILOT_SDK_ROW).toMatchObject({
+      harness: "copilot",
+      kind: "sdk",
+      name: "GitHub Copilot SDK",
+    });
   });
 });
 

@@ -32,15 +32,13 @@ describe("startupSourceText", () => {
     expect(text).toBe(`Copilot SDK is not installed on ${HOST}.`);
   });
 
-  it("names the acp.agents entry for a configured Copilot CLI", () => {
+  it.each(["copilot-cli", "review-agent"])("names the acp.agents entry for %s", (slug) => {
     const text = startupSourceText(
-      "acp:copilot-cli",
+      `acp:${slug}`,
       HOST,
       startup({ command_source: "config", configured_command: "copilot --acp" }),
     );
-    expect(text).toContain("acp.agents");
-    expect(text).not.toContain("OMNIGENT_");
-    expect(text).not.toContain("harness.acp:copilot-cli");
+    expect(text).toBe(`Set in ~/.omnigent/config.yaml on ${HOST} (acp.agents: ${slug}).`);
   });
 
   it("reports the default Copilot CLI command when no entry is configured", () => {

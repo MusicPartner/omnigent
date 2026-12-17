@@ -56,7 +56,7 @@ const DETAILED_HARNESSES: ReadonlySet<InventoryHarness> = new Set<InventoryHarne
 
 // Where a family's rows come from, shown above each of its lists.
 const SOURCE_NOTES: Partial<Record<InventoryHarness, string>> = {
-  copilot: "From your Copilot configuration.",
+  copilot: "From your Copilot configuration",
 };
 
 const KINDS: { id: CatalogKind; label: string; noun: string }[] = [
@@ -268,12 +268,7 @@ export function HarnessCatalog({
         </Notice>
       );
     const source = SOURCE_NOTES[family];
-    return (
-      <>
-        {source && <Notice>{source}</Notice>}
-        {list}
-      </>
-    );
+    return source ? <McpGroup title={source}>{list}</McpGroup> : list;
   };
 
   return (

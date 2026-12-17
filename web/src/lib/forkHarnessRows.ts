@@ -7,7 +7,7 @@ import type { HarnessRow } from "@/lib/harnessRows";
 /** The Copilot SDK harness, a row of the main grid. */
 export const COPILOT_SDK_ROW: HarnessRow = {
   harness: "copilot",
-  name: "GitHub Copilot",
+  name: "GitHub Copilot SDK",
   description: "GitHub’s coding agent, run through the Copilot SDK.",
   agentName: "copilot",
   kind: "sdk",

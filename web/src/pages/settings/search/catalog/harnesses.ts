@@ -179,7 +179,7 @@ export function harnessOfSettingsEntry(entry: SettingsEntry): string | undefined
 export type HarnessFixActionName = "install" | "update" | "reconfigure" | "tmux";
 
 /** The Credential card's button by key: "Reconfigure" unless one of these. */
-export type HarnessCredentialActionName = "switch" | "signInAgain";
+export type HarnessCredentialActionName = "switch" | "signInAgain" | "signInSteps";
 
 /** A harness's own page: the setup warning's fix, and its title row. */
 export type HarnessDetailEntry = SettingsEntry & {
@@ -412,7 +412,11 @@ export function harnessCredentialEntry(harness: string, name: string): HarnessCr
     },
     partChoices: FIX_DIALOG_PART_CHOICES,
     nameAlternatives: {
-      credentialAction: { switch: "Switch account", signInAgain: "Sign in again" },
+      credentialAction: {
+        switch: "Switch account",
+        signInAgain: "Sign in again",
+        signInSteps: "Show sign-in steps",
+      },
       ...FIX_DIALOG_ALTERNATIVES,
     },
     presence: {

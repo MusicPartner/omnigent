@@ -97,22 +97,26 @@ describe("HarnessVersionFooter, one case per footer state", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("checked and a newer version exists: an info pill with the version, and Update when allowed", () => {
-    renderWithTooltips(
-      <HarnessVersionFooter
-        version={view({
-          row: row({
-            status: "update-available",
-            latest_version: "2.1.400",
-            latest_checked_at: CHECKED_AT,
-            can_update: true,
-          }),
-        })}
-      />,
-    );
-    expect(screen.getByText("2.1.400 available")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Update Codex" })).toBeTruthy();
-  });
+  it.each([true, false])(
+    "explains how to update a newer version when can_update is %s",
+    (canUpdate) => {
+      renderWithTooltips(
+        <HarnessVersionFooter
+          version={view({
+            row: row({
+              status: "update-available",
+              latest_version: "2.1.400",
+              latest_checked_at: CHECKED_AT,
+              can_update: canUpdate,
+            }),
+          })}
+        />,
+      );
+      expect(screen.getByText("2.1.400 available")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Update Codex" }) !== null).toBe(canUpdate);
+      expect(screen.queryByText("Update manually on this machine") !== null).toBe(!canUpdate);
+    },
+  );
 
   it("check failed for this harness: a muted Couldn't check, and no badge", () => {
     renderWithTooltips(

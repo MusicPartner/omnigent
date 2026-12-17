@@ -705,7 +705,7 @@ export interface HarnessStartup {
   session_mcp_servers?: string[] | null;
 }
 
-export function useHarnessStartup(hostId: string, harness: string) {
+export function useHarnessStartup(hostId: string, harness: string, enabled = true) {
   return useQuery({
     queryKey: ["harness-startup", hostId, harness],
     queryFn: async (): Promise<HarnessStartup> => {
@@ -715,6 +715,7 @@ export function useHarnessStartup(hostId: string, harness: string) {
       if (!res.ok) throw new ApiError("Couldn't load launch settings", res.status, null);
       return (await res.json()) as HarnessStartup;
     },
+    enabled,
     retry: false,
     staleTime: 30_000,
   });

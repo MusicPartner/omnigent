@@ -175,7 +175,7 @@ export function SecretField({
             Replace key
           </Button>
           {onRemove && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onRemove(!removed)}>
+            <Button type="button" variant="outline" size="sm" onClick={() => onRemove(!removed)}>
               {removed ? "Keep key" : "Remove key"}
             </Button>
           )}
@@ -235,7 +235,7 @@ function ManagedConnectionForm({
 
   const unsaved = connection !== undefined && gatewayDraftUnsaved(connection, draft);
   const storedBudgetKey = stored.budgetKey;
-  const moved = "The gateway is on another host: enter the key for that gateway.";
+  const moved = "The gateway is on another machine: enter the key for that gateway.";
 
   return (
     <form

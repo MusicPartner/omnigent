@@ -97,6 +97,9 @@ export function HarnessVersionFooter({ version }: { version: HarnessVersionView 
         </Tooltip>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
           <RightStatus right={status.right} />
+          {status.state === "newer" && !row.can_update && (
+            <span className="text-muted-foreground">Update manually on this machine</span>
+          )}
           {row.can_update ? (
             <Tooltip>
               <TooltipTrigger asChild>
