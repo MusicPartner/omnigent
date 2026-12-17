@@ -209,7 +209,7 @@ def _byok_rows(path: Path) -> list[dict[str, str]]:
         provider_type = _first_text(entry, ("type", "providerType", "provider_type"))
         base_url = _first_text(entry, ("baseUrl", "base_url", "baseURL", "url", "endpoint"))
         host = _host_of(base_url) if base_url else None
-        key_set = _first_text(entry, ("apiKey", "api_key", "key")) is not None
+        key_set = _first_text(entry, ("apiKey", "bearerToken", "api_key", "key")) is not None
         parts = [part for part in (name, provider_type, host) if part]
         rows.append(
             {

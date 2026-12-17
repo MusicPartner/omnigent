@@ -231,6 +231,15 @@ def test_providers_json_shapes_report_name_type_host_and_key_presence(
     ]
 
 
+def test_a_bearer_token_provider_counts_as_having_a_key(tmp_path: Path) -> None:
+    provider = {**_LOCAL_PROVIDER, "name": "gateway", "bearerToken": SECRET_PROVIDER_KEY}
+
+    rows = _providers_file_rows({"providers": [provider], "models": []}, tmp_path, {})
+
+    assert [row["auth_type"] for row in rows] == ["api_key"]
+    assert SECRET_PROVIDER_KEY not in json.dumps(rows)
+
+
 def test_providers_json_rows_carry_no_path_query_port_or_key(tmp_path: Path) -> None:
     rows = _providers_file_rows(
         {"providers": [{**_WORK_PROVIDER, "baseUrl": "https://gateway.example.test:8443/v1?k=x"}]},
