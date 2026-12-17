@@ -153,10 +153,25 @@ async function fetchMcpServers(hostId: string, signal: AbortSignal): Promise<Hos
 
 type PluginWire = Omit<InventoryPlugin, "id"> & { id?: string | null; marketplace: string };
 
-async function fetchPlugins(hostId: string, signal: AbortSignal): Promise<PluginWire[]> {
-  const response = await authenticatedFetch(`/v1/hosts/${encodeURIComponent(hostId)}/plugins`, {
-    signal,
-  });
+/**
+ * The metadata families a plugins request names. The host lists Claude's alone when none is
+ * named, so an older server never receives Copilot rows it cannot validate.
+ */
+function pluginRequestFamilies(families: readonly InventoryHarness[]): InventoryHarness[] {
+  return families.filter((family) => PLUGIN_METADATA_FAMILIES.includes(family));
+}
+
+async function fetchPlugins(
+  hostId: string,
+  signal: AbortSignal,
+  families: readonly InventoryHarness[],
+): Promise<PluginWire[]> {
+  const query = families.map((family) => `families=${encodeURIComponent(family)}`).join("&");
+  const suffix = query ? `?${query}` : "";
+  const response = await authenticatedFetch(
+    `/v1/hosts/${encodeURIComponent(hostId)}/plugins${suffix}`,
+    { signal },
+  );
   if (!response.ok)
     throw new ApiError(`${response.status} ${response.statusText}`, response.status, null);
   const body = (await response.json()) as { plugins?: PluginWire[] };
@@ -341,11 +356,12 @@ export function useHarnessInventory(
     retryDelay: CONNECTING_RETRY_MS,
   });
 
+  const pluginFamilies = useMemo(() => pluginRequestFamilies(families), [families]);
   const pluginsQuery = useQuery({
-    queryKey: ["host-plugins", host?.host_id],
+    queryKey: ["host-plugins", host?.host_id, pluginFamilies],
     queryFn:
       online && includePluginMetadata
-        ? ({ signal }) => fetchPlugins(host.host_id, signal)
+        ? ({ signal }) => fetchPlugins(host.host_id, signal, pluginFamilies)
         : skipToken,
     staleTime: 30_000,
     retry,
