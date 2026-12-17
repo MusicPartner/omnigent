@@ -26,24 +26,25 @@ _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
 
 
 class EvaluatedToolCalls:
-    """Bounded memory of tool call ids whose policy check already ran."""
+    """Bounded cache shared by the hook and permission callback."""
 
     def __init__(self) -> None:
-        self._ids: OrderedDict[str, None] = OrderedDict()
+        self._ids: OrderedDict[str, tuple[str, str]] = OrderedDict()
 
-    def claim(self, tool_call_id: object) -> bool:
-        """Return True if *tool_call_id* was already evaluated; otherwise record it.
-
-        A missing id is never recorded, so such a call is evaluated every time.
-        """
+    def claim(self, tool_call_id: object) -> tuple[str, str] | None:
+        """Return a previous verdict (or pending marker), or claim the call for evaluation."""
         if not isinstance(tool_call_id, str) or not tool_call_id:
-            return False
+            return None
         if tool_call_id in self._ids:
-            return True
-        self._ids[tool_call_id] = None
+            return self._ids[tool_call_id]
+        self._ids[tool_call_id] = ("pending", "")
         while len(self._ids) > _MAX_REMEMBERED_CALLS:
             self._ids.popitem(last=False)
-        return False
+        return None
+
+    def record(self, tool_call_id: object, action: str, reason: str) -> None:
+        if isinstance(tool_call_id, str) and tool_call_id in self._ids:
+            self._ids[tool_call_id] = (action, reason)
 
 
 def hook_policy_input(tool_name: str, tool_args: object) -> _PolicyInput:
@@ -81,18 +82,17 @@ def build_pre_tool_use_hook(
         tool_name = hook_input.get("toolName") if isinstance(hook_input, dict) else None
         if evaluator is None or not isinstance(tool_name, str):
             return None
-        if tool_name in get_bridged_names() or evaluated.claim(hook_input.get("toolCallId")):
+        call_id = hook_input.get("toolCallId")
+        if tool_name in get_bridged_names() or evaluated.claim(call_id) is not None:
             return None
         name, arguments = hook_policy_input(tool_name, hook_input.get("toolArgs"))
         try:
             verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
+            action = getattr(verdict, "action", "") or ""
+            reason = getattr(verdict, "reason", "") or "blocked by policy"
         except Exception:  # noqa: BLE001 — an unevaluable call is blocked, not run unchecked
-            return {
-                "permissionDecision": "deny",
-                "permissionDecisionReason": "Denied by Omnigent policy: policy check failed",
-            }
-        action = getattr(verdict, "action", "")
-        reason = getattr(verdict, "reason", "") or "blocked by policy"
+            action, reason = "POLICY_ACTION_DENY", "policy check failed"
+        evaluated.record(call_id, action, reason)
         if action == "POLICY_ACTION_ASK":
             # Copilot then sends a permission request, which shows the approval card;
             # this call id is already claimed, so the policy is not evaluated twice.
