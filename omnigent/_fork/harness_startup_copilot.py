@@ -57,11 +57,17 @@ def _acp_startup(path: str) -> HarnessStartup:
     deny-by-default, so every other inherited variable is cleared.
     """
     from omnigent import _platform
-    from omnigent.host.harness_startup import HarnessEnvironment, HarnessStartup
+    from omnigent.host.harness_startup import (
+        ACP_OMNIGENT_MCP_SERVER,
+        HarnessEnvironment,
+        HarnessStartup,
+    )
     from omnigent.native.shell import split_command
     from omnigent.onboarding.acp_auth import resolve_acp_agent
 
     entry = resolve_acp_agent(_ACP_SLUG)
+    # The executor offers Omnigent's relay unless the entry opts out, and so does a default launch.
+    omnigent_mcp = True
     if entry is None:
         argv = list(_DEFAULT_ACP_ARGV)
         source = "default"
@@ -74,6 +80,7 @@ def _acp_startup(path: str) -> HarnessStartup:
         configured_command = entry.command
         configured_args = argv[1:]
         passthrough = entry.env_passthrough
+        omnigent_mcp = entry.omnigent_mcp
     command, args = argv[0], argv[1:]
     return HarnessStartup(
         command=command,
@@ -88,6 +95,7 @@ def _acp_startup(path: str) -> HarnessStartup:
             variables=dict.fromkeys(passthrough, _VALUE_HIDDEN),
             unset=[],
         ),
+        session_mcp_servers=[ACP_OMNIGENT_MCP_SERVER] if omnigent_mcp else [],
     )
 
 

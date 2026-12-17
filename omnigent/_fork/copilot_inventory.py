@@ -19,9 +19,9 @@ import functools
 import json
 import logging
 import os
-import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
@@ -29,7 +29,7 @@ from omnigent._fork.outbound_privacy import COPILOT_PRIVACY_ENV
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from omnigent.host.mcp_inventory import ConfiguredMcpServer
+    from omnigent.host.mcp_inventory import ConfiguredMcpServer, McpServerSummary
     from omnigent.spec.skill_sources import SkillSourceContext
     from omnigent.spec.types import SkillSpec
 
@@ -95,35 +95,32 @@ def copilot_listing_env() -> dict[str, str]:
 def _run_listing(executable: str, *args: str) -> object:
     """Run ``copilot <args> --json`` and parse its stdout.
 
-    :raises CopilotListingError: The command timed out, failed, or printed no JSON.
+    :raises CopilotListingError: The command missed its deadline or could not start,
+        failed, or printed no JSON.
     """
+    from omnigent.onboarding.harness_accounts import run_bounded_command
+
     command = f"`copilot {' '.join(args)}`"
+    deadline = time.monotonic() + COPILOT_LISTING_TIMEOUT_S
     # The CLI labels skills by where they sit relative to its working directory, so an
     # empty directory keeps every checkout's own entries out of the host's listing.
-    try:
-        with tempfile.TemporaryDirectory(prefix="copilot-inventory-") as empty_dir:
-            result = subprocess.run(
-                [executable, *args, "--json"],
-                cwd=empty_dir,
-                env=copilot_listing_env(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                stdin=subprocess.DEVNULL,
-                timeout=COPILOT_LISTING_TIMEOUT_S,
-                check=False,
-            )
-    except subprocess.TimeoutExpired:
+    with tempfile.TemporaryDirectory(prefix="copilot-inventory-") as empty_dir:
+        result = run_bounded_command(
+            [executable, *args, "--json"],
+            deadline=deadline,
+            cancel_event=None,
+            cwd=empty_dir,
+            env=copilot_listing_env(),
+        )
+    if result is None:
         raise CopilotListingError(
-            f"{command} timed out after {COPILOT_LISTING_TIMEOUT_S:g}s"
-        ) from None
-    except OSError:
-        raise CopilotListingError("the Copilot CLI could not be run") from None
-    if result.returncode != 0:
-        raise CopilotListingError(f"{command} exited {result.returncode}")
+            f"{command} did not finish within {COPILOT_LISTING_TIMEOUT_S:g}s or could not run"
+        )
+    return_code, stdout = result
+    if return_code != 0:
+        raise CopilotListingError(f"{command} exited {return_code}")
     try:
-        return json.loads(result.stdout)
+        return json.loads(stdout)
     except ValueError:
         raise CopilotListingError(f"{command} returned unreadable output") from None
 
@@ -283,25 +280,35 @@ def _copilot_skills_for(ctx: SkillSourceContext) -> list[SkillSpec]:
         return incomplete("Copilot skills unavailable; see the host log for details.")
 
 
-def _with_copilot_mcp(original: Callable[[], list[ConfiguredMcpServer]], module: object) -> object:
-    @functools.wraps(original)
-    def configured_mcp_servers() -> list[ConfiguredMcpServer]:
-        return [*original(), *_listing_or_empty("MCP servers", copilot_mcp_servers)]
+def _with_copilot_mcp(original: Callable[[], list[McpServerSummary]], module: object) -> object:
+    """Add Copilot summaries to the inventory list only, not the probes, toggles or Pi sync."""
 
-    return configured_mcp_servers
+    @functools.wraps(original)
+    def discover_mcp_servers() -> list[McpServerSummary]:
+        copilot = _listing_or_empty("MCP servers", copilot_mcp_servers)
+        return [*original(), *(server.summary for server in copilot)]
+
+    return discover_mcp_servers
 
 
 def _with_copilot_plugins(
-    original: Callable[[], list[dict[str, object]]], module: object
+    original: Callable[[Collection[str]], list[dict[str, object]]], module: object
 ) -> object:
     @functools.wraps(original)
-    def discover_plugins() -> list[dict[str, object]]:
+    def discover_plugins(families: Collection[str] = ("claude",)) -> list[dict[str, object]]:
         from omnigent.host.plugins import MAX_PLUGINS
 
-        plugins = [*original(), *_listing_or_empty("plugins", copilot_plugin_rows)]
+        plugins = [*original(families)]
+        if COPILOT_FAMILY in families:
+            plugins.extend(_listing_or_empty("plugins", copilot_plugin_rows))
         return plugins[:MAX_PLUGINS]
 
     return discover_plugins
+
+
+def _is_home_scope(ctx: SkillSourceContext) -> bool:
+    """Whether the request lists the user's home, as Settings does, not a workspace or folder."""
+    return all(root == ctx.home for root in ctx.roots)
 
 
 def _with_copilot_skills(
@@ -309,7 +316,8 @@ def _with_copilot_skills(
 ) -> object:
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
-        if harness not in COPILOT_INVENTORY_HARNESSES:
+        # A workspace request keeps upstream's list, which the New Chat menu shows.
+        if harness not in COPILOT_INVENTORY_HARNESSES or not _is_home_scope(ctx):
             return original(ctx, harness)
         return _copilot_skills_for(ctx)
 
@@ -319,10 +327,10 @@ def _with_copilot_skills(
 register(
     Patch(
         "omnigent.host.mcp_inventory",
-        "configured_mcp_servers",
+        "discover_mcp_servers",
         _with_copilot_mcp,
-        "99b18ca01d8e996d",
-        "list the Copilot CLI's user MCP servers beside the other families",
+        "0f331f189f8b1d19",
+        "list the Copilot CLI's user MCP servers in the inventory list",
     )
 )
 register(
@@ -330,8 +338,8 @@ register(
         "omnigent.host.plugins",
         "discover_plugins",
         _with_copilot_plugins,
-        "980d5a89cedf182c",
-        "list the Copilot CLI's user plugins beside Claude's",
+        "5cd6001a1250141c",
+        "list the Copilot CLI's user plugins when the plugins request asks for them",
     )
 )
 register(

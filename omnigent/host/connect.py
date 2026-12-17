@@ -4912,7 +4912,12 @@ class HostProcess:
         from omnigent.host.plugins import discover_plugins
 
         try:
-            plugins = discover_plugins()
+            # A request that names no families gets Claude's, as an older server's request does.
+            plugins = (
+                discover_plugins(frame.families)
+                if frame.families is not None
+                else discover_plugins()
+            )
         except Exception:  # noqa: BLE001 — do not log host file contents
             return HostPluginsResultFrame(
                 request_id=frame.request_id, status="failed", error="plugin inventory failed"
