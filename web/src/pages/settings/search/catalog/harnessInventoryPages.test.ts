@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { HARNESS_SETTINGS, harnessInventoryPage, harnessRowEntries } from "./harnesses";
+import {
+  HARNESS_SETTINGS,
+  harnessInventoryPage,
+  harnessRowEntries,
+  hasMcpServerSwitch,
+} from "./harnesses";
 
 const COPILOT_SDK = { harness: "copilot", name: "GitHub Copilot", description: "" };
 const COPILOT_CLI = { harness: "acp:copilot-cli", name: "GitHub Copilot CLI", description: "" };
@@ -36,6 +41,14 @@ describe("harnessInventoryPage for the Copilot harnesses", () => {
   it("gives the Copilot MCP list no switch, since Copilot rows are read-only", () => {
     const page = pageFor(COPILOT_SDK);
     expect(Object.keys(page?.mcp.parts ?? {})).not.toContain("enabled");
+    expect(hasMcpServerSwitch(page!.mcp)).toBe(false);
+  });
+
+  it("gives Claude and Codex MCP lists their per-server switch", () => {
+    for (const harness of ["claude-native", "codex-native"]) {
+      const { detail } = harnessRowEntries({ harness, name: harness, description: "" });
+      expect(hasMcpServerSwitch(harnessInventoryPage(harness, detail)!.mcp)).toBe(true);
+    }
   });
 
   it("uses the page's own detail entry, so its tabs and plugin link point at it", () => {

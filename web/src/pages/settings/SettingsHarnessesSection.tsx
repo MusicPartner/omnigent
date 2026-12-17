@@ -1,4 +1,3 @@
-import { useHostDiskStatus } from "@/hooks/useHostDiskStatus";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -82,11 +81,13 @@ import {
 import { type SettingsControlProps, settingsControlProps } from "./search/settingsControl";
 import { useAcpHarnessIds, useHarnessLabels, useHarnessSetupSteps } from "@/lib/agentLabels";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
-import { FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
+import { FORK_ACP_ALWAYS_IDS, FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
 import {
   copilotCardLabel,
+  copilotSignInStatus,
   forkCredentialCopy,
   isCopilotAccountHarness,
+  type SignInStatus,
 } from "@/lib/forkCopilotAccount";
 import { ModelConnectionsSection } from "./ForkHarnessModelConnections";
 
@@ -172,13 +173,9 @@ export const SettingsHarnessesSection = () => {
     () => sortedHosts.filter((h) => h.status === "online"),
     [sortedHosts],
   );
-  const listedHost =
+  const selectedHost =
     onlineHosts.find((h) => h.host_id === selectedHostId) ?? onlineHosts[0] ?? null;
-  const { data: diskStatus } = useHostDiskStatus(listedHost?.host_id, listedHost);
-  const selectedHost = useMemo(
-    () => (listedHost ? { ...listedHost, disk_status: diskStatus } : null),
-    [listedHost, diskStatus],
-  );
+
   useRefreshHarnessAccounts(
     selectedHost?.host_id ?? null,
     canSetup && selectedHost?.harness_accounts_supported === true,
@@ -235,6 +232,7 @@ export const SettingsHarnessesSection = () => {
           builtinIds: acpHarnessIds,
           labels: harnessLabels,
           displayNames: FORK_ACP_DISPLAY_NAMES,
+          alwaysIds: FORK_ACP_ALWAYS_IDS,
         }),
       ].filter((row) => !curatedOut.has(row.harness)),
     [sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
@@ -582,6 +580,10 @@ function configuredAccountLabel(host: Host | null, harness: string): string | un
   return [account.email, account.plan].filter(Boolean).join(" · ") || undefined;
 }
 
+function hostSignInStatus(host: Host | null, harness: string): SignInStatus | null {
+  return copilotSignInStatus(harness, host?.harness_accounts?.[harnessAccountKey(harness)]);
+}
+
 function canSwitchHarnessAccount(host: Host | null, harness: string): boolean {
   if (host?.harness_login_supported !== true) return false;
   const accountKey = harnessAccountKey(harness);
@@ -607,15 +609,32 @@ function HarnessStatusText({
   configuredCredential,
   enhanced,
   unreported,
+  signIn,
 }: {
   status: ReturnType<typeof harnessStatus>;
   configuredCredential?: string;
   enhanced: boolean;
   /** The host's readiness report omits this row, such as an older host's. */
   unreported: boolean;
+  /** Copilot's status when the machine has no GitHub sign-in to report; replaces "Configured". */
+  signIn: SignInStatus | null;
 }) {
   if (unreported) {
-    return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
+    return <span className="text-xs text-muted-foreground">Not reported by this machine</span>;
+  }
+  if (status.ready && signIn) {
+    return (
+      <span
+        className={cn(
+          "text-xs",
+          signIn.tone === "warning"
+            ? "text-amber-600 dark:text-amber-500"
+            : "text-muted-foreground",
+        )}
+      >
+        {signIn.text}
+      </span>
+    );
   }
   if (status.ready) {
     return (
@@ -746,6 +765,7 @@ function HarnessCard({
               <HarnessStatusText
                 status={status}
                 unreported={unreported}
+                signIn={canSetup ? hostSignInStatus(host, entry.harness) : null}
                 enhanced={canSetup}
                 configuredCredential={
                   status.ready && canSetup
@@ -781,32 +801,43 @@ function HarnessCard({
       <p id={descriptionId} className="line-clamp-2 text-sm text-muted-foreground">
         {entry.description}
       </p>
-      {version && <HarnessVersionFooter version={version} />}
     </>
   );
+  // A row the host doesn't report has no installed version to show.
+  const footer = version && !unreported ? <HarnessVersionFooter version={version} /> : null;
   const className =
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
   // The grid cell wraps the card so search can reveal it; the card still fills the cell's height.
   return (
     <SettingsItem entry={card} className="grid">
       {opensDetail ? (
-        <Link
-          {...settingsControlProps(card, "open")}
-          aria-describedby={`${statusId} ${descriptionId}`}
-          to={`/settings/harnesses/${entry.harness}${status.ready ? "" : "?tab=settings"}`}
-          // Only cards that open a details page get the hover, so it reads as clickable.
+        // The footer's buttons sit beside the link, not inside it.
+        <div
           className={cn(
-            className,
-            "hover:border-foreground/20 hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+            "flex flex-col rounded-xl border border-border bg-card transition-colors",
+            // Only cards that open a details page get the hover, so it reads as clickable.
+            "hover:border-foreground/20 hover:bg-muted/50 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/50",
           )}
-          data-testid={`harness-card-${entry.harness}`}
-          componentId="settings.harnesses.open"
         >
-          {body}
-        </Link>
+          <Link
+            {...settingsControlProps(card, "open")}
+            aria-describedby={`${statusId} ${descriptionId}`}
+            to={`/settings/harnesses/${entry.harness}${status.ready ? "" : "?tab=settings"}`}
+            className={cn(
+              "flex flex-1 flex-col gap-2 rounded-xl p-4 focus-visible:outline-none",
+              footer && "pb-2",
+            )}
+            data-testid={`harness-card-${entry.harness}`}
+            componentId="settings.harnesses.open"
+          >
+            {body}
+          </Link>
+          {footer && <div className="px-4 pb-4">{footer}</div>}
+        </div>
       ) : (
         <div className={className} data-testid={`harness-card-${entry.harness}`}>
           {body}
+          {footer}
         </div>
       )}
     </SettingsItem>
@@ -865,7 +896,9 @@ function HarnessDetail({
   const forkCopy = host
     ? forkCredentialCopy({
         harness: entry.harness,
+        name: entry.name,
         kind: entry.kind,
+        installed: mode !== "install",
         account,
         machine: host.name,
         loginCommand,
@@ -898,6 +931,7 @@ function HarnessDetail({
             <HarnessStatusText
               status={status}
               unreported={rowUnreported(entry, host)}
+              signIn={canSetup ? hostSignInStatus(host, entry.harness) : null}
               enhanced={canSetup}
               configuredCredential={
                 status.ready && canSetup
@@ -930,7 +964,8 @@ function HarnessDetail({
         }
         details={forkCopy?.details}
         ready={status.ready}
-        warning={credentialProblem}
+        signIn={status.ready ? forkCopy?.status : undefined}
+        warning={credentialProblem || (status.ready && forkCopy?.status?.tone === "warning")}
         showStatus={canSetup}
         statusLabel={
           status.reason === "cli-unresponsive"
@@ -983,7 +1018,10 @@ function HarnessDetail({
   ) : null;
   // The host inventory covers these families' MCP servers, skills, and plugins. An ACP agent with
   // an inventory, such as Copilot CLI, also lists the MCP servers Omnigent passes it.
-  const inventoryPage = harnessInventoryPage(entry.harness, detail);
+  const inventoryPage = useMemo(
+    () => harnessInventoryPage(entry.harness, detail),
+    [entry.harness, detail],
+  );
   if (host && inventoryPage && (status.ready || canFix)) {
     return (
       <SettingsItem entry={detail}>
@@ -1073,8 +1111,13 @@ function AcpDetailTabs({
   defaultTab: "mcps" | "settings";
   settings: ReactNode;
 }) {
+  // `?tab=settings` (the grid card's gear) opens on Settings, as it does on an inventory page.
+  const [searchParams] = useSearchParams();
   return (
-    <Tabs defaultValue={defaultTab} className="mt-6">
+    <Tabs
+      defaultValue={searchParams.get("tab") === "settings" ? "settings" : defaultTab}
+      className="mt-6"
+    >
       <TabsList>
         <TabsTrigger value="mcps">MCP servers</TabsTrigger>
         <TabsTrigger value="settings">Settings</TabsTrigger>
@@ -1337,6 +1380,7 @@ function CredentialCard({
   description,
   details,
   ready,
+  signIn,
   warning,
   showStatus,
   statusLabel,
@@ -1347,6 +1391,8 @@ function CredentialCard({
   /** Further plain lines under the description, such as a Copilot model list. */
   details?: string[];
   ready: boolean;
+  /** Shown in place of "Configured" when the machine has no sign-in to report. */
+  signIn?: SignInStatus;
   warning: boolean;
   showStatus: boolean;
   statusLabel: string;
@@ -1389,10 +1435,14 @@ function CredentialCard({
         <span
           className={cn(
             "text-xs",
-            ready ? "text-green-600 dark:text-green-400" : "text-amber-600 dark:text-amber-500",
+            signIn?.tone === "neutral"
+              ? "text-muted-foreground"
+              : ready && !signIn
+                ? "text-green-600 dark:text-green-400"
+                : "text-amber-600 dark:text-amber-500",
           )}
         >
-          {ready ? "Configured" : statusLabel}
+          {signIn ? signIn.text : ready ? "Configured" : statusLabel}
         </span>
       ) : null}
     </>
