@@ -451,6 +451,12 @@ def _discover_archestra(gateway: _Gateway, target: GatewayTarget) -> Discovery:
         provider = _text(entry.get("provider")) or model.provider
         backing = _text(entry.get("id"), limit=128)
         endpoints = _strings(caps.get("supportedEndpoints")) or None
+        if (
+            endpoints is None
+            and provider == "azure"
+            and vendor_family(backing or model.id) == "anthropic"
+        ):
+            endpoints = ["/responses"]  # Claude on Microsoft Foundry answers over Responses only
         modalities = _strings(caps.get("inputModalities"))
         disabled = entry.get("isEnabled") is False or entry.get("available") is False
         models.append(
