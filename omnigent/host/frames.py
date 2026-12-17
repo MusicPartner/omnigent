@@ -24,7 +24,7 @@ import importlib.util
 import json
 import math
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from os import PathLike
@@ -1671,9 +1671,14 @@ class HostMcpServersResultFrame:
 
 @dataclass
 class HostPluginsFrame:
-    """Server → host: list installed Claude plugins."""
+    """Server → host: list installed plugins.
+
+    ``families`` names the plugin families to list (``claude``, ``copilot``). ``None``, which
+    an older server never sends, lists Claude's only.
+    """
 
     request_id: str
+    families: Sequence[str] | None = None
 
 
 @dataclass
@@ -2916,9 +2921,13 @@ def encode_host_frame(frame: HostFrame) -> str:
             }
         )
     if isinstance(frame, HostPluginsFrame):
-        return _encode_payload(
-            {"kind": HostFrameKind.PLUGINS.value, "request_id": frame.request_id}
-        )
+        plugins_request: dict[str, object] = {
+            "kind": HostFrameKind.PLUGINS.value,
+            "request_id": frame.request_id,
+        }
+        if frame.families is not None:
+            plugins_request["families"] = list(frame.families)
+        return _encode_payload(plugins_request)
     if isinstance(frame, HostPluginsResultFrame):
         return _encode_payload(
             {
@@ -3700,7 +3709,10 @@ def _decode_known_host_frame(
         case HostFrameKind.MCP_SERVERS_RESULT:
             return _decode_mcp_servers_result(msg)
         case HostFrameKind.PLUGINS:
-            return HostPluginsFrame(request_id=_required_str(msg, "request_id"))
+            return HostPluginsFrame(
+                request_id=_required_str(msg, "request_id"),
+                families=_plugin_families(msg),
+            )
         case HostFrameKind.PLUGINS_RESULT:
             return _decode_plugins_result(msg)
         case HostFrameKind.SKILL_CONTENT:
@@ -4670,6 +4682,14 @@ _PLUGIN_FIELDS = (
     "has_hooks",
     "has_commands",
 )
+
+
+def _plugin_families(msg: _JsonObject) -> list[str] | None:
+    """The plugin families a request names, or ``None`` when it names none (Claude only)."""
+    raw = msg.get("families")
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        return None
+    return list(raw)
 
 
 def _decode_plugins_result(msg: _JsonObject) -> HostPluginsResultFrame:

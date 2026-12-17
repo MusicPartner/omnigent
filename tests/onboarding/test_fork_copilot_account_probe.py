@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import sys
 from pathlib import Path
@@ -393,11 +394,112 @@ def test_credential_targets_are_empty_off_windows() -> None:
     assert probe.windows_credential_targets("https://github.com:*") == []
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="reads the Windows Credential Manager")
-def test_windows_credential_targets_lists_names_only() -> None:
-    targets = probe.windows_credential_targets("https://github.com:*")
+class _CredentialFunction:
+    """A ctypes-style function object: records ``argtypes`` and runs a Python body instead."""
 
-    assert isinstance(targets, list)
-    assert all(
-        isinstance(target, str) and target.startswith("https://github.com:") for target in targets
+    def __init__(self, body: Any) -> None:
+        self.body = body
+        self.argtypes: Any = None
+        self.restype: Any = None
+
+    def __call__(self, *args: Any) -> Any:
+        return self.body(self, *args)
+
+
+class _FakeCredentialManager:
+    """Stands in for advapi32. ``CredEnumerateW`` returns each name as a credential whose
+    secret blob pointer is never dereferenced, so only names can come back."""
+
+    def __init__(self, names: list[str], *, succeeds: bool = True) -> None:
+        self.names = names
+        self.succeeds = succeeds
+        self.freed: list[int] = []
+        self._keep: list[Any] = []
+        self.CredEnumerateW = _CredentialFunction(self._enumerate)
+        self.CredFree = _CredentialFunction(self._free)
+
+    def _enumerate(self, function: _CredentialFunction, _filter: str, _flags: int, count, entries):
+        if not self.succeeds:
+            return 0
+        # argtypes[3] is POINTER(entries type); walk down to the credential structure.
+        entries_type = function.argtypes[3]._type_
+        credential_type = entries_type._type_._type_
+        credentials = [credential_type(TargetName=name) for name in self.names]
+        pointers = (ctypes.POINTER(credential_type) * len(credentials))(
+            *[ctypes.pointer(credential) for credential in credentials]
+        )
+        self._keep.extend([credentials, pointers])
+        ctypes.c_void_p.from_address(ctypes.addressof(entries._obj)).value = ctypes.addressof(
+            pointers
+        )
+        count._obj.value = len(credentials)
+        return 1
+
+    def _free(self, _function: _CredentialFunction, _pointer: object) -> None:
+        self.freed.append(1)
+
+
+def _install_fake_credential_manager(
+    monkeypatch: pytest.MonkeyPatch, manager: _FakeCredentialManager, *, error: int = 0
+) -> None:
+    monkeypatch.setattr(probe.sys, "platform", "win32")
+    monkeypatch.setattr(
+        ctypes, "WinDLL", lambda _name, use_last_error=False: manager, raising=False
     )
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: error, raising=False)
+
+
+_GITHUB_TARGETS = [
+    "https://github.com:octo-cat.copilot-cli",
+    "https://github.com:second-login.copilot-cli",
+]
+
+
+def test_windows_credential_targets_lists_names_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    manager = _FakeCredentialManager(_GITHUB_TARGETS)
+    _install_fake_credential_manager(monkeypatch, manager)
+
+    assert probe.windows_credential_targets("https://github.com:*") == _GITHUB_TARGETS
+    assert len(manager.freed) == 1
+
+
+def test_an_empty_credential_store_lists_no_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    manager = _FakeCredentialManager([], succeeds=False)
+    # ERROR_NOT_FOUND (1168): the store has no entries matching the filter.
+    _install_fake_credential_manager(monkeypatch, manager, error=1168)
+
+    assert probe.windows_credential_targets("https://github.com:*") == []
+
+
+def test_other_credential_store_errors_are_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    manager = _FakeCredentialManager([], succeeds=False)
+    # ERROR_ACCESS_DENIED (5).
+    _install_fake_credential_manager(monkeypatch, manager, error=5)
+
+    with pytest.raises(OSError):
+        probe.windows_credential_targets("https://github.com:*")
+
+
+def test_long_provider_name_type_and_login_are_clipped(tmp_path: Path) -> None:
+    long_name = "n" * 300
+    long_type = "t" * 300
+    long_login = "u" * 300
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "apps.json",
+        {f"github.com:{long_login}": {"user": long_login, "oauth_token": SECRET_TOKEN}},
+    )
+    _write_json(
+        tmp_path / ".copilot" / "providers.json",
+        [{"name": long_name, "type": long_type, "baseUrl": "https://provider.example.test"}],
+    )
+    rows = _account(
+        environ={"XDG_CONFIG_HOME": str(xdg)}, home=tmp_path, list_targets=lambda _f: []
+    )["providers"]
+
+    labels = [row["label"] for row in rows]
+    assert f"GitHub account {'u' * 61}..." in labels
+    byok = next(row["label"] for row in rows if row["id"].startswith("byok:"))
+    assert byok.startswith(f"{'n' * 61}... · {'t' * 61}...")
+    assert all(len(label) < 200 for label in labels)
+    assert SECRET_TOKEN not in json.dumps(rows)

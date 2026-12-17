@@ -435,13 +435,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `configured_mcp_servers` | `copilot_inventory.py` | list the Copilot CLI's user MCP servers beside the other families |
+| `discover_mcp_servers` | `copilot_inventory.py` | list the Copilot CLI's user MCP servers in the inventory list |
 
 ## `omnigent.host.plugins`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `discover_plugins` | `copilot_inventory.py` | list the Copilot CLI's user plugins beside Claude's |
+| `discover_plugins` | `copilot_inventory.py` | list the Copilot CLI's user plugins when the plugins request asks for them |
 
 ## `omnigent.host.service`
 

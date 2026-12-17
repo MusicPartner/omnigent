@@ -17,6 +17,7 @@ from omnigent._fork import harness_startup_copilot as copilot_startup
 from omnigent.host import mcp_inventory
 from omnigent.host import plugins as host_plugins
 from omnigent.host import skills as host_skills
+from omnigent.inner import _proc
 from omnigent.server.routes.plugins import PluginsResponse
 from omnigent.spec.skill_sources import SkillSourceContext
 from omnigent.spec.types import SkillSpec
@@ -30,39 +31,70 @@ SECRET_VALUES = (
     "example-env-secret",
     "/home/example",
 )
+HANG = object()
 
 
 def _fixture_text(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-class FakeCli:
-    """Stand-in for ``subprocess.run`` keyed by the listing's arguments.
+class FakeProcess:
+    """Stands in for ``subprocess.Popen``: it finishes with a return code and stdout, or hangs
+    until the listing kills its process tree."""
 
-    Each value is ``(return code, stdout)`` or an exception to raise.
+    pid = 4242
+
+    def __init__(self, return_code: int, stdout: str, *, hangs: bool) -> None:
+        self.returncode: int | None = return_code
+        self.stdout = stdout
+        self.hangs = hangs
+        self.killed = False
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        if self.hangs and not self.killed:
+            raise subprocess.TimeoutExpired("copilot", timeout or 0)
+        return self.stdout, ""
+
+
+class FakeCli:
+    """Stand-in for ``subprocess.Popen`` keyed by the listing's arguments.
+
+    Each value is ``(return code, stdout)``, :data:`HANG`, or an exception to raise.
     """
 
     def __init__(self, outputs: dict[tuple[str, ...], Any]) -> None:
         self.outputs = outputs
         self.calls: list[tuple[tuple[str, ...], dict[str, Any]]] = []
+        self.processes: list[FakeProcess] = []
 
-    def __call__(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def __call__(self, argv: list[str], **kwargs: Any) -> FakeProcess:
         key = tuple(argv[1:-1])
         self.calls.append((key, kwargs))
         outcome = self.outputs[key]
         if isinstance(outcome, BaseException):
             raise outcome
-        return_code, stdout = outcome
-        return subprocess.CompletedProcess(argv, return_code, stdout, "")
+        process = (
+            FakeProcess(0, "", hangs=True)
+            if outcome is HANG
+            else FakeProcess(outcome[0], outcome[1], hangs=False)
+        )
+        self.processes.append(process)
+        return process
 
 
 @pytest.fixture
 def cli(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[tuple[str, ...], Any]], FakeCli]:
-    """Install a :class:`FakeCli` as the process runner for the listing module."""
+    """Install a :class:`FakeCli` as the process starter; kills are recorded, not sent."""
 
     def install(outputs: dict[tuple[str, ...], Any]) -> FakeCli:
         fake = FakeCli(outputs)
-        monkeypatch.setattr(subprocess, "run", fake)
+        monkeypatch.setattr(subprocess, "Popen", fake)
+
+        def kill_tree(process: FakeProcess) -> None:
+            process.killed = True
+
+        monkeypatch.setattr(_proc, "terminate_tree", lambda _process, **_kw: None)
+        monkeypatch.setattr(_proc, "kill_tree", kill_tree)
         return fake
 
     return install
@@ -147,14 +179,17 @@ def test_plugin_rows_still_report_when_server_attribution_fails(cli) -> None:
 @pytest.mark.parametrize(
     ("outcome", "reason"),
     [
-        (subprocess.TimeoutExpired(cmd="copilot", timeout=10), "timed out after 10s"),
+        (HANG, "did not finish within 0.05s"),
         ((2, "not json"), "exited 2"),
         ((0, "not json"), "returned unreadable output"),
         ((0, "[]"), "returned unreadable output"),
     ],
-    ids=["timeout", "exit-code", "not-json", "wrong-shape"],
+    ids=["deadline", "exit-code", "not-json", "wrong-shape"],
 )
-def test_failed_mcp_listing_gives_a_plain_reason(cli, outcome: Any, reason: str) -> None:
+def test_failed_mcp_listing_gives_a_plain_reason(
+    cli, monkeypatch: pytest.MonkeyPatch, outcome: Any, reason: str
+) -> None:
+    monkeypatch.setattr(inventory, "COPILOT_LISTING_TIMEOUT_S", 0.05)
     cli({("mcp", "list"): outcome})
 
     with pytest.raises(inventory.CopilotListingError) as caught:
@@ -164,10 +199,22 @@ def test_failed_mcp_listing_gives_a_plain_reason(cli, outcome: Any, reason: str)
     assert "`copilot mcp list`" in str(caught.value)
 
 
+def test_a_listing_that_misses_its_deadline_has_its_process_tree_stopped(
+    cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(inventory, "COPILOT_LISTING_TIMEOUT_S", 0.05)
+    fake = cli({("skill", "list"): HANG})
+
+    with pytest.raises(inventory.CopilotListingError):
+        inventory.copilot_skill_specs(EXECUTABLE, "all")
+
+    assert [process.killed for process in fake.processes] == [True]
+
+
 def test_missing_cli_gives_a_plain_reason_without_a_traceback(cli) -> None:
     cli({("skill", "list"): FileNotFoundError("no such file")})
 
-    with pytest.raises(inventory.CopilotListingError, match="could not be run"):
+    with pytest.raises(inventory.CopilotListingError, match="could not run"):
         inventory.copilot_skill_specs(EXECUTABLE, "all")
 
 
@@ -181,7 +228,6 @@ def test_listing_runs_with_privacy_switches_from_an_empty_directory(cli) -> None
     assert kwargs["env"]["COPILOT_AUTO_UPDATE"] == "false"
     assert kwargs["env"]["COPILOT_TELEMETRY_DISABLED"] == "true"
     assert kwargs["stdin"] == subprocess.DEVNULL
-    assert kwargs["timeout"] == inventory.COPILOT_LISTING_TIMEOUT_S
     assert kwargs["cwd"] != str(Path.home())
 
 
@@ -262,6 +308,45 @@ def test_skill_wrapper_reports_a_failed_listing_as_a_warning(
     assert warnings == ["Copilot skills unavailable: `copilot skill list` exited 1."]
 
 
+def test_skill_wrapper_answers_the_home_request_for_copilot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: None)
+    upstream_calls: list[str | None] = []
+
+    def original(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
+        upstream_calls.append(harness)
+        return []
+
+    wrapped = inventory._with_copilot_skills(original, None)
+    home_ctx = SkillSourceContext(
+        roots=(tmp_path,), home=tmp_path, skills_filter="all", bundle_dir=None
+    )
+
+    wrapped(home_ctx, "copilot")
+
+    assert upstream_calls == []
+
+
+def test_skill_wrapper_leaves_a_workspace_request_to_upstream(tmp_path: Path) -> None:
+    """The New Chat composer asks for the workspace's skills; the Copilot wrapper keeps out."""
+    workspace = tmp_path / "workspace"
+    expected = [SkillSpec(name="workspace-skill", description="from the repo", content="")]
+    calls: list[str | None] = []
+
+    def original(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
+        calls.append(harness)
+        return expected
+
+    wrapped = inventory._with_copilot_skills(original, None)
+    ctx = SkillSourceContext(
+        roots=(workspace,), home=tmp_path, skills_filter="all", bundle_dir=None
+    )
+
+    assert wrapped(ctx, "copilot") is expected
+    assert calls == ["copilot"]
+
+
 def test_skill_wrapper_leaves_other_harnesses_to_the_folder_walk(tmp_path: Path) -> None:
     calls: list[str | None] = []
     expected = [SkillSpec(name="walked", description="from a folder", content="")]
@@ -280,24 +365,66 @@ def test_skill_wrapper_leaves_other_harnesses_to_the_folder_walk(tmp_path: Path)
 def test_mcp_wrapper_keeps_other_families_when_the_cli_fails(
     monkeypatch: pytest.MonkeyPatch, cli
 ) -> None:
-    upstream = [mcp_inventory.ConfiguredMcpServer({"name": "claude-one", "harness": "claude"}, {})]
+    monkeypatch.setattr(inventory, "COPILOT_LISTING_TIMEOUT_S", 0.05)
+    upstream = [{"name": "claude-one", "harness": "claude", "transport": "stdio", "scope": "user"}]
     wrapped = inventory._with_copilot_mcp(lambda: list(upstream), None)
     monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
-    cli({("mcp", "list"): subprocess.TimeoutExpired(cmd="copilot", timeout=10)})
+    cli({("mcp", "list"): HANG})
 
     assert wrapped() == upstream
 
     cli(_healthy_outputs())
-    names = [server.summary["name"] for server in wrapped()]
+    names = [summary["name"] for summary in wrapped()]
     assert names == ["claude-one", "docs-http", "notes-stdio", "plugin-http"]
+
+
+def test_probe_and_toggle_paths_never_start_the_copilot_cli(
+    monkeypatch: pytest.MonkeyPatch, cli, tmp_path: Path
+) -> None:
+    """Pi sync, the MCP tool probe and the toggles read ``configured_mcp_servers``: no Copilot."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    fake = cli(_healthy_outputs())
+    monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
+
+    assert not [
+        s for s in mcp_inventory.configured_mcp_servers() if s.summary["harness"] == "copilot"
+    ]
+    assert fake.calls == []
+
+    summaries = mcp_inventory.discover_mcp_servers()
+    assert {s["name"] for s in summaries if s["harness"] == "copilot"} == {
+        "docs-http",
+        "notes-stdio",
+        "plugin-http",
+    }
 
 
 def test_plugin_wrapper_caps_the_combined_list(monkeypatch: pytest.MonkeyPatch) -> None:
     upstream = [{"name": f"claude-{index}"} for index in range(host_plugins.MAX_PLUGINS)]
-    wrapped = inventory._with_copilot_plugins(lambda: list(upstream), None)
+    wrapped = inventory._with_copilot_plugins(lambda families: list(upstream), None)
     monkeypatch.setattr(inventory, "_listing_or_empty", lambda what, read: [{"name": "copilot"}])
 
-    plugins = wrapped()
+    plugins = wrapped(("claude", "copilot"))
 
     assert len(plugins) == host_plugins.MAX_PLUGINS
     assert plugins[-1] == {"name": f"claude-{host_plugins.MAX_PLUGINS - 1}"}
+
+
+def test_plugin_wrapper_lists_copilot_rows_only_when_the_request_names_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def upstream(families: Any) -> list[dict[str, object]]:
+        return [{"name": "claude-one"}] if "claude" in families else []
+
+    wrapped = inventory._with_copilot_plugins(upstream, None)
+    listed: list[str] = []
+
+    def listing(what: str, read: Any) -> list[dict[str, object]]:
+        listed.append(what)
+        return [{"name": "copilot-one"}]
+
+    monkeypatch.setattr(inventory, "_listing_or_empty", listing)
+
+    assert wrapped() == [{"name": "claude-one"}]
+    assert wrapped(["copilot"]) == [{"name": "copilot-one"}]
+    assert listed == ["plugins"]

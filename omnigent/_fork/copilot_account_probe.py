@@ -39,6 +39,8 @@ _STORE_FILTER = _STORE_PREFIX + "*"
 _ERROR_NOT_FOUND = 1168
 _MAX_PROVIDERS_BYTES = 256 * 1024
 _NOT_PASSTHROUGH = "passthrough cannot use it"
+# Longest name, type or login shown in a label; a providers.json name can be arbitrarily long.
+_MAX_LABEL_TEXT = 64
 
 TargetLister = Callable[[str], list[str]]
 
@@ -187,6 +189,13 @@ def _named_entries(data: object) -> list[tuple[str | None, dict[str, Any]]]:
     return [(name, entry) for name, entry in raw if isinstance(entry, dict)]
 
 
+def _clip(text: str) -> str:
+    """*text* shortened to the label bound, with ``...`` marking the cut."""
+    if len(text) <= _MAX_LABEL_TEXT:
+        return text
+    return text[: _MAX_LABEL_TEXT - 3] + "..."
+
+
 def _first_text(entry: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = entry.get(key)
@@ -205,8 +214,9 @@ def _byok_rows(path: Path) -> list[dict[str, str]]:
         return []
     rows: list[dict[str, str]] = []
     for position, (key_name, entry) in enumerate(_named_entries(data)):
-        name = _first_text(entry, ("name",)) or key_name
+        name = _clip(_first_text(entry, ("name",)) or key_name or "")
         provider_type = _first_text(entry, ("type", "providerType", "provider_type"))
+        provider_type = _clip(provider_type) if provider_type else None
         base_url = _first_text(entry, ("baseUrl", "base_url", "baseURL", "url", "endpoint"))
         host = _host_of(base_url) if base_url else None
         key_set = _first_text(entry, ("apiKey", "bearerToken", "api_key", "key")) is not None
@@ -244,7 +254,7 @@ def copilot_account(
         rows.append(
             {
                 "id": f"github:{file_name}",
-                "label": f"GitHub account {login}" if login else "GitHub sign-in",
+                "label": f"GitHub account {_clip(login)}" if login else "GitHub sign-in",
                 "auth_type": file_name,
             }
         )
@@ -252,7 +262,7 @@ def copilot_account(
         rows.append(
             {
                 "id": f"github:credential-store:{login}",
-                "label": f"GitHub account {login}",
+                "label": f"GitHub account {_clip(login)}",
                 "auth_type": f"credential store, {_NOT_PASSTHROUGH}",
             }
         )

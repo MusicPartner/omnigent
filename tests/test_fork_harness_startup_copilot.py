@@ -188,3 +188,74 @@ async def test_route_answers_200_for_copilot_harnesses(
     body = response.json()
     assert body["command_source"] == "default"
     assert body["command"] == expected_command
+
+
+def test_copilot_cli_reports_the_relay_name_it_offers(copilot_env):
+    result = startup.describe_harness_startup("acp:copilot-cli")
+
+    assert result.session_mcp_servers == ["omnigent"]
+
+
+def test_copilot_cli_entry_that_opts_out_of_the_relay_offers_none(copilot_env):
+    _configure_copilot_cli(copilot_env.config, "copilot --acp")
+    copilot_env.config["acp"]["agents"][0]["omnigent_mcp"] = False
+
+    result = startup.describe_harness_startup("acp:copilot-cli")
+
+    assert result.session_mcp_servers == []
+
+
+def _route_app(registry) -> FastAPI:
+    app = FastAPI()
+    app.include_router(
+        route.create_harness_startup_router(registry, SimpleNamespace(), auth_provider=None),
+        prefix="/v1",
+    )
+    return app
+
+
+@pytest.mark.asyncio
+async def test_route_passes_an_acp_slug_only_this_server_lacks_to_the_host(monkeypatch):
+    """A slug only the host defines still reaches the host, not the server's config."""
+    monkeypatch.setattr(route, "resolve_host_owner", lambda **_: None)
+
+    def unexpected_server_lookup(harness: str) -> bool:
+        raise AssertionError("the server must not resolve acp: slugs against its own config")
+
+    monkeypatch.setattr(route, "launch_settings_supported", unexpected_server_lookup)
+    host_answer = startup.HarnessStartup(
+        command="host-only-agent", resolved_path=None, command_source="config", arg_count=0
+    )
+    sent: list[str] = []
+
+    def answer_from_host(conn, _text: str) -> None:
+        sent.append(_text)
+        next(iter(conn.pending_harness_startup.values())).set_result(host_answer)
+
+    conn = SimpleNamespace(
+        hello=SimpleNamespace(capabilities=[CAP_HARNESS_STARTUP]), pending_harness_startup={}
+    )
+    registry = SimpleNamespace(get=lambda host_id: conn, send_text=answer_from_host)
+    transport = httpx.ASGITransport(app=_route_app(registry))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(f"/v1/hosts/{HOST_ID}/harnesses/acp:host-only-agent/startup")
+
+    assert response.status_code == 200
+    assert response.json()["command"] == "host-only-agent"
+    assert len(sent) == 1 and "acp:host-only-agent" in sent[0]
+
+
+@pytest.mark.asyncio
+async def test_route_rejects_a_malformed_acp_slug_without_asking_the_host(monkeypatch):
+    monkeypatch.setattr(route, "resolve_host_owner", lambda **_: None)
+    conn = SimpleNamespace(
+        hello=SimpleNamespace(capabilities=[CAP_HARNESS_STARTUP]), pending_harness_startup={}
+    )
+    sent: list[str] = []
+    registry = SimpleNamespace(get=lambda host_id: conn, send_text=lambda c, t: sent.append(t))
+    transport = httpx.ASGITransport(app=_route_app(registry))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(f"/v1/hosts/{HOST_ID}/harnesses/acp:Not_A_Slug/startup")
+
+    assert response.status_code == 404
+    assert sent == []
