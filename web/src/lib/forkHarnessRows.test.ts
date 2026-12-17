@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { Host } from "@/hooks/useHosts";
-import { buildAcpHarnessRows } from "@/lib/harnessRows";
+import { buildAcpHarnessRows, rowUnreported } from "@/lib/harnessRows";
 
-import { COPILOT_SDK_ROW, FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "./forkHarnessRows";
+import {
+  COPILOT_SDK_ROW,
+  FORK_ACP_ALWAYS_IDS,
+  FORK_ACP_DISPLAY_NAMES,
+  FORK_GRID_ROWS,
+} from "./forkHarnessRows";
 
 describe("fork grid rows", () => {
   it("adds the Copilot SDK as an SDK row on the main grid", () => {
@@ -30,5 +35,24 @@ describe("fork ACP display names", () => {
     expect(rows.map((row) => [row.harness, row.name])).toEqual([
       ["acp:copilot-cli", "GitHub Copilot CLI"],
     ]);
+  });
+
+  it("lists the Copilot CLI for a host that predates it, to show it as not reported", () => {
+    const olderHost: Host = {
+      host_id: "h1",
+      name: "Workstation",
+      owner: "u",
+      status: "online",
+      configured_harnesses: {},
+    };
+    const rows = buildAcpHarnessRows({
+      hosts: [olderHost],
+      builtinIds: new Set(),
+      labels: {},
+      displayNames: FORK_ACP_DISPLAY_NAMES,
+      alwaysIds: FORK_ACP_ALWAYS_IDS,
+    });
+    expect(rows.map((row) => row.harness)).toEqual(["acp:copilot-cli"]);
+    expect(rowUnreported(rows[0], olderHost)).toBe(true);
   });
 });

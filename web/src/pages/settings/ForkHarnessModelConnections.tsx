@@ -10,7 +10,9 @@ import {
   connectionModeCopy,
   connectionServesCopilot,
   isCopilotAccountHarness,
+  passthroughCredentialNote,
 } from "@/lib/forkCopilotAccount";
+import { cn } from "@/lib/utils";
 
 function SectionHeading() {
   return (
@@ -33,22 +35,39 @@ function CopilotModelConnections({ harness, host }: { harness: string; host: Hos
   if (isPending) return <StatusLine text="Loading model connections…" />;
   const serving = data.filter(connectionServesCopilot);
   if (serving.length === 0) return <StatusLine text="No model connections serve Copilot." />;
+  const passthroughNote = serving.some((connection) =>
+    connection.passthrough_families.includes("copilot"),
+  )
+    ? passthroughCredentialNote(account)
+    : null;
   return (
     <section className="mt-6 flex flex-col gap-2">
       <SectionHeading />
       <ul className="flex flex-col gap-2">
-        {serving.map((connection) => (
-          <li
-            key={connection.id}
-            className="flex flex-col gap-0.5 rounded-xl border border-border p-3"
-          >
-            <span className="text-ui font-medium">{connection.name}</span>
-            <span className="text-xs text-muted-foreground">
-              {connectionModeCopy(connection, account, host.name)}
-            </span>
-          </li>
-        ))}
+        {serving.map((connection) => {
+          const mode = connectionModeCopy(connection, account, host.name);
+          return (
+            <li
+              key={connection.id}
+              className={cn(
+                "flex flex-col gap-0.5 rounded-xl border p-3",
+                mode.warning ? "border-amber-500/30 bg-amber-500/10" : "border-border",
+              )}
+            >
+              <span className="text-ui font-medium">{connection.name}</span>
+              <span
+                className={cn(
+                  "text-xs",
+                  mode.warning ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+                )}
+              >
+                {mode.text}
+              </span>
+            </li>
+          );
+        })}
       </ul>
+      {passthroughNote && <p className="text-xs text-muted-foreground">{passthroughNote}</p>}
     </section>
   );
 }

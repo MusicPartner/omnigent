@@ -20,3 +20,6 @@ export const FORK_GRID_ROWS: readonly HarnessRow[] = [COPILOT_SDK_ROW];
 export const FORK_ACP_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "acp:copilot-cli": "GitHub Copilot CLI",
 };
+
+/** ACP agents that always have a row: an older host that doesn't report one shows it as such. */
+export const FORK_ACP_ALWAYS_IDS: readonly string[] = Object.keys(FORK_ACP_DISPLAY_NAMES);

@@ -322,6 +322,11 @@ export type McpServerListEntry = SettingsEntry & {
   readonly parts: Readonly<Record<"enabled", string>>;
 };
 
+/** Whether an MCP list entry has its per-server switch part. */
+export function hasMcpServerSwitch(entry: SettingsEntry): entry is McpServerListEntry {
+  return entry.parts?.enabled !== undefined;
+}
+
 export function isInventoryPageHarness(harness: string): harness is InventoryPageHarnessId {
   return (INVENTORY_PAGE_HARNESSES as readonly string[]).includes(harness);
 }

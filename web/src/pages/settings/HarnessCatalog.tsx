@@ -16,7 +16,7 @@ import {
   type HarnessSkillEntry,
   INVENTORY_COUNT_SEPARATOR,
   INVENTORY_KIND_LABELS,
-  type McpServerListEntry,
+  hasMcpServerSwitch,
   isSkillPageHarness,
   SKILL_PAGE_FAMILIES,
   type SkillPageHarnessId,
@@ -635,7 +635,7 @@ const SKILL_MARKDOWN_COMPONENTS: Components = {
 
 function McpList({
   host,
-  entry: listEntry,
+  entry,
   servers,
   unavailableReason,
 }: {
@@ -645,7 +645,6 @@ function McpList({
   servers: InventoryMcpServer[];
   unavailableReason?: string;
 }) {
-  const entry = listEntry as McpServerListEntry;
   const [expanded, setExpanded] = useState<string[]>([]);
   const [supported, setSupported] = useState(true);
   if (servers.length === 0) return <Notice>No MCPs found.</Notice>;
@@ -654,7 +653,7 @@ function McpList({
     return (
       <>
         {unavailableReason && <Notice>{unavailableReason}</Notice>}
-        <SettingsDataRegion entry={listEntry} region="listed">
+        <SettingsDataRegion entry={entry} region="listed">
           <ul className="flex flex-col gap-2">
             {servers.map((server) => (
               <McpFallbackRow key={server.id} host={host} entry={entry} server={server} />
@@ -671,7 +670,7 @@ function McpList({
       onValueChange={setExpanded}
       className="flex flex-col rounded-xl border border-border"
     >
-      <SettingsDataRegion entry={listEntry} region="servers" className="contents">
+      <SettingsDataRegion entry={entry} region="servers" className="contents">
         {servers.map((server) => (
           <div key={server.id} data-settings-region-row className="not-last:border-b">
             <McpRow
@@ -695,13 +694,18 @@ function McpSwitch({
   enabled,
   mutation,
 }: {
-  entry: McpServerListEntry;
+  entry: SettingsEntry;
   server: InventoryMcpServer;
   enabled: boolean | null | undefined;
   mutation: ReturnType<typeof useSetMcpServerEnabled>;
 }) {
   const harness = server.harness;
-  if ((harness !== "claude" && harness !== "codex") || enabled === null || enabled === undefined)
+  if (
+    !hasMcpServerSwitch(entry) ||
+    (harness !== "claude" && harness !== "codex") ||
+    enabled === null ||
+    enabled === undefined
+  )
     return null;
   return (
     <Tooltip>
@@ -745,7 +749,7 @@ function McpFallbackRow({
   server,
 }: {
   host: Host;
-  entry: McpServerListEntry;
+  entry: SettingsEntry;
   server: InventoryMcpServer;
 }) {
   const { mutation, enabled } = useMcpEnabledState(host.host_id, server);
@@ -787,7 +791,7 @@ function McpRow({
   onDisabled,
 }: {
   host: Host;
-  entry: McpServerListEntry;
+  entry: SettingsEntry;
   server: InventoryMcpServer;
   expanded: boolean;
   onUnavailable: () => void;

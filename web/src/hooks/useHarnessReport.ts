@@ -26,16 +26,19 @@ export function useHarnessReport(hostId: string | null, enabled: boolean, checkL
     enabled: enabled && hostId !== null,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
+    // The installed report stays up while the latest check loads, but never another host's.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === hostId ? previous : undefined,
   });
 }
 
 /** Update one harness on a host, then refresh that host's report. */
-export function useUpdateHarness(hostId: string) {
+export function useUpdateHarness() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ harness, force }: { harness: string; force: boolean }) =>
+    mutationFn: ({ hostId, harness, force }: { hostId: string; harness: string; force: boolean }) =>
       updateHarnessOnHost(hostId, harness, force),
-    onSuccess: (outcome) => {
+    onSuccess: (outcome, { hostId }) => {
       if (outcome.kind === "updated") {
         void queryClient.invalidateQueries({ queryKey: harnessReportQueryKey(hostId) });
       }
@@ -67,28 +70,39 @@ export interface HarnessVersions {
  * the report, and its refusal or failure is kept per harness.
  */
 export function useHarnessVersions(hostId: string | null, enabled: boolean): HarnessVersions {
-  const [checkLatest, setCheckLatest] = useState(false);
+  // The check, a refused update and a failure belong to the host they ran on, not to the page.
+  const [checkedHostId, setCheckedHostId] = useState<string | null>(null);
+  const checkLatest = hostId !== null && checkedHostId === hostId;
   const report = useHarnessReport(hostId, enabled, checkLatest);
-  const update = useUpdateHarness(hostId ?? "");
-  const [busy, setBusy] = useState<{ harness: string; runningSessions: number | null } | null>(
-    null,
-  );
-  const [failure, setFailure] = useState<{ harness: string; message: string } | null>(null);
+  const update = useUpdateHarness();
+  const [busy, setBusy] = useState<{
+    hostId: string;
+    harness: string;
+    runningSessions: number | null;
+  } | null>(null);
+  const [failure, setFailure] = useState<{
+    hostId: string;
+    harness: string;
+    message: string;
+  } | null>(null);
 
   const rows: HarnessReportRow[] = report.data?.harnesses ?? [];
   const hidden = report.isSuccess && report.data === null;
   const failedLookups = rows.filter((row) => row.latest_error !== null).length;
 
   const attemptUpdate = (harness: string, force: boolean) => {
+    if (hostId === null) return;
     setFailure(null);
     update.mutate(
-      { harness, force },
+      { hostId, harness, force },
       {
         onSuccess: (outcome) =>
           setBusy(
-            outcome.kind === "busy" ? { harness, runningSessions: outcome.runningSessions } : null,
+            outcome.kind === "busy"
+              ? { hostId, harness, runningSessions: outcome.runningSessions }
+              : null,
           ),
-        onError: (error) => setFailure({ harness, message: error.message }),
+        onError: (error) => setFailure({ hostId, harness, message: error.message }),
       },
     );
   };
@@ -97,11 +111,14 @@ export function useHarnessVersions(hostId: string | null, enabled: boolean): Har
     const id = reportIdForHarness(harness);
     const row = rows.find((candidate) => candidate.harness === id);
     if (row === undefined) return null;
+    const busyHere = busy?.hostId === hostId && busy.harness === id ? busy : null;
+    const failureHere = failure?.hostId === hostId && failure.harness === id ? failure : null;
     return {
       row,
-      updating: update.isPending && update.variables?.harness === id,
-      busy: busy?.harness === id ? { runningSessions: busy.runningSessions } : null,
-      failure: failure?.harness === id ? failure.message : null,
+      updating:
+        update.isPending && update.variables?.hostId === hostId && update.variables.harness === id,
+      busy: busyHere ? { runningSessions: busyHere.runningSessions } : null,
+      failure: failureHere ? failureHere.message : null,
       onUpdate: () => attemptUpdate(id, false),
       onUpdateAnyway: () => attemptUpdate(id, true),
     };
@@ -126,7 +143,7 @@ export function useHarnessVersions(hostId: string | null, enabled: boolean): Har
     checkWarning,
     checkForUpdates: () => {
       if (checkLatest) void report.refetch();
-      else setCheckLatest(true);
+      else setCheckedHostId(hostId);
     },
     forHarness,
   };

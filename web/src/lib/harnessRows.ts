@@ -35,20 +35,26 @@ export function advertisedAcpSlugs(host: Pick<Host, "configured_harnesses">): st
 /**
  * The ACP rows to list: each builtin ACP CLI id the server declares, then each `acp:<slug>` any
  * online host reports. Offline hosts add none. `labels` gives builtin rows their catalog label;
- * `displayNames` overrides a row's name by its harness id.
+ * `displayNames` overrides a row's name by its harness id; `alwaysIds` lists agents that always
+ * have a row, so a host that predates them shows them as not reported.
  */
 export function buildAcpHarnessRows({
   hosts,
   builtinIds,
   labels,
   displayNames = {},
+  alwaysIds = [],
 }: {
   hosts: readonly Host[];
   builtinIds: ReadonlySet<string>;
   labels: Readonly<Record<string, string>>;
   displayNames?: Readonly<Record<string, string>>;
+  alwaysIds?: readonly string[];
 }): HarnessRow[] {
-  const harnesses = new Set<string>([...builtinIds].filter((id) => !id.startsWith(ACP_PREFIX)));
+  const harnesses = new Set<string>([
+    ...[...builtinIds].filter((id) => !id.startsWith(ACP_PREFIX)),
+    ...alwaysIds,
+  ]);
   for (const host of hosts) {
     if (host.status !== "online") continue;
     for (const slug of advertisedAcpSlugs(host)) harnesses.add(`${ACP_PREFIX}${slug}`);

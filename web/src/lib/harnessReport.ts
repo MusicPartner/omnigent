@@ -59,7 +59,7 @@ export function reportIdForHarness(harness: string): string {
 
 /** The footer state of one installed harness; `missing` harnesses have no footer. */
 export type HarnessVersionState =
-  "not-checked" | "below-minimum" | "current" | "newer" | "check-failed";
+  "not-checked" | "below-minimum" | "current" | "newer" | "check-failed" | "unknown";
 
 /** The right-hand status of a footer. `pill` gives the attention treatment. */
 export interface HarnessVersionRight {
@@ -101,6 +101,15 @@ export function harnessVersionStatus(row: HarnessReportRow): HarnessVersionStatu
         icon: "warning",
         pill: true,
       },
+    };
+  }
+  // Without a readable installed version there is nothing to compare, so it is neither supported nor latest.
+  if (row.status === "unknown") {
+    return {
+      state: "unknown",
+      installed,
+      tooltip: `${installed}${minimumPart} · could not be compared`,
+      right: { text: "Unknown", tone: "muted", icon: null, pill: false },
     };
   }
   const checkedAt = row.latest_checked_at ?? null;

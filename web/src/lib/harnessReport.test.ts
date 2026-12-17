@@ -120,6 +120,26 @@ describe("harnessVersionStatus, one case per footer state", () => {
     ).toBe("below-minimum");
   });
 
+  it("an installed version that could not be read is unknown, neither Supported nor Latest", () => {
+    const unreadable = {
+      status: "unknown",
+      installed_version: null,
+      minimum_version: null,
+    } as const;
+    const unchecked = harnessVersionStatus(row(unreadable));
+    expect(unchecked).toEqual({
+      state: "unknown",
+      installed: "Installed version unknown",
+      tooltip: "Installed version unknown · could not be compared",
+      right: { text: "Unknown", tone: "muted", icon: null, pill: false },
+    });
+    // A completed check with a latest version doesn't make an unreadable version current.
+    const checked = harnessVersionStatus(
+      row({ ...unreadable, latest_version: "2.1.349", latest_checked_at: CHECKED_AT }),
+    );
+    expect(checked?.right.text).toBe("Unknown");
+  });
+
   it("has no footer for a harness that is not installed", () => {
     expect(harnessVersionStatus(row({ status: "missing", installed_version: null }))).toBeNull();
   });
