@@ -79,6 +79,18 @@ def _is_absolute(original: Any, module: Any) -> Any:
     return windows_filesystem.wrap_is_absolute_request(original, module)
 
 
+def _confined_target(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.wrap_target(original, module)
+
+
+def _confined_stat(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_filesystem
+
+    return windows_filesystem.wrap_stat(original, module)
+
+
 def _validate_relative(original: Any, module: Any) -> Any:
     # The host workspace validator's rule: refuse a drive, share or root, then use '/'.
     from omnigent._fork.windows_path_fixes import _workspace_relative_path
@@ -309,6 +321,24 @@ register(
         _read_regular_file_beneath,
         "7a4ad9edf28bf0fc",
         "read through held no-follow handles; Windows lacks dir_fd",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "CallerProcessFilesystem._target",
+        _confined_target,
+        "afd3a1c84dd95c3b",
+        "list and search a relative path at its location inside the root, refusing a junction out",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "CallerProcessFilesystem.stat",
+        _confined_stat,
+        "aa8d49b114c9e459",
+        "refuse to stat a relative path whose location escapes the root through a junction",
     )
 )
 register(

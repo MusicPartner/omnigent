@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import functools
 from collections.abc import Callable
 from pathlib import PureWindowsPath
 from typing import Any
@@ -49,6 +50,7 @@ def server_birth(module: Any, pid: int, *, created_before: float | None = None) 
 def wrap_terminate_pid(module: Any, original: Callable[..., None]) -> Callable[..., None]:
     """Stop a verified Windows server process tree instead of signalling the pid."""
 
+    @functools.wraps(original)
     def _terminate_pid(pid: int, *, created_before: float | None = None) -> None:
         from omnigent import _platform
 
@@ -82,6 +84,7 @@ def wrap_terminate_pid(module: Any, original: Callable[..., None]) -> Callable[.
 def wrap_stop_local_server(original: Callable[..., None]) -> Callable[..., None]:
     """Mark the pidfile-tracked stop so its pid is pinned to the pidfile's age."""
 
+    @functools.wraps(original)
     def stop_local_omnigent_server(*args: Any, **kwargs: Any) -> None:
         from omnigent import _platform
 
@@ -106,6 +109,7 @@ def wrap_stop_local_server_and_daemon(
     server and any orphan are stopped. Elsewhere *original* runs unchanged.
     """
 
+    @functools.wraps(original)
     def _stop_local_server_and_daemon(*args: Any, **kwargs: Any) -> bool:
         if not module.IS_WINDOWS:
             return original(*args, **kwargs)

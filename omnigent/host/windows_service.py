@@ -83,9 +83,11 @@ class RunKey:
 
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_APPROVED_RUN_KEY_PATH) as key:
-                return bytes(winreg.QueryValueEx(key, name)[0])
+                value = winreg.QueryValueEx(key, name)[0]
         except FileNotFoundError:
             return None
+        # Only REG_BINARY is an approval; bytes(5) of a REG_DWORD would read as 5 zero bytes.
+        return value if isinstance(value, bytes) else None
 
     def set_approval(self, name: str, state: bytes) -> None:
         winreg = _winreg()

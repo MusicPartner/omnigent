@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-389 patches on 156 upstream modules.
+393 patches on 157 upstream modules.
 
 ## `omnigent._platform`
 
@@ -852,6 +852,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_python_script_command` | `windows_os_env.py` | remember the script so a local Windows probe can run by argv |
 | `_run_os_env_async` | `windows_os_env.py` | run marked filesystem probes by argv on Windows |
 | `read_regular_file_beneath` | `windows_os_env.py` | read through held no-follow handles; Windows lacks dir_fd |
+| `CallerProcessFilesystem._target` | `windows_os_env.py` | list and search a relative path at its location inside the root, refusing a junction out |
+| `CallerProcessFilesystem.stat` | `windows_os_env.py` | refuse to stat a relative path whose location escapes the root through a junction |
 
 ## `omnigent.runner.git_providers.azure_devops`
 
@@ -918,6 +920,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `serve_tunnel` | `server_sessions.py` | drain a runner whose primary session was deleted instead of idling for an hour |
+
+## `omnigent.runtime.agent_cache`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `AgentCache._resolve_cache_root` | `windows_path_fixes.py` | keep a racing \\?\ prefix off the memoized agent cache root |
+| `AgentCache._cache_path` | `windows_path_fixes.py` | accept the \\?\ spelling of an agent's own cache path, still refusing a redirect |
 
 ## `omnigent.runtime.filesystem_registry`
 

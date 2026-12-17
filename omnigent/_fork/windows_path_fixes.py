@@ -48,6 +48,18 @@ def _native_worktree_list(original: Any, module: Any) -> Any:
     return _fixes().wrap_native_worktree_list(original)
 
 
+def _agent_cache_root(original: Any, module: Any) -> Any:
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_resolve_cache_root(original)
+
+
+def _agent_cache_path(original: Any, module: Any) -> Any:
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_cache_path(original)
+
+
 def _workspace_relative_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -79,6 +91,20 @@ def _spa_static_get_response(original: Any, module: Any) -> Any:
 
 
 _PATCHES = [
+    (
+        "omnigent.runtime.agent_cache",
+        "AgentCache._resolve_cache_root",
+        _agent_cache_root,
+        "3a4a1b8648c1b8fb",
+        "keep a racing \\\\?\\ prefix off the memoized agent cache root",
+    ),
+    (
+        "omnigent.runtime.agent_cache",
+        "AgentCache._cache_path",
+        _agent_cache_path,
+        "885abbb3a9296b35",
+        "accept the \\\\?\\ spelling of an agent's own cache path, still refusing a redirect",
+    ),
     (
         "omnigent.server.app",
         "_SPAStaticFiles.get_response",

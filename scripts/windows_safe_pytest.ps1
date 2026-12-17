@@ -195,6 +195,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/host/test_fork_workspace_windows.py',
     'tests/host/test_windows_daemon_locks.py',
     'tests/host/test_windows_service.py',
+    'tests/host/test_windows_local_server_shutdown.py',
     'tests/terminals/test_file_staging_windows.py',
     'tests/server/routes/test_terminal_files_route_fork.py',
     'tests/dev/test_prepare_checkout.py',
