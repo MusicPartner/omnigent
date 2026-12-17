@@ -7,6 +7,7 @@ import pytest
 from omnigent.gateway_models import (
     default_model_for,
     is_cheap_tier,
+    match_offered_model,
     model_families,
     models_for_family,
     suited_harnesses,
@@ -97,3 +98,47 @@ def test_each_family_gets_its_own_default() -> None:
     # No marked default for Codex: its first model.
     assert default_model_for(models, "codex") == {"id": "gpt-6-luna"}
     assert default_model_for([{"id": "claude-haiku-5"}], "codex") is None
+
+
+_CLAUDE_OFFERED = [
+    {"id": "anthropic:claude-haiku-5-5", "anthropic_id": "claude-haiku-5-5", "default": True},
+    {"id": "anthropic:claude-opus-4-1", "anthropic_id": "claude-opus-4-1"},
+    {"id": "anthropic:claude-opus-5-5", "anthropic_id": "claude-opus-5-5"},
+    {"id": "anthropic:claude-sonnet-5-5", "anthropic_id": "claude-sonnet-5-5"},
+]
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        ("anthropic:claude-opus-5-5", "anthropic:claude-opus-5-5"),  # stored id
+        ("claude-opus-5-5", "anthropic:claude-opus-5-5"),  # bare name
+        ("github-copilot:claude-sonnet-5-5", "anthropic:claude-sonnet-5-5"),  # other prefix
+        ("opus", "anthropic:claude-opus-5-5"),  # alias: newest of the family
+        ("opus[1m]", "anthropic:claude-opus-5-5"),  # Claude Code's context suffix
+        ("Sonnet", "anthropic:claude-sonnet-5-5"),
+        ("haiku", "anthropic:claude-haiku-5-5"),
+        ("fable", None),  # the connection offers no Fable
+        ("gpt-6-luna", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_match_offered_model_finds_the_entry_a_session_names(
+    requested: str | None, expected: str | None
+) -> None:
+    picked = match_offered_model(_CLAUDE_OFFERED, requested)
+    assert (picked["id"] if picked else None) == expected
+
+
+def test_a_claude_alias_prefers_the_family_default_over_the_newest() -> None:
+    offered = [
+        {"id": "claude-opus-4-1", "default": True},
+        {"id": "claude-opus-5-5"},
+    ]
+    assert match_offered_model(offered, "opus") == {"id": "claude-opus-4-1", "default": True}
+
+
+def test_a_bare_codex_name_matches_its_prefixed_entry() -> None:
+    offered = [{"id": "openai:gpt-6-luna"}, {"id": "openai:gpt-6-astra"}]
+    assert match_offered_model(offered, "gpt-6-astra") == {"id": "openai:gpt-6-astra"}

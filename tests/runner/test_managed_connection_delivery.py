@@ -19,6 +19,7 @@ from omnigent.runner.managed_connection_delivery import (
     claude_settings_env,
     codex_config_overrides,
     codex_env,
+    codex_model_entry,
     fetch_managed_connection,
     pin_claude_settings_env,
 )
@@ -257,3 +258,35 @@ def test_claude_model_pick_matches_stored_or_bare_id_and_delivers_the_bare_name(
     assert claude_model_for(connection, "claude-sonnet-5") == "claude-sonnet-5"
     assert claude_model_for(connection, "other") == "claude-haiku-5-5"
     assert claude_model_for(connection, None) == "claude-haiku-5-5"
+
+
+def test_a_claude_alias_runs_that_family_not_the_connection_default(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    connection = DeliveredConnection(
+        CID,
+        "https://gateway.example.com/v1/model-router",
+        KEY,
+        (
+            {
+                "id": "anthropic:claude-haiku-5-5",
+                "anthropic_id": "claude-haiku-5-5",
+                "default": True,
+            },
+            {"id": "anthropic:claude-opus-5-5", "anthropic_id": "claude-opus-5-5"},
+        ),
+        "https://gateway.example.com/v1/anthropic",
+    )
+    assert claude_model_for(connection, "opus") == "claude-opus-5-5"
+    assert not caplog.records
+    with caplog.at_level("WARNING"):
+        assert claude_model_for(connection, "fable") == "claude-haiku-5-5"
+    assert "'fable' is not offered" in caplog.text
+
+
+def test_a_bare_codex_model_name_picks_the_offered_entry(caplog: pytest.LogCaptureFixture) -> None:
+    connection = _connection(({"id": "openai:gpt-6-luna"}, {"id": "openai:gpt-6-astra"}))
+    assert codex_model_entry(connection, "gpt-6-astra") == {"id": "openai:gpt-6-astra"}
+    with caplog.at_level("WARNING"):
+        assert codex_model_entry(connection, "gpt-9") == {"id": "openai:gpt-6-luna"}
+    assert "'gpt-9' is not offered" in caplog.text

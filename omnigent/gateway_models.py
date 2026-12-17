@@ -193,3 +193,51 @@ def default_model_for(models: Sequence[Mapping[str, Any]], family: str) -> dict[
     """
     offered = models_for_family(models, family)
     return next((m for m in offered if m.get("default")), offered[0] if offered else None)
+
+
+# Claude Code's model aliases: a picker or agent spec names the family, not a version.
+_CLAUDE_ALIASES = frozenset({"opus", "sonnet", "haiku", "fable"})
+
+
+def _spellings(entry: Mapping[str, Any]) -> list[str]:
+    return [str(entry[key]) for key in ("id", "anthropic_id") if entry.get(key)]
+
+
+def _version_key(entry: Mapping[str, Any]) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", backing_name(_spellings(entry)[-1])))
+
+
+def match_offered_model(
+    offered: Sequence[Mapping[str, Any]], requested: str | None
+) -> dict[str, Any] | None:
+    """The offered entry *requested* names, or ``None`` when the connection does not offer it.
+
+    Matches the stored id, then the same model under another prefix (``claude-opus-5-5`` for
+    ``anthropic:claude-opus-5-5``), then a Claude alias (``opus``) to that family's default
+    entry, else its newest version.
+
+    :param offered: The entries offered to one harness family.
+    :param requested: The session's model, e.g. ``"opus"`` or ``"openai:gpt-6-luna"``.
+    """
+    if not requested or not requested.strip():
+        return None
+    wanted = requested.strip()
+    for entry in offered:
+        if wanted in _spellings(entry):
+            return dict(entry)
+    bare = backing_name(wanted).lower()
+    for entry in offered:
+        if bare in {backing_name(spelling).lower() for spelling in _spellings(entry)}:
+            return dict(entry)
+    alias = bare.split("[", 1)[0]  # Claude Code writes a context suffix, e.g. "opus[1m]"
+    if alias not in _CLAUDE_ALIASES:
+        return None
+    family = [
+        entry
+        for entry in offered
+        if any(backing_name(s).lower().startswith(f"claude-{alias}") for s in _spellings(entry))
+    ]
+    if not family:
+        return None
+    default = next((entry for entry in family if entry.get("default")), None)
+    return dict(default or max(family, key=_version_key))

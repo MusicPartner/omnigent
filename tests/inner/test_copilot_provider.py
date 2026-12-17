@@ -244,3 +244,23 @@ def test_a_routed_copilot_cli_agent_drops_other_spellings_on_windows(
 def test_an_unrouted_copilot_cli_agent_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PROVIDER_ENV, raising=False)
     assert _acp("copilot --acp", {"PATH": "/bin"}) == {"PATH": "/bin"}
+
+
+def test_the_model_matches_the_connection_under_another_spelling(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = copilot_provider.CopilotProvider(
+        "https://gateway.example.test/v1",
+        "key",
+        (
+            {"id": "github-copilot:claude-haiku-5-5", "default": True},
+            {"id": "github-copilot:claude-sonnet-5-5"},
+        ),
+    )
+    assert provider.model("claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
+    assert provider.model("sonnet") == "github-copilot:claude-sonnet-5-5"
+    assert provider.model("github-copilot:claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
+    assert not caplog.records
+    with caplog.at_level("WARNING"):
+        assert provider.model("gpt-9") == "github-copilot:claude-haiku-5-5"
+    assert "'gpt-9' is not offered" in caplog.text

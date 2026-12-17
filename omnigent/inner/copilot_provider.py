@@ -17,12 +17,16 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from omnigent.gateway_models import match_offered_model
 from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
+
+_logger = logging.getLogger(__name__)
 
 PROVIDER_ENV = "OMNIGENT_COPILOT_PROVIDER"
 KEY_ENV = "OMNIGENT_MANAGED_CONNECTION_KEY"
@@ -60,11 +64,21 @@ class CopilotProvider:
 
         :param requested: The session's model, e.g. ``"gpt-4o"``, or ``None``.
         """
-        ids = [str(entry["id"]) for entry in self.models]
-        if requested and (not ids or requested in ids):
+        if requested and not self.models:
             return requested
+        picked = match_offered_model(self.models, requested)
+        if picked is not None:
+            return str(picked["id"])
+        ids = [str(entry["id"]) for entry in self.models]
         default = next((str(m["id"]) for m in self.models if m.get("default")), None)
-        return default or (ids[0] if ids else None)
+        fallback = default or (ids[0] if ids else None)
+        if requested and fallback and requested != fallback:
+            _logger.warning(
+                "model %r is not offered by the project's connection; the session runs %r",
+                requested,
+                fallback,
+            )
+        return fallback
 
     def _entry(self, model: str | None) -> Mapping[str, Any]:
         return next((m for m in self.models if m.get("id") == model), {})

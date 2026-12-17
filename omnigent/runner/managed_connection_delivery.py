@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping, Sequence
@@ -49,6 +50,7 @@ from omnigent.gateway_models import (
     PASSTHROUGH_KEY_MISSING,
     backing_name,
     default_model_for,
+    match_offered_model,
     models_for_family,
     vendor_family,
     wire_api_for,
@@ -68,6 +70,8 @@ CODEX_PROVIDER_ID = "omnigent_managed"
 
 _TIMEOUT_S = 15.0
 _HOST_TOKEN_HEADER = "X-Omnigent-Host-Token"
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -290,17 +294,28 @@ def _model_id(connection: DeliveredConnection) -> str | None:
     return _claude_name(model) if model else None
 
 
+def _warn_unoffered(requested: str | None, fallback: str | None) -> None:
+    """Say when a session asked for a model the connection does not offer and runs another."""
+    if requested and fallback and requested != fallback:
+        _logger.warning(
+            "model %r is not offered by the project's connection; the session runs %r",
+            requested,
+            fallback,
+        )
+
+
 def claude_model_for(connection: DeliveredConnection, requested: str | None) -> str | None:
     """The Claude model a session runs: *requested* when offered, else the connection's default.
 
     :param connection: The fetched connection.
     :param requested: The session's model, e.g. from the agent spec, or ``None``.
     """
-    # The picker offers the stored id; the gateway takes the delivered name.
-    for model in models_for_family(connection.models, "claude"):
-        if requested and requested in (model["id"], _claude_name(model)):
-            return _claude_name(model)
-    return _model_id(connection)
+    picked = match_offered_model(models_for_family(connection.models, "claude"), requested)
+    if picked is not None:
+        return _claude_name(picked)
+    fallback = _model_id(connection)
+    _warn_unoffered(requested, fallback)
+    return fallback
 
 
 def claude_custom_headers(connection: DeliveredConnection) -> str:
@@ -461,9 +476,12 @@ def codex_model_entry(
     connection: DeliveredConnection, model_pick: str | None
 ) -> dict[str, Any] | None:
     """The Codex model entry a session runs: *model_pick* when offered, else the default."""
-    offered = models_for_family(connection.models, "codex")
-    picked = next((m for m in offered if m.get("id") == model_pick), None)
-    return picked or connection.default_model("codex")
+    picked = match_offered_model(models_for_family(connection.models, "codex"), model_pick)
+    if picked is not None:
+        return picked
+    fallback = connection.default_model("codex")
+    _warn_unoffered(model_pick, str(fallback["id"]) if fallback else None)
+    return fallback
 
 
 def codex_model_name(connection: DeliveredConnection, model: Mapping[str, Any]) -> str:
