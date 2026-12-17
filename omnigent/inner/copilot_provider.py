@@ -15,15 +15,17 @@ that CLI takes a provider key.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import logging
 import os
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import AsyncGenerator, Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from omnigent.gateway_models import match_offered_model
+from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
 
 _logger = logging.getLogger(__name__)
@@ -38,6 +40,9 @@ _CLI_PROVIDER_PREFIX = "COPILOT_PROVIDER_"
 _CLI_PROVIDERS_CONFIG = "COPILOT_PROVIDERS_CONFIG"
 # The harness reads this to build its Databricks gateway transport.
 _GATEWAY_ENV = "HARNESS_COPILOT_GATEWAY"
+# Executor attributes: the model the next spawn should run, and the one the live agent runs.
+_WANTED_MODEL_ATTR = "_copilot_wanted_model"
+_SPAWNED_MODEL_ATTR = "_copilot_spawned_model"
 
 
 class CopilotProviderError(RuntimeError):
@@ -222,25 +227,79 @@ def wrap_build_copilot_executor(original: Callable[[], Any]) -> Callable[[], Any
     return build
 
 
+def _routed_provider(executor: Any) -> CopilotProvider | None:
+    """The session's provider when *executor* drives the Copilot CLI, else ``None``."""
+    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
+
+    command = getattr(getattr(executor, "_config", None), "command", "")
+    return provider_from_env(os.environ) if is_copilot_command(command) else None
+
+
 def wrap_acp_spawn_env(
     original: Callable[[Any], dict[str, str]],
 ) -> Callable[[Any], dict[str, str]]:
-    """Point a Copilot CLI agent at the session's provider, when it has one."""
-    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
+    """Point a Copilot CLI agent at the session's provider, when it has one.
+
+    The CLI starts on the model the turn asked for (see :func:`wrap_acp_run_turn`).
+    """
 
     @functools.wraps(original)
     def _build_spawn_env(self: Any) -> dict[str, str]:
         env = original(self)
-        command = getattr(getattr(self, "_config", None), "command", "")
-        provider = provider_from_env(os.environ) if is_copilot_command(command) else None
+        provider = _routed_provider(self)
         # The handoff itself never reaches the agent; the CLI gets only its own provider variables.
         remove_env_names(env, [KEY_ENV, PROVIDER_ENV])
         if provider is None:
             return env
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
-        # The connection's default; the session's model picker can switch within its models.
-        set_env_values(env, cli_provider_env(provider, provider.model(None)))
+        model = getattr(self, _WANTED_MODEL_ATTR, None) or provider.model(None)
+        setattr(self, _SPAWNED_MODEL_ATTR, model)
+        set_env_values(env, cli_provider_env(provider, model))
         return env
 
     return _build_spawn_env
+
+
+def wrap_acp_run_turn(
+    original: Callable[..., AsyncGenerator[Any, None]],
+) -> Callable[..., AsyncGenerator[Any, None]]:
+    """Run each turn of a routed Copilot CLI agent on the connection model it asked for.
+
+    With ``COPILOT_PROVIDER_*`` the CLI knows only the model in its environment, so a
+    turn that asks for another connection model restarts the agent on that model; the
+    conversation is replayed into the new ACP session.
+    """
+
+    @functools.wraps(original)
+    async def _run_turn(
+        self: Any,
+        messages: list[Any],
+        tools: list[Any],
+        system_prompt: str,
+        config: ExecutorConfig | None = None,
+    ) -> AsyncGenerator[Any, None]:
+        provider = _routed_provider(self)
+        if provider is not None:
+            agent = self._config
+            pick = (config.model if config else None) or agent.default_model or agent.model
+            model = provider.model(pick)
+            setattr(self, _WANTED_MODEL_ATTR, model)
+            proc = getattr(self, "_proc", None)
+            running = proc is not None and proc.returncode is None
+            if running and getattr(self, _SPAWNED_MODEL_ATTR, model) != model:
+                _logger.info("restarting the Copilot CLI agent on model %r", model)
+                await self.close()
+                # close() drops the Omnigent tool relay the old cache still names.
+                self._mcp = type(self._mcp)(label=agent.name)
+                self._active_model = None
+            if config is not None:
+                config = dataclasses.replace(config, model=model)
+        turn = original(self, messages, tools, system_prompt, config)
+        try:
+            async for event in turn:
+                yield event
+        finally:
+            await turn.aclose()
+
+    return _run_turn

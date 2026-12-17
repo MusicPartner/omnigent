@@ -21,6 +21,7 @@ from omnigent.inner.copilot_provider import (
     sdk_provider_config,
     take_provider,
 )
+from omnigent.inner.executor import ExecutorConfig
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 
 KEY = "sk-fixture-1234567890"
@@ -244,6 +245,96 @@ def test_a_routed_copilot_cli_agent_drops_other_spellings_on_windows(
 def test_an_unrouted_copilot_cli_agent_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PROVIDER_ENV, raising=False)
     assert _acp("copilot --acp", {"PATH": "/bin"}) == {"PATH": "/bin"}
+
+
+class _FakeCliExecutor:
+    """The parts of the ACP executor the run-turn wrapper touches."""
+
+    class _Mcp:
+        def __init__(self, label: str = "") -> None:
+            self.label = label
+
+    def __init__(self) -> None:
+        self._config = SimpleNamespace(
+            command="copilot --acp", name="Copilot", model=None, default_model=None
+        )
+        self._proc: SimpleNamespace | None = None
+        self._active_model: str | None = None
+        self._mcp = self._Mcp()
+        self.spawned: list[str] = []
+        self.seen_models: list[str | None] = []
+        self.closed = 0
+        self._spawn_env = copilot_provider.wrap_acp_spawn_env(lambda _self: {})
+
+    async def close(self) -> None:
+        self.closed += 1
+        self._proc = None
+
+    async def _original_run_turn(self, messages, tools, system_prompt, config=None):
+        if self._proc is None:
+            self.spawned.append(self._spawn_env(self).get("COPILOT_MODEL", ""))
+            self._proc = SimpleNamespace(returncode=None)
+        self.seen_models.append(config.model if config else None)
+        yield "done"
+
+    async def turn(self, model: str | None) -> None:
+        run_turn = copilot_provider.wrap_acp_run_turn(type(self)._original_run_turn)
+        config = ExecutorConfig(model=model)
+        _ = [event async for event in run_turn(self, [], [], "", config)]
+
+
+_CONNECTION_MODELS = (
+    {"id": "azure:gpt-6.2-sol"},
+    {"id": "openai:gpt-6.2-sol", "default": True},
+)
+
+
+async def test_a_routed_copilot_cli_agent_starts_on_the_requested_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in provider_handoff_env(BASE_URL, KEY, _CONNECTION_MODELS).items():
+        monkeypatch.setenv(name, value)
+    agent = _FakeCliExecutor()
+    await agent.turn("azure:gpt-6.2-sol")
+    assert agent.spawned == ["azure:gpt-6.2-sol"]
+    assert agent.seen_models == ["azure:gpt-6.2-sol"]
+
+
+async def test_an_unoffered_model_runs_the_connection_default_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    for name, value in provider_handoff_env(BASE_URL, KEY, _CONNECTION_MODELS).items():
+        monkeypatch.setenv(name, value)
+    agent = _FakeCliExecutor()
+    with caplog.at_level("WARNING"):
+        await agent.turn("gpt-9")
+    assert agent.spawned == ["openai:gpt-6.2-sol"]
+    # The executor is not asked to switch to a model the agent cannot run.
+    assert agent.seen_models == ["openai:gpt-6.2-sol"]
+    assert "'gpt-9' is not offered" in caplog.text
+
+
+async def test_a_model_change_restarts_the_agent_on_the_new_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in provider_handoff_env(BASE_URL, KEY, _CONNECTION_MODELS).items():
+        monkeypatch.setenv(name, value)
+    agent = _FakeCliExecutor()
+    await agent.turn("azure:gpt-6.2-sol")
+    await agent.turn("azure:gpt-6.2-sol")
+    assert (agent.closed, agent.spawned) == (0, ["azure:gpt-6.2-sol"])
+    first_mcp = agent._mcp
+    await agent.turn("openai:gpt-6.2-sol")
+    assert (agent.closed, agent.spawned[-1]) == (1, "openai:gpt-6.2-sol")
+    assert agent._mcp is not first_mcp
+
+
+async def test_an_unrouted_copilot_cli_turn_is_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(PROVIDER_ENV, raising=False)
+    agent = _FakeCliExecutor()
+    await agent.turn("anything")
+    assert agent.seen_models == ["anything"]
+    assert agent.closed == 0
 
 
 def test_the_model_matches_the_connection_under_another_spelling(
