@@ -1,0 +1,85 @@
+/** Harness rows for the Settings Harnesses page: the ACP agents an online host reports. */
+import type { Host } from "@/hooks/useHosts";
+import { capitalizeAgentName } from "@/lib/agentLabels";
+
+const ACP_PREFIX = "acp:";
+// What the server accepts as an ACP agent name (see `advertised_acp_slugs`).
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_SLUG_LENGTH = 48;
+
+export const ACP_AGENT_DESCRIPTION = "An agent that runs over the Agent Client Protocol (ACP).";
+
+/** One harness row: its readiness key on a host, and the text its card and page show. */
+export interface HarnessRow {
+  /** The readiness and install key, such as `claude-native`, `grok` or `acp:<slug>`. */
+  harness: string;
+  name: string;
+  description: string;
+  /** Icon key: the agent name the composer's icon map knows the row by. */
+  agentName: string;
+  /** `native` for a built-in CLI, `sdk` for an SDK harness, `acp` for an ACP agent. */
+  kind: "native" | "sdk" | "acp";
+}
+
+/** The valid ACP slugs among a host's readiness keys, sorted. Invalid keys are ignored. */
+export function advertisedAcpSlugs(host: Pick<Host, "configured_harnesses">): string[] {
+  const slugs = new Set<string>();
+  for (const key of Object.keys(host.configured_harnesses ?? {})) {
+    if (!key.startsWith(ACP_PREFIX)) continue;
+    const slug = key.slice(ACP_PREFIX.length);
+    if (slug.length <= MAX_SLUG_LENGTH && SLUG_PATTERN.test(slug)) slugs.add(slug);
+  }
+  return [...slugs].sort();
+}
+
+/**
+ * The ACP rows to list: each builtin ACP CLI id the server declares, then each `acp:<slug>` any
+ * online host reports. Offline hosts add none. `labels` gives builtin rows their catalog label;
+ * `displayNames` overrides a row's name by its harness id.
+ */
+export function buildAcpHarnessRows({
+  hosts,
+  builtinIds,
+  labels,
+  displayNames = {},
+}: {
+  hosts: readonly Host[];
+  builtinIds: ReadonlySet<string>;
+  labels: Readonly<Record<string, string>>;
+  displayNames?: Readonly<Record<string, string>>;
+}): HarnessRow[] {
+  const harnesses = new Set<string>([...builtinIds].filter((id) => !id.startsWith(ACP_PREFIX)));
+  for (const host of hosts) {
+    if (host.status !== "online") continue;
+    for (const slug of advertisedAcpSlugs(host)) harnesses.add(`${ACP_PREFIX}${slug}`);
+  }
+  return [...harnesses].sort().map((harness) => ({
+    harness,
+    name:
+      displayNames[harness] ??
+      labels[harness] ??
+      capitalizeAgentName(harness.replace(ACP_PREFIX, "")),
+    description: ACP_AGENT_DESCRIPTION,
+    agentName: harness,
+    kind: "acp" as const,
+  }));
+}
+
+/**
+ * Whether the host's readiness report includes *harness*. A host that omits it (an older host,
+ * or one that does not offer the agent) has no status to show for the row.
+ */
+export function hostReportsHarness(harness: string, host: Host | null): boolean {
+  return !!host?.configured_harnesses && harness in host.configured_harnesses;
+}
+
+/**
+ * Whether *row*'s status cannot be shown on *host*: a non-native row the host does not report.
+ * Native rows keep their existing neutral status, so an older host shows no false warning.
+ */
+export function rowUnreported(
+  row: Pick<HarnessRow, "harness" | "kind">,
+  host: Host | null,
+): boolean {
+  return row.kind !== "native" && host !== null && !hostReportsHarness(row.harness, host);
+}

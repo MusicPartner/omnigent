@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+
+import type { Host } from "@/hooks/useHosts";
+
+import {
+  ACP_AGENT_DESCRIPTION,
+  advertisedAcpSlugs,
+  buildAcpHarnessRows,
+  hostReportsHarness,
+  rowUnreported,
+} from "./harnessRows";
+
+function host(patch: Partial<Host>): Host {
+  return {
+    host_id: "host-a",
+    name: "Workstation",
+    status: "online",
+    configured_harnesses: {},
+    ...patch,
+  } as Host;
+}
+
+describe("advertisedAcpSlugs", () => {
+  it("keeps valid acp:<slug> keys, sorted, and drops the rest", () => {
+    const slugs = advertisedAcpSlugs(
+      host({
+        configured_harnesses: {
+          "acp:zed-agent": true,
+          "acp:copilot-cli": true,
+          "acp:../escape": true,
+          "acp:Bad_Name": true,
+          "acp:": true,
+          claude: true,
+        },
+      }),
+    );
+    expect(slugs).toEqual(["copilot-cli", "zed-agent"]);
+  });
+
+  it("returns nothing for a host without a readiness report", () => {
+    expect(advertisedAcpSlugs(host({ configured_harnesses: undefined }))).toEqual([]);
+  });
+});
+
+describe("buildAcpHarnessRows", () => {
+  it("lists builtin rows with their label, and each online host's acp agent once", () => {
+    const rows = buildAcpHarnessRows({
+      hosts: [
+        host({ host_id: "a", configured_harnesses: { "acp:copilot-cli": true } }),
+        host({
+          host_id: "b",
+          configured_harnesses: { "acp:copilot-cli": true, "acp:kilo-code": true },
+        }),
+      ],
+      builtinIds: new Set(["grok", "jcode"]),
+      labels: { grok: "Grok Build", jcode: "Jcode" },
+    });
+    expect(rows.map((row) => [row.harness, row.name, row.kind])).toEqual([
+      ["acp:copilot-cli", "Copilot-cli", "acp"],
+      ["acp:kilo-code", "Kilo-code", "acp"],
+      ["grok", "Grok Build", "acp"],
+      ["jcode", "Jcode", "acp"],
+    ]);
+    expect(rows.every((row) => row.description === ACP_AGENT_DESCRIPTION)).toBe(true);
+  });
+
+  it("adds no acp agent from an offline host", () => {
+    const rows = buildAcpHarnessRows({
+      hosts: [host({ status: "offline", configured_harnesses: { "acp:zed-agent": true } })],
+      builtinIds: new Set(),
+      labels: {},
+    });
+    expect(rows).toEqual([]);
+  });
+
+  it("uses the display name override for a harness id", () => {
+    const rows = buildAcpHarnessRows({
+      hosts: [host({ configured_harnesses: { "acp:copilot-cli": true } })],
+      builtinIds: new Set(),
+      labels: {},
+      displayNames: { "acp:copilot-cli": "GitHub Copilot CLI" },
+    });
+    expect(rows[0]?.name).toBe("GitHub Copilot CLI");
+  });
+
+  it("drops a builtin id that is spelled as an acp key, which the host lists separately", () => {
+    const rows = buildAcpHarnessRows({
+      hosts: [],
+      builtinIds: new Set(["acp:grok", "grok"]),
+      labels: {},
+    });
+    expect(rows.map((row) => row.harness)).toEqual(["grok"]);
+  });
+});
+
+describe("hostReportsHarness and rowUnreported", () => {
+  it("treats a missing key or a missing report as not reported", () => {
+    expect(hostReportsHarness("grok", host({ configured_harnesses: { grok: "needs-auth" } }))).toBe(
+      true,
+    );
+    expect(hostReportsHarness("grok", host({ configured_harnesses: {} }))).toBe(false);
+    expect(hostReportsHarness("grok", host({ configured_harnesses: undefined }))).toBe(false);
+    expect(hostReportsHarness("grok", null)).toBe(false);
+  });
+
+  it("never marks a native row unreported, so an older host keeps its neutral status", () => {
+    expect(rowUnreported({ harness: "claude-native", kind: "native" }, host({}))).toBe(false);
+  });
+
+  it("marks a non-native row unreported only when a host is selected and omits it", () => {
+    expect(rowUnreported({ harness: "grok", kind: "acp" }, host({}))).toBe(true);
+    expect(rowUnreported({ harness: "copilot", kind: "sdk" }, host({}))).toBe(true);
+    expect(rowUnreported({ harness: "grok", kind: "acp" }, null)).toBe(false);
+  });
+});

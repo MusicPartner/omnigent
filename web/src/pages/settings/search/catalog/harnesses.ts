@@ -117,36 +117,50 @@ function fixDialogPresence<const Opener extends FixOpener>(opener: Opener) {
  * A harness's card on the Harnesses page. Its link is named by the card's content, which shows
  * the harness's status, so the link carries only its id, not a name of its own.
  */
+/**
+ * A harness's entry key: its id with `:` replaced, since a settings hash splits on `:`. Native ids
+ * are unchanged, and `acp:grok` becomes `acp-grok`.
+ */
+function harnessEntryKey(harness: string): string {
+  return harness.replaceAll(":", "-");
+}
+
+/**
+ * A harness's card on the Harnesses page. Built for any harness the host reports, native or
+ * not, such as a builtin ACP agent or a user-configured `acp:<slug>` agent.
+ */
+export function harnessCardEntry(harness: string, name: string, description: string) {
+  return settingsEntry({
+    id: `harness-${harnessEntryKey(harness)}`,
+    section: "harnesses",
+    label: name,
+    description,
+    keywords: ["harness", "agent"],
+    parts: {
+      open: name,
+      settings: `${name} settings`,
+      setUp: `Set up ${name}`,
+      ...FIX_DIALOG_PARTS,
+    },
+    nameAlternatives: FIX_DIALOG_ALTERNATIVES,
+    partChoices: FIX_DIALOG_PART_CHOICES,
+    // A card opens its page only when the harness is ready or can be fixed from here; its
+    // gear shows once it has settings to open; Set up only for a harness that can be installed.
+    presence: {
+      open: { states: ["opens its page"] },
+      settings: { states: ["has settings"] },
+      setUp: { states: ["can be installed"] },
+      ...fixDialogPresence("setUp"),
+    },
+    overlays: { setUp: FIX_DIALOG_OVERLAY },
+  });
+}
+
 export const HARNESS_CARD_ENTRIES = settingsEntryFamily({
   key: "harness-cards",
   members: NATIVE_HARNESS_IDS,
-  build: (harness) => {
-    const name = harnessName(harness);
-    return settingsEntry({
-      id: `harness-${harness}`,
-      section: "harnesses",
-      label: name,
-      description: HARNESS_DESCRIPTIONS[harness],
-      keywords: ["harness", "agent"],
-      parts: {
-        open: name,
-        settings: `${name} settings`,
-        setUp: `Set up ${name}`,
-        ...FIX_DIALOG_PARTS,
-      },
-      nameAlternatives: FIX_DIALOG_ALTERNATIVES,
-      partChoices: FIX_DIALOG_PART_CHOICES,
-      // A card opens its page only when the harness is ready or can be fixed from here; its
-      // gear shows once it has settings to open; Set up only for a harness that can be installed.
-      presence: {
-        open: { states: ["opens its page"] },
-        settings: { states: ["has settings"] },
-        setUp: { states: ["can be installed"] },
-        ...fixDialogPresence("setUp"),
-      },
-      overlays: { setUp: FIX_DIALOG_OVERLAY },
-    });
-  },
+  build: (harness) =>
+    harnessCardEntry(harness, harnessName(harness), HARNESS_DESCRIPTIONS[harness]),
 });
 
 /**
@@ -187,7 +201,7 @@ export type HarnessCredentialEntry = SettingsEntry & {
   };
 };
 
-function inventoryFamilyOf(harness: NativeHarnessId): InventoryHarness | undefined {
+function inventoryFamilyOf(harness: string): InventoryHarness | undefined {
   return INVENTORY_HARNESSES.find((family) => INVENTORY_HARNESS_IDS[family] === harness);
 }
 
@@ -212,7 +226,7 @@ export interface InventoryPageEntries {
  * The inventory a harness's page lists, with its entries. A harness without an inventory has
  * none of these pages.
  */
-export function harnessInventoryPage(harness: NativeHarnessId): InventoryPageEntries | undefined {
+export function harnessInventoryPage(harness: string): InventoryPageEntries | undefined {
   const family = inventoryFamilyOf(harness);
   if (family === undefined || !isInventoryPageHarness(harness)) return undefined;
   return {
@@ -290,89 +304,118 @@ export function isInventoryPageHarness(harness: string): harness is InventoryPag
  * what the host needs, Install, Update, Reconfigure or Set up tmux. A page whose harness has an
  * inventory also has the tabs that list it, and Settings.
  */
+/**
+ * A harness's own page, for any harness the host reports. Only a harness with an inventory
+ * (MCP servers, skills, plugins) gets those tabs.
+ */
+export function harnessDetailEntry(harness: string, name: string): HarnessDetailEntry {
+  const hasInventory = inventoryFamilyOf(harness) !== undefined;
+  const page = {
+    id: `harness-${harnessEntryKey(harness)}-detail`,
+    section: "harnesses" as const,
+    harness,
+    page: name,
+    label: name,
+    description: hasInventory
+      ? `${name} on a machine: its MCP servers, skills and plugins, and its setup.`
+      : `${name} on a machine, and how to set it up.`,
+    keywords: ["harness", "agent", "setup"],
+    parts: { back: "Back to Harnesses", fixAction: "Set up", ...FIX_DIALOG_PARTS },
+    partChoices: FIX_DIALOG_PART_CHOICES,
+    nameAlternatives: {
+      fixAction: {
+        install: "Install",
+        update: "Update",
+        reconfigure: "Reconfigure",
+        tmux: "Set up tmux",
+      },
+      ...FIX_DIALOG_ALTERNATIVES,
+    },
+    presence: { fixAction: { states: ["needs setup"] }, ...fixDialogPresence("fixAction") },
+    overlays: { fixAction: FIX_DIALOG_OVERLAY },
+  };
+  if (!hasInventory) return settingsEntry(page);
+  return settingsEntry({
+    ...page,
+    parts: { ...page.parts, tab: `${name} view` },
+    partChoices: { ...page.partChoices, tab: [...INVENTORY_KINDS, "Settings"] },
+    // While the inventory loads, a tab shows its plain name; once loaded, its count.
+    choiceTemplates: {
+      tab: Object.fromEntries(
+        INVENTORY_KINDS.map((kind) => [
+          kind,
+          { before: `${kind}${INVENTORY_COUNT_SEPARATOR}`, count: true },
+        ]),
+      ),
+    },
+    presence: { ...page.presence, tab: { states: ["lists its inventory"] } },
+    // Each plugin and skill row opens its own page, where its harness has one.
+    regions: { plugins: OPENS_BY_NAME, skills: OPENS_BY_NAME },
+  }) as InventoryHarnessDetailEntry;
+}
+
 export const HARNESS_DETAIL_ENTRIES = settingsEntryFamily({
   key: "harness-details",
   members: NATIVE_HARNESS_IDS,
-  build: (harness): HarnessDetailEntry => {
-    const name = harnessName(harness);
-    const hasInventory = inventoryFamilyOf(harness) !== undefined;
-    const page = {
-      id: `harness-${harness}-detail`,
-      section: "harnesses" as const,
-      harness,
-      page: harnessName(harness),
-      label: name,
-      description: hasInventory
-        ? `${name} on a machine: its MCP servers, skills and plugins, and its setup.`
-        : `${name} on a machine, and how to set it up.`,
-      keywords: ["harness", "agent", "setup"],
-      parts: { back: "Back to Harnesses", fixAction: "Set up", ...FIX_DIALOG_PARTS },
-      partChoices: FIX_DIALOG_PART_CHOICES,
-      nameAlternatives: {
-        fixAction: {
-          install: "Install",
-          update: "Update",
-          reconfigure: "Reconfigure",
-          tmux: "Set up tmux",
-        },
-        ...FIX_DIALOG_ALTERNATIVES,
-      },
-      presence: { fixAction: { states: ["needs setup"] }, ...fixDialogPresence("fixAction") },
-      overlays: { fixAction: FIX_DIALOG_OVERLAY },
-    };
-    if (!hasInventory) return settingsEntry(page);
-    return settingsEntry({
-      ...page,
-      parts: { ...page.parts, tab: `${name} view` },
-      partChoices: { ...page.partChoices, tab: [...INVENTORY_KINDS, "Settings"] },
-      // While the inventory loads, a tab shows its plain name; once loaded, its count.
-      choiceTemplates: {
-        tab: Object.fromEntries(
-          INVENTORY_KINDS.map((kind) => [
-            kind,
-            { before: `${kind}${INVENTORY_COUNT_SEPARATOR}`, count: true },
-          ]),
-        ),
-      },
-      presence: { ...page.presence, tab: { states: ["lists its inventory"] } },
-      // Each plugin and skill row opens its own page, where its harness has one.
-      regions: { plugins: OPENS_BY_NAME, skills: OPENS_BY_NAME },
-    }) as InventoryHarnessDetailEntry;
-  },
+  build: (harness) => harnessDetailEntry(harness, harnessName(harness)),
 });
 
 /**
  * Each harness's Credential card on its page. Its button is "Reconfigure" when the credential
  * needs fixing, or Switch account or Sign in again where the host can do that.
  */
+/** A harness's Credential card, for any harness the host reports. */
+export function harnessCredentialEntry(harness: string, name: string): HarnessCredentialEntry {
+  return settingsEntry({
+    id: `harness-${harnessEntryKey(harness)}-credential`,
+    section: "harnesses",
+    harness,
+    page: name,
+    label: "Credential",
+    description: `How ${name} signs in on a machine, and changing it.`,
+    keywords: ["credential", "sign in", "account", "login", "api key"],
+    parts: {
+      credentialAction: "Reconfigure",
+      ...FIX_DIALOG_PARTS,
+    },
+    partChoices: FIX_DIALOG_PART_CHOICES,
+    nameAlternatives: {
+      credentialAction: { switch: "Switch account", signInAgain: "Sign in again" },
+      ...FIX_DIALOG_ALTERNATIVES,
+    },
+    presence: {
+      credentialAction: { states: ["has a credential action"] },
+      ...fixDialogPresence("credentialAction"),
+    },
+    overlays: { credentialAction: FIX_DIALOG_OVERLAY },
+  });
+}
+
 export const HARNESS_CREDENTIAL_ENTRIES = settingsEntryFamily({
   key: "harness-credentials",
   members: NATIVE_HARNESS_IDS,
-  build: (harness): HarnessCredentialEntry =>
-    settingsEntry({
-      id: `harness-${harness}-credential`,
-      section: "harnesses",
-      harness,
-      page: harnessName(harness),
-      label: "Credential",
-      description: `How ${harnessName(harness)} signs in on a machine, and changing it.`,
-      keywords: ["credential", "sign in", "account", "login", "api key"],
-      parts: {
-        credentialAction: "Reconfigure",
-        ...FIX_DIALOG_PARTS,
-      },
-      partChoices: FIX_DIALOG_PART_CHOICES,
-      nameAlternatives: {
-        credentialAction: { switch: "Switch account", signInAgain: "Sign in again" },
-        ...FIX_DIALOG_ALTERNATIVES,
-      },
-      presence: {
-        credentialAction: { states: ["has a credential action"] },
-        ...fixDialogPresence("credentialAction"),
-      },
-      overlays: { credentialAction: FIX_DIALOG_OVERLAY },
-    }),
+  build: (harness) => harnessCredentialEntry(harness, harnessName(harness)),
 });
+
+/** The settings entries of one harness's row: its card, its page and its Credential card. */
+export interface HarnessRowEntries {
+  card: ReturnType<typeof harnessCardEntry>;
+  detail: HarnessDetailEntry;
+  credential: HarnessCredentialEntry;
+}
+
+/** The entries a harness row renders with, built from its name and description. */
+export function harnessRowEntries(row: {
+  harness: string;
+  name: string;
+  description: string;
+}): HarnessRowEntries {
+  return {
+    card: harnessCardEntry(row.harness, row.name, row.description),
+    detail: harnessDetailEntry(row.harness, row.name),
+    credential: harnessCredentialEntry(row.harness, row.name),
+  };
+}
 
 const INVENTORY_NATIVE_IDS = NATIVE_HARNESS_IDS.filter(
   (harness) => inventoryFamilyOf(harness) !== undefined,

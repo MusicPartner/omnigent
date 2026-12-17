@@ -1,5 +1,5 @@
 import { useHostDiskStatus } from "@/hooks/useHostDiskStatus";
-import { useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2Icon,
@@ -19,7 +19,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
@@ -63,15 +63,13 @@ import {
 } from "@/lib/harnessFix";
 import { useSettingsRoute } from "../../shell/settingsNav";
 import {
-  HARNESS_CARD_ENTRIES,
-  HARNESS_CREDENTIAL_ENTRIES,
   HARNESS_DESCRIPTIONS,
-  HARNESS_DETAIL_ENTRIES,
   type HarnessCredentialActionName,
   type HarnessFixActionName,
   harnessInventoryPage,
   HARNESSES_GRID_ENTRY,
-  type NativeHarnessId,
+  harnessRowEntries,
+  type HarnessRowEntries,
   type FixOpener,
 } from "./search/catalog/harnesses";
 import { SettingsItem } from "./search/SettingsItem";
@@ -82,27 +80,30 @@ import {
   settingsRuntimeChoiceProps,
 } from "./search/settingsOwnership";
 import { type SettingsControlProps, settingsControlProps } from "./search/settingsControl";
-import { SettingsForkHarnessRows } from "./SettingsForkHarnessRows";
+import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
+import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
 
-interface HarnessEntry {
-  /** Native harness slug (e.g. "claude-native") — the readiness/install key. */
-  harness: NativeHarnessId;
-  name: string;
-  description: string;
-  agentName: string;
-}
-
-// The harness catalog, derived from the shared native-agent registry so this
+// The native harness rows, derived from the shared native-agent registry so this
 // list stays in step with the rest of the app; descriptions come from the Settings
 // catalog. Sorted by the registry's own picker order.
-const HARNESS_ENTRIES: HarnessEntry[] = [...NATIVE_CODING_AGENTS]
+const NATIVE_HARNESS_ROWS: HarnessRow[] = [...NATIVE_CODING_AGENTS]
   .sort((a, b) => a.sortRank - b.sortRank)
   .map((spec) => ({
     harness: spec.harness,
     name: spec.displayName,
     agentName: spec.agentName,
     description: HARNESS_DESCRIPTIONS[spec.harness] ?? "",
+    kind: "native",
   }));
+
+/** Harness rows whose card and page use the same components, keyed by the readiness key. */
+function useHarnessEntries(row: HarnessRow): HarnessRowEntries {
+  const { harness, name, description } = row;
+  return useMemo(
+    () => harnessRowEntries({ harness, name, description }),
+    [harness, name, description],
+  );
+}
 
 function hostHarnessKey(hostId: string, harness: string): string {
   return `${hostId}:${harness}`;
@@ -120,10 +121,8 @@ export const SettingsHarnessesSection = () => {
   const [installedOnly, setInstalledOnly] = useState(false);
   const info = useServerInfo();
   const curatedOut = useCuratedOutHarnesses();
-  const offered = useMemo(
-    () => HARNESS_ENTRIES.filter((entry) => !curatedOut.has(entry.harness)),
-    [curatedOut],
-  );
+  const acpHarnessIds = useAcpHarnessIds();
+  const harnessLabels = useHarnessLabels();
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const requestedHostId = searchParams.get("host");
@@ -182,7 +181,7 @@ export const SettingsHarnessesSection = () => {
   // Capture the selected host when the fix opens so a later host change cannot
   // redirect an in-progress install or credential write to another machine.
   const [fixTarget, setFixTarget] = useState<{
-    entry: HarnessEntry;
+    entry: HarnessRow;
     host: Host;
     mode: HarnessFixMode;
     opener: FixOpener;
@@ -215,12 +214,26 @@ export const SettingsHarnessesSection = () => {
       account: harnessAccounts?.[harnessAccountKey(entry.harness)],
     });
   };
-  const openFix = (
-    entry: HarnessEntry,
-    targetHost: Host,
-    mode: HarnessFixMode,
-    opener: FixOpener,
-  ) => setFixTarget({ entry, host: targetHost, mode, opener });
+  const openFix = (entry: HarnessRow, targetHost: Host, mode: HarnessFixMode, opener: FixOpener) =>
+    setFixTarget({ entry, host: targetHost, mode, opener });
+
+  // Native rows, then the ACP rows: builtin ACP CLIs and each online host's acp:<slug> agents.
+  const offered = useMemo(
+    () =>
+      [
+        ...NATIVE_HARNESS_ROWS,
+        ...buildAcpHarnessRows({
+          hosts: sortedHosts,
+          builtinIds: acpHarnessIds,
+          labels: harnessLabels,
+        }),
+      ].filter((row) => !curatedOut.has(row.harness)),
+    [sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
+  );
+  const fixEntries = useMemo(
+    () => (fixTarget ? harnessRowEntries(fixTarget.entry) : null),
+    [fixTarget],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -315,36 +328,59 @@ export const SettingsHarnessesSection = () => {
               !selectedHost && "opacity-50",
             )}
           >
-            {filtered.map((entry) => (
-              <HarnessCard
-                key={entry.harness}
-                entry={entry}
-                host={selectedHost}
-                canSetup={canSetup}
-                version={harnessVersions.forHarness(entry.harness)}
-                credentialKind={
-                  selectedHost
-                    ? credentialKinds[hostHarnessKey(selectedHost.host_id, entry.harness)]
-                    : undefined
-                }
-                onFix={(mode) => selectedHost && openFix(entry, selectedHost, mode, "setUp")}
-              />
-            ))}
+            {filtered
+              .filter((row) => row.kind !== "acp")
+              .map((row) => (
+                <HarnessCard
+                  key={row.harness}
+                  entry={row}
+                  host={selectedHost}
+                  canSetup={canSetup}
+                  version={harnessVersions.forHarness(row.harness)}
+                  credentialKind={
+                    selectedHost
+                      ? credentialKinds[hostHarnessKey(selectedHost.host_id, row.harness)]
+                      : undefined
+                  }
+                  onFix={(mode) => selectedHost && openFix(row, selectedHost, mode, "setUp")}
+                />
+              ))}
           </div>
-          <SettingsForkHarnessRows
-            hosts={sortedHosts}
-            host={selectedHost}
-            query={query}
-            configuredOnly={installedOnly}
-            curatedOut={curatedOut}
-          />
+          {filtered.some((row) => row.kind === "acp") && (
+            <section className="mt-6 flex flex-col gap-3" data-testid="harness-acp-rows">
+              <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                ACP agents
+              </h2>
+              <div
+                className={cn(
+                  "grid grid-cols-1 gap-3 @[520px]:grid-cols-2",
+                  !selectedHost && "opacity-50",
+                )}
+              >
+                {filtered
+                  .filter((row) => row.kind === "acp")
+                  .map((row) => (
+                    <HarnessCard
+                      key={row.harness}
+                      entry={row}
+                      host={selectedHost}
+                      canSetup={canSetup}
+                      version={harnessVersions.forHarness(row.harness)}
+                      credentialKind={
+                        selectedHost
+                          ? credentialKinds[hostHarnessKey(selectedHost.host_id, row.harness)]
+                          : undefined
+                      }
+                      onFix={(mode) => selectedHost && openFix(row, selectedHost, mode, "setUp")}
+                    />
+                  ))}
+              </div>
+            </section>
+          )}
         </>
       )}
-      {fixTarget?.opener === "setUp" && (
-        <SettingsOverlayOwner
-          entry={HARNESS_CARD_ENTRIES.entry(fixTarget.entry.harness)}
-          opener="setUp"
-        >
+      {fixTarget?.opener === "setUp" && fixEntries && (
+        <SettingsOverlayOwner entry={fixEntries.card} opener="setUp">
           <HarnessFixDialog
             open
             onOpenChange={(open) => !open && setFixTarget(null)}
@@ -356,11 +392,8 @@ export const SettingsHarnessesSection = () => {
           />
         </SettingsOverlayOwner>
       )}
-      {fixTarget?.opener === "fixAction" && (
-        <SettingsOverlayOwner
-          entry={HARNESS_DETAIL_ENTRIES.entry(fixTarget.entry.harness)}
-          opener="fixAction"
-        >
+      {fixTarget?.opener === "fixAction" && fixEntries && (
+        <SettingsOverlayOwner entry={fixEntries.detail} opener="fixAction">
           <HarnessFixDialog
             open
             onOpenChange={(open) => !open && setFixTarget(null)}
@@ -372,11 +405,8 @@ export const SettingsHarnessesSection = () => {
           />
         </SettingsOverlayOwner>
       )}
-      {fixTarget?.opener === "credentialAction" && (
-        <SettingsOverlayOwner
-          entry={HARNESS_CREDENTIAL_ENTRIES.entry(fixTarget.entry.harness)}
-          opener="credentialAction"
-        >
+      {fixTarget?.opener === "credentialAction" && fixEntries && (
+        <SettingsOverlayOwner entry={fixEntries.credential} opener="credentialAction">
           <HarnessFixDialog
             open
             onOpenChange={(open) => !open && setFixTarget(null)}
@@ -566,11 +596,17 @@ function HarnessStatusText({
   status,
   configuredCredential,
   enhanced,
+  unreported,
 }: {
   status: ReturnType<typeof harnessStatus>;
   configuredCredential?: string;
   enhanced: boolean;
+  /** The host's readiness report omits this row, such as an older host's. */
+  unreported: boolean;
 }) {
+  if (unreported) {
+    return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
+  }
   if (status.ready) {
     return (
       <span className="flex items-center gap-1.5 text-xs">
@@ -625,7 +661,7 @@ function HarnessStatusText({
   return null;
 }
 
-function HarnessIcon({ entry }: { entry: HarnessEntry }) {
+function HarnessIcon({ entry }: { entry: HarnessRow }) {
   return (
     <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border [&_img]:size-5 [&_svg]:size-5">
       <ComposerAgentIcon agent={{ name: entry.agentName, harness: entry.harness }} />
@@ -633,14 +669,22 @@ function HarnessIcon({ entry }: { entry: HarnessEntry }) {
   );
 }
 
-function SetupButton({ entry, onSetup }: { entry: HarnessEntry; onSetup: () => void }) {
+function SetupButton({
+  card,
+  harness,
+  onSetup,
+}: {
+  card: HarnessRowEntries["card"];
+  harness: string;
+  onSetup: () => void;
+}) {
   return (
     <Button
       variant="ghost"
       size="icon-sm"
       className="shrink-0"
-      {...settingsControlProps(HARNESS_CARD_ENTRIES.entry(entry.harness), "setUp")}
-      data-testid={`harness-action-${entry.harness}`}
+      {...settingsControlProps(card, "setUp")}
+      data-testid={`harness-action-${harness}`}
       componentId="settings.harnesses.setup"
       onClick={(event) => {
         event.preventDefault();
@@ -663,7 +707,7 @@ function HarnessCard({
   credentialKind,
   onFix,
 }: {
-  entry: HarnessEntry;
+  entry: HarnessRow;
   host: Host | null;
   canSetup: boolean;
   version: HarnessVersionView | null;
@@ -676,7 +720,8 @@ function HarnessCard({
   const needsAttention = status.needsSetup || status.reason === "cli-unresponsive";
   const opensDetail = status.ready || (needsAttention && canFix);
   const navigate = useNavigate();
-  const card = HARNESS_CARD_ENTRIES.entry(entry.harness);
+  const { card } = useHarnessEntries(entry);
+  const unreported = rowUnreported(entry, host);
   // The link is named by the harness; its status and description are its description.
   const statusId = useId();
   const descriptionId = useId();
@@ -690,6 +735,7 @@ function HarnessCard({
             <div id={statusId}>
               <HarnessStatusText
                 status={status}
+                unreported={unreported}
                 enhanced={canSetup}
                 configuredCredential={
                   status.ready && canSetup
@@ -719,7 +765,7 @@ function HarnessCard({
         )}
         {/* The fix dialog falls back to manual setup steps when one-click install isn't available. */}
         {status.needsSetup && canFix && mode === "install" && (
-          <SetupButton entry={entry} onSetup={() => onFix("install")} />
+          <SetupButton card={card} harness={entry.harness} onSetup={() => onFix("install")} />
         )}
       </div>
       <p id={descriptionId} className="line-clamp-2 text-sm text-muted-foreground">
@@ -768,7 +814,7 @@ function HarnessDetail({
   readyNotice,
   onFix,
 }: {
-  entry: HarnessEntry;
+  entry: HarnessRow;
   host: Host | null;
   hostsLoading: boolean;
   canSetup: boolean;
@@ -803,8 +849,7 @@ function HarnessDetail({
           description: `${accountDetails(account)} — new sessions on ${host?.name ?? "this host"} can’t use ${entry.name} until you sign in again.`,
         }
       : presentedCredential;
-  const detail = HARNESS_DETAIL_ENTRIES.entry(entry.harness);
-  const credentialEntry = HARNESS_CREDENTIAL_ENTRIES.entry(entry.harness);
+  const { detail, credential: credentialEntry } = useHarnessEntries(entry);
   const credentialAction = (name?: HarnessCredentialActionName) => ({
     label:
       name === undefined
@@ -818,7 +863,7 @@ function HarnessDetail({
   });
   const header = (
     <>
-      <SettingsOwner entry={HARNESS_DETAIL_ENTRIES.entry(entry.harness)} part="back">
+      <SettingsOwner entry={detail} part="back">
         <BackButton label="Harnesses" to="/settings/harnesses" />
       </SettingsOwner>
       <div className="flex items-start justify-between gap-4">
@@ -828,6 +873,7 @@ function HarnessDetail({
             <h1 className="truncate text-2xl font-medium">{entry.name}</h1>
             <HarnessStatusText
               status={status}
+              unreported={rowUnreported(entry, host)}
               enhanced={canSetup}
               configuredCredential={
                 status.ready && canSetup
@@ -907,6 +953,20 @@ function HarnessDetail({
       <StartupSettings host={host} harness={entry.harness} />
     </div>
   ) : null;
+  // An ACP agent has no inventory of its own: its MCP servers as Omnigent passes them, and settings.
+  if (host && entry.kind === "acp" && (status.ready || canFix)) {
+    return (
+      <SettingsItem entry={detail}>
+        {header}
+        <AcpDetailTabs
+          host={host}
+          harness={entry.harness}
+          defaultTab={status.ready ? "mcps" : "settings"}
+          settings={settings}
+        />
+      </SettingsItem>
+    );
+  }
   // The host inventory only covers these families' MCP servers, skills, and plugins.
   const inventoryPage = harnessInventoryPage(entry.harness);
   if (host && inventoryPage && (status.ready || canFix)) {
@@ -969,6 +1029,70 @@ function HarnessDetail({
   );
 }
 
+/** An ACP agent's page: the MCP servers Omnigent passes it, and its settings. */
+function AcpDetailTabs({
+  host,
+  harness,
+  defaultTab,
+  settings,
+}: {
+  host: Host;
+  harness: string;
+  defaultTab: "mcps" | "settings";
+  settings: ReactNode;
+}) {
+  return (
+    <Tabs defaultValue={defaultTab} className="mt-6">
+      <TabsList>
+        <TabsTrigger value="mcps">MCP servers</TabsTrigger>
+        <TabsTrigger value="settings">Settings</TabsTrigger>
+      </TabsList>
+      <TabsContent value="mcps" className="mt-6">
+        <AcpMcpServers host={host} harness={harness} />
+      </TabsContent>
+      <TabsContent value="settings" className="mt-6">
+        {settings}
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+/** The MCP servers Omnigent passes this agent in `session/new`, from the host's launch settings. */
+function AcpMcpServers({ host, harness }: { host: Host; harness: string }) {
+  const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
+  if (error instanceof ApiError && error.status === 404) {
+    return (
+      <p className="text-ui text-muted-foreground">Update {host.name} to see its MCP servers.</p>
+    );
+  }
+  if (isPending) return <p className="text-ui text-muted-foreground">Loading MCP servers…</p>;
+  if (error || !data) {
+    return (
+      <p className="text-ui text-muted-foreground">Couldn't load MCP servers from {host.name}.</p>
+    );
+  }
+  const servers = data.session_mcp_servers;
+  if (servers == null) {
+    return (
+      <p className="text-ui text-muted-foreground">Update {host.name} to see its MCP servers.</p>
+    );
+  }
+  if (servers.length === 0) {
+    return (
+      <p className="text-ui text-muted-foreground">Omnigent passes no MCP servers to this agent.</p>
+    );
+  }
+  return (
+    <ul className="flex flex-col gap-2">
+      {servers.map((name) => (
+        <li key={name} className="rounded-xl border border-border p-3 text-ui">
+          <code>{name}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function isCredentialProblem(reason: string | null): boolean {
   return reason === "needs-auth";
 }
@@ -992,7 +1116,7 @@ function HarnessWarning({
   installable,
   onFix,
 }: {
-  entry: HarnessEntry;
+  entry: HarnessRow;
   host: Host;
   mode: HarnessFixMode;
   reason: string | null;
@@ -1009,7 +1133,7 @@ function HarnessWarning({
           : mode === "update"
             ? `${entry.name} is out of date on ${host.name}. Update it so new sessions can use ${entry.name}.`
             : `${entry.name} isn’t set up on ${host.name}, so new sessions can’t use ${entry.name}.`;
-  const detail = HARNESS_DETAIL_ENTRIES.entry(entry.harness);
+  const { detail } = useHarnessEntries(entry);
   const fixKey = fixActionKey(mode, installable);
   const actionLabel =
     fixKey === undefined ? detail.parts.fixAction : detail.nameAlternatives.fixAction[fixKey];
@@ -1054,7 +1178,7 @@ function ReadyNotice({
   version,
   account,
 }: {
-  entry: HarnessEntry;
+  entry: HarnessRow;
   host: Host;
   version?: string;
   account?: HarnessAccount;
