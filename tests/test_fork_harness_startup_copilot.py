@@ -11,7 +11,6 @@ import pytest
 from fastapi import FastAPI
 
 from omnigent import _platform
-from omnigent._fork import harness_startup_copilot as copilot_startup
 from omnigent.host import harness_startup as startup
 from omnigent.host.frames import CAP_HARNESS_STARTUP
 from omnigent.onboarding import acp_auth, copilot_auth
@@ -91,8 +90,17 @@ def test_acp_configured_reports_config_command_and_hides_passthrough_values(copi
     assert result.configured_args == ["--acp"]
     assert result.environment is not None
     assert result.environment.inherit is False
-    assert result.environment.variables == {PASSTHROUGH_NAME: copilot_startup._VALUE_HIDDEN}
+    assert result.environment.variables == {PASSTHROUGH_NAME: startup.VALUE_NOT_SHOWN}
     assert PASSTHROUGH_SECRET not in result.model_dump_json()
+
+
+def test_acp_configured_with_an_empty_argv_is_refused_like_any_acp_agent(copilot_env, monkeypatch):
+    # Upstream's ACP description guards an empty argv; the fork must not index it.
+    _configure_copilot_cli(copilot_env.config, "copilot --acp")
+    monkeypatch.setattr("omnigent.native.shell.split_command", lambda *_a, **_k: [])
+
+    with pytest.raises(ValueError):
+        startup.describe_harness_startup("acp:copilot-cli")
 
 
 def test_acp_unconfigured_reports_the_default_command(copilot_env):

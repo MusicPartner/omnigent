@@ -1,8 +1,9 @@
 """Host launch settings for the Copilot SDK and Copilot CLI (ACP) harnesses.
 
-Upstream reports launch settings for the native CLIs only. This leaf answers for
-``copilot`` (what the SDK runs) and ``acp:copilot-cli`` (the ``acp.agents`` entry),
-and passes every other harness through to upstream.
+Upstream describes the native CLIs and configured ``acp:<slug>`` agents. This
+leaf answers for ``copilot`` (what the SDK runs) and for ``acp:copilot-cli``
+while no ``acp.agents`` entry configures it (the default ``copilot --acp``);
+every other harness, a configured Copilot CLI included, goes to upstream.
 """
 
 # ruff: noqa: ARG001
@@ -29,8 +30,6 @@ _DEFAULT_ACP_ARGV = ("copilot", "--acp")
 # The SDK package's name; reported as the command while the SDK is not installed.
 _SDK_DISTRIBUTION = "microsoft-copilot-sdk"
 _SDK_RUNTIME_ENV = "COPILOT_CLI_PATH"
-# Shown in place of a passed-through variable's value, which the host never reports.
-_VALUE_HIDDEN = "(value not shown)"
 
 
 def describe_copilot_startup(harness: str) -> HarnessStartup:
@@ -51,52 +50,27 @@ def describe_copilot_startup(harness: str) -> HarnessStartup:
 
 
 def _acp_startup(path: str) -> HarnessStartup:
-    """Describe the Copilot CLI agent: the configured ``acp.agents`` entry or the default argv.
+    """Describe the default Copilot CLI agent launch, used while no ``acp.agents`` entry exists.
 
-    Only names of passed-through variables are reported; the ACP spawn env is
-    deny-by-default, so every other inherited variable is cleared.
+    A default launch passes no variables through and offers Omnigent's relay.
     """
-    from omnigent import _platform
-    from omnigent.host.harness_startup import (
-        ACP_OMNIGENT_MCP_SERVER,
-        HarnessEnvironment,
-        HarnessStartup,
+    from omnigent.host.harness_startup import _acp_startup as upstream_acp_startup
+
+    return upstream_acp_startup(
+        list(_DEFAULT_ACP_ARGV),
+        path=path,
+        source="default",
+        configured_command=None,
+        passthrough=(),
+        omnigent_mcp=True,
     )
-    from omnigent.native.shell import split_command
+
+
+def _copilot_cli_configured() -> bool:
+    """Return whether an ``acp.agents`` entry names the Copilot CLI agent."""
     from omnigent.onboarding.acp_auth import resolve_acp_agent
 
-    entry = resolve_acp_agent(_ACP_SLUG)
-    # The executor offers Omnigent's relay unless the entry opts out, and so does a default launch.
-    omnigent_mcp = True
-    if entry is None:
-        argv = list(_DEFAULT_ACP_ARGV)
-        source = "default"
-        configured_command = None
-        configured_args = None
-        passthrough: tuple[str, ...] = ()
-    else:
-        argv = split_command(entry.command, windows=_platform.IS_WINDOWS)
-        source = "config"
-        configured_command = entry.command
-        configured_args = argv[1:]
-        passthrough = entry.env_passthrough
-        omnigent_mcp = entry.omnigent_mcp
-    command, args = argv[0], argv[1:]
-    return HarnessStartup(
-        command=command,
-        resolved_path=_resolve_executable(command, path),
-        command_source=source,
-        arg_count=len(args),
-        args=args,
-        configured_command=configured_command,
-        configured_args=configured_args,
-        environment=HarnessEnvironment(
-            inherit=False,
-            variables=dict.fromkeys(passthrough, _VALUE_HIDDEN),
-            unset=[],
-        ),
-        session_mcp_servers=[ACP_OMNIGENT_MCP_SERVER] if omnigent_mcp else [],
-    )
+    return resolve_acp_agent(_ACP_SLUG) is not None
 
 
 def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:
@@ -154,7 +128,10 @@ def _supported_harnesses(original: Any, module: Any) -> frozenset[str]:
 def _describe(original: Callable[[str], HarnessStartup], module: Any) -> Any:
     @functools.wraps(original)
     def describe_harness_startup(harness: str) -> HarnessStartup:
-        if harness in COPILOT_STARTUP_HARNESSES:
+        # A configured Copilot CLI entry is an ordinary ACP agent upstream describes.
+        if harness == COPILOT_SDK_HARNESS or (
+            harness == COPILOT_ACP_HARNESS and not _copilot_cli_configured()
+        ):
             return describe_copilot_startup(harness)
         return original(harness)
 

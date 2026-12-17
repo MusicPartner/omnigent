@@ -23,14 +23,11 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from omnigent._fork.patches import Patch, register
-from omnigent.runner.copilot_github_token import _token_in, token_directories
+from omnigent.runner.copilot_github_token import find_copilot_sign_in
 
 _logger = logging.getLogger(__name__)
 
 COPILOT_ACCOUNT_HARNESSES = ("copilot", "acp:copilot-cli")
-# Same names and order as the runner's reader, so the card reports the sign-in passthrough uses.
-_SIGN_IN_FILES = ("apps.json", "hosts.json")
-_GITHUB_HOST = "github.com"
 _TOKEN_ENV_VARS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 # Credential Manager targets the Copilot CLI writes, e.g. "https://github.com:<login>.copilot-cli".
 _STORE_PREFIX = "https://github.com:"
@@ -43,33 +40,6 @@ _NOT_PASSTHROUGH = "passthrough cannot use it"
 _MAX_LABEL_TEXT = 64
 
 TargetLister = Callable[[str], list[str]]
-
-
-def _login_in(path: Path) -> str | None:
-    """The ``user`` (GitHub login) of the first ``github.com`` entry of *path* that names one."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError, RecursionError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    for name, entry in data.items():
-        if name != _GITHUB_HOST and not name.startswith(_GITHUB_HOST + ":"):
-            continue
-        user = entry.get("user") if isinstance(entry, dict) else None
-        if isinstance(user, str) and user:
-            return user
-    return None
-
-
-def _file_sign_in(environ: Mapping[str, str], home: Path) -> tuple[str, str | None] | None:
-    """The file name and login of the sign-in the runner reads first, or ``None``."""
-    for directory in token_directories(environ, home=home):
-        for name in _SIGN_IN_FILES:
-            path = directory / name
-            if _token_in(path) is not None:
-                return name, _login_in(path)
-    return None
 
 
 def _store_login(target: str) -> str | None:
@@ -248,14 +218,15 @@ def copilot_account(
     lister = windows_credential_targets if list_targets is None else list_targets
     rows: list[dict[str, str]] = []
 
-    file_sign_in = _file_sign_in(env, home_dir)
-    if file_sign_in is not None:
-        file_name, login = file_sign_in
+    # The login comes from the entry whose token passthrough sends.
+    sign_in = find_copilot_sign_in(env, home=home_dir)
+    if sign_in is not None:
+        login = sign_in.login
         rows.append(
             {
-                "id": f"github:{file_name}",
+                "id": f"github:{sign_in.file_name}",
                 "label": f"GitHub account {_clip(login)}" if login else "GitHub sign-in",
-                "auth_type": file_name,
+                "auth_type": sign_in.file_name,
             }
         )
     for login in _store_logins(lister):
