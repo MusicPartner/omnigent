@@ -11,11 +11,16 @@ One factory, :func:`azure_devops_policy`, gates three surfaces, on Azure DevOps 
   ``create``/``update``/``complete``/``delete``); a call with neither asks. Writes ask by
   default (``ask_before_mcp_writes``).
 - **git** remote commands: ``clone``/``fetch``/``pull``/``ls-remote`` are reads and
-  ``push`` is a write, judged when the remote is an explicit Azure DevOps URL. A remote
-  alias such as ``origin`` cannot be resolved here, so a push to one asks.
+  ``push`` is a write, judged when the remote (the repository operand or ``--repo``) is an
+  explicit Azure DevOps URL; a URL of another host is outside the policy. A remote alias
+  such as ``origin`` cannot be resolved here, so a push to one asks before the force,
+  delete and tag rules apply. A push whose options obscure the remote asks.
 - **az repos** commands: ``list``, ``show`` and ``pr checkout`` read; every other action
   writes. The repository comes from ``--org``, ``--project`` and ``--repository``; a
   command that names a pull request only by ``--id`` asks.
+
+With ``write_branches`` set, a write whose branch is unknown asks: a pull request created
+without a target branch, or completed or set to auto-complete without naming one.
 
 Repositories match case-insensitively. An allowlist entry is a repository URL (Services or
 Server) or ``project/repo``, which matches that repository in any organization or
@@ -159,6 +164,46 @@ _GIT_READS = frozenset({"clone", "fetch", "pull", "ls-remote"})
 _AZ_GLOBAL_VALUE_OPTIONS = frozenset({"--output", "-o", "--query", "--subscription"})
 _AZ_READ_ACTIONS = frozenset({"list", "show", "checkout"})
 _TRUE = frozenset({"true", "yes", "on", "1"})
+_FALSE = frozenset({"false", "no", "off", "0"})
+_EMBEDDED_URL = re.compile(r"[a-z][a-z0-9+.\-]*://\S+", re.IGNORECASE)
+# Options of clone/fetch/pull/ls-remote that take the next token as their value.
+_GIT_READ_VALUE_OPTIONS = frozenset(
+    {
+        "-o",
+        "--origin",
+        "-b",
+        "--branch",
+        "-u",
+        "--upload-pack",
+        "--reference",
+        "--reference-if-able",
+        "--separate-git-dir",
+        "--depth",
+        "--deepen",
+        "--shallow-since",
+        "--shallow-exclude",
+        "-c",
+        "--config",
+        "--template",
+        "-j",
+        "--jobs",
+        "--filter",
+        "--server-option",
+        "--bundle-uri",
+        "--ref-format",
+        "--revision",
+        "--negotiation-tip",
+        "--refmap",
+        "--recurse-submodules-default",
+        "--submodule-prefix",
+        "-s",
+        "--strategy",
+        "-X",
+        "--strategy-option",
+        "--sort",
+        "--cleanup",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -300,6 +345,51 @@ def _looks_like_url(token: str) -> bool:
     return "://" in token or re.match(r"^[\w.\-]+@[\w.\-]+:", token) is not None
 
 
+def _embedded_repos(arguments: list[str]) -> list[_Repo]:
+    """Return the Azure DevOps repositories any argument names, option values included."""
+    repos = []
+    for token in arguments:
+        value = token.partition("=")[2] if token.startswith("-") else token
+        embedded = _EMBEDDED_URL.search(value)
+        repo = _remote_repo(value) or (_remote_repo(embedded.group(0)) if embedded else None)
+        if repo is not None:
+            repos.append(repo)
+    return repos
+
+
+def _git_read_remote(arguments: list[str]) -> str | None:
+    """Return the repository operand of ``clone``/``fetch``/``pull``/``ls-remote``."""
+    index = 0
+    while index < len(arguments):
+        token = arguments[index]
+        if token == "--":
+            return arguments[index + 1] if index + 1 < len(arguments) else None
+        if not token.startswith("-") or token == "-":
+            return token
+        index += 2 if token in _GIT_READ_VALUE_OPTIONS else 1
+    return None
+
+
+def _pull_request_lands(canonical: str, layers: list[Mapping[str, Any]]) -> bool:  # type: ignore[explicit-any]
+    """Whether an MCP write creates or completes a pull request, landing on its target."""
+    words = _words(canonical)
+    verb = next((word for word in words if word in _READ_VERBS | _WRITE_VERBS), None)
+    creates = verb == "create" and (words[-2:] == ["pull", "request"] or words[-1] == "pr")
+    completes = verb in {"complete", "merge"} or any(
+        str(layer.get("status")).lower() == "completed"
+        or str(layer.get("autoComplete")).lower() in _TRUE
+        or bool(layer.get("autoCompleteSetBy"))
+        for layer in layers
+    )
+    return creates or completes
+
+
+def _flag_on(arguments: list[str], name: str) -> bool:
+    """Whether an ``az`` three-state flag is on: given bare or with a value other than false."""
+    present = any(token == name or token.startswith(f"{name}=") for token in arguments)
+    return present and str(_option(arguments, name)).lower() not in _FALSE
+
+
 def _azure_devops_policy(
     *,
     read_all: bool = True,
@@ -418,7 +508,11 @@ def _azure_devops_policy(
             for key in _BRANCH_KEYS
             if isinstance(value := layer.get(key), str) and (branch := _normalize_branch(value))
         }
-        decision = gate_write(repo, branches, branch_known=True, what=label)
+        # A pull request that is created or completed without a named target lands on a
+        # branch the call does not show (the default branch on creation).
+        target = _first_text(layers, ("targetRefName", "targetBranch"))
+        branch_known = target is not None or not _pull_request_lands(canonical, layers)
+        decision = gate_write(repo, branches, branch_known=branch_known, what=label)
         if decision is not None:
             return decision
         if destructive and not allow_destructive:
@@ -435,23 +529,36 @@ def _azure_devops_policy(
         if index is None:
             return None
         subcommand, arguments = tokens[index], tokens[index + 1 :]
-        urls = [token for token in arguments if _looks_like_url(token)]
-        repos = [repo for token in urls if (repo := _remote_repo(token)) is not None]
-        if urls and not repos:
-            # An explicit remote of another host is outside this policy.
-            return None
         if subcommand in _GIT_READS:
-            return gate_read(repos[0] if repos else None, f"git {subcommand}")
+            # Every Azure DevOps URL is judged, so a misread operand cannot hide one.
+            if repos := _embedded_repos(arguments):
+                decision: PolicyResponse | None = None
+                for named in repos:
+                    decision = _worse(decision, gate_read(named, f"git {subcommand}"))
+                return decision
+            operand = _git_read_remote(arguments)
+            if operand is not None and _looks_like_url(operand):
+                # An explicit remote of another host is outside this policy.
+                return None
+            return gate_read(None, f"git {subcommand}")
         if subcommand != "push":
             return None
         parsed = _parse_git_push_args(arguments)
+        remote: str | None = None
         if parsed is None:
+            # Options obscure the remote: judge every Azure DevOps URL, then ask.
+            repos = _embedded_repos(arguments)
             unparsed = _unparsed_git_push(arguments)
             force, delete, tag = unparsed.force_push, unparsed.destructive, unparsed.tag_push
             refspecs: list[str] = []
             bulk = True
         else:
-            _, refspecs, flags = parsed
+            remote, refspecs, flags = parsed
+            repo = _remote_repo(remote) if remote is not None else None
+            if remote is not None and _looks_like_url(remote) and repo is None:
+                # An explicit remote of another host is outside this policy.
+                return None
+            repos = [repo] if repo is not None else []
             force = bool(
                 flags & {"--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror"}
             ) or any(refspec.startswith("+") for refspec in refspecs)
@@ -467,6 +574,19 @@ def _azure_devops_policy(
                 tag = True
             elif branch := _normalize_branch(destination):
                 branches.add(branch)
+        if not repos:
+            # A remote alias may point anywhere, so the Azure DevOps rules cannot apply yet.
+            kinds = [
+                kind
+                for kind, present in (("force", force), ("delete", delete), ("tag", tag))
+                if present
+            ]
+            detail = f" ({', '.join(kinds)})" if kinds else ""
+            target = repr(remote) if remote is not None else "an unresolved remote"
+            return _ask(
+                f"git push{detail} to {target} could not be matched to an Azure DevOps "
+                "repository. Approve?"
+            )
         if force and deny_force_push:
             return _deny(f"{deny_reason} Force pushes are not permitted.")
         if delete and not allow_destructive:
@@ -474,9 +594,15 @@ def _azure_devops_policy(
         if tag and deny_tag_push:
             return _deny(f"{deny_reason} Tag pushes are not permitted.")
         unresolved = bulk or "HEAD" in branches
-        return gate_write(
-            repos[0] if repos else None, branches, branch_known=not unresolved, what="git push"
-        )
+        decision = None
+        for target_repo in repos:
+            decision = _worse(
+                decision,
+                gate_write(target_repo, branches, branch_known=not unresolved, what="git push"),
+            )
+        if parsed is None:
+            return _worse(decision, _ask("git push options obscure its remote. Approve?"))
+        return decision
 
     def check_az(tokens: list[str]) -> PolicyResponse | None:
         index = 1
@@ -513,9 +639,14 @@ def _azure_devops_policy(
         removes = str(_option(options, "--delete-source-branch")).lower() in _TRUE
         if (words[-1] == "delete" or removes) and not allow_destructive:
             return _deny(f"{deny_reason} `{command}` deletes and is not permitted.")
-        # Only ref commands land on a branch; the rest are checked on the branches they name.
+        # Ref commands, PR creation and PR completion land on a branch; without one named
+        # (a PR without --target-branch targets the default branch) the branch is unknown.
+        completes = str(_option(options, "--status")).lower() == "completed" or _flag_on(
+            options, "--auto-complete"
+        )
+        lands = words[0] == "ref" or (words[0] == "pr" and (words[1:2] == ["create"] or completes))
         return gate_write(
-            repo, branches, branch_known=words[0] != "ref" or bool(branches), what=f"`{command}`"
+            repo, branches, branch_known=not lands or bool(branches), what=f"`{command}`"
         )
 
     def check_shell(command: str, depth: int = 0) -> PolicyResponse | None:
