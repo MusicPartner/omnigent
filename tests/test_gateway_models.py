@@ -142,3 +142,17 @@ def test_a_claude_alias_prefers_the_family_default_over_the_newest() -> None:
 def test_a_bare_codex_name_matches_its_prefixed_entry() -> None:
     offered = [{"id": "openai:gpt-6-luna"}, {"id": "openai:gpt-6-astra"}]
     assert match_offered_model(offered, "gpt-6-astra") == {"id": "openai:gpt-6-astra"}
+
+
+def test_route_prefixes_and_dotted_versions_match_like_a_deployed_connection() -> None:
+    # The shapes a real connection lists: a route prefix and a dotted version.
+    offered = [
+        {"id": "team/claude-haiku-5-5"},
+        {"id": "team/claude-opus-5-5"},
+        {"id": "github-copilot:claude-sonnet-5.5"},
+    ]
+    assert match_offered_model(offered, "claude-opus-5-5") == {"id": "team/claude-opus-5-5"}
+    assert match_offered_model(offered, "opus") == {"id": "team/claude-opus-5-5"}
+    sonnet = {"id": "github-copilot:claude-sonnet-5.5"}
+    assert match_offered_model(offered, "claude-sonnet-5-5") == sonnet
+    assert match_offered_model(offered, "sonnet") == sonnet

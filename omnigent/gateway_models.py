@@ -203,6 +203,11 @@ def _spellings(entry: Mapping[str, Any]) -> list[str]:
     return [str(entry[key]) for key in ("id", "anthropic_id") if entry.get(key)]
 
 
+def _comparable(name: str) -> str:
+    """A model name without prefixes, lower-case, with ``5.5`` and ``5-5`` spelled alike."""
+    return backing_name(name).lower().replace(".", "-")
+
+
 def _version_key(entry: Mapping[str, Any]) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", backing_name(_spellings(entry)[-1])))
 
@@ -225,9 +230,9 @@ def match_offered_model(
     for entry in offered:
         if wanted in _spellings(entry):
             return dict(entry)
-    bare = backing_name(wanted).lower()
+    bare = _comparable(wanted)
     for entry in offered:
-        if bare in {backing_name(spelling).lower() for spelling in _spellings(entry)}:
+        if bare in {_comparable(spelling) for spelling in _spellings(entry)}:
             return dict(entry)
     alias = bare.split("[", 1)[0]  # Claude Code writes a context suffix, e.g. "opus[1m]"
     if alias not in _CLAUDE_ALIASES:
@@ -235,7 +240,7 @@ def match_offered_model(
     family = [
         entry
         for entry in offered
-        if any(backing_name(s).lower().startswith(f"claude-{alias}") for s in _spellings(entry))
+        if any(_comparable(s).startswith(f"claude-{alias}") for s in _spellings(entry))
     ]
     if not family:
         return None
