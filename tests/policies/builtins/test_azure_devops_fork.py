@@ -270,6 +270,65 @@ def test_git_restricted_reads() -> None:
     assert _shell("git fetch origin", **configuration) == "ASK"
 
 
+_OTHER = "https://dev.azure.com/org/web/_git/other"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (f"git push --repo={_OTHER} main", "DENY"),
+        (f"git push --repo {_OTHER}", "DENY"),
+        (f"git push --repo={_OTHER}", "DENY"),
+        (f"git push --force --repo={_SERVICES} main", "DENY"),
+        (f"git push --repo={_SERVICES} --delete main", "DENY"),
+        (f"git push --repo {_SERVICES} --force", "DENY"),
+        (f"git push --repo={_SERVICES} --tags", "DENY"),
+        (f"git push --repo={_SERVICES} refs/tags/v1", "DENY"),
+        # An option that obscures the remote asks even when the URL is allowed.
+        (f"git push --repo={_SERVICES} feature", "ASK"),
+        ("git push --force -o ci.link=https://example.com origin main", "ASK"),
+        ("git push --push-option=ci.link=https://example.com origin main", "ASK"),
+        ("git push --push-option ci.link=https://example.com origin main", "ASK"),
+        (f"git push -o ci.link=https://example.com {_SERVICES} feature", "ALLOW"),
+        (f"git push --force -o ci.link=https://example.com {_SERVICES} feature", "DENY"),
+        (f"git push -o ci.link={_SERVICES} {_OTHER} feature", "DENY"),
+        ("git push -o ci.link=https://example.com https://example.com/team/app.git x", "ALLOW"),
+    ],
+)
+def test_git_push_remote_comes_from_the_push_arguments(command: str, expected: str) -> None:
+    assert _shell(command, **_WRITABLE) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push --force origin feature",
+        "git push origin :feature",
+        "git push --delete origin feature",
+        "git push --tags origin",
+        "git push origin refs/tags/v1",
+        "git push",
+    ],
+)
+def test_git_push_to_an_alias_asks_before_the_deny_rules(command: str) -> None:
+    assert _shell(command, **_WRITABLE) == "ASK"
+
+
+def test_git_push_to_another_host_stays_outside_the_policy() -> None:
+    command = "git push --force https://example.com/team/app.git feature"
+    assert _shell(command, **_WRITABLE) == "ALLOW"
+
+
+def test_git_read_remote_ignores_option_values() -> None:
+    configuration = {"read_all": False, "read_repos": [_SERVER]}
+    assert _shell("git fetch -o ci.link=https://example.com origin", **configuration) == "ASK"
+    assert (
+        _shell("git fetch --upload-pack x https://example.com/a.git", **configuration) == "ALLOW"
+    )
+    assert _shell(f"git clone --depth 1 {_SERVER}", **configuration) == "ALLOW"
+    assert _shell(f"git clone --reference {_SERVER} {_SERVICES}", **configuration) == "DENY"
+
+
 # az repos
 
 
@@ -305,6 +364,46 @@ def test_az_repos_branch_allowlist() -> None:
     assert _shell(command.format("main"), **configuration) == "ALLOW"
     assert _shell(command.format("release"), **configuration) == "DENY"
     assert _shell("az repos ref create -p Proj -r Repo --name heads/x", **configuration) == "DENY"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("az repos pr create -p Proj -r Repo -s feature --auto-complete true", "ASK"),
+        ("az repos pr create -p Proj -r Repo -s feature --title T", "ASK"),
+        ("az repos pr create -p Proj -r Repo -s feature -t dev --auto-complete", "ALLOW"),
+        ("az repos pr create -p Proj -r Repo -s feature -t main --auto-complete", "DENY"),
+        ("az repos pr update -p Proj -r Repo --id 7 --status completed", "ASK"),
+        ("az repos pr update -p Proj -r Repo --id 7 --auto-complete", "ASK"),
+        ("az repos pr update -p Proj -r Repo --id 7 --auto-complete false", "ALLOW"),
+        ("az repos pr update -p Proj -r Repo --id 7 --title T", "ALLOW"),
+    ],
+)
+def test_az_pull_requests_landing_on_an_unnamed_branch_ask(command: str, expected: str) -> None:
+    assert _shell(command, **_WRITABLE, write_branches=["dev"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("tool", "extra", "expected"),
+    [
+        ("repo_update_pull_request", {"pullRequestId": 7, "status": "Completed"}, "ASK"),
+        ("update_pull_request", {"pullRequestId": 7, "autoCompleteSetBy": {"id": "u"}}, "ASK"),
+        ("update_pull_request", {"pullRequestId": 7, "autoComplete": True}, "ASK"),
+        ("complete_pull_request", {"pullRequestId": 7}, "ASK"),
+        ("repo_create_pull_request", {"sourceRefName": "refs/heads/x", "title": "T"}, "ASK"),
+        ("createPullRequest", {"sourceRefName": "refs/heads/x", "title": "T"}, "ASK"),
+        ("repo_create_pull_request", {"targetRefName": "refs/heads/dev", "title": "T"}, "ALLOW"),
+        ("repo_create_pull_request", {"targetRefName": "refs/heads/main", "title": "T"}, "DENY"),
+        ("update_pull_request", {"pullRequestId": 7, "title": "T"}, "ALLOW"),
+        ("create_pull_request_thread", {"pullRequestId": 7, "content": "Hi"}, "ALLOW"),
+    ],
+)
+def test_mcp_pull_requests_landing_on_an_unnamed_branch_ask(
+    tool: str, extra: dict[str, object], expected: str
+) -> None:
+    arguments = {"project": "Proj", "repositoryId": "Repo", **extra}
+    configuration = {**_WRITABLE, "write_branches": ["dev"], "ask_before_mcp_writes": False}
+    assert _result(f"mcp__ado__{tool}", arguments, **configuration) == expected
 
 
 def test_windows_shell_forms_are_inspected() -> None:
