@@ -10,23 +10,19 @@ import { cn } from "@/lib/utils";
 import { mcpServerDisplayName } from "@/lib/mcpServerName";
 import { Button } from "@/components/ui/button";
 import {
-  HARNESS_DETAIL_ENTRIES,
-  HARNESS_PLUGIN_ENTRIES,
   HARNESS_SKILL_ENTRIES,
   type InventoryPageEntries,
   type HarnessPluginEntry,
   type HarnessSkillEntry,
   INVENTORY_COUNT_SEPARATOR,
   INVENTORY_KIND_LABELS,
-  type InventoryPageHarnessId,
   type McpServerListEntry,
   isSkillPageHarness,
-  MCP_SERVER_LIST_ENTRIES,
   SKILL_PAGE_FAMILIES,
   type SkillPageHarnessId,
 } from "./search/catalog/harnesses";
 import { settingsEntryById } from "./search/catalog";
-import { settingsRevealer } from "./search/catalog/types";
+import { type SettingsEntry, settingsRevealer } from "./search/catalog/types";
 import { parseSettingsHash, settingsControlProps } from "./search/settingsControl";
 import { SettingsItem } from "./search/SettingsItem";
 import {
@@ -41,6 +37,7 @@ import {
   type InventoryHarness,
   type InventoryMcpServer,
   type InventoryPlugin,
+  PLUGIN_METADATA_FAMILIES,
   useHarnessInventory,
 } from "@/hooks/useHarnessInventory";
 
@@ -56,6 +53,11 @@ type CatalogKind = "mcps" | "skills" | "plugins";
 const DETAILED_HARNESSES: ReadonlySet<InventoryHarness> = new Set<InventoryHarness>(
   SKILL_PAGE_FAMILIES,
 );
+
+// Where a family's rows come from, shown above each of its lists.
+const SOURCE_NOTES: Partial<Record<InventoryHarness, string>> = {
+  copilot: "From your Copilot configuration.",
+};
 
 const KINDS: { id: CatalogKind; label: string; noun: string }[] = [
   { id: "mcps", label: INVENTORY_KIND_LABELS.mcps, noun: "MCP servers" },
@@ -125,19 +127,22 @@ export function HarnessCatalog({
   host,
   entries,
   defaultTab = "mcps",
+  passedMcps,
 }: {
   header: ReactNode;
   settings: ReactNode;
   host: Host;
   entries: InventoryPageEntries;
   defaultTab?: CatalogKind | "settings";
+  /** The MCP servers Omnigent passes the harness, listed above the harness's own. */
+  passedMcps?: ReactNode;
 }) {
   const family = entries.family;
   // `?tab=settings` (the grid card's gear) opens on Settings, and a revealed row on its own tab;
   // otherwise the page's default.
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  const detailEntryId = HARNESS_DETAIL_ENTRIES.entry(entries.harness).id;
+  const detailEntryId = entries.detail.id;
   const [tab, setTab] = useState<CatalogKind | "settings">(() =>
     searchParams.get("tab") === "settings"
       ? "settings"
@@ -164,7 +169,7 @@ export function HarnessCatalog({
   const [contentSupported, setContentSupported] = useState(DETAILED_HARNESSES.has(family));
   const families = useMemo(() => [family], [family]);
   const inventory = useHarnessInventory(host, {
-    includePluginMetadata: family === "claude",
+    includePluginMetadata: PLUGIN_METADATA_FAMILIES.includes(family),
     families,
   });
   const back = () => setOpen(null);
@@ -209,7 +214,7 @@ export function HarnessCatalog({
   };
   const loading = inventory.status === "loading";
   const failed = (kind: CatalogKind) =>
-    kind === "plugins" && family !== "claude"
+    kind === "plugins" && !PLUGIN_METADATA_FAMILIES.includes(family)
       ? unavailable.includes("skills") && unavailable.includes("mcps")
       : unavailable.includes(kind);
 
@@ -234,9 +239,10 @@ export function HarnessCatalog({
       <PluginPage
         host={host}
         entry={entries.plugin}
-        harness={entries.harness}
+        mcpEntry={entries.mcp}
         plugin={open}
         mcps={pluginMcps(open)}
+        inspectsTools={DETAILED_HARNESSES.has(family)}
         onBack={back}
         onSkillOpen={
           contentSupported ? (name, sourceId) => setSelectedSkill({ name, sourceId }) : undefined
@@ -261,7 +267,13 @@ export function HarnessCatalog({
           No {noun} found on {host.name}.
         </Notice>
       );
-    return list;
+    const source = SOURCE_NOTES[family];
+    return (
+      <>
+        {source && <Notice>{source}</Notice>}
+        {list}
+      </>
+    );
   };
 
   return (
@@ -276,7 +288,7 @@ export function HarnessCatalog({
         <TabsList
           variant="line"
           className="w-full justify-start border-b border-border px-0"
-          {...settingsControlProps(HARNESS_DETAIL_ENTRIES.entry(entries.harness), "tab")}
+          {...settingsControlProps(entries.detail, "tab")}
         >
           {KINDS.map((k) => (
             <TabsTrigger
@@ -294,20 +306,18 @@ export function HarnessCatalog({
         </TabsList>
         <TabsContent value="settings">{settings}</TabsContent>
         <TabsContent value="mcps">
+          {passedMcps !== undefined && <McpGroup title="Passed by Omnigent">{passedMcps}</McpGroup>}
           {ownList(
             "mcps",
             own.mcps.length,
-            <McpList host={host} harness={entries.harness} servers={own.mcps} />,
+            <McpList host={host} entry={entries.mcp} servers={own.mcps} />,
           )}
         </TabsContent>
         <TabsContent value="skills">
           {ownList(
             "skills",
             own.skills.length,
-            <SettingsDataRegion
-              entry={HARNESS_DETAIL_ENTRIES.entry(entries.harness)}
-              region="skills"
-            >
+            <SettingsDataRegion entry={entries.detail} region="skills">
               <ul className="flex flex-col gap-2">
                 {own.skills.map((skill) => (
                   <CatalogRow
@@ -328,10 +338,7 @@ export function HarnessCatalog({
           {ownList(
             "plugins",
             own.plugins.length,
-            <SettingsDataRegion
-              entry={HARNESS_DETAIL_ENTRIES.entry(entries.harness)}
-              region="plugins"
-            >
+            <SettingsDataRegion entry={entries.detail} region="plugins">
               <ul className="flex flex-col gap-2">
                 {own.plugins.map((plugin) => {
                   const mcps = pluginMcps(plugin);
@@ -358,6 +365,16 @@ export function HarnessCatalog({
 
 function Notice({ children }: { children: ReactNode }) {
   return <p className="text-ui text-muted-foreground">{children}</p>;
+}
+
+/** A labelled group of MCP servers, such as those Omnigent passes a harness. */
+function McpGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mb-6 flex flex-col gap-2">
+      <h3 className="text-ui font-medium">{title}</h3>
+      {children}
+    </section>
+  );
 }
 
 /** "1 tool", "3 tools". */
@@ -451,17 +468,20 @@ function pluginDetail(plugin: InventoryPlugin, mcpCount: number) {
 function PluginPage({
   host,
   entry,
-  harness,
+  mcpEntry,
   plugin,
   mcps,
+  inspectsTools,
   onBack,
   onSkillOpen,
 }: {
   host: Host;
   entry: HarnessPluginEntry;
-  harness: InventoryPageHarnessId;
+  mcpEntry: SettingsEntry;
   plugin: InventoryPlugin;
   mcps: InventoryMcpServer[];
+  /** Whether the host probes this harness's MCP tools, which a disabled or stale plugin blocks. */
+  inspectsTools: boolean;
   onBack: () => void;
   onSkillOpen?: (name: string, sourceId?: string) => void;
 }) {
@@ -469,7 +489,7 @@ function PluginPage({
   const skills = plugin.skill_entries ?? plugin.skills.map((name) => ({ name, id: undefined }));
   return (
     <SettingsItem entry={entry}>
-      <SettingsOwner entry={HARNESS_PLUGIN_ENTRIES.entry(harness)} part="back">
+      <SettingsOwner entry={entry} part="back">
         <BackButton label="Plugins" onClick={onBack} />
       </SettingsOwner>
       <div className="flex min-w-0 items-center gap-3">
@@ -488,7 +508,7 @@ function PluginPage({
         <TabsList
           variant="line"
           className="w-full justify-start border-b border-border pb-1"
-          {...settingsControlProps(HARNESS_PLUGIN_ENTRIES.entry(harness), "tab")}
+          {...settingsControlProps(entry, "tab")}
         >
           <TabsTrigger value="skills" className="flex-none">
             Skills · {plugin.skills.length}
@@ -520,14 +540,16 @@ function PluginPage({
         <TabsContent value="mcps">
           <McpList
             host={host}
-            harness={harness}
+            entry={mcpEntry}
             servers={mcps}
             unavailableReason={
-              plugin.enabled === false
-                ? "This plugin is disabled. Enable it in Claude Code to inspect MCP tools."
-                : plugin.marketplace !== undefined && !plugin.mcp_entries
-                  ? `Update ${host.name} to inspect installed plugin MCP tools.`
-                  : undefined
+              !inspectsTools
+                ? undefined
+                : plugin.enabled === false
+                  ? "This plugin is disabled. Enable it in Claude Code to inspect MCP tools."
+                  : plugin.marketplace !== undefined && !plugin.mcp_entries
+                    ? `Update ${host.name} to inspect installed plugin MCP tools.`
+                    : undefined
             }
           />
         </TabsContent>
@@ -613,17 +635,17 @@ const SKILL_MARKDOWN_COMPONENTS: Components = {
 
 function McpList({
   host,
-  harness,
+  entry: listEntry,
   servers,
   unavailableReason,
 }: {
   host: Host;
-  /** The harness whose MCP list this is, which names its rows' switches and opens. */
-  harness: InventoryPageHarnessId;
+  /** The page's MCP list entry, which names its rows' switches and opens. */
+  entry: SettingsEntry;
   servers: InventoryMcpServer[];
   unavailableReason?: string;
 }) {
-  const entry = MCP_SERVER_LIST_ENTRIES.entry(harness) as McpServerListEntry;
+  const entry = listEntry as McpServerListEntry;
   const [expanded, setExpanded] = useState<string[]>([]);
   const [supported, setSupported] = useState(true);
   if (servers.length === 0) return <Notice>No MCPs found.</Notice>;
@@ -632,7 +654,7 @@ function McpList({
     return (
       <>
         {unavailableReason && <Notice>{unavailableReason}</Notice>}
-        <SettingsDataRegion entry={MCP_SERVER_LIST_ENTRIES.entry(harness)} region="listed">
+        <SettingsDataRegion entry={listEntry} region="listed">
           <ul className="flex flex-col gap-2">
             {servers.map((server) => (
               <McpFallbackRow key={server.id} host={host} entry={entry} server={server} />
@@ -649,16 +671,11 @@ function McpList({
       onValueChange={setExpanded}
       className="flex flex-col rounded-xl border border-border"
     >
-      <SettingsDataRegion
-        entry={MCP_SERVER_LIST_ENTRIES.entry(harness)}
-        region="servers"
-        className="contents"
-      >
+      <SettingsDataRegion entry={listEntry} region="servers" className="contents">
         {servers.map((server) => (
           <div key={server.id} data-settings-region-row className="not-last:border-b">
             <McpRow
               host={host}
-              harness={harness}
               entry={entry}
               server={server}
               expanded={expanded.includes(server.id)}
@@ -763,7 +780,6 @@ const CONNECTION_STATUS: Record<McpServerTools["connection"], { label: string; c
 
 function McpRow({
   host,
-  harness,
   entry,
   server,
   expanded,
@@ -771,8 +787,6 @@ function McpRow({
   onDisabled,
 }: {
   host: Host;
-  /** The harness whose list this row is in, whose tools region it holds. */
-  harness: InventoryPageHarnessId;
   entry: McpServerListEntry;
   server: InventoryMcpServer;
   expanded: boolean;
@@ -852,7 +866,7 @@ function McpRow({
                 {data.tools.length === 0 && <Notice>No tools reported.</Notice>}
                 {data.truncated && <Notice>Showing the first 500 tools.</Notice>}
                 {/* Each tool is a row named by the tool; one with a description opens to it. */}
-                <SettingsDataRegion entry={MCP_SERVER_LIST_ENTRIES.entry(harness)} region="tools">
+                <SettingsDataRegion entry={entry} region="tools">
                   <ul className="flex flex-col gap-1 text-xs text-muted-foreground my-2">
                     {data.tools.map((tool, index) => (
                       // Capped names can collide; these display-only rows have no state.

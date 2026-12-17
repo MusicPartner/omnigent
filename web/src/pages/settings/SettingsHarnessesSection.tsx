@@ -956,6 +956,25 @@ function HarnessDetail({
       <StartupSettings host={host} harness={entry.harness} />
     </div>
   ) : null;
+  // The host inventory covers these families' MCP servers, skills, and plugins. An ACP agent with
+  // an inventory, such as Copilot CLI, also lists the MCP servers Omnigent passes it.
+  const inventoryPage = harnessInventoryPage(entry.harness, detail);
+  if (host && inventoryPage && (status.ready || canFix)) {
+    return (
+      <SettingsItem entry={detail}>
+        <HarnessCatalog
+          header={header}
+          settings={settings}
+          host={host}
+          entries={inventoryPage}
+          defaultTab={status.ready ? "mcps" : "settings"}
+          passedMcps={
+            entry.kind === "acp" ? <AcpMcpServers host={host} harness={entry.harness} /> : undefined
+          }
+        />
+      </SettingsItem>
+    );
+  }
   // An ACP agent has no inventory of its own: its MCP servers as Omnigent passes them, and settings.
   if (host && entry.kind === "acp" && (status.ready || canFix)) {
     return (
@@ -966,21 +985,6 @@ function HarnessDetail({
           harness={entry.harness}
           defaultTab={status.ready ? "mcps" : "settings"}
           settings={settings}
-        />
-      </SettingsItem>
-    );
-  }
-  // The host inventory only covers these families' MCP servers, skills, and plugins.
-  const inventoryPage = harnessInventoryPage(entry.harness);
-  if (host && inventoryPage && (status.ready || canFix)) {
-    return (
-      <SettingsItem entry={detail}>
-        <HarnessCatalog
-          header={header}
-          settings={settings}
-          host={host}
-          entries={inventoryPage}
-          defaultTab={status.ready ? "mcps" : "settings"}
         />
       </SettingsItem>
     );
