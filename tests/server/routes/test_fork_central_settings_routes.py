@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -302,6 +303,50 @@ def test_put_reports_each_refusal_with_its_status(
     )
     response = client.put(path, json=body, headers={"X-User": ADMIN})
     assert response.status_code == status
+
+
+class _LoopRecordingStore(_Store):
+    """Records whether each database call ran on the event loop."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.on_loop: list[tuple[str, bool]] = []
+
+    def _record(self, call: str) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop = False
+        else:
+            on_loop = True
+        self.on_loop.append((call, on_loop))
+
+    def read_all(self) -> dict[str, Any]:
+        self._record("read_all")
+        return super().read_all()
+
+    def write(
+        self, name: str, *, mode: str, value: object, actor: str | None, require_admin: bool
+    ) -> Any:
+        self._record("write")
+        return super().write(
+            name, mode=mode, value=value, actor=actor, require_admin=require_admin
+        )
+
+
+def test_the_list_and_put_reach_the_database_off_the_event_loop() -> None:
+    store = _LoopRecordingStore()
+    client, _ = _client(features={Feature.OUTBOUND_PRIVACY}, store=store)
+    client.get("/v1/central-settings", headers={"X-User": ADMIN})
+    assert store.on_loop == [("read_all", False)]
+    store.on_loop.clear()
+    client.put(
+        "/v1/central-settings/outbound_privacy",
+        json={"mode": "enforced", "value": True},
+        headers={"X-User": ADMIN},
+    )
+    # The push to hosts afterwards reads the real store's cache, which the write refreshed.
+    assert store.on_loop[0] == ("write", False)
 
 
 def test_put_by_a_member_is_forbidden_and_stores_nothing() -> None:

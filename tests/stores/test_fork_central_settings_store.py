@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from omnigent.db.db_models import SqlPreference
+from omnigent.db.db_models import SqlPreference, workspace_scope
 from omnigent.db.utils import get_or_create_engine
 from omnigent.stores.central_settings_store import (
     CACHE_SECONDS,
@@ -95,6 +95,20 @@ def test_a_local_write_drops_the_cache_at_once(db_uri: str) -> None:
         "request_secret", mode="host_decides", value=False, actor=None, require_admin=False
     )
     assert store.read_all()["request_secret"].mode == "host_decides"
+
+
+def test_the_cache_keeps_each_workspace_apart(db_uri: str) -> None:
+    store = CentralSettingsStore(db_uri, clock=_Clock())
+    with workspace_scope(101):
+        store.write("request_secret", mode="enforced", value=True, actor=None, require_admin=False)
+        assert "request_secret" in store.read_all()
+    with workspace_scope(102):
+        assert store.read_all() == {}
+        store.write(
+            "request_secret", mode="host_decides", value=False, actor=None, require_admin=False
+        )
+    with workspace_scope(101):
+        assert store.read_all()["request_secret"].mode == "enforced"
 
 
 def test_a_damaged_row_reads_as_not_set(db_uri: str) -> None:

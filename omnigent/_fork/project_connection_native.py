@@ -14,7 +14,6 @@ on another credential.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from pathlib import Path
 from typing import Any, Protocol
@@ -22,6 +21,7 @@ from typing import Any, Protocol
 from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
     ProjectConnectionError,
+    _load_settings_value,
     ambient_credentials_to_strip,
     merge_claude_settings,
     split_routing_label,
@@ -105,9 +105,13 @@ class ClaudeConnectionLaunch:
         if len(values) > 1:
             from omnigent.harnesses.claude_native.bridge import _write_json_file
 
-            ours = Path(values[-1])
-            settings = json.loads(ours.read_text(encoding="utf-8"))
-            _write_json_file(ours, merge_claude_settings(settings, values[:-1]))
+            merged = merge_claude_settings(_load_settings_value(values[-1]), values[:-1])
+            try:
+                _write_json_file(Path(values[-1]), merged)
+            except OSError as exc:
+                raise ProjectConnectionError(
+                    f"The Claude settings file {values[-1]!r} cannot be written: {exc}"
+                ) from exc
             claude_args = _keep_last_settings(claude_args)
         pin_claude_settings_env(claude_args, self._settings_env)
         return claude_args

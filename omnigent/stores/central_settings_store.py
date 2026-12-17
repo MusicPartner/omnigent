@@ -95,18 +95,19 @@ class CentralSettingsStore:
         )
         self._clock = clock
         self._lock = threading.Lock()
-        self._cached: dict[str, StoredSetting] | None = None
-        self._cached_at = 0.0
+        # Workspace id -> (load time, settings); one server process serves many workspaces.
+        self._cached: dict[int, tuple[float, dict[str, StoredSetting]]] = {}
 
     def read_all(self) -> dict[str, StoredSetting]:
-        """Every stored setting by name, from the cache when it is fresh."""
+        """The current workspace's stored settings by name, from the cache when it is fresh."""
+        workspace_id = current_workspace_id()
         with self._lock:
-            if self._cached is not None and self._clock() - self._cached_at < CACHE_SECONDS:
-                return self._cached
+            cached = self._cached.get(workspace_id)
+            if cached is not None and self._clock() - cached[0] < CACHE_SECONDS:
+                return cached[1]
         loaded = self._load()
         with self._lock:
-            self._cached = loaded
-            self._cached_at = self._clock()
+            self._cached[workspace_id] = (self._clock(), loaded)
         return loaded
 
     def _load(self) -> dict[str, StoredSetting]:
@@ -166,5 +167,5 @@ class CentralSettingsStore:
 
         run_write_transaction(self._session_immediate, "write_central_setting", write)
         with self._lock:
-            self._cached = None
+            self._cached.pop(current_workspace_id(), None)
         return previous[0] if previous else None
