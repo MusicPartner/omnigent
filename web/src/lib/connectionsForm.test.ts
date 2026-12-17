@@ -357,17 +357,20 @@ describe("passthrough harnesses", () => {
     expect(buildPatchBody(fewer, stored).passthrough_families).toEqual(["claude"]);
   });
 
-  it("keeps a stored inference key, and sends no key a hidden row holds", () => {
+  it("sends no key a hidden row holds", () => {
     const stored: ManagedConnection = {
       ...STORED,
       backend: "archestra",
       harnesses: ["claude", "copilot"],
       passthrough_families: [],
+      api_key: null,
+      budget_key: null,
     };
     const all = {
       ...withPassthroughFamilies(draftFromConnection(stored), ["claude", "copilot"]),
       apiKey: "typed-before",
       passthroughKey: "pk",
+      clearApiKey: true,
       clearBudgetKey: true,
     };
     const body = buildPatchBody(all, stored);
@@ -377,6 +380,22 @@ describe("passthrough harnesses", () => {
       passthrough_key: "pk",
       passthrough_families: ["claude", "copilot"],
     });
+  });
+
+  it("removes or replaces a stored key no harness uses, and keeps one a harness uses", () => {
+    const stored: ManagedConnection = {
+      ...STORED,
+      backend: "archestra",
+      passthrough_families: ["claude"],
+      passthrough_key: "****1111",
+    };
+    const unused = draftFromConnection(stored);
+    expect(buildPatchBody(unused, stored)).not.toHaveProperty("api_key");
+    const removed = buildPatchBody({ ...unused, clearApiKey: true, clearBudgetKey: true }, stored);
+    expect(removed).toMatchObject({ api_key: null, budget_key: null });
+    expect(buildPatchBody({ ...unused, apiKey: "sk-new" }, stored).api_key).toBe("sk-new");
+    const used = withPassthroughFamilies(unused, []);
+    expect(buildPatchBody({ ...used, clearApiKey: true }, stored)).not.toHaveProperty("api_key");
   });
 
   it("shows the reporting key only beside an inference key on Archestra or LiteLLM", () => {

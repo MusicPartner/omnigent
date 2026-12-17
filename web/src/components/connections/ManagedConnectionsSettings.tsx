@@ -65,6 +65,8 @@ import {
   passthroughUsers,
   reportingKeyApplies,
   reportingKeyHint,
+  reportingKeyShown,
+  UNUSED_KEY_HINT,
   storedKeys,
   withBackend,
   withHarnesses,
@@ -381,7 +383,8 @@ function ManagedConnectionForm({
               onChange={(v) => set("passthroughKey", v)}
             />
           )}
-          {inferenceFamilies.length > 0 && (
+          {/* A stored key stays visible while unused, so it can be removed. */}
+          {(inferenceFamilies.length > 0 || stored.apiKey) && (
             <SecretField
               id="mc-api-key"
               label={INFERENCE_KEY_LABEL}
@@ -389,9 +392,13 @@ function ManagedConnectionForm({
               masked={stored.apiKey}
               value={draft.apiKey}
               onChange={(v) => set("apiKey", v)}
+              onRemove={
+                inferenceFamilies.length > 0 ? undefined : (removed) => set("clearApiKey", removed)
+              }
+              removed={inferenceFamilies.length === 0 && draft.clearApiKey}
             />
           )}
-          {reportingKeyApplies(draft) && (
+          {reportingKeyShown(draft, storedBudgetKey) && (
             <details className="flex flex-col" data-testid="mc-reporting">
               <summary className="cursor-pointer font-medium text-ui">
                 Usage reporting (optional)
@@ -405,7 +412,9 @@ function ManagedConnectionForm({
                 <SecretField
                   id="mc-budget-key"
                   label={REPORTING_KEY_LABEL}
-                  hint={reportingKeyHint(draft.backend)}
+                  hint={
+                    reportingKeyApplies(draft) ? reportingKeyHint(draft.backend) : UNUSED_KEY_HINT
+                  }
                   masked={storedBudgetKey}
                   value={draft.budgetKey}
                   onChange={(v) => set("budgetKey", v)}

@@ -257,20 +257,34 @@ export function passthroughKeyHint(users: readonly ConnectionFamily[]): string {
   );
 }
 
-/** What the connection's own key is for: the harnesses that send it. */
+/** What the connection's own key is for: the harnesses that send it, or none. */
 export function inferenceKeyHint(users: readonly ConnectionFamily[]): string {
-  return `Used by ${harnessNames(users)}`;
+  return users.length > 0 ? `Used by ${harnessNames(users)}` : UNUSED_KEY_HINT;
 }
+
+/** A stored key that no harness uses, as when every harness is on passthrough. */
+export const UNUSED_KEY_HINT = "Not used: every harness uses the passthrough key.";
 
 /**
  * Whether the optional reporting key applies. The server reads it for the model details of
  * an Archestra discovery and for LiteLLM usage reporting, both next to the inference key.
  */
 export function reportingKeyApplies(draft: ManagedConnectionDraft): boolean {
+  return reportingBackend(draft.backend) && inferenceUsers(draft).length > 0;
+}
+
+/** Whether the form shows the reporting key: where it applies, or stored on such a backend. */
+export function reportingKeyShown(
+  draft: ManagedConnectionDraft,
+  storedBudgetKey: string | null,
+): boolean {
   return (
-    (draft.backend === "archestra" || draft.backend === "litellm") &&
-    inferenceUsers(draft).length > 0
+    reportingKeyApplies(draft) || (reportingBackend(draft.backend) && storedBudgetKey !== null)
   );
+}
+
+function reportingBackend(backend: ConnectionBackend): boolean {
+  return backend === "archestra" || backend === "litellm";
 }
 
 /** What the optional reporting key is on each backend; it never authenticates inference. */
@@ -458,6 +472,8 @@ export interface ManagedConnectionDraft {
   budgetKey: string;
   /** Edit only: remove the stored budget key. */
   clearBudgetKey: boolean;
+  /** Edit only: remove the stored inference key while no harness uses it. */
+  clearApiKey: boolean;
 }
 
 export function emptyManagedDraft(): ManagedConnectionDraft {
@@ -475,6 +491,7 @@ export function emptyManagedDraft(): ManagedConnectionDraft {
     passthroughKey: "",
     budgetKey: "",
     clearBudgetKey: false,
+    clearApiKey: false,
   };
 }
 
@@ -498,6 +515,7 @@ export function draftFromConnection(connection: ManagedConnection): ManagedConne
     passthroughKey: "",
     budgetKey: "",
     clearBudgetKey: false,
+    clearApiKey: false,
   };
 }
 
@@ -601,8 +619,8 @@ export function buildCreateBody(draft: ManagedConnectionDraft): ManagedConnectio
 }
 
 /**
- * The update body. A key is sent only when replaced (the reporting key also when removed),
- * and never for a harness group the form hides, so that group's stored key stays.
+ * The update body. A key is sent only when replaced, or removed while unused, and never for
+ * a key the form hides, so that key stays stored.
  */
 export function buildPatchBody(
   draft: ManagedConnectionDraft,
@@ -610,9 +628,12 @@ export function buildPatchBody(
 ): ManagedConnectionPatch {
   const body: ManagedConnectionPatch = connectionFields(draft);
   const passthrough = passthroughUsers(draft);
-  if (draft.apiKey && inferenceUsers(draft).length > 0) body.api_key = draft.apiKey;
+  const stored = storedKeys(original, draft);
+  const inferenceUsed = inferenceUsers(draft).length > 0;
+  if (draft.apiKey && (inferenceUsed || stored.apiKey)) body.api_key = draft.apiKey;
+  else if (draft.clearApiKey && !inferenceUsed && stored.apiKey) body.api_key = null;
   if (draft.passthroughKey && passthrough.length > 0) body.passthrough_key = draft.passthroughKey;
-  if (reportingKeyApplies(draft)) {
+  if (reportingKeyShown(draft, stored.budgetKey)) {
     if (draft.budgetKey) body.budget_key = draft.budgetKey;
     else if (draft.clearBudgetKey) body.budget_key = null;
   }

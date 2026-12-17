@@ -170,19 +170,39 @@ describe("the key rows", () => {
     expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
   });
 
-  it("hides the inference key row once every harness is on passthrough, and keeps its key", async () => {
+  it("keeps a stored inference key visible once every harness is on passthrough", async () => {
     api.updateManagedConnection.mockResolvedValue(MIXED);
     await openForm(MIXED);
     await toggle(passthroughButton(), ["Copilot"]);
     expect(passthroughButton()).toHaveTextContent("Claude, Codex, Copilot");
-    expect(screen.queryByTestId("mc-api-key-masked")).toBeNull();
-    expect(screen.queryByTestId("mc-reporting")).toBeNull();
+    expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
+    expect(screen.getByTestId("mc-keys")).toHaveTextContent(
+      "Not used: every harness uses the passthrough key.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
     const body = api.updateManagedConnection.mock.calls[0][1];
     expect(body).toMatchObject({ passthrough_families: ["claude", "codex", "copilot"] });
     expect(body).not.toHaveProperty("api_key");
     expect(body).not.toHaveProperty("passthrough_key");
+  });
+
+  it("removes a stored inference key that no harness uses", async () => {
+    const unused: ManagedConnection = {
+      ...MIXED,
+      passthrough_families: ["claude", "codex", "copilot"],
+    };
+    api.updateManagedConnection.mockResolvedValue(unused);
+    await openForm(unused);
+    fireEvent.click(screen.getByRole("button", { name: "Remove key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.updateManagedConnection.mock.calls[0][1]).toMatchObject({ api_key: null });
+  });
+
+  it("offers no removal for an inference key a harness uses", async () => {
+    await openForm(MIXED);
+    expect(screen.queryByRole("button", { name: "Remove key" })).toBeNull();
   });
 
   it("hides the passthrough key row when no harness is on passthrough", async () => {
@@ -257,6 +277,17 @@ describe("usage reporting", () => {
   it("is not offered when every harness is on passthrough", async () => {
     await openForm({ ...MIXED, passthrough_families: ["claude", "codex", "copilot"] });
     expect(screen.queryByTestId("mc-reporting")).toBeNull();
+  });
+
+  it("still shows a stored reporting key when every harness is on passthrough", async () => {
+    await openForm({
+      ...MIXED,
+      passthrough_families: ["claude", "codex", "copilot"],
+      budget_key: "****wxyz",
+    });
+    const reporting = screen.getByTestId("mc-reporting");
+    expect(reporting).toHaveTextContent("****wxyz");
+    expect(reporting).toHaveTextContent("Not used: every harness uses the passthrough key.");
   });
 });
 
