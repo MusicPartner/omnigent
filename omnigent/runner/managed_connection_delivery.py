@@ -310,7 +310,11 @@ def claude_model_for(connection: DeliveredConnection, requested: str | None) -> 
     :param connection: The fetched connection.
     :param requested: The session's model, e.g. from the agent spec, or ``None``.
     """
-    picked = match_offered_model(models_for_family(connection.models, "claude"), requested)
+    offered = models_for_family(connection.models, "claude")
+    if not offered:
+        # A connection that lists no Claude models lets the session's own pick through.
+        return requested
+    picked = match_offered_model(offered, requested)
     if picked is not None:
         return _claude_name(picked)
     fallback = _model_id(connection)
@@ -510,6 +514,9 @@ def codex_config_overrides(
     model = codex_model_entry(connection, model_pick)
     wire_api = "responses"  # codex no longer accepts any other wire protocol
     overrides = [f'model_provider="{CODEX_PROVIDER_ID}"']
+    if model is None and model_pick and not models_for_family(connection.models, "codex"):
+        # A connection that lists no Codex models lets the session's own pick through.
+        overrides.append(f"model={json.dumps(model_pick)}")
     if model:
         overrides.append(f"model={json.dumps(codex_model_name(connection, model))}")
         window = model.get("context_window")

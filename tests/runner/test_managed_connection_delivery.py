@@ -290,3 +290,12 @@ def test_a_bare_codex_model_name_picks_the_offered_entry(caplog: pytest.LogCaptu
     with caplog.at_level("WARNING"):
         assert codex_model_entry(connection, "gpt-9") == {"id": "openai:gpt-6-luna"}
     assert "'gpt-9' is not offered" in caplog.text
+
+
+def test_a_connection_without_models_for_the_family_keeps_the_requested_model() -> None:
+    # Only GPT models listed: Claude and Codex sessions run the model they asked for.
+    connection = _connection(({"id": "openai:gpt-6-luna", "harnesses": ["copilot"]},))
+    assert claude_model_for(connection, "opus") == "opus"
+    assert claude_model_for(connection, None) is None
+    overrides = codex_config_overrides(connection, model_pick="gpt-6-astra")
+    assert 'model="gpt-6-astra"' in overrides
