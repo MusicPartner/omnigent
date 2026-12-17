@@ -1,108 +1,22 @@
-/** Settings rows for Copilot and `acp:<slug>` agents; readiness from `configured_harnesses`. */
-import type { Host } from "@/hooks/useHosts";
-import { capitalizeAgentName } from "@/lib/agentLabels";
-import { harnessStatus } from "@/lib/harnessFix";
+/**
+ * Fork rows for the Settings Harnesses page. The page reads them through its generic row seam:
+ * the Copilot SDK joins the grid, and the Copilot CLI keeps its display name among the ACP agents.
+ */
+import type { HarnessRow } from "@/lib/harnessRows";
 
-const ACP_PREFIX = "acp:";
-// What the server accepts as an ACP agent name (see `advertised_acp_slugs`).
-const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const MAX_SLUG_LENGTH = 48;
-
-export const COPILOT_HARNESS = "copilot";
-
-// Names the picker shows for ACP agents the app knows; other slugs are title-cased.
-const KNOWN_ACP_NAMES: Readonly<Record<string, string>> = {
-  "copilot-cli": "GitHub Copilot CLI",
+/** The Copilot SDK harness, a row of the main grid. */
+export const COPILOT_SDK_ROW: HarnessRow = {
+  harness: "copilot",
+  name: "GitHub Copilot",
+  description: "GitHub’s coding agent, run through the Copilot SDK.",
+  agentName: "copilot",
+  kind: "sdk",
 };
 
-export interface ForkHarnessRow {
-  /** Readiness key on the host, e.g. `copilot` or `acp:copilot-cli`. */
-  harness: string;
-  name: string;
-  description: string;
-  kind: "sdk" | "acp";
-}
+/** Fork rows added to the main grid after the native CLIs. */
+export const FORK_GRID_ROWS: readonly HarnessRow[] = [COPILOT_SDK_ROW];
 
-/** Readiness of one row on the selected host, with the text the card shows for it. */
-export interface ForkHarnessStatus {
-  ready: boolean;
-  /** The host reports nothing for this row (older host, or it does not offer the agent). */
-  unknown: boolean;
-  /** Readiness reason such as `needs-auth`; null when ready or unknown. */
-  reason: string | null;
-  /** One line of what to do on the host; null when there is nothing to do. */
-  hint: string | null;
-}
-
-/** Display name for an ACP slug, e.g. `copilot-cli` → "GitHub Copilot CLI", `kilo-code` → "Kilo-code". */
-export function acpAgentName(slug: string): string {
-  return KNOWN_ACP_NAMES[slug] ?? capitalizeAgentName(slug);
-}
-
-/** The valid ACP slugs among a host's readiness keys, sorted. Invalid keys are ignored. */
-export function advertisedAcpSlugs(host: Pick<Host, "configured_harnesses">): string[] {
-  const slugs = new Set<string>();
-  for (const key of Object.keys(host.configured_harnesses ?? {})) {
-    if (!key.startsWith(ACP_PREFIX)) continue;
-    const slug = key.slice(ACP_PREFIX.length);
-    if (slug.length <= MAX_SLUG_LENGTH && SLUG_PATTERN.test(slug)) slugs.add(slug);
-  }
-  return [...slugs].sort();
-}
-
-/** Lists Copilot first, then each ACP agent any online host reports. Offline hosts add none. */
-export function buildForkHarnessRows(hosts: readonly Host[]): ForkHarnessRow[] {
-  const slugs = new Set<string>();
-  for (const host of hosts) {
-    if (host.status === "online") advertisedAcpSlugs(host).forEach((slug) => slugs.add(slug));
-  }
-  return [
-    {
-      harness: COPILOT_HARNESS,
-      name: "GitHub Copilot",
-      description: "GitHub’s coding agent, run through the Copilot SDK.",
-      kind: "sdk",
-    },
-    ...[...slugs].sort().map((slug) => ({
-      harness: `${ACP_PREFIX}${slug}`,
-      name: acpAgentName(slug),
-      description: "An agent that runs over the Agent Client Protocol (ACP).",
-      kind: "acp" as const,
-    })),
-  ];
-}
-
-function hintFor(row: ForkHarnessRow, reason: string | null, hostName: string): string | null {
-  const who = row.kind === "sdk" ? "Copilot" : row.name;
-  switch (reason) {
-    case "needs-auth":
-      return row.kind === "sdk"
-        ? `Run \`copilot login\` on ${hostName}, or set a GitHub token there.`
-        : `Sign in to ${who} on ${hostName}, using the agent’s own login.`;
-    case "binary-missing":
-      return `Install ${who} on ${hostName}.`;
-    case "version-too-low":
-      return `Update ${who} on ${hostName}.`;
-    case "unconfigured":
-      return `Set up ${who} on ${hostName}.`;
-    case "readiness-error":
-      return `${who} isn’t working on ${hostName}.`;
-    case "cli-unresponsive":
-      return `${who} on ${hostName} did not answer a version check.`;
-    default:
-      return null;
-  }
-}
-
-/** Status and hint of *row* on *host*, from the host's own readiness report. */
-export function forkHarnessStatus(row: ForkHarnessRow, host: Host | null): ForkHarnessStatus {
-  const reported = !!host?.configured_harnesses && row.harness in host.configured_harnesses;
-  if (!host || !reported) return { ready: false, unknown: true, reason: null, hint: null };
-  const status = harnessStatus(row.harness, host);
-  return {
-    ready: status.ready,
-    unknown: false,
-    reason: status.reason,
-    hint: status.ready ? null : hintFor(row, status.reason, host.name),
-  };
-}
+/** Display names of ACP agents the fork knows, by harness id; other agents are title-cased. */
+export const FORK_ACP_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  "acp:copilot-cli": "GitHub Copilot CLI",
+};
