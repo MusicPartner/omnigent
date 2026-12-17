@@ -366,6 +366,8 @@ def test_az_repos_branch_allowlist() -> None:
     assert _shell("az repos ref create -p Proj -r Repo --name heads/x", **configuration) == "DENY"
 
 
+# The real `az repos pr update` takes only --id; its -p/-r cases here exercise the policy with
+# a known repository (test_az_pr_update_by_id_only covers the real form).
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
@@ -463,3 +465,127 @@ def test_invalid_entries_are_rejected() -> None:
         azure_devops_policy(write_repos=[" "])
     with pytest.raises(ValueError, match="proxy tool names"):
         azure_devops_policy(proxy_tools=[" "])
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (f"git push {_SERVICES} tag v1", "DENY"),
+        (f"git push {_SERVICES} feature tag v1", "DENY"),
+        ("git push origin tag v1", "ASK"),
+        # A matching refspec pushes every matching branch; it deletes nothing.
+        (f"git push {_SERVICES} :", "ALLOW"),
+        (f"git push {_SERVICES} +:", "DENY"),
+        (f"git push {_SERVICES} :feature", "DENY"),
+    ],
+)
+def test_git_push_refspec_forms(command: str, expected: str) -> None:
+    assert _shell(command, **_WRITABLE) == expected
+
+
+def test_git_push_matching_refspec_has_no_known_branch() -> None:
+    assert _shell(f"git push {_SERVICES} :", **_WRITABLE, write_branches=["feature"]) == "ASK"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (
+            f"git -c url.{_OTHER}.insteadOf=https://example.com/x push https://example.com/x f",
+            "ASK",
+        ),
+        (f"git -c url.{_OTHER}.pushInsteadOf={_SERVICES} push {_SERVICES} feature", "ASK"),
+        (f"git -curl.{_OTHER}.insteadof=https://example.com/ push https://example.com/x f", "ASK"),
+        (f"git --config-env=url.{_OTHER}.insteadOf=REWRITE push https://example.com/x f", "ASK"),
+        (f"git -c url.{_OTHER}.insteadOf=x push --force {_SERVICES} feature", "DENY"),
+        ("git -c user.name=agent push https://example.com/x feature", "ALLOW"),
+        (f"git config url.{_OTHER}.insteadOf https://example.com/x", "ASK"),
+        (f"git config --global url.{_OTHER}.pushInsteadOf https://example.com/", "ASK"),
+        (f"git config set url.{_OTHER}.insteadOf https://example.com/", "ASK"),
+        (f"git config --get url.{_OTHER}.insteadOf", "ALLOW"),
+        ("git config get --all url.https://example.com/.insteadOf", "ALLOW"),
+        ("git config user.name agent", "ALLOW"),
+    ],
+)
+def test_git_url_rewrites_hide_the_real_remote(command: str, expected: str) -> None:
+    assert _shell(command, **_WRITABLE) == expected
+
+
+def test_git_reads_through_a_url_rewrite_ask_when_reads_are_restricted() -> None:
+    restricted = {"read_all": False, "read_repos": [_SERVICES]}
+    for command in (
+        f"git -c url.{_OTHER}.insteadOf=https://example.com/x fetch https://example.com/x",
+        f"git clone -c url.{_OTHER}.insteadOf=https://example.com/x https://example.com/x",
+        f"git clone --config=url.{_OTHER}.insteadOf={_SERVICES} {_SERVICES}",
+    ):
+        assert _shell(command, **restricted) == "ASK"
+        assert _shell(command) == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (f"git ls-remote --server-option={_OTHER} {_SERVICES}", "ALLOW"),
+        (f"git ls-remote --server-option {_OTHER} {_SERVICES}", "ALLOW"),
+        (f"git fetch -o {_OTHER} {_SERVICES}", "ALLOW"),
+        (f"git pull -o{_OTHER} {_SERVICES}", "ALLOW"),
+        (f"git ls-remote --server-option={_SERVICES} {_OTHER}", "DENY"),
+        (f"git ls-remote --server-option={_SERVICES} origin", "ASK"),
+        (f"git clone --reference {_OTHER} {_SERVICES}", "DENY"),
+    ],
+)
+def test_git_read_server_options_do_not_name_the_repository(command: str, expected: str) -> None:
+    assert _shell(command, read_all=False, read_repos=[_SERVICES]) == expected
+
+
+_WEB_APP_PR = "az repos pr create -p web -r app --target-branch {} --title T"
+
+
+def test_url_scoped_entries_need_a_known_organization() -> None:
+    url_scoped = {"write_repos": [_SERVICES], "write_branches": ["main"]}
+    # Without --org the CLI's default organization is used, which the policy cannot see.
+    assert _shell(_WEB_APP_PR.format("main"), **url_scoped) == "ASK"
+    assert _shell(_WEB_APP_PR.format("release"), **url_scoped) == "DENY"
+    with_org = _WEB_APP_PR.format("main") + " --org https://dev.azure.com/org"
+    assert _shell(with_org, **url_scoped) == "ALLOW"
+    assert _shell(_WEB_APP_PR.format("main"), write_repos=["web/app"]) == "ALLOW"
+    restricted = {"read_all": False, "read_repos": [_SERVICES]}
+    assert _shell("az repos pr list -p web -r app", **restricted) == "ASK"
+    assert _shell(
+        "az repos pr list -p web -r app --org https://dev.azure.com/org", **restricted
+    ) == ("ALLOW")
+    arguments = {"repositoryId": "app", "project": "web", "title": "T"}
+    mcp = {"write_repos": [_SERVICES], "ask_before_mcp_writes": False}
+    assert _result("ado__create_pull_request", arguments, **mcp) == "ASK"
+    deletes = {**arguments, "deleteSourceBranch": True}
+    assert _result("ado__update_pull_request", deletes, **mcp) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"completionOptions": {"deleteSourceBranch": True}},
+        {"body": {"status": "completed", "completionOptions": {"deleteSourceBranch": "true"}}},
+        {"pullRequest": {"completionOptions": {"deleteSourceBranch": True}}},
+    ],
+    ids=["top-level", "body", "pull-request"],
+)
+def test_mcp_completion_options_delete_source_branch(arguments: dict[str, object]) -> None:
+    call = {"repositoryId": "Repo", "project": "Proj", "pullRequestId": 7, **arguments}
+    assert _result("ado__update_pull_request", call, **_WRITABLE) == "DENY"
+    assert _result("ado__update_pull_request", call, allow_destructive=True, **_WRITABLE) == "ASK"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("az repos pr update --id 7 --title T", "ASK"),
+        ("az repos pr update --id 7 --org https://dev.azure.com/org --status completed", "ASK"),
+        ("az repos pr update --id 7 --delete-source-branch true", "DENY"),
+        ("az repos pr update --id 7 --delete-source-branch", "DENY"),
+        ("az repos pr update --id 7 --delete-source-branch --title T", "DENY"),
+        ("az repos pr update --id 7 --delete-source-branch false", "ASK"),
+    ],
+)
+def test_az_pr_update_by_id_only(command: str, expected: str) -> None:
+    assert _shell(command, **_WRITABLE) == expected
