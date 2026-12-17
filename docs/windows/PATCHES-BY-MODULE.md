@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-393 patches on 157 upstream modules.
+394 patches on 157 upstream modules.
 
 ## `omnigent._platform`
 
@@ -549,6 +549,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_CodexAppServerSession._start_unchecked` | `codex_sdk_policy.py` | run the PreToolUse policy gate and trust its hook |
 | `prepare_codex_worker` | `codex_sdk_policy.py` | register the policy hook once the worker's network reach is known |
 | `_CodexAppServerSession._note_native_activity` | `codex_sdk_question.py` | reply to the app-server's user-input and unknown requests |
+| `_CodexAppServerSession._spawn_and_initialize` | `outbound_privacy.py` | add Codex analytics and update-check overrides to every Codex SDK worker spawn |
 
 ## `omnigent.inner.codex_harness`
 
