@@ -1,0 +1,394 @@
+"""The Copilot account probe reports sign-in sources and BYOK providers, never a secret."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from omnigent._fork import copilot_account_probe as probe
+from omnigent.onboarding import harness_accounts
+
+SECRET_TOKEN = "gho_example_oauth_value_0001"
+SECRET_ENV_TOKEN = "ghp_example_env_value_0002"
+SECRET_PROVIDER_KEY = "example-provider-key-0003"
+SECRET_URL_KEY = "example-url-key-0004"
+
+
+def _write_json(path: Path, data: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _sign_in_dir(xdg_home: Path) -> Path:
+    return xdg_home / "github-copilot"
+
+
+def _no_store(_name_filter: str) -> list[str]:
+    return []
+
+
+def _account(
+    *, environ: dict[str, str], home: Path, list_targets: probe.TargetLister = _no_store
+) -> dict[str, Any]:
+    return probe.copilot_account(environ=environ, home=home, list_targets=list_targets)
+
+
+def test_apps_json_sign_in_names_the_account_and_never_the_token(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "apps.json",
+        {"github.com:Iv1.example": {"user": "octo-cat", "oauth_token": SECRET_TOKEN}},
+    )
+
+    account = _account(environ={"XDG_CONFIG_HOME": str(xdg)}, home=tmp_path)
+
+    assert account == {
+        "kind": "providers",
+        "providers": [
+            {
+                "id": "github:apps.json",
+                "label": "GitHub account octo-cat",
+                "auth_type": "apps.json",
+            }
+        ],
+    }
+    assert SECRET_TOKEN not in json.dumps(account)
+
+
+def test_hosts_json_is_used_when_apps_json_has_no_sign_in(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "hosts.json",
+        {"github.com": {"user": "octo-cat", "oauth_token": SECRET_TOKEN}},
+    )
+
+    providers = _account(environ={"XDG_CONFIG_HOME": str(xdg)}, home=tmp_path)["providers"]
+
+    assert providers == [
+        {"id": "github:hosts.json", "label": "GitHub account octo-cat", "auth_type": "hosts.json"}
+    ]
+
+
+def test_a_sign_in_without_a_login_is_named_generically(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "apps.json",
+        {"github.com:Iv1.example": {"oauth_token": SECRET_TOKEN}},
+    )
+
+    providers = _account(environ={"XDG_CONFIG_HOME": str(xdg)}, home=tmp_path)["providers"]
+
+    assert providers == [
+        {"id": "github:apps.json", "label": "GitHub sign-in", "auth_type": "apps.json"}
+    ]
+
+
+def test_other_hosts_and_unreadable_files_are_not_a_sign_in(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "apps.json",
+        {"gitlab.com:Iv1.example": {"user": "octo-cat", "oauth_token": SECRET_TOKEN}},
+    )
+    (_sign_in_dir(xdg) / "hosts.json").write_text("{not json", encoding="utf-8")
+
+    assert _account(environ={"XDG_CONFIG_HOME": str(xdg)}, home=tmp_path)["providers"] == []
+
+
+def test_nothing_found_reports_no_providers(tmp_path: Path) -> None:
+    assert _account(environ={}, home=tmp_path) == {"kind": "providers", "providers": []}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://github.com:octo-cat.copilot-cli",
+        "https://github.com:octo-cat:github.copilot-cli",
+    ],
+)
+def test_store_target_names_the_login(target: str) -> None:
+    assert probe._store_login(target) == "octo-cat"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://github.com:.copilot-cli",
+        "https://github.com:octo-cat.copilot-mcp-oauth",
+        "copilot-language-server/oauth-token-key",
+        "git:https://github.com",
+        "https://gitlab.com:octo-cat.copilot-cli",
+    ],
+)
+def test_store_targets_of_other_entries_are_not_a_sign_in(target: str) -> None:
+    assert probe._store_login(target) is None
+
+
+def test_credential_store_sign_ins_are_named_and_marked_as_not_for_passthrough(
+    tmp_path: Path,
+) -> None:
+    listed: list[str] = []
+    targets = [
+        "https://github.com:octo-cat.copilot-cli",
+        "https://github.com:octo-cat:github.copilot-cli",
+        "https://github.com:other-user.copilot-cli",
+        "https://github.com:other-user.copilot-cli",
+        "git:https://github.com",
+    ]
+
+    def list_targets(name_filter: str) -> list[str]:
+        listed.append(name_filter)
+        return targets
+
+    providers = _account(environ={}, home=tmp_path, list_targets=list_targets)["providers"]
+
+    assert listed == ["https://github.com:*"]
+    assert providers == [
+        {
+            "id": "github:credential-store:octo-cat",
+            "label": "GitHub account octo-cat",
+            "auth_type": "credential store, passthrough cannot use it",
+        },
+        {
+            "id": "github:credential-store:other-user",
+            "label": "GitHub account other-user",
+            "auth_type": "credential store, passthrough cannot use it",
+        },
+    ]
+
+
+def test_a_credential_store_error_reads_as_no_sign_in(tmp_path: Path) -> None:
+    def failing(_name_filter: str) -> list[str]:
+        raise OSError(5, "access denied")
+
+    assert _account(environ={}, home=tmp_path, list_targets=failing)["providers"] == []
+
+
+def test_environment_token_is_flagged_and_the_first_variable_wins(tmp_path: Path) -> None:
+    providers = _account(
+        environ={
+            "COPILOT_GITHUB_TOKEN": "",
+            "GH_TOKEN": SECRET_ENV_TOKEN,
+            "GITHUB_TOKEN": SECRET_ENV_TOKEN + "-second",
+        },
+        home=tmp_path,
+    )["providers"]
+
+    assert providers == [
+        {
+            "id": "github:env:GH_TOKEN",
+            "label": "GitHub sign-in (GH_TOKEN)",
+            "auth_type": "environment, passthrough cannot use it",
+        }
+    ]
+
+
+def _providers_file_rows(data: Any, tmp_path: Path, environ: dict[str, str]) -> list[dict]:
+    path = _write_json(tmp_path / "providers.json", data)
+    return _account(environ={**environ, "COPILOT_PROVIDERS_CONFIG": str(path)}, home=tmp_path)[
+        "providers"
+    ]
+
+
+_WORK_PROVIDER: dict[str, Any] = {
+    "name": "work",
+    "type": "openai",
+    "baseUrl": "https://gateway.example.test:8443/v1/chat?key=q",
+    "apiKey": SECRET_PROVIDER_KEY,
+}
+_LOCAL_PROVIDER: dict[str, Any] = {"type": "openai", "baseUrl": "http://local.example.test/v1"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [_WORK_PROVIDER, {**_LOCAL_PROVIDER, "name": "local"}],
+        {"providers": [_WORK_PROVIDER, {**_LOCAL_PROVIDER, "name": "local"}]},
+        {"work": _WORK_PROVIDER, "local": _LOCAL_PROVIDER},
+    ],
+    ids=["list", "providers-list", "name-keyed"],
+)
+def test_providers_json_shapes_report_name_type_host_and_key_presence(
+    tmp_path: Path, data: Any
+) -> None:
+    rows = _providers_file_rows(data, tmp_path, {})
+
+    assert rows == [
+        {
+            "id": "byok:work",
+            "label": "work · openai · gateway.example.test",
+            "auth_type": "api_key",
+        },
+        {
+            "id": "byok:local",
+            "label": "local · openai · local.example.test",
+            "auth_type": "no_key",
+        },
+    ]
+
+
+def test_providers_json_rows_carry_no_path_query_port_or_key(tmp_path: Path) -> None:
+    rows = _providers_file_rows(
+        {"providers": [{**_WORK_PROVIDER, "baseUrl": "https://gateway.example.test:8443/v1?k=x"}]},
+        tmp_path,
+        {},
+    )
+    dump = json.dumps(rows)
+
+    assert "gateway.example.test" in dump
+    assert "8443" not in dump
+    assert "/v1" not in dump
+    assert "?k=" not in dump
+    assert SECRET_PROVIDER_KEY not in dump
+
+
+def test_providers_json_is_read_from_the_copilot_home_unless_overridden(tmp_path: Path) -> None:
+    copilot_home = tmp_path / "copilot-home"
+    _write_json(copilot_home / "providers.json", [{"name": "home-provider"}])
+    _write_json(tmp_path / "override.json", [{"name": "override-provider"}])
+
+    from_home = _account(environ={"COPILOT_HOME": str(copilot_home)}, home=tmp_path)
+    overridden = _account(
+        environ={
+            "COPILOT_HOME": str(copilot_home),
+            "COPILOT_PROVIDERS_CONFIG": str(tmp_path / "override.json"),
+        },
+        home=tmp_path,
+    )
+
+    assert [row["label"] for row in from_home["providers"]] == ["home-provider"]
+    assert [row["label"] for row in overridden["providers"]] == ["override-provider"]
+
+
+def test_providers_json_defaults_to_the_dot_copilot_folder(tmp_path: Path) -> None:
+    _write_json(tmp_path / ".copilot" / "providers.json", [{"name": "default-provider"}])
+
+    rows = _account(environ={}, home=tmp_path)["providers"]
+
+    assert [row["label"] for row in rows] == ["default-provider"]
+
+
+def test_an_oversized_or_malformed_providers_file_is_ignored(tmp_path: Path) -> None:
+    huge = tmp_path / "huge.json"
+    huge.write_text('[{"name": "' + "x" * (probe._MAX_PROVIDERS_BYTES + 1) + '"}]')
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("[{", encoding="utf-8")
+
+    assert _providers_file_rows([], tmp_path, {}) == []
+    assert (
+        _account(environ={"COPILOT_PROVIDERS_CONFIG": str(huge)}, home=tmp_path)["providers"] == []
+    )
+    assert (
+        _account(environ={"COPILOT_PROVIDERS_CONFIG": str(malformed)}, home=tmp_path)["providers"]
+        == []
+    )
+
+
+def test_provider_endpoint_variable_reports_only_its_host(tmp_path: Path) -> None:
+    rows = _account(
+        environ={
+            "COPILOT_PROVIDER_BASE_URL": f"https://gw.example.test:9/x?key={SECRET_URL_KEY}",
+        },
+        home=tmp_path,
+    )["providers"]
+
+    assert rows == [
+        {
+            "id": "env:COPILOT_PROVIDER_BASE_URL",
+            "label": "Environment endpoint · gw.example.test",
+            "auth_type": "environment",
+        }
+    ]
+    assert SECRET_URL_KEY not in json.dumps(rows)
+
+
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("gateway.example.test/v1", "gateway.example.test"),
+        ("https://user:pass@gateway.example.test:443/v1?k=1", "gateway.example.test"),
+        ("https://[bad", None),
+        ("", None),
+    ],
+)
+def test_host_of_keeps_only_the_host_name(url: str, host: str | None) -> None:
+    assert probe._host_of(url) == host
+
+
+def test_no_secret_value_appears_in_any_row(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "apps.json",
+        {"github.com:Iv1.example": {"user": "octo-cat", "oauth_token": SECRET_TOKEN}},
+    )
+    _write_json(
+        tmp_path / "providers.json",
+        {"providers": [{**_WORK_PROVIDER, "apiKey": SECRET_PROVIDER_KEY}]},
+    )
+    account = probe.copilot_account(
+        environ={
+            "XDG_CONFIG_HOME": str(xdg),
+            "GH_TOKEN": SECRET_ENV_TOKEN,
+            "COPILOT_PROVIDERS_CONFIG": str(tmp_path / "providers.json"),
+            "COPILOT_PROVIDER_BASE_URL": f"https://gw.example.test/?key={SECRET_URL_KEY}",
+        },
+        home=tmp_path,
+        list_targets=lambda _filter: ["https://github.com:octo-cat.copilot-cli"],
+    )
+
+    dump = json.dumps(account)
+    assert {row["id"] for row in account["providers"]} >= {"github:apps.json", "byok:work"}
+    for secret in (SECRET_TOKEN, SECRET_ENV_TOKEN, SECRET_PROVIDER_KEY, SECRET_URL_KEY):
+        assert secret not in dump
+
+
+def test_the_probe_answers_both_copilot_keys_and_leaves_other_harnesses_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    for name in ("COPILOT_HOME", "COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(probe, "windows_credential_targets", _no_store)
+    monkeypatch.setattr(harness_accounts.shutil, "which", lambda _name: None)
+
+    assert harness_accounts.probe_harness_account("copilot") == {
+        "kind": "providers",
+        "providers": [],
+    }
+    assert harness_accounts.probe_harness_account("acp:copilot-cli") == {
+        "kind": "providers",
+        "providers": [],
+    }
+    assert harness_accounts.probe_harness_account("pi") is None
+
+
+def test_the_host_probes_the_copilot_keys_and_the_onboarding_map_does_not() -> None:
+    from omnigent.host import connect
+
+    assert "copilot" in connect.HARNESS_ACCOUNT_KEYS
+    assert "acp:copilot-cli" in connect.HARNESS_ACCOUNT_KEYS
+    assert "copilot" not in harness_accounts.HARNESS_ACCOUNT_KEYS
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the non-Windows store is not read")
+def test_credential_targets_are_empty_off_windows() -> None:
+    assert probe.windows_credential_targets("https://github.com:*") == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reads the Windows Credential Manager")
+def test_windows_credential_targets_lists_names_only() -> None:
+    targets = probe.windows_credential_targets("https://github.com:*")
+
+    assert isinstance(targets, list)
+    assert all(
+        isinstance(target, str) and target.startswith("https://github.com:") for target in targets
+    )

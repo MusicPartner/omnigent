@@ -420,6 +420,7 @@ jobs:
           tests/onboarding/test_harness_upgrade_verification.py
           tests/test_harness_versions.py
           tests/onboarding/test_fork_harness_accounts_windows.py
+          tests/onboarding/test_fork_copilot_account_probe.py
           tests/harnesses/claude_native/test_claude_native_windows_hook_rewrite.py
           tests/harnesses/claude_native/test_memory_permission_hook.py
           tests/harnesses/claude_native/test_caller_settings_windows.py
@@ -1014,6 +1015,7 @@ jobs:
           tests/onboarding/test_harness_upgrade_verification.py
           tests/test_harness_versions.py
           tests/onboarding/test_fork_harness_accounts_windows.py
+          tests/onboarding/test_fork_copilot_account_probe.py
           tests/harnesses/claude_native/test_claude_native_windows_hook_rewrite.py
           tests/harnesses/claude_native/test_memory_permission_hook.py
           tests/harnesses/claude_native/test_caller_settings_windows.py

@@ -1,0 +1,315 @@
+"""The Copilot sign-in and BYOK providers of this host, for the Harnesses card (fork feature).
+
+The Copilot SDK (``copilot``) and the Copilot CLI (``acp:copilot-cli``) share one account
+family, reported under both keys in the ``providers`` kind. The probe reads file
+metadata, the Windows credential store's target names and environment presence flags.
+It never reads a secret, starts a CLI or makes a network call.
+
+A GitHub sign-in in ``apps.json`` or ``hosts.json`` is the one passthrough reads
+(:mod:`omnigent.runner.copilot_github_token`). A sign-in from the credential store or
+the environment is labelled as one passthrough cannot use.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import logging
+import os
+import sys
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+from omnigent._fork.patches import Patch, register
+from omnigent.runner.copilot_github_token import _token_in, token_directories
+
+_logger = logging.getLogger(__name__)
+
+COPILOT_ACCOUNT_HARNESSES = ("copilot", "acp:copilot-cli")
+# Same names and order as the runner's reader, so the card reports the sign-in passthrough uses.
+_SIGN_IN_FILES = ("apps.json", "hosts.json")
+_GITHUB_HOST = "github.com"
+_TOKEN_ENV_VARS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+# Credential Manager targets the Copilot CLI writes, e.g. "https://github.com:<login>.copilot-cli".
+_STORE_PREFIX = "https://github.com:"
+_STORE_SUFFIXES = (":github.copilot-cli", ".copilot-cli")  # the longer suffix first
+_STORE_FILTER = _STORE_PREFIX + "*"
+_ERROR_NOT_FOUND = 1168
+_MAX_PROVIDERS_BYTES = 256 * 1024
+_NOT_PASSTHROUGH = "passthrough cannot use it"
+
+TargetLister = Callable[[str], list[str]]
+
+
+def _login_in(path: Path) -> str | None:
+    """The ``user`` (GitHub login) of the first ``github.com`` entry of *path* that names one."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    for name, entry in data.items():
+        if name != _GITHUB_HOST and not name.startswith(_GITHUB_HOST + ":"):
+            continue
+        user = entry.get("user") if isinstance(entry, dict) else None
+        if isinstance(user, str) and user:
+            return user
+    return None
+
+
+def _file_sign_in(environ: Mapping[str, str], home: Path) -> tuple[str, str | None] | None:
+    """The file name and login of the sign-in the runner reads first, or ``None``."""
+    for directory in token_directories(environ, home=home):
+        for name in _SIGN_IN_FILES:
+            path = directory / name
+            if _token_in(path) is not None:
+                return name, _login_in(path)
+    return None
+
+
+def _store_login(target: str) -> str | None:
+    """The GitHub login a Copilot CLI credential-store target names, or ``None``."""
+    if not target.startswith(_STORE_PREFIX):
+        return None
+    rest = target[len(_STORE_PREFIX) :]
+    for suffix in _STORE_SUFFIXES:
+        if rest.endswith(suffix) and len(rest) > len(suffix):
+            return rest[: -len(suffix)]
+    return None
+
+
+def _store_logins(list_targets: TargetLister) -> list[str]:
+    """Logins with a Copilot CLI entry in the credential store; a store error reads as none."""
+    try:
+        targets = list_targets(_STORE_FILTER)
+    except OSError:
+        _logger.debug("Copilot credential store listing failed", exc_info=True)
+        return []
+    logins: list[str] = []
+    for target in targets:
+        login = _store_login(target)
+        if login is not None and login not in logins:
+            logins.append(login)
+    return logins
+
+
+def windows_credential_targets(name_filter: str) -> list[str]:
+    """Target names of the Windows Credential Manager entries matching *name_filter*.
+
+    Only the names are copied out. The store also returns each secret blob; it is never read.
+
+    :param name_filter: A target-name prefix ending in ``*``, e.g. ``"https://github.com:*"``.
+    :raises OSError: The store could not be listed.
+    """
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    # ctypes.WinDLL and get_last_error exist only on Windows; the type checker runs on Linux.
+    win_ctypes = cast(Any, ctypes)
+
+    class _Credential(ctypes.Structure):
+        _fields_ = [
+            ("Flags", wintypes.DWORD),
+            ("Type", wintypes.DWORD),
+            ("TargetName", wintypes.LPWSTR),
+            ("Comment", wintypes.LPWSTR),
+            ("LastWritten", wintypes.FILETIME),
+            ("CredentialBlobSize", wintypes.DWORD),
+            ("CredentialBlob", ctypes.c_void_p),
+            ("Persist", wintypes.DWORD),
+            ("AttributeCount", wintypes.DWORD),
+            ("Attributes", ctypes.c_void_p),
+            ("TargetAlias", wintypes.LPWSTR),
+            ("UserName", wintypes.LPWSTR),
+        ]
+
+    entries_type = ctypes.POINTER(ctypes.POINTER(_Credential))
+    advapi32 = win_ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi32.CredEnumerateW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(entries_type),
+    ]
+    advapi32.CredEnumerateW.restype = wintypes.BOOL
+    advapi32.CredFree.argtypes = [ctypes.c_void_p]
+    advapi32.CredFree.restype = None
+    count = wintypes.DWORD()
+    entries = entries_type()
+    if not advapi32.CredEnumerateW(name_filter, 0, ctypes.byref(count), ctypes.byref(entries)):
+        error = win_ctypes.get_last_error()
+        if error == _ERROR_NOT_FOUND:
+            return []
+        raise OSError(error, "CredEnumerateW failed")
+    try:
+        return [entries[index].contents.TargetName or "" for index in range(count.value)]
+    finally:
+        advapi32.CredFree(entries)
+
+
+def _providers_path(environ: Mapping[str, str], home: Path) -> Path:
+    """The BYOK file: ``COPILOT_PROVIDERS_CONFIG``, else ``providers.json`` in the Copilot home."""
+    override = environ.get("COPILOT_PROVIDERS_CONFIG")
+    if override:
+        return Path(override)
+    copilot_home = environ.get("COPILOT_HOME")
+    return (Path(copilot_home) if copilot_home else home / ".copilot") / "providers.json"
+
+
+def _host_of(url: str) -> str | None:
+    """The host name of *url* without scheme, port, path, query or userinfo."""
+    try:
+        host = urlsplit(url if "://" in url else "//" + url).hostname
+    except ValueError:
+        return None
+    return host or None
+
+
+def _named_entries(data: object) -> list[tuple[str | None, dict[str, Any]]]:
+    """Provider objects of a ``providers.json`` list, a ``providers`` list, or a name-keyed map."""
+    if isinstance(data, list):
+        raw: list[tuple[str | None, object]] = [(None, entry) for entry in data]
+    elif isinstance(data, dict):
+        inner = data.get("providers", data)
+        if isinstance(inner, list):
+            raw = [(None, entry) for entry in inner]
+        elif isinstance(inner, dict):
+            raw = list(inner.items())
+        else:
+            return []
+    else:
+        return []
+    return [(name, entry) for name, entry in raw if isinstance(entry, dict)]
+
+
+def _first_text(entry: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = entry.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _byok_rows(path: Path) -> list[dict[str, str]]:
+    """One row per BYOK provider: name, type and host, and whether a key is set. Never the key."""
+    try:
+        if path.stat().st_size > _MAX_PROVIDERS_BYTES:
+            return []
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    rows: list[dict[str, str]] = []
+    for position, (key_name, entry) in enumerate(_named_entries(data)):
+        name = _first_text(entry, ("name",)) or key_name
+        provider_type = _first_text(entry, ("type", "providerType", "provider_type"))
+        base_url = _first_text(entry, ("baseUrl", "base_url", "baseURL", "url", "endpoint"))
+        host = _host_of(base_url) if base_url else None
+        key_set = _first_text(entry, ("apiKey", "api_key", "key")) is not None
+        parts = [part for part in (name, provider_type, host) if part]
+        rows.append(
+            {
+                "id": f"byok:{name or position}",
+                "label": " · ".join(parts) or "Copilot provider",
+                "auth_type": "api_key" if key_set else "no_key",
+            }
+        )
+    return rows
+
+
+def copilot_account(
+    *,
+    environ: Mapping[str, str] | None = None,
+    home: Path | None = None,
+    list_targets: TargetLister | None = None,
+) -> dict[str, Any]:
+    """The Copilot account of this host as a ``providers`` account. Never a secret.
+
+    :param environ: The host environment (default ``os.environ``).
+    :param home: The user's home directory (default ``Path.home()``).
+    :param list_targets: Lists Credential Manager targets by filter (default: Windows store).
+    """
+    env: Mapping[str, str] = os.environ if environ is None else environ
+    home_dir = Path.home() if home is None else home
+    lister = windows_credential_targets if list_targets is None else list_targets
+    rows: list[dict[str, str]] = []
+
+    file_sign_in = _file_sign_in(env, home_dir)
+    if file_sign_in is not None:
+        file_name, login = file_sign_in
+        rows.append(
+            {
+                "id": f"github:{file_name}",
+                "label": f"GitHub account {login}" if login else "GitHub sign-in",
+                "auth_type": file_name,
+            }
+        )
+    for login in _store_logins(lister):
+        rows.append(
+            {
+                "id": f"github:credential-store:{login}",
+                "label": f"GitHub account {login}",
+                "auth_type": f"credential store, {_NOT_PASSTHROUGH}",
+            }
+        )
+    for variable in _TOKEN_ENV_VARS:
+        if env.get(variable):
+            rows.append(
+                {
+                    "id": f"github:env:{variable}",
+                    "label": f"GitHub sign-in ({variable})",
+                    "auth_type": f"environment, {_NOT_PASSTHROUGH}",
+                }
+            )
+            break
+
+    rows.extend(_byok_rows(_providers_path(env, home_dir)))
+    endpoint = env.get("COPILOT_PROVIDER_BASE_URL")
+    if endpoint:
+        host = _host_of(endpoint)
+        rows.append(
+            {
+                "id": "env:COPILOT_PROVIDER_BASE_URL",
+                "label": f"Environment endpoint · {host}" if host else "Environment endpoint",
+                "auth_type": "environment",
+            }
+        )
+    return {"kind": "providers", "providers": rows}
+
+
+def _with_copilot_account(original: Callable[..., Any], _module: object) -> object:
+    @functools.wraps(original)
+    def probe_harness_account(harness: str, *args: Any, **kwargs: Any) -> Any:
+        if harness not in COPILOT_ACCOUNT_HARNESSES:
+            return original(harness, *args, **kwargs)
+        return copilot_account()
+
+    return probe_harness_account
+
+
+def _with_copilot_keys(original: tuple[str, ...], _module: object) -> tuple[str, ...]:
+    return (*original, *COPILOT_ACCOUNT_HARNESSES)
+
+
+register(
+    Patch(
+        "omnigent.onboarding.harness_accounts",
+        "probe_harness_account",
+        _with_copilot_account,
+        "31886a0d8bd9590a",
+        "report the Copilot sign-in and BYOK providers for the copilot harnesses",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HARNESS_ACCOUNT_KEYS",
+        _with_copilot_keys,
+        None,
+        "probe the Copilot account family on each host account refresh",
+    )
+)
