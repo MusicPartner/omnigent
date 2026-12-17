@@ -35,9 +35,25 @@ def test_upgrade_fails_when_the_installer_leaves_the_same_version(
     installer_stubs: dict[str, str],
 ) -> None:
     result = harness_install.try_install_harness_cli("openai", previous_version="0.160.0")
-    assert result.installed is False
-    assert result.reason is not None
-    assert "still 0.160.0" in result.reason
+    # The version is in range, so the reason must not read like a range failure.
+    assert result == harness_install.HarnessInstallResult(
+        False, "installer completed but 'codex' is still 0.160.0 after the update"
+    )
+
+
+def test_upgrade_out_of_range_names_the_required_range(installer_stubs: dict[str, str]) -> None:
+    installer_stubs["version"] = "0.100.0"
+    result = harness_install.try_install_harness_cli("openai", previous_version="0.090.0")
+    assert result == harness_install.HarnessInstallResult(
+        False, "installer completed but 'codex' is still 0.100.0 (requires >=0.137.0)"
+    )
+
+
+def test_unparseable_previous_version_is_treated_as_unknown(
+    installer_stubs: dict[str, str],
+) -> None:
+    result = harness_install.try_install_harness_cli("openai", previous_version="unknown")
+    assert result == harness_install.HarnessInstallResult(True, None)
 
 
 def test_upgrade_succeeds_when_the_version_advances(installer_stubs: dict[str, str]) -> None:

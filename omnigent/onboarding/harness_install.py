@@ -1437,16 +1437,17 @@ def _version_advanced_past(key: str, previous_version: str | None) -> bool:
 
     :param key: A harness family or :data:`PI_KEY`.
     :param previous_version: The version read before the install, e.g.
-        ``"2.1.160"``. ``None`` (not an update, or the old version was unreadable)
-        accepts any installed version that already passed the range check.
+        ``"2.1.160"``. ``None`` or an unparseable string (not an update, or the
+        old version was unreadable) accepts any installed version that already
+        passed the range check.
     :returns: ``True`` when there is no previous version to compare against, or
         when the current version parses and is strictly greater.
     """
-    if previous_version is None:
+    previous = parse_version(previous_version) if previous_version is not None else None
+    if previous is None:
         return True
     current = parse_version(harness_cli_version(key)[0])
-    previous = parse_version(previous_version)
-    return current is not None and previous is not None and current > previous
+    return current is not None and current > previous
 
 
 def try_install_harness_cli(
@@ -1505,11 +1506,8 @@ def try_install_harness_cli(
     resolved = resolve_cli_binary(spec.binary)
     # A failed upgrade leaves the outdated binary resolving, so success also needs
     # the version check readiness applies.
-    if (
-        resolved is not None
-        and harness_cli_installed(key)
-        and _version_advanced_past(key, previous_version)
-    ):
+    in_range = resolved is not None and harness_cli_installed(key)
+    if in_range and _version_advanced_past(key, previous_version):
         # Put the resolving dir on ``PATH`` for this process so the setup
         # wizard's *later* steps — harness_login / harness_cli_logged_in /
         # harness_logout — which shell out with the bare binary name and only
@@ -1525,6 +1523,11 @@ def try_install_harness_cli(
         return HarnessInstallResult(False, _installer_failure_reason(returncode, stderr_tail))
     if resolved is not None:
         version, required = harness_cli_version(key)
+        if in_range and version:
+            return HarnessInstallResult(
+                False,
+                f"installer completed but {spec.binary!r} is still {version} after the update",
+            )
         found = f"{version} (requires {required})" if version and required else "unsupported"
         return HarnessInstallResult(
             False, f"installer completed but {spec.binary!r} is still {found}"
