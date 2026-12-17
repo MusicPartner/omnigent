@@ -155,6 +155,47 @@ def test_claude_sdk_spawn_env_gets_privacy_switches_only_for_claude_sdk(
     assert wrapped(None, "claude-sdk") == {"PATH": "upstream"}
 
 
+@pytest.mark.parametrize(
+    ("windows", "child_env", "process_env", "expected"),
+    [
+        (True, {}, None, "1"),
+        (True, {}, "0", "0"),
+        (True, {"CLAUDE_CODE_USE_POWERSHELL_TOOL": "0"}, "1", "0"),
+        (False, {}, None, None),
+    ],
+    ids=["windows-default", "user-process-value", "child-env-value", "not-windows"],
+)
+def test_claude_privacy_env_keeps_the_windows_powershell_tool_default(
+    monkeypatch: pytest.MonkeyPatch,
+    windows: bool,
+    child_env: dict[str, str],
+    process_env: str | None,
+    expected: str | None,
+) -> None:
+    monkeypatch.setattr(outbound_privacy, "_is_windows", lambda: windows)
+    if process_env is None:
+        monkeypatch.delenv("CLAUDE_CODE_USE_POWERSHELL_TOOL", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_USE_POWERSHELL_TOOL", process_env)
+    env = dict(child_env)
+
+    outbound_privacy.add_claude_privacy_env(env)
+
+    assert env.get("CLAUDE_CODE_USE_POWERSHELL_TOOL") == expected
+    assert {name: env[name] for name in _PRIVACY_ENV_NAMES} == (
+        outbound_privacy.CLAUDE_CODE_PRIVACY_ENV
+    )
+
+
+def test_claude_sdk_spawn_env_adds_no_powershell_default_while_privacy_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(outbound_privacy, "_is_windows", lambda: True)
+    wrapped = outbound_privacy.wrap_claude_spawn_env(lambda spec, harness, **kwargs: {})
+    _set_flag(monkeypatch, enabled=False)
+    assert wrapped(None, "claude-sdk") == {}
+
+
 def test_claude_sdk_spawn_env_passes_an_absent_env_through(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -26,6 +27,9 @@ CLAUDE_CODE_PRIVACY_ENV: dict[str, str] = {
     "DISABLE_ERROR_REPORTING": "1",
     "DISABLE_AUTOUPDATER": "1",
 }
+# Turning telemetry off also stops Claude Code's feature-flag fetch, which is what enables its
+# PowerShell tool by default on Windows; this built-in switch restores that default.
+CLAUDE_CODE_POWERSHELL_TOOL_ENV = "CLAUDE_CODE_USE_POWERSHELL_TOOL"
 # ``[analytics] enabled`` and ``check_for_update_on_startup`` in Codex 0.174.0 config.
 CODEX_PRIVACY_CONFIG_OVERRIDES: tuple[str, ...] = (
     "analytics.enabled=false",
@@ -49,6 +53,20 @@ def outbound_privacy_enabled() -> bool:
             "outbound_privacy", local, state.central_value("outbound_privacy")
         )
     )
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def add_claude_privacy_env(env: dict[str, str]) -> None:
+    """Add Claude Code's privacy switches to *env*, keeping its Windows PowerShell default.
+
+    A ``CLAUDE_CODE_USE_POWERSHELL_TOOL`` the user set (in *env* or this process) is kept.
+    """
+    env.update(CLAUDE_CODE_PRIVACY_ENV)
+    if _is_windows() and CLAUDE_CODE_POWERSHELL_TOOL_ENV not in env:
+        env[CLAUDE_CODE_POWERSHELL_TOOL_ENV] = os.environ.get(CLAUDE_CODE_POWERSHELL_TOOL_ENV, "1")
 
 
 def wrap_is_disabled(original: Callable[[], bool]) -> Callable[[], bool]:
@@ -81,7 +99,7 @@ def wrap_claude_terminal_env(
     def build(*args: Any, **kwargs: Any) -> dict[str, str]:
         env = original(*args, **kwargs)
         if outbound_privacy_enabled():
-            env.update(CLAUDE_CODE_PRIVACY_ENV)
+            add_claude_privacy_env(env)
         return env
 
     return build
@@ -98,7 +116,7 @@ def wrap_claude_spawn_env(
         from omnigent.harness_aliases import is_claude_sdk_harness_name
 
         if env is not None and is_claude_sdk_harness_name(harness) and outbound_privacy_enabled():
-            env.update(CLAUDE_CODE_PRIVACY_ENV)
+            add_claude_privacy_env(env)
         return env
 
     return build
