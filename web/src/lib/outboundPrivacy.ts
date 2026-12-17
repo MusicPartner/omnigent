@@ -35,17 +35,23 @@ export function remarkPluginsForOutboundPrivacy(plugins: PluggableList): Pluggab
   return [...plugins, remarkGitHubEmoji];
 }
 
-/** The renderer's requested remark plugins, with the glyph-only pass added while privacy is on. */
+/**
+ * The renderer's requested remark plugins. While privacy is on, a renderer that runs the GitHub
+ * emoji plugin gets the glyph-only pass in its place; other renderers keep shortcodes as typed.
+ */
 export function useRemarkPluginsForOutboundPrivacy(
   requested: PluggableList | undefined,
+  rehypePluginsAfterSanitizing: readonly unknown[] | undefined,
   outboundPrivacy: boolean,
 ): PluggableList | undefined {
+  const replacesGitHubEmoji =
+    outboundPrivacy && (rehypePluginsAfterSanitizing?.includes(rehypeGitHubEmoji) ?? false);
   return useMemo(
     () =>
-      outboundPrivacy
+      replacesGitHubEmoji
         ? remarkPluginsForOutboundPrivacy(requested ?? Object.values(defaultRemarkPlugins))
         : requested,
-    [requested, outboundPrivacy],
+    [requested, replacesGitHubEmoji],
   );
 }
 

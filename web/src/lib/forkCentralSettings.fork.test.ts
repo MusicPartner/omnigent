@@ -278,6 +278,13 @@ describe("centralSettingDirty", () => {
     expect(centralSettingDirty(setting, { ...draft, listText: "" })).toBe(true);
   });
 
+  it("ignores blank lines and spaces that save to the same list", () => {
+    const setting = listSetting();
+    const draft = centralSettingDraft(setting);
+    const padded = `\n  ${draft.listText.split("\n").join("\n\n")}  \n`;
+    expect(centralSettingDirty(setting, { ...draft, listText: padded })).toBe(false);
+  });
+
   it("tracks the switch of a bool setting", () => {
     const setting = boolSetting({ value: true });
     const draft = centralSettingDraft(setting);
