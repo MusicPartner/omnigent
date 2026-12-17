@@ -40,8 +40,9 @@ def test_mask_never_reveals_a_short_key() -> None:
 
 
 def test_create_returns_only_masked_keys(service: ManagedConnections) -> None:
+    models = [{"id": "m1"}, {"id": "m2", "vision": True}, {"id": "m3", "vision": False}]
     created = service.create(
-        {**BODY, "budget_key": "bk-0987654321fedcba", "route": "/v1/router/", "models": ["m1"]},
+        {**BODY, "budget_key": "bk-0987654321fedcba", "route": "/v1/router/", "models": models},
         user_id="alice",
         allow_shared=False,
     )
@@ -50,7 +51,9 @@ def test_create_returns_only_masked_keys(service: ManagedConnections) -> None:
     assert KEY not in repr(shown) and "bk-0987" not in repr(shown)
     assert shown["gateway_url"] == "https://gateway.example.com"
     assert created.base_url == "https://gateway.example.com/v1/router"
-    assert shown["models"] == [{"id": "m1"}] and shown["scope"] == "personal"
+    assert shown["models"] == models and shown["scope"] == "personal"
+    stored = service.get(created.id, user_id="alice")
+    assert stored is not None and stored.models == tuple(models)
 
 
 @pytest.mark.parametrize(
@@ -90,17 +93,51 @@ def test_discovery_on_an_empty_archestra_route_lists_the_model_router(
 
     def gateway(request: httpx.Request) -> httpx.Response:
         paths.append(request.url.path)
-        return httpx.Response(200, json={"data": [{"id": "openai:gpt-6-luna"}]})
+        if request.url.path == "/api/llm-models/available":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "gpt-6-luna",
+                        "provider": "openai",
+                        "capabilities": {"inputModalities": ["text", "image"]},
+                    },
+                    {
+                        "id": "gpt-6-astra",
+                        "provider": "openai",
+                        "capabilities": {"inputModalities": ["text"]},
+                    },
+                ],
+            )
+        return httpx.Response(
+            200,
+            json={"data": [{"id": f"openai:gpt-6-{name}"} for name in ("luna", "astra", "nova")]},
+        )
 
     service.gateway_policy = gateway_policy_from_config(
         {"managed_connections": {"allowed_gateway_origins": ["https://gateway.example.com"]}}
     )
     service.gateway_transport = httpx.MockTransport(gateway)
-    created = service.create({**BODY, "backend": "archestra"}, user_id="alice", allow_shared=False)
+    created = service.create(
+        {**BODY, "backend": "archestra", "budget_key": "reporting-key", "harnesses": ["copilot"]},
+        user_id="alice",
+        allow_shared=False,
+    )
     found = service.discover(created.id, user_id="alice")
     assert found is not None
-    assert [m["id"] for m in found["models"]] == ["openai:gpt-6-luna"]
-    assert paths == ["/v1/model-router/models"]
+    assert {m["id"]: m["vision"] for m in found["models"]} == {
+        "openai:gpt-6-luna": True,
+        "openai:gpt-6-astra": False,
+        "openai:gpt-6-nova": None,
+    }
+    assert paths == ["/v1/model-router/models", "/api/llm-models/available"]
+    service.fill_auto_models(created.id, user_id="alice")
+    stored = service.get(created.id, user_id="alice")
+    assert stored is not None
+    assert {m["id"]: m["vision"] for m in stored.models if "vision" in m} == {
+        "openai:gpt-6-luna": True,
+        "openai:gpt-6-astra": False,
+    }
 
 
 def test_secret_is_encrypted_at_rest_and_readable_through_secrets(
@@ -213,6 +250,7 @@ def test_moving_to_another_gateway_needs_its_key(service: ManagedConnections) ->
         ({"route": "/a?b"}, "route"),
         ({"harnesses": ["pi"]}, "harnesses"),
         ({"models": [{"id": "ok", "extra": 1}]}, "Unknown model field"),
+        ({"models": [{"id": "ok", "vision": "true"}]}, "vision must be true or false"),
         ({"models": [{"id": "a", "default": True}, {"id": "b", "default": True}]}, "default"),
         ({"models": [{"id": "bad id"}]}, "model needs an id"),
         ({"unknown": 1}, "Unknown connection field"),

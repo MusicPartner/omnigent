@@ -40,18 +40,20 @@ export interface DraftModel {
   defaults: ConnectionFamily[];
   /** Picked by the server; the form never sends it back, so the server refills or drops it. */
   auto: boolean;
-  details: Pick<ManagedConnectionModel, "display_name" | "wire_api" | "context_window">;
+  details: Pick<ManagedConnectionModel, "display_name" | "wire_api" | "context_window" | "vision">;
 }
 
 function modelDetails(model: {
   display_name?: string | null;
   wire_api?: ManagedConnectionModel["wire_api"] | null;
   context_window?: number | null;
+  vision?: boolean | null;
 }): DraftModel["details"] {
   const details: DraftModel["details"] = {};
   if (model.display_name) details.display_name = model.display_name;
   if (model.wire_api) details.wire_api = model.wire_api;
   if (model.context_window) details.context_window = model.context_window;
+  if (typeof model.vision === "boolean") details.vision = model.vision;
   return details;
 }
 
@@ -174,7 +176,10 @@ export function mergeDiscovery(
     .filter((row) => !gone(row))
     .map((row) => {
       const model = listed.get(row.id);
-      return model ? { ...row, details: { ...modelDetails(model), ...row.details } } : row;
+      if (!model) return row;
+      const details = { ...modelDetails(model), ...row.details };
+      if (model.vision !== null) details.vision = model.vision;
+      return { ...row, details };
     });
   const known = new Set(kept.map((row) => row.id));
   for (const model of discovered) {

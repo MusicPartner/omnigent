@@ -54,7 +54,7 @@ const STORED: ManagedConnection = {
   backend: "litellm",
   route: "/v1",
   models: [
-    { id: "m-a", display_name: "Model A", default: true, wire_api: "chat" },
+    { id: "m-a", display_name: "Model A", default: true, wire_api: "chat", vision: false },
     { id: "m-b", context_window: 1000 },
   ],
   harnesses: ["claude"],
@@ -170,11 +170,11 @@ describe("managed connection models", () => {
 
   it("keeps the selection across a discovery and drops what the gateway no longer lists", () => {
     const rows = draftModelsFromConnection([
-      { id: "gpt-6-luna", harnesses: ["codex"], default: true },
+      { id: "gpt-6-luna", harnesses: ["codex"], default: true, vision: false },
       { id: "gpt-5-retired", harnesses: ["codex"] },
     ]);
     const merged = mergeDiscovery(rows, [
-      discovered("gpt-6-luna", ["codex"]),
+      { ...discovered("gpt-6-luna", ["codex"]), vision: true },
       discovered("gpt-6-astra", ["codex"]),
     ]);
     expect(merged.removed).toEqual(["gpt-5-retired"]);
@@ -185,6 +185,20 @@ describe("managed connection models", () => {
     // An empty listing is suspicious: nothing is dropped.
     expect(mergeDiscovery(rows, []).rows).toHaveLength(2);
     expect(mergeDiscovery(rows, []).removed).toEqual([]);
+    expect(merged.rows[0].details.vision).toBe(true);
+  });
+
+  it.each([true, false, null])("saves the discovered vision capability %s", (vision) => {
+    const { rows } = mergeDiscovery([], [{ ...discovered("gpt-6-luna", ["copilot"]), vision }]);
+    const chosen = toggleModelHarness(rows, "gpt-6-luna", "copilot", true);
+    expect(buildModelEntries(chosen, ["copilot"])).toStrictEqual([
+      {
+        id: "gpt-6-luna",
+        wire_api: "responses",
+        harnesses: ["copilot"],
+        ...(vision === null ? {} : { vision }),
+      },
+    ]);
   });
 });
 
@@ -243,6 +257,7 @@ describe("managed connection bodies", () => {
       id: "m-a",
       display_name: "Model A",
       wire_api: "chat",
+      vision: false,
       harnesses: ["claude"],
       default: true,
     });

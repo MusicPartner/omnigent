@@ -249,10 +249,12 @@ def _with_byok_provider(
 def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[str, object]:
     """Return SDK 2 ``inference`` options that send *model* through one BYOK *provider*.
 
-    SDK 2 takes the connection as a named provider and keeps ``max_prompt_tokens``
-    on the model entry instead of the connection.
+    SDK 2 takes the connection as a named provider and keeps token limits and
+    vision capabilities on the model entry instead of the connection.
     """
-    named = {key: value for key, value in provider.items() if key != "max_prompt_tokens"}
+    named = {
+        key: value for key, value in provider.items() if key not in ("max_prompt_tokens", "vision")
+    }
     named["name"] = _BYOK_PROVIDER_NAME
     models: list[dict[str, object]] = []
     if model is not None:
@@ -263,6 +265,12 @@ def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[s
         }
         if "max_prompt_tokens" in provider:
             entry["max_prompt_tokens"] = provider["max_prompt_tokens"]
+        if "vision" in provider:
+            from copilot.rpc import ModelCapabilitiesOverride
+
+            entry["capabilities"] = ModelCapabilitiesOverride.from_dict(
+                {"supports": {"vision": provider["vision"]}}
+            )
         models.append(entry)
     return {"providers": [named], "models": models, "default_provider": _BYOK_PROVIDER_NAME}
 

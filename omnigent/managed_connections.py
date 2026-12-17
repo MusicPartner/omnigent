@@ -103,6 +103,7 @@ _MODEL_FIELDS = {
     "default",
     "wire_api",
     "context_window",
+    "vision",
     "harnesses",
     "auto",
 }
@@ -564,10 +565,11 @@ def _validate_models(raw: object) -> tuple[dict[str, Any], ...]:
         model: dict[str, Any] = {"id": model_id}
         if "display_name" in entry:
             model["display_name"] = _text(entry, "display_name", limit=128)
-        if "default" in entry:
-            if not isinstance(entry["default"], bool):
-                raise ManagedConnectionError("model default must be true or false")
-            model["default"] = entry["default"]
+        for flag in ("default", "vision"):
+            if flag in entry:
+                if not isinstance(entry[flag], bool):
+                    raise ManagedConnectionError(f"model {flag} must be true or false")
+                model[flag] = entry[flag]
         if "wire_api" in entry:
             if entry["wire_api"] not in WIRE_APIS:
                 raise ManagedConnectionError(f"wire_api must be one of {list(WIRE_APIS)}")
@@ -1337,6 +1339,8 @@ def _auto_models(
             details["wire_api"] = model.wire_api
         if model.context_window:
             details["context_window"] = model.context_window
+        if model.vision is not None:
+            details["vision"] = model.vision
         default_for = [family for family in suited if defaults.get(family) == model.id]
         others = [family for family in suited if family not in default_for]
         if default_for:

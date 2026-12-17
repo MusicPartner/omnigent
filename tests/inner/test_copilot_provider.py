@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -27,8 +29,15 @@ from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 KEY = "sk-fixture-1234567890"
 BASE_URL = "https://gateway.example.com/v1"
 MODELS = (
-    {"id": "small", "wire_api": "chat"},
-    {"id": "large", "default": True, "wire_api": "responses", "context_window": 200000},
+    {"id": "small", "wire_api": "chat", "vision": False},
+    {
+        "id": "large",
+        "default": True,
+        "wire_api": "responses",
+        "context_window": 200000,
+        "vision": True,
+    },
+    {"id": "unknown"},
 )
 
 
@@ -79,6 +88,7 @@ def test_the_sdk_provider_config_follows_the_model() -> None:
         "api_key": KEY,
         "wire_api": "responses",
         "max_prompt_tokens": 200000,
+        "vision": True,
     }
     assert sdk_provider_config(provider, "small")["wire_api"] == "completions"
     assert "max_prompt_tokens" not in sdk_provider_config(provider, "small")
@@ -93,6 +103,7 @@ def test_the_cli_environment_names_the_gateway_and_model() -> None:
         "COPILOT_PROVIDER_WIRE_API": "responses",
         "COPILOT_MODEL": "large",
         "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "200000",
+        "COPILOT_PROVIDER_VISION": "true",
     }
 
 
@@ -103,22 +114,43 @@ def test_taking_the_provider_removes_the_whole_handoff_from_the_environment() ->
     assert KEY_ENV not in environ and PROVIDER_ENV not in environ
 
 
-async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.fixture
+def routed_sdk_creates(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     state = _install_fake_copilot(monkeypatch, [[]])
+    monkeypatch.setattr(
+        sys.modules["copilot.rpc"],
+        "ModelCapabilitiesOverride",
+        SimpleNamespace(from_dict=lambda value: value),
+        raising=False,
+    )
     for name, value in _handoff().items():
         monkeypatch.setenv(name, value)
+    return state["create_kwargs"]
+
+
+@pytest.mark.parametrize(
+    ("requested", "selected", "vision"),
+    [
+        ("claude-haiku-4.5", "large", True),
+        ("small", "small", False),
+        ("unknown", "unknown", False),
+    ],
+)
+async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
+    routed_sdk_creates: list[dict[str, Any]], requested: str, selected: str, vision: bool
+) -> None:
     build = copilot_provider.wrap_build_copilot_executor(
-        lambda: CopilotExecutor(github_token="fixture-token", model="claude-haiku-4.5")
+        lambda: CopilotExecutor(github_token="fixture-token", model=requested)
     )
     executor = build()
     assert KEY_ENV not in os.environ
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
-    (kwargs,) = state["create_kwargs"]
-    # The catalog model is not on the connection, so its default runs, as ``provider/id``.
-    assert kwargs["model"] == "omnigent/large"
+    (kwargs,) = routed_sdk_creates
+    assert kwargs["model"] == f"omnigent/{selected}"
     (named,) = kwargs["inference"]["providers"]
+    (model,) = kwargs["inference"]["models"]
+    assert model["capabilities"] == {"supports": {"vision": vision}}
+    assert "vision" not in named
     assert named["base_url"] == BASE_URL
     assert named["api_key"] == KEY
     assert kwargs["inference"]["default_provider"] == named["name"]
@@ -171,9 +203,8 @@ def test_a_session_without_a_connection_keeps_the_gateway_flag(
 
 
 async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, routed_sdk_creates: list[dict[str, Any]]
 ) -> None:
-    state = _install_fake_copilot(monkeypatch, [[]])
     minted: list[str] = []
 
     async def _mint(command: str) -> str:
@@ -181,14 +212,12 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
         return "gateway-token"
 
     monkeypatch.setattr("omnigent.inner.copilot_executor._mint_gateway_token", _mint)
-    for name, value in _handoff().items():
-        monkeypatch.setenv(name, value)
     gateway = CopilotGatewayConfig(host="https://workspace.example.com", auth_command="mint")
     executor = copilot_provider.wrap_build_copilot_executor(
         lambda: CopilotExecutor(model="claude-haiku-4.5", gateway=gateway)
     )()
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
-    (kwargs,) = state["create_kwargs"]
+    (kwargs,) = routed_sdk_creates
     assert minted == []
     (named,) = kwargs["inference"]["providers"]
     assert named["base_url"] == BASE_URL
@@ -200,21 +229,27 @@ def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
     return build(SimpleNamespace(_config=SimpleNamespace(command=command)))
 
 
+@pytest.mark.parametrize(
+    ("model", "vision"), [("large", "true"), ("small", None), ("unknown", None)]
+)
 def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, model: str, vision: str | None
 ) -> None:
-    for name, value in _handoff().items():
+    entries = tuple({**entry, "default": entry["id"] == model} for entry in MODELS)
+    for name, value in provider_handoff_env(BASE_URL, KEY, entries).items():
         monkeypatch.setenv(name, value)
     inherited = {
         "PATH": "/bin",
         "COPILOT_PROVIDER_BEARER_TOKEN": "other",
+        "COPILOT_PROVIDER_VISION": "true",
         "COPILOT_PROVIDERS_CONFIG": "/home/user/providers.json",
     }
     env = _acp("copilot --acp", inherited)
     assert env["PATH"] == "/bin"
     assert env["COPILOT_PROVIDER_BASE_URL"] == BASE_URL
     assert env["COPILOT_PROVIDER_API_KEY"] == KEY
-    assert env["COPILOT_MODEL"] == "large"
+    assert env["COPILOT_MODEL"] == model
+    assert env.get("COPILOT_PROVIDER_VISION") == vision
     # A provider the user configured elsewhere cannot take precedence over the connection.
     assert "COPILOT_PROVIDER_BEARER_TOKEN" not in env
     assert "COPILOT_PROVIDERS_CONFIG" not in env

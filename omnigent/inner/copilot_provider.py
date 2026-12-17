@@ -97,6 +97,10 @@ class CopilotProvider:
         window = self._entry(model).get("context_window")
         return window if isinstance(window, int) and not isinstance(window, bool) else None
 
+    def supports_vision(self, model: str | None) -> bool:
+        """Whether the connection explicitly advertises image input for the model."""
+        return self._entry(model).get("vision") is True
+
 
 def provider_from_env(environ: Mapping[str, str]) -> CopilotProvider | None:
     """Read the runner's provider handoff; ``None`` when the session is not routed.
@@ -139,7 +143,7 @@ def provider_handoff_env(
     :param models: The connection's model entries.
     :param headers: Reporting headers every gateway call carries, e.g. a session id.
     """
-    keep = ("id", "default", "wire_api", "context_window")
+    keep = ("id", "default", "wire_api", "context_window", "vision")
     entries = [{k: m[k] for k in keep if k in m} for m in models]
     handoff: dict[str, Any] = {"base_url": base_url, "models": entries}
     if headers:
@@ -148,7 +152,7 @@ def provider_handoff_env(
 
 
 def sdk_provider_config(provider: CopilotProvider, model: str | None) -> dict[str, Any]:
-    """The Copilot SDK ``create_session(provider=...)`` config for *model*.
+    """The settings used to build Copilot SDK inference options for *model*.
 
     :param provider: The session's provider.
     :param model: The session's model.
@@ -158,6 +162,7 @@ def sdk_provider_config(provider: CopilotProvider, model: str | None) -> dict[st
         "base_url": provider.base_url,
         "api_key": provider.api_key,
         "wire_api": provider.wire_api(model),
+        "vision": provider.supports_vision(model),
     }
     tokens = provider.max_prompt_tokens(model)
     if tokens is not None:
@@ -181,6 +186,8 @@ def cli_provider_env(provider: CopilotProvider, model: str | None) -> dict[str, 
     }
     if model:
         env["COPILOT_MODEL"] = model
+    if provider.supports_vision(model):
+        env["COPILOT_PROVIDER_VISION"] = "true"
     tokens = provider.max_prompt_tokens(model)
     if tokens is not None:
         env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(tokens)

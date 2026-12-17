@@ -48,6 +48,7 @@ export interface ManagedConnectionModel {
   default?: boolean;
   wire_api?: WireApi;
   context_window?: number;
+  vision?: boolean;
   /** The harnesses offered this model; absent means the ones its vendor family suits. */
   harnesses?: ConnectionFamily[];
   /** Picked by the server for a harness without configured models. */
