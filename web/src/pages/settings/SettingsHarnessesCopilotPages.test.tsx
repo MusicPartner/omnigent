@@ -40,9 +40,6 @@ const STARTUP: HarnessStartup = {
   resolved_path: "/opt/bin/copilot",
   command_source: "config",
   arg_count: 1,
-  args: ["--acp"],
-  configured_command: "copilot",
-  configured_args: ["--acp"],
   environment: { inherit: true, variables: {}, unset: [] },
   // The relay name the host offers in session/new, as the host reports it.
   session_mcp_servers: ["omnigent"],
@@ -193,6 +190,13 @@ describe("Copilot SDK page", () => {
 });
 
 describe("Copilot CLI page", () => {
+  it("reports withheld arguments without asking for an update", () => {
+    hosts = [CLI_ONLY];
+    renderAt("/settings/harnesses/acp:copilot-cli");
+    selectTab("Settings");
+    expect(screen.getByText("1 configured argument (values not shown)")).toBeTruthy();
+  });
+
   it("lists the MCP servers Omnigent passes, then Copilot's own, under their own labels", () => {
     hosts = [CLI_ONLY];
     renderAt("/settings/harnesses/acp:copilot-cli");

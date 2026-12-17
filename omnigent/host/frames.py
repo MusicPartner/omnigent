@@ -1654,9 +1654,10 @@ class HostHarnessStartupResultFrame:
 
 @dataclass
 class HostMcpServersFrame:
-    """Server → host: list the user-level MCP servers each harness loads."""
+    """Server → host: list user-level MCP servers, including opt-in families if named."""
 
     request_id: str
+    families: Sequence[str] | None = None
 
 
 @dataclass
@@ -2920,14 +2921,16 @@ def encode_host_frame(frame: HostFrame) -> str:
                 "warnings": frame.warnings,
             }
         )
-    if isinstance(frame, HostPluginsFrame):
-        plugins_request: dict[str, object] = {
-            "kind": HostFrameKind.PLUGINS.value,
-            "request_id": frame.request_id,
-        }
+    if isinstance(frame, (HostPluginsFrame, HostMcpServersFrame)):
+        kind = (
+            HostFrameKind.PLUGINS
+            if isinstance(frame, HostPluginsFrame)
+            else HostFrameKind.MCP_SERVERS
+        )
+        inventory_request: dict[str, object] = {"kind": kind.value, "request_id": frame.request_id}
         if frame.families is not None:
-            plugins_request["families"] = list(frame.families)
-        return _encode_payload(plugins_request)
+            inventory_request["families"] = list(frame.families)
+        return _encode_payload(inventory_request)
     if isinstance(frame, HostPluginsResultFrame):
         return _encode_payload(
             {
@@ -3019,10 +3022,6 @@ def encode_host_frame(frame: HostFrame) -> str:
                 "request_id": frame.request_id,
                 "startup": frame.startup.model_dump() if frame.startup is not None else None,
             }
-        )
-    if isinstance(frame, HostMcpServersFrame):
-        return _encode_payload(
-            {"kind": HostFrameKind.MCP_SERVERS.value, "request_id": frame.request_id}
         )
     if isinstance(frame, HostMcpServersResultFrame):
         return _encode_payload(
@@ -3705,13 +3704,13 @@ def _decode_known_host_frame(
                 startup = None
             return HostHarnessStartupResultFrame(request_id, startup)
         case HostFrameKind.MCP_SERVERS:
-            return HostMcpServersFrame(request_id=_required_str(msg, "request_id"))
+            return HostMcpServersFrame(_required_str(msg, "request_id"), _inventory_families(msg))
         case HostFrameKind.MCP_SERVERS_RESULT:
             return _decode_mcp_servers_result(msg)
         case HostFrameKind.PLUGINS:
             return HostPluginsFrame(
                 request_id=_required_str(msg, "request_id"),
-                families=_plugin_families(msg),
+                families=_inventory_families(msg),
             )
         case HostFrameKind.PLUGINS_RESULT:
             return _decode_plugins_result(msg)
@@ -4684,8 +4683,7 @@ _PLUGIN_FIELDS = (
 )
 
 
-def _plugin_families(msg: _JsonObject) -> list[str] | None:
-    """The plugin families a request names, or ``None`` when it names none (Claude only)."""
+def _inventory_families(msg: _JsonObject) -> list[str] | None:
     raw = msg.get("families")
     if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
         return None

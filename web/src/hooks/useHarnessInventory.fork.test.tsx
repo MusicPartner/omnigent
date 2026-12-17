@@ -114,7 +114,7 @@ describe("the Copilot family", () => {
     expect(result.current.context.plugins).toEqual([copilotPlugin]);
   });
 
-  it("asks the plugins request for the Copilot family only", async () => {
+  it("opts into Copilot for both inventory requests", async () => {
     serve({
       "/v1/hosts/host_1/mcp-servers": { mcp_servers: [] },
       "/v1/hosts/host_1/plugins": { plugins: [] },
@@ -128,10 +128,9 @@ describe("the Copilot family", () => {
       { wrapper },
     );
     await waitFor(() => expect(result.current.status).toBe("ready"));
-    const pluginUrls = authenticatedFetchMock.mock.calls
-      .map(([url]) => String(url))
-      .filter((url) => url.includes("/plugins"));
-    expect(pluginUrls).toEqual(["/v1/hosts/host_1/plugins?families=copilot"]);
+    const urls = authenticatedFetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls).toContain("/v1/hosts/host_1/plugins?families=copilot");
+    expect(urls).toContain("/v1/hosts/host_1/mcp-servers?families=copilot");
   });
 
   it("shows the empty state, without errors, on a host that reports no Copilot rows", async () => {

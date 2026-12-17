@@ -60,7 +60,6 @@ def _acp_startup(path: str) -> HarnessStartup:
         list(_DEFAULT_ACP_ARGV),
         path=path,
         source="default",
-        configured_command=None,
         passthrough=(),
         omnigent_mcp=True,
     )

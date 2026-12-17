@@ -1418,7 +1418,7 @@ function StartupSettings({
           <p className="rounded-xl border border-border p-3 text-ui">
             {data.arg_count === 0
               ? "None configured"
-              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}. ${update} to view values.`}
+              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${data.session_mcp_servers != null ? " (values not shown)" : `. ${update} to view values.`}`}
           </p>
         ) : (
           <StartupArguments args={data.args} />

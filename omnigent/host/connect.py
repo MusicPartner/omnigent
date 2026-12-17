@@ -4895,7 +4895,7 @@ class HostProcess:
     def _handle_mcp_servers(self, frame: HostMcpServersFrame) -> HostMcpServersResultFrame:
         """List user-level MCP servers in a worker thread."""
         try:
-            servers = self._mcp_inventory.discover()
+            servers = self._mcp_inventory.discover(*(frame.families or ()))
         except Exception:
             _logger.exception("MCP inventory failed")
             return HostMcpServersResultFrame(

@@ -74,7 +74,7 @@ def test_route_canonicalization_keeps_the_acp_slug():
     assert canonicalize("pi-native") == "pi-native"
 
 
-def test_acp_configured_reports_config_command_and_hides_passthrough_values(copilot_env):
+def test_acp_configured_hides_arguments_and_passthrough_values(copilot_env):
     exe = _write_executable(copilot_env.bin_dir, "copilot")
     _configure_copilot_cli(copilot_env.config, "copilot --acp", (PASSTHROUGH_NAME,))
 
@@ -84,10 +84,8 @@ def test_acp_configured_reports_config_command_and_hides_passthrough_values(copi
     # Windows PATHEXT may return the suffix in another case, so compare case-folded paths.
     assert os.path.normcase(result.resolved_path or "") == os.path.normcase(str(exe))
     assert result.command_source == "config"
-    assert result.args == ["--acp"]
     assert result.arg_count == 1
-    assert result.configured_command == "copilot --acp"
-    assert result.configured_args == ["--acp"]
+    assert result.args is result.configured_command is result.configured_args is None
     assert result.environment is not None
     assert result.environment.inherit is False
     assert result.environment.variables == {PASSTHROUGH_NAME: startup.VALUE_NOT_SHOWN}

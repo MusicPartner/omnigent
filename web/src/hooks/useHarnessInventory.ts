@@ -139,10 +139,15 @@ export function hostMcpServersQueryKey(hostId: string | null | undefined) {
   return ["host-mcp-servers", hostId] as const;
 }
 
-async function fetchMcpServers(hostId: string, signal: AbortSignal): Promise<HostMcpServer[]> {
-  const response = await authenticatedFetch(`/v1/hosts/${encodeURIComponent(hostId)}/mcp-servers`, {
-    signal,
-  });
+async function fetchMcpServers(
+  hostId: string,
+  signal: AbortSignal,
+  suffix = "",
+): Promise<HostMcpServer[]> {
+  const response = await authenticatedFetch(
+    `/v1/hosts/${encodeURIComponent(hostId)}/mcp-servers${suffix}`,
+    { signal },
+  );
   if (!response.ok) {
     throw new ApiError(`${response.status} ${response.statusText}`, response.status, null);
   }
@@ -348,9 +353,11 @@ export function useHarnessInventory(
       failed: results.some((result) => result.isError),
     }),
   });
+  const mcpSuffix = families.includes("copilot") ? "?families=copilot" : "";
+  const mcpKey = hostMcpServersQueryKey(host?.host_id);
   const mcpQuery = useQuery({
-    queryKey: hostMcpServersQueryKey(host?.host_id),
-    queryFn: online ? ({ signal }) => fetchMcpServers(host.host_id, signal) : skipToken,
+    queryKey: mcpSuffix ? [...mcpKey, mcpSuffix] : mcpKey,
+    queryFn: online ? ({ signal }) => fetchMcpServers(host.host_id, signal, mcpSuffix) : skipToken,
     staleTime: 30_000,
     retry,
     retryDelay: CONNECTING_RETRY_MS,

@@ -93,16 +93,15 @@ def test_unknown_acp_slug_raises_value_error(host):
         describe_harness_startup("acp:no-such-agent")
 
 
-def test_configured_entry_reports_config_command_and_passthrough_names(host):
+def test_configured_entry_reports_argument_count_and_passthrough_names(host):
     host.cfg.update(_grok_agent())
 
     result = describe_harness_startup("acp:grok-build")
 
     assert result.command == "grok"
-    assert result.args == ["agent", "stdio"]
+    assert result.arg_count == 2
     assert result.command_source == "config"
-    assert result.configured_command == "grok agent stdio"
-    assert result.configured_args == ["agent", "stdio"]
+    assert result.args is result.configured_command is result.configured_args is None
     assert result.environment == HarnessEnvironment(
         inherit=False, variables={"XAI_API_KEY": VALUE_NOT_SHOWN}, unset=[]
     )
@@ -115,10 +114,19 @@ def test_configured_entry_with_omnigent_mcp_disabled_offers_no_servers(host):
     assert describe_harness_startup("acp:grok-build").session_mcp_servers == []
 
 
-def test_values_never_appear_in_serialized_output(host):
-    host.cfg.update(_grok_agent())
+def test_values_never_appear_in_startup_frame(host):
+    import json
 
-    dumped = describe_harness_startup("acp:grok-build").model_dump_json()
+    from omnigent.host.frames import HostHarnessStartupFrame, encode_host_frame
+    from tests.host.test_connect import _make_host_process
+
+    host.cfg.update(_grok_agent(command=f"grok --api-key {SECRET}"))
+    request = HostHarnessStartupFrame("startup", "acp:grok-build")
+    dumped = encode_host_frame(_make_host_process()._handle_harness_startup(request))
+    report = json.loads(dumped)["startup"]
+    assert report["command"] == "grok"
+    assert report["arg_count"] == 2
+    assert not {"args", "configured_command", "configured_args"}.intersection(report)
     builtin = describe_harness_startup("grok").model_dump_json()
 
     assert SECRET not in dumped

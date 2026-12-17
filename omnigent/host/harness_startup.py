@@ -65,7 +65,7 @@ class HarnessStartup(BaseModel):
     resolved_path: str | None
     command_source: Literal["env", "config", "default"]
     arg_count: int = Field(ge=0)
-    # None identifies an older host that reports only arg_count.
+    # Configured ACP commands and older hosts report only arg_count.
     args: list[str] | None = None
     configured_command: str | None = None
     configured_args: list[str] | None = None
@@ -75,11 +75,13 @@ class HarnessStartup(BaseModel):
     session_mcp_servers: list[str] | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_unreported_mcp_names(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """Leave the key out when unreported, so native payloads keep their shape."""
+    def _omit_unreported_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data = handler(self)
         if self.session_mcp_servers is None:
             data.pop("session_mcp_servers", None)
+        elif self.command_source == "config":
+            for key in ("args", "configured_args", "configured_command"):
+                data.pop(key, None)
         return data
 
 
@@ -194,7 +196,6 @@ def _describe_acp(harness: str, path: str) -> HarnessStartup:
             [row.binary, *row.args],
             path=path,
             source="default",
-            configured_command=None,
             passthrough=row.env_passthrough,
             omnigent_mcp=row.omnigent_mcp,
         )
@@ -211,7 +212,6 @@ def _describe_acp(harness: str, path: str) -> HarnessStartup:
         argv,
         path=path,
         source="config",
-        configured_command=entry.command,
         passthrough=entry.env_passthrough,
         omnigent_mcp=entry.omnigent_mcp,
     )
@@ -222,7 +222,6 @@ def _acp_startup(
     *,
     path: str,
     source: Literal["config", "default"],
-    configured_command: str | None,
     passthrough: tuple[str, ...],
     omnigent_mcp: bool,
 ) -> HarnessStartup:
@@ -234,7 +233,6 @@ def _acp_startup(
     :param argv: The command and its arguments, e.g. ``["grok", "agent", "stdio"]``.
     :param path: The runner's ``PATH`` for the executable lookup.
     :param source: ``"config"`` for an ``acp:`` entry, ``"default"`` for a builtin row.
-    :param configured_command: The config command string, or ``None`` for a row.
     :param passthrough: Environment variable names the agent may read.
     :param omnigent_mcp: Whether Omnigent's MCP relay is offered in session/new.
     """
@@ -246,9 +244,7 @@ def _acp_startup(
         ),
         command_source=source,
         arg_count=len(args),
-        args=args,
-        configured_command=configured_command,
-        configured_args=args if configured_command is not None else None,
+        args=args if source == "default" else None,
         environment=HarnessEnvironment(
             inherit=False,
             variables=dict.fromkeys(passthrough, VALUE_NOT_SHOWN),

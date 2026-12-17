@@ -284,9 +284,12 @@ def _with_copilot_mcp(original: Callable[[], list[McpServerSummary]], module: ob
     """Add Copilot summaries to the inventory list only, not the probes, toggles or Pi sync."""
 
     @functools.wraps(original)
-    def discover_mcp_servers() -> list[McpServerSummary]:
-        copilot = _listing_or_empty("MCP servers", copilot_mcp_servers)
-        return [*original(), *(server.summary for server in copilot)]
+    def discover_mcp_servers(*, include_copilot: bool = False) -> list[McpServerSummary]:
+        servers = original()
+        if include_copilot:
+            copilot = _listing_or_empty("MCP servers", copilot_mcp_servers)
+            servers.extend(server.summary for server in copilot)
+        return servers
 
     return discover_mcp_servers
 
@@ -329,7 +332,7 @@ register(
         "omnigent.host.mcp_inventory",
         "discover_mcp_servers",
         _with_copilot_mcp,
-        "0f331f189f8b1d19",
+        "e3bc23b41059eb27",
         "list the Copilot CLI's user MCP servers in the inventory list",
     )
 )

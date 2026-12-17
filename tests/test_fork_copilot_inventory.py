@@ -371,10 +371,10 @@ def test_mcp_wrapper_keeps_other_families_when_the_cli_fails(
     monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
     cli({("mcp", "list"): HANG})
 
-    assert wrapped() == upstream
+    assert wrapped(include_copilot=True) == upstream
 
     cli(_healthy_outputs())
-    names = [summary["name"] for summary in wrapped()]
+    names = [summary["name"] for summary in wrapped(include_copilot=True)]
     assert names == ["claude-one", "docs-http", "notes-stdio", "plugin-http"]
 
 
@@ -389,14 +389,21 @@ def test_probe_and_toggle_paths_never_start_the_copilot_cli(
     assert not [
         s for s in mcp_inventory.configured_mcp_servers() if s.summary["harness"] == "copilot"
     ]
-    assert fake.calls == []
+    from omnigent.host.frames import HostMcpServersFrame, decode_host_frame, encode_host_frame
+    from tests.host.test_connect import _make_host_process
 
-    summaries = mcp_inventory.discover_mcp_servers()
-    assert {s["name"] for s in summaries if s["harness"] == "copilot"} == {
-        "docs-http",
-        "notes-stdio",
-        "plugin-http",
-    }
+    host = _make_host_process()
+    for families, calls in [(None, 0), (["claude"], 0), (["copilot"], 1), (None, 1)]:
+        frame = decode_host_frame(encode_host_frame(HostMcpServersFrame("mcp", families)))
+        assert isinstance(frame, HostMcpServersFrame)
+        response = host._handle_mcp_servers(frame)
+        assert response.status == "ok"
+        names = {s["name"] for s in response.mcp_servers if s["harness"] == "copilot"}
+        assert len(fake.calls) == calls
+        if families == ["copilot"]:
+            assert names == {"docs-http", "notes-stdio", "plugin-http"}
+        else:
+            assert not names
 
 
 def test_plugin_wrapper_caps_the_combined_list(monkeypatch: pytest.MonkeyPatch) -> None:
