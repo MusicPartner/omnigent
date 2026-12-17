@@ -146,13 +146,26 @@ async def test_a_routed_launch_folds_its_settings_into_omnigents_and_pins_the_en
     assert "key-1" not in json.dumps(written)
 
 
-async def test_a_routed_launch_refuses_an_unreadable_settings_file(
-    tmp_path: Path, bridge_dir: Path
+def _fail_write(path: Path, payload: object) -> None:
+    raise PermissionError("denied")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["project-file-missing", "omnigent-file-damaged", "omnigent-file-unwritable"],
+)
+async def test_a_routed_launch_refuses_settings_it_cannot_merge(
+    fault: str, tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     launch = ClaudeConnectionLaunch(_routing("claude", None), "conv_1", "http://server.example")
-    augmented = bridge.augment_claude_args(
-        ("--settings", str(tmp_path / "missing.json")), bridge_dir=bridge_dir
+    project = (
+        tmp_path / "missing.json" if fault == "project-file-missing" else _empty_settings(tmp_path)
     )
+    augmented = bridge.augment_claude_args(("--settings", str(project)), bridge_dir=bridge_dir)
+    if fault == "omnigent-file-damaged":
+        Path(_settings_values(augmented)[-1]).write_text("{not json", encoding="utf-8")
+    if fault == "omnigent-file-unwritable":
+        monkeypatch.setattr(bridge, "_write_json_file", _fail_write)
 
     with pytest.raises(ProjectConnectionError):
         launch.pin_settings(augmented)

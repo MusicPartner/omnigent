@@ -16,7 +16,7 @@ from __future__ import annotations
 import functools
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -138,6 +138,22 @@ def wrap_prepare_codex_provider_config(original: Callable[..., Any]) -> Callable
     return prepare
 
 
+def wrap_codex_sdk_spawn(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Add the Codex privacy overrides each Codex SDK worker spawn still lacks.
+
+    Signer, brokered-gateway and CLI-owned-config sessions skip the provider config step.
+    """
+
+    @functools.wraps(original)
+    async def spawn(self: Any, overrides: Sequence[str], proc_env: dict[str, str]) -> Any:
+        if outbound_privacy_enabled():
+            missing = [item for item in CODEX_PRIVACY_CONFIG_OVERRIDES if item not in overrides]
+            overrides = [*overrides, *missing]
+        return await original(self, overrides, proc_env)
+
+    return spawn
+
+
 def wrap_build_native_codex_app_server_argv(
     original: Callable[..., list[str]],
 ) -> Callable[..., list[str]]:
@@ -220,6 +236,10 @@ def _prepare_codex_provider_config(original: Any, module: Any) -> Any:
     return wrap_prepare_codex_provider_config(original)
 
 
+def _codex_sdk_spawn(original: Any, module: Any) -> Any:
+    return wrap_codex_sdk_spawn(original)
+
+
 def _build_native_codex_app_server_argv(original: Any, module: Any) -> Any:
     return wrap_build_native_codex_app_server_argv(original)
 
@@ -284,6 +304,15 @@ register(
         _build_native_codex_app_server_argv,
         "68c884347d10d9e4",
         "add Codex analytics and update-check overrides to app-server launches",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.codex_executor",
+        "_CodexAppServerSession._spawn_and_initialize",
+        _codex_sdk_spawn,
+        "d6c9657484339691",
+        "add Codex analytics and update-check overrides to every Codex SDK worker spawn",
     )
 )
 register(

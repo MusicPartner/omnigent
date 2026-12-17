@@ -266,6 +266,37 @@ def test_codex_provider_config_gains_privacy_overrides_for_tui_and_sdk(
     assert asyncio.run(wrapped(Path("codex-home"), ())) == ["model_provider=x"]
 
 
+@pytest.mark.parametrize(
+    ("enabled", "given", "spawned"),
+    [
+        # Signer, brokered-gateway and CLI-owned-config sessions skip the provider config step.
+        (True, ["model=x"], ["model=x", *outbound_privacy.CODEX_PRIVACY_CONFIG_OVERRIDES]),
+        (
+            True,
+            ["model=x", *outbound_privacy.CODEX_PRIVACY_CONFIG_OVERRIDES],
+            ["model=x", *outbound_privacy.CODEX_PRIVACY_CONFIG_OVERRIDES],
+        ),
+        (False, ["model=x"], ["model=x"]),
+    ],
+    ids=["skipped-provider-config", "already-added", "off"],
+)
+def test_every_codex_sdk_worker_spawn_gets_the_privacy_overrides_once(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, given: list[str], spawned: list[str]
+) -> None:
+    from omnigent.inner.codex_executor import _CodexAppServerSession
+
+    seen: list[list[str]] = []
+
+    async def spawn(self: object, overrides: list[str], proc_env: dict[str, str]) -> None:
+        seen.append(list(overrides))
+
+    installed = _CodexAppServerSession._spawn_and_initialize
+    assert installed.__code__ is outbound_privacy.wrap_codex_sdk_spawn(spawn).__code__
+    _set_flag(monkeypatch, enabled=enabled)
+    asyncio.run(outbound_privacy.wrap_codex_sdk_spawn(spawn)(object(), given, {}))
+    assert seen == [spawned]
+
+
 def test_copilot_acp_env_disables_self_update_only_for_the_copilot_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

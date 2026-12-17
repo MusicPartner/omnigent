@@ -109,8 +109,9 @@ def _pin_from_config(setting: CentralSetting, config: Mapping[str, object]) -> P
             raise ValueError(f"{CONFIG_SECTION}.{setting.name}.mode must be one of {MODES}")
         if mode == ENFORCED and named.get("value") is None:
             raise ValueError(f"{CONFIG_SECTION}.{setting.name} enforced needs a value")
-        value = None if named.get("value") is None else setting.normalize(named["value"])
-        return Pin(mode, value if mode == ENFORCED else None, SOURCE_SERVER_CONFIG, key_path)
+        # A host_decides pin ignores any value, so it must not stop the server starting.
+        value = setting.normalize(named["value"]) if mode == ENFORCED else None
+        return Pin(mode, value, SOURCE_SERVER_CONFIG, key_path)
     return Pin(ENFORCED, setting.normalize(named), SOURCE_SERVER_CONFIG, key_path)
 
 

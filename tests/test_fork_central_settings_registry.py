@@ -231,6 +231,8 @@ def test_new_style_pin_can_fix_host_decides_or_enforce_a_value() -> None:
             "central_settings": {
                 "outbound_privacy": True,
                 "request_secret": {"mode": HOST_DECIDES},
+                # A host_decides pin ignores its value, even one enforced mode would refuse.
+                "acp_policy_all_tools": {"mode": HOST_DECIDES, "value": "yes"},
             }
         },
         {},
@@ -239,6 +241,7 @@ def test_new_style_pin_can_fix_host_decides_or_enforce_a_value() -> None:
     assert pins["request_secret"] == state.Pin(
         HOST_DECIDES, None, "Set by the server configuration", "central_settings.request_secret"
     )
+    assert pins["acp_policy_all_tools"].value is None
 
 
 @pytest.mark.parametrize(

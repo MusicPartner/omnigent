@@ -96,6 +96,10 @@ when people should be able to try it before it ramps;
 | `claude_osc_status` | On | Runner | 0.20.0 | Uses Claude OSC 7501 reports for working status, with legacy file/pane fallback. Set on the host/runner; applies to newly launched Claude-native terminals after restart. Not exposed in `/v1/info`. |
 | `claude_empty_stdin_shell` | Off | Runner | 0.33.0 | Gives Bash commands empty stdin in automatically created Claude-native terminals. Read from the current runner environment at every launch; changes apply to the next terminal launch, and existing terminals keep their selection. Off keeps the normal shell without wrapper settings reads. Not exposed in `/v1/info`. |
 
+Central settings (fork) assume a single server replica. A change applies live only to
+hosts connected to the replica that saved it. Other replicas read the new value within
+30 seconds, and their hosts get it when they next connect.
+
 At the review release, each flag must be removed by making the feature
 unconditional, removing the feature, or moving a genuinely permanent operator
 policy into normal server configuration.
