@@ -61,6 +61,25 @@ def test_apps_json_sign_in_names_the_account_and_never_the_token(tmp_path: Path)
     assert SECRET_TOKEN not in json.dumps(account)
 
 
+def test_the_login_comes_from_the_entry_whose_token_passthrough_sends(tmp_path: Path) -> None:
+    from omnigent.runner.copilot_github_token import read_copilot_github_token
+
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "apps.json",
+        {
+            "github.com:Iv1.stale": {"user": "stale-login"},
+            "github.com:Iv1.example": {"user": "octo-cat", "oauth_token": SECRET_TOKEN},
+        },
+    )
+    environ = {"XDG_CONFIG_HOME": str(xdg)}
+
+    providers = _account(environ=environ, home=tmp_path)["providers"]
+
+    assert read_copilot_github_token(environ, home=tmp_path) == SECRET_TOKEN
+    assert [row["label"] for row in providers] == ["GitHub account octo-cat"]
+
+
 def test_hosts_json_is_used_when_apps_json_has_no_sign_in(tmp_path: Path) -> None:
     xdg = tmp_path / "xdg"
     _write_json(

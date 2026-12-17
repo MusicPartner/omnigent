@@ -18,6 +18,7 @@ import json
 import os
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _DIRECTORY = "github-copilot"
@@ -46,8 +47,17 @@ def token_directories(
     return found
 
 
-def _token_in(path: Path) -> str | None:
-    """The ``oauth_token`` of the first ``github.com`` entry of *path* that has one."""
+@dataclass(frozen=True)
+class CopilotSignIn:
+    """The ``github.com`` entry passthrough uses: its file name, token and GitHub login."""
+
+    file_name: str
+    token: str = field(repr=False)
+    login: str | None
+
+
+def _entry_in(path: Path) -> tuple[str, str | None] | None:
+    """The ``oauth_token`` and ``user`` of the first ``github.com`` entry with a token."""
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RecursionError):
@@ -57,14 +67,33 @@ def _token_in(path: Path) -> str | None:
     for name, entry in data.items():
         if name != _HOST and not name.startswith(_HOST + ":"):
             continue
-        token = entry.get("oauth_token") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict):
+            continue
+        token = entry.get("oauth_token")
         if (
             isinstance(token, str)
             and token
             and len(token) <= _MAX_TOKEN
             and not any(char.isspace() or ord(char) < 32 for char in token)
         ):
-            return token
+            user = entry.get("user")
+            return token, user if isinstance(user, str) and user else None
+    return None
+
+
+def find_copilot_sign_in(
+    environ: Mapping[str, str] | None = None, *, home: Path | None = None
+) -> CopilotSignIn | None:
+    """This host's Copilot sign-in, or ``None`` when nobody signed in.
+
+    :param environ: The runner environment (default ``os.environ``).
+    :param home: The user's home directory (default ``Path.home()``).
+    """
+    for directory in token_directories(environ, home=home):
+        for name in _FILES:
+            found = _entry_in(directory / name)
+            if found is not None:
+                return CopilotSignIn(name, *found)
     return None
 
 
@@ -78,9 +107,5 @@ def read_copilot_github_token(
     :param environ: The runner environment (default ``os.environ``).
     :param home: The user's home directory (default ``Path.home()``).
     """
-    for directory in token_directories(environ, home=home):
-        for name in _FILES:
-            token = _token_in(directory / name)
-            if token is not None:
-                return token
-    return None
+    sign_in = find_copilot_sign_in(environ, home=home)
+    return sign_in.token if sign_in is not None else None

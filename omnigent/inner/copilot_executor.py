@@ -796,7 +796,7 @@ class CopilotExecutor(Executor):
         A ``url`` elicitation (OAuth and similar) cannot be shown here, so it is declined.
 
         :param context: SDK ``ElicitationContext``, e.g. ``{"message": "Which colour?",
-            "requestedSchema": {...}, "mode": "form"}``.
+            "requestedSchema": {...}, "mode": "form", "elicitationSource": "gateway"}``.
         :returns: SDK ``ElicitationResult``: ``{"action": "accept", "content": {...}}`` on
             submit, otherwise the action the user took.
         """
@@ -805,10 +805,13 @@ class CopilotExecutor(Executor):
             return {"action": "cancel"}
         if context.get("mode", "form") != "form":
             return {"action": "decline"}
+        # ``elicitationSource`` names the MCP server asking, so the form can say who asks.
+        source = context.get("elicitationSource")
         params = ElicitationRequestParams(
             mode="form",
             message=str(context.get("message") or ""),
             requestedSchema=context.get("requestedSchema"),
+            **({"elicitationSource": source} if isinstance(source, str) and source else {}),
         )
         try:
             result = await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)

@@ -158,6 +158,8 @@ async def test_an_mcp_form_elicitation_is_shown_as_the_form() -> None:
     assert params.mode == "form"
     assert params.message == "Which colour?"
     assert params.requestedSchema == _FORM_SCHEMA
+    # The MCP server that asked travels with the form.
+    assert params.model_extra == {"elicitationSource": "gateway"}
 
 
 async def test_a_url_elicitation_is_declined_without_showing_a_form() -> None:
