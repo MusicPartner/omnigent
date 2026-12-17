@@ -9,7 +9,11 @@ from fastapi import APIRouter, HTTPException, Request
 
 from omnigent.harness_aliases import canonicalize_harness
 from omnigent.host.frames import CAP_HARNESS_STARTUP, HostHarnessStartupFrame, encode_host_frame
-from omnigent.host.harness_startup import SUPPORTED_HARNESSES, HarnessStartup
+from omnigent.host.harness_startup import (
+    ACP_HARNESS_PREFIX,
+    HarnessStartup,
+    launch_settings_supported,
+)
 from omnigent.server.auth import AuthProvider
 from omnigent.server.host_registry import HostRegistry
 from omnigent.server.routes._auth_helpers import require_user
@@ -35,8 +39,10 @@ def create_harness_startup_router(
         host = await asyncio.to_thread(
             resolve_host_owner, user_id=user_id, host_id=host_id, host_store=host_store
         )
-        harness = canonicalize_harness(harness) or harness
-        if harness not in SUPPORTED_HARNESSES:
+        # ``acp:<slug>`` keeps its slug; canonicalization would collapse it to ``acp``.
+        if not harness.startswith(ACP_HARNESS_PREFIX):
+            harness = canonicalize_harness(harness) or harness
+        if not launch_settings_supported(harness):
             raise HTTPException(404, "launch settings are not reported for this harness")
         conn = host_registry.get(host_id)
         if conn is None:
