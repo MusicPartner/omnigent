@@ -42,6 +42,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
+from omnigent._fork.copilot_approval import COPILOT_PERMISSION_PREFIX
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._fork.turn_cancel_log import turn_cancel_log_level
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
@@ -9555,14 +9556,14 @@ def create_runner_app(
                 _elicit_action == "accept",
                 _elicit_content if isinstance(_elicit_content, dict) else None,
             )
-            # Ordinary Pi dialog rejection is an answer, not a tool denial.
-            pi_dialog = str(_data.get("elicitation_id", "")).startswith("elicit_pi_")
-            # MCP form verdicts belong to the awaiting tool, including stale replies.
-            claude_mcp_form = str(_data.get("elicitation_id", "")).startswith("elicit_claude_mcp_")
+            # These harnesses handle refusal at the request, not by interrupting the turn.
+            request_scoped = str(_data.get("elicitation_id", "")).startswith(
+                ("elicit_pi_", "elicit_claude_mcp_", COPILOT_PERMISSION_PREFIX)
+            )
             if (
                 _elicit_action == "decline"
                 and not answer_by_message
-                and (runner_owned_approval or not (pi_dialog or claude_mcp_form))
+                and (runner_owned_approval or not request_scoped)
             ):
                 try:
                     _int_client = await process_manager.get_client(conversation_id, "any")

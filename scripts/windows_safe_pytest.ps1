@@ -173,6 +173,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_fork_copilot_plugin_families.py',
     'tests/host/test_harness_startup_acp.py',
     'tests/host/test_windows_disk_status.py',
+    'tests/inner/test_copilot_executor_fork.py',
     'tests/inner/test_copilot_executor_hook.py',
     'tests/harnesses/claude_native/test_bridge_patches_windows.py',
     'tests/harnesses/claude_native/test_windows_diagnostics.py',

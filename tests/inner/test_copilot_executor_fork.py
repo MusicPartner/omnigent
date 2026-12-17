@@ -2,12 +2,90 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
 
 from omnigent.inner.copilot_executor import CopilotExecutor
-from tests.inner.test_copilot_executor import _install_fake_copilot, _user
+from omnigent.inner.copilot_provider import wrap_build_copilot_executor
+from omnigent.runner import create_runner_app
+from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+from omnigent.runtime.harnesses._scaffold import TurnContext
+from omnigent.server.schemas import CreateResponseRequest
+from tests.inner.test_copilot_executor import (
+    _ev,
+    _FakeSession,
+    _install_fake_copilot,
+    _perm_request,
+    _user,
+)
+from tests.inner.test_copilot_executor_hook import _recording_evaluator
+from tests.inner.test_copilot_provider import _handoff
+from tests.runner.conftest import _FakeProcessManager, _runner_client
+from tests.runner.helpers import NullServerClient
+
+
+@pytest.mark.parametrize("action", ["accept", "decline", "cancel"])
+async def test_parallel_permissions_only_resolve_the_answered_call(
+    monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    state = _install_fake_copilot(
+        monkeypatch,
+        [[_ev("ASSISTANT_MESSAGE_DELTA", deltaContent=text)] for text in ("done", "next")],
+    )
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    executor = wrap_build_copilot_executor(lambda: CopilotExecutor(github_token="fixture-token"))()
+    executor._policy_evaluator = _recording_evaluator()
+    adapter = ExecutorAdapter(lambda: executor, harness_label="Copilot")
+    harness = adapter.build()
+    harness.state.conversation_id = "conv1"
+    events = asyncio.Queue()
+    ctx = TurnContext("first", events, asyncio.Event())
+    adapter._in_flight[ctx.response_id] = ctx
+    send = _FakeSession.send_and_wait
+    decisions = []
+
+    async def send_with_permissions(session, prompt, *, timeout):
+        if not state["sent"]:
+            request = state["create_kwargs"][0]["permissions"]["on_request"]
+            calls = (
+                request(_perm_request("shell", fullCommandText=command), {})
+                for command in ("pwd", "ls", "whoami")
+            )
+            decisions.extend(await asyncio.gather(*calls))
+        return await send(session, prompt, timeout=timeout)
+
+    monkeypatch.setattr(_FakeSession, "send_and_wait", send_with_permissions)
+    message = CreateResponseRequest(model="test-agent", input="hello")
+    async with _runner_client(harness) as client, asyncio.timeout(10):
+        app = create_runner_app(
+            process_manager=_FakeProcessManager(client), server_client=NullServerClient()
+        )
+        async with _runner_client(app) as runner, asyncio.TaskGroup() as tasks:
+            tasks.create_task(adapter.run_turn(message, ctx))
+            ids = [(await events.get()).elicitation_id for _ in range(3)]
+            for index, answer in ((1, action), (0, "accept"), (2, "accept")):
+                data = {"elicitation_id": ids[index], "action": answer}
+                result = await runner.post(
+                    "/v1/sessions/conv1/events", json={"type": "approval", "data": data}
+                )
+                assert not ctx.cancelled.is_set()
+                assert result.status_code == 204
+                resolved = await events.get()
+                assert (resolved.elicitation_id, resolved.action) == (ids[index], answer)
+    expected = "approve-once" if action == "accept" else "reject"
+    assert [decision.kind for decision in decisions] == ["approve-once", expected, "approve-once"]
+    await adapter.run_turn(message, TurnContext("second", events, asyncio.Event()))
+    replies = (events.get_nowait() for _ in range(events.qsize()))
+    assert [event.delta for event in replies if event.type == "response.output_text.delta"] == [
+        "done",
+        "next",
+    ]
+    assert len(state["create_kwargs"]) == 1
+    assert state["aborted"] == 0
+    await executor.close()
 
 
 async def test_close_reaps_only_owned_copilot_sessions_once(

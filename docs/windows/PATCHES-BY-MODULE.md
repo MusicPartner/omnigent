@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-394 patches on 157 upstream modules.
+395 patches on 157 upstream modules.
 
 ## `omnigent._platform`
 
@@ -939,6 +939,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `ExecutorAdapter._stable_elicitation_handler` | `copilot_approval.py` | return a Copilot SDK permission denial without cancelling sibling requests |
 | `_normalize_tool_schemas` | `request_secret.py` | list the request_secret tool with a turn's Omnigent tools |
 | `ExecutorAdapter._stable_tool_executor` | `request_secret.py` | answer request_secret in the harness instead of dispatching it |
 
