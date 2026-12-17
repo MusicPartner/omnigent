@@ -118,7 +118,7 @@ def test_taking_the_provider_removes_the_whole_handoff_from_the_environment() ->
 def routed_sdk_creates(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     state = _install_fake_copilot(monkeypatch, [[]])
     monkeypatch.setattr(
-        sys.modules["copilot.rpc"],
+        sys.modules["copilot"],
         "ModelCapabilitiesOverride",
         SimpleNamespace(from_dict=lambda value: value),
         raising=False,
@@ -149,7 +149,10 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     assert kwargs["model"] == f"omnigent/{selected}"
     (named,) = kwargs["inference"]["providers"]
     (model,) = kwargs["inference"]["models"]
-    assert model["capabilities"] == {"supports": {"vision": vision}}
+    if vision:
+        assert model["capabilities"] == {"supports": {"vision": True}}
+    else:
+        assert "capabilities" not in model  # text-only keeps the SDK default
     assert "vision" not in named
     assert named["base_url"] == BASE_URL
     assert named["api_key"] == KEY

@@ -265,8 +265,8 @@ def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[s
         }
         if "max_prompt_tokens" in provider:
             entry["max_prompt_tokens"] = provider["max_prompt_tokens"]
-        if "vision" in provider:
-            from copilot.rpc import ModelCapabilitiesOverride
+        if provider.get("vision") is True:  # text-only models keep the SDK's default capabilities
+            from copilot import ModelCapabilitiesOverride
 
             entry["capabilities"] = ModelCapabilitiesOverride.from_dict(
                 {"supports": {"vision": provider["vision"]}}

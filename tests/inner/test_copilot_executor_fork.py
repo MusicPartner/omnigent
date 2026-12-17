@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -33,6 +35,12 @@ async def test_parallel_permissions_only_resolve_the_answered_call(
     state = _install_fake_copilot(
         monkeypatch,
         [[_ev("ASSISTANT_MESSAGE_DELTA", deltaContent=text)] for text in ("done", "next")],
+    )
+    monkeypatch.setattr(
+        sys.modules["copilot"],
+        "ModelCapabilitiesOverride",
+        SimpleNamespace(from_dict=dict),
+        raising=False,
     )
     for name, value in _handoff().items():
         monkeypatch.setenv(name, value)
