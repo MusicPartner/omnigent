@@ -52,16 +52,20 @@ def _opencode_windows_install_script() -> str:
     installed OpenCode inside the WSL distribution where the host cannot run it.
     This keeps the same refusal when OpenCode 1.x (``opencode-ai``) owns the
     global ``opencode`` binary, then installs the pinned package with the
-    Windows npm.
+    Windows npm. Without npm, ``npm ls`` fails like "not installed" and the
+    install would then fail without a reason, so the script names it first.
     """
     from omnigent.onboarding import harness_install
 
+    prefix = harness_install._INSTALLER_REASON_PREFIX
     refusal = (
-        f"{harness_install._INSTALLER_REASON_PREFIX}OpenCode 1.x (opencode-ai) is installed "
+        f"{prefix}OpenCode 1.x (opencode-ai) is installed "
         "and owns the global 'opencode' binary. Omnigent does not remove packages; run "
         "'npm rm -g opencode-ai' yourself, then rerun setup."
     )
     return (
+        "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) "
+        f'{{ [Console]::Error.WriteLine("{prefix}npm is not available"); exit 1 }}; '
         "npm ls -g opencode-ai --depth=0 *> $null; "
         f'if ($LASTEXITCODE -eq 0) {{ [Console]::Error.WriteLine("{refusal}"); exit 1 }}; '
         f"npm install -g {harness_install._OPENCODE_PACKAGE}; exit $LASTEXITCODE"
@@ -116,6 +120,7 @@ def windows_cli_dirs(environ: Mapping[str, str], home: Path) -> tuple[Path, ...]
     - ``~\\.local\\bin``: Claude Code native installer.
     - ``%APPDATA%\\npm``: npm global prefix (Codex, Pi, Qwen, OpenCode).
     - ``%LOCALAPPDATA%\\hermes`` and its ``bin``: Hermes Agent installer.
+    - ``%LOCALAPPDATA%\\Microsoft\\WinGet\\Links``: winget (the Copilot CLI).
     """
     dirs = [home / ".local" / "bin"]
     appdata = environ.get("APPDATA")
@@ -123,7 +128,13 @@ def windows_cli_dirs(environ: Mapping[str, str], home: Path) -> tuple[Path, ...]
         dirs.append(Path(appdata) / "npm")
     local = environ.get("LOCALAPPDATA")
     if local:
-        dirs.extend([Path(local) / "hermes" / "bin", Path(local) / "hermes"])
+        dirs.extend(
+            [
+                Path(local) / "hermes" / "bin",
+                Path(local) / "hermes",
+                Path(local) / "Microsoft" / "WinGet" / "Links",
+            ]
+        )
     return tuple(dirs)
 
 

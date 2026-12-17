@@ -14,6 +14,7 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, Any
 
 from omnigent import _platform
@@ -42,6 +43,10 @@ _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 _COPILOT_CLI_MANUAL_HINT = (
     "install the GitHub Copilot CLI from https://github.com/github/copilot-cli"
 )
+# The server waits 420 s for a host.install_harness reply; the web install must
+# finish (or time out) well inside that, like the 300 s npm installer cap.
+_WEB_INSTALL_TIMEOUT_S = 300.0
+_WEB_INSTALL_LOCK = threading.Lock()
 
 
 def copilot_sdk_install_spec() -> HarnessInstallSpec:
@@ -111,14 +116,16 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
 
 
 def fork_installable_harnesses() -> frozenset[str]:
-    """Return the harness ids the web may install: the SDK everywhere, the CLI on Windows."""
-    if _platform.IS_WINDOWS:
-        return frozenset({COPILOT_SDK_KEY, COPILOT_CLI_KEY})
-    return frozenset({COPILOT_SDK_KEY})
+    """Return the Copilot harness ids the server allowlist accepts.
+
+    The server may run on another platform than the host, so the CLI is always
+    listed; the host's :func:`fork_install_key` refuses it off Windows.
+    """
+    return frozenset({COPILOT_SDK_KEY, COPILOT_CLI_KEY})
 
 
 def fork_install_key(harness: str) -> str | None:
-    """Return the install key for a Copilot harness id the web may install, else ``None``."""
+    """Return the host install key for a Copilot harness id it can install, else ``None``."""
     if harness == COPILOT_SDK_KEY:
         return COPILOT_SDK_KEY
     if harness == COPILOT_CLI_KEY and _platform.IS_WINDOWS:
@@ -144,7 +151,9 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
     """Install the Copilot SDK extra for a web install request.
 
     A leftover legacy ``github-copilot-sdk`` refuses the install with the
-    uninstall instruction; this never removes it.
+    uninstall instruction; this never removes it. The install ends before the
+    server stops waiting and skips the runtime download (the SDK fetches it on
+    the first turn); a second request while one runs is refused.
 
     :returns: ``HarnessInstallResult(True, None)`` once the SDK is importable,
         otherwise ``(False, reason)``.
@@ -156,7 +165,13 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
             False,
             f"Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}` first, then reinstall",
         )
-    if install_copilot_sdk():
+    if not _WEB_INSTALL_LOCK.acquire(blocking=False):
+        return HarnessInstallResult(False, "the Copilot SDK is already being installed")
+    try:
+        installed = install_copilot_sdk(_WEB_INSTALL_TIMEOUT_S, cache_runtime=False)
+    finally:
+        _WEB_INSTALL_LOCK.release()
+    if installed:
         return HarnessInstallResult(True, None)
     return HarnessInstallResult(
         False, "installing the Copilot SDK did not complete; see the host log"

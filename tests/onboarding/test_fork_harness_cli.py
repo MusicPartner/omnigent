@@ -62,14 +62,17 @@ def test_opencode_installs_through_powershell_not_bash_on_windows(monkeypatch):
     assert argv == ["bash", "-c", harness_install._OPENCODE_INSTALL_SCRIPT]
 
 
-def _run_opencode_installer(tmp_path: Path, monkeypatch, *, v1_installed: bool):
+def _run_opencode_installer(
+    tmp_path: Path, monkeypatch, *, v1_installed: bool, npm_present: bool = True
+):
     """Run the Windows OpenCode installer against a fake ``npm.cmd`` that logs its calls."""
     calls = tmp_path / "npm-calls.log"
     ls_exit = 0 if v1_installed else 1
-    (tmp_path / "npm.cmd").write_text(
-        f'@>>"{calls}" echo %*\r\n@if "%1"=="ls" exit /b {ls_exit}\r\n@exit /b 0\r\n',
-        encoding="utf-8",
-    )
+    if npm_present:
+        (tmp_path / "npm.cmd").write_text(
+            f'@>>"{calls}" echo %*\r\n@if "%1"=="ls" exit /b {ls_exit}\r\n@exit /b 0\r\n',
+            encoding="utf-8",
+        )
     _set_windows(monkeypatch, True)
     argv = harness_install.harness_install_command(harness_install.OPENCODE_KEY)
     system_root = Path(os.environ["SYSTEMROOT"])
@@ -103,6 +106,15 @@ def test_windows_opencode_installer_installs_the_pinned_package(tmp_path, monkey
         "ls -g opencode-ai --depth=0",
         f"install -g {harness_install._OPENCODE_PACKAGE}",
     ]
+
+
+@pytest.mark.windows_only
+def test_windows_opencode_installer_names_a_missing_npm(tmp_path, monkeypatch):
+    result, _ = _run_opencode_installer(
+        tmp_path, monkeypatch, v1_installed=False, npm_present=False
+    )
+    assert result.returncode == 1
+    assert "omnigent-setup: npm is not available" in result.stderr
 
 
 def test_npm_install_command_unchanged_on_windows(monkeypatch):
@@ -167,6 +179,8 @@ def test_windows_cli_dirs_cover_vendor_and_npm_folders(tmp_path):
     assert tmp_path / "home" / ".local" / "bin" in dirs
     assert tmp_path / "Roaming" / "npm" in dirs
     assert tmp_path / "Local" / "hermes" / "bin" in dirs
+    # winget links the Copilot CLI here; PATH gains it only after a host restart.
+    assert tmp_path / "Local" / "Microsoft" / "WinGet" / "Links" in dirs
 
 
 def test_windows_cli_dirs_skip_unset_variables(tmp_path):

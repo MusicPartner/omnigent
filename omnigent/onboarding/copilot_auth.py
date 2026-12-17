@@ -189,25 +189,27 @@ def copilot_install_command() -> list[str]:
     return extra_install_command(COPILOT_EXTRA)
 
 
-def install_copilot_sdk() -> bool:
+def install_copilot_sdk(timeout: float = 600, *, cache_runtime: bool = True) -> bool:
     """Install the ``copilot`` extra; return whether the SDK is now present.
 
     Shells out to :func:`copilot_install_command` and re-checks
     :func:`copilot_sdk_installed`; pip/uv output is not captured so failures are
     visible. Mirrors :func:`omnigent.onboarding.cursor_auth.install_cursor_sdk`.
 
+    :param timeout: Seconds the install command may run.
+    :param cache_runtime: Also download the SDK runtime after the install.
     :returns: ``True`` when ``copilot`` is importable after the attempt;
         ``False`` if the process failed to spawn, timed out, or the SDK is still
         absent.
     """
     try:
-        subprocess.run(copilot_install_command(), check=False, timeout=600)
+        subprocess.run(copilot_install_command(), check=False, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return False
     # Invalidate import caches so a just-installed package is seen without
     # restarting the process.
     importlib.invalidate_caches()
-    if copilot_sdk_installed():
+    if cache_runtime and copilot_sdk_installed():
         _cache_copilot_runtime()
     return copilot_sdk_installed()
 

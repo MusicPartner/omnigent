@@ -49,16 +49,13 @@ def test_cli_spec_is_manual_off_windows(not_windows: None) -> None:
     assert spec.install_hint is not None
 
 
-@pytest.mark.parametrize(
-    ("is_windows", "expected"),
-    [(True, {"copilot", "acp:copilot-cli"}), (False, {"copilot"})],
-    ids=["windows", "elsewhere"],
-)
-def test_installable_ids_include_the_cli_only_on_windows(
-    monkeypatch: pytest.MonkeyPatch, is_windows: bool, expected: set[str]
+@pytest.mark.parametrize("is_windows", [True, False], ids=["windows", "elsewhere"])
+def test_server_allowlist_includes_the_cli_on_every_platform(
+    monkeypatch: pytest.MonkeyPatch, is_windows: bool
 ) -> None:
+    # A Linux server container must still offer the CLI to a Windows host.
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
-    assert leaf.fork_installable_harnesses() == frozenset(expected)
+    assert leaf.fork_installable_harnesses() == frozenset({"copilot", "acp:copilot-cli"})
 
 
 @pytest.mark.parametrize(
@@ -116,20 +113,57 @@ def test_sdk_install_refuses_a_legacy_install_without_uninstalling(
     )
 
 
-def test_sdk_install_reports_success_when_the_extra_lands(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
-    monkeypatch.setattr(leaf, "install_copilot_sdk", lambda: True)
-    assert leaf.install_copilot_sdk_for_host() == install.HarnessInstallResult(True, None)
-
-
-def test_sdk_install_reports_failure_when_the_extra_does_not_land(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("landed", [True, False], ids=["installed", "not-installed"])
+def test_sdk_install_reports_whether_the_extra_landed(
+    monkeypatch: pytest.MonkeyPatch, landed: bool
 ) -> None:
     monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
-    monkeypatch.setattr(leaf, "install_copilot_sdk", lambda: False)
+    monkeypatch.setattr(leaf, "install_copilot_sdk", lambda *_a, **_k: landed)
     result = leaf.install_copilot_sdk_for_host()
-    assert result.installed is False
-    assert result.reason is not None
+    assert result.installed is landed
+    assert (result.reason is None) is landed
+
+
+def test_web_sdk_install_ends_before_the_server_stops_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pip (600 s) plus the runtime download (600 s) outlasted the 420 s server
+    # wait, and a retry then started a second install.
+    from omnigent.onboarding import copilot_auth
+    from omnigent.server.routes import hosts
+
+    runs: list[tuple[list[str], float]] = []
+
+    def _run(argv: list[str], *, check: bool, timeout: float) -> None:
+        runs.append((argv, timeout))
+
+    monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
+    monkeypatch.setattr(copilot_auth.subprocess, "run", _run)
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
+
+    assert leaf.install_copilot_sdk_for_host() == install.HarnessInstallResult(True, None)
+    assert [argv for argv, _ in runs] == [copilot_install_command()]
+    assert sum(t for _, t in runs) < hosts._INSTALL_HARNESS_TIMEOUT_S
+
+
+def test_web_sdk_install_refuses_a_second_install_while_one_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    nested: list[install.HarnessInstallResult] = []
+
+    def _install(*_a: object, **_k: object) -> bool:
+        nested.append(leaf.install_copilot_sdk_for_host())
+        return True
+
+    monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
+    monkeypatch.setattr(leaf, "install_copilot_sdk", _install)
+
+    assert leaf.install_copilot_sdk_for_host().installed is True
+    assert nested == [
+        install.HarnessInstallResult(False, "the Copilot SDK is already being installed")
+    ]
+    # The lock is released, so a later install runs again.
+    assert leaf.install_copilot_sdk_for_host().installed is True
 
 
 def test_try_install_routes_the_copilot_sdk_to_the_leaf(monkeypatch: pytest.MonkeyPatch) -> None:
