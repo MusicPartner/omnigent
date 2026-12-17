@@ -7,6 +7,7 @@ import {
   acpSignInCopy,
   connectionModeCopy,
   connectionServesCopilot,
+  copilotCardLabel,
   copilotCredentialCopy,
   copilotOwnModels,
   forkCredentialCopy,
@@ -100,6 +101,42 @@ describe("passthroughSignedIn", () => {
     expect(passthroughSignedIn(providers(STORE_SIGN_IN))).toBe(false);
     expect(passthroughSignedIn(providers(ENV_SIGN_IN))).toBe(false);
     expect(passthroughSignedIn(undefined)).toBe(false);
+  });
+});
+
+describe("copilotCardLabel", () => {
+  const store = (login: string) => ({
+    id: `github:credential-store:${login}`,
+    label: `GitHub account ${login}`,
+    auth_type: "credential store, passthrough cannot use it",
+  });
+
+  it("names the passthrough sign-in and counts the other distinct logins", () => {
+    // Three sign-in rows, one login repeated: the apps.json sign-in and its credential-store twin.
+    const rows = [APPS_SIGN_IN, store("example-user"), store("second-login"), LOCAL_MODEL];
+    expect(copilotCardLabel(rows)).toBe("GitHub: example-user +1 more");
+  });
+
+  it("shows no count when every sign-in row is the same login", () => {
+    expect(copilotCardLabel([APPS_SIGN_IN, store("example-user")])).toBe("GitHub: example-user");
+  });
+
+  it("names the first other sign-in when passthrough has none, with no count for one login", () => {
+    expect(copilotCardLabel([store("second-login"), store("second-login")])).toBe(
+      "GitHub: second-login",
+    );
+  });
+
+  it("reports no GitHub sign-in, and names none for Copilot's own models alone", () => {
+    expect(copilotCardLabel([])).toBe("not signed in to GitHub");
+    expect(copilotCardLabel([LOCAL_MODEL])).toBe("not signed in to GitHub");
+  });
+
+  it("keeps a long login within the grid card's status width", () => {
+    const longLogin = "x".repeat(300);
+    const label = copilotCardLabel([store(longLogin), store("other")]);
+    expect(label).toBe(`GitHub: ${"x".repeat(29)}... +1 more`);
+    expect(label.length).toBeLessThanOrEqual(52);
   });
 });
 

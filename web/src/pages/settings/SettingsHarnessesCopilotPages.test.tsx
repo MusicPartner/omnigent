@@ -44,7 +44,8 @@ const STARTUP: HarnessStartup = {
   configured_command: "copilot",
   configured_args: ["--acp"],
   environment: { inherit: true, variables: {}, unset: [] },
-  session_mcp_servers: ["omni-tools"],
+  // The relay name the host offers in session/new, as the host reports it.
+  session_mcp_servers: ["omnigent"],
 };
 
 let hosts: Host[] = [];
@@ -197,7 +198,8 @@ describe("Copilot CLI page", () => {
 
     const passed = screen.getByText("Passed by Omnigent").closest("section");
     expect(passed).not.toBeNull();
-    expect(within(passed!).getByText("omni-tools")).toBeTruthy();
+    expect(within(passed!).getByText("omnigent")).toBeTruthy();
+    expect(screen.queryByText(/Update .* to see its MCP servers/)).toBeNull();
     expect(screen.getByText("From your Copilot configuration.")).toBeTruthy();
     expect(screen.getByTestId("catalog-row-docs")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();

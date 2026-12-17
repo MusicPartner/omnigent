@@ -72,6 +72,34 @@ export function passthroughSignedIn(account: HarnessAccount | undefined): boolea
   return providers !== null && githubSignIn(providers).kind === "passthrough";
 }
 
+// The grid card's status line is one short label; a long login is cut to keep the title on one line.
+const CARD_LOGIN_MAX = 32;
+
+/**
+ * The Harnesses card's status for a Copilot harness: one GitHub sign-in, the one passthrough can
+ * use first, then the count of other distinct logins. Copilot's own models stay on the detail page.
+ */
+export function copilotCardLabel(providers: readonly HarnessAccountProvider[]): string {
+  const signIns = providers.filter((provider) => provider.id.startsWith(GITHUB_PREFIX));
+  if (signIns.length === 0) return "not signed in to GitHub";
+  const passthrough = PASSTHROUGH_FILES.map((file) =>
+    signIns.find((provider) => provider.id === `${GITHUB_PREFIX}${file}`),
+  ).find((row) => row !== undefined);
+  const primary = passthrough ?? signIns[0];
+  const primaryLogin = loginOf(primary.label);
+  const others = new Set(
+    signIns
+      .map((provider) => loginOf(provider.label))
+      .filter((login): login is string => login !== null && login !== primaryLogin),
+  );
+  const head = primaryLogin ? `GitHub: ${shortLogin(primaryLogin)}` : "GitHub: signed in";
+  return others.size > 0 ? `${head} +${others.size} more` : head;
+}
+
+function shortLogin(login: string): string {
+  return login.length <= CARD_LOGIN_MAX ? login : `${login.slice(0, CARD_LOGIN_MAX - 3)}...`;
+}
+
 /** "Copilot's own models: …" for the non-GitHub rows, or `null` when there are none. */
 export function copilotOwnModels(providers: readonly HarnessAccountProvider[]): string | null {
   const rows = providers.filter((provider) => !provider.id.startsWith(GITHUB_PREFIX));

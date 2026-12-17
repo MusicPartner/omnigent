@@ -83,7 +83,11 @@ import { type SettingsControlProps, settingsControlProps } from "./search/settin
 import { useAcpHarnessIds, useHarnessLabels, useHarnessSetupSteps } from "@/lib/agentLabels";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
 import { FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
-import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
+import {
+  copilotCardLabel,
+  forkCredentialCopy,
+  isCopilotAccountHarness,
+} from "@/lib/forkCopilotAccount";
 import { ModelConnectionsSection } from "./ForkHarnessModelConnections";
 
 // The native harness rows, derived from the shared native-agent registry so this
@@ -571,6 +575,7 @@ function configuredAccountLabel(host: Host | null, harness: string): string | un
   const account = host?.harness_accounts?.[harnessAccountKey(harness)];
   if (!account) return undefined;
   if (account.kind === "providers") {
+    if (isCopilotAccountHarness(harness)) return copilotCardLabel(account.providers ?? []);
     const labels = (account.providers ?? []).map((provider) => provider.label);
     return labels.length > 0 ? labels.join(", ") : undefined;
   }
