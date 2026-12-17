@@ -189,14 +189,17 @@ describe("Copilot SDK page", () => {
   });
 });
 
-describe("Copilot CLI page", () => {
-  it("reports withheld arguments without asking for an update", () => {
-    hosts = [CLI_ONLY];
-    renderAt("/settings/harnesses/acp:copilot-cli");
-    selectTab("Settings");
-    expect(screen.getByText("1 configured argument (values not shown)")).toBeTruthy();
-  });
+it.each([
+  ["acp:copilot-cli", CLI_ONLY, "1 configured argument (values not shown)"],
+  ["copilot", SDK_ONLY, "1 configured argument. Update my-laptop to view values."],
+] as const)("scopes withheld argument copy to ACP (%s)", (harness, host, message) => {
+  hosts = [host];
+  renderAt(`/settings/harnesses/${harness}`);
+  selectTab("Settings");
+  expect(screen.getByText(message)).toBeTruthy();
+});
 
+describe("Copilot CLI page", () => {
   it("lists the MCP servers Omnigent passes, then Copilot's own, under their own labels", () => {
     hosts = [CLI_ONLY];
     renderAt("/settings/harnesses/acp:copilot-cli");

@@ -91,6 +91,7 @@ import {
   type SignInStatus,
 } from "@/lib/forkCopilotAccount";
 import { ModelConnectionsSection, useCopilotModelConnections } from "./ForkHarnessModelConnections";
+import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 
 // The native harness rows, derived from the shared native-agent registry so this
 // list stays in step with the rest of the app; descriptions come from the Settings
@@ -567,7 +568,10 @@ function providerDetails(account: HarnessAccount): string {
     .join(" · ");
 }
 
-function configuredAccountLabel(host: Host | null, harness: string): string | undefined {
+function configuredAccountLabel(
+  host: Host | null,
+  { harness, kind }: HarnessRow,
+): string | undefined {
   if (host?.gateway_inference?.[harness] === true) {
     return HARNESS_CREDENTIAL_COPY.isaac.label;
   }
@@ -578,9 +582,10 @@ function configuredAccountLabel(host: Host | null, harness: string): string | un
     const labels = (account.providers ?? []).map((provider) => provider.label);
     return labels.length > 0 ? labels.join(", ") : undefined;
   }
-  return account.email && account.plan
-    ? `${account.email} (${account.plan})`
-    : account.email || account.plan || undefined;
+  if (kind !== "native" && account.email && account.plan) {
+    return `${account.email} (${account.plan})`;
+  }
+  return [account.email, account.plan].filter(Boolean).join(" · ") || undefined;
 }
 
 function hostSignInStatus(host: Host | null, harness: string): SignInStatus | null {
@@ -613,7 +618,7 @@ function HarnessStatusText({
   enhanced,
   unreported,
   signIn,
-  acp,
+  kind,
 }: {
   status: ReturnType<typeof harnessStatus>;
   configuredCredential?: string;
@@ -622,36 +627,23 @@ function HarnessStatusText({
   unreported: boolean;
   /** Copilot's status when the machine has no GitHub sign-in to report; replaces "Configured". */
   signIn: SignInStatus | null;
-  acp: boolean;
+  kind: HarnessRow["kind"];
 }) {
   if (unreported) {
     return <span className="text-xs text-muted-foreground">Not reported by this machine</span>;
   }
-  if (acp && status.reason === "needs-auth") {
+  if (kind === "acp" && status.reason === "needs-auth") {
     return <span className="text-xs text-amber-600 dark:text-amber-500">Not signed in</span>;
   }
-  if (status.ready && signIn) {
-    return (
-      <span
-        className={cn(
-          "text-xs",
-          signIn.tone === "warning"
-            ? "text-amber-600 dark:text-amber-500"
-            : "text-muted-foreground",
-        )}
-      >
-        {signIn.text}
-      </span>
-    );
-  }
   if (status.ready) {
+    if (kind !== "native") {
+      return <ForkHarnessReadyStatus signIn={signIn} credential={configuredCredential} />;
+    }
     return (
-      <span className="flex min-w-0 flex-col text-xs">
+      <span className="flex items-center gap-1.5 text-xs">
         <span className="text-green-600 dark:text-green-400">Configured</span>
         {configuredCredential && (
-          <span className="text-muted-foreground [overflow-wrap:anywhere]">
-            {configuredCredential}
-          </span>
+          <span className="text-muted-foreground">· {configuredCredential}</span>
         )}
       </span>
     );
@@ -774,13 +766,13 @@ function HarnessCard({
             <div id={statusId}>
               <HarnessStatusText
                 status={status}
-                acp={entry.kind === "acp"}
+                kind={entry.kind}
                 unreported={unreported}
                 signIn={canSetup ? hostSignInStatus(host, entry.harness) : null}
                 enhanced={canSetup}
                 configuredCredential={
                   status.ready && canSetup
-                    ? (configuredAccountLabel(host, entry.harness) ??
+                    ? (configuredAccountLabel(host, entry) ??
                       credentialPresentation(host, entry.harness, credentialKind).label)
                     : undefined
                 }
@@ -951,7 +943,7 @@ function HarnessDetail({
             <h1 className="truncate text-2xl font-medium">{entry.name}</h1>
             <HarnessStatusText
               status={status}
-              acp={acp}
+              kind={entry.kind}
               unreported={rowUnreported(entry, host)}
               signIn={
                 missingExecutable
@@ -963,8 +955,7 @@ function HarnessDetail({
               enhanced={canSetup}
               configuredCredential={
                 status.ready && canSetup
-                  ? (configuredAccountLabel(host, entry.harness) ??
-                    (acp ? undefined : credential.label))
+                  ? (configuredAccountLabel(host, entry) ?? (acp ? undefined : credential.label))
                   : undefined
               }
             />
@@ -1057,7 +1048,7 @@ function HarnessDetail({
         />
       )}
       {credentialCard}
-      <StartupSettings host={host} harness={entry.harness} warnUnresolved={acp} />
+      <StartupSettings host={host} harness={entry.harness} acp={acp} />
     </div>
   ) : null;
   // The host inventory covers these families' MCP servers, skills, and plugins. An ACP agent with
@@ -1328,14 +1319,14 @@ function ReadyNotice({
 function StartupSettings({
   host,
   harness,
-  warnUnresolved = false,
+  acp = false,
 }: {
   host: Host;
   harness: string;
-  warnUnresolved?: boolean;
+  acp?: boolean;
 }) {
   const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
-  const update = `Update Omnigent on ${host.name}`;
+  const update = acp ? `Update Omnigent on ${host.name}` : `Update ${host.name}`;
   if (error instanceof ApiError && error.status === 404) return null;
   if (isPending) return <p className="text-ui text-muted-foreground">Loading launch settings…</p>;
   if (error || !data) {
@@ -1368,7 +1359,7 @@ function StartupSettings({
           <p
             className={cn(
               "text-xs",
-              warnUnresolved ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+              acp ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
             )}
           >
             {startupMissingExecutableText(harness, data)}
@@ -1418,7 +1409,7 @@ function StartupSettings({
           <p className="rounded-xl border border-border p-3 text-ui">
             {data.arg_count === 0
               ? "None configured"
-              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${data.session_mcp_servers != null ? " (values not shown)" : `. ${update} to view values.`}`}
+              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${acp && data.session_mcp_servers != null ? " (values not shown)" : `. ${update} to view values.`}`}
           </p>
         ) : (
           <StartupArguments args={data.args} />
