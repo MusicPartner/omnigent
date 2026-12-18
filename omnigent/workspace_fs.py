@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NotRequired, TypeAlias, TypedDict, cast
 
+from omnigent._fork import confined_fs
 from omnigent.entities.environment_filesystem import FilesystemEntry, InvalidPath
 from omnigent.entities.pagination import PagedList, paginate_in_memory
 from omnigent.runner import github_review_fields as review_fields
@@ -271,16 +272,14 @@ def _describe_entry(full: Path, name: str, rel: str) -> ListedEntry | None:
 
     :returns: The entry, or ``None`` when even ``lstat`` fails.
     """
-    from omnigent.windows_reparse import resolved_stat
-
     try:
-        st = resolved_stat(full) if os.name == "nt" else full.stat()
+        st = confined_fs.stat(full)
         entry_type = "directory" if stat.S_ISDIR(st.st_mode) else "file"
         size = st.st_size if entry_type == "file" else None
         mtime = int(st.st_mtime)
     except OSError:
         try:
-            ls = resolved_stat(full, allow_link=True) if os.name == "nt" else full.lstat()
+            ls = confined_fs.lstat(full)
         except OSError:
             return None
         entry_type = "file"
@@ -536,12 +535,7 @@ class WorkspaceReader:
         validated = _validate_path(rel) if rel else ""
         entries: list[ListedEntry] = []
         try:
-            if os.name == "nt":
-                from omnigent.windows_reparse import resolved_listdir
-
-                names = sorted(resolved_listdir(resolved))
-            else:
-                names = sorted(os.listdir(resolved))
+            names = sorted(confined_fs.listdir(resolved))
         except OSError as exc:
             raise WorkspaceReaderError(
                 404, "not_found", f"Directory {rel!r} not found or not accessible"

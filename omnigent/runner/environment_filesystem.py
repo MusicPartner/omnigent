@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, ParamSpec, cast
 
+from omnigent._fork import confined_fs
 from omnigent.entities.environment_filesystem import (
     DeleteFilesystemResult,
     DirectoryNotEmpty,
@@ -687,12 +688,7 @@ def _entry_from_stat(
     :returns: The filesystem entry.
     """
     try:
-        if os.name == "nt":
-            from omnigent.windows_reparse import resolved_stat
-
-            st = resolved_stat(full_path)
-        else:
-            st = full_path.stat()
+        st = confined_fs.stat(full_path)
     except OSError:
         return FilesystemEntry(
             id=relative or full_path.name,
@@ -1515,12 +1511,7 @@ print(json.dumps({'r': results, 't': truncated}))
             raise InvalidPath(f"Path {path!r} is a directory")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
-            if os.name == "nt":
-                from omnigent.windows_reparse import GENERIC_READ, open_resolved
-
-                fd = open_resolved(resolved, GENERIC_READ)
-            else:
-                fd = os.open(resolved, flags)
+            fd = confined_fs.open_read(resolved, flags)
         except OSError as exc:
             raise FilesystemPathNotFound(f"Path {path!r} not found") from exc
         try:
@@ -1528,9 +1519,7 @@ print(json.dumps({'r': results, 't': truncated}))
             if not stat.S_ISREG(st.st_mode):
                 raise FilesystemPathNotFound(f"Path {path!r} not found")
             if not self._absolute(path):
-                target: str | None = (
-                    str(resolved) if os.name == "nt" else _validate_path(path) or "."
-                )
+                target: str | None = confined_fs.download_target(path, resolved, _validate_path)
             elif self._within_grants(resolved):
                 target = str(resolved)
             else:
