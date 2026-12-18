@@ -44,6 +44,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._fork.turn_cancel_log import turn_cancel_log_level
+from omnigent._platform import IS_WINDOWS
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.debug_logging import (
     debug_event,
@@ -9259,11 +9260,10 @@ def create_runner_app(
                 resource_registry.note_terminal_control_request(conversation_id, "stop_session")
                 _cancel_claude_prompt_waiter(conversation_id)
                 _harness = _session_harness_name(conversation_id)
-                # Killing Claude's pane fails a turn still waiting to deliver into it;
-                # mark that turn interrupted first so it ends cancelled, not failed.
-                _cancels_turn = _harness == "claude-native" and isinstance(
-                    _active_turns.get(conversation_id), asyncio.Task
-                )
+                # Pane teardown can strand a turn still waiting to deliver its message.
+                _cancels_turn = (
+                    _harness == "claude-native" or (IS_WINDOWS and _harness == "codex-native")
+                ) and isinstance(_active_turns.get(conversation_id), asyncio.Task)
                 if _cancels_turn:
                     _interrupted_sessions.add(conversation_id)
                 _stop_resp = await _native_interrupt_runner.stop(_harness, conversation_id)
