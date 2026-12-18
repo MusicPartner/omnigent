@@ -6,7 +6,6 @@
  * apps.json or hosts.json, so only that row means passthrough can use the machine's sign-in.
  */
 import type { HarnessAccount, HarnessAccountProvider } from "@/hooks/useHosts";
-import type { ManagedConnection } from "@/lib/connectionsApi";
 import type { HarnessRow } from "@/lib/harnessRows";
 
 /** The harnesses whose account is the Copilot family's: the Copilot SDK and the Copilot CLI. */
@@ -124,14 +123,11 @@ export function copilotOwnModels(providers: readonly HarnessAccountProvider[]): 
   return `Copilot has ${rows.length} ${rows.length === 1 ? "model" : "models"} of its own: ${items.join(", ")}.`;
 }
 
-function accountSignInStatus(
-  account: HarnessAccount | undefined,
-  keyConnection?: string,
-): SignInStatus | null {
+function accountSignInStatus(account: HarnessAccount | undefined): SignInStatus | null {
   const providers = copilotProviders(account);
   if (providers === null) return { text: "Sign-in not reported", tone: "neutral" };
   return githubSignIn(providers).kind === "none"
-    ? { text: "Not signed in to GitHub", tone: keyConnection ? "neutral" : "warning" }
+    ? { text: "Not signed in to GitHub", tone: "warning" }
     : null;
 }
 
@@ -161,10 +157,9 @@ function signInSentence(sign: Exclude<GitHubSignIn, { kind: "none" }>): string {
 export function copilotCredentialCopy(
   account: HarnessAccount | undefined,
   machine: string,
-  keyConnection?: string,
 ): CredentialCopy {
   const label = "GitHub sign-in";
-  const status = accountSignInStatus(account, keyConnection) ?? undefined;
+  const status = accountSignInStatus(account) ?? undefined;
   const providers = copilotProviders(account);
   if (providers === null) {
     return {
@@ -179,12 +174,8 @@ export function copilotCredentialCopy(
   return {
     label,
     description:
-      sign.kind === "none"
-        ? keyConnection
-          ? `Not signed in to GitHub. Works through ${keyConnection}.`
-          : "Not signed in to GitHub. To sign in, run"
-        : signInSentence(sign),
-    ...(sign.kind === "none" && !keyConnection ? { command: COPILOT_LOGIN_COMMAND } : {}),
+      sign.kind === "none" ? "Not signed in to GitHub. To sign in, run" : signInSentence(sign),
+    ...(sign.kind === "none" ? { command: COPILOT_LOGIN_COMMAND } : {}),
     details: ownModels === null ? [] : [ownModels],
     status,
   };
@@ -208,7 +199,6 @@ export function forkCredentialCopy({
   machine,
   loginCommand,
   needsAuth,
-  keyConnection,
 }: {
   harness: string;
   /** The agent's display name. */
@@ -220,10 +210,9 @@ export function forkCredentialCopy({
   machine: string;
   loginCommand: string | null;
   needsAuth: boolean;
-  keyConnection?: string;
 }): CredentialCopy | null {
   if (isCopilotAccountHarness(harness)) {
-    return copilotCredentialCopy(account, machine, keyConnection);
+    return copilotCredentialCopy(account, machine);
   }
   if (kind !== "acp") return null;
   if (!installed) {
@@ -241,44 +230,18 @@ export function forkCredentialCopy({
   };
 }
 
-/** One managed connection that serves Copilot, as a line for this machine; `warning` if it can't work here. */
+/** Warn when Copilot passthrough cannot read a sign-in the host found. */
 export function connectionModeCopy(
-  connection: ManagedConnection,
   account: HarnessAccount | undefined,
   machine: string,
-): { text: string; warning: boolean; signIn?: "new" | "again" } {
-  if (!connection.passthrough_families.includes("copilot")) {
-    return {
-      text: "Uses the inference API key. No GitHub sign-in needed on this machine.",
-      warning: false,
-    };
-  }
+): string | null {
   const providers = copilotProviders(account);
-  if (providers === null) {
-    return {
-      text: `Needs your own GitHub Copilot sign-in on ${machine}. Update Omnigent on ${machine} to check it.`,
-      warning: false,
-    };
-  }
+  if (providers === null) return null;
   const sign = githubSignIn(providers);
-  if (sign.kind === "passthrough") {
-    return { text: `Uses your own GitHub Copilot sign-in on ${machine}.`, warning: false };
-  }
-  const reason = "This connection only reads the sign-in from Copilot's apps.json or hosts.json.";
-  const text =
+  if (sign.kind !== "credential-store" && sign.kind !== "environment") return null;
+  const source =
     sign.kind === "credential-store"
-      ? `${connection.name} can't use the sign-in on ${machine}. It is in the credential store. ${reason}`
-      : sign.kind === "environment"
-        ? `${connection.name} can't use the sign-in on ${machine}. It uses ${sign.variable}. ${reason}`
-        : `${connection.name} needs your own GitHub Copilot sign-in on ${machine}. ${reason}`;
-  return { text, warning: true, signIn: sign.kind === "none" ? "new" : "again" };
+      ? "the credential store"
+      : `the ${sign.variable} environment variable`;
+  return `This connection can't use the GitHub Copilot sign-in on ${machine}: it's stored in ${source}. It only reads Copilot's apps.json or hosts.json. Use an inference API key if you want to keep this sign-in.`;
 }
-
-/** Whether a managed connection serves the Copilot family (SDK and CLI alike). */
-export function connectionServesCopilot(connection: ManagedConnection): boolean {
-  return connection.harnesses.includes("copilot");
-}
-
-/** The one line an ACP agent's model-connection section shows: connections don't apply. */
-export const ACP_MODEL_CONNECTIONS_NOTE =
-  "Model connections don't apply: this agent uses its own sign-in.";

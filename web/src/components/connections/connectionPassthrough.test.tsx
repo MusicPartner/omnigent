@@ -2,9 +2,10 @@
 // needs on save, how the choices affect each other, and what the list row and Models say.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Host } from "@/hooks/useHosts";
 import type { ManagedConnection } from "@/lib/connectionsApi";
 import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
 
@@ -13,6 +14,10 @@ vi.mock("@/lib/CapabilitiesContext", () => ({
   useServerInfo: () => ({ features: { project_connections: true }, single_user: false }),
 }));
 vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => state.isAdmin }));
+let hosts: Host[] = [];
+vi.mock("@/hooks/useHosts", () => ({
+  useHosts: ({ enabled }: { enabled: boolean }) => ({ data: enabled ? hosts : undefined }),
+}));
 
 const api = vi.hoisted(() => ({
   listManagedConnections: vi.fn(),
@@ -84,6 +89,7 @@ function setBackend(backendLabel: string) {
 
 beforeEach(() => {
   state.isAdmin = true;
+  hosts = [];
   for (const fn of Object.values(api)) fn.mockReset();
 });
 afterEach(cleanup);
@@ -153,6 +159,56 @@ describe("the passthrough dropdown", () => {
     expect(inferenceRow()).toBeNull();
     expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
   });
+});
+
+it("warns only on the Copilot passthrough entry for online hosts with unreadable sign-ins", async () => {
+  const stored = "github:credential-store:example-user";
+  const env = "github:env:GH_TOKEN";
+  const reports = [
+    { name: "Store host", sources: [stored] },
+    { name: "Environment host", sources: [env] },
+    { name: "File host", sources: [stored, "github:hosts.json"] },
+    { name: "Unsigned host", sources: [] },
+    { name: "Unreported host" },
+    { name: "Offline host", status: "offline", sources: [stored] },
+  ] as const;
+  hosts = reports.map((report) => ({
+    host_id: report.name,
+    name: report.name,
+    owner: "me",
+    status: "status" in report ? report.status : "online",
+    harness_accounts:
+      "sources" in report
+        ? {
+            copilot: {
+              kind: "providers",
+              providers: report.sources.map((id) => ({
+                id,
+                label: "GitHub sign-in",
+                auth_type: "",
+              })),
+            },
+          }
+        : undefined,
+  }));
+  api.listManagedConnections.mockResolvedValue([
+    MIXED,
+    { ...MIXED, id: "passthrough", passthrough_families: ["copilot"] },
+  ]);
+  renderPage();
+
+  const row = within(await screen.findByTestId("managed-connection-passthrough"));
+  const warnings = row.getAllByText(/can't use the GitHub Copilot sign-in/);
+  expect(warnings).toHaveLength(2);
+  expect(warnings[0]).toHaveTextContent(/Store host.*credential store.*apps.json or hosts.json/);
+  expect(warnings[1]).toHaveTextContent(
+    /Environment host.*GH_TOKEN environment variable.*apps.json or hosts.json/,
+  );
+  expect(
+    within(screen.getByTestId("managed-connection-c1")).queryByText(
+      /can't use the GitHub Copilot sign-in/,
+    ),
+  ).toBeNull();
 });
 
 describe("the key rows", () => {
