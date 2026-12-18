@@ -651,6 +651,18 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "needs native tmux terminals, which are unsupported on Windows",
     ),
     MarkerEntry(
+        "tests/runner/test_launch_failure.py::test_classifies_signal_exits"
+        "[137-None-The agent CLI was killed]",
+        "posix_only",
+        "POSIX shell 128+N exit status; Windows has no signal.SIGKILL",
+    ),
+    MarkerEntry(
+        "tests/runner/test_launch_failure.py::test_classifies_signal_exits"
+        "[134-None-The agent CLI crashed]",
+        "posix_only",
+        "POSIX shell 128+N exit status; Windows signal.SIGABRT is 22, not 6",
+    ),
+    MarkerEntry(
         "tests/test_mcp_disabled_servers.py::test_default_config_home",
         "posix_only",
         "overrides HOME, which Windows ignores for the home directory (it uses USERPROFILE)",
