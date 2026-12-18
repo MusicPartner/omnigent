@@ -2080,9 +2080,6 @@ class AcpExecutor(Executor):
             # Allow quiet tools more time, but bound the wait for a silent agent.
             idle_timeout = _PROMPT_TIMEOUT_SECONDS * (6 if self._tool_names else 1)
             remaining = last_activity + idle_timeout - loop.time()
-            if remaining <= 0:
-                yield ExecutorError(message="Timeout waiting for ACP response", retryable=True)
-                return
 
             # Complete only once the future is resolved AND the queue is drained,
             # so trailing chunks aren't truncated.
@@ -2106,6 +2103,9 @@ class AcpExecutor(Executor):
                 if self._advertised_models is not None:
                     yield ModelOptionsReported(models=self._model_options())
                 yield TurnComplete(response="".join(accumulated_text), usage=usage)
+                return
+            if remaining <= 0:
+                yield ExecutorError(message="Timeout waiting for ACP response", retryable=True)
                 return
 
             try:

@@ -200,3 +200,33 @@ async def test_prompt_idle_timeout_respects_open_tool_calls(
         assert isinstance(events[-1], ExecutorError)
         assert events[-1].message == "Timeout waiting for ACP response"
     assert bool(executor._tool_names) == (initial_status == "in_progress" and final_status is None)
+
+
+@pytest.mark.asyncio
+async def test_a_response_that_arrives_during_the_last_wait_completes_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    idle_timeout = 0.1
+    monkeypatch.setattr(acp_executor, "_PROMPT_TIMEOUT_SECONDS", idle_timeout)
+    executor = AcpExecutor(AcpAgentConfig(command="agent", omnigent_mcp=False))
+    monkeypatch.setattr(executor, "_proc", SimpleNamespace(returncode=None))
+    executor._initialized = True
+    executor._session_id = "test-session"
+    timer: asyncio.TimerHandle | None = None
+
+    async def send(prompt: dict) -> None:
+        nonlocal timer
+        # The response resolves with no notification to wake the queue wait.
+        timer = asyncio.get_running_loop().call_later(
+            idle_timeout / 2,
+            lambda: executor._pending.pop(prompt["id"]).set_result({"result": {}}),
+        )
+
+    monkeypatch.setattr(executor, "_send", send)
+    try:
+        async with asyncio.timeout(3):
+            events = [event async for event in executor.run_turn([], [], "")]
+    finally:
+        if timer is not None:
+            timer.cancel()
+    assert isinstance(events[-1], TurnComplete)
