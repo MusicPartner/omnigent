@@ -7,6 +7,7 @@ import pytest
 
 from omnigent.errors import ErrorCode
 from omnigent.managed_connections import (
+    STORE_PROVIDER,
     ManagedConnectionError,
     ManagedConnections,
     anthropic_base_url,
@@ -31,6 +32,25 @@ BODY = {"name": "Team A", "gateway_url": "https://gateway.example.com/", "api_ke
 @pytest.fixture
 def service(db_uri: str) -> ManagedConnections:
     return ManagedConnections(CredentialStore(db_uri, LocalSecretCipher(b"k" * 32)))
+
+
+def test_saved_http_gateway_requires_repair_before_use(service: ManagedConnections) -> None:
+    service._store.upsert(
+        "owner",
+        STORE_PROVIDER,
+        account_id="legacy",
+        secret={"api_key": KEY},
+        metadata={"gateway_url": "http://gateway.example.com"},
+    )
+    with pytest.raises(ManagedConnectionError, match="Update the connection URL"):
+        service.secrets("legacy", user_id="owner")
+    service.update(
+        "legacy",
+        {"gateway_url": "http://127.0.0.1", "api_key": KEY},
+        user_id="owner",
+        is_admin=False,
+    )
+    assert service.secrets("legacy", user_id="owner") is not None
 
 
 def test_mask_never_reveals_a_short_key() -> None:
