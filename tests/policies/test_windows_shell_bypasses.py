@@ -59,7 +59,7 @@ def test_a_literal_command_variable_is_judged_as_its_value(
         ("PowerShell", "& (Get-Command git) push --force", "ASK"),
         ("PowerShell", '."git" push --force', "DENY"),
         ("PowerShell", "git @('push','--force')", "ASK"),
-        ("PowerShell", "$a = @('push','--force'); git @a", "ASK"),
+        ("PowerShell", "$a = @('push','--force'); git @a", "DENY"),
         ("PowerShell", 'echo "$(git push --force)"', "DENY"),
         ("Bash", 'echo "$(git push --force)"', "DENY"),
         ("PowerShell", "cmd /c rd/s/q C:\\", "DENY"),

@@ -59,6 +59,7 @@ def test_a_bash_session_reads_the_command_as_bash() -> None:
         ("g`it push --force", "DENY"),
         ("1..2 | % { git push --force }", "DENY"),
         ("$x = Remove-Item -Recurse -Force C:\\Windows", "DENY"),
+        ("$a='push','--force'; git @a", "DENY"),
         # Denied when read as bash.
         ("rm -rf /", "DENY"),
         # PowerShell spellings that only a PowerShell reading cannot analyse do not ask.
