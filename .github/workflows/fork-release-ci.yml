@@ -671,6 +671,7 @@ jobs:
           tests/runner/test_windows_entry.py
           tests/server/routes/test_session_status_reconnect.py
           tests/server/test_fork_acp_model_options.py
+          tests/inner/test_fork_copilot_acp_effort.py
           tests/server/test_fork_archived_runner_stop.py
           tests/server/test_fork_picker_agents.py
           tests/server/test_peer_send_recovery.py
@@ -1261,6 +1262,7 @@ jobs:
           tests/runner/test_windows_entry.py
           tests/server/routes/test_session_status_reconnect.py
           tests/server/test_fork_acp_model_options.py
+          tests/inner/test_fork_copilot_acp_effort.py
           tests/server/test_fork_archived_runner_stop.py
           tests/server/test_fork_picker_agents.py
           tests/server/test_peer_send_recovery.py

@@ -41,6 +41,7 @@ const EFFORT_FAMILY_LEVELS: Readonly<Record<string, readonly string[]>> = {
   openai: ["none", "minimal", "low", "medium", "high", "xhigh"],
   gemini: ["low", "medium", "high"],
   copilot: ["low", "medium", "high", "xhigh"],
+  "copilot-acp": ["none", "low", "medium", "high", "xhigh", "max"],
   pi: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
 };
 

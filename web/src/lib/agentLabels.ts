@@ -59,6 +59,7 @@ interface HarnessCatalogWire {
   // Setup steps keyed by EVERY harness spelling a session may declare (native
   // wrappers + installable non-picker ids), not just the picker rows in `data`.
   setup_steps?: Record<string, SetupStepWire[]>;
+  effort_families?: Record<string, string>;
 }
 
 export interface HarnessCatalog {
@@ -107,7 +108,7 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
     labels,
     setupSteps,
     acpHarnesses,
-    effortFamilies: effortFamiliesFromCatalog(body.data ?? []),
+    effortFamilies: { ...effortFamiliesFromCatalog(body.data ?? []), ...body.effort_families },
     fileMentionHarnesses,
   };
 }
