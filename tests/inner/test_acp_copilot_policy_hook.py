@@ -159,7 +159,7 @@ def test_strip_hook_reason_falls_back_to_the_kind() -> None:
         ("acp_policy_all_tools", "copilot --acp", True, "1"),
         ("", "copilot --acp", True, None),
         ("acp_policy_all_tools", "goose acp", True, None),
-        ("acp_policy_all_tools", "copilot --acp", False, None),
+        ("", "copilot --acp", False, None),
     ],
 )
 def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
@@ -180,6 +180,15 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
     assert (tmp_path / "hooks" / hook.HOOK_FILE_NAME).exists() is (expected is not None)
     # The CLI reads the hooks folder of the COPILOT_HOME the file was written to.
     assert (env.get("COPILOT_HOME") == str(tmp_path)) is hook.is_copilot_command(command)
+
+
+def test_missing_evaluator_refuses_an_opted_in_copilot_launch(tmp_path: Path) -> None:
+    with pytest.raises(hook.HookUnavailableError, match="policy evaluator"):
+        hook.prepare_spawn_env(
+            {},
+            has_policies=False,
+            environ={"COPILOT_HOME": str(tmp_path), "OMNIGENT_FEATURES": "acp_policy_all_tools"},
+        )
 
 
 def test_unwritable_hook_refuses_an_opted_in_copilot_launch(
