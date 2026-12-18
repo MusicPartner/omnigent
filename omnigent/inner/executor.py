@@ -343,6 +343,9 @@ class SubAgentCompleted(ExecutorEvent):
     child_key: str
     ok: bool = True
     summary: str = ""
+    model: str | None = None
+    reasoning_effort: str | None = None
+    usage: dict[str, float] | None = None
 
 
 @dataclass

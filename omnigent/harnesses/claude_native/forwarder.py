@@ -100,7 +100,7 @@ from omnigent.session_event_batch import (
     MAX_SESSION_EVENT_BATCH_EVENTS,
     encode_session_event_batch,
 )
-from omnigent.util.http_retry import RateLimitGate, retry_wait_seconds
+from omnigent.util.http_retry import RateLimitGate, retry_wait_seconds, wait_out_rate_limits
 from omnigent.util.reasoning_effort import CLAUDE_EFFORTS, EFFORT_CLEAR_VALUES
 from omnigent.version import VERSION
 
@@ -2675,6 +2675,22 @@ async def _forward_one_subagent(
     new_entry = entry
     if result.latest_model is not None:
         new_entry = replace(new_entry, observed_model=result.latest_model)
+    if result.latest_effort is not None:
+        try:
+            response = await wait_out_rate_limits(
+                lambda: client.post(
+                    f"/v1/sessions/{entry.child_conversation_id}/events",
+                    json={
+                        "type": "external_reasoning_effort_change",
+                        "data": {"reasoning_effort": result.latest_effort},
+                    },
+                )
+            )
+            response.raise_for_status()
+        except httpx.HTTPError:
+            _logger.warning(
+                "Failed to report child effort for %s", entry.child_conversation_id, exc_info=True
+            )
     if safe_offset != entry.byte_offset:
         new_entry = replace(new_entry, byte_offset=safe_offset)
         await checkpoint.put(new_entry)
@@ -3872,7 +3888,16 @@ async def _forward_session_cost(
             payload["model"] = model
     # Display-only estimates ride a cost post (never alone) so an older server ignores
     # them; one that moves while neither cost advances waits for the next post.
-    if subagent_costs and subagent_costs != dedupe.posted_subagent_costs:
+    if subagent_costs and (
+        subagent_costs != dedupe.posted_subagent_costs or "cumulative_cost_usd" in payload
+    ):
+        models = {
+            entry.child_conversation_id: entry.observed_model
+            for entry in active_subagents
+            if entry.observed_model
+        }
+        if models:
+            payload["subagent_models"] = models
         payload["subagent_costs_usd"] = subagent_costs
     try:
         await _post_external_session_usage(

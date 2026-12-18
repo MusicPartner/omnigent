@@ -89,6 +89,8 @@ from .executor import (
     ExecutorEvent,
     Message,
     ReasoningChunk,
+    SubAgentCompleted,
+    SubAgentStarted,
     TextChunk,
     ToolCallComplete,
     ToolCallRequest,
@@ -939,6 +941,8 @@ class CopilotExecutor(Executor):
         response_text = ""
         tool_calls = 0
         usage_acc: dict[str, int] = {}
+        children: dict[str, SubAgentCompleted] = {}
+        child_usage: dict[str, dict[str, int]] = {}
         usage_model: str | None = None
         turn_error: str | None = None
         # A tool call between two assistant text blocks means they are distinct
@@ -951,7 +955,36 @@ class CopilotExecutor(Executor):
             nonlocal response_text, tool_calls, separate_next_text, usage_model, turn_error
             etype = str(getattr(event, "type", ""))
             data = _event_data(event)
-            if etype.endswith("ASSISTANT_MESSAGE_DELTA"):
+            agent_id = getattr(event, "agent_id", None)
+            if etype.endswith("SUBAGENT_STARTED"):
+                key = data["toolCallId"]
+                children[agent_id or key] = SubAgentCompleted(
+                    child_key=key, model=data.get("model")
+                )
+                yield SubAgentStarted(
+                    child_key=key,
+                    title=data["agentDisplayName"],
+                    task=data.get("agentDescription", ""),
+                )
+            elif etype.endswith(("SUBAGENT_COMPLETED", "SUBAGENT_FAILED")):
+                key = data["toolCallId"]
+                child = children.pop(agent_id or key, None)
+                if child is not None:
+                    child.ok = not (etype.endswith("SUBAGENT_FAILED") or data.get("cancelled"))
+                    child.summary = data.get("error", "")
+                    child.model = (
+                        data.get("firstDispatchedModel") or data.get("model") or child.model
+                    )
+                    child.usage = _finalize_usage(child_usage.pop(key, {}))
+                    yield child
+            elif agent_id in children:
+                child = children[agent_id]
+                if etype.endswith(("ASSISTANT_USAGE", "SUBAGENT_CONFIGURED")):
+                    child.model = data.get("model") or child.model
+                    child.reasoning_effort = data.get("reasoningEffort") or child.reasoning_effort
+                    if etype.endswith("ASSISTANT_USAGE"):
+                        _accumulate_usage(child_usage.setdefault(child.child_key, {}), data)
+            elif etype.endswith("ASSISTANT_MESSAGE_DELTA"):
                 text = str(data.get("deltaContent") or "")
                 if text:
                     if separate_next_text and response_text:

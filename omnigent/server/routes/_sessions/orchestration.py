@@ -2590,15 +2590,28 @@ def _persist_native_cumulative_usage(
     # cumulative total, so per-model buckets sum to the flat total across model
     # switches. Clamp >= 0 so a lowered report never claws a bucket back (flat
     # tokens are SET not clamped, so buckets can exceed them then — fail-safe).
+    # Claude's statusLine includes children. Split its growth, never bill estimates again.
+    growth = max(0.0, float(current.get("total_cost_usd", 0.0)) - old_cost)
+    child_models = data.get("subagent_models")
+    if growth and subagent_costs and isinstance(child_models, dict):
+        allocated = current.setdefault("attributed_child_costs", {})
+        for child_id, estimate in subagent_costs.items():
+            child_model = concrete_reported_model(child_models.get(child_id))
+            if not child_model:
+                continue
+            previous = allocated.get(child_id, 0.0)
+            share = min(growth, max(0.0, estimate - previous))
+            child_bucket = _model_usage_bucket(current, child_model)
+            child_bucket["total_cost_usd"] = child_bucket.get("total_cost_usd", 0.0) + share
+            allocated[child_id] = previous + share
+            growth -= share
     if isinstance(model_name, str) and model_name:
         bucket = _model_usage_bucket(current, model_name)
         for key in _MODEL_TOKEN_KEYS:
             if key in current:
                 bucket[key] = int(bucket.get(key, 0)) + max(0, int(current[key]) - old_tokens[key])
         if "total_cost_usd" in current:
-            bucket["total_cost_usd"] = float(bucket.get("total_cost_usd", 0.0)) + max(
-                0.0, float(current["total_cost_usd"]) - old_cost
-            )
+            bucket["total_cost_usd"] = float(bucket.get("total_cost_usd", 0.0)) + growth
 
     # Enforcement value read by the cost gate; never lowered, so a forged report
     # can't reset it. While the reporter's own figure lags it (e.g. after a Claude

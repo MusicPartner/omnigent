@@ -2438,6 +2438,8 @@ def _resolve_llm_model(
     """
     if conv is None or conv.agent_id is None:
         return None
+    if _is_harness_child(conv):
+        return concrete_reported_model(conv.reported_model)
     try:
         # Import ``get_agent_cache`` from the runtime at call time so a test
         # patching ``omnigent.runtime.get_agent_cache`` is honored (the
@@ -12115,6 +12117,15 @@ def _spec_harness(spec: AgentSpec) -> str:
     return canonicalize_harness(harness) or harness
 
 
+def _is_harness_child(conv: Conversation) -> bool:
+    """These children share the parent's agent binding, not its model."""
+    return (
+        _is_codex_native_subagent(conv)
+        or _is_claude_native_subagent(conv)
+        or _ACP_SUBAGENT_ID_LABEL_KEY in conv.labels
+    )
+
+
 def _session_model_and_context_window(
     conv: Conversation, spec: AgentSpec | None
 ) -> tuple[str | None, int | None]:
@@ -12125,6 +12136,8 @@ def _session_model_and_context_window(
         conv.harness_override or _spec_harness(spec)
     )
     model = spec.executor.model if spec is not None and not owns_model else None
+    if _is_harness_child(conv):
+        model = concrete_reported_model(conv.reported_model)
     raw_window = conv.labels.get(_LAST_CONTEXT_WINDOW_LABEL_KEY)
     if isinstance(raw_window, str) and raw_window.isdigit() and (observed := int(raw_window)) > 0:
         return model, observed
