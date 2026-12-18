@@ -1,3 +1,4 @@
+import { McpGroup, SOURCE_NOTES } from "./ForkHarnessDetails";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSetMcpServerEnabled } from "@/hooks/useSetMcpServerEnabled";
@@ -53,11 +54,6 @@ type CatalogKind = "mcps" | "skills" | "plugins";
 const DETAILED_HARNESSES: ReadonlySet<InventoryHarness> = new Set<InventoryHarness>(
   SKILL_PAGE_FAMILIES,
 );
-
-// Where a family's rows come from, shown above each of its lists.
-const SOURCE_NOTES: Partial<Record<InventoryHarness, string>> = {
-  copilot: "From your Copilot configuration",
-};
 
 const KINDS: { id: CatalogKind; label: string; noun: string }[] = [
   { id: "mcps", label: INVENTORY_KIND_LABELS.mcps, noun: "MCP servers" },
@@ -360,16 +356,6 @@ export function HarnessCatalog({
 
 function Notice({ children }: { children: ReactNode }) {
   return <p className="text-ui text-muted-foreground">{children}</p>;
-}
-
-/** A labelled group of MCP servers, such as those Omnigent passes a harness. */
-function McpGroup({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="mb-6 flex flex-col gap-2">
-      <h3 className="text-ui font-medium">{title}</h3>
-      {children}
-    </section>
-  );
 }
 
 /** "1 tool", "3 tools". */
