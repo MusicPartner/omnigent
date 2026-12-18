@@ -27,8 +27,15 @@ async def apply_effort(executor: AcpExecutor, session_id: str, effort: object) -
     from omnigent.inner.acp_executor import _AGENT_METHOD_SET_CONFIG_OPTION, _select_option_values
 
     option = next(
-        (opt for opt in executor._session_config_options if opt.get("id") == _OPTION), None
+        (opt for opt in executor._session_config_options if opt.get("id") == _OPTION), {}
     )
+    options = option.get("options") if option.get("type") == "select" else None
+    levels = [value for value, _ in _select_option_values(options)]
+    if effort is not None and effort not in levels:
+        offered = ", ".join(levels) or "none (no selectable effort levels)"
+        raise ValueError(
+            f"This model does not offer reasoning effort {effort!r}. Available levels: {offered}."
+        )
     if option is None or option.get("type") != "select":
         return
     current = option.get("currentValue")
@@ -36,9 +43,7 @@ async def apply_effort(executor: AcpExecutor, session_id: str, effort: object) -
         return
     default = executor._effort_defaults.setdefault(executor._active_model, current)
     target = default if effort is None else effort
-    if target == current or not any(
-        target == value for value, _ in _select_option_values(option.get("options"))
-    ):
+    if target == current or target not in levels:
         return
     response = await executor._rpc(
         _AGENT_METHOD_SET_CONFIG_OPTION,
