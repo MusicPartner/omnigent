@@ -5,8 +5,8 @@ variable that is set to an empty value resolved to ``""``, and a stored harness
 key that could not be read made the spawn fall back to an inherited key of the
 same harness. Either way the harness ran on a credential nobody chose for it.
 These wrappers raise instead, naming the reference that failed; the value itself
-never appears in a message. The stored-key check is behind the runner release
-flag ``credentials_fail_closed``; an empty value is refused always.
+never appears in a message. Setup keys are always checked; the runner flag
+``credentials_fail_closed`` extends the check to environment references.
 """
 
 from __future__ import annotations
@@ -131,8 +131,8 @@ def stored_keys_fail_closed() -> bool:
 def require_harness_key(spec: Any, harness: str) -> None:
     """Raise when the key a harness spawn would use is configured but unusable.
 
-    An explicit ``api_key`` auth must not be empty. With no auth on the spec and
-    ``credentials_fail_closed`` on, a key stored through ``omnigent setup`` must
+    An explicit ``api_key`` auth must not be empty. With no auth on the spec,
+    a key stored through ``omnigent setup`` must
     resolve: the spawn otherwise falls back to an inherited key of the same harness.
 
     :param spec: The agent spec being spawned.
@@ -149,17 +149,19 @@ def require_harness_key(spec: Any, harness: str) -> None:
             raise _empty_error("executor.auth.api_key")
         return
     stored_ref = _stored_key_refs().get(harness)
-    if auth is not None or stored_ref is None or not stored_keys_fail_closed():
+    if auth is not None or stored_ref is None:
         return
     ref = stored_ref()
-    if ref is None:
+    if ref is None or (not ref.startswith("keychain:") and not stored_keys_fail_closed()):
         return
     try:
         resolve_secret(ref)
-    except OmnigentError as exc:
+    except (OmnigentError, OSError, ValueError) as exc:
+        detail = "Check the OS keyring or secrets.json and run setup again."
+        if not ref.startswith("keychain:") and isinstance(exc, OmnigentError):
+            detail = exc.message
         raise OmnigentError(
-            f"The {harness} key stored in config.yaml ({ref!r}) cannot be read, so the "
-            f"session was not started on another credential: {exc.message}",
+            f"The {harness} key stored in config.yaml cannot be read. {detail}",
             code=ErrorCode.INVALID_INPUT,
         ) from None
 
