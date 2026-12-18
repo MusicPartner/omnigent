@@ -77,6 +77,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
+from omnigent.llms.adapters._content import parse_data_uri
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
@@ -109,7 +110,7 @@ if TYPE_CHECKING:
         SessionEvent,
         SystemMessageConfig,
     )
-    from copilot.session import PermissionInvocation
+    from copilot.session import Attachment, PermissionInvocation
 
 logger = logging.getLogger(__name__)
 
@@ -394,12 +395,28 @@ def _extract_text(msg: Message) -> str:
     return str(content)
 
 
+def _latest_user_message(messages: list[Message]) -> Message:
+    return next((msg for msg in reversed(messages) if msg.get("role") == "user"), {})
+
+
 def _latest_user_text(messages: list[Message]) -> str:
     """Return the text of the latest user message (multimodal parts joined)."""
-    for msg in reversed(messages):
-        if msg.get("role") == "user":
-            return _extract_text(msg)
-    return ""
+    return _extract_text(_latest_user_message(messages))
+
+
+def _image_attachments(message: Message) -> list[Attachment]:
+    content = message.get("content")
+    if not isinstance(content, list):
+        return []
+    attachments: list[Attachment] = []
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") != "input_image":
+            continue
+        url = part.get("image_url")
+        image = parse_data_uri(url) if isinstance(url, str) else None
+        if image and image.data and image.media_type.startswith("image/"):
+            attachments.append({"type": "blob", "data": image.data, "mimeType": image.media_type})
+    return attachments
 
 
 def _build_copilot_prompt(messages: list[Message], *, is_first_turn: bool) -> str:
@@ -471,7 +488,9 @@ class _CopilotSession(Protocol):
     def on(self, handler: Callable[[SessionEvent], None]) -> Callable[[], None]:
         pass
 
-    async def send_and_wait(self, prompt: str, *, timeout: float) -> object:
+    async def send_and_wait(
+        self, prompt: str, *, attachments: list[Attachment] | None = None, timeout: float
+    ) -> object:
         pass
 
     async def abort(self) -> object:
@@ -1041,7 +1060,8 @@ class CopilotExecutor(Executor):
             return
 
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
-        if not prompt:
+        attachments = _image_attachments(_latest_user_message(messages))
+        if not prompt and not attachments:
             yield TurnComplete(response=None)
             return
 
@@ -1078,7 +1098,9 @@ class CopilotExecutor(Executor):
 
         unsubscribe = session.on(_on_event)
         send_task: asyncio.Task[Any] = asyncio.ensure_future(  # type: ignore[explicit-any]
-            session.send_and_wait(prompt, timeout=_SEND_TIMEOUT_S)
+            session.send_and_wait(prompt, attachments=attachments, timeout=_SEND_TIMEOUT_S)
+            if attachments
+            else session.send_and_wait(prompt, timeout=_SEND_TIMEOUT_S)
         )
 
         response_text = ""
