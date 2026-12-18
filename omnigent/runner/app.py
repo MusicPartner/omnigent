@@ -6964,7 +6964,7 @@ def create_runner_app(
             from omnigent.util.reasoning_effort import efforts_for_harness, format_supported
 
             _effort = _reasoning["effort"]
-            _supported = efforts_for_harness(harness_name)
+            _supported = efforts_for_harness(raw_harness or harness_name)
             if _supported is None or _effort in _supported:
                 harness_body["reasoning"] = _reasoning
             else:

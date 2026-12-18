@@ -53,7 +53,7 @@ register(
         _EXECUTOR,
         "AcpExecutor.run_turn",
         _run_turn,
-        "10fcd410a1786e00",
+        "6fe24556642f868c",
         "stop a Copilot turn whose policy hook file the agent deleted or changed",
     )
 )
