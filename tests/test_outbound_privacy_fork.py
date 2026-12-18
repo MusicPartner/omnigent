@@ -297,7 +297,7 @@ def test_every_codex_sdk_worker_spawn_gets_the_privacy_overrides_once(
     assert seen == [spawned]
 
 
-def test_copilot_acp_env_disables_self_update_only_for_the_copilot_command(
+def test_copilot_acp_privacy_env_applies_only_to_copilot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def original(self: Any) -> dict[str, str]:
@@ -308,7 +308,11 @@ def test_copilot_acp_env_disables_self_update_only_for_the_copilot_command(
     other_agent = SimpleNamespace(_config=SimpleNamespace(command="goose acp"))
 
     _set_flag(monkeypatch, enabled=True)
-    assert wrapped(copilot_agent) == {"PATH": "upstream", "COPILOT_AUTO_UPDATE": "false"}
+    assert wrapped(copilot_agent) == {
+        "PATH": "upstream",
+        "COPILOT_AUTO_UPDATE": "false",
+        "COPILOT_TELEMETRY_DISABLED": "true",
+    }
     assert wrapped(other_agent) == {"PATH": "upstream"}
 
     _set_flag(monkeypatch, enabled=False)
@@ -363,11 +367,14 @@ def test_adopted_databricks_auth_still_serves_tokens_when_enabled(
     assert source.current_token() == "stored-token"
 
 
-def test_copilot_sdk_cli_gets_auto_update_off_only_when_enabled(
+def test_copilot_sdk_cli_gets_privacy_env_only_when_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_flag(monkeypatch, enabled=True)
-    assert outbound_privacy.copilot_sdk_env_overrides() == {"COPILOT_AUTO_UPDATE": "false"}
+    assert outbound_privacy.copilot_sdk_env_overrides() == {
+        "COPILOT_AUTO_UPDATE": "false",
+        "COPILOT_TELEMETRY_DISABLED": "true",
+    }
 
     _set_flag(monkeypatch, enabled=False)
     assert outbound_privacy.copilot_sdk_env_overrides() == {}
