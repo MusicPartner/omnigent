@@ -40,29 +40,31 @@ def _session_model(self: CopilotExecutor, requested: str | None) -> str | None:
         return self._managed_provider.model(requested)
     if self._gateway is not None and requested:
         return _gateway_wire_model(requested)
+    if self._provider is not None:
+        return requested  # the provider's own model id, not a Copilot catalog id
     return _resolve_model(requested)
 
 
 async def _session_provider(
     self: CopilotExecutor, state: _CopilotSessionState, model: str | None
 ) -> tuple[dict[str, object] | None, ClientGitHubOptions]:
-    from omnigent.inner.copilot_executor import _mint_gateway_token, gateway_provider_config
     from omnigent.inner.copilot_provider import sdk_provider_config
 
     github: ClientGitHubOptions = {"token": self._github_token}
     if self._managed_provider is not None:
         return sdk_provider_config(self._managed_provider, model), github
-    gateway = self._gateway
-    if gateway is None:
+    if self._gateway is None and self._provider is None:
         return None, github
     if model is None:
         raise ValueError(
             "the Databricks gateway needs a model; set executor.model to a "
             "Databricks serving endpoint id (databricks-*)"
+            if self._gateway is not None
+            else "the Copilot model provider needs a model; set executor.model "
+            "or the provider's models.default"
         )
-    provider = gateway_provider_config(
-        gateway, model, await _mint_gateway_token(gateway.auth_command)
-    )
+    provider = await self._byok_provider_config(model)
+    state.provider_config = provider
     state.token_minted_at = time.monotonic()
     return provider, {"use_logged_in_user": False}
 

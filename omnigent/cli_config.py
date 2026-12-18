@@ -3092,6 +3092,7 @@ def _manage_copilot_harness() -> None:
         copilot_github_token_ref,
         copilot_sdk_installed,
         copilot_selected_databricks_provider,
+        copilot_selected_provider,
         copilot_token_removal_settings,
     )
     from omnigent.onboarding.copilot_cli_login import copilot_login_credential
@@ -3116,6 +3117,13 @@ def _manage_copilot_harness() -> None:
             effective = copilot_databricks_provider_for_default_model(config)
         except OmnigentError:
             picked = effective = None
+        provider_unusable = False
+        try:
+            compatible = copilot_selected_provider(config)
+        except OmnigentError as exc:
+            # Launch fails the same way, so don't show a GitHub or Databricks header.
+            compatible, provider_unusable = None, True
+            status = status or str(exc)
 
         rows: list[_HarnessMenuRow] = []
         if picked is not None:
@@ -3145,7 +3153,11 @@ def _manage_copilot_harness() -> None:
             rows.append(_HarnessMenuRow("Clear GitHub Enterprise host", action="clear_host"))
         rows.append(_HarnessMenuRow("← Back", action="back"))
 
-        if effective is not None:
+        if compatible is not None:
+            header = f"Copilot — using provider {compatible.name}"
+        elif provider_unusable:
+            header = "Copilot — selected provider is not usable"
+        elif effective is not None:
             header = f"Copilot — using Databricks (profile {effective.profile})"
             if picked is not None and token_set:
                 status = status or (
@@ -4030,6 +4042,7 @@ def _run_configure_harnesses_interactive() -> None:
         copilot_github_token_configured,
         copilot_legacy_sdk_installed,
         copilot_sdk_installed,
+        copilot_selected_provider,
     )
     from omnigent.onboarding.copilot_cli_login import copilot_login_credential
     from omnigent.onboarding.cursor_auth import cursor_api_key_configured
@@ -4514,7 +4527,27 @@ def _run_configure_harnesses_interactive() -> None:
             _copilot_dbx = copilot_databricks_provider_for_default_model(config)
         except OmnigentError:
             _copilot_dbx = None
-        if _copilot_dbx is not None:
+        _copilot_provider_unusable = False
+        try:
+            _copilot_provider = copilot_selected_provider(config)
+        except OmnigentError:
+            _copilot_provider, _copilot_provider_unusable = None, True
+        if _copilot_provider is not None:
+            rows.append(
+                (COPILOT_KEY, "Copilot", f"Provider · {_copilot_provider.name}", "ready", "")
+            )
+        elif _copilot_provider_unusable:
+            # Launch fails on this, so a GitHub token must not show as ready.
+            rows.append(
+                (
+                    COPILOT_KEY,
+                    "Copilot",
+                    "Provider not usable",
+                    "warn",
+                    "Fix copilot.provider in ~/.omnigent/config.yaml.",
+                )
+            )
+        elif _copilot_dbx is not None:
             rows.append(
                 (COPILOT_KEY, "Copilot", f"Databricks · {_copilot_dbx.profile}", "ready", "")
             )

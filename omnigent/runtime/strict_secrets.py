@@ -156,9 +156,9 @@ def require_harness_key(spec: Any, harness: str) -> None:
         return
     try:
         if harness == "copilot":
-            from omnigent.runtime.workflow import _copilot_databricks_provider
+            from omnigent.runtime.workflow import _copilot_provider
 
-            if _copilot_databricks_provider(spec) is not None:
+            if _copilot_provider(spec) is not None:
                 return
         resolve_secret(ref)
     except (OmnigentError, OSError, ValueError, AttributeError) as exc:

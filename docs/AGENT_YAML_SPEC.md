@@ -324,8 +324,7 @@ For pre-warmed or offline environments:
   `HTTP_PROXY`, `NO_PROXY`) must forward the exact variable names via
   `OMNIGENT_RUNNER_ENV_PASSTHROUGH` (comma-separated).
 
-Like cursor and antigravity it talks only to GitHub's Copilot backend, with no
-Databricks gateway or `auth.type: databricks` path. Authenticate with a
+By default it talks to GitHub's Copilot backend. Authenticate with a
 **GitHub token** that carries Copilot access: a fine-grained PAT with the
 "Copilot Requests" permission, or an OAuth token from the GitHub CLI
 (`gh auth token`) / Copilot CLI. Resolution: spec `auth.api_key` → a token
@@ -347,10 +346,15 @@ executor:
     api_key: ${GH_TOKEN}       # a GitHub token with Copilot access
 ```
 
-To route through OpenRouter / a gateway, declare a key/gateway provider in
+To route through a LiteLLM proxy, OpenRouter or another Anthropic- or
+OpenAI-compatible endpoint, declare a `key`, `gateway` or `local` provider in
 `~/.omnigent/config.yaml` and reference it (`auth: {type: provider, name: …}`),
-or set `auth.base_url` to the OpenAI-compatible endpoint alongside the key.
-For Databricks, use `auth: {type: databricks, profile: …}`.
+or set `copilot: {backend: provider, provider: <name>}` to make it Copilot's
+default. Copilot then uses the SDK's bring-your-own-key mode: no GitHub token is
+used, the model id is the provider's own (a Claude model uses the provider's
+`anthropic` family and others `openai`; a provider with only one of the two
+serves every model through it), and the provider's `wire_api` selects Chat
+Completions or Responses. For Databricks, use `auth: {type: databricks, profile: …}`.
 
 ### Kimi Code
 
