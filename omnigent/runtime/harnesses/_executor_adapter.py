@@ -1507,9 +1507,6 @@ class ExecutorAdapter(HarnessApp):
                     child_key=event.child_key,
                     ok=event.ok,
                     summary=event.summary,
-                    model=event.model,
-                    reasoning_effort=event.reasoning_effort,
-                    usage=event.usage,
                 )
             )
         elif isinstance(event, SubAgentToolCall):

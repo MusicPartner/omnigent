@@ -248,6 +248,80 @@ async def _decide_permission(
     return PermissionDecisionApproveOnce()
 
 
+def _translate_child(original: Callable, module: Any) -> Callable:
+    @functools.wraps(original)
+    def translate(self, event, ctx):
+        if isinstance(event, module.SubAgentCompleted):
+            from omnigent._fork.copilot_children import Child, ChildCompletion
+            from omnigent.inner.copilot_executor import _finalize_usage
+
+            if isinstance(event, Child):
+                ctx.emit(
+                    ChildCompletion(
+                        type="subagent.completed",
+                        child_key=event.child_key,
+                        ok=event.ok,
+                        summary=event.summary,
+                        model=event.model,
+                        reasoning_effort=event.reasoning_effort,
+                        usage=_finalize_usage(event.counters),
+                    )
+                )
+                return None
+        return original(self, event, ctx)
+
+    return translate
+
+
+async def complete_child(client, *, completion, **kwargs) -> None:
+    from omnigent.runner.acp_subagent_sessions import _complete_acp_subagent_child
+
+    await _complete_acp_subagent_child(client, **kwargs)
+    if not completion:
+        return
+    future = kwargs["child_id_future"]
+    if not future.done() or future.cancelled() or future.exception() is not None:
+        return
+    import httpx
+
+    from omnigent.util.http_retry import wait_out_rate_limits
+
+    reports = {}
+    model = completion.get("model")
+    if model:
+        reports["external_model_change"] = {"model": model}
+    if effort := completion.get("reasoning_effort"):
+        reports["external_reasoning_effort_change"] = {"reasoning_effort": effort}
+    if usage := completion.get("usage"):
+        counters = {
+            f"cumulative_{key}": value
+            for key, value in usage.items()
+            if key in {"input_tokens", "output_tokens", "cache_read_input_tokens", "cost_usd"}
+        }
+        if counters:
+            reports["external_session_usage"] = {**counters, "model": model}
+    for kind, data in reports.items():
+        body = {"type": kind, "data": data}
+        try:
+            response = await wait_out_rate_limits(
+                lambda body=body: client.post(f"/v1/sessions/{future.result()}/events", json=body)
+            )
+            response.raise_for_status()
+        except httpx.HTTPError:
+            logger.warning("Failed to post %s for child %s", kind, future.result(), exc_info=True)
+
+
+register(
+    Patch(
+        "omnigent.runtime.harnesses._executor_adapter",
+        "ExecutorAdapter._translate_event",
+        _translate_child,
+        "96a4c9a517b4b612",
+        "carry SDK child accounting on the runner-only completion frame",
+    )
+)
+
+
 for _attr, _callback, _reason in (
     (
         "_with_byok_provider",

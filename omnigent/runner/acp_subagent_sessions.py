@@ -13,8 +13,6 @@ from collections.abc import Awaitable
 
 import httpx
 
-from omnigent.util.http_retry import wait_out_rate_limits
-
 _logger = logging.getLogger("omnigent.runner.app")
 
 # Bounded wait for a sub-agent's start edge to mint its child session before the
@@ -146,9 +144,6 @@ async def _complete_acp_subagent_child(
     child_key: str,
     ok: bool,
     summary: str,
-    model: str | None = None,
-    reasoning_effort: str | None = None,
-    usage: dict[str, int | float] | None = None,
     child_id_future: asyncio.Future[str],
     title: str = "",
 ) -> None:
@@ -178,28 +173,6 @@ async def _complete_acp_subagent_child(
             "acp sub-agent child unavailable for completion (child_key=%s): %s", child_key, exc
         )
         return
-    reports: dict[str, dict[str, object]] = {}
-    if model:
-        reports["external_model_change"] = {"model": model}
-    if reasoning_effort:
-        reports["external_reasoning_effort_change"] = {"reasoning_effort": reasoning_effort}
-    if usage:
-        counters = {
-            f"cumulative_{key}": value
-            for key, value in usage.items()
-            if key in {"input_tokens", "output_tokens", "cache_read_input_tokens", "cost_usd"}
-        }
-        if counters:
-            reports["external_session_usage"] = {**counters, "model": model}
-    for event_type, data in reports.items():
-        try:
-            body = {"type": event_type, "data": data}
-            response = await wait_out_rate_limits(
-                lambda body=body: client.post(f"/v1/sessions/{child_id}/events", json=body)
-            )
-            response.raise_for_status()
-        except httpx.HTTPError:
-            _logger.warning("Failed to post %s for child %s", event_type, child_id, exc_info=True)
     # The sub-agent's closing summary is the only account of its work the agent
     # reports, so it goes in the child's transcript, not just the status edge.
     if summary:

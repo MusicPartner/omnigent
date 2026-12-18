@@ -642,8 +642,8 @@ class _CodexForwarderState:
     :param child_turn_status_by_thread: Latest status from each child's own
         lifecycle or initial resume, which outranks conflicting collab snapshots.
     :param child_models: Model each Codex child thread runs, keyed by child
-        thread id, e.g. ``{"thread_child": "gpt-5.5"}``.
-    :param child_efforts: Effort reported before a child's stream opens.
+        thread id, e.g. ``{"thread_child": "gpt-5.5"}``. A child absent here is
+        assumed to run the parent's ``model``.
     :param child_model_sources: Where each entry in ``child_models`` came from:
         ``"requested"``, ``"snapshot"`` or ``"started"``.
     :param lineage_checked_threads: Unregistered Codex thread ids already
@@ -772,7 +772,6 @@ class _CodexForwarderState:
     subscribed_child_threads: set[str] = field(default_factory=set)
     child_turn_status_by_thread: dict[str, str] = field(default_factory=dict)
     child_models: dict[str, str] = field(default_factory=dict)
-    child_efforts: dict[str, str] = field(default_factory=dict)
     child_model_sources: dict[str, _ChildModelSource] = field(default_factory=dict)
     lineage_checked_threads: set[str] = field(default_factory=set)
     child_streams: dict[str, _CodexChildStream] = field(default_factory=dict)
@@ -1012,13 +1011,14 @@ class _CodexForwarderState:
         self.pending_child_threads.pop(thread_id, None)
 
     def note_child_model(
-        self, thread_id: str, payload: _JsonObject, *, source: _ChildModelSource
+        self, thread_id: str, model: object, *, source: _ChildModelSource
     ) -> None:
         """
         Record the model a Codex child thread runs.
 
         :param thread_id: Codex child thread id, e.g. ``"thread_child"``.
-        :param payload: Child thread settings from the indicated source.
+        :param model: Model from ``source``, e.g. ``"gpt-5.5"``. Non-string or
+            empty values are ignored.
         :param source: ``"started"`` for the child's ``thread/started``,
             ``"snapshot"`` for a ``thread/resume`` or ``thread/read`` result, or
             ``"requested"`` for its spawn item. A weaker source never replaces
@@ -1026,21 +1026,6 @@ class _CodexForwarderState:
             ``thread/settings/updated`` set.
         :returns: None.
         """
-        stream = self.child_streams.get(thread_id)
-        effort = (
-            payload.get("reasoningEffort")
-            or payload.get("effort")
-            or payload.get("reasoning_effort")
-        )
-        if (
-            isinstance(effort, str)
-            and effort
-            and (source != "requested" or thread_id not in self.child_efforts)
-        ):
-            self.child_efforts[thread_id] = effort
-            if stream is not None and not stream.state.posted_effort_known:
-                stream.state.effort = effort
-        model = payload.get("model")
         if not isinstance(model, str) or not model:
             return
         recorded = self.child_model_sources.get(thread_id)
@@ -1048,6 +1033,7 @@ class _CodexForwarderState:
             _CHILD_MODEL_SOURCE_RANK[source] < _CHILD_MODEL_SOURCE_RANK[recorded]
         ):
             return
+        stream = self.child_streams.get(thread_id)
         if stream is not None and stream.state.settings_model:
             return
         self.child_models[thread_id] = model
@@ -1056,8 +1042,8 @@ class _CodexForwarderState:
             stream.state.model = model
 
     def child_model(self, thread_id: str) -> str | None:
-        """Return only a model reported for this child."""
-        return self.child_models.get(thread_id)
+        """Return a child's own model, else the parent's model it inherits by default."""
+        return self.child_models.get(thread_id, self.model)
 
     def child_stream(
         self, client: httpx.AsyncClient, thread_id: str, session_id: str
@@ -1068,7 +1054,6 @@ class _CodexForwarderState:
             stream = _CodexChildStream(
                 state=_CodexForwarderState(
                     model=self.child_model(thread_id),
-                    effort=self.child_efforts.get(thread_id),
                     codex_client=self.codex_client,
                 ),
                 delta_coalescer=_OutputTextDeltaCoalescer(client, session_id),
@@ -4190,7 +4175,9 @@ async def _handle_event(
                 child_thread_id,
                 _parent_thread_id_from_started_event(event),
             )
-            forwarder_state.note_child_model(child_thread_id, params["thread"], source="started")
+            forwarder_state.note_child_model(
+                child_thread_id, params["thread"].get("model"), source="started"
+            )
             _queue_child_model_sync(client, forwarder_state, child_thread_id)
         return
     if method == _CODEX_MCP_STARTUP_STATUS_METHOD:
@@ -7936,7 +7923,7 @@ async def _handle_collab_item(
         return
     parent_thread_id = _collab_parent_thread_id(params, item)
     for child_thread_id in _collab_receiver_thread_ids(item):
-        forwarder_state.note_child_model(child_thread_id, item, source="requested")
+        forwarder_state.note_child_model(child_thread_id, item.get("model"), source="requested")
         await _ensure_child_session(
             client,
             parent_session_id=parent_session_id,
@@ -8054,22 +8041,13 @@ def _queue_child_model_sync(
     :returns: None. Skips a child without a session or a known model.
     """
     child_session_id = forwarder_state.session_for_child_thread(child_thread_id)
-    if child_session_id is None or (
-        child_thread_id not in forwarder_state.child_models
-        and child_thread_id not in forwarder_state.child_efforts
-    ):
+    if child_session_id is None or child_thread_id not in forwarder_state.child_models:
         return
     stream = forwarder_state.child_stream(client, child_thread_id, child_session_id)
-
-    async def sync_settings() -> None:
-        await _sync_model_change(client, session_id=child_session_id, forwarder_state=stream.state)
-        if stream.state.effort:
-            await _sync_reasoning_effort_change(
-                client, session_id=child_session_id, forwarder_state=stream.state
-            )
-
     queued = _QueuedChildEvent(
-        deliver=sync_settings,
+        deliver=functools.partial(
+            _sync_model_change, client, session_id=child_session_id, forwarder_state=stream.state
+        ),
         enqueued_at=asyncio.get_running_loop().time(),
     )
     stream.enqueue(queued, forwarder_state.child_delivery_slots)
@@ -8209,7 +8187,7 @@ async def _reattach_descendant_thread(
     # mirrored any other thread's, and replaying it inline would stall the parent.
     announced = thread_id in forwarder_state.pending_child_threads
     forwarder_state.note_child_thread(thread_id, child_session_id)
-    forwarder_state.note_child_model(thread_id, thread, source="snapshot")
+    forwarder_state.note_child_model(thread_id, thread.get("model"), source="snapshot")
     _queue_child_model_sync(client, forwarder_state, thread_id)
     if not announced:
         forwarder_state.note_child_thread_subscribed(thread_id)
@@ -8450,10 +8428,10 @@ async def _apply_child_resume(
     result = response.get("result")
     if isinstance(result, dict):
         thread = result.get("thread")
-        settings = dict(result)
-        if isinstance(thread, dict):
-            settings.update({key: value for key, value in thread.items() if value is not None})
-        forwarder_state.note_child_model(child_thread_id, settings, source="snapshot")
+        thread_model = thread.get("model") if isinstance(thread, dict) else None
+        forwarder_state.note_child_model(
+            child_thread_id, thread_model or result.get("model"), source="snapshot"
+        )
     # Seed the child's model so replayed child token usage is priced into the
     # child's total_cost_usd — see _SessionUsageCoalescer.
     usage_coalescer = _SessionUsageCoalescer(

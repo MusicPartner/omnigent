@@ -3888,16 +3888,7 @@ async def _forward_session_cost(
             payload["model"] = model
     # Display-only estimates ride a cost post (never alone) so an older server ignores
     # them; one that moves while neither cost advances waits for the next post.
-    if subagent_costs and (
-        subagent_costs != dedupe.posted_subagent_costs or "cumulative_cost_usd" in payload
-    ):
-        models = {
-            entry.child_conversation_id: entry.observed_model
-            for entry in active_subagents
-            if entry.observed_model
-        }
-        if models:
-            payload["subagent_models"] = models
+    if subagent_costs and subagent_costs != dedupe.posted_subagent_costs:
         payload["subagent_costs_usd"] = subagent_costs
     try:
         await _post_external_session_usage(
