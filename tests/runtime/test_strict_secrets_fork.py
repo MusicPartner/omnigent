@@ -119,6 +119,19 @@ def test_an_empty_spec_api_key_is_refused(harness: str) -> None:
         build(_spec(harness, ApiKeyAuth(api_key=" ")))
 
 
+@pytest.mark.parametrize("contents", [None, "invalid-secret-data"])
+def test_unreadable_setup_file_blocks_inherited_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, contents: str | None
+) -> None:
+    (tmp_path / "config.yaml").write_text("cursor:\n  api_key_ref: keychain:cursor\n")
+    if contents is not None:
+        (tmp_path / "secrets.json").write_text(contents)
+    monkeypatch.setenv("CURSOR_API_KEY", "inherited-key")
+    with pytest.raises(OmnigentError, match=r"secrets\.json") as caught:
+        _build_cursor_spawn_env(_spec("cursor"))
+    assert "invalid-secret-data" not in caught.value.message
+
+
 @pytest.mark.parametrize("harness", sorted(_BUILDERS))
 @pytest.mark.parametrize("stored_value", [None, ""])
 def test_an_unreadable_stored_key_blocks_instead_of_using_the_inherited_one(
