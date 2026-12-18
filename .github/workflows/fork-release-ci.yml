@@ -566,6 +566,7 @@ jobs:
           tests/test_fork_project_connection_launch.py
           tests/test_fork_project_connection_runner.py
           tests/runner/test_fork_codex_managed_resume.py
+          tests/harnesses/codex_native/test_fork_codex_worktree.py
           tests/test_project_binding.py
           tests/test_project_config_isolation.py
           tests/runtime/policies/test_fork_policy_project_context.py
@@ -1169,6 +1170,7 @@ jobs:
           tests/test_fork_project_connection_launch.py
           tests/test_fork_project_connection_runner.py
           tests/runner/test_fork_codex_managed_resume.py
+          tests/harnesses/codex_native/test_fork_codex_worktree.py
           tests/test_project_binding.py
           tests/test_project_config_isolation.py
           tests/runtime/policies/test_fork_policy_project_context.py

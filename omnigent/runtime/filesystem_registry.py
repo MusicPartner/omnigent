@@ -415,6 +415,26 @@ def detect_git_root(path: Path) -> Path | None:
         return None
 
 
+def linked_worktree_common_dir(path: Path) -> Path | None:
+    """Return the shared Git directory only for a registered linked worktree."""
+    root = detect_git_root(path)
+    if root is None or not (root / ".git").is_file():
+        return None
+    try:
+        entry = root / ".git"
+        git_dir = _resolve_gitfile(entry)
+        common = _git_common_dir(root)
+        if git_dir is None or git_dir.parent != common / "worktrees":
+            return None
+        # A copied .git file alone must not grant access to another repository.
+        backlink = _read_git_marker(git_dir / "gitdir")
+        if backlink and (git_dir / backlink).resolve() == entry:
+            return common
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return None
+
+
 def _is_git_repo(git_root: Path) -> bool:
     """Return True when *git_root*'s ``.git`` entry forms a working repository.
 
