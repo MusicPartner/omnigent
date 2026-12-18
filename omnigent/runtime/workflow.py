@@ -3029,8 +3029,6 @@ def _build_copilot_spawn_env(
     # Always set so the wrap doesn't fall back to ``"all"`` and override an
     # explicit ``skills: none`` from the spec (parity with the peer builders).
     env["HARNESS_COPILOT_SKILLS_FILTER"] = json.dumps(spec.skills_filter)
-    if permission_mode := spec.executor.config.get("permission_mode"):
-        env["HARNESS_COPILOT_PERMISSION_MODE"] = str(permission_mode)
     if spec.name:
         env["HARNESS_COPILOT_AGENT_NAME"] = spec.name
     if workdir is not None:
