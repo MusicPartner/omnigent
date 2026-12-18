@@ -71,6 +71,7 @@ _TOPICS = (
     "omnigent._fork.outbound_privacy",
     "omnigent._fork.windows_copilot_gateway",
     "omnigent._fork.harness_startup_copilot",
+    "omnigent._fork.host_frames",
     "omnigent._fork.copilot_inventory",
     "omnigent._fork.copilot_account_probe",
     "omnigent._fork.request_secret",

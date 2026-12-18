@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-396 patches on 158 upstream modules.
+398 patches on 158 upstream modules.
 
 ## `omnigent._platform`
 
@@ -399,6 +399,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_encode_payload` | `server_runner_settings.py` | send the server's runner settings on every launch-runner frame |
 | `_decode_launch_runner` | `server_runner_settings.py` | keep the server's runner settings from a launch-runner frame for its runner |
 | `decode_host_frame` | `central_settings.host.py` | accept the server's central settings frame on hosts that advertise the capability |
+| `encode_host_frame` | `host_frames.py` | Harness reports, updates and opt-in inventory families. |
+| `_decode_known_host_frame` | `host_frames.py` | Harness reports, updates and opt-in inventory families. |
 
 ## `omnigent.host.git_worktree`
 
