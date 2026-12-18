@@ -60,11 +60,11 @@ function CopilotModelConnections({ message, rows }: ReturnType<typeof useCopilot
       <StatusLine
         text={
           <>
-            No model connections serve Copilot.{" "}
+            No model connections serve Copilot. Go to{" "}
             <Link className="underline" to="/settings/connections">
-              Open Model connections
-            </Link>
-            .
+              Settings &gt; Model connections
+            </Link>{" "}
+            to set one up.
           </>
         }
       />

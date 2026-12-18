@@ -22,12 +22,11 @@ export function accountLabel(host: Host | null, harness: string, kind: HarnessRo
   const account = host?.harness_accounts?.[harnessAccountKey(harness)];
   if (!account) return undefined;
   if (account.kind === "providers") {
-    if (isCopilotAccountHarness(harness)) return copilotCardLabel(account.providers ?? []);
+    if (kind !== "native" && isCopilotAccountHarness(harness)) {
+      return copilotCardLabel(account.providers ?? []);
+    }
     const labels = (account.providers ?? []).map((provider) => provider.label);
     return labels.length > 0 ? labels.join(", ") : undefined;
-  }
-  if (kind !== "native" && account.email && account.plan) {
-    return `${account.email} (${account.plan})`;
   }
   return [account.email, account.plan].filter(Boolean).join(" · ") || undefined;
 }
@@ -44,7 +43,6 @@ export function hostSignInStatus(host: Host | null, harness: string) {
   return copilotSignInStatus(harness, host?.harness_accounts?.[harnessAccountKey(harness)]);
 }
 
-/** An ACP agent's page: the MCP servers Omnigent passes it, and its settings. */
 export function useHarnessRows(
   native: HarnessRow[],
   sortedHosts: Host[],
@@ -63,7 +61,7 @@ export function useHarnessRows(
           labels: harnessLabels,
           displayNames: FORK_ACP_DISPLAY_NAMES,
           alwaysIds: FORK_ACP_ALWAYS_IDS,
-        }),
+        }).map((row) => ({ ...row, description: "" })),
       ].filter((row) => !curatedOut.has(row.harness)),
     [native, sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
   );
@@ -88,6 +86,9 @@ export function HarnessGrid({
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
             ACP agents
           </h2>
+          <p className="text-sm text-muted-foreground">
+            Coding agents you can run through Omnigent with their own command-line tools.
+          </p>
           <div className={className}>{acp.map(children)}</div>
         </section>
       )}
@@ -122,7 +123,7 @@ export function HarnessCardFrame({
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
   // The grid cell wraps the card so search can reveal it; the card still fills the cell's height.
   return (
-    <SettingsItem entry={card} className="grid">
+    <SettingsItem entry={card} className={cn("grid", entry.kind === "acp" && "[&_p:empty]:hidden")}>
       {opensDetail ? (
         // The footer's buttons sit beside the link, not inside it.
         <div

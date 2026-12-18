@@ -227,7 +227,7 @@ describe("Copilot SDK page", () => {
     expect(screen.getByText("Signed in to GitHub as example-user (apps.json).")).toBeTruthy();
     expect(
       screen.getByText(
-        "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key)",
+        "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key).",
       ),
     ).toBeTruthy();
   });
@@ -289,7 +289,7 @@ describe("Copilot SDK page", () => {
         "Not reported by my-laptop. Update Omnigent on my-laptop to see its GitHub sign-in.",
       ),
     ).toBeTruthy();
-    const statuses = screen.getAllByText("Sign‑in not reported");
+    const statuses = screen.getAllByText("Sign-in not reported");
     expect(statuses).toHaveLength(2);
     expect(statuses.every((status) => !status.className.includes("amber"))).toBe(true);
     expect(screen.queryByText("Configured")).toBeNull();
@@ -305,9 +305,8 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
 
     const configured = screen.getByText("Configured");
-    expect(configured.parentElement?.className).toContain("flex-col");
-    expect(configured.nextElementSibling?.textContent).toBe(
-      "GitHub account example-user (1 model of its own)",
+    expect(configured.parentElement).toHaveTextContent(
+      "Configured · GitHub account example-user (1 model of its own)",
     );
   });
 
@@ -413,7 +412,7 @@ describe("Copilot SDK page", () => {
     openSettingsTab();
 
     expect(screen.getByText(/No model connections serve Copilot/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open Model connections" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Settings > Model connections" })).toHaveAttribute(
       "href",
       "/settings/connections",
     );
@@ -537,11 +536,33 @@ describe("ACP agents", () => {
 
     expect(screen.getByRole("tablist").getAttribute("data-variant")).toBe("line");
     expect(screen.getByRole("tab", { name: "MCP servers · 0" })).toBeTruthy();
-    expect(screen.getByText("Omnigent passes no MCP servers to this agent.")).toBeTruthy();
+    const panel = within(screen.getByRole("tabpanel", { name: "MCP servers · 0" }));
+    expect(panel.getByRole("heading", { name: "Passed by Omnigent" })).toBeTruthy();
+    expect(panel.getByText("Omnigent passes no MCP servers to this agent.")).toBeTruthy();
   });
 });
 
 describe("Harnesses grid", () => {
+  it("describes ACP agents once and separates the configured status, account, and plan", () => {
+    hosts = [
+      host({
+        configured_harnesses: { grok: true, "acp:my-agent": true },
+        harness_accounts: {
+          grok: { kind: "subscription", email: "person@example.test", plan: "plus" },
+        },
+      }),
+    ];
+    renderAt("/settings/harnesses");
+
+    const acp = within(screen.getByTestId("harness-acp-rows"));
+    expect(acp.getByText(/Coding agents you can run through Omnigent/)).toBeTruthy();
+    expect(acp.queryByText(/Agent Client Protocol/)).toBeNull();
+    const grok = within(acp.getByTestId("harness-card-grok"));
+    expect(grok.getByText("Configured").parentElement).toHaveTextContent(
+      "Configured · person@example.test · plus",
+    );
+  });
+
   it("keeps the native account separator and names the ACP sign-in problem", () => {
     hosts = [
       host({

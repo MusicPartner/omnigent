@@ -121,7 +121,7 @@ export function copilotOwnModels(providers: readonly HarnessAccountProvider[]): 
     const suffix = AUTH_TYPE_TEXT[provider.auth_type];
     return suffix ? `${provider.label} (${suffix})` : provider.label;
   });
-  return `Copilot has ${rows.length} ${rows.length === 1 ? "model" : "models"} of its own: ${items.join(", ")}`;
+  return `Copilot has ${rows.length} ${rows.length === 1 ? "model" : "models"} of its own: ${items.join(", ")}.`;
 }
 
 function accountSignInStatus(
@@ -129,7 +129,7 @@ function accountSignInStatus(
   keyConnection?: string,
 ): SignInStatus | null {
   const providers = copilotProviders(account);
-  if (providers === null) return { text: "Sign‑in not reported", tone: "neutral" };
+  if (providers === null) return { text: "Sign-in not reported", tone: "neutral" };
   return githubSignIn(providers).kind === "none"
     ? { text: "Not signed in to GitHub", tone: keyConnection ? "neutral" : "warning" }
     : null;
@@ -264,7 +264,7 @@ export function connectionModeCopy(
   if (sign.kind === "passthrough") {
     return { text: `Uses your own GitHub Copilot sign-in on ${machine}.`, warning: false };
   }
-  const reason = "Passthrough reads only Copilot's apps.json or hosts.json.";
+  const reason = "This connection only reads the sign-in from Copilot's apps.json or hosts.json.";
   const text =
     sign.kind === "credential-store"
       ? `${connection.name} can't use the sign-in on ${machine}. It is in the credential store. ${reason}`

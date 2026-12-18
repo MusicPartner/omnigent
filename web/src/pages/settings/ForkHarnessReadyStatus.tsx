@@ -23,10 +23,15 @@ export function ForkHarnessReadyStatus({
     );
   }
   return (
-    <span className="flex min-w-0 flex-col text-xs">
+    <span className="text-xs [overflow-wrap:anywhere]">
       <span className="text-green-600 dark:text-green-400">Configured</span>
       {credential && (
-        <span className="text-muted-foreground [overflow-wrap:anywhere]">{credential}</span>
+        <>
+          {" "}
+          <span className="text-muted-foreground">
+            ·&nbsp;<span>{credential}</span>
+          </span>
+        </>
       )}
     </span>
   );
