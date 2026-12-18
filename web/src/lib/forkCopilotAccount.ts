@@ -30,7 +30,7 @@ export type GitHubSignIn =
   | { kind: "environment"; variable: string }
   | { kind: "none" };
 
-/** A status shown in place of "Configured": `warning` when the machine has no sign-in, else `neutral`. */
+/** A status shown in place of "Configured". */
 export interface SignInStatus {
   text: string;
   tone: "warning" | "neutral";
@@ -127,7 +127,7 @@ function accountSignInStatus(account: HarnessAccount | undefined): SignInStatus 
   const providers = copilotProviders(account);
   if (providers === null) return { text: "Sign-in not reported", tone: "neutral" };
   return githubSignIn(providers).kind === "none"
-    ? { text: "Not signed in to GitHub", tone: "warning" }
+    ? { text: "Not signed in to GitHub", tone: "neutral" }
     : null;
 }
 
@@ -174,7 +174,9 @@ export function copilotCredentialCopy(
   return {
     label,
     description:
-      sign.kind === "none" ? "Not signed in to GitHub. To sign in, run" : signInSentence(sign),
+      sign.kind === "none"
+        ? "Not signed in to GitHub. Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run"
+        : signInSentence(sign),
     ...(sign.kind === "none" ? { command: COPILOT_LOGIN_COMMAND } : {}),
     details: ownModels === null ? [] : [ownModels],
     status,

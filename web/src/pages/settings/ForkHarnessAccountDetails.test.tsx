@@ -226,7 +226,7 @@ describe("Copilot SDK page", () => {
     expect(screen.getByText("Signed in to GitHub through GH_TOKEN.")).toBeTruthy();
   });
 
-  it("warns 'Not signed in to GitHub' instead of showing Configured when no sign-in is listed", () => {
+  it("reports no GitHub sign-in neutrally and explains when one is needed", () => {
     hosts = [
       host({
         configured_harnesses: { copilot: true },
@@ -236,11 +236,14 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    // The page header and the credential card both carry the status.
-    expect(screen.getAllByText("Not signed in to GitHub")).toHaveLength(2);
-    expect(screen.getByText("copilot login", { selector: "code" })).toBeTruthy();
+    const statuses = screen.getAllByText("Not signed in to GitHub");
+    expect(statuses).toHaveLength(2);
+    expect(statuses.every((status) => !status.className.includes("amber"))).toBe(true);
     expect(screen.queryByText("Configured")).toBeNull();
-    expect(screen.getAllByText("Not signed in to GitHub")[0].className).toContain("amber");
+    const command = screen.getByText("copilot login", { selector: "code" });
+    expect(command.parentElement).toHaveTextContent(
+      "Not signed in to GitHub. Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run copilot login on my-laptop.",
+    );
   });
 
   it("shows a neutral sign-in status when the machine reports no Copilot account", () => {

@@ -138,11 +138,15 @@ describe("copilotSignInStatus", () => {
     );
   });
 
-  it("warns 'Not signed in to GitHub' when the probe finds no sign-in", () => {
-    const warning = { text: "Not signed in to GitHub", tone: "warning" };
-    expect(copilotSignInStatus("copilot", providers())).toEqual(warning);
-    expect(copilotSignInStatus("copilot", providers(LOCAL_MODEL))).toEqual(warning);
-  });
+  it.each([providers(), providers(LOCAL_MODEL)])(
+    "reports no GitHub sign-in without warning",
+    (account) => {
+      expect(copilotSignInStatus("copilot", account)).toEqual({
+        text: "Not signed in to GitHub",
+        tone: "neutral",
+      });
+    },
+  );
 
   it("is null for any sign-in, and for a harness that isn't Copilot", () => {
     expect(copilotSignInStatus("copilot", providers(APPS_SIGN_IN))).toBeNull();
@@ -187,12 +191,6 @@ describe("copilotCredentialCopy", () => {
     expect(copilotCredentialCopy(providers(ENV_SIGN_IN), "my-laptop").description).toBe(
       "Signed in to GitHub through GH_TOKEN.",
     );
-  });
-
-  it("asks the user to sign in, in the warning style, when the machine has no sign-in", () => {
-    const copy = copilotCredentialCopy(providers(), "my-laptop");
-    expect(copy.command).toBe("copilot login");
-    expect(copy.status).toEqual({ text: "Not signed in to GitHub", tone: "warning" });
   });
 
   it("lists Copilot's own models beneath the sign-in", () => {
