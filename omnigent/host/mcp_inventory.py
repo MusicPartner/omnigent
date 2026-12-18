@@ -281,8 +281,11 @@ def find_configured_server(
     return matches[0]
 
 
-def discover_mcp_servers(*, include_copilot: bool = False) -> list[McpServerSummary]:
-    del include_copilot  # Handled by the fork's Copilot inventory wrapper.
+OPT_IN_FAMILIES: frozenset[str] = frozenset()
+
+
+def discover_mcp_servers(*families: str) -> list[McpServerSummary]:
+    del families
     return [server.summary for server in configured_mcp_servers()]
 
 
@@ -395,20 +398,16 @@ class HostMcpInventory:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._cached: dict[bool, tuple[float, list[McpServerSummary]]] = {}
+        self._cached: dict[frozenset[str], tuple[float, list[McpServerSummary]]] = {}
 
     def discover(self, *families: str) -> list[McpServerSummary]:
         """Return the cached inventory, rescanning after the TTL; account state is always fresh."""
-        include_copilot = "copilot" in families
+        key = OPT_IN_FAMILIES.intersection(families)
         with self._lock:
-            cached = self._cached.get(include_copilot)
+            cached = self._cached.get(key)
             if cached is None or cached[0] <= time.monotonic():
-                result = (
-                    discover_mcp_servers(include_copilot=True)
-                    if include_copilot
-                    else discover_mcp_servers()
-                )
+                result = discover_mcp_servers(*key)
                 cached = (time.monotonic() + MCP_INVENTORY_CACHE_TTL_SECONDS, result)
-                self._cached[include_copilot] = cached
+                self._cached[key] = cached
             servers = [dict(server) for server in cached[1]]
         return apply_enabled_status(apply_auth_status(servers, _auth_status_overlay()))

@@ -59,12 +59,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
-from omnigent._fork.copilot_acp_effort import apply_effort
 from omnigent.debug_logging import debug_event
 from omnigent.inner import _proc
 from omnigent.inner._acp_metadata import _META_INPUT_ITEM_ID
 from omnigent.inner._acp_omnigent_mcp import OmnigentAcpMcp
-from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
 from omnigent.inner.acp_extension import NO_ACP_EXTENSION, AcpExtension
 from omnigent.inner.acp_subagents import SubAgentActivity, SubAgentStart, read_subagent_events
 from omnigent.inner.agent_env import clean_agent_env, declared_passthrough
@@ -513,9 +511,6 @@ class AcpExecutor(Executor):
             so the generic ``acp`` harness reads no vendor field.
         """
         self._config = config
-        self._copilot_cli = is_copilot_command(config.command)
-        self._effort_defaults: dict[str | None, str] = {}
-        self._session_config_options: list[_AcpJsonObject] = []
         self._extension = extension
         self._cwd = _resolve_policy_cwd(cwd, os_env)
         self._os_env = os_env
@@ -1592,8 +1587,6 @@ class AcpExecutor(Executor):
     def _reset_session_state(self) -> None:
         """Forget state that is only valid for the current ACP session."""
         self._session_id = None
-        self._effort_defaults.clear()
-        self._session_config_options.clear()
         self._initial_model = None
         self._system_prompt_sent = False
         self._advertised_models = None
@@ -1713,8 +1706,6 @@ class AcpExecutor(Executor):
         """
         if not isinstance(options, list):
             return None
-        if self._copilot_cli:
-            self._session_config_options = [opt for opt in options if isinstance(opt, dict)]
         model_option: _AcpJsonObject | None = None
         for opt in options:
             if not isinstance(opt, dict):
@@ -1739,6 +1730,12 @@ class AcpExecutor(Executor):
             return None
         self._active_model = current
         return current
+
+    def _turn_options(
+        self, _config: ExecutorConfig | None
+    ) -> Callable[[str], Awaitable[ExecutorError | None]] | None:
+        """Optional session configuration to apply after switching models, before prompting."""
+        return None
 
     async def _apply_model_override(
         self, session_id: str, model: str | None, *, prefer_config: bool = False
@@ -1775,7 +1772,6 @@ class AcpExecutor(Executor):
         # models with ``session/set_model`` and never advertises a ``model``
         # config option, so the config-option path below would bail out and leave
         # it on its own default. Take the catalog route first when we have one.
-        # Copilot's config RPC echoes the new model's effort ladder in its reply.
         if self._session_model_ids and not (prefer_config and self._model_config_option_id):
             await self._set_model_via_catalog(session_id, model)
             return
@@ -1970,15 +1966,11 @@ class AcpExecutor(Executor):
         if not self._system_prompt_sent:
             # The agent may report its live model just after session/new.
             self._initial_model = self._active_model
-        effort = config.extra.get("reasoning_effort") if config and config.extra else None
-        configure_effort = self._copilot_cli and (
-            effort is not None or bool(self._effort_defaults)
-        )
+        configure = self._turn_options(config)
         try:
-            if configure_effort:
-                await self._apply_model_override(session_id, requested_model, prefer_config=True)
-            else:
-                await self._apply_model_override(session_id, requested_model)
+            await self._apply_model_override(
+                session_id, requested_model, prefer_config=configure is not None
+            )
         except Exception as exc:  # noqa: BLE001
             if self._config.available_models:
                 if not isinstance(exc, _AcpModelSwitchError):
@@ -2000,15 +1992,10 @@ class AcpExecutor(Executor):
             self._model_switch_supported = False
             logger.warning("acp[%s] model switch failed: %s", self._config.name, exc)
 
-        if configure_effort:
-            try:
-                await apply_effort(self, session_id, effort)
-            except Exception as exc:  # noqa: BLE001
-                yield ExecutorError(
-                    message=f"Copilot ACP effort selection failed: {describe_exception(exc)}",
-                    retryable=True,
-                    preserve_session=True,
-                )
+        if configure is not None:
+            error = await configure(session_id)
+            if error is not None:
+                yield error
                 return
 
         # A fresh ACP session holds no prior context. Captured before the latch

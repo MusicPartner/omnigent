@@ -6,31 +6,24 @@ import getopt
 import os
 import re
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
+from pydantic import BaseModel, ConfigDict, Field
 
-from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
-from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.config import load_global_config
 from omnigent.harness_aliases import canonicalize_harness
 from omnigent.harness_startup_config import resolve_harness_config
 
-if TYPE_CHECKING:
-    from omnigent.onboarding.acp_auth import AcpAgentEntry
-
 SUPPORTED_HARNESSES = {"claude-native", "codex-native"}
-# ``acp:<slug>`` names an agent from the ``acp:`` config block.
+
+
+launch_settings_supported: Callable[[str], bool]
 ACP_HARNESS_PREFIX = "acp:"
-# Shown in place of a passed-through variable's value, which the host never reports.
 VALUE_NOT_SHOWN = "(value not shown)"
-# The session/new MCP server name Omnigent's relay is offered under; matches the
-# name the Claude bridge config carries (``_MCP_SERVER_NAME``).
 ACP_OMNIGENT_MCP_SERVER = "omnigent"
-_UNSUPPORTED_MESSAGE = "launch settings are not reported for this harness"
 
 
 # ``env -S`` expands only the braced form.
@@ -65,58 +58,21 @@ class HarnessStartup(BaseModel):
     resolved_path: str | None
     command_source: Literal["env", "config", "default"]
     arg_count: int = Field(ge=0)
-    # Configured ACP commands and older hosts report only arg_count.
+    # None identifies an older host that reports only arg_count.
     args: list[str] | None = None
     configured_command: str | None = None
     configured_args: list[str] | None = None
     environment: HarnessEnvironment | None = None
-    # None on native harnesses and on hosts that predate the field. For ACP agents:
-    # the MCP server names Omnigent offers in session/new (empty when none).
     session_mcp_servers: list[str] | None = None
-
-    @model_serializer(mode="wrap")
-    def _omit_unreported_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        data = handler(self)
-        if self.session_mcp_servers is None:
-            data.pop("session_mcp_servers", None)
-        elif self.command_source == "config":
-            for key in ("args", "configured_args", "configured_command"):
-                data.pop(key, None)
-        return data
-
-
-def launch_settings_supported(harness: str) -> bool:
-    """Return whether the launch-settings route reports *harness*.
-
-    :param harness: A harness id, e.g. ``"codex-native"``, a builtin ACP row
-        key such as ``"grok"``, or ``"acp:<slug>"`` for a configured agent.
-    :returns: ``True`` for native harnesses, builtin ACP rows, and ``acp:``
-        slugs that resolve in the ``acp:`` config block.
-    """
-    harness = _launch_harness_id(harness)
-    if harness in SUPPORTED_HARNESSES or harness in ACP_CLI_HARNESSES:
-        return True
-    slug = _configured_acp_slug(harness)
-    return slug is not None and _resolve_configured_acp(slug) is not None
 
 
 def describe_harness_startup(harness: str) -> HarnessStartup:
-    """Describe host defaults for web launches; workspace overrides may differ.
-
-    :param harness: A native harness id, a builtin ACP row key, or ``acp:<slug>``.
-    :raises ValueError: When the harness has no launch settings to report, or an
-        ``acp:<slug>`` names no configured agent.
-    """
+    """Describe host defaults for web launches; workspace overrides may differ."""
     from omnigent.host.connect import _build_runner_env
 
-    harness = _launch_harness_id(harness)
-    if harness in ACP_CLI_HARNESSES or _configured_acp_slug(harness) is not None:
-        env = _build_runner_env(
-            os.environ, server_url="", runner_id="", binding_token="", workspace="", parent_pid=0
-        )
-        return _describe_acp(harness, env.get("PATH", os.defpath))
+    harness = canonicalize_harness(harness) or harness
     if harness not in SUPPORTED_HARNESSES:
-        raise ValueError(_UNSUPPORTED_MESSAGE)
+        raise ValueError("launch settings are not reported for this harness")
     _, overrides = resolve_harness_config(load_global_config())
     entry = overrides.get(harness, {})
     env = _build_runner_env(
@@ -159,98 +115,6 @@ def describe_harness_startup(harness: str) -> HarnessStartup:
         configured_command=entry.get("command"),
         configured_args=entry.get("args", []),
         environment=environment,
-    )
-
-
-def _launch_harness_id(harness: str) -> str:
-    """Return the id launch settings are keyed by; ``acp:<slug>`` keeps its slug."""
-    if harness.startswith(ACP_HARNESS_PREFIX):
-        return harness
-    return canonicalize_harness(harness) or harness
-
-
-def _configured_acp_slug(harness: str) -> str | None:
-    """Return the slug of an ``acp:<slug>`` id, or ``None`` for any other id."""
-    if not harness.startswith(ACP_HARNESS_PREFIX):
-        return None
-    return harness.removeprefix(ACP_HARNESS_PREFIX) or None
-
-
-def _resolve_configured_acp(slug: str) -> AcpAgentEntry | None:
-    """Return the configured ``acp:`` agent for *slug*, or ``None``."""
-    from omnigent.onboarding.acp_auth import resolve_acp_agent
-
-    return resolve_acp_agent(slug)
-
-
-def _describe_acp(harness: str, path: str) -> HarnessStartup:
-    """Describe a builtin ACP row or a configured ``acp:<slug>`` agent.
-
-    :param harness: A builtin row key, or ``acp:<slug>``.
-    :param path: The runner's ``PATH``, used to resolve the executable.
-    :raises ValueError: When an ``acp:<slug>`` names no configured agent.
-    """
-    if harness in ACP_CLI_HARNESSES:
-        row = ACP_CLI_HARNESSES[harness]
-        return _acp_startup(
-            [row.binary, *row.args],
-            path=path,
-            source="default",
-            passthrough=row.env_passthrough,
-            omnigent_mcp=row.omnigent_mcp,
-        )
-    slug = _configured_acp_slug(harness)
-    entry = _resolve_configured_acp(slug) if slug is not None else None
-    if entry is None:
-        raise ValueError(_UNSUPPORTED_MESSAGE)
-    from omnigent.native.shell import split_command
-
-    argv = split_command(entry.command, windows=_platform.IS_WINDOWS)
-    if not argv:
-        raise ValueError(_UNSUPPORTED_MESSAGE)
-    return _acp_startup(
-        argv,
-        path=path,
-        source="config",
-        passthrough=entry.env_passthrough,
-        omnigent_mcp=entry.omnigent_mcp,
-    )
-
-
-def _acp_startup(
-    argv: list[str],
-    *,
-    path: str,
-    source: Literal["config", "default"],
-    passthrough: tuple[str, ...],
-    omnigent_mcp: bool,
-) -> HarnessStartup:
-    """Build the report for one ACP agent launch.
-
-    The ACP spawn env is deny-by-default, so only passed-through names are
-    reported; their values are never read into the result.
-
-    :param argv: The command and its arguments, e.g. ``["grok", "agent", "stdio"]``.
-    :param path: The runner's ``PATH`` for the executable lookup.
-    :param source: ``"config"`` for an ``acp:`` entry, ``"default"`` for a builtin row.
-    :param passthrough: Environment variable names the agent may read.
-    :param omnigent_mcp: Whether Omnigent's MCP relay is offered in session/new.
-    """
-    command, args = argv[0], argv[1:]
-    return HarnessStartup(
-        command=command,
-        resolved_path=resolve_cli_binary(
-            command, which=lambda name: shutil.which(name, path=path)
-        ),
-        command_source=source,
-        arg_count=len(args),
-        args=args if source == "default" else None,
-        environment=HarnessEnvironment(
-            inherit=False,
-            variables=dict.fromkeys(passthrough, VALUE_NOT_SHOWN),
-            unset=[],
-        ),
-        session_mcp_servers=[ACP_OMNIGENT_MCP_SERVER] if omnigent_mcp else [],
     )
 
 

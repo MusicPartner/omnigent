@@ -1,10 +1,4 @@
-"""Host launch settings for the Copilot SDK and Copilot CLI (ACP) harnesses.
-
-Upstream describes the native CLIs and configured ``acp:<slug>`` agents. This
-leaf answers for ``copilot`` (what the SDK runs) and for ``acp:copilot-cli``
-while no ``acp.agents`` entry configures it (the default ``copilot --acp``);
-every other harness, a configured Copilot CLI included, goes to upstream.
-"""
+"""Host launch settings for ACP agents and the Copilot SDK."""
 
 # ruff: noqa: ARG001
 
@@ -14,7 +8,9 @@ import functools
 import os
 import shutil
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import SerializerFunctionWrapHandler, model_serializer
 
 from omnigent._fork.patches import Patch, register
 
@@ -25,11 +21,55 @@ COPILOT_SDK_HARNESS = "copilot"
 COPILOT_ACP_HARNESS = "acp:copilot-cli"
 COPILOT_STARTUP_HARNESSES = frozenset({COPILOT_SDK_HARNESS, COPILOT_ACP_HARNESS})
 
-_ACP_SLUG = "copilot-cli"
+_UNSUPPORTED_MESSAGE = "launch settings are not reported for this harness"
 _DEFAULT_ACP_ARGV = ("copilot", "--acp")
 # The SDK package's name; reported as the command while the SDK is not installed.
 _SDK_DISTRIBUTION = "microsoft-copilot-sdk"
 _SDK_RUNTIME_ENV = "COPILOT_CLI_PATH"
+
+
+def launch_settings_supported(harness: str) -> bool:
+    from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
+    from omnigent.host.harness_startup import (
+        ACP_HARNESS_PREFIX,
+        SUPPORTED_HARNESSES,
+        canonicalize_harness,
+    )
+
+    if harness.startswith(ACP_HARNESS_PREFIX):
+        from omnigent.onboarding.acp_auth import resolve_acp_agent
+
+        slug = harness.removeprefix(ACP_HARNESS_PREFIX)
+        return harness in SUPPORTED_HARNESSES or (
+            bool(slug) and resolve_acp_agent(slug) is not None
+        )
+    harness = canonicalize_harness(harness) or harness
+    return harness in SUPPORTED_HARNESSES or harness in ACP_CLI_HARNESSES
+
+
+def _startup_model(original: Any, module: Any) -> Any:
+    class HarnessStartup(original):
+        @model_serializer(mode="wrap")
+        def _omit_unreported_fields(
+            self, handler: SerializerFunctionWrapHandler
+        ) -> dict[str, Any]:
+            data = handler(self)
+            if self.session_mcp_servers is None:
+                data.pop("session_mcp_servers", None)
+            elif self.command_source == "config":
+                for key in ("args", "configured_args", "configured_command"):
+                    data.pop(key, None)
+            return data
+
+    return HarnessStartup
+
+
+def _runner_env() -> Mapping[str, str]:
+    from omnigent.host.connect import _build_runner_env
+
+    return _build_runner_env(
+        os.environ, server_url="", runner_id="", binding_token="", workspace="", parent_pid=0
+    )
 
 
 def describe_copilot_startup(harness: str) -> HarnessStartup:
@@ -38,38 +78,44 @@ def describe_copilot_startup(harness: str) -> HarnessStartup:
     :param harness: ``copilot`` or ``acp:copilot-cli``.
     :returns: Command, resolved executable, source, arguments and environment names.
     """
-    from omnigent.host.connect import _build_runner_env
-
-    env = _build_runner_env(
-        os.environ, server_url="", runner_id="", binding_token="", workspace="", parent_pid=0
-    )
+    env = _runner_env()
     path = env.get("PATH", os.defpath)
-    if harness == COPILOT_ACP_HARNESS:
-        return _acp_startup(path)
-    return _sdk_startup(env, path)
-
-
-def _acp_startup(path: str) -> HarnessStartup:
-    """Describe the default Copilot CLI agent launch, used while no ``acp.agents`` entry exists.
-
-    A default launch passes no variables through and offers Omnigent's relay.
-    """
-    from omnigent.host.harness_startup import _acp_startup as upstream_acp_startup
-
-    return upstream_acp_startup(
-        list(_DEFAULT_ACP_ARGV),
-        path=path,
-        source="default",
-        passthrough=(),
-        omnigent_mcp=True,
+    if harness == COPILOT_SDK_HARNESS:
+        return _sdk_startup(env, path)
+    return _acp_startup(
+        list(_DEFAULT_ACP_ARGV), path=path, source="default", passthrough=(), omnigent_mcp=True
     )
 
 
-def _copilot_cli_configured() -> bool:
-    """Return whether an ``acp.agents`` entry names the Copilot CLI agent."""
-    from omnigent.onboarding.acp_auth import resolve_acp_agent
+def _acp_startup(
+    argv: list[str],
+    *,
+    path: str,
+    source: Literal["config", "default"],
+    passthrough: tuple[str, ...],
+    omnigent_mcp: bool,
+) -> HarnessStartup:
+    from omnigent.host.harness_startup import (
+        ACP_OMNIGENT_MCP_SERVER,
+        VALUE_NOT_SHOWN,
+        HarnessEnvironment,
+        HarnessStartup,
+    )
 
-    return resolve_acp_agent(_ACP_SLUG) is not None
+    command, args = argv[0], argv[1:]
+    return HarnessStartup(
+        command=command,
+        resolved_path=_resolve_executable(command, path),
+        command_source=source,
+        arg_count=len(args),
+        args=args if source == "default" else None,
+        environment=HarnessEnvironment(
+            inherit=False,
+            variables=dict.fromkeys(passthrough, VALUE_NOT_SHOWN),
+            unset=[],
+        ),
+        session_mcp_servers=[ACP_OMNIGENT_MCP_SERVER] if omnigent_mcp else [],
+    )
 
 
 def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:
@@ -127,12 +173,42 @@ def _supported_harnesses(original: Any, module: Any) -> frozenset[str]:
 def _describe(original: Callable[[str], HarnessStartup], module: Any) -> Any:
     @functools.wraps(original)
     def describe_harness_startup(harness: str) -> HarnessStartup:
-        # A configured Copilot CLI entry is an ordinary ACP agent upstream describes.
-        if harness == COPILOT_SDK_HARNESS or (
-            harness == COPILOT_ACP_HARNESS and not _copilot_cli_configured()
-        ):
+        from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
+        from omnigent.host.harness_startup import ACP_HARNESS_PREFIX, canonicalize_harness
+
+        if not harness.startswith(ACP_HARNESS_PREFIX):
+            harness = canonicalize_harness(harness) or harness
+        if harness == COPILOT_SDK_HARNESS:
             return describe_copilot_startup(harness)
-        return original(harness)
+        if harness in ACP_CLI_HARNESSES:
+            row = ACP_CLI_HARNESSES[harness]
+            argv = [row.binary, *row.args]
+            source = "default"
+        elif harness.startswith(ACP_HARNESS_PREFIX):
+            from omnigent import _platform
+            from omnigent.native.shell import split_command
+            from omnigent.onboarding.acp_auth import resolve_acp_agent
+
+            slug = harness.removeprefix(ACP_HARNESS_PREFIX)
+            row = resolve_acp_agent(slug) if slug else None
+            if row is None and harness == COPILOT_ACP_HARNESS:
+                return describe_copilot_startup(harness)
+            if row is None:
+                raise ValueError(_UNSUPPORTED_MESSAGE)
+            argv = split_command(row.command, windows=_platform.IS_WINDOWS)
+            if not argv:
+                raise ValueError(_UNSUPPORTED_MESSAGE)
+            source = "config"
+        else:
+            return original(harness)
+        env = _runner_env()
+        return _acp_startup(
+            argv,
+            path=env.get("PATH", os.defpath),
+            source=source,
+            passthrough=row.env_passthrough,
+            omnigent_mcp=row.omnigent_mcp,
+        )
 
     return describe_harness_startup
 
@@ -152,6 +228,15 @@ def _route_canonicalize(original: Callable[[str], str | None], module: Any) -> A
 register(
     Patch(
         "omnigent.host.harness_startup",
+        "HarnessStartup",
+        _startup_model,
+        "a64c8476dfd355b5",
+        "withhold configured ACP arguments from startup reports",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.harness_startup",
         "SUPPORTED_HARNESSES",
         _supported_harnesses,
         None,
@@ -163,8 +248,8 @@ register(
         "omnigent.host.harness_startup",
         "describe_harness_startup",
         _describe,
-        "7050e5ff0e8328a9",
-        "describe Copilot launch settings instead of raising for the Copilot harnesses",
+        "a929259acf21ccf7",
+        "describe ACP and Copilot SDK launch settings",
     )
 )
 register(
@@ -174,5 +259,16 @@ register(
         _route_canonicalize,
         "bbe3e3fff437b4e0",
         "keep the acp:copilot-cli agent slug through the launch-settings route",
+    )
+)
+
+register(
+    Patch(
+        "omnigent.host.harness_startup",
+        "launch_settings_supported",
+        lambda _original, _module: launch_settings_supported,
+        None,
+        "accept native, builtin and configured ACP launch settings",
+        create=True,
     )
 )

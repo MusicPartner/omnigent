@@ -371,11 +371,28 @@ def test_mcp_wrapper_keeps_other_families_when_the_cli_fails(
     monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
     cli({("mcp", "list"): HANG})
 
-    assert wrapped(include_copilot=True) == upstream
+    assert wrapped("copilot") == upstream
 
     cli(_healthy_outputs())
-    names = [summary["name"] for summary in wrapped(include_copilot=True)]
+    names = [summary["name"] for summary in wrapped("copilot")]
     assert names == ["claude-one", "docs-http", "notes-stdio", "plugin-http"]
+
+
+def test_inventory_caches_only_requested_opt_in_families(monkeypatch):
+    scans = []
+    monkeypatch.setattr(
+        mcp_inventory, "configured_mcp_servers", lambda: scans.append("base") or []
+    )
+    monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
+    monkeypatch.setattr(inventory, "copilot_mcp_servers", lambda _: scans.append("copilot") or [])
+    cache = mcp_inventory.HostMcpInventory()
+    cache.discover()
+    cache.discover("other")
+    assert scans == ["base"]
+    cache.discover("other", "copilot")
+    cache.discover("copilot")
+    cache.discover()
+    assert scans == ["base", "base", "copilot"]
 
 
 def test_probe_and_toggle_paths_never_start_the_copilot_cli(

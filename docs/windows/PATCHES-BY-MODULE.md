@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-398 patches on 158 upstream modules.
+408 patches on 159 upstream modules.
 
 ## `omnigent._platform`
 
@@ -416,8 +416,10 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `HarnessStartup` | `harness_startup_copilot.py` | withhold configured ACP arguments from startup reports |
 | `SUPPORTED_HARNESSES` | `harness_startup_copilot.py` | let the launch-settings route and host accept the Copilot harnesses |
-| `describe_harness_startup` | `harness_startup_copilot.py` | describe Copilot launch settings instead of raising for the Copilot harnesses |
+| `describe_harness_startup` | `harness_startup_copilot.py` | describe ACP and Copilot SDK launch settings |
+| `launch_settings_supported` | `harness_startup_copilot.py` | accept native, builtin and configured ACP launch settings |
 
 ## `omnigent.host.local_server`
 
@@ -437,6 +439,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `OPT_IN_FAMILIES` | `copilot_inventory.py` | cache Copilot inventory separately when requested |
 | `discover_mcp_servers` | `copilot_inventory.py` | list the Copilot CLI's user MCP servers in the inventory list |
 
 ## `omnigent.host.plugins`
@@ -513,6 +516,10 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `AcpExecutor._build_spawn_env` | `acp_copilot_policy.py` | ask for every Copilot CLI tool call so each one reaches TOOL_CALL policies |
 | `AcpExecutor.run_turn` | `acp_copilot_policy.py` | stop a Copilot turn whose policy hook file the agent deleted or changed |
 | `AcpExecutor._decide_permission` | `acp_copilot_policy.py` | name a hook-forced Copilot request plainly and let policy settle read-only calls |
+| `AcpExecutor.__init__` | `copilot_acp_effort.py` | scope effort state to Copilot CLI executors |
+| `AcpExecutor._reset_session_state` | `copilot_acp_effort.py` | forget effort defaults on session reset |
+| `AcpExecutor._note_config_options` | `copilot_acp_effort.py` | track the model's advertised effort levels |
+| `AcpExecutor._turn_options` | `copilot_acp_effort.py` | select Copilot effort after the model switch |
 | `AcpExecutor._session_mcp_servers` | `acp_question.py` | serve the ask_user_question tool on the Omnigent MCP relay |
 | `AcpExecutor._ask_user` | `acp_question.py` | allow the question tool's permission request without an approval card |
 | `AcpExecutor._ask_question_handler` | `acp_question.py` | receive the adapter's question-card bridge |
@@ -1039,6 +1046,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `canonicalize_harness` | `harness_startup_copilot.py` | keep the acp:copilot-cli agent slug through the launch-settings route |
+
+## `omnigent.server.routes.harnesses`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `EFFORT_FAMILIES` | `copilot_acp_effort.py` | advertise the Copilot effort family even without a server-local picker row |
 
 ## `omnigent.server.routes.sessions`
 

@@ -10,6 +10,8 @@ from omnigent.harness_plugins import harness_catalog, harness_setup_steps_by_spe
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 
+EFFORT_FAMILIES: tuple[tuple[str, str], ...] = ()
+
 
 def create_harnesses_router(*, auth_provider: AuthProvider | None = None) -> APIRouter:
     """Build the router for ``GET /v1/harnesses``."""
@@ -27,8 +29,7 @@ def create_harnesses_router(*, auth_provider: AuthProvider | None = None) -> API
         return {
             "data": harness_catalog(),
             "setup_steps": harness_setup_steps_by_spelling(),
-            # A runner can host Copilot CLI without a server-local picker row.
-            "effort_families": {"acp:copilot-cli": "copilot-acp"},
+            "effort_families": dict(EFFORT_FAMILIES),
         }
 
     return router
