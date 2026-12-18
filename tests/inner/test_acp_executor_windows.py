@@ -136,9 +136,23 @@ async def test_operator_passthrough_reaches_spawned_agent(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [None, "in_progress", "completed", "failed"])
+@pytest.mark.parametrize(
+    ("initial_status", "final_status", "finishes"),
+    [
+        (None, None, False),
+        ("in_progress", "completed", True),
+        ("in_progress", "completed", False),
+        ("in_progress", "failed", False),
+        ("completed", None, False),
+        ("failed", None, False),
+        ("in_progress", None, False),
+    ],
+)
 async def test_prompt_idle_timeout_respects_open_tool_calls(
-    monkeypatch: pytest.MonkeyPatch, status: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    initial_status: str | None,
+    final_status: str | None,
+    finishes: bool,
 ) -> None:
     idle_timeout = 0.1
     monkeypatch.setattr(acp_executor, "_PROMPT_TIMEOUT_SECONDS", idle_timeout)
@@ -161,17 +175,17 @@ async def test_prompt_idle_timeout_respects_open_tool_calls(
 
     async def send(prompt: dict) -> None:
         nonlocal finish_timer
-        if status is not None:
-            update("tool_call", "in_progress")
-        if status in {"completed", "failed"}:
-            update("tool_call_update", status)
-        elif status == "in_progress":
+        if initial_status is not None:
+            update("tool_call", initial_status)
+        if finishes:
 
             def finish() -> None:
                 update("tool_call_update", "completed")
                 executor._pending.pop(prompt["id"]).set_result({"result": {}})
 
             finish_timer = asyncio.get_running_loop().call_later(idle_timeout * 3, finish)
+        elif final_status is not None:
+            update("tool_call_update", final_status)
 
     monkeypatch.setattr(executor, "_send", send)
     try:
@@ -180,8 +194,9 @@ async def test_prompt_idle_timeout_respects_open_tool_calls(
     finally:
         if finish_timer is not None:
             finish_timer.cancel()
-    if status == "in_progress":
+    if finishes:
         assert isinstance(events[-1], TurnComplete)
     else:
         assert isinstance(events[-1], ExecutorError)
         assert events[-1].message == "Timeout waiting for ACP response"
+    assert bool(executor._tool_names) == (initial_status == "in_progress" and final_status is None)
