@@ -175,7 +175,7 @@ def prepare_spawn_env(
     :param environ: The runner's environment; ``None`` reads :data:`os.environ`.
     :returns: The hook file when every tool call asks (``OMNIGENT_ACP_ASK_ALL`` set),
         else ``None``.
-    :raises HookUnavailableError: The setting is on but the hook file cannot be written.
+    :raises HookUnavailableError: The setting is on but the evaluator or hook is unavailable.
     """
     source = os.environ if environ is None else environ
     if COPILOT_HOME_ENV not in env and source.get(COPILOT_HOME_ENV):
@@ -185,7 +185,9 @@ def prepare_spawn_env(
         remove_hook_file(home)
         return None
     if not has_policies:
-        return None
+        raise HookUnavailableError(
+            "Cannot launch Copilot CLI: acp_policy.all_tools requires a policy evaluator."
+        )
     path = ensure_hook_file(home)
     if path is None:
         raise HookUnavailableError(
