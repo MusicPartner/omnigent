@@ -442,6 +442,7 @@ jobs:
           tests/inner/test_codex_sdk_question.py
           tests/inner/test_codex_sdk_async_question.py
           tests/inner/test_codex_sdk_thread_question_config.py
+          tests/inner/test_codex_sdk_usage.py
           tests/inner/test_acp_question_tool.py
           tests/runner/test_turn_cancel_log.py
           tests/runtime/test_fork_changes_panel_paths.py
@@ -1044,6 +1045,7 @@ jobs:
           tests/inner/test_codex_sdk_question.py
           tests/inner/test_codex_sdk_async_question.py
           tests/inner/test_codex_sdk_thread_question_config.py
+          tests/inner/test_codex_sdk_usage.py
           tests/inner/test_acp_question_tool.py
           tests/runner/test_turn_cancel_log.py
           tests/runtime/test_fork_changes_panel_paths.py

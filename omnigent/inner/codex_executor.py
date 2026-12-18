@@ -4225,19 +4225,32 @@ class _CodexAppServerSession:
             )
         return formatted
 
+    def _record_turn_usage(self, params: CodexParams, model: str | None) -> None:
+        total_raw = _extract_codex_thread_total_usage(params)
+        if total_raw is not None:
+            self._thread_usage_total_raw = total_raw
+            self._last_turn_usage = _codex_turn_usage_from_totals(
+                total_raw, self._thread_usage_baseline_raw, model
+            )
+        else:
+            self._last_turn_usage = _extract_codex_last_turn_usage(params, model)
+        # Context occupancy reflects the latest request, not the cumulative total.
+        if self._last_turn_usage is not None:
+            context_tokens = _extract_codex_context_tokens(params)
+            if context_tokens is not None:
+                self._last_turn_usage["context_tokens"] = context_tokens
+
     async def _drain_turn_completed_tail(
         self,
         *,
         active_turn_id: str,
         message_buffers: dict[str, str],
         final_response: str,
+        model: str | None,
     ) -> str:
-        """Collect a trailing final-answer item that arrives after ``turn/completed``.
+        """Collect trailing usage after the final answer, or late text after turn completion.
 
-        Some Codex app-server turns emit ``turn/completed`` slightly before the
-        terminal ``item/completed`` with ``phase="final_answer"``. Drain a
-        short tail window so we don't lock in ``response=""`` when the final
-        assistant item is still in flight.
+        :param model: Model to attribute trailing usage to.
 
         :param active_turn_id: The current turn id.
         :param message_buffers: Accumulated delta text keyed by item id.
@@ -4267,6 +4280,14 @@ class _CodexAppServerSession:
                 and event_turn_id != active_turn_id
             ):
                 continue
+            if message.get("method") == "thread/tokenUsage/updated":
+                self._record_turn_usage(params, model)
+                continue
+            if (
+                message.get("method") == "turn/completed"
+                and params.get("turn", {}).get("id") == active_turn_id
+            ):
+                return final_response
             if message.get("method") == "item/agentMessage/delta":
                 item_id = params.get("itemId")
                 delta = params.get("delta")
@@ -4846,6 +4867,12 @@ class _CodexAppServerSession:
                         if phase == "final_answer" or phase is None:
                             final_response = completed_text
                         if phase == "final_answer":
+                            await self._drain_turn_completed_tail(
+                                active_turn_id=active_turn_id,
+                                message_buffers=message_buffers,
+                                final_response=final_response,
+                                model=model,
+                            )
                             if await _start_answer_turn():
                                 continue
                             # Diagnostic: log response head + turn id so
@@ -4869,24 +4896,7 @@ class _CodexAppServerSession:
                         continue
 
                 if method == "thread/tokenUsage/updated":
-                    total_raw = _extract_codex_thread_total_usage(params)
-                    if total_raw is not None:
-                        self._thread_usage_total_raw = total_raw
-                        self._last_turn_usage = _codex_turn_usage_from_totals(
-                            total_raw, self._thread_usage_baseline_raw, model
-                        )
-                    else:
-                        # No cumulative breakdown — fall back to the newest
-                        # request's ``last`` (under-reports multi-request turns).
-                        self._last_turn_usage = _extract_codex_last_turn_usage(params, model)
-                    # context_tokens is window fill: a snapshot of the latest
-                    # request from ``last``, carried alongside the billing
-                    # figures so the occupancy meter reads it rather than the
-                    # summable ``total_tokens``.
-                    if self._last_turn_usage is not None:
-                        context_tokens = _extract_codex_context_tokens(params)
-                        if context_tokens is not None:
-                            self._last_turn_usage["context_tokens"] = context_tokens
+                    self._record_turn_usage(params, model)
                     continue
 
                 if method == "turn/completed":
@@ -4916,6 +4926,7 @@ class _CodexAppServerSession:
                             active_turn_id=active_turn_id,
                             message_buffers=message_buffers,
                             final_response=final_response,
+                            model=model,
                         )
                     if await _start_answer_turn(
                         interrupted=_codex_turn_status(turn) == "interrupted"
