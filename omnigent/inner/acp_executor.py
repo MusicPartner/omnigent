@@ -174,7 +174,7 @@ _AGENT_METHOD_SET_MODEL = "session/set_model"
 _TOOL_STATUS_COMPLETED = "completed"
 _TOOL_STATUS_FAILED = "failed"
 
-# Idle timeout for a prompt turn with no open tool calls, in seconds.
+# Prompt idle timeout in seconds (six times as long with an open tool call).
 # Some ACP agents stay silent while an external interaction is pending, so
 # this is configurable. Parsing is import-time and fail-loud: a malformed,
 # non-positive, or non-finite value aborts the ACP child at startup.
@@ -1657,8 +1657,9 @@ class AcpExecutor(Executor):
             raw_input = update.get("rawInput")
             args = raw_input if isinstance(raw_input, dict) else {}
             if isinstance(call_id, str) and call_id:
-                self._tool_names[call_id] = str(name)
-                self._tool_inputs[call_id] = args
+                if update.get("status") not in (_TOOL_STATUS_COMPLETED, _TOOL_STATUS_FAILED):
+                    self._tool_names[call_id] = str(name)
+                    self._tool_inputs[call_id] = args
                 metadata: _AcpJsonObject = {"call_id": call_id}
                 # An agent-native tool ran inside the agent's own loop and never
                 # round-trips Omnigent dispatch. Leaving its id in the correlation
@@ -2085,12 +2086,13 @@ class AcpExecutor(Executor):
             }
         )
 
-        deadline = loop.time() + _PROMPT_TIMEOUT_SECONDS
+        last_activity = loop.time()
         accumulated_text: list[str] = []
 
         while True:
-            # Keep polling for the prompt response even if an open tool is silent.
-            remaining = 2.0 if self._tool_names else deadline - loop.time()
+            # Allow quiet tools more time, but bound the wait for a silent agent.
+            idle_timeout = _PROMPT_TIMEOUT_SECONDS * (6 if self._tool_names else 1)
+            remaining = last_activity + idle_timeout - loop.time()
             if remaining <= 0:
                 yield ExecutorError(message="Timeout waiting for ACP response", retryable=True)
                 return
@@ -2140,8 +2142,7 @@ class AcpExecutor(Executor):
                 # routes through policy + elicitation. Blocks while the human decides.
                 await self._respond_to_agent_request(notification)
 
-            # Inbound message = progress; reset the idle deadline.
-            deadline = loop.time() + _PROMPT_TIMEOUT_SECONDS
+            last_activity = loop.time()
 
     async def interrupt_session(self, session_key: str) -> bool:  # noqa: ARG002 — one ACP session per process
         """Abort the running turn via the ACP ``session/cancel`` notification.
