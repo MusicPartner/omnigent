@@ -74,7 +74,11 @@ export function useDeleteManagedConnection() {
 
 /** List what a saved connection's gateway serves (an explicit, read-only action). */
 export function useDiscoverModels() {
-  return useMutation({ mutationFn: (id: string) => discoverManagedConnectionModels(id) });
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => discoverManagedConnectionModels(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: MANAGED_CONNECTIONS_KEY }),
+  });
 }
 
 /** Send one test prompt to one model (an explicit, confirmed action that may cost tokens). */

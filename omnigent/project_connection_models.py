@@ -45,8 +45,7 @@ def managed_model_ids(
 ) -> list[str]:
     """The model ids a managed connection offers *family*, default first.
 
-    Configured models, else the automatic pick for that harness (retried here
-    when the gateway was unreachable at save time). Empty when the service is
+    Reads only the cached catalog and saved overrides. Empty when the service is
     off, the connection is gone or offers the harness no model.
 
     :param managed_connections: The ``ManagedConnections`` service, or ``None``.
@@ -55,13 +54,13 @@ def managed_model_ids(
     :param family: The harness family, e.g. ``"codex"``.
     """
     connection = (
-        managed_connections.ensure_auto_models(connection_id, user_id=user_id)
+        managed_connections.get(connection_id, user_id=user_id)
         if managed_connections is not None
         else None
     )
     if connection is None:
         return []
-    offered = models_for_family(connection.models, family)
+    offered = models_for_family(connection.effective_models(), family)
     ids = [str(model["id"]) for model in offered if model.get("id")]
     default = default_model_for(offered, family)
     return list(dict.fromkeys([str(default["id"]), *ids] if default else ids))

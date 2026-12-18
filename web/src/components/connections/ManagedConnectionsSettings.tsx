@@ -341,6 +341,20 @@ function ManagedConnectionForm({
               emptyLabel="Pick at least one"
             />
           </Row>
+          <Row
+            label="Limit to saved models"
+            hint="For selected harnesses, a saved selection replaces the gateway list. Otherwise saved models override matching gateway entries."
+            htmlFor="mc-allowlists"
+          >
+            <HarnessMultiSelect
+              id="mc-allowlists"
+              options={draft.harnesses}
+              value={draft.harnesses.filter(
+                (f) => !draft.modelAllowlists || draft.modelAllowlists.includes(f),
+              )}
+              onChange={(families) => set("modelAllowlists", families)}
+            />
+          </Row>
           {canShare && !connection && (
             <label className="flex items-center justify-between gap-4">
               <span className="flex flex-col">
@@ -472,7 +486,11 @@ function ConnectionRow({
   const autoWarning = autoModelWarning(connection, "list");
   // The keys are masked on the edit form, which labels each one; the list shows what they do.
   return (
-    <li className="flex items-start gap-4 py-3" data-testid={`managed-connection-${connection.id}`}>
+    <li
+      id={`connection-${connection.id}`}
+      className="flex items-start gap-4 py-3"
+      data-testid={`managed-connection-${connection.id}`}
+    >
       <div className="flex min-w-0 flex-1 basis-0 flex-col">
         <span className="flex flex-wrap items-center gap-2 font-medium text-ui">
           {connection.name}
