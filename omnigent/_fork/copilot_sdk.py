@@ -81,20 +81,30 @@ def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[s
     return {"providers": [named], "models": models, "default_provider": _BYOK_PROVIDER_NAME}
 
 
-def _image_attachments(message: Message) -> list[Attachment]:
+def _image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment]:
+    """Attach user images from the same turns the prompt is replaying."""
+    from omnigent.inner.copilot_executor import _latest_user_message
     from omnigent.llms.adapters._content import parse_data_uri
 
-    content = message.get("content")
-    if not isinstance(content, list):
-        return []
+    user_messages = (
+        (message for message in messages if message.get("role") == "user")
+        if cold
+        else (_latest_user_message(messages),)
+    )
     attachments: list[Attachment] = []
-    for part in content:
-        if not isinstance(part, dict) or part.get("type") != "input_image":
+    for message in user_messages:
+        content = message.get("content")
+        if not isinstance(content, list):
             continue
-        url = part.get("image_url")
-        image = parse_data_uri(url) if isinstance(url, str) else None
-        if image and image.data and image.media_type.startswith("image/"):
-            attachments.append({"type": "blob", "data": image.data, "mimeType": image.media_type})
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "input_image":
+                continue
+            url = part.get("image_url")
+            image = parse_data_uri(url) if isinstance(url, str) else None
+            if image and image.data and image.media_type.startswith("image/"):
+                attachments.append(
+                    {"type": "blob", "data": image.data, "mimeType": image.media_type}
+                )
     return attachments
 
 
@@ -244,7 +254,11 @@ for _attr, _callback, _reason in (
         _with_byok_provider,
         "route SDK sessions through the selected BYOK model",
     ),
-    ("_image_attachments", _image_attachments, "send inline images as SDK blob attachments"),
+    (
+        "_image_attachments",
+        _image_attachments,
+        "attach inline user images on send and cold replay",
+    ),
     (
         "CopilotExecutor._decide_permission",
         _decide_permission,
