@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import importlib
+import shlex
 from typing import Any
 
 import pytest
@@ -331,6 +332,8 @@ def test_codex_patch_paths(path: str, expected: str) -> None:
     assert _strictest_verdict("PowerShell", command)[0] == "ALLOW"
     for event in (
         _event("PowerShell", command=command),
+        _event("PowerShell", command=f"$unused=1; {command}"),
+        _event("Bash", command=command),
         _event("apply_patch", changes=[{"path": path, "kind": {"type": "update"}}]),
         _event("apply_patch", input=patch),
     ):
@@ -550,7 +553,39 @@ def _strictest_verdict(tool: str, command: str) -> tuple[str, list[str]]:
         ("PowerShell", "if ($ok) { $p = 'git' }; & $p status", "ASK"),
         ("PowerShell", "$p = $(Get-Command git); & $p status", "ASK"),
         ("PowerShell", "$p = git; & $p status", "ASK"),
+        ("PowerShell", "& $p status; $p='git'", "ASK"),
+        ("PowerShell", "$p='git'; if($x){$p='python'}; & $p status", "ASK"),
+        ("PowerShell", "$p='git'; $p=Get-Tool; & $p status", "ASK"),
+        ("PowerShell", "$p='git'; $P += '.exe'; & $p status", "ASK"),
+        ("PowerShell", "$p='git'; foreach($p in 'python'){ & $p status }", "ASK"),
+        ("PowerShell", "$p='git'; for($p='python'; $ok; $ok=$false){ & $p status }", "ASK"),
+        ("PowerShell", "$p='git'; Set-Variable p 'python'; & $p status", "ASK"),
+        ("PowerShell", "$p='git'; New-Variable p 'python' -Force; & $p status", "ASK"),
+        ("PowerShell", "$p='git'; Write-Output python -OutVariable +p; & $p status", "ASK"),
+        ("PowerShell", "$p='git'; ${local:P}='python'; & $p status", "ASK"),
+        ("PowerShell", "$a=@('a.py'); $a+= 'b.py'; git add -- @a", "ASK"),
         ("PowerShell", "& $env:RUNNER status", "ASK"),
+        ("PowerShell", "$files=@('a.py','b.py'); ruff format @files; git add -- @files", "ALLOW"),
+        ("PowerShell", "git rev-parse HEAD '@{u}'", "ALLOW"),
+        ("PowerShell", 'git commit -m "@mention fix"', "ALLOW"),
+        (
+            "PowerShell",
+            "$b='work'; foreach($t in 'base','branch'){ "
+            r'& "$b\venv-$t\Scripts\python.exe" -m pytest x }',
+            "ALLOW",
+        ),
+        ("PowerShell", r'& "$b\git.exe" push --force', "DENY"),
+        ("PowerShell", "$s='work'; $zip=Join-Path $s 'base.tar'; Remove-Item $zip", "ASK"),
+        ("PowerShell", "$zip='base.tar'; Remove-Item -LiteralPath ${ZIP}", "ALLOW"),
+        ("PowerShell", r"$p='C:\Windows'; Remove-Item -Recurse $p", "DENY"),
+        ("PowerShell", "git rev-parse HEAD @{u}", "ASK"),
+        ("PowerShell", "git rev-parse HEAD@{1}", "ASK"),
+        ("PowerShell", "git status $(Get-Ref)", "ASK"),
+        ("PowerShell", 'gh pr comment --body "note $(Get-Note)"', "ASK"),
+        ("PowerShell", 'Remove-Item "dir/$(Get-Name)"', "ASK"),
+        ("PowerShell", "$files=Get-Files; git add -- @files", "ASK"),
+        ("PowerShell", "$other=1; $p='git'; & $p push --force", "DENY"),
+        ("PowerShell", "$a='push','--force'; git @a", "DENY"),
         # Bash: a variable set to a literal earlier in the same command is known.
         ("Bash", 'R="D:/work/repo"; "$R/.venv/Scripts/python.exe" -m pytest -q', "ALLOW"),
         # A Bash variable head is left to the upstream policy, as on Linux.
@@ -657,6 +692,17 @@ def test_blast_radius_treats_a_subexpression_path_like_a_variable(
             ["gci x -Recurse", "get-pref", "rm -rf x"],
         ),
         ("cd $(Resolve-Path ..)", ["resolve-path ..", "cd '$(...)'"]),
+        (
+            "$files=@('a.py','b.py'); ruff format @files; git add -- @FILES",
+            ["ruff format @files", "git add -- a.py b.py"],
+        ),
+        ("$files='a.py','b.py'; Remove-Item -LiteralPath $files", ["rm a.py b.py"]),
+        (
+            "$files=@('a''b.py',\n'c.py') # staged files\ngit add -- @files",
+            [shlex.join(["git", "add", "--", "a'b.py", "c.py"])],
+        ),
+        ("$message='git push --force'; git status", ["git status"]),
+        ("gh pr comment --body '@user'", ["gh pr comment --body @user"]),
         ("(Get-ChildItem x) | Remove-Item -Recurse", ["get-childitem x", "rm -rf x"]),
     ],
 )

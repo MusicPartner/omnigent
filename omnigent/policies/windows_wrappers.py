@@ -23,7 +23,6 @@ from omnigent.policies.windows_host_dialect import (
     os_shell_runs_powershell,
 )
 from omnigent.policies.windows_shell import (
-    POWERSHELL_LITERAL_PROGRAM,
     WINDOWS_SHELL_TOOLS,
     ShellAnalysis,
     analyze_command,
@@ -119,17 +118,29 @@ def _is_patch_tool(name: str) -> bool:
     return name.lower() in _PATCH_TOOL_NAMES
 
 
-def _shell_patch_text(arguments: Mapping[str, Any]) -> str | None:  # type: ignore[explicit-any]
+# The patch guard has historically recognised this spelling on non-PowerShell tools too.
+_LEGACY_PATCH_PROGRAM = re.compile(
+    r"\s*\$(?P<name>[a-z_]\w*)[ \t]*=[ \t]*(?P<quote>['\"])(?P<path>[\w.:/\\ -]+)(?P=quote)"
+    r'[ \t]*(?:;|\r?\n)\s*&\s*(?P<quoted>"?)\$(?:\{(?P=name)\}|(?P=name))(?P=quoted)(?=\s|;|$)',
+    re.I | re.ASCII,
+)
+
+
+def _shell_patch_text(arguments: Mapping[str, Any], *, powershell: bool) -> str | None:  # type: ignore[explicit-any]
     """Return the text of a shell call that runs ``apply_patch``, or ``None``."""
     command = shell_command(arguments)
     if command is None:
         return None
     parts = [command] if isinstance(command, str) else command
+    if any(_SHELL_PATCH_HEAD.search(part) for part in parts):
+        return "\n".join(parts)
+    if powershell:
+        statements = analyze_command(command, powershell=True).commands
+        if any(_is_patch_tool(statement.partition(" ")[0]) for statement in statements):
+            return "\n".join(parts)
     for part in parts:
-        program = POWERSHELL_LITERAL_PROGRAM.match(part)
-        if _SHELL_PATCH_HEAD.search(part) or (
-            program and _SHELL_PATCH_HEAD.fullmatch(ntpath.basename(program["path"]))
-        ):
+        program = _LEGACY_PATCH_PROGRAM.match(part)
+        if program and _SHELL_PATCH_HEAD.fullmatch(ntpath.basename(program["path"])):
             return "\n".join(parts)
     return None
 
@@ -142,7 +153,10 @@ def _patch_write_events(event: Mapping[str, Any]) -> list[_Event] | None:  # typ
     if _is_patch_tool(call[0]):
         paths = patch_paths(call[1])
     elif call[0] in SHELL_TOOLS | WINDOWS_SHELL_TOOLS:
-        text = _shell_patch_text(call[1])
+        powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or (
+            call[0] == OS_SHELL_TOOL and os_shell_runs_powershell(event)
+        )
+        text = _shell_patch_text(call[1], powershell=powershell)
         if text is None:
             return None
         paths = list(dict.fromkeys(m.group("path") for m in _PATCH_PATH_LINE.finditer(text)))

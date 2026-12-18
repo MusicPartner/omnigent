@@ -128,15 +128,35 @@ _ROBOCOPY_PURGE = frozenset({"/mir", "/purge"})
 _ROBOCOPY_MOVE = frozenset({"/move", "/mov"})
 # PowerShell assignment operators: ``=``, ``+=``, ``??=`` and friends.
 _POWERSHELL_ASSIGNMENT = re.compile(r"^(?:[-+*/%]|\?\?)?=")
-# Before tokenization, distinguish a quoted literal from an assignment that runs a command.
-POWERSHELL_LITERAL_PROGRAM = re.compile(
-    r"\s*\$(?P<name>[a-z_]\w*)[ \t]*=[ \t]*(?P<quote>['\"])(?P<path>[\w.:/\\ -]+)(?P=quote)"
-    r'[ \t]*(?:;|\r?\n)\s*&\s*(?P<quoted>"?)\$(?:\{(?P=name)\}|(?P=name))(?P=quoted)(?=\s|;|$)',
-    re.I | re.ASCII,
-)
 # A literal value that a later statement may use as its command: no expansion or substitution.
 _LITERAL_VALUE = re.compile(r"^[^$`]*$")
-_VARIABLE_HEAD = re.compile(r"^\$(?:\{(?P<braced>[\w:]+)\}|(?P<plain>[\w:]+))")
+_VARIABLE_REFERENCE = r"\$(?:\{(?P<braced>[\w:]+)\}|(?P<plain>[\w:]+))"
+_VARIABLE_HEAD = re.compile(_VARIABLE_REFERENCE)
+_SPLAT = re.compile(r"@[A-Za-z_]\w*")
+_PS_QUOTED_LITERAL = r"""(?:'(?:[^'$`]|'')*'|"(?:[^"$`]|"")*")"""
+_PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
+_PS_LITERAL_ASSIGNMENT = re.compile(
+    rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_LIST}\s*\)|{_PS_LITERAL_LIST})"
+    r"(?=[ \t]*(?:[;\r\n}]|$)|[ \t]+#)"
+)
+_PS_LITERAL_ELEMENT = re.compile(_PS_QUOTED_LITERAL)
+_PS_LITERAL_SCAN = re.compile(
+    r"""(?P<comment>(?<![^\s;|&(){}])(?:<\#[\s\S]*?(?:\#>|\Z)|\#[^\n]*))"""
+    rf"""|(?P<quoted>'(?:[^']|'')*'|"(?:[^"`]|`[\s\S]|"")*")"""
+    rf"|{_VARIABLE_REFERENCE}|{_SPLAT.pattern}|`(?:\r?\n|[\s\S])|[;\n(){{}}\[\]]"
+)
+_PS_OTHER_WRITE = re.compile(
+    rf"(?:[ \t]*,[ \t]*{_VARIABLE_REFERENCE})*[ \t]*"
+    r"(?:\bin\b|\+\+|--|(?:[-+*/%]|\?\?)?=(?!=)|\[|\.(?!\.))",
+    re.I,
+)
+_PS_INDIRECT_WRITE = re.compile(
+    r"(?<![\w-])(?:set-variable|new-variable|clear-variable|remove-variable|"
+    r"sv|set|nv|clv|rv|(?:set|clear|new|remove)-item\s+['\"]?variable:)\b"
+    r"|(?<!\w)-(?:ov|outv\w*|pv|pipelinev\w*|ev|errorv\w*|wv|warningv\w*|iv|informationv\w*)\b",
+    re.I,
+)
+_PowerShellLiterals = dict[str, str | tuple[str, ...]]
 _ENVIRONMENT_REFERENCE = re.compile(
     r"%(?P<percent>[^%\s]+)%|\$\{?env:(?P<powershell>[A-Za-z_][A-Za-z0-9_()]*)\}?",
     re.I,
@@ -347,8 +367,16 @@ class _Suspended:
     called: bool
 
 
+class _Splat(str):
+    """An unquoted PowerShell ``@name`` argument."""
+
+
+class _ComputedArgument(str):
+    """A PowerShell argument containing a subexpression or hashtable syntax."""
+
+
 def _split_with_pipes(
-    text: str, *, escape: str, embedded: list[str] | None = None
+    text: str, *, escape: str, embedded: list[str] | None = None, powershell: bool = False
 ) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
     and statements that follow a single ``&`` (PowerShell's call operator).
@@ -366,7 +394,7 @@ def _split_with_pipes(
     called = False
     tokens: list[str] = []
     word: list[str] = []
-    in_word = False
+    in_word = quoted_word = computed_word = False
     in_braced_variable = False
     quote: str | None = None
     single_quotes = escape == _POWERSHELL_ESCAPE
@@ -374,11 +402,16 @@ def _split_with_pipes(
     open_brackets: list[_Suspended | None] = []
 
     def flush_word() -> None:
-        nonlocal in_word
+        nonlocal in_word, quoted_word, computed_word
         if in_word:
-            tokens.append("".join(word))
+            token = "".join(word)
+            if powershell and computed_word:
+                token = _ComputedArgument(token)
+            elif powershell and not quoted_word and _SPLAT.fullmatch(token):
+                token = _Splat(token)
+            tokens.append(token)
             word.clear()
-            in_word = False
+            in_word = quoted_word = computed_word = False
 
     def flush_statement() -> None:
         nonlocal receives_pipe, called
@@ -392,7 +425,7 @@ def _split_with_pipes(
 
     def close_bracket() -> None:
         """Close the innermost ``(``, resuming its paused statement if it has one."""
-        nonlocal tokens, word, in_word, receives_pipe, called
+        nonlocal tokens, word, in_word, computed_word, receives_pipe, called
         flush_statement()
         suspended = open_brackets.pop()
         if suspended is None:
@@ -400,7 +433,7 @@ def _split_with_pipes(
         tokens, word = suspended.tokens, suspended.word
         receives_pipe, called = suspended.receives_pipe, suspended.called
         word.append(_SUBEXPRESSION)
-        in_word = True
+        in_word = computed_word = True
 
     index = 0
     while index < len(text):
@@ -414,6 +447,7 @@ def _split_with_pipes(
                 if embedded is not None:
                     embedded.append(text[index + 2 : end])
                 word.append(text[index : end + 1])
+                computed_word = True
                 index = end
             elif char == escape and quote == '"' and following:
                 word.append(following)
@@ -422,11 +456,11 @@ def _split_with_pipes(
                 word.append(char)
         elif char == '"' or (char == "'" and single_quotes):
             quote = char
-            in_word = True
+            in_word = quoted_word = True
         elif char == escape and following:
             if following != "\n":
                 word.append(following)
-                in_word = True
+                in_word = quoted_word = True
             index += 1
         elif char == "<" and following == "#" and not in_word and single_quotes:
             end = text.find("#>", index + 2)
@@ -441,17 +475,27 @@ def _split_with_pipes(
             word.append(char)
             in_braced_variable = False
         elif (
-            char == "(" and single_quotes and (tokens or called or word not in ([], ["$"], ["@"]))
+            char == "("
+            and single_quotes
+            and (tokens or called or word not in ([], ["$"], ["@"]))
+            and not (
+                powershell
+                and not (tokens or called or quoted_word)
+                and "".join(word).lower()
+                in {"if", "elseif", "foreach", "for", "while", "until", "switch"}
+            )
         ):
             # An argument subexpression: ``-Path (Join-Path ...)``, ``x,$(...)``.
             if word and word[-1] in "$@":
                 word.pop()
             open_brackets.append(_Suspended(tokens, word, receives_pipe, called))
             tokens, word = [], []
-            in_word = receives_pipe = called = False
+            in_word = receives_pipe = called = quoted_word = computed_word = False
         elif char == ")" and open_brackets:
             close_bracket()
         elif char in _UNQUOTED_BREAKS:
+            if char == "{" and word and word[-1].endswith("@") and not quoted_word:
+                computed_word = True  # ``@{u}`` and ``HEAD@{1}`` are not literal revisions.
             if char == "(":
                 open_brackets.append(None)
             if char == "(" and word == ["$"]:
@@ -489,6 +533,66 @@ def _closing_bracket(text: str, start: int) -> int:
     return len(text) - 1
 
 
+def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
+    """Collect single top-level literal assignments and mask their non-command RHS."""
+    literals: _PowerShellLiterals = {}
+    seen: set[str] = set()
+    masked: list[str] = []
+    depth = boundary = end = 0
+    indirect_write = _PS_INDIRECT_WRITE.search(text) is not None
+    for token in _PS_LITERAL_SCAN.finditer(text):
+        start = token.start()
+        if start < end or token["comment"] is not None:
+            continue
+        word = token[0]
+        if token["quoted"] is not None:
+            if word.startswith('"'):
+                indirect_write |= "$(" in word
+                seen.update(
+                    match[0].lstrip("${").rstrip("}").lower()
+                    for match in _VARIABLE_HEAD.finditer(word)
+                )
+        elif word in "({[":
+            depth += 1
+        elif word in ")}]":
+            depth -= 1
+        elif word in ";\n" and depth == 0:
+            if word == ";" or not text[boundary:start].rstrip().endswith(("|", "&")):
+                boundary = token.end()
+        elif word.startswith("`"):
+            indirect_write = True  # Escapes can hide a writer's name or split an assignment.
+        elif word.startswith("@"):
+            seen.add(word[1:].lower())
+        elif word.startswith("$"):
+            scope, _, name = (token["braced"] or token["plain"]).lower().rpartition(":")
+            at_start = not text[boundary:start].strip()
+            assignment = _PS_LITERAL_ASSIGNMENT.match(text, token.end()) if at_start else None
+            if assignment is not None:
+                value = assignment["value"]
+                elements = tuple(
+                    item[0][1:-1].replace(item[0][0] * 2, item[0][0])
+                    for item in _PS_LITERAL_ELEMENT.finditer(value)
+                )
+                if depth == 0 and not scope and name not in seen:
+                    literals[name] = (
+                        elements[0]
+                        if len(elements) == 1 and not value.startswith("@(")
+                        else elements
+                    )
+                else:
+                    literals.pop(name, None)
+                masked.extend((text[end : assignment.start("value")], "$null"))
+                end = assignment.end()
+            elif (
+                scope
+                or _PS_OTHER_WRITE.match(text, token.end())
+                or text[max(0, start - 2) : start] in ("++", "--")
+            ):
+                literals.pop(name, None)
+            seen.add(name)
+    return ({} if indirect_write else literals), "".join([*masked, text[end:]])
+
+
 def _analyze_text(
     text: str, escape: str, analysis: ShellAnalysis, depth: int, emit_all: bool = True
 ) -> None:
@@ -504,11 +608,14 @@ def _analyze_text(
                 message = reason.format(match=match.group(0).lstrip(")").rstrip("( \t"))
                 if message not in analysis.unanalysable:
                     analysis.unanalysable.append(message)
-    if powershell and (program := POWERSHELL_LITERAL_PROGRAM.match(text)):
-        text = f"& '{program['path']}'" + text[program.end() :]
+    literals = None
+    if powershell:
+        literals, text = _powershell_literals(text)
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
-    for statement in _split_with_pipes(text, escape=escape, embedded=embedded):
+    for statement in _split_with_pipes(
+        text, escape=escape, embedded=embedded, powershell=powershell
+    ):
         tokens = statement.tokens
         if escape == _CMD_ESCAPE:
             tokens = _cmd_statement(tokens)
@@ -520,8 +627,8 @@ def _analyze_text(
             tokens = _with_pipeline_targets(tokens, source, analysis)
         if statement.called and powershell:
             tokens = ["&", *tokens]  # the call operator runs what follows
-        if tokens and not _remember_literal(tokens, analysis, powershell=powershell):
-            _map_statement(tokens, analysis, depth, emit_all, powershell=powershell)
+        if tokens and (powershell or not _remember_literal(tokens, analysis)):
+            _map_statement(tokens, analysis, depth, emit_all, literals=literals)
         sources[statement.level] = tokens
     for inner in embedded:
         if powershell:
@@ -540,13 +647,9 @@ def _cmd_statement(tokens: list[str]) -> list[str]:
     return tokens
 
 
-def _remember_literal(tokens: list[str], analysis: ShellAnalysis, *, powershell: bool) -> bool:
-    """Record a POSIX statement that only assigns literals, e.g. ``R=D:/repo``.
-
-    PowerShell is excluded: without quotes ``$x = tool.exe`` runs the tool, and the
-    tokens no longer show the quotes.
-    """
-    if powershell or not all(_ASSIGNMENT.match(token) for token in tokens):
+def _remember_literal(tokens: list[str], analysis: ShellAnalysis) -> bool:
+    """Record a POSIX statement that only assigns literals, e.g. ``R=D:/repo``."""
+    if not all(_ASSIGNMENT.match(token) for token in tokens):
         return False
     for token in tokens:
         name, value = token.split("=", 1)
@@ -557,13 +660,16 @@ def _remember_literal(tokens: list[str], analysis: ShellAnalysis, *, powershell:
     return True
 
 
-def _with_literal_head(tokens: list[str], analysis: ShellAnalysis) -> list[str]:
+def _with_literal_head(
+    tokens: list[str], analysis: ShellAnalysis, literals: _PowerShellLiterals | None
+) -> list[str]:
     """Expand a leading ``$NAME`` / ``${NAME}`` the same command set to a literal."""
     match = _VARIABLE_HEAD.match(tokens[0])
     if match is None:
         return tokens
-    value = analysis.literals.get(match.group("braced") or match.group("plain"))
-    if value is None:
+    name = match["braced"] or match["plain"]
+    value = analysis.literals.get(name) if literals is None else literals.get(name.lower())
+    if not isinstance(value, str):
         return tokens
     return [value + tokens[0][match.end() :], *tokens[1:]]
 
@@ -656,8 +762,9 @@ def _map_statement(
     depth: int,
     emit_all: bool,
     *,
-    powershell: bool = False,
+    literals: _PowerShellLiterals | None = None,
 ) -> None:
+    powershell = literals is not None
     split_argv = _env_split_argv(tokens) if analysis.strip_prefixes else None
     if split_argv is not None:
         if split_argv and depth < _MAX_NESTING:
@@ -676,17 +783,17 @@ def _map_statement(
         # ``."git" push`` dot-sources the quoted name; ``.\x.ps1`` stays a path.
         invoked = True
         tokens = [tokens[0][1:], *tokens[1:]]
-    expanded = _with_literal_head(tokens, analysis)
-    # ``G=git; $G push`` reads as ``$G push`` to the upstream policies, so emit it.
-    literal_head = expanded is not tokens
-    tokens = expanded
     if powershell and not invoked and tokens[0].startswith("$"):
         # A PowerShell statement that starts with a variable is an expression, not a
         # command; only an assignment's value can run one (``$x = Remove-Item ...``).
         value = _powershell_assigned_value(tokens)
         if value:  # strictly shorter than the statement, so this recursion ends
-            _map_statement(value, analysis, depth, emit_all, powershell=True)
+            _map_statement(value, analysis, depth, emit_all, literals=literals)
         return
+    expanded = _with_literal_head(tokens, analysis, literals)
+    # ``G=git; $G push`` reads as ``$G push`` to the upstream policies, so emit it.
+    literal_head = expanded is not tokens
+    tokens = expanded
     glued = _CD_GLUED.match(tokens[0])
     if glued is not None:
         tokens = [glued.group("verb"), tokens[0][glued.end() :], *tokens[1:]]
@@ -694,16 +801,14 @@ def _map_statement(
     arguments = tokens[1:]
     if tokens[0] == "$" or not name:
         return
-    if tokens[0].startswith("$") and "=" not in tokens[0]:
-        # ``& $tool`` in PowerShell; a POSIX ``$PYTHON -m pytest`` is left to the upstream policy.
-        if powershell:
-            analysis.unanalysable.append(f"{tokens[0]} names a command that cannot be checked")
+    if powershell and "$" in name:
+        analysis.unanalysable.append(f"{tokens[0]} names a command that cannot be checked")
         return
+    if not powershell and tokens[0].startswith("$") and "=" not in tokens[0]:
+        return  # The upstream policy judges POSIX variable heads.
     has_path_head = re.search(r"[\\/]", tokens[0]) is not None
-    if powershell and name in _ARGUMENT_GATED:
-        hidden = next((a for a in arguments if a == _SUBEXPRESSION or a.startswith("@")), None)
-        if hidden is not None:
-            analysis.unanalysable.append(f"{name} gets arguments from {hidden}")
+    if literals is not None and name in _ARGUMENT_GATED:
+        arguments = _expand_splats(name, arguments, literals, analysis)
     if name in _OPAQUE_VERBS and not has_path_head:  # ``./start`` is a script, not the alias
         analysis.unanalysable.append(f"{name} runs code that cannot be analysed")
     elif powershell and name in _FOREACH_VERBS and any(map(_RISKY_METHOD.match, arguments)):
@@ -712,7 +817,7 @@ def _map_statement(
     elif name in _DISK_VERBS or (name == "format" and any(map(_DRIVE_ARGUMENT.match, arguments))):
         analysis.disk_destruction.append(" ".join(tokens))
     elif name in _REMOVE_VERBS:
-        _map_remove(name, arguments, analysis)
+        _map_remove(name, arguments, analysis, literals=literals)
     elif name in _CD_VERBS:
         _map_change_directory(name, arguments, analysis)
     elif name in _POP_VERBS:
@@ -731,6 +836,22 @@ def _map_statement(
         if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
             analysis.commands.append(shlex.join([name, *converted]))
         _map_indirect_delete(name, arguments, analysis, depth)
+
+
+def _expand_splats(
+    name: str, arguments: list[str], literals: _PowerShellLiterals, analysis: ShellAnalysis
+) -> list[str]:
+    expanded: list[str] = []
+    for argument in arguments:
+        if isinstance(argument, _Splat):
+            value = literals.get(argument[1:].lower())
+            if value is not None:
+                expanded.extend((value,) if isinstance(value, str) else value)
+                continue
+        if isinstance(argument, (_Splat, _ComputedArgument)):
+            analysis.unanalysable.append(f"{name} gets arguments from {argument}")
+        expanded.append(argument)
+    return expanded
 
 
 def _map_indirect_delete(
@@ -818,8 +939,25 @@ def _is_recursive_flag(token: str) -> bool:
     return body.isalpha() and len(body) <= 4 and "r" in body
 
 
-def _map_remove(name: str, arguments: list[str], analysis: ShellAnalysis) -> None:
+def _map_remove(
+    name: str,
+    arguments: list[str],
+    analysis: ShellAnalysis,
+    *,
+    literals: _PowerShellLiterals | None = None,
+) -> None:
     recursive, targets = _remove_arguments(name, arguments)
+    if literals is not None:
+        resolved: list[str] = []
+        for target in targets:
+            match = _VARIABLE_HEAD.fullmatch(target)
+            value = (
+                literals.get((match["braced"] or match["plain"]).lower(), target)
+                if match
+                else target
+            )
+            resolved.extend((value,) if isinstance(value, str) else value)
+        targets = resolved
     variables = [
         t
         for t in targets
