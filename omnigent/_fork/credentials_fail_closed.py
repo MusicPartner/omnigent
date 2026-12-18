@@ -37,6 +37,10 @@ def _spawn_env(harness: str) -> Any:
     def factory(original: Any, module: Any) -> Any:
         from omnigent.runtime import strict_secrets
 
+        if harness == "copilot":
+            from omnigent._fork.copilot_sdk import wrap_spawn_env
+
+            original = wrap_spawn_env(original)
         return strict_secrets.wrap_harness_spawn_env(harness)(original)
 
     factory.__qualname__ = f"_spawn_env_{harness}"
@@ -84,7 +88,7 @@ register(
 )
 for _harness, _builder, _fingerprint in (
     ("cursor", "_build_cursor_spawn_env", "4f9e03905e898532"),
-    ("copilot", "_build_copilot_spawn_env", "08819e34405de18b"),
+    ("copilot", "_build_copilot_spawn_env", "6bbeb85254418cc6"),
     ("antigravity", "_build_antigravity_spawn_env", "8bc7c18770dec08e"),
     ("openai_agents", "_build_openai_agents_sdk_spawn_env", "3c2dd233ceb4bdc2"),
 ):

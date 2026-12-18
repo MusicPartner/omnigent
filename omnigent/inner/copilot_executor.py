@@ -70,16 +70,13 @@ import os
 import re
 import signal
 import time
-import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
-from omnigent.llms.adapters._content import parse_data_uri
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
-from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
 
 from .copilot_tool_hook import EvaluatedToolCalls, build_pre_tool_use_hook
@@ -111,6 +108,14 @@ if TYPE_CHECKING:
         SystemMessageConfig,
     )
     from copilot.session import Attachment, PermissionInvocation
+
+    from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
+
+    def _with_byok_provider(
+        session_options: Mapping[str, Any], provider: Mapping[str, object], model: str | None
+    ) -> dict[str, Any]: ...
+    def _image_attachments(message: Message) -> list[Attachment]: ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +194,7 @@ def gateway_provider_config(
     :param gateway: The gateway transport.
     :param model: Gateway model id, e.g. ``"databricks-claude-sonnet-4-6"``.
     :param bearer_token: A freshly minted workspace bearer token.
-    :returns: A provider mapping, wrapped into ``inference.providers`` by :func:`_byok_inference`.
+    :returns: A provider mapping for ``inference.providers``.
     """
     from omnigent.databricks_ai_gateway import (
         COPILOT_AGENT,
@@ -225,55 +230,6 @@ def gateway_provider_config(
         client_surface=harness_client_surface(),
     )
     return provider
-
-
-_BYOK_PROVIDER_NAME = "omnigent"
-
-
-def _with_byok_provider(
-    session_options: Mapping[str, Any],  # type: ignore[explicit-any]
-    provider: Mapping[str, object],
-    model: str | None,
-) -> dict[str, Any]:  # type: ignore[explicit-any]
-    """Return *session_options* routed through a BYOK *provider*, with GitHub's Copilot API off."""
-    options: dict[str, Any] = {  # type: ignore[explicit-any]
-        **session_options,
-        "github": {"capi": {"enabled": False}},
-        "inference": {**session_options.get("inference", {}), **_byok_inference(provider, model)},
-    }
-    if model is not None:
-        # The SDK selects a BYOK model by its provider-qualified id, ``provider/id``.
-        options["model"] = f"{_BYOK_PROVIDER_NAME}/{model}"
-    return options
-
-
-def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[str, object]:
-    """Return SDK 2 ``inference`` options that send *model* through one BYOK *provider*.
-
-    SDK 2 takes the connection as a named provider and keeps token limits and
-    vision capabilities on the model entry instead of the connection.
-    """
-    named = {
-        key: value for key, value in provider.items() if key not in ("max_prompt_tokens", "vision")
-    }
-    named["name"] = _BYOK_PROVIDER_NAME
-    models: list[dict[str, object]] = []
-    if model is not None:
-        entry: dict[str, object] = {
-            "id": model,
-            "provider": _BYOK_PROVIDER_NAME,
-            "wire_model": model,
-        }
-        if "max_prompt_tokens" in provider:
-            entry["max_prompt_tokens"] = provider["max_prompt_tokens"]
-        if provider.get("vision") is True:  # text-only models keep the SDK's default capabilities
-            from copilot import ModelCapabilitiesOverride
-
-            entry["capabilities"] = ModelCapabilitiesOverride.from_dict(
-                {"supports": {"vision": provider["vision"]}}
-            )
-        models.append(entry)
-    return {"providers": [named], "models": models, "default_provider": _BYOK_PROVIDER_NAME}
 
 
 async def _mint_gateway_token(command: str) -> str:
@@ -402,21 +358,6 @@ def _latest_user_message(messages: list[Message]) -> Message:
 def _latest_user_text(messages: list[Message]) -> str:
     """Return the text of the latest user message (multimodal parts joined)."""
     return _extract_text(_latest_user_message(messages))
-
-
-def _image_attachments(message: Message) -> list[Attachment]:
-    content = message.get("content")
-    if not isinstance(content, list):
-        return []
-    attachments: list[Attachment] = []
-    for part in content:
-        if not isinstance(part, dict) or part.get("type") != "input_image":
-            continue
-        url = part.get("image_url")
-        image = parse_data_uri(url) if isinstance(url, str) else None
-        if image and image.data and image.media_type.startswith("image/"):
-            attachments.append({"type": "blob", "data": image.data, "mimeType": image.media_type})
-    return attachments
 
 
 def _build_copilot_prompt(messages: list[Message], *, is_first_turn: bool) -> str:
@@ -603,7 +544,9 @@ class CopilotExecutor(Executor):
         ) = None
         # Installed by the runtime adapter; shows an MCP server's form elicitation (e.g. a
         # user-configured ask_user tool) as the web form. ``None`` declines those requests.
-        self._form_elicitation_handler: FormElicitationHandler | None = None
+        self._form_elicitation_handler: (
+            Callable[[str, ElicitationRequestParams], Awaitable[ElicitationResult]] | None
+        ) = None
         # Built-in tool calls already policy-checked by the pre-tool hook or the
         # permission request, so a call seen by both is counted once.
         self._evaluated_tool_calls = EvaluatedToolCalls()
@@ -710,6 +653,22 @@ class CopilotExecutor(Executor):
 
     # -- session lifecycle --------------------------------------------------
 
+    if TYPE_CHECKING:
+
+        async def _decide_permission(
+            self,
+            request: PermissionRequest,
+            invocation: PermissionInvocation,
+            name: str,
+            args: dict[str, object],
+        ) -> PermissionRequestResult: ...
+        async def _on_user_input_request(
+            self, request: Mapping[str, Any], invocation: dict[str, str]
+        ) -> dict[str, object]: ...
+        async def _on_elicitation_request(
+            self, context: Mapping[str, Any]
+        ) -> dict[str, object]: ...
+
     async def _on_permission_request(
         self,
         request: PermissionRequest,
@@ -724,141 +683,15 @@ class CopilotExecutor(Executor):
         bridged ``sys_*`` tools are registered ``skip_permission=True`` and are
         gated + recorded server-side via ``_tool_executor`` instead.
 
-        Two-stage gate (parity with the cursor harness):
-
-        1. **Policy hard-deny**: if the policy evaluator returns
-           ``POLICY_ACTION_DENY``, reject immediately without prompting the user.
-           The model sees the denial and continues (individual call blocked, not
-           the whole turn).
-        2. **User elicitation**: invoke ``_elicitation_handler`` unless
-           ``HARNESS_COPILOT_PERMISSION_MODE=bypassPermissions`` and neither
-           policy nor managed settings require approval. ``ALLOW`` and
-           ``UNSPECIFIED`` both fall through, as in ACP. Without a handler,
-           the call is approved by default unless managed settings require approval.
         """
-        from copilot.rpc import (  # lazy: optional dependency
-            PermissionDecisionApproveOnce,
-            PermissionDecisionReject,
-        )
+        from copilot.rpc import PermissionDecisionReject
 
         try:
             name, args = _permission_policy_input(request, cwd=self._cwd)
         except _PermissionPolicyInputError as exc:
             return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {exc}")
 
-        # Stage 1 — hard policy deny: block immediately, no elicitation.
-        evaluator = self._policy_evaluator
-        call_id = getattr(request, "tool_call_id", None)
-        previous = self._evaluated_tool_calls.claim(call_id)
-        action, reason = previous or ("", "")
-        if evaluator is not None and previous is None:
-            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": args})
-            action = getattr(verdict, "action", "") or ""
-            reason = getattr(verdict, "reason", "") or "blocked by policy"
-            self._evaluated_tool_calls.record(call_id, action, reason)
-        if action == "POLICY_ACTION_DENY":
-            return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {reason}")
-
-        managed_approval = _invocation.get("managed_settings_enabled", False) or (
-            getattr(request, "managed_approval_required", False) is True
-        )
-        # The server also uses ALLOW when no policy applies.
-        if (
-            action in {"", "POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"}
-            and not managed_approval
-            and os.environ.get("HARNESS_COPILOT_PERMISSION_MODE", "").strip()
-            == "bypassPermissions"
-        ):
-            logger.info("copilot permission allowed (bypassPermissions): tool=%s", name)
-            return PermissionDecisionApproveOnce()
-
-        # Stage 2 — user elicitation: surface an approval card.
-        handler = self._elicitation_handler
-        if handler is not None:
-            approved = await handler(name, args)
-            if not approved:
-                self._approval_refused = True
-                return PermissionDecisionReject(feedback="Denied via Omnigent approval UI")
-            return PermissionDecisionApproveOnce()
-
-        # No human to ask: never auto-approve what managed settings require a
-        # person to approve (the SDK's ``approve_all`` refuses these too).
-        if managed_approval:
-            return PermissionDecisionReject(feedback="Managed approval required")
-        return PermissionDecisionApproveOnce()
-
-    async def _on_user_input_request(
-        self,
-        request: Mapping[str, Any],
-        _invocation: dict[str, str],
-    ) -> dict[str, object]:
-        """Answer Copilot's ``ask_user`` tool through the web question form.
-
-        Installed as ``interaction.on_user_input_request`` of ``create_session``; the SDK awaits
-        it in its own loop. A question with choices becomes one single-select
-        question; one without cannot be shown as a form, so the model is told to
-        ask in chat text.
-
-        :param request: SDK ``UserInputRequest``, e.g. ``{"question": "Which fix?",
-            "choices": ["A", "B"], "allowFreeform": True}``.
-        :returns: SDK ``UserInputResponse``: the chosen label, or the reason the
-            question went unanswered.
-        """
-        question = str(request.get("question") or "")
-        choices = [str(choice) for choice in request.get("choices") or []]
-        handler = self._ask_question_handler
-        if handler is None or not question or not choices:
-            return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
-        outcome = await handler(
-            {
-                "questions": [
-                    {
-                        "question": question,
-                        "options": [{"label": choice} for choice in choices],
-                        "multiSelect": False,
-                    }
-                ]
-            }
-        )
-        answers = outcome.get("answers") if isinstance(outcome, dict) else None
-        answer = answers.get(question) if isinstance(answers, dict) else None
-        if isinstance(answer, str) and answer:
-            return _user_input_answer(answer, freeform=answer not in choices)
-        return _user_input_answer(
-            outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE, freeform=True
-        )
-
-    async def _on_elicitation_request(self, context: Mapping[str, Any]) -> dict[str, object]:
-        """Answer an MCP server's form elicitation through the web form.
-
-        Installed as ``interaction.on_elicitation_request``. The SDK only sends it when a
-        handler is set, so a server's ``ask_user`` tool stops failing with "declined".
-        A ``url`` elicitation (OAuth and similar) cannot be shown here, so it is declined.
-
-        :param context: SDK ``ElicitationContext``, e.g. ``{"message": "Which colour?",
-            "requestedSchema": {...}, "mode": "form", "elicitationSource": "gateway"}``.
-        :returns: SDK ``ElicitationResult``: ``{"action": "accept", "content": {...}}`` on
-            submit, otherwise the action the user took.
-        """
-        handler = self._form_elicitation_handler
-        if handler is None:
-            return {"action": "cancel"}
-        if context.get("mode", "form") != "form":
-            return {"action": "decline"}
-        # ``elicitationSource`` names the MCP server asking, so the form can say who asks.
-        source = context.get("elicitationSource")
-        params = ElicitationRequestParams(
-            mode="form",
-            message=str(context.get("message") or ""),
-            requestedSchema=context.get("requestedSchema"),
-            **({"elicitationSource": source} if isinstance(source, str) and source else {}),
-        )
-        try:
-            result = await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
-        except Exception:  # a failed form must not abort the SDK session
-            logger.exception("Copilot elicitation failed; cancelling the request")
-            return {"action": "cancel"}
-        return result.model_dump(exclude_none=True)
+        return await self._decide_permission(request, _invocation, name, args)
 
     async def _ensure_session(
         self,
@@ -1376,21 +1209,6 @@ def _coerce_args(raw: Any) -> dict[str, Any]:  # type: ignore[explicit-any]
             return {}
         return parsed if isinstance(parsed, dict) else {}
     return {}
-
-
-_ASK_USER_UNAVAILABLE = (
-    "The user could not be asked this question in the web UI. "
-    "Ask it, with its options, in a normal chat message instead."
-)
-
-FormElicitationHandler: TypeAlias = Callable[
-    [str, ElicitationRequestParams], Awaitable[ElicitationResult]
-]
-
-
-def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
-    """Build the SDK ``UserInputResponse`` for *answer*."""
-    return {"answer": answer, "wasFreeform": freeform}
 
 
 class _PermissionPolicyInputError(ValueError):
