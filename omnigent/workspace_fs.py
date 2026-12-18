@@ -267,8 +267,8 @@ def read_repository_branches(root: Path, repositories: list[dict[str, str]]) -> 
 def _describe_entry(full: Path, name: str, rel: str) -> ListedEntry | None:
     """Describe one directory entry as the runner's ``list_dir`` does.
 
-    Classifies it by its target's type (following a symlink) and lists a
-    broken symlink as a file with no size, rather than dropping it.
+    Lists broken symlinks as files with no size, rather than dropping them.
+    Windows junctions retain their directory type without following them.
 
     :returns: The entry, or ``None`` when even ``lstat`` fails.
     """
@@ -279,10 +279,10 @@ def _describe_entry(full: Path, name: str, rel: str) -> ListedEntry | None:
         mtime = int(st.st_mtime)
     except OSError:
         try:
-            ls = confined_fs.lstat(full)
+            ls, junction = confined_fs.listing_lstat(full)
         except OSError:
             return None
-        entry_type = "file"
+        entry_type = "directory" if junction else "file"
         size = None
         mtime = int(ls.st_mtime)
     return {
@@ -582,7 +582,7 @@ class WorkspaceReader:
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_CLOEXEC", 0)
         try:
-            fd = os.open(resolved, flags)
+            fd = confined_fs.open_read(resolved, flags)
         except OSError as exc:
             raise WorkspaceReaderError(404, "not_found", f"Path {rel!r} not found") from exc
         try:

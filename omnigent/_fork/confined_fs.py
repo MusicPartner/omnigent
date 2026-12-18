@@ -8,6 +8,8 @@ from pathlib import Path
 
 from omnigent._platform import IS_WINDOWS
 
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+
 
 def stat(path: Path) -> os.stat_result:
     if IS_WINDOWS:
@@ -25,6 +27,21 @@ def lstat(path: Path | str) -> os.stat_result:
         info = resolved_stat(Path(path), allow_link=True)
         return as_link(info) if is_reparse_stat(info) else info
     return path.lstat() if isinstance(path, Path) else os.lstat(path)
+
+
+def listing_lstat(path: Path) -> tuple[os.stat_result, bool]:
+    """Return the entry's own metadata and whether it is a directory junction."""
+    if IS_WINDOWS:
+        from omnigent.windows_reparse import is_reparse_stat, open_resolved, reparse_tag
+
+        fd = open_resolved(path, allow_link=True)
+        try:
+            info = os.fstat(fd)
+            junction = is_reparse_stat(info) and reparse_tag(fd) == _IO_REPARSE_TAG_MOUNT_POINT
+            return info, junction
+        finally:
+            os.close(fd)
+    return path.lstat(), False
 
 
 def listdir(path: Path) -> list[str]:

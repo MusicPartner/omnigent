@@ -17,10 +17,10 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, BinaryIO
 
 from omnigent._platform import IS_WINDOWS
-from omnigent.windows_reparse import GENERIC_READ, open_resolved
+from omnigent.windows_reparse import GENERIC_READ, GENERIC_WRITE, LinkComponentError, open_resolved
 from omnigent.windows_text import (
     decode_console_output,
     decode_text,
@@ -78,7 +78,10 @@ def make_read_impl(module: ModuleType) -> Callable[..., Any]:
             return {"error": "max_bytes must be >= 1"}
         if not IS_WINDOWS:
             return read(path, offset, limit, max_bytes)
-        fd = open_resolved(path, GENERIC_READ)
+        try:
+            fd = open_resolved(path, GENERIC_READ)
+        except LinkComponentError as exc:
+            return {"error": str(exc)}
         try:
             return read(_HeldRead(path, fd), offset, limit, max_bytes)
         finally:
@@ -162,7 +165,19 @@ def make_edit_impl(module: ModuleType) -> Callable[..., Any]:
     """Return ``_edit_impl`` that edits text without changing the file's encoding."""
 
     def _edit_impl(path: Path, old_text: Any, new_text: Any, edits: Any) -> Any:
-        decoded = decode_text(path.read_bytes())
+        if not IS_WINDOWS:
+            return edit(path, old_text, new_text, edits)
+        try:
+            fd = open_resolved(path, GENERIC_READ | GENERIC_WRITE)
+        except LinkComponentError as exc:
+            return {"error": str(exc)}
+        with os.fdopen(fd, "r+b") as target:
+            return edit(path, old_text, new_text, edits, target)
+
+    def edit(
+        path: Path, old_text: Any, new_text: Any, edits: Any, target: BinaryIO | None = None
+    ) -> Any:
+        decoded = decode_text(path.read_bytes() if target is None else target.read())
         if decoded is None:
             return {"error": f"Cannot edit '{path}': it is not a text file"}
         try:
@@ -192,7 +207,12 @@ def make_edit_impl(module: ModuleType) -> Callable[..., Any]:
             data = encode_text(updated, decoded)
         except ValueError as exc:
             return {"error": str(exc)}
-        path.write_bytes(data)
+        if target is None:
+            path.write_bytes(data)
+        else:
+            target.seek(0)
+            target.write(data)
+            target.truncate()
         return {"path": str(path), "replacements": len(replacements), "bytes_written": len(data)}
 
     return _edit_impl

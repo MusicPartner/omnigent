@@ -389,8 +389,33 @@ def test_a_junction_is_stated_and_read_as_a_link(tmp_path: Path) -> None:
     described, is_link = reader.stat_entry("j")
     text = reader.read_link_text("j")
 
+    entries = reader.list_directory("", limit=10, after=None).data
+    junction = next(entry for entry in entries if entry["name"] == "j")
     assert (described["name"], is_link) == ("j", True)
+    assert (junction["type"], junction["bytes"]) == ("directory", None)
     assert text.rstrip(b"\\").endswith(b"outside")
+
+
+@windows_only
+def test_workspace_read_maps_confined_open_refusal_to_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent._fork import confined_fs
+    from omnigent.windows_reparse import LinkComponentError
+
+    scope = tmp_path / "sub"
+    scope.mkdir()
+    (scope / "data.txt").write_text("inside")
+    reader = WorkspaceReader(tmp_path)
+
+    def refuse(path: Path, _flags: int) -> int:
+        assert path == scope / "data.txt"
+        raise LinkComponentError("sub")
+
+    monkeypatch.setattr(confined_fs, "open_read", refuse)
+    with pytest.raises(WorkspaceReaderError) as refused:
+        reader.list_or_read("sub/data.txt")
+    assert (refused.value.status, refused.value.code) == (404, "not_found")
 
 
 @windows_only
@@ -489,14 +514,14 @@ def test_windows_list_skips_unreadable_entries(
     for name in ("a.txt", "b.txt", "c.txt", "d.txt", "e.txt"):
         (tmp_path / name).touch()
     reader = WorkspaceReader(tmp_path)
-    original = windows_reparse.resolved_stat
+    original = windows_reparse.open_resolved
 
-    def unreadable_stat(path: Path, *, allow_link: bool = False) -> os.stat_result:
+    def unreadable_open(path: Path, *args: int, **kwargs: bool) -> int:
         if path.parent == tmp_path and path.name in {"b.txt", "e.txt"}:
             raise PermissionError(path)
-        return original(path, allow_link=allow_link)
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(windows_reparse, "resolved_stat", unreadable_stat)
+    monkeypatch.setattr(windows_reparse, "open_resolved", unreadable_open)
     first = reader.list_directory("", limit=2, after=None)
     last = reader.list_directory("", limit=2, after=first.last_id)
 

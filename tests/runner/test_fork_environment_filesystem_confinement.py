@@ -298,6 +298,38 @@ async def test_a_junction_inside_the_root_behaves_like_a_posix_symlink_there(
 
 
 @_windows_only
+@pytest.mark.parametrize("operation", ["read", "edit"])
+def test_helper_returns_confined_open_error(
+    filesystem: CallerProcessFilesystem,
+    layout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    from omnigent.inner import os_env, windows_os_text
+    from omnigent.windows_reparse import GENERIC_READ, GENERIC_WRITE, LinkComponentError
+
+    workspace = layout / "workspace"
+    target = workspace / "name" / "data.txt"
+    target.write_bytes(b"old")
+    refusal = LinkComponentError("name")
+
+    def refuse(path: Path, access: int) -> int:
+        assert path == target
+        assert access == (GENERIC_READ | GENERIC_WRITE if operation == "edit" else GENERIC_READ)
+        raise refusal
+
+    monkeypatch.setattr(windows_os_text, "open_resolved", refuse)
+    result = os_env._handle_helper_request(
+        request={"op": operation, "path": "name/data.txt", "oldText": "old", "newText": "new"},
+        cwd=workspace,
+        shell_path="cmd.exe",
+        sandbox=filesystem._os_env.sandbox,
+    )
+    assert result == {"error": str(refusal)}
+    assert target.read_bytes() == b"old"
+
+
+@_windows_only
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation", ["list_dir", "stat", "search_files", "read", "write", "os_read", "os_write"]
