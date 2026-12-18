@@ -5498,7 +5498,7 @@ if sys.platform == "win32":
             "tests/server/integration/test_sessions_tunnel_three_layer.py::"
             "test_runner_disconnect_rechecks_tunnel_after_session_lookup[True]",
             "xfail",
-            "The initial connect hook can take the test's lookup gate, letting the offline "
-            "lookup finish before reconnect.",
+            "Windows timing: the initial connect hook can take the test's lookup gate, letting "
+            "the offline lookup finish before reconnect.",
         ),
     )

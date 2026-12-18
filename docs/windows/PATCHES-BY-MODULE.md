@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-414 patches on 159 upstream modules.
+415 patches on 159 upstream modules.
 
 ## `omnigent._platform`
 
@@ -186,8 +186,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_codex_policy_hook_command` | `windows_codex.py` | render the policy hook for Windows |
 | `_codex_route_turn_hook` | `windows_codex.py` | re-quote the route-turn hook for Windows |
 | `codex_terminal_env` | `windows_codex.py` | prepare the terminal env for native PowerShell |
-| `prepare_codex_provider_config` | `outbound_privacy.py` | add Codex analytics and update-check overrides to the provider config |
-| `_build_native_codex_app_server_argv` | `outbound_privacy.py` | add Codex analytics and update-check overrides to app-server launches |
+| `prepare_codex_provider_config` | `outbound_privacy.py` | disable Codex analytics in the provider config |
+| `_build_native_codex_app_server_argv` | `outbound_privacy.py` | disable Codex analytics in app-server launches |
 
 ## `omnigent.harnesses.codex_native.bridge`
 
@@ -558,7 +558,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_CodexAppServerSession._start_unchecked` | `codex_sdk_policy.py` | run the PreToolUse policy gate and trust its hook |
 | `prepare_codex_worker` | `codex_sdk_policy.py` | register the policy hook once the worker's network reach is known |
 | `_CodexAppServerSession._note_native_activity` | `codex_sdk_question.py` | reply to the app-server's user-input and unknown requests |
-| `_CodexAppServerSession._spawn_and_initialize` | `outbound_privacy.py` | add Codex analytics and update-check overrides to every Codex SDK worker spawn |
+| `_CodexAppServerSession._spawn_and_initialize` | `outbound_privacy.py` | disable Codex analytics in every Codex SDK worker spawn |
 
 ## `omnigent.inner.codex_harness`
 
@@ -957,6 +957,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `ExecutorAdapter._stable_elicitation_handler` | `copilot_approval.py` | return a Copilot SDK permission denial without cancelling sibling requests |
+| `ExecutorAdapter._translate_event` | `copilot_sdk.py` | carry SDK child accounting on the runner-only completion frame |
 | `_normalize_tool_schemas` | `request_secret.py` | list the request_secret tool with a turn's Omnigent tools |
 | `ExecutorAdapter._stable_tool_executor` | `request_secret.py` | answer request_secret in the harness instead of dispatching it |
 

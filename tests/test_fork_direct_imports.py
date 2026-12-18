@@ -23,8 +23,13 @@ _SEAMS: dict[str, Counter[str]] = {
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
     # The ACP agent parser and its save path share one default: Copilot CLI opens file mentions.
     "onboarding/acp_auth.py": Counter({"omnigent._fork.acp_copilot_file_mentions": 1}),
+    # Copilot SDK sub-agent completion carries the child's usage (W-478).
     "runner/app.py": Counter(
-        {"omnigent._fork.repl_terminal_log": 1, "omnigent._fork.turn_cancel_log": 1}
+        {
+            "omnigent._fork.copilot_sdk": 1,
+            "omnigent._fork.repl_terminal_log": 1,
+            "omnigent._fork.turn_cancel_log": 1,
+        }
     ),
     "runner/resource_registry.py": Counter({"omnigent._fork.claude_native_turn_end": 2}),
     "runtime/harnesses/_executor_adapter.py": Counter({"omnigent._fork.codex_sdk_question": 1}),
@@ -57,9 +62,11 @@ _SEAMS: dict[str, Counter[str]] = {
     "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
-    # The Copilot SDK builds its CLI env inline in one method; one guarded line adds the
-    # privacy switch, because no function boundary exists to wrap.
-    "inner/copilot_executor.py": Counter({"omnigent._fork.outbound_privacy": 1}),
+    # The Copilot SDK builds its CLI env and handles events inline in one method: one guarded
+    # line adds the privacy switch, one routes sub-agent events (W-478).
+    "inner/copilot_executor.py": Counter(
+        {"omnigent._fork.outbound_privacy": 1, "omnigent._fork.copilot_children": 1}
+    ),
     "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),
     # One seam for everything the fork adds to the app: state, routes and host events.
     "server/app.py": Counter({"omnigent._fork.server_app": 1}),
