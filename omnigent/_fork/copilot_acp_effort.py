@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
 
 _HARNESS = "acp:copilot-cli"
-EFFORT_FAMILIES = {_HARNESS: "copilot-acp"}
 _LEVELS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 _OPTION = "reasoning_effort"
 

@@ -56,6 +56,7 @@ _SEAMS: dict[str, Counter[str]] = {
     # ``state.central_value`` or ``registry.effective_value`` call, not a copied rule.
     "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
+    "inner/acp_executor.py": Counter({"omnigent._fork.copilot_acp_effort": 1}),
     "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
     # The Copilot SDK builds its CLI env inline in one method; one guarded line adds the
     # privacy switch, because no function boundary exists to wrap.

@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-395 patches on 157 upstream modules.
+396 patches on 158 upstream modules.
 
 ## `omnigent._platform`
 
@@ -1171,6 +1171,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_read_installed_wheel_info` | `windows_cli_text.py` | MSI installs compare against the MSI release, not the wheel version |
 | `maybe_show_update_notice` | `outbound_privacy.py` | skip the CLI update notice |
 | `refresh_update_cache` | `outbound_privacy.py` | skip the background update-cache refresh |
+
+## `omnigent.util.reasoning_effort`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `efforts_for_harness` | `copilot_acp_effort.py` | validate the scoped Copilot CLI ladder |
 
 ## `omnigent.workspace_content_search`
 

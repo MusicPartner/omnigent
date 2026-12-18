@@ -6,7 +6,6 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from omnigent._fork.copilot_acp_effort import EFFORT_FAMILIES
 from omnigent.harness_plugins import harness_catalog, harness_setup_steps_by_spelling
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
@@ -29,7 +28,7 @@ def create_harnesses_router(*, auth_provider: AuthProvider | None = None) -> API
             "data": harness_catalog(),
             "setup_steps": harness_setup_steps_by_spelling(),
             # A runner can host Copilot CLI without a server-local picker row.
-            "effort_families": EFFORT_FAMILIES,
+            "effort_families": {"acp:copilot-cli": "copilot-acp"},
         }
 
     return router
