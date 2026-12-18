@@ -9,9 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from omnigent.inner.copilot_executor import CopilotExecutor
+from omnigent.inner import copilot_executor
+from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
 from omnigent.inner.copilot_provider import wrap_build_copilot_executor
-from omnigent.inner.executor import ExecutorConfig, Message
+from omnigent.inner.executor import ExecutorConfig, ExecutorError, Message
 from omnigent.runner import create_runner_app
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.harnesses._scaffold import TurnContext
@@ -215,7 +216,6 @@ async def test_send_bound_outlasts_an_overridden_turn_ceiling(
     monkeypatch: pytest.MonkeyPatch, ceiling: float, expected_base: float
 ) -> None:
     """Copilot's wait outlasts the runtime turn ceiling (a week when disabled)."""
-    from omnigent.inner import copilot_executor
     from omnigent.runtime.harnesses import _scaffold
 
     monkeypatch.setattr(_scaffold, "_TURN_ABSOLUTE_TIMEOUT_S", ceiling)
@@ -235,3 +235,40 @@ async def test_send_bound_outlasts_an_overridden_turn_ceiling(
         await executor.close()
 
     assert timeouts == [expected_base + copilot_executor._SEND_TIMEOUT_MARGIN_S]
+
+
+@pytest.mark.parametrize(
+    ("model", "wire_model"),
+    [("claude-sonnet-4-6", "claude-sonnet-4-6"), (None, None)],
+    ids=["provider-model", "no-model"],
+)
+async def test_compatible_provider_session_uses_the_sdk_2_byok_options(
+    monkeypatch: pytest.MonkeyPatch, model: str | None, wire_model: str | None
+) -> None:
+    """A provider uses the SDK 2 session options, keeps its own model id and needs one."""
+
+    async def mint(command: str, **kwargs: str) -> str:
+        return "fixture-key"
+
+    monkeypatch.setattr(copilot_executor, "_mint_gateway_token", mint)
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
+    provider = CopilotProviderConfig(
+        type="anthropic", base_url="https://llm.example.com", auth_command="unused"
+    )
+    executor = CopilotExecutor(model=model, provider=provider)
+    try:
+        events = [event async for event in executor.run_turn([_user("hi")], [], "")]
+    finally:
+        await executor.close()
+
+    if wire_model is None:
+        [error] = [event for event in events if isinstance(event, ExecutorError)]
+        assert "needs a model" in error.message
+        assert state["create_kwargs"] == []
+        return
+    assert state["client_kwargs"][0]["github"] == {"use_logged_in_user": False}
+    [create_kwargs] = state["create_kwargs"]
+    assert create_kwargs["model"] == f"omnigent/{wire_model}"
+    [provider_entry] = create_kwargs["inference"]["providers"]
+    assert provider_entry["api_key"] == "fixture-key"
+    assert provider_entry["headers"] == {"Authorization": "Bearer fixture-key"}

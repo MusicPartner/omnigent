@@ -40,7 +40,7 @@ register(
         "omnigent.onboarding.copilot_auth",
         "copilot_databricks_provider_for_default_model",
         _no_default_provider,
-        "afca2cf75df1a766",
+        "ec176f6ee47589bd",
         "keep Copilot on the GitHub route on Windows instead of the Databricks gateway",
     )
 )

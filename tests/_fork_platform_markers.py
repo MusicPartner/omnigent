@@ -5518,3 +5518,21 @@ if sys.platform == "win32":
             "the offline lookup finish before reconnect.",
         ),
     )
+
+# The Copilot model provider's token command runs through POSIX `sh -c`, which a Windows
+# host lacks, so these tests cannot mint a token there.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/inner/test_copilot_executor.py::{name}",
+            "posix_only",
+            "the provider token command needs POSIX `sh`, absent on Windows hosts",
+        )
+        for name in (
+            "test_compatible_provider_session_uses_byok_without_github_token",
+            "test_compatible_provider_resumes_only_when_the_bearer_changes",
+            "test_compatible_provider_token_failure_names_the_provider",
+        )
+    ),
+)
