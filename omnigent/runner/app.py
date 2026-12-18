@@ -42,6 +42,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
+from omnigent._fork.copilot_sdk import complete_child
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._fork.turn_cancel_log import turn_cancel_log_level
 from omnigent._platform import IS_WINDOWS
@@ -94,7 +95,6 @@ from omnigent.runner.acp_model_options import forget_delivered as forget_acp_mod
 from omnigent.runner.acp_model_options import report_acp_model_options
 from omnigent.runner.acp_subagent_sessions import (
     _chain_acp_subagent_post,
-    _complete_acp_subagent_child,
     _mint_acp_subagent_child,
     _post_acp_subagent_tool_call,
 )
@@ -8356,11 +8356,12 @@ def create_runner_app(
                                     if _sa_done_future is not None:
                                         _sa_done_task = _chain_acp_subagent_post(
                                             _subagent_post_chains.get(_sa_done_key),
-                                            _complete_acp_subagent_child(
+                                            complete_child(
                                                 server_client,
                                                 child_key=_sa_done_key,
                                                 ok=bool(event.get("ok", True)),
                                                 summary=event.get("summary", ""),
+                                                completion=event,
                                                 child_id_future=_sa_done_future,
                                                 title=_subagent_titles.get(_sa_done_key, ""),
                                             ),

@@ -939,6 +939,9 @@ class CopilotExecutor(Executor):
         response_text = ""
         tool_calls = 0
         usage_acc: dict[str, int] = {}
+        from omnigent._fork.copilot_children import Child, child_event
+
+        children: dict[str, Child] = {}
         usage_model: str | None = None
         turn_error: str | None = None
         # A tool call between two assistant text blocks means they are distinct
@@ -951,6 +954,13 @@ class CopilotExecutor(Executor):
             nonlocal response_text, tool_calls, separate_next_text, usage_model, turn_error
             etype = str(getattr(event, "type", ""))
             data = _event_data(event)
+            agent_id = getattr(event, "agent_id", None)
+            if agent_id in children or etype.endswith(
+                ("SUBAGENT_STARTED", "SUBAGENT_COMPLETED", "SUBAGENT_FAILED")
+            ):
+                if child := child_event(children, agent_id, etype, data):
+                    yield child
+                return
             if etype.endswith("ASSISTANT_MESSAGE_DELTA"):
                 text = str(data.get("deltaContent") or "")
                 if text:

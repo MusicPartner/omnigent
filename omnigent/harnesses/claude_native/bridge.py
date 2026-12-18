@@ -1100,6 +1100,7 @@ class TranscriptReadResult:
     latest_usage: dict[str, int] | None = None
     latest_model: str | None = None
     latest_custom_title: str | None = None
+    latest_effort: str | None = None
     record_items: tuple[TranscriptRecordItems, ...] = ()
     stop_hook_feedback_at: float | None = None
 
@@ -4296,6 +4297,7 @@ def read_transcript_items_since_with_position(
     latest_usage: dict[str, int] | None = None
     latest_model: str | None = None
     latest_custom_title: str | None = None
+    latest_effort: str | None = None
     stop_hook_feedback_at: float | None = None
     record_items: list[TranscriptRecordItems] = []
     for record in read_result.records:
@@ -4349,6 +4351,9 @@ def read_transcript_items_since_with_position(
         model = _model_from_transcript_entry(entry)
         if model is not None:
             latest_model = model
+            effort = entry.get("effortLevel") or entry["message"].get("effort")
+            if isinstance(effort, str) and effort in CLAUDE_EFFORTS:
+                latest_effort = effort
         custom_title = _custom_title_from_transcript_entry(entry)
         if custom_title is not None:
             latest_custom_title = custom_title
@@ -4375,6 +4380,7 @@ def read_transcript_items_since_with_position(
         latest_usage=latest_usage,
         latest_model=latest_model,
         latest_custom_title=latest_custom_title,
+        latest_effort=latest_effort,
         record_items=tuple(record_items),
         stop_hook_feedback_at=stop_hook_feedback_at,
     )
@@ -4514,6 +4520,7 @@ def read_transcript_items_from_offset(
     latest_usage: dict[str, int] | None = None
     latest_model: str | None = None
     latest_custom_title: str | None = None
+    latest_effort: str | None = None
     stop_hook_feedback_at: float | None = None
     record_items: list[TranscriptRecordItems] = []
     for record in read_result.records:
@@ -4578,6 +4585,9 @@ def read_transcript_items_from_offset(
         model = _model_from_transcript_entry(entry)
         if model is not None:
             latest_model = model
+            effort = entry.get("effortLevel") or entry["message"].get("effort")
+            if isinstance(effort, str) and effort in CLAUDE_EFFORTS:
+                latest_effort = effort
         custom_title = _custom_title_from_transcript_entry(entry)
         if custom_title is not None:
             latest_custom_title = custom_title
@@ -4604,6 +4614,7 @@ def read_transcript_items_from_offset(
         latest_usage=latest_usage,
         latest_model=latest_model,
         latest_custom_title=latest_custom_title,
+        latest_effort=latest_effort,
         record_items=tuple(record_items),
         stop_hook_feedback_at=stop_hook_feedback_at,
     )
