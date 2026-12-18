@@ -787,6 +787,8 @@ class SubagentEntry:
     :param posted_model: Last model reported to the child session via
         ``external_model_change``. Left behind ``observed_model`` after a
         failed post so the next poll retries.
+    :param observed_effort: Latest effort seen in the child's transcript.
+    :param posted_effort: Last effort successfully reported to the child session.
     :param parked_by_run: For a start given up after its retry budget (empty child id), the
         forwarder run that parked it; a later run tries it again. ``None`` for a rejected
         start, which stays parked.
@@ -803,6 +805,8 @@ class SubagentEntry:
     mid_turn: bool = False
     observed_model: str | None = None
     posted_model: str | None = None
+    observed_effort: str | None = None
+    posted_effort: str | None = None
     parked_by_run: str | None = None
 
 
@@ -2122,6 +2126,8 @@ def _read_subagent_forward_state(bridge_dir: Path) -> SubagentForwardState:
             mid_turn=row.get("mid_turn") is True,
             observed_model=concrete_reported_model(row.get("observed_model")),
             posted_model=concrete_reported_model(row.get("posted_model")),
+            observed_effort=row.get("observed_effort"),
+            posted_effort=row.get("posted_effort"),
             parked_by_run=parked_by_run,
         )
     return SubagentForwardState(subagents=entries)
@@ -2149,6 +2155,8 @@ def _write_subagent_forward_state(bridge_dir: Path, state: SubagentForwardState)
                 "mid_turn": entry.mid_turn,
                 "observed_model": entry.observed_model,
                 "posted_model": entry.posted_model,
+                "observed_effort": entry.observed_effort,
+                "posted_effort": entry.posted_effort,
                 "parked_by_run": entry.parked_by_run,
             }
             for entry in state.subagents.values()
@@ -2676,22 +2684,26 @@ async def _forward_one_subagent(
     if result.latest_model is not None:
         new_entry = replace(new_entry, observed_model=result.latest_model)
     if result.latest_effort is not None:
+        new_entry = replace(new_entry, observed_effort=result.latest_effort)
+    effort = new_entry.observed_effort
+    if effort is not None and effort != entry.posted_effort:
         try:
             response = await wait_out_rate_limits(
                 lambda: client.post(
                     f"/v1/sessions/{entry.child_conversation_id}/events",
                     json={
                         "type": "external_reasoning_effort_change",
-                        "data": {"reasoning_effort": result.latest_effort},
+                        "data": {"reasoning_effort": effort},
                     },
                 )
             )
             response.raise_for_status()
+            new_entry = replace(new_entry, posted_effort=effort)
         except httpx.HTTPError:
             _logger.warning(
                 "Failed to report child effort for %s", entry.child_conversation_id, exc_info=True
             )
-    if safe_offset != entry.byte_offset:
+    if safe_offset != entry.byte_offset or new_entry.posted_effort != entry.posted_effort:
         new_entry = replace(new_entry, byte_offset=safe_offset)
         await checkpoint.put(new_entry)
 

@@ -35,6 +35,63 @@ def test_claude_sidechain(tmp_path: Path, effort: str | None) -> None:
 
 
 @pytest.mark.asyncio
+async def test_child_effort_posts_only_changes_and_retries_after_restart(tmp_path: Path) -> None:
+    from omnigent.harnesses.claude_native import forwarder
+    from tests.harnesses.claude_native.forwarder._support import _seed_subagent_on_disk
+
+    parent = tmp_path / "session.jsonl"
+    parent.touch()
+    child = _seed_subagent_on_disk(
+        transcript_path=parent,
+        subagent_id="worker",
+        agent_type="Explore",
+        description="search",
+        tool_use_id="call",
+        transcript_records=[],
+    )
+    state = forwarder.SubagentForwardState(
+        subagents={"worker": forwarder.SubagentEntry("worker", "conv_child")}
+    )
+    posts = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if isinstance(body, list):
+            return httpx.Response(
+                202, json=[{"queued": False, "item_id": str(i)} for i in range(len(body))]
+            )
+        if body["type"] == "external_reasoning_effort_change":
+            assert request.url.path == "/v1/sessions/conv_child/events"
+            posts.append(body["data"]["reasoning_effort"])
+            if len(posts) == 2:
+                return httpx.Response(500)
+        return httpx.Response(202, json={})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handle), base_url="https://example.test"
+    ) as client:
+        for index, effort in enumerate(("high", "high", "low", None, None)):
+            if effort:
+                record = _subagent_assistant_record(f"answer-{index}", "claude-haiku-4-5")
+                with child.open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps({**record, "effortLevel": effort}) + "\n")
+            await forwarder._forward_available_subagents(
+                client=client,
+                parent_session_id="conv_parent",
+                bridge_dir=tmp_path,
+                transcript_path=parent,
+                state=state,
+                agent_name="claude-native-ui",
+                start_retry_tracker=forwarder._PostRetryTracker(),
+                item_retry_tracker=forwarder._PostRetryTracker(),
+                status_retry_tracker=forwarder._PostRetryTracker(),
+            )
+            state = forwarder._read_subagent_forward_state(tmp_path)
+            assert state.subagents["worker"].posted_effort == ("high" if index < 3 else "low")
+    assert posts == ["high", "low", "low"]
+
+
+@pytest.mark.asyncio
 async def test_copilot_child_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         _FakeEvent, "agent_id", property(lambda event: event._data.get("agentId")), raising=False
