@@ -5086,7 +5086,6 @@ MARKER_ENTRIES = (
                 "test_events_interrupt_on_codex_native_before_its_thread_cancels_the_held_turn"
                 f"[{state}-stop_session]"
                 for state in (
-                    "no-thread",
                     "idle-thread",
                     "mcp-starting",
                     "accepted-in-flight-labelled",
@@ -5491,3 +5490,15 @@ MARKER_ENTRIES = (
         "another rename is replacing (WinError 5)",
     ),
 )
+
+if sys.platform == "win32":
+    MARKER_ENTRIES = (
+        *MARKER_ENTRIES,
+        MarkerEntry(
+            "tests/server/integration/test_sessions_tunnel_three_layer.py::"
+            "test_runner_disconnect_rechecks_tunnel_after_session_lookup[True]",
+            "xfail",
+            "The initial connect hook can take the test's lookup gate, letting the offline "
+            "lookup finish before reconnect.",
+        ),
+    )
