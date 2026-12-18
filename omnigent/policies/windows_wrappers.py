@@ -23,10 +23,10 @@ from omnigent.policies.windows_host_dialect import (
     os_shell_runs_powershell,
 )
 from omnigent.policies.windows_shell import (
+    POWERSHELL_LITERAL_PROGRAM,
     WINDOWS_SHELL_TOOLS,
     ShellAnalysis,
     analyze_command,
-    literal_program,
     to_posix_path,
     uses_powershell_syntax,
 )
@@ -126,7 +126,7 @@ def _shell_patch_text(arguments: Mapping[str, Any]) -> str | None:  # type: igno
         return None
     parts = [command] if isinstance(command, str) else command
     for part in parts:
-        program = literal_program(part, powershell=True) or literal_program(part, powershell=False)
+        program = POWERSHELL_LITERAL_PROGRAM.match(part)
         if _SHELL_PATCH_HEAD.search(part) or (
             program and _SHELL_PATCH_HEAD.fullmatch(ntpath.basename(program["path"]))
         ):

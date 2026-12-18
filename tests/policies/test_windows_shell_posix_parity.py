@@ -55,7 +55,9 @@ def _verdict(factory: _Factory, options: dict[str, Any], config: bool, command: 
 @pytest.mark.parametrize(
     "command",
     [
-        'echo "$EDITOR"',
+        "$PYTHON -m pytest",
+        '"$EDITOR" notes.txt',
+        "${RUNNER} build",
         "grep -r SetCurrentDirectory src/",
         'echo "use -WorkingDirectory"',
         "grep -rn '[Environment]::CurrentDirectory' docs",
@@ -85,9 +87,6 @@ def test_posix_commands_keep_the_upstream_verdict(
     [
         ("PowerShell", "iex 'x'"),
         ("PowerShell", "& $tool --run"),
-        ("Bash", "$PYTHON -m pytest"),
-        ("Bash", '"$EDITOR" notes.txt'),
-        ("Bash", "${RUNNER} build"),
         ("PowerShell", "[Environment]::CurrentDirectory = 'D:\\'"),
         ("Bash", 'pwsh -Command "Start-Process x"'),
     ],
