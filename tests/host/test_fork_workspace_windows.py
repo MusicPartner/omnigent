@@ -478,3 +478,29 @@ async def test_a_search_refuses_a_drive_relative_scope(tmp_path: Path) -> None:
     with pytest.raises(ConnectError) as refused:
         await search_files(_workspace(tmp_path), request)
     assert refused.value.code is Code.INVALID_ARGUMENT
+
+
+@windows_only
+def test_windows_list_skips_unreadable_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import windows_reparse
+
+    for name in ("a.txt", "b.txt", "c.txt", "d.txt", "e.txt"):
+        (tmp_path / name).touch()
+    reader = WorkspaceReader(tmp_path)
+    original = windows_reparse.resolved_stat
+
+    def unreadable_stat(path: Path, *, allow_link: bool = False) -> os.stat_result:
+        if path.parent == tmp_path and path.name in {"b.txt", "e.txt"}:
+            raise PermissionError(path)
+        return original(path, allow_link=allow_link)
+
+    monkeypatch.setattr(windows_reparse, "resolved_stat", unreadable_stat)
+    first = reader.list_directory("", limit=2, after=None)
+    last = reader.list_directory("", limit=2, after=first.last_id)
+
+    assert [entry["name"] for entry in first.data] == ["a.txt", "c.txt"]
+    assert first.has_more is True
+    assert [entry["name"] for entry in last.data] == ["d.txt"]
+    assert last.has_more is False

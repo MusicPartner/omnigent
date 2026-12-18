@@ -1519,7 +1519,9 @@ print(json.dumps({'r': results, 't': truncated}))
             if not stat.S_ISREG(st.st_mode):
                 raise FilesystemPathNotFound(f"Path {path!r} not found")
             if not self._absolute(path):
-                target: str | None = confined_fs.download_target(path, resolved, _validate_path)
+                target: str | None = confined_fs.download_target(
+                    path, resolved, self._root, _validate_path
+                )
             elif self._within_grants(resolved):
                 target = str(resolved)
             else:

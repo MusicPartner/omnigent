@@ -17,8 +17,20 @@ from omnigent.windows_reparse import (
     is_plain_name,
     is_reparse_stat,
     open_beneath,
+    resolved_stat,
 )
 from omnigent.windows_rooted_paths import is_qualified_path
+
+
+def is_confined_link_directory(path: Path, root: Path) -> bool:
+    """Classify a link in search results without using metadata outside the scope."""
+    try:
+        if not is_reparse_stat(resolved_stat(path, allow_link=True)):
+            return False
+        target = path.resolve(strict=True)
+        return target.is_relative_to(root) and stat.S_ISDIR(resolved_stat(target).st_mode)
+    except OSError:
+        return False
 
 
 def _probe_argv(script: str) -> list[str]:
@@ -29,6 +41,14 @@ def _probe_argv(script: str) -> list[str]:
             .replace("os.walk(walk_root)", "wr.resolved_walk(walk_root)")
             .replace(
                 "os.stat(os.path.join(dirpath, name))", "wr.resolved_stat(Path(dirpath) / name)"
+            )
+            .replace(
+                "        results.append({'n': name, 'p': p, 's': None, 'm': None, 'd': is_dir})",
+                "        from omnigent.runner.windows_filesystem import "
+                "is_confined_link_directory\n"
+                "        is_dir = is_dir or is_confined_link_directory(\n"
+                "            Path(dirpath) / name, Path(root))\n"
+                "        results.append({'n': name, 'p': p, 's': None, 'm': None, 'd': is_dir})",
             )
             .replace("os.stat(p)", "wr.resolved_stat(Path(p))")
             .replace("os.lstat(p)", "wr.resolved_stat(Path(p), allow_link=True)")

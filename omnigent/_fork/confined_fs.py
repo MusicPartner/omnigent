@@ -19,9 +19,11 @@ def stat(path: Path) -> os.stat_result:
 
 def lstat(path: Path | str) -> os.stat_result:
     if IS_WINDOWS:
-        from omnigent.windows_reparse import resolved_stat
+        from omnigent.windows_reparse import is_reparse_stat, resolved_stat
+        from omnigent.windows_workspace_links import as_link
 
-        return resolved_stat(Path(path), allow_link=True)
+        info = resolved_stat(Path(path), allow_link=True)
+        return as_link(info) if is_reparse_stat(info) else info
     return path.lstat() if isinstance(path, Path) else os.lstat(path)
 
 
@@ -49,6 +51,7 @@ def open_read(path: Path, posix_flags: int) -> int:
     return os.open(path, posix_flags)
 
 
-def download_target(path: str, resolved: Path, validate: Callable[[str], str]) -> str:
-    # The Windows probe cannot traverse the original in-root junction.
-    return str(resolved) if IS_WINDOWS else validate(path) or "."
+def download_target(path: str, resolved: Path, root: Path, validate: Callable[[str], str]) -> str:
+    if IS_WINDOWS:
+        return str(resolved.relative_to(root)) if resolved.is_relative_to(root) else str(resolved)
+    return validate(path) or "."

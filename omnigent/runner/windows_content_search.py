@@ -8,6 +8,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
 from collections.abc import Iterator
 from pathlib import Path
@@ -82,7 +83,10 @@ def pinned_batches(command: str, options: list[str], paths: list[str]) -> Iterat
         return
     args = [command, "--files", "--no-config", "--hidden", *options, "--", *starts]
     with (
-        subprocess.Popen(args, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL) as listing,
+        tempfile.TemporaryFile() as errors,
+        subprocess.Popen(
+            args, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=errors
+        ) as listing,
         contextlib.ExitStack() as held,
     ):
         assert listing.stdout is not None
@@ -111,9 +115,19 @@ def pinned_batches(command: str, options: list[str], paths: list[str]) -> Iterat
                         continue
                     if not stat.S_ISREG(info.st_mode) or is_reparse_stat(info):
                         continue
+                    # Explicit rg paths bypass the directory walk's binary filter.
+                    try:
+                        prefix = os.read(fd, 8192)
+                    except OSError:
+                        continue
+                    if b"\0" in prefix and not prefix.startswith((b"\xff\xfe", b"\xfe\xff")):
+                        continue
                     held.enter_context(entry.pop_all())
                     batch.append(name)
                     length += len(name)
+            if listing.wait() == 2:
+                errors.seek(0)
+                raise RuntimeError(errors.read(4096).decode("utf-8", "replace").strip())
             if batch:
                 yield batch
         finally:
@@ -137,15 +151,25 @@ import time
 deadline = time.monotonic() + time_limit
 options = [*glob_args, "--glob=!.git", *extra_args]
 base = args[:-len(search_paths)]
-for batch in pinned_batches(args[0], options, search_paths):
-    time_limit = deadline - time.monotonic()
-    if time_limit <= 0:
-        truncated = True
-        break
-    args = base + batch
+try:
+    for batch in pinned_batches(args[0], options, search_paths):
+        time_limit = deadline - time.monotonic()
+        if time_limit <= 0:
+            truncated = True
+            break
+        args = base + batch
 """
-    body = textwrap.indent(script[start:end], "    ")
-    return script[:start] + batches + body + "    if truncated: break\n" + script[end:]
+    body = textwrap.indent(script[start:end], "        ")
+    finish = """        if truncated:
+            break
+except FileNotFoundError:
+    print(json.dumps({"error": "Install ripgrep (rg) on the runner host to search contents."}))
+    raise SystemExit
+except RuntimeError as exc:
+    print(json.dumps({"error": str(exc) or "ripgrep could not list search candidates."}))
+    raise SystemExit
+"""
+    return script[:start] + batches + body + finish + script[end:]
 
 
 def wrap_search_content(original: Any, module: Any) -> Any:
