@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+import ntpath
 import re
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
@@ -25,6 +26,7 @@ from omnigent.policies.windows_shell import (
     WINDOWS_SHELL_TOOLS,
     ShellAnalysis,
     analyze_command,
+    literal_program,
     to_posix_path,
     uses_powershell_syntax,
 )
@@ -123,8 +125,12 @@ def _shell_patch_text(arguments: Mapping[str, Any]) -> str | None:  # type: igno
     if command is None:
         return None
     parts = [command] if isinstance(command, str) else command
-    if any(_SHELL_PATCH_HEAD.search(part) for part in parts):
-        return "\n".join(parts)
+    for part in parts:
+        program = literal_program(part, powershell=True) or literal_program(part, powershell=False)
+        if _SHELL_PATCH_HEAD.search(part) or (
+            program and _SHELL_PATCH_HEAD.fullmatch(ntpath.basename(program["path"]))
+        ):
+            return "\n".join(parts)
     return None
 
 
