@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { HarnessAccount } from "@/hooks/useHosts";
-import type { ManagedConnection } from "@/lib/connectionsApi";
 import {
-  ACP_MODEL_CONNECTIONS_NOTE,
   acpNotInstalledCopy,
-  connectionModeCopy,
-  connectionServesCopilot,
   copilotCardLabel,
   copilotCredentialCopy,
   copilotOwnModels,
@@ -39,24 +35,6 @@ const LOCAL_MODEL = {
 
 function providers(...rows: { id: string; label: string; auth_type: string }[]): HarnessAccount {
   return { kind: "providers", providers: rows };
-}
-
-function connection(overrides: Partial<ManagedConnection>): ManagedConnection {
-  return {
-    id: "c1",
-    name: "Team gateway",
-    scope: "personal",
-    gateway_url: "https://gateway.example.test",
-    backend: "archestra",
-    route: "",
-    models: [],
-    harnesses: ["copilot"],
-    passthrough_families: [],
-    api_key: "****abcd",
-    passthrough_key: null,
-    budget_key: null,
-    ...overrides,
-  };
 }
 
 describe("isCopilotAccountHarness", () => {
@@ -160,11 +138,15 @@ describe("copilotSignInStatus", () => {
     );
   });
 
-  it("warns 'Not signed in to GitHub' when the probe finds no sign-in", () => {
-    const warning = { text: "Not signed in to GitHub", tone: "warning" };
-    expect(copilotSignInStatus("copilot", providers())).toEqual(warning);
-    expect(copilotSignInStatus("copilot", providers(LOCAL_MODEL))).toEqual(warning);
-  });
+  it.each([providers(), providers(LOCAL_MODEL)])(
+    "reports no GitHub sign-in without warning",
+    (account) => {
+      expect(copilotSignInStatus("copilot", account)).toEqual({
+        text: "Not signed in to GitHub",
+        tone: "neutral",
+      });
+    },
+  );
 
   it("is null for any sign-in, and for a harness that isn't Copilot", () => {
     expect(copilotSignInStatus("copilot", providers(APPS_SIGN_IN))).toBeNull();
@@ -209,19 +191,6 @@ describe("copilotCredentialCopy", () => {
     expect(copilotCredentialCopy(providers(ENV_SIGN_IN), "my-laptop").description).toBe(
       "Signed in to GitHub through GH_TOKEN.",
     );
-  });
-
-  it("asks the user to sign in, in the warning style, when the machine has no sign-in", () => {
-    const copy = copilotCredentialCopy(providers(), "my-laptop");
-    expect(copy.command).toBe("copilot login");
-    expect(copy.status).toEqual({ text: "Not signed in to GitHub", tone: "warning" });
-  });
-
-  it("does not ask for a GitHub sign-in when a connection supplies its key", () => {
-    const copy = copilotCredentialCopy(providers(), "my-laptop", "Team gateway");
-    expect(copy.status?.tone).toBe("neutral");
-    expect(copy.description).toBe("Not signed in to GitHub. Works through Team gateway.");
-    expect(copy.command).toBeUndefined();
   });
 
   it("lists Copilot's own models beneath the sign-in", () => {
@@ -298,59 +267,5 @@ describe("forkCredentialCopy", () => {
     expect(
       forkCredentialCopy({ ...acpAgent, harness: "claude-native", kind: "native" }),
     ).toBeNull();
-  });
-});
-
-describe("connectionModeCopy", () => {
-  const passthrough = connection({ passthrough_families: ["copilot"] });
-
-  it("describes an inference-key connection, which needs no GitHub sign-in here", () => {
-    expect(connectionModeCopy(connection({}), providers(), "my-laptop")).toEqual({
-      text: "Uses the inference API key. No GitHub sign-in needed on this machine.",
-      warning: false,
-    });
-  });
-
-  it("says a passthrough connection uses the sign-in apps.json holds", () => {
-    expect(connectionModeCopy(passthrough, providers(APPS_SIGN_IN), "my-laptop")).toEqual({
-      text: "Uses your own GitHub Copilot sign-in on my-laptop.",
-      warning: false,
-    });
-  });
-
-  it.each([
-    [providers(STORE_SIGN_IN), "It is in the credential store."],
-    [providers(ENV_SIGN_IN), "It uses GH_TOKEN."],
-    [providers(), "needs your own GitHub Copilot sign-in"],
-  ])("explains why a reported account cannot be used for passthrough", (account, reason) => {
-    const mode = connectionModeCopy(passthrough, account, "my-laptop");
-    expect(mode.warning).toBe(true);
-    expect(mode.signIn).toBe(account.providers?.length ? "again" : "new");
-    expect(mode.text).toContain(reason);
-    expect(mode.text).toContain(
-      "This connection only reads the sign-in from Copilot's apps.json or hosts.json.",
-    );
-  });
-
-  it("does not assume a passthrough connection is broken on a machine that reports nothing", () => {
-    expect(connectionModeCopy(passthrough, undefined, "my-laptop")).toEqual({
-      text: "Needs your own GitHub Copilot sign-in on my-laptop. Update Omnigent on my-laptop to check it.",
-      warning: false,
-    });
-  });
-});
-
-describe("connectionServesCopilot", () => {
-  it("is true for a connection that lists the copilot family", () => {
-    expect(connectionServesCopilot(connection({ harnesses: ["claude"] }))).toBe(false);
-    expect(connectionServesCopilot(connection({ harnesses: ["copilot", "codex"] }))).toBe(true);
-  });
-});
-
-describe("ACP_MODEL_CONNECTIONS_NOTE", () => {
-  it("says connections don't apply to an agent with its own sign-in", () => {
-    expect(ACP_MODEL_CONNECTIONS_NOTE).toBe(
-      "Model connections don't apply: this agent uses its own sign-in.",
-    );
   });
 });

@@ -14,7 +14,6 @@ import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { HarnessRow } from "@/lib/harnessRows";
-import { ModelConnectionsSection, useCopilotModelConnections } from "./ForkHarnessModelConnections";
 import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
 
 // Where a family's rows come from, shown above each of its lists.
@@ -120,8 +119,6 @@ export function useDetails(
   credentialProblem: boolean,
 ) {
   const acp = entry.kind === "acp";
-  const connections = useCopilotModelConnections(entry.harness, host);
-  const attentionCount = connections.rows.filter((row) => row.mode.warning).length;
   const { data: startup } = useHarnessStartup(
     host?.host_id ?? "",
     entry.harness,
@@ -141,21 +138,14 @@ export function useDetails(
         machine: host.name,
         loginCommand,
         needsAuth: credentialProblem,
-        keyConnection: connections.keyConnection,
       })
     : null;
-  const attention =
-    attentionCount > 0 ? (
-      <span className="text-xs text-amber-600 dark:text-amber-500">
-        {attentionCount} {attentionCount === 1 ? "connection needs" : "connections need"} attention
-      </span>
-    ) : null;
   const signIn: SignInStatus | null = missingExecutable
     ? { text: "Executable not found", tone: "warning" }
     : canSetup
       ? (forkCopy?.status ?? null)
       : null;
-  return { acp, connections, attention, signIn, startup, missingExecutable, forkCopy, account };
+  return { acp, signIn, startup, missingExecutable, forkCopy, account };
 }
 
 export function CredentialPanel({
@@ -179,42 +169,37 @@ export function CredentialPanel({
   statusLabel: string;
   action?: { label: string; onClick: () => void; control: SettingsControlProps };
 }) {
-  const { acp, connections, account, forkCopy, missingExecutable } = details;
+  const { acp, account, forkCopy, missingExecutable } = details;
   return (
-    <>
-      <CredentialCard
-        label={
-          account?.expired && credentialProblem
-            ? "Sign-in expired"
-            : credentialProblem
-              ? "Not signed in"
-              : credential.label
-        }
-        description={
-          account?.expired && credentialProblem ? (
-            credential.description
-          ) : credentialProblem && host && !forkCopy ? (
-            missingHarnessCredentialCopy(entry.harness, entry.name, host.name)
-          ) : forkCopy?.command && host ? (
-            <>
-              {credential.description} <code>{forkCopy.command}</code> on {host.name}.
-            </>
-          ) : (
-            credential.description
-          )
-        }
-        details={forkCopy?.details}
-        ready={status.ready && !missingExecutable}
-        signIn={status.ready ? forkCopy?.status : undefined}
-        warning={credentialProblem || (status.ready && forkCopy?.status?.tone === "warning")}
-        showStatus={canSetup && !missingExecutable && !(acp && credentialProblem)}
-        statusLabel={statusLabel}
-        action={action}
-      />{" "}
-      {host && (
-        <ModelConnectionsSection harness={entry.harness} acp={acp} connections={connections} />
-      )}
-    </>
+    <CredentialCard
+      label={
+        account?.expired && credentialProblem
+          ? "Sign-in expired"
+          : credentialProblem
+            ? "Not signed in"
+            : credential.label
+      }
+      description={
+        account?.expired && credentialProblem ? (
+          credential.description
+        ) : credentialProblem && host && !forkCopy ? (
+          missingHarnessCredentialCopy(entry.harness, entry.name, host.name)
+        ) : forkCopy?.command && host ? (
+          <>
+            {credential.description} <code>{forkCopy.command}</code> on {host.name}.
+          </>
+        ) : (
+          credential.description
+        )
+      }
+      details={forkCopy?.details}
+      ready={status.ready && !missingExecutable}
+      signIn={status.ready ? forkCopy?.status : undefined}
+      warning={credentialProblem || (status.ready && forkCopy?.status?.tone === "warning")}
+      showStatus={canSetup && !missingExecutable && !(acp && credentialProblem)}
+      statusLabel={statusLabel}
+      action={action}
+    />
   );
 }
 /** Where the harness's login comes from. */

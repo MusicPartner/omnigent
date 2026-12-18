@@ -73,6 +73,8 @@ import {
   withPassthroughFamilies,
   withShared,
 } from "@/lib/connectionsForm";
+import { type Host, useHosts } from "@/hooks/useHosts";
+import { connectionModeCopy } from "@/lib/forkCopilotAccount";
 import { HarnessMultiSelect } from "./HarnessMultiSelect";
 import { ConnectionWarning, ManagedConnectionModels } from "./ManagedConnectionModels";
 
@@ -456,10 +458,12 @@ function ManagedConnectionForm({
 
 function ConnectionRow({
   connection,
+  hosts,
   canChange,
   onEdit,
 }: {
   connection: ManagedConnection;
+  hosts: readonly Host[] | undefined;
   canChange: boolean;
   onEdit: () => void;
 }) {
@@ -489,6 +493,12 @@ function ConnectionRow({
             : modelCountLabel(connection.models)}
         </span>
         {autoWarning && <ConnectionWarning>{autoWarning}</ConnectionWarning>}
+        {connection.passthrough_families.includes("copilot") &&
+          hosts?.map((host) => {
+            if (host.status !== "online") return null;
+            const warning = connectionModeCopy(host.harness_accounts?.copilot, host.name);
+            return warning && <ConnectionWarning key={host.host_id}>{warning}</ConnectionWarning>;
+          })}
       </div>
       {canChange && (
         <div className="flex shrink-0 gap-1">
@@ -553,6 +563,12 @@ export function ManagedConnectionsSettings() {
   const canShare = useCanManageShared();
   const { data, isLoading, isError, error } = useManagedConnections(enabled);
   const [editing, setEditing] = useState<ManagedConnection | "new" | null>(null);
+  const { data: hosts } = useHosts({
+    enabled:
+      enabled &&
+      editing === null &&
+      !!data?.some((row) => row.passthrough_families.includes("copilot")),
+  });
   if (!enabled) return null;
 
   let body: React.ReactNode;
@@ -605,6 +621,7 @@ export function ManagedConnectionsSettings() {
           <ConnectionRow
             key={connection.id}
             connection={connection}
+            hosts={hosts}
             canChange={connection.scope === "personal" || canShare}
             onEdit={() => setEditing(connection)}
           />

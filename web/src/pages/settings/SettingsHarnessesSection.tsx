@@ -806,7 +806,6 @@ function HarnessDetail({
               kind={entry.kind}
               unreported={rowUnreported(entry, host)}
               signIn={details.signIn}
-
               enhanced={canSetup}
               configuredCredential={
                 status.ready && canSetup
@@ -814,7 +813,6 @@ function HarnessDetail({
                   : undefined
               }
             />
-            {details.attention}
           </div>
         </div>
       </div>
