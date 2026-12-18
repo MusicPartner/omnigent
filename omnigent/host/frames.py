@@ -2601,48 +2601,6 @@ def encode_host_frame(frame: HostFrame) -> str:
                 "error": frame.error,
             }
         )
-    if isinstance(frame, HostHarnessReportFrame):
-        return _encode_payload(
-            {
-                "kind": HostFrameKind.HARNESS_REPORT.value,
-                "request_id": frame.request_id,
-                "check_latest": frame.check_latest,
-            }
-        )
-    if isinstance(frame, HostHarnessReportResultFrame):
-        return _encode_payload(
-            {
-                "kind": HostFrameKind.HARNESS_REPORT_RESULT.value,
-                "request_id": frame.request_id,
-                "status": frame.status,
-                "harnesses": frame.harnesses,
-                "error": frame.error,
-            }
-        )
-    if isinstance(frame, HostUpdateHarnessFrame):
-        return _encode_payload(
-            {
-                "kind": HostFrameKind.UPDATE_HARNESS.value,
-                "request_id": frame.request_id,
-                "harness": frame.harness,
-                "force": frame.force,
-            }
-        )
-    if isinstance(frame, HostUpdateHarnessResultFrame):
-        return _encode_payload(
-            {
-                "kind": HostFrameKind.UPDATE_HARNESS_RESULT.value,
-                "request_id": frame.request_id,
-                "status": frame.status,
-                "version_before": frame.version_before,
-                "version_after": frame.version_after,
-                "running_sessions": frame.running_sessions,
-                **_encode_configured_harnesses(frame.configured_harnesses),
-                "harness_accounts": frame.harness_accounts,
-                "gateway_inference": frame.gateway_inference,
-                "error": frame.error,
-            }
-        )
     if isinstance(frame, HostRefreshHarnessesFrame):
         return _encode_payload(
             {
@@ -2921,16 +2879,10 @@ def encode_host_frame(frame: HostFrame) -> str:
                 "warnings": frame.warnings,
             }
         )
-    if isinstance(frame, (HostPluginsFrame, HostMcpServersFrame)):
-        kind = (
-            HostFrameKind.PLUGINS
-            if isinstance(frame, HostPluginsFrame)
-            else HostFrameKind.MCP_SERVERS
+    if isinstance(frame, HostPluginsFrame):
+        return _encode_payload(
+            {"kind": HostFrameKind.PLUGINS.value, "request_id": frame.request_id}
         )
-        inventory_request: dict[str, object] = {"kind": kind.value, "request_id": frame.request_id}
-        if frame.families is not None:
-            inventory_request["families"] = list(frame.families)
-        return _encode_payload(inventory_request)
     if isinstance(frame, HostPluginsResultFrame):
         return _encode_payload(
             {
@@ -3022,6 +2974,10 @@ def encode_host_frame(frame: HostFrame) -> str:
                 "request_id": frame.request_id,
                 "startup": frame.startup.model_dump() if frame.startup is not None else None,
             }
+        )
+    if isinstance(frame, HostMcpServersFrame):
+        return _encode_payload(
+            {"kind": HostFrameKind.MCP_SERVERS.value, "request_id": frame.request_id}
         )
     if isinstance(frame, HostMcpServersResultFrame):
         return _encode_payload(
@@ -3540,21 +3496,6 @@ def _decode_known_host_frame(
             return _decode_install_harness(msg)
         case HostFrameKind.INSTALL_HARNESS_RESULT:
             return _decode_install_harness_result(msg)
-        case HostFrameKind.HARNESS_REPORT:
-            return HostHarnessReportFrame(
-                request_id=_required_str(msg, "request_id"),
-                check_latest=bool(msg.get("check_latest", False)),
-            )
-        case HostFrameKind.HARNESS_REPORT_RESULT:
-            return _decode_harness_report_result(msg)
-        case HostFrameKind.UPDATE_HARNESS:
-            return HostUpdateHarnessFrame(
-                request_id=_required_str(msg, "request_id"),
-                harness=_required_str(msg, "harness"),
-                force=bool(msg.get("force", False)),
-            )
-        case HostFrameKind.UPDATE_HARNESS_RESULT:
-            return _decode_update_harness_result(msg)
         case HostFrameKind.REFRESH_HARNESSES:
             return HostRefreshHarnessesFrame(request_id=_required_str(msg, "request_id"))
         case HostFrameKind.REFRESH_HARNESSES_RESULT:
@@ -3704,14 +3645,11 @@ def _decode_known_host_frame(
                 startup = None
             return HostHarnessStartupResultFrame(request_id, startup)
         case HostFrameKind.MCP_SERVERS:
-            return HostMcpServersFrame(_required_str(msg, "request_id"), _inventory_families(msg))
+            return HostMcpServersFrame(request_id=_required_str(msg, "request_id"))
         case HostFrameKind.MCP_SERVERS_RESULT:
             return _decode_mcp_servers_result(msg)
         case HostFrameKind.PLUGINS:
-            return HostPluginsFrame(
-                request_id=_required_str(msg, "request_id"),
-                families=_inventory_families(msg),
-            )
+            return HostPluginsFrame(request_id=_required_str(msg, "request_id"))
         case HostFrameKind.PLUGINS_RESULT:
             return _decode_plugins_result(msg)
         case HostFrameKind.SKILL_CONTENT:
@@ -4374,37 +4312,6 @@ def _decode_install_harness_result(msg: _JsonObject) -> HostInstallHarnessResult
     )
 
 
-def _decode_harness_report_result(msg: _JsonObject) -> HostHarnessReportResultFrame:
-    """Decode a host.harness_report_result frame."""
-    harnesses = msg.get("harnesses")
-    return HostHarnessReportResultFrame(
-        request_id=_required_str(msg, "request_id"),
-        status=_required_str(msg, "status"),
-        harnesses=(
-            [dict(row) for row in harnesses if isinstance(row, dict)]
-            if isinstance(harnesses, list)
-            else None
-        ),
-        error=_optional_nullable_str(msg, "error"),
-    )
-
-
-def _decode_update_harness_result(msg: _JsonObject) -> HostUpdateHarnessResultFrame:
-    """Decode a host.update_harness_result frame."""
-    running = msg.get("running_sessions")
-    return HostUpdateHarnessResultFrame(
-        request_id=_required_str(msg, "request_id"),
-        status=_required_str(msg, "status"),
-        version_before=_optional_nullable_str(msg, "version_before"),
-        version_after=_optional_nullable_str(msg, "version_after"),
-        running_sessions=running if isinstance(running, int) else None,
-        configured_harnesses=_decode_configured_harnesses(msg),
-        harness_accounts=normalize_harness_accounts(msg.get("harness_accounts")),
-        gateway_inference=optional_str_bool_map(msg, "gateway_inference"),
-        error=_optional_nullable_str(msg, "error"),
-    )
-
-
 def _decode_refresh_harnesses_result(msg: _JsonObject) -> HostRefreshHarnessesResultFrame:
     """Decode a host.refresh_harnesses_result frame."""
     return HostRefreshHarnessesResultFrame(
@@ -4681,13 +4588,6 @@ _PLUGIN_FIELDS = (
     "has_hooks",
     "has_commands",
 )
-
-
-def _inventory_families(msg: _JsonObject) -> list[str] | None:
-    raw = msg.get("families")
-    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
-        return None
-    return list(raw)
 
 
 def _decode_plugins_result(msg: _JsonObject) -> HostPluginsResultFrame:
