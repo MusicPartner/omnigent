@@ -66,10 +66,11 @@ _QUESTION_SCHEMA: dict[str, Any] = {
 TOOL_SPEC: dict[str, Any] = {
     "name": ASK_USER_QUESTION_TOOL,
     "description": (
-        "Ask the user one or more multiple-choice questions and wait for the answers. "
-        "Use this whenever you need the user to choose or decide something, instead of "
-        "writing the question in your reply. The user picks an option or types their "
-        "own answer. Returns {'answers': {question: answer}} where an answer is the "
+        "Ask the user through an interactive question card and wait for the answers. "
+        "Call this tool instead of asking in chat whenever you need clarification, "
+        "a decision, or an answer to an open-ended question. Offer at least one "
+        "suggested answer per question; the user can choose an option or type their own answer. "
+        "Returns {'answers': {question: answer}} where an answer is the "
         "chosen label, the typed text, or a list for multiSelect; any other result "
         "means the user did not answer."
     ),
@@ -149,7 +150,7 @@ def wrap_session_mcp_servers(original: Callable[[Any], Any]) -> Callable[[Any], 
     def _session_mcp_servers(self: Any) -> Any:
         tools = self._omnigent_tools
         executor = getattr(self, "_tool_executor", None)
-        if not tools or executor is None or getattr(self, "_ask_question_handler", None) is None:
+        if executor is None or getattr(self, "_ask_question_handler", None) is None:
             return original(self)
         self._omnigent_tools = [*tools, TOOL_SPEC]
         self._tool_executor = with_question_tool(self, executor)
