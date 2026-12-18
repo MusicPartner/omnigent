@@ -10,6 +10,7 @@ import {
   pickerHarnessModelOverride,
   pickerHarnessModelSummary,
   pickerModelHarness,
+  projectPickerModels,
 } from "@/lib/pickerHarnessModels";
 import { isRetryableRequestError } from "@/lib/queryRetry";
 import type { NativeModelOption } from "@/lib/types";
@@ -27,6 +28,17 @@ const models = [
 ] as NativeModelOption[];
 
 describe("picker harness models", () => {
+  it("does not fall back to host models for a missing managed connection", () => {
+    const config = {
+      connections: {
+        copilot: { source: "managed", connection_id: "team" },
+        codex: { models: ["first", "second"] },
+      },
+    };
+    expect(projectPickerModels(config, "copilot", [])).toEqual([]);
+    expect(projectPickerModels(config, "claude", [])).toBeUndefined();
+    expect(projectPickerModels(config, "codex", [])?.map((m) => m.id)).toEqual(["first", "second"]);
+  });
   it("loads host models for built-in SDK and ACP harness entries only", () => {
     expect(pickerModelHarness(agent("copilot"))).toBe("copilot");
     expect(pickerModelHarness(agent("acp:copilot-cli"))).toBe("acp:copilot-cli");

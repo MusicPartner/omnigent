@@ -28,7 +28,48 @@ import {
   parseModelIds,
   readProjectConnection,
 } from "@/lib/connectionsForm";
+import { projectPickerModels } from "@/lib/pickerHarnessModels";
 import type { ProjectConnectionDrafts } from "./useProjectConnectionDrafts";
+
+export function ProjectModels({
+  family,
+  config,
+  managed,
+}: {
+  family: ConnectionFamily;
+  config?: object;
+  managed: ManagedConnection[] | null;
+}) {
+  const models = projectPickerModels(config, family, managed);
+  const id = readProjectConnection(config, family)?.connectionId;
+  return (
+    <section aria-label={`${FAMILY_LABELS[family]} models`} className="text-sm">
+      <h4 className="font-medium">Models</h4>
+      {models?.length ? (
+        <ul>
+          {models.map((m) => (
+            <li key={m.id}>
+              {m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id}
+              {m.isDefault && " (default)"}
+            </li>
+          ))}
+        </ul>
+      ) : id ? (
+        "No models available"
+      ) : (
+        "From harness configuration"
+      )}
+      {id && (
+        <a
+          className="underline"
+          href={`/settings/connections#connection-${encodeURIComponent(id)}`}
+        >
+          View connection
+        </a>
+      )}
+    </section>
+  );
+}
 
 const NO_DEFAULT = "__none__";
 
@@ -115,6 +156,7 @@ function FamilyConnection({
         </Badge>
       </div>
 
+      {stored && <ProjectModels family={family} config={config} managed={managed} />}
       <Select
         value={draft.choice}
         onValueChange={(v) => set({ choice: v as ProjectConnectionChoice })}

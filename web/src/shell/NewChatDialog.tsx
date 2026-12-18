@@ -3947,6 +3947,7 @@ function NewChatLandingContent({
     hostSelected &&
       selectedHost?.status === "online" &&
       !hostModelsBlocked(selectedAgent?.harness ?? ""),
+    storedProjectConfig,
   );
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
   const previewSandboxProvider =
@@ -4019,7 +4020,7 @@ function NewChatLandingContent({
     info !== "loading" &&
     !sandboxCatalogError &&
     (!sandboxPreviewEnabled || sandboxModels.data?.status === "unconfigured");
-  const claudeModelOptions = useMemo(
+  const fallbackClaudeModels = useMemo(
     () =>
       sandboxSelected
         ? newSandboxModelOptions(
@@ -4044,10 +4045,12 @@ function NewChatLandingContent({
       sandboxCatalogError,
     ],
   );
-  const codexModelOptions = useMemo(
+  const fallbackCodexModels = useMemo(
     () => (sandboxSelected ? (sandboxCatalog ?? []) : (availableCodexModels ?? [])),
     [availableCodexModels, sandboxSelected, sandboxCatalog],
   );
+  const claudeModelOptions = sdkPicker.claude ?? fallbackClaudeModels;
+  const codexModelOptions = sdkPicker.codex ?? fallbackCodexModels;
   // Devin model *families* (claude-opus-5, swe-2, …). Effort is a separate
   // axis Omnigent carries as reasoning_effort and the runner recombines onto
   // the id at launch (resolve_devin_launch_model), so the list stays short

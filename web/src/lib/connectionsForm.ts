@@ -465,6 +465,7 @@ export interface ManagedConnectionDraft {
   /** Archestra only: the agent whose model router the connection calls. */
   agentId: string;
   models: DraftModel[];
+  modelAllowlists?: ConnectionFamily[];
   harnesses: ConnectionFamily[];
   /** The harnesses that keep the person's own login; a subset of `harnesses`. */
   passthroughFamilies: ConnectionFamily[];
@@ -511,6 +512,7 @@ export function draftFromConnection(connection: ManagedConnection): ManagedConne
     route,
     agentId,
     models: draftModelsFromConnection(connection.models),
+    modelAllowlists: connection.model_allowlists,
     harnesses: [...connection.harnesses],
     passthroughFamilies: [...connection.passthrough_families],
     shared: connection.scope === "shared",
@@ -603,6 +605,7 @@ function connectionFields(draft: ManagedConnectionDraft) {
     backend: draft.backend,
     route: draftRoute(draft),
     models: buildModelEntries(draft.models, draft.harnesses),
+    ...(draft.modelAllowlists && { model_allowlists: draft.modelAllowlists }),
     harnesses: draft.harnesses,
   };
 }

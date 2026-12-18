@@ -72,6 +72,29 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ProjectSettingsDialog connections", () => {
+  it("lists the bound connection's effective models and links to it", async () => {
+    const config = {
+      base_branch: "main",
+      connections: { copilot: { source: "managed", connection_id: "team" } },
+    };
+    vi.mocked(getProject).mockResolvedValue({ id: "p_1", name: "Work", config });
+    api.listManagedConnections.mockResolvedValue([
+      {
+        id: "team",
+        name: "Team",
+        harnesses: ["copilot"],
+        models: [],
+        effective_models: { copilot: [{ id: "small", display_name: "Quick" }] },
+      },
+    ]);
+    renderDialog();
+    expect(await screen.findByText("Quick (small) (default)")).toBeVisible();
+    expect(screen.getByRole("link", { name: "View connection" })).toHaveAttribute(
+      "href",
+      "/settings/connections#connection-team",
+    );
+  });
+
   it("has one Save that writes the config, then the edited connection, then closes", async () => {
     const onOpenChange = renderDialog();
     await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());

@@ -135,6 +135,8 @@ export interface ManagedConnection {
   /** The URL discovery, tests and sessions call: gateway URL plus the effective route. */
   base_url?: string;
   models: ManagedConnectionModel[];
+  effective_models?: Partial<Record<ConnectionFamily, ManagedConnectionModel[]>>;
+  model_allowlists?: ConnectionFamily[];
   harnesses: ConnectionFamily[];
   /** The harnesses that keep the person's own login and send the passthrough key. */
   passthrough_families: ConnectionFamily[];
@@ -159,6 +161,7 @@ export interface ManagedConnectionCreate {
   backend?: ConnectionBackend;
   route?: string;
   models?: ManagedConnectionModel[];
+  model_allowlists?: ConnectionFamily[];
   harnesses?: ConnectionFamily[];
   /** A subset of `harnesses`; personal Archestra connections only. */
   passthrough_families?: ConnectionFamily[];

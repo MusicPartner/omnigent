@@ -166,12 +166,7 @@ class _Service:
     def get(self, connection_id: str, *, user_id: str | None) -> SimpleNamespace | None:
         if connection_id != CID or user_id != "alice":
             return None
-        return SimpleNamespace(models=self.models)
-
-    def ensure_auto_models(
-        self, connection_id: str, *, user_id: str | None
-    ) -> SimpleNamespace | None:
-        return self.get(connection_id, user_id=user_id)
+        return SimpleNamespace(effective_models=lambda: self.models)
 
 
 def test_managed_model_ids_put_the_default_first() -> None:

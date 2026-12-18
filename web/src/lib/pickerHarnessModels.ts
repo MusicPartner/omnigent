@@ -2,6 +2,10 @@
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import { useQuery } from "@tanstack/react-query";
 
+import { useMemo } from "react";
+import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
+import { readProjectConnection } from "@/lib/connectionsForm";
+import type { ConnectionFamily, ManagedConnection } from "@/lib/connectionsApi";
 import { useHostModelOptions } from "@/hooks/useHosts";
 import { useHarnessEffortFamilies } from "@/lib/agentLabels";
 import { apiErrorFromResponse } from "@/lib/apiError";
@@ -100,13 +104,52 @@ export function pickerHarnessEffortOptions(
   }));
 }
 
+const projectFamilies: Record<string, ConnectionFamily> = {
+  "claude-native": "claude",
+  "codex-native": "codex",
+  copilot: "copilot",
+  "acp:copilot-cli": "copilot",
+};
+
+export function projectPickerModels(
+  config: object | undefined,
+  family: ConnectionFamily,
+  connections: ManagedConnection[] | null | undefined,
+): NativeModelOption[] | undefined {
+  const binding = readProjectConnection(config, family);
+  if (!binding) return undefined;
+  if (binding.source !== "managed")
+    return binding.models.length
+      ? binding.models.map((id, index) => ({ id, model: id, isDefault: index === 0 }))
+      : undefined;
+  const connection = connections?.find((c) => c.id === binding.connectionId);
+  const rows = connection?.effective_models?.[family] ?? [];
+  const defaultId = rows.find((m) => m.default)?.id ?? rows[0]?.id;
+  return rows.map(({ id, display_name }) => ({
+    id,
+    model: id,
+    displayName: display_name || id,
+    isDefault: id === defaultId,
+  }));
+}
+
 /** Loads the entry's host model catalog and effort ladder; `enabled` is false for offline hosts. */
 export function usePickerHarnessModels(
   agent: PickerAgent | null | undefined,
   hostId: string | null,
   enabled: boolean,
+  config?: object,
 ) {
   const harness = pickerModelHarness(agent);
+  const connected = useConnectionsEnabled();
+  const family = connected && !agent?.mine ? projectFamilies[agent?.harness ?? ""] : undefined;
+  const managed = useManagedConnections(
+    Boolean(family && readProjectConnection(config, family)?.connectionId),
+  );
+  const project = useMemo(
+    () => family && projectPickerModels(config, family, managed.data),
+    [family, config, managed.data],
+  );
   const acpSlug = harness?.startsWith(ACP_PREFIX) ? harness.slice(ACP_PREFIX.length) : null;
   const sdk = useHostModelOptions(
     hostId,
@@ -128,8 +171,10 @@ export function usePickerHarnessModels(
   const models = harness !== null && data ? data : NO_MODELS;
   return {
     harness,
-    models,
-    loading: harness !== null && isLoading,
+    models: family === "copilot" ? (project ?? models) : models,
+    claude: family === "claude" ? project : undefined,
+    codex: family === "codex" ? project : undefined,
+    loading: project ? managed.isLoading : harness !== null && isLoading,
     effortOptions: harness !== null ? pickerHarnessEffortOptions(families[harness]) : [],
   };
 }

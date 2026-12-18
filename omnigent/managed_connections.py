@@ -74,6 +74,7 @@ GATEWAY_FIELDS = {
     "api_key",
     "passthrough_key",
     "budget_key",
+    "model_allowlists",
     "models",
     "harnesses",
     "passthrough_families",
@@ -88,6 +89,7 @@ _CREATE_FIELDS = {
     "gateway_url",
     "backend",
     "route",
+    "model_allowlists",
     "models",
     "harnesses",
     "passthrough_families",
@@ -311,6 +313,31 @@ class ManagedConnection:
     auto_models: dict[str, Any] | None = None
     passthrough_families: tuple[str, ...] = ()
     passthrough_key_masked: str | None = None
+    model_allowlists: tuple[str, ...] = HARNESS_FAMILIES
+    catalog: tuple[dict[str, Any], ...] = ()
+    catalog_at: int = 0
+
+    def effective_models(self) -> tuple[dict[str, Any], ...]:
+        """Merge saved entries per family without changing the editable list."""
+        if time.time() - self.catalog_at >= 3600:
+            return self.models
+        result = []
+        for family in self.harnesses:
+            saved = models_for_family(self.configured_models, family)
+            listed = {m["id"]: m for m in models_for_family(self.catalog, family)}
+            for entry in saved:
+                details = listed.pop(entry["id"], {}).copy()
+                details.pop("auto", None)
+                details.pop("default", None)
+                result.append({**details, **entry, "harnesses": [family]})
+            if saved and family in self.model_allowlists:
+                continue
+            for model in listed.values():
+                row = {**model, "harnesses": [family]}
+                if saved:
+                    row.pop("default", None)
+                result.append(row)
+        return tuple(result)
 
     @property
     def inference_families(self) -> tuple[str, ...]:
@@ -349,7 +376,7 @@ class ManagedConnection:
         """The model entries as delivered to a runner: each with the name Claude Code sends."""
         return [
             {**m, "anthropic_id": anthropic_model_name(self.backend, str(m["id"]))}
-            for m in self.models
+            for m in self.effective_models()
         ]
 
     @property
@@ -367,6 +394,7 @@ class ManagedConnection:
 
     def to_response(self) -> dict[str, Any]:
         """The API form; keys appear only masked."""
+        effective = self.effective_models()
         return {
             "id": self.id,
             "object": "managed_connection",
@@ -377,6 +405,10 @@ class ManagedConnection:
             "route": self.route,
             "base_url": self.base_url,
             "models": [dict(m) for m in self.models],
+            "model_allowlists": list(self.model_allowlists),
+            "effective_models": {
+                family: list(models_for_family(effective, family)) for family in self.harnesses
+            },
             "harnesses": list(self.harnesses),
             "passthrough_families": list(self.passthrough_families),
             "api_key": self.api_key_masked,
@@ -621,6 +653,11 @@ def _validate_fields(body: Mapping[str, Any], *, partial: bool) -> dict[str, Any
         fields["backend"] = backend
     if not partial or "route" in body:
         fields["route"] = _validate_route(body.get("route"))
+    if "model_allowlists" in body:
+        raw = body["model_allowlists"]
+        if not isinstance(raw, list) or any(f not in HARNESS_FAMILIES for f in raw):
+            raise ManagedConnectionError("model_allowlists must list harness families")
+        fields["model_allowlists"] = tuple(dict.fromkeys(raw))
     if not partial or "models" in body:
         fields["models"] = _validate_models(body.get("models"))
     if not partial or "harnesses" in body:
@@ -884,6 +921,9 @@ class ManagedConnections:
             backend=backend,
             route=str(metadata.get("route", "")),
             models=_without_unserved_claude(backend, metadata.get("models") or ()),
+            model_allowlists=tuple(metadata.get("model_allowlists", HARNESS_FAMILIES)),
+            catalog=tuple(metadata.get("catalog", ())),
+            catalog_at=metadata.get("catalog_at", 0),
             harnesses=tuple(metadata.get("harnesses") or HARNESS_FAMILIES),
             passthrough_families=passthrough,
             api_key_masked=mask_secret(secret.get("api_key")),
@@ -1042,6 +1082,12 @@ class ManagedConnections:
         metadata = {**(row.metadata if row else {}), **_jsonable(fields)}
         # ``passthrough_families`` and the keys are now stored in the current form.
         metadata.pop("auth_mode", None)
+        if any(k in body for k in SECRET_FIELDS) or any(
+            k in fields and fields[k] != getattr(current, k)
+            for k in ("backend", "route", "gateway_url", "harnesses", "passthrough_families")
+        ):
+            metadata.pop("catalog", None)
+            metadata.pop("catalog_at", None)
         saved = self._store.upsert(
             owner, STORE_PROVIDER, secret=secret, metadata=metadata, account_id=connection_id
         )
@@ -1135,6 +1181,13 @@ class ManagedConnections:
             )
         except GatewayError as exc:
             raise ManagedConnectionError(str(exc)) from None
+        self._store_auto_models(
+            connection,
+            connection.configured_models,
+            [m for m in connection.models if m.get("auto")],
+            connection.auto_models,
+            discovery.models,
+        )
         listed = {model.id for model in discovery.models}
         suggested = {
             family: picked.id
@@ -1211,7 +1264,8 @@ class ManagedConnections:
         previous = [m for m in connection.models if m.get("auto")]
         status: dict[str, Any] | None = None
         auto: list[dict[str, Any]] = []
-        if gaps:
+        discovered = None
+        if connection.inference_families:
             problem = self.gateway_policy.call_problem(connection.gateway_url)
             secrets = None if problem else self.secrets(connection_id, user_id=user_id)
             try:
@@ -1227,9 +1281,8 @@ class ManagedConnections:
                 state = "unavailable" if problem else "failed"
                 status = {"status": state, "message": str(exc)}
             else:
-                auto, trimmed = _auto_models(
-                    discovery.models, gaps, room=_MAX_MODELS - len(configured)
-                )
+                discovered = discovery.models
+                auto, trimmed = _auto_models(discovered, gaps, room=_MAX_MODELS - len(configured))
                 missing = connection.unserved_families(auto)
                 notes = []
                 if missing:
@@ -1243,7 +1296,9 @@ class ManagedConnections:
                 if trimmed:
                     status["trimmed"] = trimmed
             status.update(families=gaps, checked_at=int(time.time()))
-        return self._store_auto_models(connection, configured, auto, status)
+        return self._store_auto_models(
+            connection, configured, auto, status if gaps else None, discovered
+        )
 
     def _store_auto_models(
         self,
@@ -1251,6 +1306,7 @@ class ManagedConnections:
         configured: Sequence[Mapping[str, Any]],
         auto: Sequence[Mapping[str, Any]],
         status: dict[str, Any] | None,
+        discovered: Sequence[Any] | None,
     ) -> ManagedConnection | None:
         owner = SHARED_OWNER if connection.shared else _owner_key(connection.owner)
         with self._auto_lock:
@@ -1258,12 +1314,15 @@ class ManagedConnections:
             if found is None:
                 return None
             current, secret = found
-            if list(current.configured_models) != list(configured):
+            if current != connection:
                 # Someone saved a selection meanwhile; theirs stands.
                 return current
             row = self._store.get(owner, STORE_PROVIDER, account_id=connection.id)
-            metadata = dict(row.metadata if row else {})
-            if (
+            metadata: dict[str, Any] = dict(row.metadata if row else {})
+            if discovered is not None:
+                metadata["catalog"], _ = _auto_models(discovered, connection.inference_families)
+                metadata["catalog_at"] = int(time.time())
+            elif (
                 metadata.get("models", []) == [*configured, *auto]
                 and metadata.get("auto_models") == status
             ):
@@ -1285,9 +1344,7 @@ class ManagedConnections:
     ) -> ManagedConnection | None:
         """Retry the automatic pick when a harness of the connection still has no model.
 
-        Called when a session starts or a picker loads, so a gateway that was
-        unreachable when the connection was saved is picked up later. At most
-        one try per connection per minute; never raises.
+        Explicit retry only, at most once per connection per minute.
         """
         connection = self.get(connection_id, user_id=user_id)
         if (
@@ -1306,7 +1363,7 @@ class ManagedConnections:
 
 
 def _auto_models(
-    models: Sequence[Any], families: Sequence[str], *, room: int = _MAX_MODELS
+    models: Sequence[Any], families: Sequence[str], *, room: int | None = None
 ) -> tuple[list[dict[str, Any]], int]:
     """Every discovered model suited to *families*, marked ``auto``, cheapest as each default.
 
@@ -1348,7 +1405,7 @@ def _auto_models(
         if others:
             rest.append({**details, "harnesses": others, "auto": True})
     entries = first + rest
-    kept = entries[: max(room, 0)]
+    kept = entries if room is None else entries[: max(room, 0)]
     return kept, len(entries) - len(kept)
 
 
