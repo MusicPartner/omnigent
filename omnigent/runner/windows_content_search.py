@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import os
+import stat
+import subprocess
 import sys
+import textwrap
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from omnigent.runner.python_probe import ScriptCommand, windows_python_argv
@@ -54,6 +61,66 @@ _SCRIPT_EDITS = (
 )
 
 
+def pinned_batches(command: str, options: list[str], paths: list[str]) -> Iterator[list[str]]:
+    """Let rg select candidates, then pin each file and its parents during search."""
+    from omnigent.windows_reparse import (
+        GENERIC_READ,
+        hold_directories,
+        is_reparse_stat,
+        open_beneath,
+        resolved_stat,
+    )
+
+    starts = []
+    for path in paths:
+        try:
+            resolved_stat(Path(path))
+        except OSError:
+            continue
+        starts.append(path)
+    if not starts:
+        return
+    args = [command, "--files", "--no-config", "--hidden", *options, "--", *starts]
+    with (
+        subprocess.Popen(args, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL) as listing,
+        contextlib.ExitStack() as held,
+    ):
+        assert listing.stdout is not None
+        batch: list[str] = []
+        length = 0
+        try:
+            for line in listing.stdout:
+                name = line.rstrip(b"\r\n").decode("utf-8")
+                path = Path(name)
+                if path.anchor or ".." in path.parts:
+                    continue
+                if batch and (len(batch) >= 64 or length + len(name) > 12000):
+                    yield batch
+                    held.close()
+                    batch = []
+                    length = 0
+                with contextlib.ExitStack() as entry:
+                    try:
+                        parent = entry.enter_context(
+                            hold_directories(Path.cwd(), path.parts[:-1], follow_base=False)
+                        )
+                        fd = open_beneath(parent, path.name, GENERIC_READ, share=1)
+                        entry.callback(os.close, fd)
+                        info = os.fstat(fd)
+                    except OSError:
+                        continue
+                    if not stat.S_ISREG(info.st_mode) or is_reparse_stat(info):
+                        continue
+                    held.enter_context(entry.pop_all())
+                    batch.append(name)
+                    length += len(name)
+            if batch:
+                yield batch
+        finally:
+            if listing.poll() is None:
+                listing.kill()
+
+
 def search_script(original: str) -> str:
     """Return the ripgrep helper script with forward-slash paths and ASCII JSON on Windows."""
     script = original
@@ -61,7 +128,24 @@ def search_script(original: str) -> str:
         if script.count(old) != count:
             raise RuntimeError("upstream changed the content-search script; update the edits")
         script = script.replace(old, new)
-    return script
+    if os.name != "nt":
+        return script
+    start = script.index("with tempfile.TemporaryFile() as errors:")
+    end = script.rindex('print(json.dumps({"truncated":')
+    batches = """from omnigent.runner.windows_content_search import pinned_batches
+import time
+deadline = time.monotonic() + time_limit
+options = [*glob_args, "--glob=!.git", *extra_args]
+base = args[:-len(search_paths)]
+for batch in pinned_batches(args[0], options, search_paths):
+    time_limit = deadline - time.monotonic()
+    if time_limit <= 0:
+        truncated = True
+        break
+    args = base + batch
+"""
+    body = textwrap.indent(script[start:end], "    ")
+    return script[:start] + batches + body + "    if truncated: break\n" + script[end:]
 
 
 def wrap_search_content(original: Any, module: Any) -> Any:

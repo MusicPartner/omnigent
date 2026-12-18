@@ -271,14 +271,16 @@ def _describe_entry(full: Path, name: str, rel: str) -> ListedEntry | None:
 
     :returns: The entry, or ``None`` when even ``lstat`` fails.
     """
+    from omnigent.windows_reparse import resolved_stat
+
     try:
-        st = full.stat()  # follows symlinks, like the runner
+        st = resolved_stat(full) if os.name == "nt" else full.stat()
         entry_type = "directory" if stat.S_ISDIR(st.st_mode) else "file"
         size = st.st_size if entry_type == "file" else None
         mtime = int(st.st_mtime)
     except OSError:
         try:
-            ls = full.lstat()
+            ls = resolved_stat(full, allow_link=True) if os.name == "nt" else full.lstat()
         except OSError:
             return None
         entry_type = "file"
@@ -534,7 +536,12 @@ class WorkspaceReader:
         validated = _validate_path(rel) if rel else ""
         entries: list[ListedEntry] = []
         try:
-            names = sorted(os.listdir(resolved))
+            if os.name == "nt":
+                from omnigent.windows_reparse import resolved_listdir
+
+                names = sorted(resolved_listdir(resolved))
+            else:
+                names = sorted(os.listdir(resolved))
         except OSError as exc:
             raise WorkspaceReaderError(
                 404, "not_found", f"Directory {rel!r} not found or not accessible"

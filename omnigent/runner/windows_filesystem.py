@@ -22,6 +22,21 @@ from omnigent.windows_rooted_paths import is_qualified_path
 
 
 def _probe_argv(script: str) -> list[str]:
+    if "os.listdir(d)" in script or "os.walk(walk_root)" in script or "s = os.stat(p)" in script:
+        script = (
+            "from pathlib import Path\nimport stat\nfrom omnigent import windows_reparse as wr\n"
+            + script.replace("os.listdir(d)", "wr.resolved_listdir(Path(d))")
+            .replace("os.walk(walk_root)", "wr.resolved_walk(walk_root)")
+            .replace(
+                "os.stat(os.path.join(dirpath, name))", "wr.resolved_stat(Path(dirpath) / name)"
+            )
+            .replace("os.stat(p)", "wr.resolved_stat(Path(p))")
+            .replace("os.lstat(p)", "wr.resolved_stat(Path(p), allow_link=True)")
+            .replace("os.path.isdir(p)", "stat.S_ISDIR(st.st_mode)")
+            .replace(
+                "open(p, 'rb')", "os.fdopen(wr.open_resolved(Path(p), wr.GENERIC_READ), 'rb')"
+            )
+        )
     argv = windows_python_argv(sys.executable, script)
     # Isolated mode keeps workspace files from shadowing stdlib modules.
     argv[1:1] = ["-I", "-X", "utf8"]
@@ -86,8 +101,7 @@ def confined_relative_target(fs: Any, module: Any, path: str) -> tuple[str, str]
     """Resolve a relative request inside the environment root, as read does.
 
     Unless outward links are admitted, paths resolving outside the root at
-    check time are refused. A concurrent swap of a directory for a junction
-    can still redirect the helper after this check.
+    check time are refused. The probe opens the resolved path without following links.
 
     :param fs: The ``CallerProcessFilesystem``.
     :param module: ``omnigent.runner.environment_filesystem``.
@@ -107,11 +121,7 @@ def confined_relative_target(fs: Any, module: Any, path: str) -> tuple[str, str]
 
 
 def wrap_target(original: Any, module: Any) -> Any:
-    """On Windows, list and search a relative path at its confined, resolved location.
-
-    Confinement rejects paths resolving outside the root at check time, but
-    cannot prevent a concurrent junction swap before the helper uses the path.
-    """
+    """On Windows, list and search a relative path at its confined, resolved location."""
 
     @functools.wraps(original)
     def _target(self: Any, path: str) -> tuple[str, str]:
@@ -124,15 +134,17 @@ def wrap_target(original: Any, module: Any) -> Any:
 
 
 def wrap_stat(original: Any, module: Any) -> Any:
-    """On Windows, refuse relative paths that escape the root at check time.
-
-    A concurrent swap of a directory for a junction can still redirect stat.
-    """
+    """On Windows, refuse relative paths that escape the root at check time."""
 
     @functools.wraps(original)
     async def stat(self: Any, path: str) -> Any:
         if module.IS_WINDOWS:
-            confined_relative_target(self, module, path)
+            target, prefix = confined_relative_target(self, module, path)
+            if prefix and target != prefix:
+                from dataclasses import replace
+
+                entry = await original(self, target)
+                return replace(entry, id=prefix, path=prefix, name=os.path.basename(prefix))
         return await original(self, path)
 
     return stat

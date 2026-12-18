@@ -336,6 +336,47 @@ async def test_a_text_search_never_reads_through_a_junction(tmp_path: Path) -> N
     assert [m.line for r in unscoped for m in r.matches] == []
 
 
+@windows_only
+@pytest.mark.parametrize("operation", ["names", "contents"])
+async def test_search_refuses_swapped_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from omnigent.host import workspace_search
+    from tests._helpers.windows_reparse_points import convert_to_junction
+
+    root = tmp_path / "workspace"
+    scope = root / "scope"
+    scope.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("hunter2")
+    validate = workspace_search.real_directory
+
+    def swap(root: Path, path: str, field: str) -> bool:
+        valid = validate(root, path, field)
+        if path == "scope":
+            convert_to_junction(scope, outside)
+        return valid
+
+    monkeypatch.setattr(workspace_search, "real_directory", swap)
+    if operation == "names":
+        response = await search_files(
+            root,
+            SearchFilesRequest(
+                path="scope",
+                query="secret",
+                mode=FILE_SEARCH_MODE_SUBSTRING,
+                source=FILE_SEARCH_SOURCE_WORKING_TREE,
+                include_git_ignored=True,
+            ),
+        )
+        assert not response.results
+    else:
+        responses = await _search_text(root, include_directories=["scope"])
+        assert not any(response.matches for response in responses)
+    assert scope.is_junction()
+
+
 async def _search_text(root: Path, **fields: Any) -> list[SearchTextResponse]:
     request = SearchTextRequest(query="hunter2", **fields)
     return [response async for response in search_text(root, request)]

@@ -50,22 +50,19 @@ def wrap_lstat_beneath(
     """``lstat_beneath`` that refuses a junction where POSIX refuses a symlink.
 
     No component below ``root`` may be a link, and a junction leaf is reported
-    as a link. Like the upstream fallback for hosts without ``dir_fd`` opens,
-    this checks the path before it is used; it does not hold it open.
+    as a link. Each lookup is relative to its held parent.
     """
 
     @functools.wraps(original)
     def lstat_beneath(root: Path, rel: str) -> os.stat_result | None:
-        current = Path(root)
-        for part in rel.split("/")[:-1]:
-            current = current / part
-            try:
-                found = os.lstat(current)
-            except OSError:
-                return None
-            if is_link(found) or not stat.S_ISDIR(found.st_mode):
-                return None
-        leaf = original(root, rel)
-        return as_link(leaf) if leaf is not None and is_link(leaf) else leaf
+        from omnigent.windows_reparse import is_plain_name, is_reparse_stat, resolved_stat
+
+        if not all(is_plain_name(part) for part in rel.split("/")):
+            return None
+        try:
+            leaf = resolved_stat(root / rel, allow_link=True)
+        except OSError:
+            return None
+        return as_link(leaf) if is_reparse_stat(leaf) else leaf
 
     return lstat_beneath

@@ -1720,7 +1720,12 @@ def _handle_helper_request(
                 return {"error": "A bounded regular-file read is unavailable"}
             try:
                 # O_NONBLOCK keeps a POSIX FIFO open from blocking; Windows has no such open.
-                descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+                if IS_WINDOWS:
+                    from omnigent.windows_reparse import GENERIC_READ, open_resolved
+
+                    descriptor = open_resolved(path, GENERIC_READ)
+                else:
+                    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
                 with os.fdopen(descriptor, "rb") as source:
                     if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                         return {"error": "Original content requires a regular file"}

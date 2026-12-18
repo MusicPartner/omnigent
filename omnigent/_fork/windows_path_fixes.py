@@ -54,6 +54,14 @@ def _agent_cache_root(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_resolve_cache_root(original)
 
 
+def _published_location(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_published_location(original, module)
+
+
 def _agent_cache_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -99,6 +107,13 @@ _PATCHES = [
         _agent_cache_root,
         "3a4a1b8648c1b8fb",
         "keep a racing \\\\?\\ prefix off the memoized agent cache root",
+    ),
+    (
+        "omnigent.runtime.agent_cache",
+        "_published_location",
+        _published_location,
+        "df6405b8ab7cb5c9",
+        "read the location marker relative to its cache directory handle",
     ),
     (
         "omnigent.runtime.agent_cache",
@@ -225,6 +240,13 @@ _PATCHES = [
         _workspace_relative_path,
         "a179a3c2101f6225",
         _HOST_WORKSPACE_PATH_REASON,
+    ),
+    (
+        "omnigent.runner.environment_filesystem",
+        "lstat_beneath",
+        _workspace_lstat_beneath,
+        "96c8e7d0d493d3cf",
+        _HOST_WORKSPACE_LINK_REASON,
     ),
     (
         "omnigent.host.workspace_search",

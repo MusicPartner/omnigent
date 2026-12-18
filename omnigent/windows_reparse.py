@@ -167,6 +167,9 @@ class _IoStatusBlock(ctypes.Structure):
 _SYNCHRONIZE = 0x00100000
 _OBJ_CASE_INSENSITIVE = 0x40
 _FILE_OPEN = 1
+_FILE_OPEN_IF = 3
+_FILE_DIRECTORY_FILE = 1
+_FILE_NON_DIRECTORY_FILE = 0x40
 _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
 _FILE_OPEN_REPARSE_POINT = 0x00200000
 _FILE_ATTRIBUTE_TAG_INFO = 9
@@ -243,7 +246,15 @@ def _os_handle(fd: int) -> int:
     return msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined,no-any-return]
 
 
-def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_READ_WRITE) -> int:
+def open_beneath(
+    directory: int,
+    name: str,
+    access: int,
+    *,
+    share: int = SHARE_READ_WRITE,
+    create_directory: bool = False,
+    create_file: bool = False,
+) -> int:
     """Open *name* inside the directory *directory* holds, never following a link.
 
     The name is looked up in that directory object itself, not by path: a parent
@@ -260,6 +271,8 @@ def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_R
     """
     import msvcrt
 
+    if name and not is_plain_name(name):
+        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), name)
     encoded = _utf16(name)
     if len(encoded) > _MAX_NAME_UNITS * 2:
         raise OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG), name)
@@ -282,8 +295,16 @@ def open_beneath(directory: int, name: str, access: int, *, share: int = SHARE_R
         None,
         0,
         share,
-        _FILE_OPEN,
-        _FILE_OPEN_REPARSE_POINT | _FILE_SYNCHRONOUS_IO_NONALERT,
+        _FILE_OPEN_IF if create_directory or create_file else _FILE_OPEN,
+        _FILE_OPEN_REPARSE_POINT
+        | _FILE_SYNCHRONOUS_IO_NONALERT
+        | (
+            _FILE_DIRECTORY_FILE
+            if create_directory
+            else _FILE_NON_DIRECTORY_FILE
+            if create_file
+            else 0
+        ),
         None,
         0,
     )
@@ -537,7 +558,9 @@ def is_plain_name(name: str) -> bool:
 
 
 @contextlib.contextmanager
-def hold_directories(base: Path, parts: Sequence[str], *, follow_base: bool) -> Iterator[int]:
+def hold_directories(
+    base: Path, parts: Sequence[str], *, follow_base: bool, create: bool = False
+) -> Iterator[int]:
     """Open *base* and each directory down *parts* below the previous one; yield the last fd.
 
     *base* is opened by path; every component below it is looked up in its parent's
@@ -557,7 +580,11 @@ def hold_directories(base: Path, parts: Sequence[str], *, follow_base: bool) -> 
         stack.callback(os.close, fd)
         for depth, part in enumerate(("", *parts)):
             if depth:
-                fd = open_beneath(fd, part, access)
+                fd = (
+                    open_beneath(fd, part, access, create_directory=True)
+                    if create
+                    else open_beneath(fd, part, access)
+                )
                 stack.callback(os.close, fd)
             info = os.fstat(fd)
             if is_reparse_stat(info):
@@ -567,3 +594,68 @@ def hold_directories(base: Path, parts: Sequence[str], *, follow_base: bool) -> 
                     errno.ENOTDIR, os.strerror(errno.ENOTDIR), part or str(base)
                 )
         yield fd
+
+
+def open_resolved(
+    path: Path,
+    access: int = FILE_READ_ATTRIBUTES,
+    *,
+    write: bool = False,
+    allow_link: bool = False,
+) -> int:
+    """Open a previously resolved name without following any new redirects."""
+    path = path.absolute()
+    with hold_directories(
+        Path(path.anchor), path.parts[1:-1], follow_base=False, create=write
+    ) as parent:
+        if write:
+            fd = open_beneath(
+                parent, path.name, GENERIC_WRITE | FILE_READ_ATTRIBUTES, create_file=True
+            )
+        else:
+            fd = open_beneath(parent, path.name, access)
+        try:
+            if not allow_link and is_reparse_stat(os.fstat(fd)):
+                raise LinkComponentError(path.name)
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+
+def resolved_stat(path: Path, *, allow_link: bool = False) -> os.stat_result:
+    fd = open_resolved(path, allow_link=allow_link)
+    try:
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
+def resolved_listdir(path: Path) -> list[str]:
+    fd = open_resolved(path, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+    try:
+        return list_directory(fd)
+    finally:
+        os.close(fd)
+
+
+def resolved_walk(start: str) -> Iterator[tuple[str, list[str], list[str]]]:
+    """Top-down walk with mutable pruning, never entering a reparse point."""
+    pending = [Path(start)]
+    while pending:
+        directory = pending.pop()
+        try:
+            names = resolved_listdir(directory)
+        except OSError:
+            continue
+        directories, files = [], []
+        for name in names:
+            try:
+                info = resolved_stat(directory / name, allow_link=True)
+            except OSError:
+                continue
+            (
+                directories if stat.S_ISDIR(info.st_mode) and not is_reparse_stat(info) else files
+            ).append(name)
+        yield str(directory), directories, files
+        pending.extend(directory / name for name in reversed(directories))

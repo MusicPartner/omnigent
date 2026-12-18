@@ -687,7 +687,12 @@ def _entry_from_stat(
     :returns: The filesystem entry.
     """
     try:
-        st = full_path.stat()
+        if os.name == "nt":
+            from omnigent.windows_reparse import resolved_stat
+
+            st = resolved_stat(full_path)
+        else:
+            st = full_path.stat()
     except OSError:
         return FilesystemEntry(
             id=relative or full_path.name,
@@ -1510,7 +1515,12 @@ print(json.dumps({'r': results, 't': truncated}))
             raise InvalidPath(f"Path {path!r} is a directory")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
-            fd = os.open(resolved, flags)
+            if os.name == "nt":
+                from omnigent.windows_reparse import GENERIC_READ, open_resolved
+
+                fd = open_resolved(resolved, GENERIC_READ)
+            else:
+                fd = os.open(resolved, flags)
         except OSError as exc:
             raise FilesystemPathNotFound(f"Path {path!r} not found") from exc
         try:
@@ -1518,7 +1528,9 @@ print(json.dumps({'r': results, 't': truncated}))
             if not stat.S_ISREG(st.st_mode):
                 raise FilesystemPathNotFound(f"Path {path!r} not found")
             if not self._absolute(path):
-                target: str | None = _validate_path(path) or "."
+                target: str | None = (
+                    str(resolved) if os.name == "nt" else _validate_path(path) or "."
+                )
             elif self._within_grants(resolved):
                 target = str(resolved)
             else:

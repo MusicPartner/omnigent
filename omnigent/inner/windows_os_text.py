@@ -5,13 +5,14 @@ file's encoding, BOM and line endings. Command output is decoded as UTF-8, the
 console OEM code page, then cp1252 instead of the helper's locale.
 
 The caller rejects paths resolving outside the allowed roots at check time.
-A concurrent junction swap can still redirect the subsequent file operation.
+Resolved reads and writes use handle-relative opens to refuse new redirects.
 """
 
 from __future__ import annotations
 
 import contextvars
 import functools
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -19,8 +20,8 @@ from types import ModuleType
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.windows_reparse import GENERIC_READ, open_resolved
 from omnigent.windows_text import (
-    DecodedText,
     decode_console_output,
     decode_text,
     encode_new_text,
@@ -44,6 +45,24 @@ def make_is_binary_file(module: ModuleType) -> Callable[[Path], bool]:
     return _is_binary_file
 
 
+class _HeldRead:
+    """The read helper sniffs, sizes and decodes the same open file."""
+
+    def __init__(self, path: Path, fd: int) -> None:
+        self.fd = fd
+        self.path = path
+
+    def __str__(self) -> str:
+        return str(self.path)
+
+    def stat(self) -> os.stat_result:
+        return os.fstat(self.fd)
+
+    def open(self, mode: str, **kwargs: Any) -> Any:
+        os.lseek(self.fd, 0, os.SEEK_SET)
+        return os.fdopen(self.fd, mode, closefd=False, **kwargs)
+
+
 def make_read_impl(module: ModuleType) -> Callable[..., Any]:
     """Return ``_read_impl`` that decodes UTF-8 (BOM stripped) or cp1252 text.
 
@@ -57,6 +76,15 @@ def make_read_impl(module: ModuleType) -> Callable[..., Any]:
             return {"error": "limit must be >= 1"}
         if max_bytes is not None and max_bytes < 1:
             return {"error": "max_bytes must be >= 1"}
+        if not IS_WINDOWS:
+            return read(path, offset, limit, max_bytes)
+        fd = open_resolved(path, GENERIC_READ)
+        try:
+            return read(_HeldRead(path, fd), offset, limit, max_bytes)
+        finally:
+            os.close(fd)
+
+    def read(path: Path | _HeldRead, offset: int, limit: Any, max_bytes: int | None) -> Any:
         if module._is_binary_file(path):
             return module._read_binary_impl(path, max_bytes)
 
@@ -95,28 +123,36 @@ def make_read_impl(module: ModuleType) -> Callable[..., Any]:
     return _read_impl
 
 
-def _existing_style(path: Path) -> DecodedText | None:
-    """Return how ``path`` is encoded now, or ``None`` when absent or not text."""
-    try:
-        existing = path.read_bytes()
-    except OSError:
-        return None
-    return decode_text(existing)
-
-
 def make_write_impl(module: ModuleType) -> Callable[..., Any]:
     """Return ``_write_impl`` that keeps an existing file's encoding, BOM and newline."""
     del module
 
     def _write_impl(path: Path, content: str) -> Any:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        existed = path.exists()
-        style = _existing_style(path) if existed else None
+        if not IS_WINDOWS:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            source = (
+                os.fdopen(open_resolved(path, GENERIC_READ), "rb")
+                if IS_WINDOWS
+                else path.open("rb")
+            )
+        except FileNotFoundError:
+            style = None
+            existed = False
+        else:
+            with source:
+                style = decode_text(source.read())
+            existed = True
         try:
             data = encode_text(content, style) if style is not None else encode_new_text(content)
         except ValueError as exc:
             return {"error": str(exc)}
-        path.write_bytes(data)
+        if IS_WINDOWS:
+            with os.fdopen(open_resolved(path, write=True), "wb") as target:
+                target.truncate(0)
+                target.write(data)
+        else:
+            path.write_bytes(data)
         return {"path": str(path), "bytes_written": len(data), "created": not existed}
 
     return _write_impl
