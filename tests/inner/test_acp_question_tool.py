@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -154,27 +155,36 @@ async def test_other_tools_pass_through_to_the_dispatch_bridge() -> None:
 
 
 @pytest.mark.asyncio
-async def test_relay_serves_the_tool_outside_dispatch_correlation() -> None:
+@pytest.mark.parametrize("builtin_names", [[], ["sys_session_get_info"]])
+async def test_relay_serves_the_tool_outside_dispatch_correlation(
+    builtin_names: list[str], tmp_path: Path
+) -> None:
     executor, _ = _wired_executor(ElicitationResult(action="accept", content={"Which fix?": "A"}))
     dispatch = AsyncMock(return_value={"result": "ok"})
     executor._tool_executor = dispatch  # type: ignore[attr-defined]
-    executor._omnigent_tools = [{"name": "sys_session_get_info"}]
+    builtin_tools = [{"name": name} for name in builtin_names]
+    executor._omnigent_tools = builtin_tools
     captured: dict[str, Any] = {}
 
     def fake_servers(self: OmnigentAcpMcp, **kwargs: Any) -> list[dict[str, Any]]:
         captured.update(kwargs)
-        return [_SERVER]
+        return [_SERVER] if kwargs["tools"] else []
 
     with patch.object(OmnigentAcpMcp, "session_new_servers", fake_servers):
         assert executor._session_mcp_servers() == [_SERVER]
 
-    assert [tool["name"] for tool in captured["tools"]] == [
-        "sys_session_get_info",
-        "ask_user_question",
-    ]
-    assert executor._omnigent_tools == [{"name": "sys_session_get_info"}]
+    with patch.object(bridge, "_read_relay_tool_specs", return_value=captured["tools"]):
+        listed = bridge._handle_mcp_request("tools/list", None, tmp_path)["tools"]
+    assert [tool["name"] for tool in listed] == [*builtin_names, "ask_user_question"]
+    description = listed[-1]["description"]
+    assert "open-ended" in description
+    assert "instead of asking in chat" in description
+    assert "type their own answer" in description
+    assert executor._omnigent_tools is builtin_tools
     assert executor._tool_executor is dispatch  # type: ignore[attr-defined]
-    assert "mcp__omnigent__sys_session_get_info" in executor._bridge_tool_aliases
+    assert executor._bridge_tool_aliases.issuperset(
+        f"mcp__omnigent__{name}" for name in builtin_names
+    )
     assert not any(acp_question_tool.is_question_tool(a) for a in executor._bridge_tool_aliases)
     relay_execute = captured["tool_executor"]
     assert await relay_execute("ask_user_question", _ARGS) == {"answers": {"Which fix?": "A"}}
