@@ -79,6 +79,19 @@ def test_a_junction_at_the_agent_path_is_still_refused(tmp_path: Path) -> None:
         cache._cache_path(_AGENT)
 
 
+def test_swapped_cache_marker_is_ignored(tmp_path: Path) -> None:
+    from omnigent.runtime import agent_cache
+    from tests._helpers.windows_reparse_points import convert_to_junction
+
+    workdir = _cache(tmp_path)._cache_path(_AGENT)
+    workdir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / agent_cache._LOCATION_MARKER).write_text("outside")
+    convert_to_junction(workdir, outside)
+    assert agent_cache._published_location(workdir) is None
+
+
 def test_concurrent_cold_loads_of_one_agent_all_succeed(tmp_path: Path) -> None:
     errors: list[BaseException] = []
     for attempt in range(40):

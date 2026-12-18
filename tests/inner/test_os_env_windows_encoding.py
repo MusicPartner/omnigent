@@ -29,9 +29,9 @@ def _cmd_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_cp1252_edit_keeps_bytes_and_encoding(tmp_path: Path) -> None:
     target = tmp_path / "ansi.txt"
     target.write_bytes(f"{SWEDISH}\nline2 foo\n".encode("cp1252"))
-    result = os_env._edit_impl(target, "foo", "bar", None)
+    result = os_env._edit_impl(target, "foo", "x", None)
     assert result.get("replacements") == 1, result
-    assert target.read_bytes() == f"{SWEDISH}\nline2 bar\n".encode("cp1252")
+    assert target.read_bytes() == f"{SWEDISH}\nline2 x\n".encode("cp1252")
 
 
 def test_lf_file_stays_lf_after_edit_and_write(tmp_path: Path) -> None:

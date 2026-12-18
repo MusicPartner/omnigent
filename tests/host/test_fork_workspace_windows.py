@@ -336,6 +336,47 @@ async def test_a_text_search_never_reads_through_a_junction(tmp_path: Path) -> N
     assert [m.line for r in unscoped for m in r.matches] == []
 
 
+@windows_only
+@pytest.mark.parametrize("operation", ["names", "contents"])
+async def test_search_refuses_swapped_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from omnigent.host import workspace_search
+    from tests._helpers.windows_reparse_points import convert_to_junction
+
+    root = tmp_path / "workspace"
+    scope = root / "scope"
+    scope.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("hunter2")
+    validate = workspace_search.real_directory
+
+    def swap(root: Path, path: str, field: str) -> bool:
+        valid = validate(root, path, field)
+        if path == "scope":
+            convert_to_junction(scope, outside)
+        return valid
+
+    monkeypatch.setattr(workspace_search, "real_directory", swap)
+    if operation == "names":
+        response = await search_files(
+            root,
+            SearchFilesRequest(
+                path="scope",
+                query="secret",
+                mode=FILE_SEARCH_MODE_SUBSTRING,
+                source=FILE_SEARCH_SOURCE_WORKING_TREE,
+                include_git_ignored=True,
+            ),
+        )
+        assert not response.results
+    else:
+        responses = await _search_text(root, include_directories=["scope"])
+        assert not any(response.matches for response in responses)
+    assert scope.is_junction()
+
+
 async def _search_text(root: Path, **fields: Any) -> list[SearchTextResponse]:
     request = SearchTextRequest(query="hunter2", **fields)
     return [response async for response in search_text(root, request)]
@@ -348,8 +389,33 @@ def test_a_junction_is_stated_and_read_as_a_link(tmp_path: Path) -> None:
     described, is_link = reader.stat_entry("j")
     text = reader.read_link_text("j")
 
+    entries = reader.list_directory("", limit=10, after=None).data
+    junction = next(entry for entry in entries if entry["name"] == "j")
     assert (described["name"], is_link) == ("j", True)
+    assert (junction["type"], junction["bytes"]) == ("directory", None)
     assert text.rstrip(b"\\").endswith(b"outside")
+
+
+@windows_only
+def test_workspace_read_maps_confined_open_refusal_to_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent._fork import confined_fs
+    from omnigent.windows_reparse import LinkComponentError
+
+    scope = tmp_path / "sub"
+    scope.mkdir()
+    (scope / "data.txt").write_text("inside")
+    reader = WorkspaceReader(tmp_path)
+
+    def refuse(path: Path, _flags: int) -> int:
+        assert path == scope / "data.txt"
+        raise LinkComponentError("sub")
+
+    monkeypatch.setattr(confined_fs, "open_read", refuse)
+    with pytest.raises(WorkspaceReaderError) as refused:
+        reader.list_or_read("sub/data.txt")
+    assert (refused.value.status, refused.value.code) == (404, "not_found")
 
 
 @windows_only
@@ -437,3 +503,29 @@ async def test_a_search_refuses_a_drive_relative_scope(tmp_path: Path) -> None:
     with pytest.raises(ConnectError) as refused:
         await search_files(_workspace(tmp_path), request)
     assert refused.value.code is Code.INVALID_ARGUMENT
+
+
+@windows_only
+def test_windows_list_skips_unreadable_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import windows_reparse
+
+    for name in ("a.txt", "b.txt", "c.txt", "d.txt", "e.txt"):
+        (tmp_path / name).touch()
+    reader = WorkspaceReader(tmp_path)
+    original = windows_reparse.open_resolved
+
+    def unreadable_open(path: Path, *args: int, **kwargs: bool) -> int:
+        if path.parent == tmp_path and path.name in {"b.txt", "e.txt"}:
+            raise PermissionError(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(windows_reparse, "open_resolved", unreadable_open)
+    first = reader.list_directory("", limit=2, after=None)
+    last = reader.list_directory("", limit=2, after=first.last_id)
+
+    assert [entry["name"] for entry in first.data] == ["a.txt", "c.txt"]
+    assert first.has_more is True
+    assert [entry["name"] for entry in last.data] == ["d.txt"]
+    assert last.has_more is False

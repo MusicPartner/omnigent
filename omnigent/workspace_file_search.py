@@ -14,6 +14,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from omnigent._fork import confined_fs
 from omnigent.entities.environment_filesystem import FilesystemEntry
 from omnigent.inner._cwd_scan import _DEFAULT_DEPRIORITIZED_DIRS
 
@@ -84,7 +85,7 @@ def walk_search(
             return
         if describe_link is not None:
             try:
-                own = os.lstat(os.path.join(dirpath, name))
+                own = confined_fs.lstat(os.path.join(dirpath, name))
             except OSError:
                 own = None
             if own is not None and (
@@ -93,7 +94,7 @@ def walk_search(
                 results.append(describe_link(p, own))
                 return
         try:
-            st = (Path(dirpath) / name).stat()
+            st = confined_fs.stat(Path(dirpath) / name)
             size: int | None = None if is_dir else st.st_size
             mtime: int | None = int(st.st_mtime)
         except OSError:
@@ -115,7 +116,7 @@ def walk_search(
         # the walk needs its own bound. Counted per entry: a per-directory
         # check lets one huge directory overshoot before `truncated` trips.
         nonlocal scanned, truncated, stop
-        for dirpath, dirnames, filenames in os.walk(start):
+        for dirpath, dirnames, filenames in confined_fs.walk(start):
             kept = []
             for d in sorted(dirnames):
                 if d == ".git":

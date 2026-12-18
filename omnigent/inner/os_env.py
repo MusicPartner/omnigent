@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO, TypeAlias, TypedDict, cast
 from urllib.parse import urlparse, urlunparse
 
+from omnigent._fork import confined_fs
 from omnigent._platform import IS_WINDOWS, WINDOWS_ENV_PASSTHROUGH
 from omnigent.runner.identity import (
     EXECUTION_SOURCE_ENV_VAR,
@@ -1720,7 +1721,9 @@ def _handle_helper_request(
                 return {"error": "A bounded regular-file read is unavailable"}
             try:
                 # O_NONBLOCK keeps a POSIX FIFO open from blocking; Windows has no such open.
-                descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+                descriptor = confined_fs.open_read(
+                    path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                )
                 with os.fdopen(descriptor, "rb") as source:
                     if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                         return {"error": "Original content requires a regular file"}

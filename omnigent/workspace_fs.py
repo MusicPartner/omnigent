@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NotRequired, TypeAlias, TypedDict, cast
 
+from omnigent._fork import confined_fs
 from omnigent.entities.environment_filesystem import FilesystemEntry, InvalidPath
 from omnigent.entities.pagination import PagedList, paginate_in_memory
 from omnigent.runner import github_review_fields as review_fields
@@ -266,22 +267,22 @@ def read_repository_branches(root: Path, repositories: list[dict[str, str]]) -> 
 def _describe_entry(full: Path, name: str, rel: str) -> ListedEntry | None:
     """Describe one directory entry as the runner's ``list_dir`` does.
 
-    Classifies it by its target's type (following a symlink) and lists a
-    broken symlink as a file with no size, rather than dropping it.
+    Lists broken symlinks as files with no size, rather than dropping them.
+    Windows junctions retain their directory type without following them.
 
     :returns: The entry, or ``None`` when even ``lstat`` fails.
     """
     try:
-        st = full.stat()  # follows symlinks, like the runner
+        st = confined_fs.stat(full)
         entry_type = "directory" if stat.S_ISDIR(st.st_mode) else "file"
         size = st.st_size if entry_type == "file" else None
         mtime = int(st.st_mtime)
     except OSError:
         try:
-            ls = full.lstat()
+            ls, junction = confined_fs.listing_lstat(full)
         except OSError:
             return None
-        entry_type = "file"
+        entry_type = "directory" if junction else "file"
         size = None
         mtime = int(ls.st_mtime)
     return {
@@ -534,7 +535,7 @@ class WorkspaceReader:
         validated = _validate_path(rel) if rel else ""
         entries: list[ListedEntry] = []
         try:
-            names = sorted(os.listdir(resolved))
+            names = sorted(confined_fs.listdir(resolved))
         except OSError as exc:
             raise WorkspaceReaderError(
                 404, "not_found", f"Directory {rel!r} not found or not accessible"
@@ -581,7 +582,7 @@ class WorkspaceReader:
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_CLOEXEC", 0)
         try:
-            fd = os.open(resolved, flags)
+            fd = confined_fs.open_read(resolved, flags)
         except OSError as exc:
             raise WorkspaceReaderError(404, "not_found", f"Path {rel!r} not found") from exc
         try:

@@ -47,6 +47,21 @@ def wrap_resolve_cache_root(original: Callable[[Any], Path]) -> Callable[[Any], 
     return _resolve_cache_root
 
 
+def wrap_published_location(original: Any, module: Any) -> Any:
+    from omnigent.windows_reparse import GENERIC_READ, open_resolved
+
+    @functools.wraps(original)
+    def published_location(workdir: Path) -> str | None:
+        try:
+            fd = open_resolved(workdir / module._LOCATION_MARKER, GENERIC_READ)
+            with os.fdopen(fd, encoding="utf-8") as marker:
+                return marker.read()
+        except OSError:
+            return None
+
+    return published_location
+
+
 def wrap_cache_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str], Path]:
     """On Windows, run ``AgentCache._cache_path``'s checks with :func:`resolve_plain`.
 

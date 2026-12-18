@@ -5489,6 +5489,12 @@ MARKER_ENTRIES = (
         "concurrent os.replace onto one target; Windows refuses a rename onto a file "
         "another rename is replacing (WinError 5)",
     ),
+    MarkerEntry(
+        "tests/test_workspace_fs.py::test_list_directory_reads_past_entries_without_metadata",
+        "posix_only",
+        "mocks Path.stat; Windows uses held-handle metadata "
+        "(test_windows_list_skips_unreadable_entries)",
+    ),
 )
 
 if sys.platform == "win32":

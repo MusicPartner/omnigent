@@ -295,3 +295,104 @@ async def test_a_junction_inside_the_root_behaves_like_a_posix_symlink_there(
     # Like os.walk past a symlinked dir, the walk from the root does not enter it.
     walked, _ = await filesystem.search_files("a.txt")
     assert [found.path for found in walked] == ["inner/a.txt"]
+
+
+@_windows_only
+@pytest.mark.parametrize("operation", ["read", "edit"])
+def test_helper_returns_confined_open_error(
+    filesystem: CallerProcessFilesystem,
+    layout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    from omnigent.inner import os_env, windows_os_text
+    from omnigent.windows_reparse import GENERIC_READ, GENERIC_WRITE, LinkComponentError
+
+    workspace = layout / "workspace"
+    target = workspace / "name" / "data.txt"
+    target.write_bytes(b"old")
+    refusal = LinkComponentError("name")
+
+    def refuse(path: Path, access: int) -> int:
+        assert path == target
+        assert access == (GENERIC_READ | GENERIC_WRITE if operation == "edit" else GENERIC_READ)
+        raise refusal
+
+    monkeypatch.setattr(windows_os_text, "open_resolved", refuse)
+    result = os_env._handle_helper_request(
+        request={"op": operation, "path": "name/data.txt", "oldText": "old", "newText": "new"},
+        cwd=workspace,
+        shell_path="cmd.exe",
+        sandbox=filesystem._os_env.sandbox,
+    )
+    assert result == {"error": str(refusal)}
+    assert target.read_bytes() == b"old"
+
+
+@_windows_only
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", ["list_dir", "stat", "search_files", "read", "write", "os_read", "os_write"]
+)
+async def test_swapped_directory_is_not_used(
+    filesystem: CallerProcessFilesystem,
+    layout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    from omnigent.inner import os_env
+    from tests._helpers.windows_reparse_points import convert_to_junction
+
+    workspace = layout / "workspace"
+    outside = layout / "outside"
+    directory = workspace / "name"
+    path = "name/secret.txt"
+    environment = filesystem._os_env
+    owner, hook = (
+        (environment, "launch_command")
+        if operation in {"list_dir", "stat", "search_files"}
+        else (
+            os_env,
+            "_assert_write_allowed" if operation.endswith("write") else "_assert_read_allowed",
+        )
+    )
+    if owner is os_env:
+
+        def request(payload: os_env.OpRequest) -> os_env.OpResult:
+            try:
+                return os_env._handle_helper_request(
+                    request=payload,
+                    cwd=workspace,
+                    shell_path="cmd.exe",
+                    sandbox=environment.sandbox,
+                )
+            except OSError as exc:
+                return {"error": str(exc)}
+
+        monkeypatch.setattr(environment._helper, "request", request)
+    original = getattr(owner, hook)
+
+    def swap(*args: object, **kwargs: object) -> object:
+        result = original(*args, **kwargs)
+        convert_to_junction(directory, outside)
+        return result
+
+    monkeypatch.setattr(owner, hook, swap)
+    if operation.startswith("os_"):
+        result = (
+            await environment.read(path)
+            if operation == "os_read"
+            else await environment.write(path, "changed")
+        )
+        assert "error" in result
+    elif operation == "search_files":
+        entries, _ = await filesystem.search_files("secret", path="name")
+        assert not entries
+    else:
+        with pytest.raises((FilesystemPathNotFound, ResourceError)):
+            if operation == "write":
+                await filesystem.write(path, b"changed")
+            else:
+                await getattr(filesystem, operation)("name" if operation == "list_dir" else path)
+    assert directory.is_junction()
+    assert (outside / "secret.txt").read_text() == _SECRET
