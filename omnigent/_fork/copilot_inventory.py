@@ -6,9 +6,8 @@ The Copilot SDK and the Copilot CLI (``acp:copilot-cli``) keep configuration in
 other families use. Builtin, project and workspace entries are left out: the CLI
 ships them, or they belong to one checkout rather than to the user.
 
-Listing runs with the outbound-privacy switches, so it never triggers a CLI
-self-update or telemetry. A missing or failing CLI yields an empty family and a
-plain reason; it never fails the whole inventory.
+A missing or failing CLI yields an empty family and a plain reason; it never
+fails the whole inventory.
 """
 
 # ruff: noqa: ARG001
@@ -78,14 +77,9 @@ def copilot_cli_executable() -> str | None:
 
 
 def copilot_listing_env() -> dict[str, str]:
-    """The host environment with the outbound-privacy switches, for a read-only listing.
-
-    Applied whatever the outbound-privacy flag says: a listing is not a session, and
-    the CLI must not self-update or report telemetry while the host reads its config.
-    The config folder follows the host's home, as the other families' folders do, unless
-    the user set ``COPILOT_HOME``; the CLI would otherwise resolve its own home.
-    """
-    env = {**os.environ, **COPILOT_PRIVACY_ENV}
+    """The host environment for a read-only listing, with the host's Copilot home as default."""
+    # Inventory reads must not trigger self-updates or telemetry, regardless of the flag.
+    env = {**os.environ, **COPILOT_PRIVACY_ENV, "COPILOT_AUTO_UPDATE": "false"}
     if not env.get("COPILOT_HOME"):
         env["COPILOT_HOME"] = str(Path.home() / ".copilot")
     return env

@@ -218,7 +218,8 @@ def test_missing_cli_gives_a_plain_reason_without_a_traceback(cli) -> None:
         inventory.copilot_skill_specs(EXECUTABLE, "all")
 
 
-def test_listing_runs_with_privacy_switches_from_an_empty_directory(cli) -> None:
+def test_read_only_listing_disables_updates_and_telemetry(cli, monkeypatch) -> None:
+    monkeypatch.delenv("OMNIGENT_FEATURES", raising=False)
     fake = cli(_healthy_outputs())
 
     inventory.copilot_mcp_servers(EXECUTABLE)
