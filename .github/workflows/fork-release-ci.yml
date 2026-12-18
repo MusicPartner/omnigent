@@ -7,6 +7,11 @@ on:
       - "**/*.md"
       - "docs/**"
   workflow_dispatch:
+    inputs:
+      build_only:
+        description: "Build the Windows artifacts without the test jobs (pre-release builds only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ env:
 jobs:
   terminal-preparation-contracts:
     name: Terminal preparation contracts (${{ matrix.os }})
-    if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
+    if: ${{ !inputs.build_only && startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -233,7 +238,7 @@ jobs:
   focused-linux:
     name: Focused Linux compatibility
     needs: terminal-preparation-contracts
-    if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -686,7 +691,7 @@ jobs:
   windows-native:
     name: Native Windows compatibility
     needs: terminal-preparation-contracts
-    if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     timeout-minutes: 30
     env:
@@ -935,7 +940,7 @@ jobs:
   windows-seams:
     name: Native Windows seam regressions
     needs: terminal-preparation-contracts
-    if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     # 39 min at 0.26 RC.1 scope; the RC.2 tests pushed it past 40.
     timeout-minutes: 50
@@ -1279,7 +1284,7 @@ jobs:
   windows-broader:
     name: Native Windows broader sweep
     needs: terminal-preparation-contracts
-    if: ${{ !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     timeout-minutes: 45
     env:
@@ -1365,7 +1370,7 @@ jobs:
   build-windows-artifact:
     name: Build and install Windows artifact (omni.exe)
     needs: [focused-linux, windows-native, windows-seams, windows-broader]
-    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -1581,7 +1586,7 @@ jobs:
   build-windows-desktop-artifact:
     name: Build Windows desktop artifact (Electron ZIP)
     needs: [focused-linux, windows-native, windows-seams, windows-broader]
-    if: ${{ !cancelled() && needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 45
     env:

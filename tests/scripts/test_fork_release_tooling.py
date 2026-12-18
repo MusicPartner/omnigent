@@ -429,6 +429,18 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
     }
     # Push triggers were removed on purpose; every other trigger is unchanged.
     expected_on = {key: value for key, value in baseline_workflow["on"].items() if key != "push"}
+    # build_only skips the test jobs on manual dispatch and keeps the artifact builds.
+    expected_on["workflow_dispatch"] = {
+        "inputs": {
+            "build_only": {
+                "description": (
+                    "Build the Windows artifacts without the test jobs (pre-release builds only)"
+                ),
+                "type": "boolean",
+                "default": "false",
+            }
+        }
+    }
     assert candidate_workflow["on"] == expected_on
     for key in ("permissions", "concurrency", "env"):
         assert baseline_workflow[key] == candidate_workflow[key]
@@ -562,9 +574,14 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             if job_name.startswith("build-windows") and key == "needs":
                 expected_value = split_needs
             if job_name.startswith("build-windows") and key == "if":
-                expected_value = expected_value.replace(
-                    "needs.windows-native.result == 'success' &&", split_results
+                expected_value = (
+                    "${{ !cancelled() && github.event_name == 'workflow_dispatch' && "
+                    "(inputs.build_only || (needs.focused-linux.result == 'success' && "
+                    + split_results.removesuffix(" &&")
+                    + ")) }}"
                 )
+            elif key == "if" and expected_value:
+                expected_value = expected_value.replace("${{ ", "${{ !inputs.build_only && ", 1)
             assert expected_value == candidate_job.get(key), (job_name, key)
         baseline_env = dict(baseline_job.get("env", {}))
         candidate_env = dict(candidate_job.get("env", {}))
@@ -630,7 +647,10 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
     for lane_name, moved in split_lanes.items():
         lane_job = candidate_workflow["jobs"][lane_name]
         for key in ("needs", "if", "runs-on"):
-            assert lane_job[key] == native_baseline[key], (lane_name, key)
+            expected_value = native_baseline[key]
+            if key == "if":
+                expected_value = expected_value.replace("${{ ", "${{ !inputs.build_only && ", 1)
+            assert lane_job[key] == expected_value, (lane_name, key)
         native_env = candidate_workflow["jobs"]["windows-native"]["env"]
         expected_env = {
             "OMNIGENT_SKIP_WEB_UI": "true",
@@ -1288,6 +1308,10 @@ _MANUAL_FORK_TESTS = {
     "OMNIGENT_WINDOWS_EVIDENCE",
     "tests/terminals/test_real_claude_windows_capture.py": "needs an installed claude.exe, gated "
     "by OMNIGENT_REAL_CLAUDE_EXE",
+    "tests/e2e/test_claude_native_host_process_limit_e2e.py": "upstream pick; the E2E Tests "
+    "workflow runs tests/e2e",
+    "tests/e2e/test_claude_sdk_cold_start_image_replay_e2e.py": "upstream pick; the E2E Tests "
+    "workflow runs tests/e2e",
 }
 # Directories the broader Windows sweep runs whole.
 _SWEPT_TEST_DIRECTORIES = ("tests/inner/", "tests/runtime/harnesses/")
