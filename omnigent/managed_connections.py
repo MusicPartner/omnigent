@@ -1122,6 +1122,10 @@ class ManagedConnections:
         if found is None:
             return None
         entity, secret = found
+        try:
+            _validate_gateway_url(entity.gateway_url)
+        except ManagedConnectionError as exc:
+            raise ManagedConnectionError(f"Update the connection URL: {exc}") from None
         return ConnectionSecrets(
             entity,
             secret.get("api_key") or "",
