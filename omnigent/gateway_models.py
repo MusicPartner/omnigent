@@ -105,11 +105,16 @@ def _normalized_endpoints(endpoints: Iterable[str]) -> set[str]:
 
 
 def wire_api_for(
-    vendor: VendorFamily, *, mode: str | None = None, endpoints: Iterable[str] | None = None
+    vendor: VendorFamily,
+    *,
+    provider: str | None = None,
+    mode: str | None = None,
+    endpoints: Iterable[str] | None = None,
 ) -> WireApi | None:
     """The API a model is called over, or ``None`` when only a probe could tell.
 
     :param vendor: The model's vendor family.
+    :param provider: The gateway's provider; Azure Claude defaults to Responses.
     :param mode: LiteLLM's ``mode``; only ``"responses"`` restricts the API
         (``"chat"`` describes the model type, not the wire).
     :param endpoints: Endpoints the gateway declares, e.g. ``["/v1/responses"]``.
@@ -120,7 +125,7 @@ def wire_api_for(
     responses, chat = "/responses" in declared, "/chat/completions" in declared
     if responses != chat:
         return "responses" if responses else "chat"
-    if vendor == "openai":
+    if vendor == "openai" or (vendor == "anthropic" and provider == "azure" and not declared):
         return "responses"
     if vendor in ("anthropic", "google"):
         return "chat"

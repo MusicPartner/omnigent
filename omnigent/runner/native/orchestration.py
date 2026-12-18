@@ -6281,7 +6281,7 @@ async def _auto_create_codex_terminal(
             *_codex_launch.config_overrides,
             *mcp_overrides,
             *_codex_memory_overrides,
-            *await codex_connection.config_overrides(launch_config.model_override),
+            *await codex_connection.config_overrides(default_model),
         ],
         bridge_dir=bridge_dir,
         ap_server_url=launch_config.policy_server_url,

@@ -26,7 +26,11 @@ from omnigent.runner.managed_connection_delivery import (
 )
 
 _GATEWAY = "https://gateway.example.com/v1"
-_MODELS = ({"id": "sonnet-team", "family": "claude"},)
+_MODELS = (
+    {"id": "sonnet-team", "anthropic_id": "claude-sonnet-team", "family": "claude"},
+    {"id": "openai:gpt-5", "family": "codex", "default": True},
+    {"id": "openai:gpt-5-mini", "family": "codex"},
+)
 
 
 def _routing(project: str | None, managed: str | None) -> Any:
@@ -110,9 +114,13 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
         _routing("claude+isolated", "conn-1"), "conv_1", "http://server.example"
     )
 
-    # The connection's own model replaces a pick it does not offer.
-    assert await launch.launch_model("opus", "not-offered") == "sonnet-team"
-    assert fetched == ["conn-1"]
+    for requested, expected in (
+        ("anthropic:claude-opus-5", "anthropic:claude-opus-5"),
+        ("sonnet", "claude-sonnet-team"),
+        (None, "claude-sonnet-team"),
+    ):
+        assert await launch.launch_model("opus", requested) == expected
+    assert fetched == ["conn-1"] * 3
     launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
     env = await launch.terminal_env(tmp_path)
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "config")
@@ -283,13 +291,21 @@ async def test_a_managed_codex_launch_gets_the_key_only_in_its_environment(
     server = SimpleNamespace(env={"OPENAI_API_KEY": "mine", "KEEP": "1"})
 
     assert launch.provider == CODEX_PROVIDER_ID
-    overrides = await launch.config_overrides(None)
-    assert f'model_provider="{CODEX_PROVIDER_ID}"' in overrides
-    assert not any("key-1" in override for override in overrides)
+    prefix = "" if not drops_login else "openai:"
+    for requested, expected in (
+        (None, f"{prefix}gpt-5"),
+        ("gpt-5-mini", f"{prefix}gpt-5-mini"),
+        ("gpt-6", "gpt-6"),
+    ):
+        overrides = await launch.config_overrides(requested)
+        assert f'model_provider="{CODEX_PROVIDER_ID}"' in overrides
+        assert f'model="{expected}"' in overrides
+        assert any('wire_api="responses"' in override for override in overrides)
+        assert not any("key-1" in override for override in overrides)
     launch.apply_env(server)
     assert server.env == {"KEEP": "1", CODEX_KEY_ENV: "key-1"}
     assert server.drop_credential_files is drops_login
-    assert fetched == [connection]
+    assert fetched == [connection] * 3
 
 
 async def test_a_codex_clone_is_restamped_only_for_a_managed_connection(

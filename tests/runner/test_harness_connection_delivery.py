@@ -107,7 +107,7 @@ def test_the_envelope_wrapper_records_the_session_labels() -> None:
 
 MODELS = (
     {"id": "gpt-5", "default": True, "families": ["codex"]},
-    {"id": "gpt-5-mini", "families": ["codex"]},
+    {"id": "openai:gpt-5-mini", "families": ["codex"]},
     {
         "id": "claude-sonnet",
         "anthropic_id": "claude-sonnet-gw",
@@ -151,9 +151,12 @@ async def test_a_claude_sdk_session_gets_the_claude_environment_and_a_served_mod
     # The settings pin carries the endpoint, never the key.
     assert taken.settings_env["ANTHROPIC_BASE_URL"] == taken.env["ANTHROPIC_BASE_URL"]
     assert KEY not in json.dumps(taken.settings_env)
-    # A model the connection does not offer falls back to its default.
-    _, env = _sdk_handoff("claude", "claude-sdk", {"HARNESS_CLAUDE_SDK_MODEL": "claude-opus-x"})
-    assert env["HARNESS_CLAUDE_SDK_MODEL"] == "claude-sonnet-gw"
+    for requested, expected in (
+        ("haiku", "claude-haiku"),
+        ("azure:claude-fable-5-2", "azure:claude-fable-5-2"),
+    ):
+        _, env = _sdk_handoff("claude", "claude-sdk", {"HARNESS_CLAUDE_SDK_MODEL": requested})
+        assert env["HARNESS_CLAUDE_SDK_MODEL"] == expected
     # No model asked for: the connection's default.
     _, env = _sdk_handoff("claude", "claude-sdk", {})
     assert env["HARNESS_CLAUDE_SDK_MODEL"] == "claude-sonnet-gw"
@@ -183,10 +186,17 @@ async def test_a_codex_sdk_session_gets_the_provider_block_and_a_served_model() 
     assert taken.env == {"OMNIGENT_MANAGED_CONNECTION_KEY": KEY}
     provider = next(o for o in taken.config_overrides if o.startswith("model_providers."))
     assert 'env_key="OMNIGENT_MANAGED_CONNECTION_KEY"' in provider and KEY not in provider
-    assert 'model="gpt-5-mini"' in taken.config_overrides
-    assert env["HARNESS_CODEX_MODEL"] == "gpt-5-mini"
-    _, env = _sdk_handoff("codex", "codex", {"HARNESS_CODEX_MODEL": "unoffered"})
-    assert env["HARNESS_CODEX_MODEL"] == "gpt-5"
+    assert 'wire_api="responses"' in provider
+    assert 'model="openai:gpt-5-mini"' in taken.config_overrides
+    assert env["HARNESS_CODEX_MODEL"] == "openai:gpt-5-mini"
+    for spawn_env, expected in (
+        ({"HARNESS_CODEX_MODEL": "azure:claude-fable-5-2"}, "azure:claude-fable-5-2"),
+        ({}, "gpt-5"),
+    ):
+        taken, env = _sdk_handoff("codex", "codex", spawn_env)
+        assert env["HARNESS_CODEX_MODEL"] == expected
+        assert f'model="{expected}"' in taken.config_overrides
+        assert any('wire_api="responses"' in override for override in taken.config_overrides)
 
 
 async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None:

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import re
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping, Sequence
@@ -70,8 +69,6 @@ CODEX_PROVIDER_ID = "omnigent_managed"
 
 _TIMEOUT_S = 15.0
 _HOST_TOKEN_HEADER = "X-Omnigent-Host-Token"
-
-_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -294,32 +291,12 @@ def _model_id(connection: DeliveredConnection) -> str | None:
     return _claude_name(model) if model else None
 
 
-def _warn_unoffered(requested: str | None, fallback: str | None) -> None:
-    """Say when a session asked for a model the connection does not offer and runs another."""
-    if requested and fallback and requested != fallback:
-        _logger.warning(
-            "model %r is not offered by the project's connection; the session runs %r",
-            requested,
-            fallback,
-        )
-
-
 def claude_model_for(connection: DeliveredConnection, requested: str | None) -> str | None:
-    """The Claude model a session runs: *requested* when offered, else the connection's default.
-
-    :param connection: The fetched connection.
-    :param requested: The session's model, e.g. from the agent spec, or ``None``.
-    """
-    offered = models_for_family(connection.models, "claude")
-    if not offered:
-        # A connection that lists no Claude models lets the session's own pick through.
-        return requested
-    picked = match_offered_model(offered, requested)
-    if picked is not None:
-        return _claude_name(picked)
-    fallback = _model_id(connection)
-    _warn_unoffered(requested, fallback)
-    return fallback
+    """Resolve a listed Claude alias, pass through an unlisted id, or use the default."""
+    if not requested or not requested.strip():
+        return _model_id(connection)
+    picked = match_offered_model(models_for_family(connection.models, "claude"), requested)
+    return _claude_name(picked) if picked else requested
 
 
 def claude_custom_headers(connection: DeliveredConnection) -> str:
@@ -479,13 +456,12 @@ def _http_headers_toml(headers: Sequence[tuple[str, str]]) -> str:
 def codex_model_entry(
     connection: DeliveredConnection, model_pick: str | None
 ) -> dict[str, Any] | None:
-    """The Codex model entry a session runs: *model_pick* when offered, else the default."""
-    picked = match_offered_model(models_for_family(connection.models, "codex"), model_pick)
-    if picked is not None:
-        return picked
-    fallback = connection.default_model("codex")
-    _warn_unoffered(model_pick, str(fallback["id"]) if fallback else None)
-    return fallback
+    """Resolve a listed Codex alias, pass through an unlisted id, or use the default."""
+    if not model_pick or not model_pick.strip():
+        return connection.default_model("codex")
+    return match_offered_model(models_for_family(connection.models, "codex"), model_pick) or {
+        "id": model_pick
+    }
 
 
 def codex_model_name(connection: DeliveredConnection, model: Mapping[str, Any]) -> str:
@@ -508,15 +484,11 @@ def codex_config_overrides(
     so Codex sends its stored login, and the passthrough key travels as a header.
 
     :param connection: The fetched connection.
-    :param model_pick: The session's chosen model; used when the connection offers
-        it to Codex, else the connection's default Codex model.
+    :param model_pick: The session's chosen model, or ``None`` for the connection default.
     """
     model = codex_model_entry(connection, model_pick)
     wire_api = "responses"  # codex no longer accepts any other wire protocol
     overrides = [f'model_provider="{CODEX_PROVIDER_ID}"']
-    if model is None and model_pick and not models_for_family(connection.models, "codex"):
-        # A connection that lists no Codex models lets the session's own pick through.
-        overrides.append(f"model={json.dumps(model_pick)}")
     if model:
         overrides.append(f"model={json.dumps(codex_model_name(connection, model))}")
         window = model.get("context_window")

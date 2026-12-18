@@ -516,6 +516,7 @@ class CopilotExecutor(Executor):
         # (set by ``omnigent.inner.copilot_provider``). When set it wins over the
         # Databricks gateway; ``None`` uses the gateway or GitHub Copilot.
         self._provider_for: Callable[[str | None], dict[str, Any]] | None = None
+        self._model_for: Callable[[str | None], str | None] | None = None
         self._bundle_dir = bundle_dir
         self._agent_name = agent_name
         self._skills_filter = skills_filter
@@ -846,11 +847,12 @@ class CopilotExecutor(Executor):
     ) -> AsyncIterator[ExecutorEvent]:
         session_key = self._session_key(messages)
         requested_model = (config.model if config else None) or self._model_override
-        model = (
-            _gateway_wire_model(requested_model)
-            if self._gateway is not None and self._provider_for is None and requested_model
-            else _resolve_model(requested_model)
-        )
+        if self._model_for is not None:
+            model = self._model_for(requested_model)
+        elif self._gateway is not None and self._provider_for is None and requested_model:
+            model = _gateway_wire_model(requested_model)
+        else:
+            model = _resolve_model(requested_model)
         reasoning_effort = _resolve_reasoning_effort(config)
         tools_fp = _tools_fingerprint(tools)
         state = self._session_states.setdefault(session_key, _CopilotSessionState())
