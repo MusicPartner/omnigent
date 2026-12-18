@@ -21,6 +21,11 @@ _SEAMS: dict[str, Counter[str]] = {
     # Fork-owned leaf; not an upstream file.
     "terminals/windows_registry.py": Counter({"omnigent._fork.repl_terminal_log": 1}),
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
+    # Windows file reads, edits and listings open through one link-refusing opener.
+    "inner/os_env.py": Counter({"omnigent._fork.confined_fs": 1}),
+    "runner/environment_filesystem.py": Counter({"omnigent._fork.confined_fs": 1}),
+    "workspace_file_search.py": Counter({"omnigent._fork.confined_fs": 1}),
+    "workspace_fs.py": Counter({"omnigent._fork.confined_fs": 1}),
     # The ACP agent parser and its save path share one default: Copilot CLI opens file mentions.
     "onboarding/acp_auth.py": Counter({"omnigent._fork.acp_copilot_file_mentions": 1}),
     # Copilot SDK sub-agent completion carries the child's usage (W-478).
