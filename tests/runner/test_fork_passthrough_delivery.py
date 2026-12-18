@@ -331,6 +331,7 @@ async def test_copilot_on_passthrough_sends_the_hosts_github_token_and_the_key_a
             "base_url": f"{GATEWAY}/v1/github-copilot",
             "api_key": GITHUB,
             "wire_api": "responses",
+            "vision": False,
             "headers": headers,
         }
     else:
