@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-413 patches on 159 upstream modules.
+414 patches on 159 upstream modules.
 
 ## `omnigent._platform`
 
@@ -811,6 +811,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `ask_on_os_tools` | `windows_policies.py` | ask for PowerShell-family shells and apply_patch |
 | `_pii_categories` | `pii_categories.py` | validate PII matches, add Swedish categories and allow configured email domains |
 | `POLICY_REGISTRY` | `pii_categories.py` | advertise the fork PII categories and email domain allowlist |
+| `detect_loop` | `loop_guard_polling.py` | keep read-only command output polling out of the retry window |
 
 ## `omnigent.policies.builtins.working_dir`
 
