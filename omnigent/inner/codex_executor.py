@@ -198,6 +198,7 @@ _TURN_EVENT_WARN_SECONDS = 600.0
 # warning cadence is unchanged.
 _TURN_EVENT_POLL_SECONDS = 5.0
 _TURN_COMPLETED_DRAIN_SECONDS = 1.0
+_FINAL_ANSWER_DRAIN_SECONDS = 0.25
 # Leaves room under the harness adapter's 2s interrupt settle budget for the turn to end.
 _TURN_INTERRUPT_TIMEOUT_S = 1.5
 # Wall-clock budget for the ``codex --version`` probe. A broken codex
@@ -4247,25 +4248,37 @@ class _CodexAppServerSession:
         message_buffers: dict[str, str],
         final_response: str,
         model: str | None,
+        after_final_answer: bool = False,
     ) -> str:
         """Collect trailing usage after the final answer, or late text after turn completion.
 
         :param model: Model to attribute trailing usage to.
-
+        :param after_final_answer: Use the short usage window instead of waiting for late text.
         :param active_turn_id: The current turn id.
         :param message_buffers: Accumulated delta text keyed by item id.
         :param final_response: The response text accumulated so far.
         :returns: The best final response observed during the drain window.
         """
-        deadline = time.monotonic() + _TURN_COMPLETED_DRAIN_SECONDS
+        if after_final_answer:
+            clock = asyncio.get_running_loop().time
+            deadline = clock() + _FINAL_ANSWER_DRAIN_SECONDS
+        else:
+            clock = time.monotonic
+            deadline = clock() + _TURN_COMPLETED_DRAIN_SECONDS
         while True:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - clock()
             if remaining <= 0:
                 return final_response
-            try:
-                message = await asyncio.wait_for(self._events.get(), timeout=remaining)
-            except TimeoutError:
-                return final_response
+            if after_final_answer:
+                if self._events.empty():
+                    await asyncio.sleep(min(0.01, remaining))
+                    continue
+                message = self._events.get_nowait()
+            else:
+                try:
+                    message = await asyncio.wait_for(self._events.get(), timeout=remaining)
+                except TimeoutError:
+                    return final_response
             if isinstance(message, HarnessTransportClosedError):
                 # A completed turn remains successful when its process exits.
                 return final_response
@@ -4872,6 +4885,7 @@ class _CodexAppServerSession:
                                 message_buffers=message_buffers,
                                 final_response=final_response,
                                 model=model,
+                                after_final_answer=True,
                             )
                             if await _start_answer_turn():
                                 continue
