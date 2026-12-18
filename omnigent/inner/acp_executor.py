@@ -172,7 +172,7 @@ _AGENT_METHOD_SET_MODEL = "session/set_model"
 _TOOL_STATUS_COMPLETED = "completed"
 _TOOL_STATUS_FAILED = "failed"
 
-# Idle (time-without-progress) timeout for a prompt turn, in seconds.
+# Idle timeout for a prompt turn with no open tool calls, in seconds.
 # Some ACP agents stay silent while an external interaction is pending, so
 # this is configurable. Parsing is import-time and fail-loud: a malformed,
 # non-positive, or non-finite value aborts the ACP child at startup.
@@ -2029,8 +2029,10 @@ class AcpExecutor(Executor):
             prompt_blocks.append({"type": "text", "text": user_text})
         prompt_blocks.extend(image_blocks)
 
-        # Drain stale items from a prior turn, plus anything the switch above queued.
+        # Drain stale items and forget any unclosed calls from the prior turn.
         await self._drain_stale_queue()
+        self._tool_names.clear()
+        self._tool_inputs.clear()
 
         self._rpc_id += 1
         req_id = self._rpc_id
@@ -2057,7 +2059,8 @@ class AcpExecutor(Executor):
         accumulated_text: list[str] = []
 
         while True:
-            remaining = deadline - loop.time()
+            # Keep polling for the prompt response even if an open tool is silent.
+            remaining = 2.0 if self._tool_names else deadline - loop.time()
             if remaining <= 0:
                 yield ExecutorError(message="Timeout waiting for ACP response", retryable=True)
                 return
