@@ -152,11 +152,11 @@ describe("copilotCardLabel", () => {
 describe("copilotSignInStatus", () => {
   it("is neutral when the machine reports no Copilot account", () => {
     expect(copilotSignInStatus("copilot", undefined)).toEqual({
-      text: "Sign‑in not reported",
+      text: "Sign-in not reported",
       tone: "neutral",
     });
     expect(copilotSignInStatus("acp:copilot-cli", { kind: "none" })?.text).toBe(
-      "Sign‑in not reported",
+      "Sign-in not reported",
     );
   });
 
@@ -183,7 +183,7 @@ describe("copilotOwnModels", () => {
         { id: "byok:Hosted", label: "Hosted · openai", auth_type: "api_key" },
       ]),
     ).toBe(
-      "Copilot has 2 models of its own: Local model · openai · localhost (does not require an API key), Hosted · openai (API key set)",
+      "Copilot has 2 models of its own: Local model · openai · localhost (does not require an API key), Hosted · openai (API key set).",
     );
   });
 
@@ -227,7 +227,7 @@ describe("copilotCredentialCopy", () => {
   it("lists Copilot's own models beneath the sign-in", () => {
     const copy = copilotCredentialCopy(providers(APPS_SIGN_IN, LOCAL_MODEL), "my-laptop");
     expect(copy.details).toEqual([
-      "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key)",
+      "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key).",
     ]);
   });
 
@@ -237,7 +237,7 @@ describe("copilotCredentialCopy", () => {
       description:
         "Not reported by my-laptop. Update Omnigent on my-laptop to see its GitHub sign-in.",
       details: [],
-      status: { text: "Sign‑in not reported", tone: "neutral" },
+      status: { text: "Sign-in not reported", tone: "neutral" },
     });
     expect(copilotCredentialCopy({ kind: "none" }, "my-laptop").details).toEqual([]);
   });
@@ -327,7 +327,9 @@ describe("connectionModeCopy", () => {
     expect(mode.warning).toBe(true);
     expect(mode.signIn).toBe(account.providers?.length ? "again" : "new");
     expect(mode.text).toContain(reason);
-    expect(mode.text).toContain("Passthrough reads only Copilot's apps.json or hosts.json.");
+    expect(mode.text).toContain(
+      "This connection only reads the sign-in from Copilot's apps.json or hosts.json.",
+    );
   });
 
   it("does not assume a passthrough connection is broken on a machine that reports nothing", () => {

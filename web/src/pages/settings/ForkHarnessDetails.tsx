@@ -9,7 +9,7 @@ import { useSearchParams } from "@/lib/routing";
 import { useHarnessStartup, type HarnessStartup, type Host } from "@/hooks/useHosts";
 import type { InventoryHarness } from "@/hooks/useHarnessInventory";
 import { ApiError } from "@/lib/sessionsApi";
-import { INVENTORY_COUNT_SEPARATOR } from "./search/catalog/harnesses";
+import { INVENTORY_COUNT_SEPARATOR, INVENTORY_KIND_LABELS } from "./search/catalog/harnesses";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
@@ -54,16 +54,17 @@ export function AcpDetailTabs({
     >
       <TabsList variant="line" className="w-full justify-start border-b border-border px-0">
         <TabsTrigger value="mcps" className="flex-none">
-          {mcpCount === undefined
-            ? "MCP servers"
-            : `MCP servers${INVENTORY_COUNT_SEPARATOR}${mcpCount}`}
+          {INVENTORY_KIND_LABELS.mcps}
+          {mcpCount === undefined ? null : `${INVENTORY_COUNT_SEPARATOR}${mcpCount}`}
         </TabsTrigger>
         <TabsTrigger value="settings" className="flex-none">
           Settings
         </TabsTrigger>
       </TabsList>
       <TabsContent value="mcps">
-        <AcpMcpServers host={host} harness={harness} />
+        <McpGroup title="Passed by Omnigent">
+          <AcpMcpServers host={host} harness={harness} />
+        </McpGroup>
       </TabsContent>
       <TabsContent value="settings">{settings}</TabsContent>
     </Tabs>
