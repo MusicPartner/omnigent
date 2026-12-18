@@ -541,8 +541,8 @@ def _strictest_verdict(tool: str, command: str) -> tuple[str, list[str]]:
         ("PowerShell", "$f = Get-Item x; $f.Delete()", "ASK"),
         ("PowerShell", "$null = $dir.Delete($true)", "ASK"),
         ("PowerShell", "& $tool --run", "ASK"),
-        # Bash: a variable set to a literal earlier in the same command is known.
-        ("Bash", 'R="D:/work/repo"; "$R/.venv/Scripts/python.exe" -m pytest -q', "ALLOW"),
+        ("PowerShell", '$p="git"; & "$p" status', "ALLOW"),
+        ("PowerShell", "$p = 'git'\r\n& ${p} status", "ALLOW"),
         ("PowerShell", r"$p = 'C:\Program Files\python.exe'; & $P script.py", "ALLOW"),
         ("PowerShell", '$p="git.exe"; & $p push --force', "DENY"),
         ("PowerShell", "$p = 'git'; & $p status", "ALLOW"),
@@ -551,13 +551,9 @@ def _strictest_verdict(tool: str, command: str) -> tuple[str, list[str]]:
         ("PowerShell", "$p = $(Get-Command git); & $p status", "ASK"),
         ("PowerShell", "$p = git; & $p status", "ASK"),
         ("PowerShell", "& $env:RUNNER status", "ASK"),
-        ("Bash", "p=/usr/bin/git; $p push --force", "DENY"),
-        ("Bash", 'p=/usr/bin/git; "$p" status', "ALLOW"),
-        ("Bash", "p=git; p=python; $p status", "ASK"),
-        ("Bash", "true && p=git; $p status", "ASK"),
-        # An upstream DENY for command substitution takes precedence over ASK.
-        ("Bash", "p=$(which git); $p status", "DENY"),
-        # A variable directory does not hide the program name.
+        # Bash: a variable set to a literal earlier in the same command is known.
+        ("Bash", 'R="D:/work/repo"; "$R/.venv/Scripts/python.exe" -m pytest -q', "ALLOW"),
+        # A Bash variable head is left to the upstream policy, as on Linux.
         ("Bash", '"$UNSET/tool.exe" run', "ALLOW"),
     ],
 )

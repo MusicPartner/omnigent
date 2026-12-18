@@ -128,17 +128,15 @@ _ROBOCOPY_PURGE = frozenset({"/mir", "/purge"})
 _ROBOCOPY_MOVE = frozenset({"/move", "/mov"})
 # PowerShell assignment operators: ``=``, ``+=``, ``??=`` and friends.
 _POWERSHELL_ASSIGNMENT = re.compile(r"^(?:[-+*/%]|\?\?)?=")
-# Match before tokenization: PowerShell runs an unquoted assignment value.
-_REFERENCE = r'(?P<quoted>"?)\$(?:\{(?P=name)\}|(?P=name))(?P=quoted)(?=\s|;|$)'
-_PS_PROGRAM = re.compile(
+# Before tokenization, distinguish a quoted literal from an assignment that runs a command.
+POWERSHELL_LITERAL_PROGRAM = re.compile(
     r"\s*\$(?P<name>[a-z_]\w*)[ \t]*=[ \t]*(?P<quote>['\"])(?P<path>[\w.:/\\ -]+)(?P=quote)"
-    r"[ \t]*(?:;|\r?\n)\s*&\s*" + _REFERENCE,
+    r'[ \t]*(?:;|\r?\n)\s*&\s*(?P<quoted>"?)\$(?:\{(?P=name)\}|(?P=name))(?P=quoted)(?=\s|;|$)',
     re.I | re.ASCII,
 )
-_POSIX_PROGRAM = re.compile(
-    r"\s*(?P<name>[a-zA-Z_]\w*)=(?P<quote>['\"]?)(?P<path>[\w./-]+)(?P=quote)"
-    r"[ \t]*(?:;|\r?\n)\s*" + _REFERENCE
-)
+# A literal value that a later statement may use as its command: no expansion or substitution.
+_LITERAL_VALUE = re.compile(r"^[^$`]*$")
+_VARIABLE_HEAD = re.compile(r"^\$(?:\{(?P<braced>[\w:]+)\}|(?P<plain>[\w:]+))")
 _ENVIRONMENT_REFERENCE = re.compile(
     r"%(?P<percent>[^%\s]+)%|\$\{?env:(?P<powershell>[A-Za-z_][A-Za-z0-9_()]*)\}?",
     re.I,
@@ -224,6 +222,8 @@ class ShellAnalysis:
     skip_path_heads: bool = False
     strip_prefixes: bool = False
     keep_drive: bool = False
+    # Variables the command itself set to a literal, e.g. ``R="D:/repo"`` then ``"$R/x.exe"``.
+    literals: dict[str, str] = field(default_factory=dict)
 
 
 def analyze_command(
@@ -504,9 +504,8 @@ def _analyze_text(
                 message = reason.format(match=match.group(0).lstrip(")").rstrip("( \t"))
                 if message not in analysis.unanalysable:
                     analysis.unanalysable.append(message)
-    program = None if escape == _CMD_ESCAPE else literal_program(text, powershell=powershell)
-    if program:
-        text = f"'{program['path']}'" + text[program.end() :]
+    if powershell and (program := POWERSHELL_LITERAL_PROGRAM.match(text)):
+        text = f"& '{program['path']}'" + text[program.end() :]
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
     for statement in _split_with_pipes(text, escape=escape, embedded=embedded):
@@ -521,11 +520,8 @@ def _analyze_text(
             tokens = _with_pipeline_targets(tokens, source, analysis)
         if statement.called and powershell:
             tokens = ["&", *tokens]  # the call operator runs what follows
-        if tokens:
-            _map_statement(
-                tokens, analysis, depth, emit_all or bool(program), powershell=powershell
-            )
-            program = None
+        if tokens and not _remember_literal(tokens, analysis, powershell=powershell):
+            _map_statement(tokens, analysis, depth, emit_all, powershell=powershell)
         sources[statement.level] = tokens
     for inner in embedded:
         if powershell:
@@ -544,9 +540,32 @@ def _cmd_statement(tokens: list[str]) -> list[str]:
     return tokens
 
 
-def literal_program(text: str, *, powershell: bool) -> re.Match[str] | None:
-    """Only trust a leading literal assignment immediately followed by its invocation."""
-    return (_PS_PROGRAM if powershell else _POSIX_PROGRAM).match(text)
+def _remember_literal(tokens: list[str], analysis: ShellAnalysis, *, powershell: bool) -> bool:
+    """Record a POSIX statement that only assigns literals, e.g. ``R=D:/repo``.
+
+    PowerShell is excluded: without quotes ``$x = tool.exe`` runs the tool, and the
+    tokens no longer show the quotes.
+    """
+    if powershell or not all(_ASSIGNMENT.match(token) for token in tokens):
+        return False
+    for token in tokens:
+        name, value = token.split("=", 1)
+        if _LITERAL_VALUE.match(value):
+            analysis.literals[name] = value
+        else:
+            analysis.literals.pop(name, None)
+    return True
+
+
+def _with_literal_head(tokens: list[str], analysis: ShellAnalysis) -> list[str]:
+    """Expand a leading ``$NAME`` / ``${NAME}`` the same command set to a literal."""
+    match = _VARIABLE_HEAD.match(tokens[0])
+    if match is None:
+        return tokens
+    value = analysis.literals.get(match.group("braced") or match.group("plain"))
+    if value is None:
+        return tokens
+    return [value + tokens[0][match.end() :], *tokens[1:]]
 
 
 def _powershell_assigned_value(tokens: list[str]) -> list[str] | None:
@@ -657,6 +676,10 @@ def _map_statement(
         # ``."git" push`` dot-sources the quoted name; ``.\x.ps1`` stays a path.
         invoked = True
         tokens = [tokens[0][1:], *tokens[1:]]
+    expanded = _with_literal_head(tokens, analysis)
+    # ``G=git; $G push`` reads as ``$G push`` to the upstream policies, so emit it.
+    literal_head = expanded is not tokens
+    tokens = expanded
     if powershell and not invoked and tokens[0].startswith("$"):
         # A PowerShell statement that starts with a variable is an expression, not a
         # command; only an assignment's value can run one (``$x = Remove-Item ...``).
@@ -672,7 +695,8 @@ def _map_statement(
     if tokens[0] == "$" or not name:
         return
     if tokens[0].startswith("$") and "=" not in tokens[0]:
-        if powershell or "/" not in tokens[0]:
+        # ``& $tool`` in PowerShell; a POSIX ``$PYTHON -m pytest`` is left to the upstream policy.
+        if powershell:
             analysis.unanalysable.append(f"{tokens[0]} names a command that cannot be checked")
         return
     has_path_head = re.search(r"[\\/]", tokens[0]) is not None
@@ -703,7 +727,7 @@ def _map_statement(
         _map_shell_interpreter(name, arguments, analysis, depth)
     else:
         converted = _convert_git_paths(arguments, analysis) if name == "git" else arguments
-        translated = name != tokens[0] or converted != arguments
+        translated = literal_head or name != tokens[0] or converted != arguments
         if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
             analysis.commands.append(shlex.join([name, *converted]))
         _map_indirect_delete(name, arguments, analysis, depth)

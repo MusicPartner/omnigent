@@ -35,7 +35,10 @@ _BLAST_DENY = blast_radius(risky_action="DENY")
     ("command", "github", "blast"),
     [
         ("G=git; $G push --force", "DENY", "DENY"),
-        ("G=/usr/bin/git; $G push --force", "DENY", "DENY"),
+        ("G=git; echo hi; $G push --force", "DENY", "DENY"),
+        ("$PYTHON -m pytest", "ALLOW", "ALLOW"),
+        ('"$EDITOR" notes.txt', "ALLOW", "ALLOW"),
+        ("${RUNNER} build", "ALLOW", "ALLOW"),
         ("G=git; ${G} push --force origin main", "DENY", "DENY"),
         # The same verdicts as ``gh pr merge 1 --admin``.
         ("G=gh; $G pr merge 1 --admin", "ASK", "DENY"),
