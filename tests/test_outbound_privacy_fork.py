@@ -1,4 +1,4 @@
-"""The outbound_privacy flag stops non-product traffic when on and changes nothing when off."""
+"""Outbound privacy blocks out-of-scope traffic and reduces telemetry without gating updates."""
 
 from __future__ import annotations
 
@@ -126,6 +126,7 @@ def test_claude_terminal_env_gets_privacy_switches_only_when_enabled(
         outbound_privacy.CLAUDE_CODE_PRIVACY_ENV
     )
     assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env_on
+    assert "DISABLE_AUTOUPDATER" not in env_on
 
     _set_flag(monkeypatch, enabled=False)
     env_off = claude_main.build_native_claude_terminal_env(None)
@@ -149,6 +150,7 @@ def test_claude_sdk_spawn_env_gets_privacy_switches_only_for_claude_sdk(
     assert {name: env_sdk[name] for name in _PRIVACY_ENV_NAMES} == (
         outbound_privacy.CLAUDE_CODE_PRIVACY_ENV
     )
+    assert "DISABLE_AUTOUPDATER" not in env_sdk
     assert wrapped(None, "codex") == {"PATH": "upstream"}
 
     _set_flag(monkeypatch, enabled=False)
@@ -218,12 +220,7 @@ def test_codex_app_server_argv_gets_privacy_overrides_when_enabled(
         tagged_argv0="codex",
         listen_url="ws://127.0.0.1:1",
         config_overrides=("model_provider=x",),
-    ) == [
-        "codex",
-        "model_provider=x",
-        "analytics.enabled=false",
-        "check_for_update_on_startup=false",
-    ]
+    ) == ["codex", "model_provider=x", "analytics.enabled=false"]
 
     _set_flag(monkeypatch, enabled=False)
     argv_off = app_server._build_native_codex_app_server_argv(
@@ -239,11 +236,7 @@ def test_codex_app_server_argv_gets_privacy_overrides_when_enabled(
         listen_url="ws://127.0.0.1:1",
         config_overrides=("model_provider=x",),
     )
-    assert _codex_overrides(argv_on) == [
-        "model_provider=x",
-        "analytics.enabled=false",
-        "check_for_update_on_startup=false",
-    ]
+    assert _codex_overrides(argv_on) == ["model_provider=x", "analytics.enabled=false"]
 
 
 def test_codex_provider_config_gains_privacy_overrides_for_tui_and_sdk(
@@ -256,11 +249,7 @@ def test_codex_provider_config_gains_privacy_overrides_for_tui_and_sdk(
 
     _set_flag(monkeypatch, enabled=True)
     overrides_on = asyncio.run(wrapped(Path("codex-home"), ()))
-    assert overrides_on == [
-        "model_provider=x",
-        "analytics.enabled=false",
-        "check_for_update_on_startup=false",
-    ]
+    assert overrides_on == ["model_provider=x", "analytics.enabled=false"]
 
     _set_flag(monkeypatch, enabled=False)
     assert asyncio.run(wrapped(Path("codex-home"), ())) == ["model_provider=x"]
@@ -270,12 +259,8 @@ def test_codex_provider_config_gains_privacy_overrides_for_tui_and_sdk(
     ("enabled", "given", "spawned"),
     [
         # Signer, brokered-gateway and CLI-owned-config sessions skip the provider config step.
-        (True, ["model=x"], ["model=x", *outbound_privacy.CODEX_PRIVACY_CONFIG_OVERRIDES]),
-        (
-            True,
-            ["model=x", *outbound_privacy.CODEX_PRIVACY_CONFIG_OVERRIDES],
-            ["model=x", *outbound_privacy.CODEX_PRIVACY_CONFIG_OVERRIDES],
-        ),
+        (True, ["model=x"], ["model=x", "analytics.enabled=false"]),
+        (True, ["analytics.enabled=false"], ["analytics.enabled=false"]),
         (False, ["model=x"], ["model=x"]),
     ],
     ids=["skipped-provider-config", "already-added", "off"],
@@ -310,7 +295,6 @@ def test_copilot_acp_privacy_env_applies_only_to_copilot(
     _set_flag(monkeypatch, enabled=True)
     assert wrapped(copilot_agent) == {
         "PATH": "upstream",
-        "COPILOT_AUTO_UPDATE": "false",
         "COPILOT_TELEMETRY_DISABLED": "true",
     }
     assert wrapped(other_agent) == {"PATH": "upstream"}
@@ -371,10 +355,7 @@ def test_copilot_sdk_cli_gets_privacy_env_only_when_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_flag(monkeypatch, enabled=True)
-    assert outbound_privacy.copilot_sdk_env_overrides() == {
-        "COPILOT_AUTO_UPDATE": "false",
-        "COPILOT_TELEMETRY_DISABLED": "true",
-    }
+    assert outbound_privacy.copilot_sdk_env_overrides() == {"COPILOT_TELEMETRY_DISABLED": "true"}
 
     _set_flag(monkeypatch, enabled=False)
     assert outbound_privacy.copilot_sdk_env_overrides() == {}

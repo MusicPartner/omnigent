@@ -1,4 +1,4 @@
-"""Stop outbound traffic that is not the product's job (all platforms).
+"""Block out-of-scope traffic and minimize harness telemetry (all platforms).
 
 Gated by the ``outbound_privacy`` release feature, read on each call so it turns on and
 off live. Off, every wrapper calls the upstream function unchanged. The Omnigent server,
@@ -21,24 +21,15 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register
 
-# Claude Code's own telemetry, error reports and self-update checks.
 CLAUDE_CODE_PRIVACY_ENV: dict[str, str] = {
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
-    "DISABLE_AUTOUPDATER": "1",
 }
 # Turning telemetry off also stops Claude Code's feature-flag fetch, which is what enables its
 # PowerShell tool by default on Windows; this built-in switch restores that default.
 CLAUDE_CODE_POWERSHELL_TOOL_ENV = "CLAUDE_CODE_USE_POWERSHELL_TOOL"
-# ``[analytics] enabled`` and ``check_for_update_on_startup`` in Codex 0.174.0 config.
-CODEX_PRIVACY_CONFIG_OVERRIDES: tuple[str, ...] = (
-    "analytics.enabled=false",
-    "check_for_update_on_startup=false",
-)
-COPILOT_PRIVACY_ENV: dict[str, str] = {
-    "COPILOT_AUTO_UPDATE": "false",
-    "COPILOT_TELEMETRY_DISABLED": "true",
-}
+CODEX_DISABLE_ANALYTICS = "analytics.enabled=false"
+COPILOT_PRIVACY_ENV = {"COPILOT_TELEMETRY_DISABLED": "true"}
 
 
 def outbound_privacy_enabled() -> bool:
@@ -125,32 +116,25 @@ def wrap_claude_spawn_env(
 
 
 def wrap_prepare_codex_provider_config(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Append Codex's analytics and update-check overrides to the provider config.
-
-    The remote TUI and the SDK worker take their ``-c`` overrides from this result.
-    """
+    """Disable Codex analytics in the provider config for the remote TUI and SDK worker."""
 
     @functools.wraps(original)
     async def prepare(*args: Any, **kwargs: Any) -> list[str]:
         overrides: list[str] = await original(*args, **kwargs)
         if outbound_privacy_enabled():
-            return [*overrides, *CODEX_PRIVACY_CONFIG_OVERRIDES]
+            return [*overrides, CODEX_DISABLE_ANALYTICS]
         return overrides
 
     return prepare
 
 
 def wrap_codex_sdk_spawn(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Add the Codex privacy overrides each Codex SDK worker spawn still lacks.
-
-    Signer, brokered-gateway and CLI-owned-config sessions skip the provider config step.
-    """
+    """Disable Codex analytics even when the SDK worker skips provider config."""
 
     @functools.wraps(original)
     async def spawn(self: Any, overrides: Sequence[str], proc_env: dict[str, str]) -> Any:
-        if outbound_privacy_enabled():
-            missing = [item for item in CODEX_PRIVACY_CONFIG_OVERRIDES if item not in overrides]
-            overrides = [*overrides, *missing]
+        if outbound_privacy_enabled() and CODEX_DISABLE_ANALYTICS not in overrides:
+            overrides = [*overrides, CODEX_DISABLE_ANALYTICS]
         return await original(self, overrides, proc_env)
 
     return spawn
@@ -159,12 +143,12 @@ def wrap_codex_sdk_spawn(original: Callable[..., Any]) -> Callable[..., Any]:
 def wrap_build_native_codex_app_server_argv(
     original: Callable[..., list[str]],
 ) -> Callable[..., list[str]]:
-    """Append the Codex privacy overrides to an app-server or discovery launch."""
+    """Disable Codex analytics for app-server and discovery launches."""
 
     @functools.wraps(original)
     def build(*, config_overrides: tuple[str, ...] | list[str], **kwargs: Any) -> list[str]:
         if outbound_privacy_enabled():
-            config_overrides = (*config_overrides, *CODEX_PRIVACY_CONFIG_OVERRIDES)
+            config_overrides = (*config_overrides, CODEX_DISABLE_ANALYTICS)
         return original(config_overrides=config_overrides, **kwargs)
 
     return build
@@ -200,13 +184,10 @@ def wrap_read_databrickscfg(original: Callable[..., Any]) -> Callable[..., Any]:
     return read
 
 
-# Known open path: the MLflow model catalog download is not gated yet (pending a bundled snapshot).
-
-
 def wrap_copilot_spawn_env(
     original: Callable[[Any], dict[str, str]],
 ) -> Callable[[Any], dict[str, str]]:
-    """Stop the Copilot CLI from self-updating when it runs as the ACP command."""
+    """Disable Copilot CLI telemetry when it runs as the ACP command."""
 
     @functools.wraps(original)
     def build(self: Any) -> dict[str, str]:
@@ -296,7 +277,7 @@ register(
         "prepare_codex_provider_config",
         _prepare_codex_provider_config,
         "6f94fe6979d38832",
-        "add Codex analytics and update-check overrides to the provider config",
+        "disable Codex analytics in the provider config",
     )
 )
 register(
@@ -305,7 +286,7 @@ register(
         "_build_native_codex_app_server_argv",
         _build_native_codex_app_server_argv,
         "68c884347d10d9e4",
-        "add Codex analytics and update-check overrides to app-server launches",
+        "disable Codex analytics in app-server launches",
     )
 )
 register(
@@ -314,7 +295,7 @@ register(
         "_CodexAppServerSession._spawn_and_initialize",
         _codex_sdk_spawn,
         "d6c9657484339691",
-        "add Codex analytics and update-check overrides to every Codex SDK worker spawn",
+        "disable Codex analytics in every Codex SDK worker spawn",
     )
 )
 register(
