@@ -8,10 +8,13 @@ import os
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from omnigent.inner import acp_executor
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.executor import ExecutorError, TurnComplete
 
 
 def test_command_argv_preserves_windows_path_backslashes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,3 +133,55 @@ async def test_operator_passthrough_reaches_spawned_agent(
         assert not observed["runner_auth_present"]
     finally:
         await executor.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [None, "in_progress", "completed", "failed"])
+async def test_prompt_idle_timeout_respects_open_tool_calls(
+    monkeypatch: pytest.MonkeyPatch, status: str | None
+) -> None:
+    idle_timeout = 0.1
+    monkeypatch.setattr(acp_executor, "_PROMPT_TIMEOUT_SECONDS", idle_timeout)
+    executor = AcpExecutor(AcpAgentConfig(command="agent", omnigent_mcp=False))
+    monkeypatch.setattr(executor, "_proc", SimpleNamespace(returncode=None))
+    executor._initialized = True
+    executor._session_id = "test-session"
+
+    def update(kind: str, tool_status: str) -> None:
+        executor._queue.put_nowait(
+            {
+                "method": "session/update",
+                "params": {
+                    "update": {"sessionUpdate": kind, "toolCallId": "call", "status": tool_status}
+                },
+            }
+        )
+
+    finish_timer: asyncio.TimerHandle | None = None
+
+    async def send(prompt: dict) -> None:
+        nonlocal finish_timer
+        if status is not None:
+            update("tool_call", "in_progress")
+        if status in {"completed", "failed"}:
+            update("tool_call_update", status)
+        elif status == "in_progress":
+
+            def finish() -> None:
+                update("tool_call_update", "completed")
+                executor._pending.pop(prompt["id"]).set_result({"result": {}})
+
+            finish_timer = asyncio.get_running_loop().call_later(idle_timeout * 3, finish)
+
+    monkeypatch.setattr(executor, "_send", send)
+    try:
+        async with asyncio.timeout(3):
+            events = [event async for event in executor.run_turn([], [], "")]
+    finally:
+        if finish_timer is not None:
+            finish_timer.cancel()
+    if status == "in_progress":
+        assert isinstance(events[-1], TurnComplete)
+    else:
+        assert isinstance(events[-1], ExecutorError)
+        assert events[-1].message == "Timeout waiting for ACP response"
