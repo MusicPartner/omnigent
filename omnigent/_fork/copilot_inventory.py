@@ -46,7 +46,6 @@ COPILOT_LISTING_TIMEOUT_S = 10.0
 # Copilot's own sources: shipped with the CLI, or tied to one workspace.
 _NOT_USER_SOURCES = frozenset({"builtin", "project", "workspace"})
 _COPILOT_EXECUTABLE_NAME = "copilot"
-_TELEMETRY_ENV = {"COPILOT_TELEMETRY_DISABLED": "true"}
 _NOT_AVAILABLE = "Copilot skills not available: no Copilot CLI on this host."
 
 
@@ -86,7 +85,7 @@ def copilot_listing_env() -> dict[str, str]:
     The config folder follows the host's home, as the other families' folders do, unless
     the user set ``COPILOT_HOME``; the CLI would otherwise resolve its own home.
     """
-    env = {**os.environ, **COPILOT_PRIVACY_ENV, **_TELEMETRY_ENV}
+    env = {**os.environ, **COPILOT_PRIVACY_ENV}
     if not env.get("COPILOT_HOME"):
         env["COPILOT_HOME"] = str(Path.home() / ".copilot")
     return env

@@ -35,8 +35,10 @@ CODEX_PRIVACY_CONFIG_OVERRIDES: tuple[str, ...] = (
     "analytics.enabled=false",
     "check_for_update_on_startup=false",
 )
-# The Copilot CLI skips its self-update when this is ``false`` (CLI 1.0.125).
-COPILOT_PRIVACY_ENV: dict[str, str] = {"COPILOT_AUTO_UPDATE": "false"}
+COPILOT_PRIVACY_ENV: dict[str, str] = {
+    "COPILOT_AUTO_UPDATE": "false",
+    "COPILOT_TELEMETRY_DISABLED": "true",
+}
 
 
 def outbound_privacy_enabled() -> bool:
