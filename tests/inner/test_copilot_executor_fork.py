@@ -28,6 +28,35 @@ from tests.runner.conftest import _FakeProcessManager, _runner_client
 from tests.runner.helpers import NullServerClient
 
 
+@pytest.mark.parametrize(
+    "prompt", ["Describe this image", ""], ids=["text-and-image", "image-only"]
+)
+async def test_send_user_image_as_inline_attachment(
+    monkeypatch: pytest.MonkeyPatch, prompt: str
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="done")]])
+    send = _FakeSession.send_and_wait
+    received = []
+
+    async def send_with_attachments(session, prompt, *, timeout, attachments=None):
+        received.append(attachments)
+        return await send(session, prompt, timeout=timeout)
+
+    monkeypatch.setattr(_FakeSession, "send_and_wait", send_with_attachments)
+    message = _user(prompt)
+    message["content"] = [{"type": "input_text", "text": prompt}] if prompt else []
+    message["content"].append({"type": "input_image", "image_url": "data:image/png;base64,QUJD"})
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([message], [], "")]
+        _ = [event async for event in executor.run_turn([message, _user("next")], [], "")]
+    finally:
+        await executor.close()
+
+    assert state["sent"] == [prompt, "next"]
+    assert received == [[{"type": "blob", "mimeType": "image/png", "data": "QUJD"}], None]
+
+
 @pytest.mark.parametrize("action", ["accept", "decline", "cancel"])
 async def test_parallel_permissions_only_resolve_the_answered_call(
     monkeypatch: pytest.MonkeyPatch, action: str
