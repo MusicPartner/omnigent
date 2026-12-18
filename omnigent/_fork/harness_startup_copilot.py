@@ -10,11 +10,11 @@ import shutil
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import SerializerFunctionWrapHandler, model_serializer
-
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
+    from pydantic import SerializerFunctionWrapHandler
+
     from omnigent.host.harness_startup import HarnessStartup
 
 COPILOT_SDK_HARNESS = "copilot"
@@ -48,6 +48,9 @@ def launch_settings_supported(harness: str) -> bool:
 
 
 def _startup_model(original: Any, module: Any) -> Any:
+    # Imported here: fork modules load with every `import omnigent`, also without site-packages.
+    from pydantic import model_serializer
+
     class HarnessStartup(original):
         @model_serializer(mode="wrap")
         def _omit_unreported_fields(
