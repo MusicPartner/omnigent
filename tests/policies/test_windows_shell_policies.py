@@ -25,7 +25,9 @@ from omnigent.policies.windows_shell import analyze_command, to_posix_path
 patches.install()
 
 _POLICY_PATCHES = [
-    patch for patch in patches.PATCHES if patch.module.startswith("omnigent.policies.builtins.")
+    patch
+    for patch in patches.PATCHES
+    if patch.factory.__module__ == "omnigent._fork.windows_policies"
 ]
 
 

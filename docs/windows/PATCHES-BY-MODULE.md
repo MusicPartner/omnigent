@@ -797,6 +797,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `ask_on_os_tools` | `windows_policies.py` | ask for PowerShell-family shells and apply_patch |
+| `_pii_categories` | `pii_categories.py` | validate PII matches, add Swedish categories and allow configured email domains |
+| `POLICY_REGISTRY` | `pii_categories.py` | advertise the fork PII categories and email domain allowlist |
 
 ## `omnigent.policies.builtins.working_dir`
 

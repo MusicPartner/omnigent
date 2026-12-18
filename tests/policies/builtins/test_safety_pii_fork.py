@@ -10,12 +10,8 @@ import time
 
 import pytest
 
-from omnigent.policies.builtins.safety import (
-    _PII_CATEGORY_LABELS,
-    POLICY_REGISTRY,
-    _digits_pass_luhn,
-    deny_pii_in_llm_request,
-)
+from omnigent._fork.pii_categories import _digits_pass_luhn
+from omnigent.policies.builtins.safety import POLICY_REGISTRY, deny_pii_in_llm_request
 from tests.policies.builtins.helpers import llm_request_event
 
 
@@ -166,7 +162,19 @@ def test_registry_schema_exposes_allowed_email_domains() -> None:
         if str(item["handler"]).endswith("deny_pii_in_llm_request")
     )
     properties = entry["params_schema"]["properties"]  # type: ignore[index]
+    assert list(properties) == ["pii_types", "allowed_email_domains", "action"]
     assert properties["allowed_email_domains"]["default"] == []
+    ordered_categories = [
+        "ssn",
+        "credit_card",
+        "email",
+        "se_personnummer",
+        "se_orgnr",
+        "se_phone",
+        "phone",
+    ]
+    assert properties["pii_types"]["items"]["enum"] == ordered_categories
+    assert properties["pii_types"]["default"] == ordered_categories
 
 
 # ── Swedish personnummer / samordningsnummer ────────────────────────────────
@@ -250,6 +258,18 @@ def test_swedish_phone_fragments_are_allowed(text: str) -> None:
 
 def test_new_categories_are_in_the_default_set() -> None:
     """Default (no ``pii_types``) scans the Swedish categories, and old keys still work."""
-    assert {"se_personnummer", "se_orgnr", "se_phone"} <= set(_PII_CATEGORY_LABELS)
     assert _verdict("id 811218-9876") == "DENY"
     assert _verdict("SSN 123-45-6789", ["ssn"]) == "DENY"
+
+
+def test_first_valid_match_preserves_category_order_and_reason() -> None:
+    policy = deny_pii_in_llm_request(
+        pii_types=["phone", "se_phone", "email"],
+        action="ASK",
+        allowed_email_domains=["example.com"],
+    )
+    text = "Call +46 70 123 45 67 or email first@example.com, then second@example.org."
+    assert policy(llm_request_event(last_user_message=text)) == {
+        "result": "ASK",
+        "reason": "PII detected (Email Address): 'second@example.org...'",
+    }
