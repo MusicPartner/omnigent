@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
-from omnigent.inner.executor import ExecutorConfig, TurnComplete
+from omnigent.inner.executor import ExecutorConfig, ExecutorError, TurnComplete
 from omnigent.server.routes import harnesses
 from omnigent.util.reasoning_effort import validate_effort_for_harness
 
@@ -84,12 +84,13 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
 
     monkeypatch.setattr(executor, "_rpc", rpc)
     monkeypatch.setattr(executor, "_send", send)
-    for model_override, requested in [
-        ("auto", "high"),
-        ("example-model", "high"),
-        ("example-model", "high"),
-        ("example-model", None),
-        ("example-model", "max"),
+    is_copilot = command.startswith("copilot")
+    for model_override, requested, offered in [
+        ("auto", "high", "none (no selectable effort levels)"),
+        ("example-model", "high", None),
+        ("example-model", "high", None),
+        ("example-model", "max", "medium, high"),
+        ("example-model", None, None),
     ]:
         config = ExecutorConfig(model=model_override, extra={"reasoning_effort": requested})
         events = [
@@ -98,17 +99,24 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
                 [{"role": "user", "content": "Hi"}], [], "", config
             )
         ]
-        assert isinstance(events[-1], TurnComplete)
+        if is_copilot and offered is not None:
+            assert isinstance(events[-1], ExecutorError)
+            assert events[-1].retryable
+            assert events[-1].preserve_session
+            assert (
+                f"reasoning effort {requested!r}. Available levels: {offered}."
+                in events[-1].message
+            )
+        else:
+            assert isinstance(events[-1], TurnComplete)
 
-    if command.startswith("copilot"):
+    if is_copilot:
         assert calls == [
-            ("prompt", "medium"),
             ("model", "example-model"),
             ("reasoning_effort", "high"),
             ("prompt", "high"),
             ("prompt", "high"),
             ("reasoning_effort", "medium"),
-            ("prompt", "medium"),
             ("prompt", "medium"),
         ]
     else:
