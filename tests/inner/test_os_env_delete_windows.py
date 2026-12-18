@@ -180,8 +180,10 @@ def test_open_beneath_lists_and_classifies_through_handles(workspace: Path, outs
             fd = windows_reparse.open_beneath(src, name, windows_reparse.FILE_READ_ATTRIBUTES)
             tags[name] = windows_reparse.reparse_tag(fd)
             os.close(fd)
-        with pytest.raises(FileNotFoundError):
+        # A name Windows would rewrite (trailing dot) is refused before the open.
+        with pytest.raises(OSError) as refused:
             windows_reparse.open_beneath(src, "main.py.", windows_reparse.FILE_READ_ATTRIBUTES)
+        assert refused.value.errno == errno.EINVAL
 
     assert tags == {"link": 0xA0000003, "main.py": 0, "pkg": 0}
 
