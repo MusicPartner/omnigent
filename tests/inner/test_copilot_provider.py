@@ -71,10 +71,10 @@ def test_an_incomplete_handoff_refuses_instead_of_using_the_copilot_sign_in(
         provider_from_env(environ)
 
 
-def test_the_model_falls_back_to_the_connection_default() -> None:
+def test_only_an_absent_model_uses_the_connection_default() -> None:
     provider = CopilotProvider(BASE_URL, KEY, MODELS)
     assert provider.model("small") == "small"
-    assert provider.model("claude-haiku-4.5") == "large"
+    assert provider.model("claude-haiku-4.5") == "claude-haiku-4.5"
     assert provider.model(None) == "large"
     assert CopilotProvider(BASE_URL, KEY, ({"id": "only"},)).model(None) == "only"
     assert CopilotProvider(BASE_URL, KEY).model("any") == "any"
@@ -129,26 +129,41 @@ def routed_sdk_creates(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize(
-    ("requested", "selected", "vision"),
+    ("requested", "selected", "wire", "vision"),
     [
-        ("claude-haiku-4.5", "large", True),
-        ("small", "small", False),
-        ("unknown", "unknown", False),
+        (None, "large", "responses", True),
+        ("openai:small", "small", "completions", False),
+        ("unknown", "unknown", "completions", False),
+        ("azure:claude-fable-5-2", "azure:claude-fable-5-2", "responses", False),
+        (
+            "github-copilot:claude-fable-5.2",
+            "github-copilot:claude-fable-5.2",
+            "completions",
+            False,
+        ),
+        ("databricks-custom", "databricks-custom", "completions", False),
     ],
 )
 async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
-    routed_sdk_creates: list[dict[str, Any]], requested: str, selected: str, vision: bool
+    routed_sdk_creates: list[dict[str, Any]],
+    requested: str | None,
+    selected: str,
+    wire: str,
+    vision: bool,
 ) -> None:
     build = copilot_provider.wrap_build_copilot_executor(
-        lambda: CopilotExecutor(github_token="fixture-token", model=requested)
+        lambda: CopilotExecutor(github_token="fixture-token")
     )
     executor = build()
     assert KEY_ENV not in os.environ
-    _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
+    config = ExecutorConfig(model=requested)
+    _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "", config)]
     (kwargs,) = routed_sdk_creates
     assert kwargs["model"] == f"omnigent/{selected}"
     (named,) = kwargs["inference"]["providers"]
     (model,) = kwargs["inference"]["models"]
+    assert model["wire_model"] == selected
+    assert named["wire_api"] == wire
     if vision:
         assert model["capabilities"] == {"supports": {"vision": True}}
     else:
@@ -224,7 +239,7 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
     assert minted == []
     (named,) = kwargs["inference"]["providers"]
     assert named["base_url"] == BASE_URL
-    assert kwargs["model"] == "omnigent/large"
+    assert kwargs["model"] == "omnigent/claude-haiku-4.5"
 
 
 def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
@@ -310,7 +325,9 @@ class _FakeCliExecutor:
 
     async def _original_run_turn(self, messages, tools, system_prompt, config=None):
         if self._proc is None:
-            self.spawned.append(self._spawn_env(self).get("COPILOT_MODEL", ""))
+            env = self._spawn_env(self)
+            self.spawned.append(env.get("COPILOT_MODEL", ""))
+            self.wire_api = env.get("COPILOT_PROVIDER_WIRE_API")
             self._proc = SimpleNamespace(returncode=None)
         self.seen_models.append(config.model if config else None)
         yield "done"
@@ -338,18 +355,28 @@ async def test_a_routed_copilot_cli_agent_starts_on_the_requested_model(
     assert agent.seen_models == ["azure:gpt-6.2-sol"]
 
 
-async def test_an_unoffered_model_runs_the_connection_default_with_a_warning(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("requested", "selected", "wire"),
+    [
+        (None, "openai:gpt-6.2-sol", "responses"),
+        ("sonnet", "github-copilot:claude-sonnet-5-5", "completions"),
+        ("azure:claude-fable-5-2", "azure:claude-fable-5-2", "responses"),
+        ("github-copilot:claude-fable-5.2", "github-copilot:claude-fable-5.2", "completions"),
+    ],
+)
+async def test_a_routed_cli_turn_uses_the_selected_model_and_wire_api(
+    monkeypatch: pytest.MonkeyPatch, requested: str | None, selected: str, wire: str
 ) -> None:
-    for name, value in provider_handoff_env(BASE_URL, KEY, _CONNECTION_MODELS).items():
+    models = (
+        {"id": "openai:gpt-6.2-sol", "default": True, "wire_api": "responses"},
+        {"id": "github-copilot:claude-sonnet-5-5", "wire_api": "chat"},
+    )
+    for name, value in provider_handoff_env(BASE_URL, KEY, models).items():
         monkeypatch.setenv(name, value)
     agent = _FakeCliExecutor()
-    with caplog.at_level("WARNING"):
-        await agent.turn("gpt-9")
-    assert agent.spawned == ["openai:gpt-6.2-sol"]
-    # The executor is not asked to switch to a model the agent cannot run.
-    assert agent.seen_models == ["openai:gpt-6.2-sol"]
-    assert "'gpt-9' is not offered" in caplog.text
+    await agent.turn(requested)
+    assert agent.spawned == agent.seen_models == [selected]
+    assert agent.wire_api == wire
 
 
 async def test_a_model_change_restarts_the_agent_on_the_new_model(
@@ -375,9 +402,7 @@ async def test_an_unrouted_copilot_cli_turn_is_untouched(monkeypatch: pytest.Mon
     assert agent.closed == 0
 
 
-def test_the_model_matches_the_connection_under_another_spelling(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_the_model_matches_the_connection_under_another_spelling() -> None:
     provider = copilot_provider.CopilotProvider(
         "https://gateway.example.test/v1",
         "key",
@@ -389,7 +414,4 @@ def test_the_model_matches_the_connection_under_another_spelling(
     assert provider.model("claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
     assert provider.model("sonnet") == "github-copilot:claude-sonnet-5-5"
     assert provider.model("github-copilot:claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
-    assert not caplog.records
-    with caplog.at_level("WARNING"):
-        assert provider.model("gpt-9") == "github-copilot:claude-haiku-5-5"
-    assert "'gpt-9' is not offered" in caplog.text
+    assert provider.model("gpt-9") == "gpt-9"

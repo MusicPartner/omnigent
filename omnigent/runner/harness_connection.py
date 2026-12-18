@@ -168,7 +168,6 @@ def harness_env(
     model_env = model_env_keys()[harness]
     requested = (spawn_env or {}).get(model_env)
     if route.family == "claude":
-        # The model the connection serves; the session's own is kept when it offers it.
         model = claude_model_for(delivered, requested)
         # The key stays out of the argv-visible settings. A virtual-key connection pins its
         # attribution headers there; a subscription's passthrough key travels in the environment.

@@ -24,7 +24,7 @@ from collections.abc import AsyncGenerator, Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from omnigent.gateway_models import match_offered_model
+from omnigent.gateway_models import match_offered_model, vendor_family, wire_api_for
 from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
 
@@ -65,32 +65,24 @@ class CopilotProvider:
     headers: tuple[tuple[str, str], ...] = ()
 
     def model(self, requested: str | None) -> str | None:
-        """The model to run: *requested* when the connection offers it, else its default.
-
-        :param requested: The session's model, e.g. ``"gpt-4o"``, or ``None``.
-        """
-        if requested and not self.models:
-            return requested
-        picked = match_offered_model(self.models, requested)
-        if picked is not None:
-            return str(picked["id"])
-        ids = [str(entry["id"]) for entry in self.models]
-        default = next((str(m["id"]) for m in self.models if m.get("default")), None)
-        fallback = default or (ids[0] if ids else None)
-        if requested and fallback and requested != fallback:
-            _logger.warning(
-                "model %r is not offered by the project's connection; the session runs %r",
-                requested,
-                fallback,
-            )
-        return fallback
+        """Resolve a listed alias, pass through an unlisted id, or use the default."""
+        if requested and requested.strip():
+            picked = match_offered_model(self.models, requested)
+            return str(picked["id"]) if picked else requested
+        default = next((m for m in self.models if m.get("default")), None)
+        return str((default or self.models[0])["id"]) if self.models else None
 
     def _entry(self, model: str | None) -> Mapping[str, Any]:
         return next((m for m in self.models if m.get("id") == model), {})
 
     def wire_api(self, model: str | None) -> str:
         """Copilot's name for the model's API: ``"responses"`` or ``"completions"``."""
-        return "responses" if self._entry(model).get("wire_api") == "responses" else "completions"
+        entry = self._entry(model)
+        wire = entry.get("wire_api")
+        if not entry and model:
+            provider = "azure" if model.lower().startswith(("azure:", "azure/")) else None
+            wire = wire_api_for(vendor_family(model), provider=provider)
+        return "responses" if wire == "responses" else "completions"
 
     def max_prompt_tokens(self, model: str | None) -> int | None:
         """The model's context window from the connection, or ``None``."""
@@ -227,7 +219,7 @@ def wrap_build_copilot_executor(original: Callable[[], Any]) -> Callable[[], Any
             os.environ[_GATEWAY_ENV] = ""
         executor = original()
         if provider is not None:
-            executor._model_override = provider.model(executor._model_override)
+            executor._model_for = provider.model
             executor._provider_for = functools.partial(sdk_provider_config, provider)
         return executor
 
