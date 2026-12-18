@@ -36,6 +36,7 @@ import {
   BACKEND_LABELS,
   CONNECTION_BACKENDS,
   CONNECTION_FAMILIES,
+  FAMILY_LABELS,
   type ConnectionBackend,
   type ManagedConnection,
   sessionsNotice,
@@ -341,20 +342,27 @@ function ManagedConnectionForm({
               emptyLabel="Pick at least one"
             />
           </Row>
-          <Row
-            label="Limit to saved models"
-            hint="For selected harnesses, a saved selection replaces the gateway list. Otherwise saved models override matching gateway entries."
-            htmlFor="mc-allowlists"
-          >
-            <HarnessMultiSelect
-              id="mc-allowlists"
-              options={draft.harnesses}
-              value={draft.harnesses.filter(
-                (f) => !draft.modelAllowlists || draft.modelAllowlists.includes(f),
-              )}
-              onChange={(families) => set("modelAllowlists", families)}
-            />
-          </Row>
+          {inferenceFamilies.map((family) => (
+            <Row
+              key={family}
+              label={`Limit ${FAMILY_LABELS[family]} to selected models`}
+              hint="When off, offer all compatible gateway models. Saved entries only override matching models."
+              htmlFor={`mc-allowlist-${family}`}
+            >
+              <Switch
+                id={`mc-allowlist-${family}`}
+                aria-label={`Limit ${FAMILY_LABELS[family]} to selected models`}
+                checked={draft.modelAllowlists?.includes(family) ?? false}
+                onCheckedChange={(checked) => {
+                  const selected = draft.modelAllowlists ?? [];
+                  set(
+                    "modelAllowlists",
+                    checked ? [...selected, family] : selected.filter((f) => f !== family),
+                  );
+                }}
+              />
+            </Row>
+          ))}
           {canShare && !connection && (
             <label className="flex items-center justify-between gap-4">
               <span className="flex flex-col">

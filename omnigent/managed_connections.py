@@ -313,30 +313,48 @@ class ManagedConnection:
     auto_models: dict[str, Any] | None = None
     passthrough_families: tuple[str, ...] = ()
     passthrough_key_masked: str | None = None
-    model_allowlists: tuple[str, ...] = HARNESS_FAMILIES
-    catalog: tuple[dict[str, Any], ...] = ()
-    catalog_at: int = 0
+    model_allowlists: tuple[str, ...] = ()
+    catalog: tuple[dict[str, Any], ...] | None = None
+
+    @property
+    def native_catalog_families(self) -> tuple[str, ...]:
+        """Passthrough harnesses with a native catalog; Copilot needs BYOK models."""
+        return tuple(f for f in self.passthrough_families if f != "copilot")
 
     def effective_models(self) -> tuple[dict[str, Any], ...]:
-        """Merge saved entries per family without changing the editable list."""
-        if time.time() - self.catalog_at >= 3600:
+        """Use the last discovery until it can be refreshed, or saved models before discovery."""
+        if self.catalog is None and not self.native_catalog_families:
             return self.models
         result = []
+        configured = self.configured_models
+        native_families = self.native_catalog_families
         for family in self.harnesses:
-            saved = models_for_family(self.configured_models, family)
-            listed = {m["id"]: m for m in models_for_family(self.catalog, family)}
-            for entry in saved:
-                details = listed.pop(entry["id"], {}).copy()
-                details.pop("auto", None)
-                details.pop("default", None)
-                result.append({**details, **entry, "harnesses": [family]})
-            if saved and family in self.model_allowlists:
+            if family in native_families:
                 continue
-            for model in listed.values():
-                row = {**model, "harnesses": [family]}
-                if saved:
-                    row.pop("default", None)
-                result.append(row)
+            if self.catalog is None or family in self.passthrough_families:
+                result.extend(
+                    {**m, "harnesses": [family]} for m in models_for_family(self.models, family)
+                )
+                continue
+            saved = {m["id"]: m for m in models_for_family(configured, family)}
+            listed = {m["id"]: m for m in models_for_family(self.catalog, family)}
+            if saved and family in self.model_allowlists:
+                for model_id, entry in saved.items():
+                    details = {
+                        key: value
+                        for key, value in listed.get(model_id, {}).items()
+                        if key not in ("auto", "default")
+                    }
+                    result.append({**details, **entry, "harnesses": [family]})
+                continue
+            for model_id, model in listed.items():
+                entry = saved.get(model_id, {})
+                overrides = {
+                    k: entry[k]
+                    for k in ("display_name", "wire_api", "vision", "context_window")
+                    if k in entry
+                }
+                result.append({**model, **overrides, "harnesses": [family]})
         return tuple(result)
 
     @property
@@ -921,9 +939,8 @@ class ManagedConnections:
             backend=backend,
             route=str(metadata.get("route", "")),
             models=_without_unserved_claude(backend, metadata.get("models") or ()),
-            model_allowlists=tuple(metadata.get("model_allowlists", HARNESS_FAMILIES)),
-            catalog=tuple(metadata.get("catalog", ())),
-            catalog_at=metadata.get("catalog_at", 0),
+            model_allowlists=tuple(metadata.get("model_allowlists", ())),
+            catalog=tuple(metadata["catalog"]) if "catalog" in metadata else None,
             harnesses=tuple(metadata.get("harnesses") or HARNESS_FAMILIES),
             passthrough_families=passthrough,
             api_key_masked=mask_secret(secret.get("api_key")),
@@ -1087,7 +1104,6 @@ class ManagedConnections:
             for k in ("backend", "route", "gateway_url", "harnesses", "passthrough_families")
         ):
             metadata.pop("catalog", None)
-            metadata.pop("catalog_at", None)
         saved = self._store.upsert(
             owner, STORE_PROVIDER, secret=secret, metadata=metadata, account_id=connection_id
         )
@@ -1321,7 +1337,6 @@ class ManagedConnections:
             metadata: dict[str, Any] = dict(row.metadata if row else {})
             if discovered is not None:
                 metadata["catalog"], _ = _auto_models(discovered, connection.inference_families)
-                metadata["catalog_at"] = int(time.time())
             elif (
                 metadata.get("models", []) == [*configured, *auto]
                 and metadata.get("auto_models") == status

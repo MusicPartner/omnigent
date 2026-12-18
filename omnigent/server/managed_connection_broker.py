@@ -71,7 +71,9 @@ async def resolve_managed_connection(
             "anthropic_base_url": connection.anthropic_base_url,
             "openai_base_url": connection.openai_base_url,
             "copilot_base_url": connection.copilot_base_url,
-            "models": connection.delivered_models(),
+            "models": []
+            if family in connection.native_catalog_families
+            else connection.delivered_models(),
             "harnesses": list(connection.harnesses),
             "api_key": found.key,
             # Passthrough: the key only names the person; the harness keeps its own login.
