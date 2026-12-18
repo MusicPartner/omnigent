@@ -28,7 +28,7 @@ _SEAMS: dict[str, Counter[str]] = {
     ),
     "runner/resource_registry.py": Counter({"omnigent._fork.claude_native_turn_end": 2}),
     "runtime/harnesses/_executor_adapter.py": Counter({"omnigent._fork.codex_sdk_question": 1}),
-    "server/routes/hosts.py": Counter({"omnigent._fork.signin_hygiene": 1}),
+    "server/routes/hosts.py": Counter({"omnigent._fork.host_routes": 1}),
     "server/routes/projects.py": Counter({"omnigent._fork.project_connection_routes": 1}),
     # One object per native launch supplies the project connection's model, key and env.
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 2}),
