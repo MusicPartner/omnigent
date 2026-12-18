@@ -114,7 +114,7 @@ if TYPE_CHECKING:
     def _with_byok_provider(
         session_options: Mapping[str, Any], provider: Mapping[str, object], model: str | None
     ) -> dict[str, Any]: ...
-    def _image_attachments(message: Message) -> list[Attachment]: ...
+    def _image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment]: ...
 
 
 logger = logging.getLogger(__name__)
@@ -893,7 +893,7 @@ class CopilotExecutor(Executor):
             return
 
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
-        attachments = _image_attachments(_latest_user_message(messages))
+        attachments = _image_attachments(messages, cold=is_first_turn)
         if not prompt and not attachments:
             yield TurnComplete(response=None)
             return

@@ -11,6 +11,7 @@ import pytest
 
 from omnigent.inner.copilot_executor import CopilotExecutor
 from omnigent.inner.copilot_provider import wrap_build_copilot_executor
+from omnigent.inner.executor import ExecutorConfig, Message
 from omnigent.runner import create_runner_app
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.harnesses._scaffold import TurnContext
@@ -31,30 +32,41 @@ from tests.runner.helpers import NullServerClient
 @pytest.mark.parametrize(
     "prompt", ["Describe this image", ""], ids=["text-and-image", "image-only"]
 )
+@pytest.mark.parametrize("recreate", [False, True], ids=["warm", "effort-change"])
 async def test_send_user_image_as_inline_attachment(
-    monkeypatch: pytest.MonkeyPatch, prompt: str
+    monkeypatch: pytest.MonkeyPatch, prompt: str, recreate: bool
 ) -> None:
     state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="done")]])
     send = _FakeSession.send_and_wait
     received = []
 
     async def send_with_attachments(session, prompt, *, timeout, attachments=None):
-        received.append(attachments)
+        received.append((session.session_id, attachments))
         return await send(session, prompt, timeout=timeout)
 
     monkeypatch.setattr(_FakeSession, "send_and_wait", send_with_attachments)
     message = _user(prompt)
     message["content"] = [{"type": "input_text", "text": prompt}] if prompt else []
     message["content"].append({"type": "input_image", "image_url": "data:image/png;base64,QUJD"})
+    reply: Message = {"role": "assistant", "content": "done"}
+    config = ExecutorConfig(extra={"reasoning_effort": "high"}) if recreate else None
     executor = CopilotExecutor(github_token="fixture-token")
     try:
         _ = [event async for event in executor.run_turn([message], [], "")]
-        _ = [event async for event in executor.run_turn([message, _user("next")], [], "")]
+        history = [message, reply, _user("next")]
+        _ = [event async for event in executor.run_turn(history, [], "", config)]
     finally:
         await executor.close()
 
-    assert state["sent"] == [prompt, "next"]
-    assert received == [[{"type": "blob", "mimeType": "image/png", "data": "QUJD"}], None]
+    first, second = state["sent"]
+    assert first == prompt
+    image = [{"type": "blob", "mimeType": "image/png", "data": "QUJD"}]
+    if recreate:
+        assert "assistant: done\nuser: next" in second
+        assert received == [("sdk-session-1", image), ("sdk-session-2", image)]
+    else:
+        assert second == "next"
+        assert received == [("sdk-session-1", image), ("sdk-session-1", None)]
 
 
 @pytest.mark.parametrize("action", ["accept", "decline", "cancel"])
