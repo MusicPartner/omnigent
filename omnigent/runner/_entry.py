@@ -1684,10 +1684,68 @@ class _SessionSpecWorkdirs:
         for workdir in workdirs:
             await asyncio.to_thread(shutil.rmtree, workdir, ignore_errors=True)
 
+    async def discard(self, session_id: str, workdir: Path) -> None:
+        """Remove one extraction *session_id* no longer uses, keeping its others."""
+        lease = self._workdirs.get(session_id)
+        if lease is None or workdir not in lease:
+            return
+        lease.discard(workdir)
+        await asyncio.to_thread(shutil.rmtree, workdir, ignore_errors=True)
 
-# The server waits 10s for session init, so throttled spec fetches retry well inside that.
-_SPEC_FETCH_429_RETRY_DELAYS_S = (0.5, 1.0, 2.0)
-_SPEC_FETCH_MAX_RETRY_AFTER_S = 2.0
+
+def _session_spec_resolver(
+    server_client: httpx.AsyncClient,
+    spec_cache: _AgentSpecCache,
+    workdirs: _SessionSpecWorkdirs,
+) -> Callable[[str, str | None], Awaitable[ResolvedSpec | None]]:
+    """
+    Build the runner's resolver that fetches and extracts a session's agent bundle.
+
+    :param server_client: Client for the Omnigent server's API.
+    :param spec_cache: The runner's bundle extraction cache.
+    :param workdirs: Per-session leases on the extracted directories.
+    :returns: ``spec_resolver(agent_id, session_id)``.
+    """
+
+    async def spec_resolver(agent_id: str, session_id: str | None = None) -> ResolvedSpec | None:
+        """
+        Fetch agent spec from the Omnigent server, extract under the
+        runner's stable spec cache, and return the parsed
+        :class:`AgentSpec`.
+
+        When *session_id* is provided, uses the session-scoped
+        ``GET /v1/sessions/{id}/agent/contents`` endpoint. Falls
+        back to ``GET /api/agents/{id}/contents`` when session_id
+        is ``None``.
+
+        Returns ``None`` only on 404. Other HTTP statuses and
+        failures (network, extraction, parse) raise.
+
+        :param agent_id: Opaque agent identifier from the
+            response-create body.
+        :param session_id: Session identifier, e.g.
+            ``"conv_abc123"``. ``None`` for legacy callers.
+        :returns: The parsed :class:`AgentSpec`, or ``None`` if
+            the server doesn't have the agent.
+        """
+        lease = workdirs.lease(session_id) if session_id is not None else None
+        resolved = await _resolve_agent_spec_from_server(
+            server_client,
+            spec_cache,
+            agent_id,
+            session_id=session_id,
+        )
+        if (
+            resolved is not None
+            and resolved.workdir is not None
+            and lease is not None
+            and session_id is not None
+        ):
+            if not await workdirs.retain(session_id, lease, resolved.workdir):
+                return None
+        return resolved
+
+    return spec_resolver
 
 
 class AgentSpecFetchError(RuntimeError):
@@ -1783,7 +1841,10 @@ def _load_agent_spec_bundle(
     from omnigent.mcp_selection import MCP_SELECTION_HEADER, selected_mcp_spec
     from omnigent.memory_availability import (
         MEMORY_HEADER,
+        MEMORY_OPT_OUT_HEADER,
+        MEMORY_PREFERENCE_HEADER,
         MEMORY_SEARCH_HEADER,
+        with_memory_preference,
         without_memory_search,
         without_memory_tools,
     )
@@ -1826,9 +1887,13 @@ def _load_agent_spec_bundle(
         if resp.headers.get(SPACES_HEADER) != "1":
             spec = without_space_tools(spec)
         if resp.headers.get(MEMORY_HEADER) != "1":
-            spec = without_memory_tools(spec)
-        elif resp.headers.get(MEMORY_SEARCH_HEADER) != "1":
+            spec = without_memory_tools(
+                spec, opted_out=resp.headers.get(MEMORY_OPT_OUT_HEADER) == "1"
+            )
+        if resp.headers.get(MEMORY_SEARCH_HEADER) != "1":
             spec = without_memory_search(spec)
+        if resp.headers.get(MEMORY_PREFERENCE_HEADER) == "1":
+            spec = with_memory_preference(spec)
         _apply_host_interactive_shells(spec)
         # After the shells hook so replaced native-wrapper terminals get the grants too.
         _apply_host_sandbox_grants(spec)
@@ -1860,8 +1925,8 @@ async def _resolve_agent_spec_from_server(
         directory, or ``None`` when the server returns 404 for the
         requested agent.
     :raises AgentSpecFetchError: For transport errors, credential failures, 5xx
-        responses or exhausted throttling.
-    :raises RuntimeError: For other non-200 responses except 404.
+        responses or a rate limit that outlasts the wait.
+    :raises RuntimeError: For other non-200 responses or a redacted bundle.
     """
     from omnigent.automations_availability import (
         ACCEPTED_TOOL_GROUPS_HEADER,
@@ -1869,7 +1934,7 @@ async def _resolve_agent_spec_from_server(
     )
     from omnigent.inner.databricks_executor import DatabricksAuthError
     from omnigent.mcp_selection import MCP_SELECTION_HEADER
-    from omnigent.native.native_terminal import request_with_429_retry
+    from omnigent.util.http_retry import wait_out_rate_limits
 
     if session_id is None:
         _logger.warning(
@@ -1880,9 +1945,10 @@ async def _resolve_agent_spec_from_server(
         return None
     path = f"/v1/sessions/{session_id}/agent/contents"
     # Every runner re-initializes its sessions when the server restarts, and the
-    # resulting burst gets throttled; a failed fetch here fails the session's init.
+    # resulting burst gets throttled. A 429 is waited out for up to a minute: longer
+    # than the server waits for session init, but a turn's own fetch rides it out.
     try:
-        resp = await request_with_429_retry(
+        resp = await wait_out_rate_limits(
             lambda: server_client.get(
                 path,
                 headers={
@@ -1890,9 +1956,7 @@ async def _resolve_agent_spec_from_server(
                     # This runner parses every group, so the bundle comes as written.
                     ACCEPTED_TOOL_GROUPS_HEADER: ",".join(sorted(NEGOTIATED_TOOL_GROUPS)),
                 },
-            ),
-            delays_s=_SPEC_FETCH_429_RETRY_DELAYS_S,
-            max_retry_after_s=_SPEC_FETCH_MAX_RETRY_AFTER_S,
+            )
         )
     except (httpx.TransportError, DatabricksAuthError) as error:
         raise AgentSpecFetchError(
@@ -1910,6 +1974,11 @@ async def _resolve_agent_spec_from_server(
         if resp.is_server_error or resp.status_code == 429:
             raise AgentSpecFetchError(message)
         raise RuntimeError(message)
+    if resp.headers.get("X-Agent-Bundle-Redacted", "false").strip().lower() != "false":
+        raise RuntimeError(
+            f"spec_resolver: GET {path} returned a redacted agent bundle; "
+            "the runner's credentials lack edit access to the session"
+        )
     return await spec_cache.resolve(resp, agent_id)
 
 
@@ -2031,43 +2100,7 @@ def create_app(
     _spec_cache = _AgentSpecCache(Path(tempfile.mkdtemp(prefix=f"runner-specs-{_runner_id}-")))
     _session_spec_workdirs = _SessionSpecWorkdirs()
 
-    async def spec_resolver(agent_id: str, session_id: str | None = None) -> ResolvedSpec | None:
-        """
-        Fetch agent spec from the Omnigent server, extract under the
-        runner's stable spec cache, and return the parsed
-        :class:`AgentSpec`.
-
-        When *session_id* is provided, uses the session-scoped
-        ``GET /v1/sessions/{id}/agent/contents`` endpoint. Falls
-        back to ``GET /api/agents/{id}/contents`` when session_id
-        is ``None``.
-
-        Returns ``None`` only on 404. Other HTTP statuses and
-        failures (network, extraction, parse) raise.
-
-        :param agent_id: Opaque agent identifier from the
-            response-create body.
-        :param session_id: Session identifier, e.g.
-            ``"conv_abc123"``. ``None`` for legacy callers.
-        :returns: The parsed :class:`AgentSpec`, or ``None`` if
-            the server doesn't have the agent.
-        """
-        lease = _session_spec_workdirs.lease(session_id) if session_id is not None else None
-        resolved = await _resolve_agent_spec_from_server(
-            server_client,
-            _spec_cache,
-            agent_id,
-            session_id=session_id,
-        )
-        if (
-            resolved is not None
-            and resolved.workdir is not None
-            and lease is not None
-            and session_id is not None
-        ):
-            if not await _session_spec_workdirs.retain(session_id, lease, resolved.workdir):
-                return None
-        return resolved
+    spec_resolver = _session_spec_resolver(server_client, _spec_cache, _session_spec_workdirs)
 
     host_owns_global_cleanup = _runner_host_owns_global_cleanup_from_env()
 
@@ -2107,6 +2140,7 @@ def create_app(
         process_manager=pm,
         spec_resolver=spec_resolver,
         spec_workdir_cleanup=_session_spec_workdirs.release,
+        spec_workdir_discard=_session_spec_workdirs.discard,
         server_client=server_client,
         mcp_reattach_client_factory=_server_client_factory,
         terminal_registry=_terminal_registry,
@@ -2532,6 +2566,7 @@ async def _run_tunnel_from_env() -> None:
             report_keep_warm=lambda: sandbox_busy.keep_warm(keep_warm_grace_s),
             shutdown_event=tunnel_shutdown_event,
             on_graceful_shutdown=getattr(app.state, "drain_session_streams", None),
+            turn_in_flight=getattr(app.state, "turn_in_flight", None),
             direct_attach_port=(
                 direct_attach_listener.port if direct_attach_listener is not None else None
             ),
