@@ -324,6 +324,20 @@ def test_worktree_guard_backslash_paths(path: str, expected: str) -> None:
         assert evaluate(_event(tool, **{key: path}), {})["result"] == expected
 
 
+@pytest.mark.parametrize(("path", "expected"), [("src/a.py", "ALLOW"), ("../a.py", "DENY")])
+def test_codex_patch_paths(path: str, expected: str) -> None:
+    patch = _patch(f"*** Update File: {path}")
+    command = f"$p = 'C:\\Program Files\\apply_patch.exe'; & $p @'\n{patch}\n'@"
+    assert _strictest_verdict("PowerShell", command)[0] == "ALLOW"
+    for event in (
+        _event("PowerShell", command=command),
+        _event("apply_patch", changes=[{"path": path, "kind": {"type": "update"}}]),
+        _event("apply_patch", input=patch),
+    ):
+        assert worktree_guard()(event, {})["result"] == expected
+        assert read_only_os()(event, {})["result"] == "DENY"
+
+
 def test_worktree_guard_gates_every_apply_patch_path() -> None:
     evaluate = worktree_guard()
     inside = _patch("*** Update File: src\\a.py", "*** Add File: b.py")
@@ -529,14 +543,29 @@ def _strictest_verdict(tool: str, command: str) -> tuple[str, list[str]]:
         ("PowerShell", "& $tool --run", "ASK"),
         # Bash: a variable set to a literal earlier in the same command is known.
         ("Bash", 'R="D:/work/repo"; "$R/.venv/Scripts/python.exe" -m pytest -q', "ALLOW"),
-        # A Bash variable head is left to the upstream policy, as on Linux.
+        ("PowerShell", r"$p = 'C:\Program Files\python.exe'; & $P script.py", "ALLOW"),
+        ("PowerShell", '$p="git.exe"; & $p push --force', "DENY"),
+        ("PowerShell", "$p = 'git'; & $p status", "ALLOW"),
+        ("PowerShell", "$p = 'git'; $p = 'python'; & $p status", "ASK"),
+        ("PowerShell", "if ($ok) { $p = 'git' }; & $p status", "ASK"),
+        ("PowerShell", "$p = $(Get-Command git); & $p status", "ASK"),
+        ("PowerShell", "$p = git; & $p status", "ASK"),
+        ("PowerShell", "& $env:RUNNER status", "ASK"),
+        ("Bash", "p=/usr/bin/git; $p push --force", "DENY"),
+        ("Bash", 'p=/usr/bin/git; "$p" status', "ALLOW"),
+        ("Bash", "p=git; p=python; $p status", "ASK"),
+        ("Bash", "true && p=git; $p status", "ASK"),
+        # An upstream DENY for command substitution takes precedence over ASK.
+        ("Bash", "p=$(which git); $p status", "DENY"),
+        # A variable directory does not hide the program name.
         ("Bash", '"$UNSET/tool.exe" run', "ALLOW"),
     ],
 )
 def test_variables_ask_only_when_they_hide_what_runs(
     tool: str, command: str, expected: str
 ) -> None:
-    assert _strictest_verdict(tool, command)[0] == expected
+    result, reasons = _strictest_verdict(tool, command)
+    assert result == expected, reasons
 
 
 def test_unanalysable_reason_lists_each_problem_once() -> None:

@@ -43,11 +43,10 @@ def test_a_powershell_host_session_reads_variables_as_powershell() -> None:
 def test_a_bash_session_reads_the_command_as_bash() -> None:
     windows_host_dialect.record("conv_bash", False)
 
-    # In bash ``$x`` names the command, which the upstream policy judges; PowerShell
-    # would run the Remove-Item and deny it.
+    # Bash runs the unknown $x; PowerShell would run Remove-Item and deny it.
     verdict = _verdict("$x = Remove-Item -Recurse -Force C:\\Windows", "conv_bash")
 
-    assert verdict is None or verdict["result"] == "ALLOW"
+    assert verdict is not None and verdict["result"] == "ASK"
 
 
 @pytest.mark.usefixtures("server_side")
@@ -63,7 +62,8 @@ def test_a_bash_session_reads_the_command_as_bash() -> None:
         ("rm -rf /", "DENY"),
         # PowerShell spellings that only a PowerShell reading cannot analyse do not ask.
         ("grep -r SetCurrentDirectory src/", "ALLOW"),
-        (_VARIABLES, "ALLOW"),
+        # The Bash reading cannot resolve $n without knowing the dialect.
+        (_VARIABLES, "ASK"),
     ],
 )
 def test_an_unknown_host_shell_gets_the_stricter_of_both_readings(
