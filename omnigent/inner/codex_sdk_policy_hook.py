@@ -66,8 +66,8 @@ def _unavailable(detail: str) -> dict[str, object] | None:
     return fail_closed_hook_output(_PRE_TOOL_USE, detail)
 
 
-def _policy_call(payload: Mapping[str, object]) -> tuple[str, object] | None:
-    """Return the ``(name, arguments)`` to evaluate, or ``None`` for a tool gated elsewhere."""
+def _policy_call(payload: Mapping[str, object]) -> dict[str, object] | None:
+    """Keep the native hook's resolved push target alongside the tool arguments."""
     from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
     from omnigent.native.native_policy_hook import hook_payload_to_evaluation_request
 
@@ -79,7 +79,7 @@ def _policy_call(payload: Mapping[str, object]) -> tuple[str, object] | None:
     # Omnigent's dynamic sys_* tools are gated when the runner dispatches them.
     if name.startswith("sys_"):
         return None
-    return name, data.get("arguments") or {}
+    return {**data, "name": name, "arguments": data.get("arguments") or {}}
 
 
 class CodexPolicyGate:
@@ -117,12 +117,12 @@ class CodexPolicyGate:
         call = _policy_call(payload)
         if call is None:
             return None
-        name, arguments = call
+        name, arguments = call["name"], call["arguments"]
         evaluator: _PolicyEvaluator | None = getattr(self._owner, "_policy_evaluator", None)
         if evaluator is None:
             return _unavailable("no policy evaluator is wired")
         try:
-            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
+            verdict = await evaluator("PHASE_TOOL_CALL", call)
         except Exception:
             logger.exception("codex policy gate: evaluation failed tool=%s", name)
             return _unavailable("the policy evaluation failed")

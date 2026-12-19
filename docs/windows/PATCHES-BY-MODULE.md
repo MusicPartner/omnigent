@@ -964,7 +964,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `ExecutorAdapter._stable_policy_evaluator` | `push_target.py` | resolve push aliases in the SDK or ACP executor cwd |
+| `ExecutorAdapter._stable_policy_evaluator` | `push_target.py` | resolve push aliases only in the SDK hook's reported cwd |
 | `ExecutorAdapter._stable_elicitation_handler` | `copilot_approval.py` | return a Copilot SDK permission denial without cancelling sibling requests |
 | `ExecutorAdapter._translate_event` | `copilot_sdk.py` | carry SDK child accounting on the runner-only completion frame |
 | `_normalize_tool_schemas` | `request_secret.py` | list the request_secret tool with a turn's Omnigent tools |
