@@ -161,7 +161,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_native_terminal_start_error_payload",
         _native_terminal_start_error_payload,
-        "ea44100bff50de31",
+        "509942eab0ef2847",
         "a refused project connection shows its own message as the start failure, logged "
         "once without a stack",
     )
