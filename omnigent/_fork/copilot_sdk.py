@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -11,10 +12,10 @@ from typing import TYPE_CHECKING, Any
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from copilot import PermissionRequest, PermissionRequestResult
+    from copilot import ClientGitHubOptions, PermissionRequest, PermissionRequestResult
     from copilot.session import Attachment, PermissionInvocation
 
-    from omnigent.inner.copilot_executor import CopilotExecutor
+    from omnigent.inner.copilot_executor import CopilotExecutor, _CopilotSessionState
     from omnigent.inner.executor import Message
 
 logger = logging.getLogger("omnigent.inner.copilot_executor")
@@ -29,6 +30,40 @@ def wrap_spawn_env(original: Callable[..., dict[str, str]]) -> Callable[..., dic
         return env
 
     return build
+
+
+def _session_model(self: CopilotExecutor, requested: str | None) -> str | None:
+    from omnigent.inner.copilot_executor import _gateway_wire_model, _resolve_model
+
+    if self._managed_provider is not None:
+        return self._managed_provider.model(requested)
+    if self._gateway is not None and requested:
+        return _gateway_wire_model(requested)
+    return _resolve_model(requested)
+
+
+async def _session_provider(
+    self: CopilotExecutor, state: _CopilotSessionState, model: str | None
+) -> tuple[dict[str, object] | None, ClientGitHubOptions]:
+    from omnigent.inner.copilot_executor import _mint_gateway_token, gateway_provider_config
+    from omnigent.inner.copilot_provider import sdk_provider_config
+
+    github: ClientGitHubOptions = {"token": self._github_token}
+    if self._managed_provider is not None:
+        return sdk_provider_config(self._managed_provider, model), github
+    gateway = self._gateway
+    if gateway is None:
+        return None, github
+    if model is None:
+        raise ValueError(
+            "the Databricks gateway needs a model; set executor.model to a "
+            "Databricks serving endpoint id (databricks-*)"
+        )
+    provider = gateway_provider_config(
+        gateway, model, await _mint_gateway_token(gateway.auth_command)
+    )
+    state.token_minted_at = time.monotonic()
+    return provider, {"use_logged_in_user": False}
 
 
 _BYOK_PROVIDER_NAME = "omnigent"
@@ -326,6 +361,12 @@ register(
 
 
 for _attr, _callback, _reason in (
+    ("CopilotExecutor._session_model", _session_model, "resolve the model on the selected route"),
+    (
+        "CopilotExecutor._session_provider",
+        _session_provider,
+        "select SDK provider and client auth",
+    ),
     (
         "_with_byok_provider",
         _with_byok_provider,
