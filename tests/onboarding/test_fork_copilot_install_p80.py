@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,7 +30,9 @@ def test_explicit_sdk_install(monkeypatch, case):
             present = case != "offline-package"
             return subprocess.CompletedProcess(argv, int(not present))
         assert argv == runtime
-        assert not install.install_copilot_sdk_for_host().installed
+        nested = install.install_copilot_sdk_for_host()
+        assert not nested.installed
+        assert nested.reason == "the Copilot SDK is already being installed"
         if not cached:
             downloads += 1
             if case == "offline-runtime":
@@ -44,12 +47,12 @@ def test_explicit_sdk_install(monkeypatch, case):
     monkeypatch.setattr(copilot_auth, "copilot_install_command", lambda: package)
     monkeypatch.setattr(subprocess, "run", run)
 
-    from copilot import _cli_download
-
     from omnigent.harness_availability import HARNESS_BINARY_MISSING
 
-    monkeypatch.setattr(
-        _cli_download, "get_cached_cli_path", lambda: "example.exe" if cached else None
+    monkeypatch.setitem(
+        sys.modules,
+        "copilot._cli_download",
+        SimpleNamespace(get_cached_cli_path=lambda: "example.exe" if cached else None),
     )
     assert install.fork_readiness({"copilot": True}) == {
         "copilot": True if cached else HARNESS_BINARY_MISSING

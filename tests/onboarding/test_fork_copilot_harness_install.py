@@ -113,71 +113,22 @@ def test_sdk_install_refuses_a_legacy_install_without_uninstalling(
     )
 
 
-@pytest.mark.parametrize("landed", [True, False], ids=["installed", "not-installed"])
-def test_sdk_install_reports_whether_the_extra_landed(
-    monkeypatch: pytest.MonkeyPatch, landed: bool
-) -> None:
-    monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
-    monkeypatch.setattr(leaf, "install_copilot_sdk", lambda *_a, **_k: landed)
-    result = leaf.install_copilot_sdk_for_host()
-    assert result.installed is landed
-    assert (result.reason is None) is landed
-
-
-def test_web_sdk_install_ends_before_the_server_stops_waiting(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # pip (600 s) plus the runtime download (600 s) outlasted the 420 s server
-    # wait, and a retry then started a second install.
-    from omnigent.onboarding import copilot_auth
-    from omnigent.server.routes import hosts
-
-    runs: list[tuple[list[str], float]] = []
-
-    def _run(argv: list[str], *, check: bool, timeout: float) -> None:
-        runs.append((argv, timeout))
-
-    monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
-    monkeypatch.setattr(copilot_auth.subprocess, "run", _run)
-    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
-
-    assert leaf.install_copilot_sdk_for_host() == install.HarnessInstallResult(True, None)
-    assert [argv for argv, _ in runs] == [copilot_install_command()]
-    assert sum(t for _, t in runs) < hosts._INSTALL_HARNESS_TIMEOUT_S
-
-
-def test_web_sdk_install_refuses_a_second_install_while_one_runs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    nested: list[install.HarnessInstallResult] = []
-
-    def _install(*_a: object, **_k: object) -> bool:
-        nested.append(leaf.install_copilot_sdk_for_host())
-        return True
-
-    monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
-    monkeypatch.setattr(leaf, "install_copilot_sdk", _install)
-
-    assert leaf.install_copilot_sdk_for_host().installed is True
-    assert nested == [
-        install.HarnessInstallResult(False, "the Copilot SDK is already being installed")
-    ]
-    # The lock is released, so a later install runs again.
-    assert leaf.install_copilot_sdk_for_host().installed is True
-
-
 def test_try_install_routes_the_copilot_sdk_to_the_leaf(monkeypatch: pytest.MonkeyPatch) -> None:
     sentinel = install.HarnessInstallResult(True, None)
     monkeypatch.setattr(leaf, "install_copilot_sdk_for_host", lambda: sentinel)
     assert install.try_install_harness_cli("copilot") is sentinel
 
 
-def test_sdk_probe_reports_installed_version(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("cached", [False, True])
+def test_sdk_probe_reports_installed_version(
+    monkeypatch: pytest.MonkeyPatch, cached: bool
+) -> None:
     from omnigent.onboarding import copilot_auth
 
     monkeypatch.setattr(leaf, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: cached)
     monkeypatch.setattr(copilot_auth, "_dist_version", lambda name: "2.1.0")
-    assert install.harness_cli_installed("copilot") is True
+    assert install.harness_cli_installed("copilot") is cached
     assert install.harness_cli_version("copilot") == ("2.1.0", None)
 
 

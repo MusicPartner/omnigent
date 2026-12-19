@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-426 patches on 162 upstream modules.
+427 patches on 162 upstream modules.
 
 ## `omnigent._platform`
 
@@ -381,6 +381,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `HostProcess._raise_connection_error_from_raw` | `central_settings.host.py` | apply the server's central settings frame in the host process |
 | `HostProcess._encode_frame` | `central_settings.host.py` | forget the kept central settings at each connect's hello, so a stale value cannot apply |
 | `HARNESS_LOGIN_COMPLETION_TIMEOUT_S` | `signin_expiry.py` | end a host's sign-in flow after the server's five minutes, not fifteen |
+| `_RUNNER_ENV_ALLOWLIST` | `harness_startup_copilot.py` | forward the global ACP relay switch to bound runners |
 | `HARNESS_ACCOUNT_KEYS` | `copilot_account_probe.py` | probe the Copilot account family on each host account refresh |
 
 ## `omnigent.host.daemon_lifecycle`
