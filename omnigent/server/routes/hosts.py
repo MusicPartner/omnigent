@@ -2267,13 +2267,13 @@ def create_hosts_router(
                 )
             if not host_routes.is_vendor_signin_url(harness, verification_url):
                 raise HTTPException(status_code=502, detail="host returned an invalid login URL")
-            state.expires_at = expires_at
+            state.expires_at = min(state.expires_at, expires_at)
             accepted = True
             return {
                 "login_id": login_id,
                 "verification_url": verification_url,
                 "user_code": user_code,
-                "expires_at": expires_at,
+                "expires_at": state.expires_at,
             }
         finally:
             if not accepted and host_login_started:
