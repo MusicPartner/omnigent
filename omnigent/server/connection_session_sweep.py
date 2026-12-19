@@ -38,6 +38,7 @@ from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConver
 
 _logger = logging.getLogger(__name__)
 _ID_PAGE = 500
+STALE_RUNNER_LABEL = "omnigent.connection_stale_runner"
 
 
 class ConnectionChange(StrEnum):
@@ -275,6 +276,16 @@ async def apply_connection_change(
         if current is not None:
             conversation = current
         if not stop and conversation.live_status not in (None, "idle"):
+            if (
+                change is ConnectionChange.KEY_CHANGED
+                and conversation.host_id
+                and conversation.runner_id
+            ):
+                await asyncio.to_thread(
+                    conversation_store.set_labels,
+                    conversation.id,
+                    {STALE_RUNNER_LABEL: conversation.runner_id},
+                )
             kept += 1
             continue
         try:
