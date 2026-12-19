@@ -104,6 +104,7 @@ def _acp_startup(
         HarnessEnvironment,
         HarnessStartup,
     )
+    from omnigent.inner._acp_omnigent_mcp import _mcp_enabled
 
     command, args = argv[0], argv[1:]
     return HarnessStartup(
@@ -117,7 +118,7 @@ def _acp_startup(
             variables=dict.fromkeys(passthrough, VALUE_NOT_SHOWN),
             unset=[],
         ),
-        session_mcp_servers=[ACP_OMNIGENT_MCP_SERVER] if omnigent_mcp else [],
+        session_mcp_servers=[ACP_OMNIGENT_MCP_SERVER] if omnigent_mcp and _mcp_enabled() else [],
     )
 
 
@@ -228,6 +229,15 @@ def _route_canonicalize(original: Callable[[str], str | None], module: Any) -> A
     return canonicalize_harness
 
 
+register(
+    Patch(
+        "omnigent.host.connect",
+        "_RUNNER_ENV_ALLOWLIST",
+        lambda original, _module: original | {"OMNIGENT_ACP_MCP"},
+        None,
+        "forward the global ACP relay switch to bound runners",
+    )
+)
 register(
     Patch(
         "omnigent.host.harness_startup",
