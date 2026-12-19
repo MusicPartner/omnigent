@@ -2,7 +2,11 @@
 
 **Converge in place.** Keep upstream's two executors. Neither needs a fork replacement. The SDK needs a version migration upstream first; ACP already has a vendor boundary. A real Copilot terminal would be a third integration, not a new name for ACP.
 
-Claude Agent SDK drives `claude` headless; Codex SDK/app-server drives `codex` headless. Their native harnesses run those CLIs interactively. Likewise the Copilot SDK drives its pinned Copilot CLI headless. Prefer SDK for new Copilot automation. Native would own terminal workflows. ACP is a third, generic headless route for protocol clients, not a substitute for either level.
+Evidence key: U = upstream/main `30ba9c0ab7`, B = `v0.26.0`, F = fork `6fe1776f73` in citations. Python paths start at `omnigent/` unless noted. Counts use B to F. The matrix, targets, PRs and savings are proposals, not observed runtime behavior. All live behavior is unverified.
+
+- Claude Agent SDK executes the CLI selected by `cli_path` (U `inner/claude_sdk_executor.py:1573`). Codex keeps one headless `codex app-server` per session (U `inner/codex_executor.py:1-5`). Their terminal paths are separate (section 3).
+- Copilot SDK also drives a CLI headless. U `inner/copilot_executor.py:48-60,764-774` starts the bundled backing CLI via `CopilotClient`. F `inner/copilot_executor.py:755-764` uses `RuntimeConnection.for_spawned_stdio`, **not upstream**. F `pyproject.toml:267-269` selects SDK 2 with a downloaded runtime; the precise CLI version pin is unverified.
+- The directly configured CLI runs as `copilot --acp` (F `_fork/harness_startup_copilot.py:20-25`), through the generic protocol driver (U `inner/acp_executor.py:1-12`). Prefer SDK for new automation, ACP for protocol clients, native for interactive work only.
 
 | Concern (one shared owner)                   | SDK: headless                              | Native: interactive, proposed                       | ACP: protocol, optional Copilot agent        |
 | -------------------------------------------- | ------------------------------------------ | --------------------------------------------------- | -------------------------------------------- |
@@ -19,6 +23,14 @@ Claude Agent SDK drives `claude` headless; Codex SDK/app-server drives `codex` h
 Share CLI launch settings and hook payload translation where versions agree, never process state or hook ownership. Add new headless Copilot features to SDK first; extend ACP only for protocol capabilities or existing agent guarantees. Never run two drivers to fill a missing capability.
 
 ## Shared boundaries and accounting
+
+Fork sources for the matrix and inventory:
+
+- Host gates and routes: `_fork/windows_copilot_gateway.py:17-23`, `server/fork_acp_model_options.py:67-105`, `server/fork_acp_policy_host_gate.py:27-76`, `inner/acp_policy_server_setting.py:28-53`, `web/src/hooks/useHosts.ts:705`, `web/src/pages/settings/search/catalog/harnesses.ts:11-18`.
+
+- Route and mode: `project_connections.py:62-75`, `runner/harness_connection.py:77-189`, `_fork/harness_connections.py:61-115`, `_fork/unattended.py:16-62,93-118`, `runner/app.py:3994-3999,7880-7884,9940`.
+- Registration: `_fork/patches.py:51-81`, `_fork/copilot_harness_install.py:25-70`, `_fork/harness_startup_copilot.py:78-208`, `server/fork_picker_agents.py:53-54`; repository `docs/windows/PATCHES-BY-MODULE.md:419-422,442-463,744-765,1021`.
+- Web under `web/src/`: `hooks/useHarnessInventory.ts:36-47,356`, `pages/settings/SettingsHarnessesSection.tsx:764-904`, `lib/pickerHarnessModels.ts:110-126,175`, `shell/NewChatDialog.tsx:3945-3957,6952,8424`, `shell/useCopilotPermission.ts:1-25`, `lib/sessionCapabilities.ts:43-44`.
 
 Compare `v0.26.0` with integration `6fe1776f73` using `git diff --numstat` and `-U0`; upstream main inspected at `30ba9c0ab7`. Counts are changed lines (additions plus deletions, including comments), not net growth. G = generic upstream contract, F = fork policy, D = duplicate. New leaves cost **0 upstream lines**, not zero maintenance. Mixed files below give whole-file context, not savings. Exclude tests, lock churn and unrelated platform work.
 
@@ -51,6 +63,13 @@ Compare `v0.26.0` with integration `6fe1776f73` using `git diff --numstat` and `
 - G leaves: `inner/copilot_models` host catalog, `copilot_tool_hook` native pre-call policy, `_fork/copilot_sdk` SDK 2 mapping, images, questions/forms and child accounting, `copilot_children` correlation, `copilot_approval` request-scoped rejection. Runner child completion adds 4 changed lines including import. F: `credentials_fail_closed`, `windows_copilot_policy`, `outbound_privacy`, managed selection in `inner/copilot_provider`.
 - D only after port: main `617ab1b0e9` provides compatible endpoints via `CopilotProviderConfig`, provider selection, token refresh and resume, **still SDK 1**. It does not implement SDK 2 named inference models, per-project selection or CLI environment routing. No wholesale revert or parallel SDK installs.
 
+Source anchors for the inventory and target:
+
+- U `pyproject.toml:275`, `inner/copilot_harness.py:165-216`, `inner/copilot_executor.py:162-191,590,791-841,999,1351` (SDK 1, builder, tools, provider refresh and usage). F `inner/copilot_harness.py:10,27,152-155` and executor ranges above.
+- F `onboarding/copilot_auth.py:130-174,192-230`, `cli_config.py:2999-3160,4026-4034,4512-4535`, `onboarding/harness_install.py:177-178`, `_fork/windows_misc.py:178-205,248-260`, `_fork/credentials_fail_closed.py:40-41,91`, `_fork/outbound_privacy.py:187-205`.
+- F `inner/copilot_models.py:1-6,90-125,149-193`, `inner/copilot_provider.py:146-166,208-226`, `_fork/copilot_sdk.py:37-115` (catalog, provider and images); U `util/reasoning_effort.py:34-37` (SDK ladder).
+- F `inner/copilot_tool_hook.py:28-45,67-115`, `_fork/copilot_sdk.py:121-253,254-305`, `_fork/copilot_children.py:12-51`, `runner/app.py:8736-8741`; repository `docs/windows/PATCHES-BY-MODULE.md:577-585,972-973` (call decisions, forms and completion).
+
 ### Target
 
 1. Keep upstream `copilot_harness._build_copilot_executor`, `CopilotExecutor`, adapter and session cache. Setup, probe and run must agree on SDK 2 (`microsoft-copilot-sdk`), runtime availability, explicit token/host, then eligible CLI login before `gh`. Fail closed on unreadable configured credentials. Reject unsupported Windows gateway routes, not ordinary GitHub sessions.
@@ -70,7 +89,12 @@ Compare `v0.26.0` with integration `6fe1776f73` using `git diff --numstat` and `
 
 ### Inventory
 
-`inner/acp_harness.py`, `acp_cli_harnesses.py` and `inner/acp_extension.py` have **0** fork edits. `inner/acp_executor.py` is 41+/16-:
+`inner/acp_harness.py`, `acp_cli_harnesses.py` and `inner/acp_extension.py` have **0** fork edits. `inner/acp_executor.py` is 41+/16-. Source anchors:
+
+- U `acp_cli_harnesses.py:23-25,92`, B `onboarding/acp_auth.py:45,192-217`, U `inner/acp_harness.py:123-177`, `inner/acp_extension.py:49-75` (built-in vs configured identity and extension boundary).
+- U `inner/acp_executor.py:984,1049,1328,1402,1541,1569-1584,1733,1961,2002,2082` (relay, policy decoding, images, usage, correlation and model). F `inner/acp_executor.py:175,331-337,1569-1584,1653-1655,1734-1742,1775,1969-2000,2050-2132` (table below).
+- F `onboarding/acp_auth.py:36,65-66,187-190,254-256,278-282`, `runtime/workflow.py:59,2071`, `harness_plugins.py:941-945`, `_fork/windows_misc.py:266-277`, `inner/acp_models.py:94-181`, `host/harness_startup.py:23-28,66`, `server/routes/harness_startup.py:25-31,50-58`.
+- F `runtime/harnesses/_executor_adapter.py:65-72,309`, `inner/acp_question_tool.py:130-192`, `_fork/acp_copilot_policy.py:17-115`, `inner/acp_copilot_policy_hook.py:1-29,101-115`, `inner/acp_assisted.py:17-37,78-100,117-173`, `_fork/copilot_acp_effort.py:35-115`, `inner/copilot_provider.py:229-304`; repository `docs/windows/PATCHES-BY-MODULE.md:515-530,1035`.
 
 | Changed | Owner and contract                                                                      |
 | ------: | --------------------------------------------------------------------------------------- |
@@ -79,7 +103,7 @@ Compare `v0.26.0` with integration `6fe1776f73` using `git diff --numstat` and `
 |      23 | G `_turn_options` after model selection, config preference and error before prompt      |
 |       4 | F Windows text attachment decoding, not image transport                                 |
 
-- `onboarding/acp_auth.py` 19: F Copilot mention default and saved opt-out 13, platform command split 6. `runtime/workflow.py` 3: platform join. `harness_plugins.py` install hunk 6: F npm update eligibility. `windows_misc` wraps parsing and `windows_acp_policy` normalizes shell/patch inputs.
+- `onboarding/acp_auth.py` 19: F Copilot mention default and saved opt-out 14, platform command split 5. `runtime/workflow.py` 3: platform join. `harness_plugins.py` install hunk 6: F npm update eligibility. `windows_misc` wraps parsing and `windows_acp_policy` normalizes shell/patch inputs.
 - G host discovery: `inner/acp_models`, `server/fork_acp_model_options`, startup host 9 and route 26 (`harness_startup.py`), `useHosts` 5. F redaction and Copilot defaults. D separate slug validation/routes once upstream preserves IDs. G relay question support (`acp_question`, `acp_question_tool`, shared `_executor_adapter.py` 11).
 - F Copilot only: `acp_copilot_file_mentions`, `acp_copilot_policy`, `inner/acp_copilot_policy_hook`, `acp_assisted` and its hook, `acp_policy_server_setting`, `fork_acp_policy_host_gate`, CLI half of `copilot_provider`, `copilot_acp_effort` and `sessionCapabilities.ts` 1. No generic ACP permission or effort default follows from these.
 
@@ -96,13 +120,14 @@ Compare `v0.26.0` with integration `6fe1776f73` using `git diff --numstat` and `
 
 - A1 (4): take the release containing `d7052e99ea` or the whole commit with `-x`; include main's separate argument decoding fix `a63b7913f6` through normal integration. Verify tool correlation and policy input. No second correlation PR.
 - A2 (26 then 23): upstream open-tool timeout/reset independently of a neutral post-model option callback. Test completed-first updates, silent agents and conflicting catalogs. Move effort to the callback; keep CLI policy wrappers until extension tests cover launch, requests, teardown and two simultaneous agents (0).
-- A3 (up to 40 then 11): upstream host slug routing/startup and model discovery, then relay question capability. Remove duplicate route only after old-host fallback tests. Preserve redaction. Move mention defaults to a scoped onboarding seam (13); keep explicit false. Platform decoding/split/join (13) stay until equivalent shared helpers land.
+- A3 (up to 40 then 11): upstream host slug routing/startup and model discovery, then relay question capability. Remove duplicate route only after old-host fallback tests. Preserve redaction. Move mention defaults to a scoped onboarding seam (14); keep explicit false. Platform decoding/split/join (12) stay until equivalent shared helpers land.
 - Shared UI last (0 assumed): remove redundant picker paths only after host-only agents, missing binaries, account switches and project models agree across settings and launch. Do not rewrite shared settings, native recovery or unrelated agents to claim savings.
 
 ## 3. Native Copilot CLI: relevant only for terminal parity
 
-**Add, do not substitute.** ACP drives a subprocess. It cannot attach a user to the same interactive CLI, mirror local input or follow its slash commands. A `copilot-native` option would serve those users; keep SDK automation and existing ACP sessions, IDs, hooks and saved defaults intact.
+**Add, do not substitute.** No `copilot*` directory appears in `git ls-tree -d --name-only 30ba9c0ab7:omnigent/harnesses` (absence has no line number). The generic ACP driver is not a terminal bridge (U `inner/acp_executor.py:1-12`). Treat shared terminal input, local command mirroring and native Copilot hooks as **unverified**, not as ACP guarantees. Keep SDK automation and existing ACP sessions, IDs, hooks and saved defaults intact.
 
-- `harnesses/claude_native` binds a runner terminal, sends through tmux, uses hooks for decisions and forwards the transcript. `codex_native` pairs the TUI with an app-server bridge and forwards structured notifications. Both separate `main`, `bridge`, `hook` and `forwarder`; neither derives authoritative events from screen text.
+- Claude: U `inner/claude_native_executor.py:1` bridges web turns into Claude Code. Under `harnesses/claude_native/`, `main.py:1-6` binds the terminal, `bridge.py:21-25` sends tmux keys, `hook.py:1` records hooks and `forwarder.py:1` forwards the transcript.
+- Codex: U `inner/codex_native_executor.py:1` targets a native TUI thread. Under `harnesses/codex_native/`, `main.py:1` wraps the TUI, `bridge.py:186-192` tracks the app-server socket, `hook.py:1` handles policy and `forwarder.py:1` forwards app-server notifications.
 - N1 after S4 and A3 (0): prove the real interactive `copilot` **without ACP** exposes stable session/turn IDs, bidirectional delivery, interrupt, resume and structured events or a replayable transcript. Prefer a supported control API; otherwise require acknowledged terminal input and a durable cursor. Existing ACP hooks do not prove native coverage. Stop if delivery, deduplication or blocking policy cannot be verified.
 - N2 (new package, 0 executor savings): only on success propose upstream `harnesses/copilot_native` and native registration behind a default-off gate. Reuse terminal ownership, Windows transport, MCP relay, login and privacy leaves. Verify attach/reconnect, simultaneous local/web input, approval and result suppression, cancel, model changes, usage and cleanup before opt-in. Advertise images, children and session commands only with evidence. No automatic ACP migration.
