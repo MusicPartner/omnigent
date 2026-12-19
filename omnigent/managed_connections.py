@@ -880,8 +880,8 @@ class ManagedConnections:
         True only when the session runs on *host_id*, is owned by *user_id*, and
         its project (not another project of the owner) binds the connection for
         the session's own harness family, the one its routing label names, and
-        the connection, visible to the owner, still serves that family. A session
-        with no project or no routing label binds nothing.
+        the connection, visible to the owner, still serves that family. An unfiled
+        child inherits its direct parent's project only on the same host and owner.
         """
         if self.project_store is None or self.session_store is None:
             return False
@@ -892,11 +892,21 @@ class ManagedConnections:
         )
 
         conversation = self.session_store.get_conversation(session_id)
-        if conversation is None or conversation.host_id != host_id or not conversation.project_id:
+        if conversation is None or conversation.host_id != host_id:
             return False
         if self.session_store.get_session_owner(session_id, owner_only=True) != user_id:
             return False
-        project = self.project_store.get(conversation.project_id, user_id=user_id)
+        project_id = conversation.project_id
+        if project_id is None and (parent_id := conversation.parent_conversation_id):
+            parent = self.session_store.get_conversation(parent_id)
+            if parent is None or parent.host_id != host_id:
+                return False
+            if self.session_store.get_session_owner(parent_id, owner_only=True) != user_id:
+                return False
+            project_id = parent.project_id
+        if not project_id:
+            return False
+        project = self.project_store.get(project_id, user_id=user_id)
         if project is None:
             return False
         family, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
