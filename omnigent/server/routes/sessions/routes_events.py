@@ -4296,6 +4296,7 @@ def register_events_routes(
                     extra={"session_id": session_id},
                 )
                 if _grace_host_reg is not None and _grace_host_conn is not None:
+                    grace_deadline = time.monotonic() + _sf._HOST_BOUND_RUNNER_CONNECT_GRACE_S
                     runner_client = await _wait_for_host_bound_runner_client(
                         session_id,
                         runner_router,
@@ -4310,6 +4311,20 @@ def register_events_routes(
                         # whose tunnel is throttled stops it and fails waiting messages.
                         alive_timeout_s=_relaunch_connect_timeout_s(acknowledged=True),
                     )
+                    # An early dead verdict needs no second query. A tunnel timeout
+                    # alone doesn't mean the host process stopped.
+                    if (
+                        runner_client is None
+                        and time.monotonic() >= grace_deadline
+                        and await _query_host_runner_status(
+                            _grace_host_conn, _grace_host_reg, conv.runner_id
+                        )
+                        == "alive"
+                    ):
+                        raise OmnigentError(
+                            "The runner is still connecting. Retry the message shortly.",
+                            code=ErrorCode.RUNNER_UNAVAILABLE,
+                        )
                 else:
                     # Host tunnel absent: no one to query, so this is the
                     # plain connect grace (unchanged pre-existing behavior).
