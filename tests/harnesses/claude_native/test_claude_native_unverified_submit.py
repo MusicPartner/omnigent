@@ -204,13 +204,17 @@ def test_a_draft_that_never_clears_raises_not_accepted(
         _confirm(transcript[1])
 
 
-@pytest.mark.parametrize("needle", ["", _NEEDLE], ids=["no-needle", "no-boundary"])
-def test_an_unverifiable_submit_stays_blind(
-    clock: _Clock, monkeypatch: pytest.MonkeyPatch, needle: str
+def test_empty_pane_without_transcript_cannot_confirm_delivery(
+    clock: _Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _panes(monkeypatch, _EMPTY_PANE)
 
-    _confirm(None, needle=needle)
+    with pytest.raises(RuntimeError, match="could not be confirmed"):
+        _confirm(None)
+
+
+def test_submit_without_a_needle_stays_blind(clock: _Clock) -> None:
+    _confirm(None, needle="")
 
     assert clock.now == 0.0
 

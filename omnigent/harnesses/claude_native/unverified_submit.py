@@ -69,8 +69,8 @@ def confirm_unverified_submit(
 
     Accepts a fresh transcript user record, a new echo of the message above the
     composer, or a draft that appears and then clears. A draft that shows up late
-    gets the normal Enter retries. Without a needle or transcript boundary the
-    submit cannot be checked and stays blind.
+    gets the normal Enter retries. Without a transcript boundary, only the
+    pane can confirm delivery.
 
     :param needle: Draft marker from the bridge's ``_submit_needle``; empty skips the check.
     :param submit_boundary: Transcript boundary captured before the Enter.
@@ -81,13 +81,13 @@ def confirm_unverified_submit(
     """
     from omnigent.harnesses.claude_native import bridge
 
-    if not needle or submit_boundary is None:
+    if not needle:
         return
     timeout_s = bridge._SUBMIT_VERIFY_TIMEOUT_S
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         time.sleep(bridge._CLAUDE_READY_POLL_INTERVAL_S)
-        if has_fresh_user_prompt(submit_boundary, needle):
+        if submit_boundary is not None and has_fresh_user_prompt(submit_boundary, needle):
             delivery_diagnostics.record_details(verification="turn_recorded")
             return
         pane = bridge._capture_pane(socket_path, tmux_target)
