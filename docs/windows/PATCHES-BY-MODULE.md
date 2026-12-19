@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-425 patches on 161 upstream modules.
+426 patches on 162 upstream modules.
 
 ## `omnigent._platform`
 
@@ -1080,6 +1080,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_launch_runner_on_host` | `server_sessions.py` | stop a runner relaunched for an archived session instead of idling for an hour |
 | `create_sessions_router` | `server_sessions.py` | mount the route that wakes a sleeping session's runner without a message |
+
+## `omnigent.server.routes.sessions.routes_events`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `_maybe_wake_stale_resumable_managed_sandbox` | `rotation.py` | Relaunch idle sessions that finished a turn on an old managed key. |
 
 ## `omnigent.server.scheduled.fire`
 

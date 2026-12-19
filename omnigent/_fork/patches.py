@@ -67,6 +67,7 @@ _TOPICS = (
     "omnigent._fork.central_settings.host",
     "omnigent._fork.signin_expiry",
     "omnigent._fork.project_connections_topic",
+    "omnigent._fork.rotation",
     "omnigent._fork.harness_connections",
     "omnigent._fork.process_logging_quiet_http",
     "omnigent._fork.mux_proxies",
