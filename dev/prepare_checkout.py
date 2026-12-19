@@ -66,15 +66,40 @@ def _step(label: str, argv: list[str], summary: list[str], env=None) -> bool:
 
 def _configure_windows_git(summary: list[str]) -> None:
     current = {k: _git("config", "--local", "--get", k) or None for k, _ in WINDOWS_GIT_CONFIG}
-    changes = git_config_changes(current)
-    for key, value in changes:
-        _run(["git", "config", "--local", key, value])
-    dirty = bool(_git("status", "--porcelain"))
-    action = plan_recheckout(bool(changes), dirty)
+    for key, value in git_config_changes(current):
+        _run(["git", "config", "--local", key, value], check=True)
+
+    # Config is shared; inspect this worktree for CRLF left by an earlier checkout.
+    entries = _run(["git", "ls-files", "-v", "--eol", "-z"], capture_output=True, check=True)
+    paths = []
+    for entry in entries.stdout.split(b"\0"):
+        metadata, _, path = entry.partition(b"\t")
+        fields = metadata.split()
+        if fields[:3] == [b"H", b"i/lf", b"w/crlf"] and b"eol=crlf" not in fields:
+            paths.append(path)
+
+    # Compare against the index with CRLF conversion, so only real edits block the rewrite.
+    dirty = bool(paths) and bool(
+        _run(
+            [
+                "git",
+                "-c",
+                "core.autocrlf=input",
+                "status",
+                "--porcelain",
+                "--untracked-files=normal",
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+    )
+    action = plan_recheckout(bool(paths), dirty)
     if action == "recheckout":
-        # Clean tree: rewrite files with LF line endings.
-        _run(["git", "rm", "--cached", "-r", "-q", "--ignore-unmatch", "."], capture_output=True)
-        _run(["git", "reset", "--hard", "-q"])
+        _run(
+            ["git", "-c", "core.eol=lf", "checkout-index", "--force", "-u", "-z", "--stdin"],
+            input=b"\0".join(paths) + b"\0",
+            check=True,
+        )
         summary.append("ok   git: autocrlf=false, longpaths=true, re-checked out (LF)")
     elif action == "skip-dirty":
         print("warning: the tree has changes; files were not rewritten.", file=sys.stderr)
