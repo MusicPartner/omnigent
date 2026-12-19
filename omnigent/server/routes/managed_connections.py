@@ -23,6 +23,7 @@ from omnigent.gateway_discovery import MODEL_TEST_APIS
 from omnigent.managed_connections import (
     GATEWAY_FIELDS,
     SECRET_FIELDS,
+    ConnectionSecrets,
     ManagedConnection,
     ManagedConnections,
     without_auth_mode,
@@ -45,21 +46,24 @@ _ENDPOINT_FIELDS = frozenset({"gateway_url", "backend", "route", "budget_key"})
 
 
 def _changed_fields(
-    before: ManagedConnection | None, after: ManagedConnection, body: dict[str, Any]
+    before: ConnectionSecrets | None, after: ManagedConnection, body: dict[str, Any]
 ) -> set[str]:
-    """The fields *body* actually changed: a key named in it, or a stored value that differs.
+    """The stored values changed by *body*, including write-only keys.
 
     :param before: The connection as stored before the update.
     :param after: The connection as stored after it.
     :param body: The request body, without ``auth_mode`` (see ``without_auth_mode``).
     """
-    changed = {field for field in SECRET_FIELDS if field in body}
     if before is None:
-        return changed | body.keys()
-    return changed | {
+        return set(body)
+    return {
+        field
+        for field in SECRET_FIELDS
+        if field in body and (body[field] or "") != (getattr(before, field) or "")
+    } | {
         field
         for field in GATEWAY_FIELDS.difference(SECRET_FIELDS)
-        if getattr(before, field) != getattr(after, field)
+        if getattr(before.connection, field) != getattr(after, field)
     }
 
 
@@ -247,7 +251,8 @@ def create_managed_connections_router(
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
         body = without_auth_mode(body)
-        before = await asyncio.to_thread(connections.get, connection_id, user_id=user_id)
+        previous = await asyncio.to_thread(connections.secrets, connection_id, user_id=user_id)
+        before = previous.connection if previous else None
         updated = await asyncio.to_thread(
             connections.update,
             connection_id,
@@ -258,14 +263,15 @@ def create_managed_connections_router(
         if updated is None:
             raise _not_found()
         # The web form sends every gateway field on each save: only a changed value counts.
-        changed = _changed_fields(before, updated, body)
+        changed = _changed_fields(previous, updated, body)
         if GATEWAY_FIELDS & changed:
             filled = await asyncio.to_thread(
                 connections.fill_auto_models, connection_id, user_id=user_id
             )
             updated = filled or updated
         body_out = updated.to_response()
-        families = families_to_restart(before, updated, changed)
+        # The reporting key is used for discovery, never delivered to runners.
+        families = families_to_restart(before, updated, changed - {"budget_key"})
         if families is None or families:
             body_out["sessions"] = await _sweep(
                 request, ConnectionChange.KEY_CHANGED, connection_id, families
