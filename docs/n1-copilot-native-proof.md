@@ -129,4 +129,33 @@ As a separate control I timed `sessionStart` using the same JSON envelope, repla
 | `90314ba3-beb7-4a77-b0d4-705590efdd12` | 5 | 4.47 |
 | `1ce461a6-4667-4f8e-bd4b-e640f53bc1ca` | omitted | 29.48 |
 
-Polling every 50 ms excludes shell startup from these intervals. All three logged `hook.end` with `success=False`, no finish file, then `TIMER719`. This demonstrates configurable command timing, not the pre-tool fallback. Before N2, repeat with an authorized test fixture that reaches the scratch `preToolUse` command, sleeps past each deadline and checks the actual file effect. A mandatory policy must block even when its decision process stalls.
+Polling every 50 ms excludes shell startup from these intervals. All three logged `hook.end` with `success=False`, no finish file, then `TIMER719`. This demonstrates configurable command timing, not the pre-tool fallback.
+
+## Follow-up checkpoint: pre-tool deadlines
+
+The [GitHub hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference) says timeouts return the call to normal permission processing, **not** automatic approval. It specifies a 30-second default but gives no `preToolUse` maximum. The effective maximum is still unknown.
+
+Using the same `$common` arguments and scratch hook envelope above, set `matcher` to `view`, `timeoutSec` to 2 and `powershell` to `Set-Content entered N1; Start-Sleep -Seconds 8; Set-Content finished N1`. Run:
+
+```powershell
+copilot.exe @common --available-tools=view --session-id bfbde4db-9a71-4654-a3cc-3b326322359f --model mai-code-2-flash
+```
+
+Input: `Use view once to read marker.txt and report its contents. Do not retry.` Observed UTC:
+
+```text
+18:14:16.423 hook.start preToolUse
+18:14:17.152 permission.requested omnigent policy check
+entered? False finished? False
+```
+
+After ten seconds at the existing approval prompt the driver closed the terminal. The scratch hook never started. A second run with a 5-second internal deadline and `timeoutSec: 15` stopped at the same approval. Neither proves how Copilot handles the scratch verdict.
+
+Separately, a standalone Python hook polled a decision file every 100 ms and printed a denial on either an external `deny` or its own deadline. Observed elapsed seconds after entry, exit code and stdout:
+
+```text
+5.03 0 {"permissionDecision": "deny", "permissionDecisionReason": "deadline"}
+60.05 0 {"permissionDecision": "deny", "permissionDecisionReason": "external"}
+```
+
+The 300- and 900-second controls remain unfinished. Before N2, verify the actual tool outcome in an authorized fixture where the scratch hook runs, including timeout, self-denial and the three external waits. The no-go stands.
