@@ -164,3 +164,30 @@ def test_a_readable_stored_key_or_none_at_all_still_spawns(
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(_STORED_BLOCK[harness]))
     monkeypatch.setenv("STORED_KEY_SOURCE", "stored-key")
     assert build(_spec(harness))[variable] == "stored-key"
+
+
+@pytest.mark.parametrize("backend", ["github", "databricks"])
+def test_copilot_checks_the_stored_token_only_on_the_github_route(
+    tmp_path: Path, backend: str
+) -> None:
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "providers": {"gateway": {"kind": "databricks", "profile": "test-profile"}},
+                "copilot": {
+                    "backend": backend,
+                    "databricks_provider": "gateway",
+                    "github_token_ref": "keychain:copilot",
+                },
+            }
+        )
+    )
+    spec = _spec("copilot")
+    spec.executor.model = spec.llm.model = "databricks-test-model"
+    if backend == "github":
+        with pytest.raises(OmnigentError, match=r"The copilot key stored in config\.yaml"):
+            _build_copilot_spawn_env(spec)
+    else:
+        env = _build_copilot_spawn_env(spec)
+        assert env["HARNESS_COPILOT_GATEWAY"] == "true"
+        assert "HARNESS_COPILOT_GITHUB_TOKEN" not in env
