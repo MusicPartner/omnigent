@@ -40,6 +40,7 @@ _TOPICS = (
     "omnigent._fork.windows_text_encoding",
     "omnigent._fork.windows_links",
     "omnigent._fork.windows_policies",
+    "omnigent._fork.push_target",
     "omnigent._fork.windows_path_fixes",
     "omnigent._fork.windows_locks_and_secrets",
     "omnigent._fork.windows_daemon_locks",

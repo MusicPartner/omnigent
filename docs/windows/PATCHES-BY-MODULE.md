@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-417 patches on 159 upstream modules.
+420 patches on 160 upstream modules.
 
 ## `omnigent._platform`
 
@@ -701,6 +701,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `launch_cost_popup` | `windows_host_cli.py` | skip the Windows popup when pwsh is unavailable |
 | `launch_blocked_notice` | `windows_host_cli.py` | skip the Windows popup when pwsh is unavailable |
 
+## `omnigent.native.native_policy_hook`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `hook_payload_to_evaluation_request` | `push_target.py` | resolve push aliases in the native hook cwd |
+
 ## `omnigent.native.owner_claim`
 
 | Name | Topic | Reason |
@@ -958,6 +964,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `ExecutorAdapter._stable_policy_evaluator` | `push_target.py` | resolve push aliases in the SDK or ACP executor cwd |
 | `ExecutorAdapter._stable_elicitation_handler` | `copilot_approval.py` | return a Copilot SDK permission denial without cancelling sibling requests |
 | `ExecutorAdapter._translate_event` | `copilot_sdk.py` | carry SDK child accounting on the runner-only completion frame |
 | `_normalize_tool_schemas` | `request_secret.py` | list the request_secret tool with a turn's Omnigent tools |
@@ -1033,6 +1040,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `_build_evaluation_context` | `push_target.py` | preserve the host push target outside tool arguments |
 | `_reject_server_reserved_label_seed` | `project_connections_topic.py` | the project connection labels are server-owned |
 
 ## `omnigent.server.routes._sessions.orchestration`

@@ -18,7 +18,10 @@ def _blast_radius(original: Any, module: Any) -> Any:  # noqa: ARG001
 
 
 def _shell_gate(original: Any, module: Any) -> Any:  # noqa: ARG001
-    return _wrappers().wrap_shell_gate(original)
+    from omnigent._fork.push_target import github_gate
+
+    wrappers = _wrappers()
+    return wrappers._wrap_factory(wrappers.wrap_shell_gate(original), github_gate)
 
 
 def _working_dir_gate(original: Any, module: Any) -> Any:  # noqa: ARG001
