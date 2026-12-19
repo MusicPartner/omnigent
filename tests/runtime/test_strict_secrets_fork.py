@@ -191,3 +191,14 @@ def test_copilot_checks_the_stored_token_only_on_the_github_route(
         env = _build_copilot_spawn_env(spec)
         assert env["HARNESS_COPILOT_GATEWAY"] == "true"
         assert "HARNESS_COPILOT_GITHUB_TOKEN" not in env
+
+
+def test_unreadable_inline_stored_key_is_not_echoed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    literal = "private-value$STORED_KEY_SOURCE"
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"cursor": {"api_key_ref": literal}}))
+    monkeypatch.setenv("OMNIGENT_FEATURES", "credentials_fail_closed")
+    with pytest.raises(OmnigentError, match=r"Check the OS keyring or secrets\.json") as caught:
+        _build_cursor_spawn_env(_spec("cursor"))
+    assert literal not in caught.value.message

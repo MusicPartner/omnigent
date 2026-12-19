@@ -163,7 +163,7 @@ def require_harness_key(spec: Any, harness: str) -> None:
         resolve_secret(ref)
     except (OmnigentError, OSError, ValueError) as exc:
         detail = "Check the OS keyring or secrets.json and run setup again."
-        if not ref.startswith("keychain:") and isinstance(exc, OmnigentError):
+        if ref.startswith("env:") and isinstance(exc, OmnigentError):
             detail = exc.message
         raise OmnigentError(
             f"The {harness} key stored in config.yaml cannot be read. {detail}",
