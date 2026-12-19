@@ -109,6 +109,7 @@ if TYPE_CHECKING:
     )
     from copilot.session import Attachment, PermissionInvocation
 
+    from omnigent.inner.copilot_provider import CopilotProvider
     from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 
     def _with_byok_provider(
@@ -513,11 +514,7 @@ class CopilotExecutor(Executor):
             # Resolved before the token: a GHE user's token must come from that host.
             self._github_host = github_host or _configured_github_host()
             self._github_token = github_token or _ambient_github_token(self._github_host)
-        # Fork: a project's managed connection as a BYOK provider, per model
-        # (set by ``omnigent.inner.copilot_provider``). When set it wins over the
-        # Databricks gateway; ``None`` uses the gateway or GitHub Copilot.
-        self._provider_for: Callable[[str | None], dict[str, Any]] | None = None
-        self._model_for: Callable[[str | None], str | None] | None = None
+        self._managed_provider: CopilotProvider | None = None
         self._bundle_dir = bundle_dir
         self._agent_name = agent_name
         self._skills_filter = skills_filter
@@ -657,6 +654,10 @@ class CopilotExecutor(Executor):
 
     if TYPE_CHECKING:
 
+        def _session_model(self, requested: str | None) -> str | None: ...
+        async def _session_provider(
+            self, state: _CopilotSessionState, model: str | None
+        ) -> tuple[dict[str, object] | None, ClientGitHubOptions]: ...
         async def _decide_permission(
             self,
             request: PermissionRequest,
@@ -737,22 +738,7 @@ class CopilotExecutor(Executor):
             env[COPILOT_HOST_ENV_VAR] = self._github_host
         else:
             env.pop(COPILOT_HOST_ENV_VAR, None)
-        provider: dict[str, object] | None = None
-        if self._provider_for is not None:
-            # A managed connection never falls through to the gateway or GitHub.
-            provider = self._provider_for(model)
-        github_options: ClientGitHubOptions = {"token": self._github_token}
-        if self._gateway is not None and self._provider_for is None:
-            if model is None:
-                raise ValueError(
-                    "the Databricks gateway needs a model; set executor.model to a "
-                    "Databricks serving endpoint id (databricks-*)"
-                )
-            provider = gateway_provider_config(
-                self._gateway, model, await _mint_gateway_token(self._gateway.auth_command)
-            )
-            state.token_minted_at = time.monotonic()
-            github_options = {"use_logged_in_user": False}  # no GitHub token on the gateway route
+        provider, github_options = await self._session_provider(state, model)
         # SDK 2 defaults to in-process hosting, but this harness needs a child env
         # and cwd. Construction may download the runtime, so keep it off the loop.
         client = await asyncio.to_thread(
@@ -851,12 +837,7 @@ class CopilotExecutor(Executor):
     ) -> AsyncIterator[ExecutorEvent]:
         session_key = self._session_key(messages)
         requested_model = (config.model if config else None) or self._model_override
-        if self._model_for is not None:
-            model = self._model_for(requested_model)
-        elif self._gateway is not None and self._provider_for is None and requested_model:
-            model = _gateway_wire_model(requested_model)
-        else:
-            model = _resolve_model(requested_model)
+        model = self._session_model(requested_model)
         reasoning_effort = _resolve_reasoning_effort(config)
         tools_fp = _tools_fingerprint(tools)
         state = self._session_states.setdefault(session_key, _CopilotSessionState())

@@ -219,8 +219,7 @@ def wrap_build_copilot_executor(original: Callable[[], Any]) -> Callable[[], Any
             os.environ[_GATEWAY_ENV] = ""
         executor = original()
         if provider is not None:
-            executor._model_for = provider.model
-            executor._provider_for = functools.partial(sdk_provider_config, provider)
+            executor._managed_provider = provider
         return executor
 
     return build
