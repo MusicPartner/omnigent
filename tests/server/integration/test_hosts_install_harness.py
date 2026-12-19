@@ -1314,9 +1314,13 @@ async def test_codex_login_start_status_completion_and_logout(
         dict[str, dict[str, Any]],
         asyncio.Task[None],
     ],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Device details are returned once; polling exposes only status and accounts."""
-    app, registry, comm, _replies, _drain = install_setup
+    now = hosts_module.now_epoch()
+    monkeypatch.setattr(hosts_module, "now_epoch", lambda: now)
+    app, registry, comm, replies, _drain = install_setup
+    replies["__login__"] = {"expires_at": now + 900}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         started = await client.post(f"/v1/hosts/{_HOST_ID}/harnesses/codex/login")
         assert started.status_code == 200, started.text
@@ -1325,7 +1329,7 @@ async def test_codex_login_start_status_completion_and_logout(
             "login_id": login_id,
             "verification_url": "https://example.test/device",
             "user_code": "ABCD-EFGH",
-            "expires_at": 2_000_000_000,
+            "expires_at": now + int(hosts_module.HARNESS_LOGIN_TIMEOUT_S),
         }
 
         pending = await client.get(f"/v1/hosts/{_HOST_ID}/harnesses/codex/login/{login_id}")
