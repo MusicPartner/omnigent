@@ -139,6 +139,8 @@ def make_write_impl(module: ModuleType) -> Callable[..., Any]:
                 if IS_WINDOWS
                 else path.open("rb")
             )
+        except LinkComponentError as exc:
+            return {"error": str(exc)}
         except FileNotFoundError:
             style = None
             existed = False
@@ -151,7 +153,11 @@ def make_write_impl(module: ModuleType) -> Callable[..., Any]:
         except ValueError as exc:
             return {"error": str(exc)}
         if IS_WINDOWS:
-            with os.fdopen(open_resolved(path, write=True), "wb") as target:
+            try:
+                fd = open_resolved(path, write=True)
+            except LinkComponentError as exc:
+                return {"error": str(exc)}
+            with os.fdopen(fd, "wb") as target:
                 target.truncate(0)
                 target.write(data)
         else:

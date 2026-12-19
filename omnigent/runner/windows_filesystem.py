@@ -51,7 +51,12 @@ def _probe_argv(script: str) -> list[str]:
                 "        results.append({'n': name, 'p': p, 's': None, 'm': None, 'd': is_dir})",
             )
             .replace("os.stat(p)", "wr.resolved_stat(Path(p))")
-            .replace("os.lstat(p)", "wr.resolved_stat(Path(p), allow_link=True)")
+            .replace(
+                "ls = os.lstat(p)",
+                "from omnigent._fork.confined_fs import listing_lstat\n"
+                "            ls, junction = listing_lstat(Path(p))",
+            )
+            .replace("'t': 'f'", "'t': 'd' if junction else 'f'")
             .replace("os.path.isdir(p)", "stat.S_ISDIR(st.st_mode)")
             .replace(
                 "open(p, 'rb')", "os.fdopen(wr.open_resolved(Path(p), wr.GENERIC_READ), 'rb')"
