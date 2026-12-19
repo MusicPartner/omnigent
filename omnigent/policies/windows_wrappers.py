@@ -234,6 +234,7 @@ def _shell_evaluator(
                 verdict,
                 {
                     "result": "ASK",
+                    "ask_kind": "unanalysable",
                     "reason": "Could not check this shell command. Approve to run it?",
                 },
             )
@@ -278,7 +279,11 @@ def _fold_analysis(
     if analysis.unanalysable:
         verdict = _strictest(
             verdict,
-            {"result": "ASK", "reason": _unanalysable_reason(analysis.unanalysable)},
+            {
+                "result": "ASK",
+                "ask_kind": "unanalysable",
+                "reason": _unanalysable_reason(analysis.unanalysable),
+            },
         )
     return verdict
 

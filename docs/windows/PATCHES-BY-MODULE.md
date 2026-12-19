@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-420 patches on 160 upstream modules.
+425 patches on 161 upstream modules.
 
 ## `omnigent._platform`
 
@@ -513,6 +513,10 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `shlex` | `windows_misc.py` | split an ACP agent command without eating a Windows path's backslashes |
 | `AcpExecutor._extract_tool_call` | `windows_misc.py` | name an ACP agent's command execution PowerShell so shell policies judge it |
+| `AcpExecutor._start_process` | `acp_copilot_policy.py` | check Copilot CLI before assisted review |
+| `AcpExecutor.close` | `acp_copilot_policy.py` | close Copilot policy gate |
+| `AcpExecutor._rpc` | `acp_copilot_policy.py` | select Copilot ACP permission mode |
+| `AcpExecutor._respond_to_agent_request` | `acp_copilot_policy.py` | reject residual assisted permission requests once |
 | `AcpExecutor._build_spawn_env` | `acp_copilot_policy.py` | ask for every Copilot CLI tool call so each one reaches TOOL_CALL policies |
 | `AcpExecutor.run_turn` | `acp_copilot_policy.py` | stop a Copilot turn whose policy hook file the agent deleted or changed |
 | `AcpExecutor._decide_permission` | `acp_copilot_policy.py` | name a hook-forced Copilot request plainly and let policy settle read-only calls |
@@ -1083,6 +1087,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_permission_mode_launch_options` | `project_connections_topic.py` | scheduled runs follow the project connection |
 | `run_copy_dropped_label_keys` | `project_connections_topic.py` | a run copied from a source session drops the source's routing labels |
+
+## `omnigent.session_level_cap`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `reject_level_cap_labels` | `unattended.py` | clients and policies cannot opt in through labels |
 
 ## `omnigent.spec.parser`
 

@@ -1255,6 +1255,21 @@ def register_hooks_routes(
                         Phase.LLM_REQUEST,
                         Phase.REQUEST,
                     ):
+                        from omnigent._fork.unattended import reject_ask
+
+                        if feedback := reject_ask(
+                            request.app.state.feature_flags,
+                            conv,
+                            (data.get("name") if isinstance(data, dict) else None) or phase.value,
+                            result,
+                            phase.value,
+                        ):
+                            return Response(
+                                content=json.dumps(
+                                    {"result": "POLICY_ACTION_DENY", "reason": feedback}
+                                ),
+                                media_type="application/json",
+                            )
                         try:
                             approved = await _hold_native_ask_gate(
                                 request,

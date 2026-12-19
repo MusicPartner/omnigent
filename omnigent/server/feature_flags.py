@@ -103,6 +103,7 @@ class Feature(StrEnum):
     WORKING_COPY_SNAPSHOT = "working_copy_snapshot"
     COMPARISON_PATCH_DIFFS = "comparison_patch_diffs"
     GITHUB_READ_BUDGET = "github_read_budget"
+    UNATTENDED_SESSIONS = "unattended_sessions"
     HOST_SAVED_INPUT_SCAN = "host_saved_input_scan"
     SERVING_CAPACITY = "serving_capacity"
     SAVED_MESSAGE_DELIVERY = "saved_message_delivery"
@@ -793,6 +794,12 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         owner="web",
         review_by_release="0.33.0",
         default_enabled=True,
+    ),
+    FeatureDefinition(
+        feature=Feature.UNATTENDED_SESSIONS,
+        description="Offer Copilot modes and reject policy ASK in automatic review",
+        owner="server",
+        review_by_release="0.33.0",
     ),
     FeatureDefinition(
         feature=Feature.GITHUB_READ_BUDGET,

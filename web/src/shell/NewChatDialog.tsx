@@ -170,6 +170,7 @@ export {
 } from "@/lib/sandboxRepositories";
 import { SandboxRepositoryPicker } from "./SandboxRepositoryPicker";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { useCopilotPermission } from "./useCopilotPermission";
 import { HarnessFixDialog } from "@/pages/settings/HarnessFixDialog";
 import { applyHarnessFixResult, harnessFixMode, harnessStatus } from "@/lib/harnessFix";
 import { HarnessSetupDialog } from "@/shell/HarnessSetupDialog";
@@ -3950,6 +3951,10 @@ function NewChatLandingContent({
     storedProjectConfig,
   );
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
+  const copilotPermission = useCopilotPermission(
+    info,
+    selectedAgent && effectiveAgentId !== PENDING_AGENT_ID ? previewHarness : null,
+  );
   const previewSandboxProvider =
     sandboxProvider ?? (info !== "loading" ? info.sandbox_provider : null);
   const {
@@ -6944,6 +6949,7 @@ function NewChatLandingContent({
                       ? (DEVIN_NATIVE_PERMISSION_MODES.find((m) => m.value === devinPermissionMode)
                           ?.args ?? [])
                       : undefined,
+          ...copilotPermission?.createFields,
           // Smart Routing starts the routed CLI in automatic review; Manual asks the
           // server for the routed CLI's explicit manual mode.
           ...(smartRoutingHarnessSelected &&
@@ -8414,6 +8420,13 @@ function NewChatLandingContent({
                         <NewChatPickerLoading
                           label="Loading permissions"
                           testId="new-chat-landing-permission-loading"
+                        />
+                      ) : copilotPermission ? (
+                        <ComposerPermissionPicker
+                          {...copilotPermission.picker}
+                          loading={pickerLoading}
+                          interactiveWhileLoading={interactiveWhileLoading}
+                          testIdPrefix="new-chat-landing"
                         />
                       ) : visiblePermissionRow ? (
                         <ComposerPermissionPicker

@@ -29,6 +29,7 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from omnigent._fork import unattended
 from omnigent.cli_invocation import cli_invocation
 from omnigent.db.db_models import current_workspace_id
 from omnigent.db.utils import (
@@ -14947,7 +14948,27 @@ async def _create_session_from_existing_agent(
     )
     # Checked before a worktree exists, so a refused mode leaves nothing behind.
     permission_launch_args: list[str] | None = None
-    if body.permission_mode is not None:
+    review_labels: dict[str, str] = {}
+    if request.app.state.feature_flags.enabled(Feature.UNATTENDED_SESSIONS) and (
+        body.parent_session_id is None
+        and created_by is None
+        and created_by_scheduled_task_id is None
+        and continuation is None
+        and role_session is None
+        and not approval_required
+        and not body.sub_agent_name
+        and CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
+        and CODEX_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
+    ):
+        review_labels = unattended.review_labels(
+            selected_harness,
+            harness_override
+            or (selection_spec.executor.config.get("harness") if selection_spec else None),
+            body.permission_mode,
+            body.terminal_launch_args,
+            body.labels,
+        )
+    if body.permission_mode is not None and unattended.MODE not in review_labels:
         from omnigent.native.permission_modes import created_session_launch_args
 
         if body.sub_agent_name or body.terminal_launch_args is not None:
@@ -15296,6 +15317,7 @@ async def _create_session_from_existing_agent(
 
     native_agent = native_coding_agent_for_agent_name(agent.name)
     initial_labels = dict(body.labels) if body.labels else {}
+    initial_labels.update(review_labels)
     if role_session is not None and role_session.started_by is not None:
         from omnigent.stores.conversation_store import FACTORY_STARTED_BY_LABEL_KEY
 
@@ -16417,6 +16439,16 @@ async def _handle_mcp_tools_call(
             )
 
         if call_result.action == PolicyAction.ASK:
+            if request is not None and (
+                feedback := unattended.reject_ask(
+                    request.app.state.feature_flags,
+                    conv,
+                    namespaced_name,
+                    call_result,
+                    Phase.TOOL_CALL.value,
+                )
+            ):
+                return _mcp_error_response(rpc_id, -32000, feedback)
             # Emit elicitation SSE event (for REPL approval UI) and return
             # InputRequiredResult per the MCP MRTR spec so the runner can
             # park on the approval Future and retry when the user decides.

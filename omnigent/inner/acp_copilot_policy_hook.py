@@ -13,7 +13,10 @@ Copilot run ignores the file. The file lives under the spawn env's ``COPILOT_HOM
 Copilot launch that needs it but cannot write it is refused, and a launch with the
 setting off removes it.
 
-The request then carries the hook's reason in its title (``"view: <reason>"``); the
+Assisted mode forces the hook on and sends preToolUse directly to the executor.
+Policy ALLOW leaves the decision to Copilot, while DENY blocks before review.
+
+In other modes the request carries the hook's reason in its title (``"view: <reason>"``); the
 wrappers below strip it so policies see the plain tool name. Only the CLI's own
 read-only tools, which it never asks about by itself, are approved without a card
 when policies allow them; MCP tools, fetches and unknown tools keep their card.
@@ -79,8 +82,17 @@ def hook_file_content() -> str:
     """The hook file: answers ``ask`` for every tool call while the env var is set."""
     entry = {
         "type": "command",
-        "powershell": _POWERSHELL,
-        "bash": _BASH,
+        "powershell": (
+            "if ($env:OMNIGENT_ACP_GATE_PORT) { $ErrorActionPreference = 'Stop'; "
+            "$OutputEncoding = [Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
+            "[Console]::In.ReadToEnd() | "
+            "& $env:OMNIGENT_ACP_PYTHON -I -X utf8 $env:OMNIGENT_ACP_HOOK; exit $LASTEXITCODE } "
+            + _POWERSHELL
+        ),
+        "bash": (
+            'if [ -n "$OMNIGENT_ACP_GATE_PORT" ]; then exec "$OMNIGENT_ACP_PYTHON" '
+            '-I -X utf8 "$OMNIGENT_ACP_HOOK"; fi; ' + _BASH
+        ),
         "timeoutSec": _HOOK_TIMEOUT_SECONDS,
     }
     return json.dumps({"version": 1, "hooks": {"preToolUse": [entry]}}, indent=2) + "\n"
@@ -163,7 +175,11 @@ def _tampering_error(reason: str) -> ExecutorError:
 
 
 def prepare_spawn_env(
-    env: dict[str, str], *, has_policies: bool, environ: Mapping[str, str] | None = None
+    env: dict[str, str],
+    *,
+    has_policies: bool,
+    environ: Mapping[str, str] | None = None,
+    assisted: bool = False,
 ) -> Path | None:
     """Set up a Copilot CLI spawn env for the policy hook.
 
@@ -181,7 +197,7 @@ def prepare_spawn_env(
     if COPILOT_HOME_ENV not in env and source.get(COPILOT_HOME_ENV):
         env[COPILOT_HOME_ENV] = source[COPILOT_HOME_ENV]
     home = copilot_home(env)
-    if not opted_in(source):
+    if not assisted and not opted_in(source):
         remove_hook_file(home)
         return None
     if not has_policies:
@@ -225,9 +241,20 @@ def wrap_build_spawn_env(
         command = getattr(getattr(self, "_config", None), "command", "")
         hook_path = None
         if is_copilot_command(command):
+            from omnigent.inner.acp_assisted import selected
+
+            mode = selected(self)
+            if mode:
+                env.pop("COPILOT_ALLOW_ALL", None)
+                env.pop("COPILOT_ASSISTED_APPROVAL", None)
             hook_path = prepare_spawn_env(
-                env, has_policies=getattr(self, "_policy_evaluator", None) is not None
+                env,
+                has_policies=getattr(self, "_policy_evaluator", None) is not None,
+                assisted=mode == "assisted",
             )
+            if mode == "assisted":
+                env.update(self._copilot_gate.environment())
+                env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
         setattr(self, _HOOK_PATH_ATTR, hook_path)
         return env
 

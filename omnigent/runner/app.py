@@ -3991,10 +3991,12 @@ def create_runner_app(
             spawn_env = None
 
         try:
+            from omnigent._fork.unattended import copilot_env
+
             await process_manager.get_client(
                 session_id,
                 harness_name,
-                env=spawn_env,
+                env=copilot_env(surface_labels, harness_name, spawn_env),
             )
         except RuntimeError as exc:
             _logger.error(
@@ -7875,7 +7877,11 @@ def create_runner_app(
         _required_terminal_exit_errors.pop(conv_id, None)
         _clean_terminal_exit_responses.pop(conv_id, None)
         try:
-            client = await manager.get_client(conv_id, harness_name, env=spawn_env)
+            from omnigent._fork.unattended import copilot_env
+
+            client = await manager.get_client(
+                conv_id, harness_name, env=copilot_env(startup_labels, harness_name, spawn_env)
+            )
         except RuntimeError as exc:
             return JSONResponse(
                 status_code=503,

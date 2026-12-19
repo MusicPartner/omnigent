@@ -684,6 +684,10 @@ jobs:
           tests/inner/test_fork_copilot_acp_effort.py
           tests/server/test_fork_archived_runner_stop.py
           tests/server/test_fork_picker_agents.py
+          tests/server/test_fork_unattended.py
+          tests/e2e/test_fork_unattended_e2e.py
+          tests/inner/test_fork_acp_assisted.py
+          tests/inner/test_fork_copilot_assisted.py
           tests/server/test_peer_send_recovery.py
           tests/server/test_windows_runner_transport.py
           tests/stores/test_windows_workspace_sharers.py
@@ -1280,6 +1284,10 @@ jobs:
           tests/inner/test_fork_copilot_acp_effort.py
           tests/server/test_fork_archived_runner_stop.py
           tests/server/test_fork_picker_agents.py
+          tests/server/test_fork_unattended.py
+          tests/e2e/test_fork_unattended_e2e.py
+          tests/inner/test_fork_acp_assisted.py
+          tests/inner/test_fork_copilot_assisted.py
           tests/server/test_peer_send_recovery.py
           tests/server/test_windows_runner_transport.py
           tests/stores/test_windows_workspace_sharers.py
