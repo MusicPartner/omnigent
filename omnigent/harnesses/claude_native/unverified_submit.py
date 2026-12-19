@@ -114,7 +114,9 @@ def confirm_unverified_submit(
                 f"{timeout_s}s (the draft is still in the input box). "
                 "The message was not delivered."
             )
-        if pane.count(needle) > echoes_before:
+        # A leading blank line can leave the pasted text below the prompt after Enter.
+        transcript, _, _ = pane.rpartition(bridge._CLAUDE_PROMPT_GLYPH)
+        if transcript.count(needle) > echoes_before:
             delivery_diagnostics.record_details(verification="draft_absent")
             return
     raise RuntimeError(

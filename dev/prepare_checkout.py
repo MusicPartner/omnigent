@@ -95,6 +95,9 @@ def _configure_windows_git(summary: list[str]) -> None:
     )
     action = plan_recheckout(bool(paths), dirty)
     if action == "recheckout":
+        # Even --force skips files whose timestamps still match the index.
+        for path in paths:
+            os.utime(ROOT / os.fsdecode(path), (0, 0))
         _run(
             ["git", "-c", "core.eol=lf", "checkout-index", "--force", "-u", "-z", "--stdin"],
             input=b"\0".join(paths) + b"\0",

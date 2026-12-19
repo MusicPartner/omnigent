@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -64,6 +65,10 @@ def test_prepare_second_worktree(
         assert lines.read_bytes() == b"original\r\n"
         if edit == "untracked":
             edited.unlink()
+            # A newer index lets Git trust the cached file stats without reading content.
+            index = second / git(second, "rev-parse", "--git-path", "index")
+            timestamp = index.stat().st_mtime + 2
+            os.utime(index, (timestamp, timestamp))
         else:
             if edit == "staged":
                 git(second, "restore", "--staged", edited.name)

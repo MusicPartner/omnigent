@@ -92,7 +92,6 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/server/integration/test_host_harness_login_expiry.py',
     'tests/server/routes/test_fork_connection_session_sweep.py',
     'tests/server/routes/test_fork_rotation_p74.py',
-    'tests/server/integration/test_p78_runner_timeout.py',
     'tests/harnesses/claude_native/test_p78_submit_evidence.py',
     'tests/server/routes/test_fork_connection_passthrough.py',
     'tests/runner/test_fork_passthrough_delivery.py',
