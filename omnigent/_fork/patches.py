@@ -19,6 +19,7 @@ import sys
 import warnings
 from collections.abc import Callable
 from importlib import import_module
+from threading import Lock
 from types import ModuleType
 from typing import Any
 
@@ -133,6 +134,9 @@ class Patch:
         return f"{self.module}:{self.attr}"
 
 
+# Factories can import other targets under Python's per-module import locks.
+# Hold this lock only for registry bookkeeping, never while running a factory.
+_registry_lock = Lock()
 PATCHES: list[Patch] = []
 _APPLIED: set[tuple[str, int]] = set()
 _CREATED: set[tuple[str, int]] = set()
@@ -147,22 +151,23 @@ def register(patch: Patch) -> Patch:
     Registering the same patch again is a no-op; a different factory for an
     already registered key raises ``ValueError``.
     """
-    for existing in PATCHES:
-        if existing.key != patch.key:
-            continue
-        same = existing.factory is patch.factory or (
-            existing.factory.__module__ == patch.factory.__module__
-            and existing.factory.__qualname__ == patch.factory.__qualname__
-        )
-        if (
-            not same
-            or existing.fingerprint != patch.fingerprint
-            or existing.create != patch.create
-        ):
-            raise ValueError(f"conflicting fork patch registration for {patch.key}")
-        return existing
-    PATCHES.append(patch)
-    return patch
+    with _registry_lock:
+        for existing in PATCHES:
+            if existing.key != patch.key:
+                continue
+            same = existing.factory is patch.factory or (
+                existing.factory.__module__ == patch.factory.__module__
+                and existing.factory.__qualname__ == patch.factory.__qualname__
+            )
+            if (
+                not same
+                or existing.fingerprint != patch.fingerprint
+                or existing.create != patch.create
+            ):
+                raise ValueError(f"conflicting fork patch registration for {patch.key}")
+            return existing
+        PATCHES.append(patch)
+        return patch
 
 
 def _load_topics() -> None:
@@ -172,7 +177,8 @@ def _load_topics() -> None:
 
 def patches_for(module_name: str) -> list[Patch]:
     """Return the registered patches that target *module_name*."""
-    return [patch for patch in PATCHES if patch.module == module_name]
+    with _registry_lock:
+        return [patch for patch in PATCHES if patch.module == module_name]
 
 
 def _fail(patch: Patch, message: str) -> RuntimeError:
@@ -180,65 +186,73 @@ def _fail(patch: Patch, message: str) -> RuntimeError:
 
 
 def _apply_one(patch: Patch, module: Any) -> None:
-    if (patch.key, id(module)) in _APPLIED:
-        return
-    owner: Any = module
-    *parents, name = patch.attr.split(".")
-    for part in parents:
-        try:
-            owner = getattr(owner, part)
-        except AttributeError:
-            raise _fail(patch, f"{patch.module} has no {part!r}") from None
-    namespace = vars(owner)
-    if patch.create:
-        value = patch.factory(None, module)
-        # A reload keeps the name this patch created earlier; that is not an upstream clash.
-        mine = (patch.key, id(module)) in _CREATED
-        if name in namespace and not mine:
-            # Never crash an import: the guard test flags the clash loudly in CI.
-            PRE_EXISTING.add(patch.key)
-            existing = namespace[name]
-            same = existing is value
-            if not same:
-                with contextlib.suppress(Exception):
-                    same = bool(existing == value)
-            if not same:
-                warnings.warn(
-                    f"fork patch {patch.key}: upstream now defines {name!r}; "
-                    f"overriding it ({patch.reason})",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-        setattr(owner, name, value)
-        _CREATED.add((patch.key, id(module)))
-    else:
-        if name not in namespace:
-            raise _fail(patch, f"{patch.module} no longer defines {patch.attr!r}")
-        raw = namespace[name]
-        if isinstance(raw, property):
-            if raw.fget is None:
-                raise _fail(patch, f"{patch.module}.{patch.attr} has no getter to wrap")
-            # Wrap the getter only; the setter, deleter and docstring stay upstream's.
-            getter = patch.factory(raw.fget, module)
-            if getter is not raw.fget:
-                with contextlib.suppress(AttributeError, TypeError):
-                    setattr(getter, _ORIGINAL_ATTR, raw.fget)
-                    if getter.__doc__ is None:
-                        getter.__doc__ = raw.__doc__
-            setattr(owner, name, raw.getter(getter))
-            _APPLIED.add((patch.key, id(module)))
+    mark = (patch.key, id(module))
+    with _registry_lock:
+        if mark in _APPLIED:
             return
-        original = raw.__func__ if isinstance(raw, staticmethod | classmethod) else raw
-        replacement = patch.factory(original, module)
-        if replacement is not original:
-            with contextlib.suppress(AttributeError, TypeError):
-                setattr(replacement, _ORIGINAL_ATTR, original)
-        if isinstance(raw, staticmethod):
-            replacement = staticmethod(replacement)
-        elif isinstance(raw, classmethod):
-            replacement = classmethod(replacement)
-        setattr(owner, name, replacement)
-    _APPLIED.add((patch.key, id(module)))
+        _APPLIED.add(mark)
+        created = mark in _CREATED
+    try:
+        owner: Any = module
+        *parents, name = patch.attr.split(".")
+        for part in parents:
+            try:
+                owner = getattr(owner, part)
+            except AttributeError:
+                raise _fail(patch, f"{patch.module} has no {part!r}") from None
+        namespace = vars(owner)
+        if patch.create:
+            value = patch.factory(None, module)
+            # A reload keeps the name this patch created earlier; that is not an upstream clash.
+            if name in namespace and not created:
+                # Never crash an import: the guard test flags the clash loudly in CI.
+                with _registry_lock:
+                    PRE_EXISTING.add(patch.key)
+                existing = namespace[name]
+                same = existing is value
+                if not same:
+                    with contextlib.suppress(Exception):
+                        same = bool(existing == value)
+                if not same:
+                    warnings.warn(
+                        f"fork patch {patch.key}: upstream now defines {name!r}; "
+                        f"overriding it ({patch.reason})",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+            setattr(owner, name, value)
+            with _registry_lock:
+                _CREATED.add(mark)
+        else:
+            if name not in namespace:
+                raise _fail(patch, f"{patch.module} no longer defines {patch.attr!r}")
+            raw = namespace[name]
+            if isinstance(raw, property):
+                if raw.fget is None:
+                    raise _fail(patch, f"{patch.module}.{patch.attr} has no getter to wrap")
+                # Wrap the getter only; the setter, deleter and docstring stay upstream's.
+                getter = patch.factory(raw.fget, module)
+                if getter is not raw.fget:
+                    with contextlib.suppress(AttributeError, TypeError):
+                        setattr(getter, _ORIGINAL_ATTR, raw.fget)
+                        if getter.__doc__ is None:
+                            getter.__doc__ = raw.__doc__
+                setattr(owner, name, raw.getter(getter))
+                return
+            original = raw.__func__ if isinstance(raw, staticmethod | classmethod) else raw
+            replacement = patch.factory(original, module)
+            if replacement is not original:
+                with contextlib.suppress(AttributeError, TypeError):
+                    setattr(replacement, _ORIGINAL_ATTR, original)
+            if isinstance(raw, staticmethod):
+                replacement = staticmethod(replacement)
+            elif isinstance(raw, classmethod):
+                replacement = classmethod(replacement)
+            setattr(owner, name, replacement)
+    except BaseException:
+        with _registry_lock:
+            _APPLIED.discard(mark)
+        raise
 
 
 def apply_to(module: ModuleType, module_name: str | None = None) -> None:
@@ -260,8 +274,10 @@ class _PostImportFinder:
     def __init__(self) -> None:
         self._targets: frozenset[str] = frozenset()
 
-    def refresh(self) -> None:
-        self._targets = frozenset(patch.module for patch in PATCHES)
+    def refresh(self) -> frozenset[str]:
+        with _registry_lock:
+            self._targets = frozenset(patch.module for patch in PATCHES)
+            return self._targets
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
         if fullname not in self._targets:
@@ -299,7 +315,9 @@ class _PatchingLoader:
     def exec_module(self, module: ModuleType) -> None:
         self._loader.exec_module(module)
         # A reload re-executes into the same module object, so earlier marks are stale.
-        _APPLIED.difference_update({mark for mark in _APPLIED if mark[1] == id(module)})
+        module_id = id(module)
+        with _registry_lock:
+            _APPLIED.difference_update({mark for mark in _APPLIED if mark[1] == module_id})
         apply_to(module, self._fullname)
 
 
@@ -309,9 +327,10 @@ _finder = _PostImportFinder()
 def install() -> None:
     """Hook the import system and patch already-imported targets; idempotent."""
     global _installed
-    if _installed:
-        return
-    _installed = True
+    with _registry_lock:
+        if _installed:
+            return
+        _installed = True
     # The CLI re-runs itself in UTF-8 mode before importing anything heavy.
     from omnigent.windows_utf8_mode import reexec_if_needed
 
@@ -321,9 +340,9 @@ def install() -> None:
 
     normalize_temp_environment()
     _load_topics()
-    _finder.refresh()
+    targets = _finder.refresh()
     sys.meta_path.insert(0, _finder)
-    for module_name in {patch.module for patch in PATCHES}:
+    for module_name in targets:
         module = sys.modules.get(module_name)
         if module is not None:
             apply_to(module, module_name)
