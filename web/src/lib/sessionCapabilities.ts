@@ -1,5 +1,7 @@
 /** UI-only session capability gates, derived from the live session snapshot. */
 
+import { FORK_ACP_EFFORT_LEVELS } from "./forkHarnessRows";
+
 export const SANDBOX_SWITCH_HOST_UNSUPPORTED =
   "Switching hosts is not supported for this sandbox session yet.";
 export const SESSION_ACTIONS_LOADING = "Checking session capabilities…";
@@ -37,11 +39,11 @@ const DEVIN_NATIVE_WRAPPER = "devin-native-ui";
 // ``codex-native`` is per-model and ``none`` has no ladder, so neither is here.
 // ``ultra`` is omitted from ``pi`` as it aliases to ``max``.
 const EFFORT_FAMILY_LEVELS: Readonly<Record<string, readonly string[]>> = {
+  ...FORK_ACP_EFFORT_LEVELS,
   anthropic: ["low", "medium", "high", "xhigh", "max"],
   openai: ["none", "minimal", "low", "medium", "high", "xhigh"],
   gemini: ["low", "medium", "high"],
   copilot: ["low", "medium", "high", "xhigh"],
-  "copilot-acp": ["none", "low", "medium", "high", "xhigh", "max"],
   pi: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
 };
 
