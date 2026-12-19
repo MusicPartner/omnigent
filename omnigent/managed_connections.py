@@ -1269,8 +1269,8 @@ class ManagedConnections:
         Configured models always win; the automatic list is replaced by the next
         pick (dropping models the gateway no longer lists) or by a configured
         model for that harness.
-        A failed discovery keeps the previous picks and records why, and never
-        raises: a session then runs on the harness's default model.
+        A failed discovery, including an unreadable key, keeps the previous picks
+        and records why. A session can then run on the harness's default model.
 
         :returns: The connection as stored afterwards, or ``None`` when none is visible.
         """
@@ -1287,8 +1287,8 @@ class ManagedConnections:
         discovered = None
         if connection.inference_families:
             problem = self.gateway_policy.call_problem(connection.gateway_url)
-            secrets = None if problem else self.secrets(connection_id, user_id=user_id)
             try:
+                secrets = None if problem else self.secrets(connection_id, user_id=user_id)
                 if secrets is None or not secrets.api_key:
                     raise GatewayError(problem or "The connection's key cannot be read")
                 discovery = discover_models(
@@ -1296,7 +1296,7 @@ class ManagedConnections:
                     policy=self.gateway_policy,
                     transport=self.gateway_transport,
                 )
-            except GatewayError as exc:
+            except (GatewayError, ManagedConnectionError) as exc:
                 auto = _kept_auto_models(previous, gaps)
                 state = "unavailable" if problem else "failed"
                 status = {"status": state, "message": str(exc)}
