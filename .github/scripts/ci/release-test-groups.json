@@ -83,7 +83,6 @@
       "tests/runner/test_windows_runner_shutdown.py",
       "tests/runner/test_codex_native_stop_teardown.py",
       "tests/runner/test_codex_native_stop_process.py",
-      "tests/runner/test_subagent_refusal_reuse.py",
       "tests/harnesses/codex_native/test_codex_native_windows_resume_lock.py",
       "tests/harnesses/codex_native/test_windows_powershell_env.py",
       "tests/harnesses/claude_native/test_claude_native_powershell_env.py",
