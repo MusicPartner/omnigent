@@ -67,9 +67,10 @@ def _native(original: Any, _module: Any) -> Any:
 def _sdk(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     async def evaluate(self: Any, phase: str, data: dict[str, Any]) -> Any:
-        if phase == "PHASE_TOOL_CALL" and (match := _literal_push(data)):
-            cwd = getattr(self._executor, "_cwd", None)
-            if cwd:
+        if phase == "PHASE_TOOL_CALL" and "_hook_cwd" in data:
+            data = data.copy()
+            cwd = data.pop("_hook_cwd")
+            if isinstance(cwd, str) and os.path.isabs(cwd) and (match := _literal_push(data)):
                 data = await asyncio.to_thread(_resolve, data, cwd, match)
         return await original(self, phase, data)
 
@@ -132,6 +133,6 @@ register(
         "ExecutorAdapter._stable_policy_evaluator",
         _sdk,
         "ff89959da1e88029",
-        "resolve push aliases in the SDK or ACP executor cwd",
+        "resolve push aliases only in the SDK hook's reported cwd",
     )
 )

@@ -15,34 +15,76 @@ _ALLOWED = "https://github.com/example/allowed"
 _BLOCKED = "https://github.com/example/blocked"
 
 
-@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize(
+    "harness", ["claude-native", "codex-native", "claude", "codex", "copilot", "acp"]
+)
 @pytest.mark.asyncio
-async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str) -> None:
+    from functools import partial
+
+    from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
+    from omnigent.inner.acp_executor import AcpExecutor
+    from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
+    from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
+    from omnigent.inner.copilot_tool_hook import EvaluatedToolCalls, build_pre_tool_use_hook
+
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "global"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    start, other = tmp_path / "start", tmp_path / "other"
 
-    def git(*args: str) -> None:
-        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+    def git(*args: str, cwd: Path = start) -> None:
+        subprocess.run(["git", *args], cwd=cwd, check=True)
 
-    git("init", "-q")
-    git("remote", "add", "origin", _ALLOWED)
-    policy = github_policy(write_repos=["example/allowed"], write_branches=["b"])
+    for directory, remote in ((start, _ALLOWED), (other, _BLOCKED)):
+        directory.mkdir()
+        git("init", "-q", cwd=directory)
+        git("remote", "add", "origin", remote, cwd=directory)
+    policy = github_policy(write_repos=["example/allowed"], write_branches=["b", "main"])
     relay = AsyncMock()
-    adapter = SimpleNamespace(_executor=SimpleNamespace(_cwd=str(tmp_path)), _current_ctx=relay)
+    relay.evaluate_policy.return_value = SimpleNamespace(action="POLICY_ACTION_ALLOW")
+    executor = object.__new__(ClaudeSDKExecutor if harness == "claude" else AcpExecutor)
+    executor._cwd = str(start)
+    adapter = SimpleNamespace(_executor=executor, _current_ctx=relay)
+    executor._policy_evaluator = partial(ExecutorAdapter._stable_policy_evaluator, adapter)
+    executor._elicitation_handler = executor._elicitation_choice_handler = None
+    if harness == "claude":
+        options = SimpleNamespace()
+        executor._install_bash_policy_hook(SimpleNamespace(HookMatcher=SimpleNamespace), options)
+        bash = options.hooks["PreToolUse"][0].hooks[0]
+    elif harness == "copilot":
+        hook = build_pre_tool_use_hook(
+            lambda: executor._policy_evaluator, frozenset, EvaluatedToolCalls()
+        )
 
-    async def check(command: str) -> str:
+    async def check(command: str, cwd: Path | None = start) -> str:
         args = {"command": command}
-        if tool == "Bash":
-            request = hook_payload_to_evaluation_request(
-                "PreToolUse", {"cwd": str(tmp_path), "tool_name": tool, "tool_input": args}
-            )
+        payload = {"tool_name": "Bash", "tool_input": args}
+        if cwd:
+            payload["cwd"] = str(cwd)
+        if harness.endswith("-native"):
+            request = hook_payload_to_evaluation_request("PreToolUse", payload)
             assert request
+            if harness == "codex-native":
+                request = as_powershell_calls(request)
             data = request["event"]["data"]
         else:
-            await ExecutorAdapter._stable_policy_evaluator(
-                adapter, "PHASE_TOOL_CALL", {"name": tool, "arguments": args}
-            )
+            relay.reset_mock()
+            if harness == "claude":
+                await bash(payload, None, None)
+            elif harness == "codex":
+                await CodexPolicyGate(executor).decide(payload)
+            elif harness == "copilot":
+                call = {"toolName": "powershell", "toolArgs": args}
+                if cwd:
+                    call["workingDirectory"] = str(cwd)
+                await hook(call, None)
+            else:
+                await executor._decide_permission(
+                    {"toolCall": {"title": "PowerShell", "rawInput": args}}
+                )
+            relay.evaluate_policy.assert_awaited_once()
             data = relay.evaluate_policy.await_args.args[2]
+            assert "_hook_cwd" not in data
         from omnigent.server.routes._sessions.helpers import Phase, _build_evaluation_context
 
         ctx = _build_evaluation_context(Phase.TOOL_CALL, data, {})
@@ -50,6 +92,12 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool
         assert args == {"command": command}
         return verdict["result"] if verdict else "ALLOW"
 
+    await check("cd ../other")
+    assert await check("git push origin main", None) == "ASK"
+    if harness == "acp":
+        return
+    assert await check("git push origin main", other) == "DENY"
+    assert await check("git push origin main", Path("other")) == "ASK"
     push = "git push -u origin b"
     assert await check(push) == "ALLOW"
     assert await check("git push origin other") == "DENY"

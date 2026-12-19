@@ -87,7 +87,10 @@ def build_pre_tool_use_hook(
             return None
         name, arguments = hook_policy_input(tool_name, hook_input.get("toolArgs"))
         try:
-            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
+            data: dict[str, object] = {"name": name, "arguments": arguments}
+            if cwd := hook_input.get("workingDirectory"):
+                data["_hook_cwd"] = cwd
+            verdict = await evaluator("PHASE_TOOL_CALL", data)
             action = getattr(verdict, "action", "") or ""
             reason = getattr(verdict, "reason", "") or "blocked by policy"
         except Exception:  # noqa: BLE001 — an unevaluable call is blocked, not run unchecked
