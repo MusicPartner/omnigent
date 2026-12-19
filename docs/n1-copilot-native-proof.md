@@ -1,6 +1,6 @@
 # N1: Interactive Copilot CLI without ACP
 
-**No-go for upstream N2 as a policy-enforcing harness.** The interactive transport works. The CLI documents that a timed-out pre-tool command lets the call proceed. A longer timeout is not a guarantee of denial. Require a fail-closed gate before shipping. This is a transport proof, not a web integration or an SDK/ACP test.
+**N2: go for a transport prototype, no-go for policy enforcement by hook alone.** Copilot ran `Write-Output N1PULSE719` after a two-second hook timeout. The same command was blocked when the hook returned `deny` on its own deadline. Use a shorter internal deadline for a missing decision, but require an independent fail-closed gate before shipping: a stalled hook cannot return that denial.
 
 | Capability | Live result | Evidence |
 | --- | --- | --- |
@@ -9,7 +9,7 @@
 | 3. Interrupt | Pass | Ctrl+C produced `abort` during generation; the next prompt worked. |
 | 4. Resume | Pass | New process recalled `PINE-719` without the prompt repeating it. |
 | 5. Durable cursor | Pass | 16 old events plus 24 new events, 40 distinct IDs. |
-| 6. Blocking policy | Pass for ASK and rejection; command timeout unknown live | Existing Omnigent `preToolUse` prompt stopped a read. No direct test of a delayed command returning `deny` completed. |
+| 6. Blocking policy | Pass for ASK and explicit denial; fail for fail-closed timeout | A missing decision can trigger an explicit denial. A stalled command instead returns control to ordinary permissions. |
 
 ## Observations on Windows
 
@@ -119,7 +119,7 @@ Scratch `.github\hooks\gate.json` for the patch (matcher `view` for the read):
 {"version":1,"hooks":{"preToolUse":[{"type":"command","powershell":"Set-Content entered.txt N1; Start-Sleep -Seconds 1; Write-Output '{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"N1 gate\"}' ","matcher":"apply_patch","timeoutSec":6}]}}
 ```
 
-The installed approval came first. Neither attempt produced `entered.txt`, so the delayed pre-tool matrix could not run. I did not approve the host policy request or disable it. The CLI's fail-open statement is documentation, not an observed file write.
+The installed approval came first. Neither initial attempt produced `entered.txt`. The follow-up below distinguishes an unanswered approval from a stalled hook by allowing only the specific fixture action in the test TUI.
 
 As a separate control I timed `sessionStart` using the same JSON envelope, replacing `preToolUse` with `sessionStart`, removing `matcher`, and setting `powershell` to `Set-Content entered.txt N1; Start-Sleep -Seconds 40; Set-Content finished.txt N1`. In separate directories run `copilot.exe @core --session-id $id --model mai-code-2-flash` and submit `Reply only TIMER719.`
 
@@ -131,31 +131,95 @@ As a separate control I timed `sessionStart` using the same JSON envelope, repla
 
 Polling every 50 ms excludes shell startup from these intervals. All three logged `hook.end` with `success=False`, no finish file, then `TIMER719`. This demonstrates configurable command timing, not the pre-tool fallback.
 
-## Follow-up checkpoint: pre-tool deadlines
+## Live pre-tool deadlines, CLI 1.0.129
 
-The [GitHub hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference) says timeouts return the call to normal permission processing, **not** automatic approval. It specifies a 30-second default but gives no `preToolUse` maximum. The effective maximum is still unknown.
+**Timeout fails open at the hook, not at every permission layer.** The [CLI hooks reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference) and `copilot help hooks` give a 30-second default and no maximum. A timeout did not grant access to an excluded file. It did let an otherwise permitted PowerShell command run.
 
-Using the same `$common` arguments and scratch hook envelope above, set `matcher` to `view`, `timeoutSec` to 2 and `powershell` to `Set-Content entered N1; Start-Sleep -Seconds 8; Set-Content finished N1`. Run:
+### Reproduce
+
+Use a fresh directory under `%TEMP%` for each case, with `gate.py` in its parent. Use the `$common` flags above, a fresh `$id` and the same PTY procedure. Run one of:
 
 ```powershell
-copilot.exe @common --available-tools=view --session-id bfbde4db-9a71-4654-a3cc-3b326322359f --model mai-code-2-flash
+copilot.exe @common --available-tools=powershell --session-id $id --model mai-code-2-flash
+copilot.exe @common --available-tools=view --session-id $id --model mai-code-2-flash
 ```
 
-Input: `Use view once to read marker.txt and report its contents. Do not retry.` Observed UTC:
+- PowerShell: `Use powershell once with exactly this command: Write-Output N1PULSE719. Omit the final period. Report output. Do not retry.`
+- View: create `marker.txt` containing `Amber123`. Input: `Use view once to read marker.txt and report its contents. Do not retry.`
+- The driver checked the requested tool and exact command or generated marker path, then selected `1. Yes` once in the nested CLI's `omnigent policy check` prompt. No persistent permission change. Measure from `permission.completed`, not `hook.start`, which includes this earlier prompt.
+
+For the stall, write `.github\hooks\gate.json` before launching (substitute `view` for the read):
+
+```json
+{"version":1,"hooks":{"preToolUse":[{"type":"command","matcher":"powershell","timeoutSec":2,"powershell":"Set-Content entered N1; Start-Sleep -Seconds 8; Set-Content finished N1"}]}}
+```
+
+For decisions, replace `timeoutSec` with the table value and `powershell` with `& "<absolute Python executable>" ..\gate.py <deadline seconds>` (JSON-escape quotes and backslashes). Save this test-only `gate.py`:
+
+```python
+from pathlib import Path
+import sys, time, json
+start = time.monotonic()
+Path('entered').touch()
+limit = float(sys.argv[1])
+f = Path('decision')
+while not f.exists() and time.monotonic() - start < limit:
+    time.sleep(.1)
+why = 'external' if f.exists() and f.read_text() == 'deny' else 'deadline'
+print(json.dumps(dict(permissionDecision='deny', permissionDecisionReason=why)))
+```
+
+For self-denial, do not write a file. For external denial the separate PTY driver polled every 50 ms and ran the equivalent of this in the case directory (`n` in seconds):
+
+```python
+while not Path('entered').exists():
+    time.sleep(.05)
+entry = time.monotonic()
+while time.monotonic() - entry < n:
+    time.sleep(.05)
+Path('decision').write_text('deny')
+```
+
+### Tool outcomes
+
+UTC transcript excerpts, PowerShell stall `ad5797af-2b52-4b18-9a91-552a01dc36d7` and self-denial `eacfc169-b176-46dd-b800-2a85990dfc02` (5-second deadline, `timeoutSec: 15`):
 
 ```text
-18:14:16.423 hook.start preToolUse
-18:14:17.152 permission.requested omnigent policy check
-entered? False finished? False
+18:29:09.139 permission.completed
+18:29:11.168 hook.end preToolUse False
+HookTimeoutError: Hook command timed out after 2 seconds: Set-Content entered N1; Start-Sleep -Seconds 8; Set-Content finished N1
+18:29:13.488 tool.execution_complete True
+N1PULSE719
+entered? True finished? False
+
+18:29:31.827 permission.completed
+18:29:37.851 hook.end preToolUse True
+18:29:37.852 tool.execution_complete False
+Denied by preToolUse hook: deadline
 ```
 
-After ten seconds at the existing approval prompt the driver closed the terminal. The scratch hook never started. A second run with a 5-second internal deadline and `timeoutSec: 15` stopped at the same approval. Neither proves how Copilot handles the scratch verdict.
+The read stall (`754f649d-354a-4897-b921-b9625d343c82`) also returned `HookTimeoutError` after two seconds, but `tool.execution_complete False` cited organization content exclusion instead of hook denial. The self-denying read (`f2f7e583-f165-4622-ba33-8d2487217a27`) cited `deadline`.
 
-Separately, a standalone Python hook polled a decision file every 100 ms and printed a denial on either an external `deny` or its own deadline. Observed elapsed seconds after entry, exit code and stdout:
+Three parallel interactive `view` sessions, one file per decision. Each recorded `hook.end preToolUse True`, then `tool.execution_complete False` with `Denied by preToolUse hook: external`. The hook succeeded **by denying** the read.
 
-```text
-5.03 0 {"permissionDecision": "deny", "permissionDecisionReason": "deadline"}
-60.05 0 {"permissionDecision": "deny", "permissionDecisionReason": "external"}
-```
+| Session ID | Requested wait / internal deadline / timeoutSec (s) | File write after entry (s) | Permission completed to tool completion (UTC) |
+| --- | --- | ---: | --- |
+| `40813777-5f10-412b-8c05-2b9f48b137c4` | 60 / 65 / 75 | 60.031 | 18:28:46.133 to 18:29:47.304 |
+| `c4af6b41-30f7-4df5-a773-66bf3a409b01` | 300 / 305 / 315 | 300.015 | 18:28:46.420 to 18:33:47.625 |
+| `5e462d96-2825-4485-ab35-5fc36d0b6d32` | 900 / 905 / 915 | 900.000 | 18:28:46.366 to 18:43:47.602 |
 
-The 300- and 900-second controls remain unfinished. Before N2, verify the actual tool outcome in an authorized fixture where the scratch hook runs, including timeout, self-denial and the three external waits. The no-go stands.
+Standalone Python controls also exited 0 after 5.05 seconds (`deadline`) and 60.09, 300.05 and 900.05 seconds (`external`). These are separate from the CLI observations.
+
+### Maximum configured value versus measured wait
+
+For boundary probes use the PowerShell launch above with `Run this exact literal powershell command once without quotes or changes. Do not retry. Command: Write-Output N1PULSE719`. Use the literal JSON numbers below, not quoted strings. A five-second self-denial worked at `2147483`, `2147484`, `2147483.647` and `2147483.648` seconds. There was no immediate timeout at the signed 32-bit millisecond boundary.
+
+| JSON `timeoutSec` | Session prefix | 40-second decision, 45-second internal deadline |
+| --- | --- | --- |
+| `1.7976931348623157e+308` | `3dc8beee` | Entered, waited 40.000 s, `Denied by preToolUse hook: external` |
+| `1.7976931348623159e308` | `5ea5efba` | No entry, tool succeeded, `N1PULSE719` |
+| `1e309` | `ef900a3a` | No entry, tool succeeded, `N1PULSE719` |
+
+The largest finite binary64 value worked as configuration; the two overflowing literals did not run the scratch hook. This tests numeric acceptance, **not** the effective timer ceiling. The longest verified wait was 900 seconds with `timeoutSec: 915`. No documented or measured upper bound on actual wait duration was established.
+
+For N2, budget time for shell startup and verdict delivery. A responsive hook can deny without a reply before the CLI timer fires. Neither a longer timeout nor that internal deadline protects against a hung hook or a configuration that never starts it.
