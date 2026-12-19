@@ -32,6 +32,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/app.py": Counter(
         {
             "omnigent._fork.copilot_sdk": 1,
+            "omnigent._fork.unattended": 2,
             "omnigent._fork.repl_terminal_log": 1,
             "omnigent._fork.turn_cancel_log": 1,
         }
@@ -44,8 +45,9 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 2}),
     "server/routes/_sessions/helpers.py": Counter({"omnigent._fork.declined_elicitations": 1}),
     "server/routes/_sessions/orchestration.py": Counter(
-        {"omnigent._fork.declined_elicitations": 1}
+        {"omnigent._fork.declined_elicitations": 1, "omnigent._fork.unattended": 1}
     ),
+    "server/routes/sessions/routes_hooks.py": Counter({"omnigent._fork.unattended": 1}),
     "server/routes/sessions/routes_core.py": Counter(
         {
             "omnigent._fork.project_connection_create": 1,

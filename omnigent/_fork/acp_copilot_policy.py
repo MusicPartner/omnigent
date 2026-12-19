@@ -14,6 +14,53 @@ from omnigent._fork.patches import Patch, register
 _EXECUTOR = "omnigent.inner.acp_executor"
 
 
+def _assisted(wrapper: str) -> Any:
+    def apply(original: Any, module: Any) -> Any:
+        from omnigent.inner import acp_assisted
+
+        return getattr(acp_assisted, wrapper)(original)
+
+    return apply
+
+
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._start_process",
+        _assisted("wrap_start"),
+        "1ebaae178a4ac72f",
+        "check Copilot CLI before assisted review",
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor.close",
+        _assisted("wrap_close"),
+        "567d4639786d30e7",
+        "close Copilot policy gate",
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._rpc",
+        _assisted("wrap_rpc"),
+        "4924dcf44392ede3",
+        "select Copilot ACP permission mode",
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._respond_to_agent_request",
+        _assisted("wrap_response"),
+        "feee0e85d4630b9e",
+        "reject residual assisted permission requests once",
+    )
+)
+
+
 def _spawn_env(original: Any, module: Any) -> Any:
     from omnigent._fork import outbound_privacy
     from omnigent.inner import acp_copilot_policy_hook, copilot_provider

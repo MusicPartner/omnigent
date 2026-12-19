@@ -612,6 +612,7 @@ def _policy_result_from_dict(
     return PolicyResult(
         action=action,
         reason=cast("str | None", reason),
+        ask_kind="unanalysable" if raw.get("ask_kind") == "unanalysable" else "policy",
         data=raw.get("data"),
         state_updates=_coerce_state_updates(raw_state_updates, spec_name=spec_name),
         set_labels=dict(raw_set_labels) if isinstance(raw_set_labels, dict) else None,

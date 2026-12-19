@@ -37,6 +37,7 @@ _WEB_FEATURES = (
     Feature.ACP_POLICY_ALL_TOOLS,
     Feature.AZURE_DEVOPS_SERVER,
     Feature.OUTBOUND_PRIVACY,
+    Feature.UNATTENDED_SESSIONS,
 )
 
 

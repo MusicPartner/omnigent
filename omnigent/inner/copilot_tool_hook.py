@@ -83,17 +83,23 @@ def build_pre_tool_use_hook(
         if evaluator is None or not isinstance(tool_name, str):
             return None
         call_id = hook_input.get("toolCallId")
-        if tool_name in get_bridged_names() or evaluated.claim(call_id) is not None:
+        if tool_name in get_bridged_names():
             return None
-        name, arguments = hook_policy_input(tool_name, hook_input.get("toolArgs"))
-        try:
-            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
-            action = getattr(verdict, "action", "") or ""
-            reason = getattr(verdict, "reason", "") or "blocked by policy"
-        except Exception:  # noqa: BLE001 — an unevaluable call is blocked, not run unchecked
-            action, reason = "POLICY_ACTION_DENY", "policy check failed"
-        evaluated.record(call_id, action, reason)
-        if action == "POLICY_ACTION_ASK":
+        previous = evaluated.claim(call_id)
+        if previous is not None:
+            action, reason = previous
+        else:
+            name, arguments = hook_policy_input(tool_name, hook_input.get("toolArgs"))
+            try:
+                verdict = await evaluator(
+                    "PHASE_TOOL_CALL", {"name": name, "arguments": arguments}
+                )
+                action = getattr(verdict, "action", "") or ""
+                reason = getattr(verdict, "reason", "") or "blocked by policy"
+            except Exception:  # noqa: BLE001 — an unevaluable call is blocked, not run unchecked
+                action, reason = "POLICY_ACTION_DENY", "policy check failed"
+            evaluated.record(call_id, action, reason)
+        if previous is None and action == "POLICY_ACTION_ASK":
             # Copilot then sends a permission request, which shows the approval card;
             # this call id is already claimed, so the policy is not evaluated twice.
             return {"permissionDecision": "ask", "permissionDecisionReason": reason}

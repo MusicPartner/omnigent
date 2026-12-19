@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 import uuid
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -227,7 +226,7 @@ async def _decide_permission(
     if (
         action in {"", "POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"}
         and not managed_approval
-        and os.environ.get("HARNESS_COPILOT_PERMISSION_MODE", "").strip() == "bypassPermissions"
+        and self._permission_mode == "bypassPermissions"
     ):
         logger.info("copilot permission allowed (bypassPermissions): tool=%s", name)
         return PermissionDecisionApproveOnce()
@@ -245,6 +244,10 @@ async def _decide_permission(
     # person to approve (the SDK's ``approve_all`` refuses these too).
     if managed_approval:
         return PermissionDecisionReject(feedback="Managed approval required")
+    if self._permission_mode in {"manual", "assisted"}:
+        return PermissionDecisionReject(
+            feedback="Copilot requested approval but no UI is available"
+        )
     return PermissionDecisionApproveOnce()
 
 

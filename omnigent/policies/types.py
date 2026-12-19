@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 
 from omnigent.spec.types import Phase, PolicyAction, StateUpdate
 
@@ -320,6 +320,7 @@ class PolicyResult:
     data: object | None = None
     state_updates: list[StateUpdate] | None = None
     deciding_policy_workspace_id: int | None = None
+    ask_kind: Literal["policy", "unanalysable"] = "policy"
 
     @property
     def deciding_policy(self) -> str | None:
