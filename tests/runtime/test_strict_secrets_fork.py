@@ -119,16 +119,26 @@ def test_an_empty_spec_api_key_is_refused(harness: str) -> None:
         build(_spec(harness, ApiKeyAuth(api_key=" ")))
 
 
-@pytest.mark.parametrize("contents", [None, "invalid-secret-data"])
+@pytest.mark.parametrize("contents", [None, "invalid-secret-data", "[]", '{"stored-key": 42}'])
+@pytest.mark.parametrize(
+    ("harness", "ref_field"), [("cursor", "api_key_ref"), ("copilot", "github_token_ref")]
+)
 def test_unreadable_setup_file_blocks_inherited_key(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, contents: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    contents: str | None,
+    harness: str,
+    ref_field: str,
 ) -> None:
-    (tmp_path / "config.yaml").write_text("cursor:\n  api_key_ref: keychain:cursor\n")
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump({harness: {ref_field: "keychain:stored-key"}})
+    )
     if contents is not None:
         (tmp_path / "secrets.json").write_text(contents)
-    monkeypatch.setenv("CURSOR_API_KEY", "inherited-key")
-    with pytest.raises(OmnigentError, match=r"secrets\.json") as caught:
-        _build_cursor_spawn_env(_spec("cursor"))
+    monkeypatch.setenv(_AMBIENT[harness], "inherited-key")
+    build, _ = _BUILDERS[harness]
+    with pytest.raises(OmnigentError, match=r"Check the OS keyring or secrets\.json") as caught:
+        build(_spec(harness))
     assert "invalid-secret-data" not in caught.value.message
 
 

@@ -154,14 +154,14 @@ def require_harness_key(spec: Any, harness: str) -> None:
     ref = stored_ref()
     if ref is None or (not ref.startswith("keychain:") and not stored_keys_fail_closed()):
         return
-    if harness == "copilot":
-        from omnigent.runtime.workflow import _copilot_databricks_provider
-
-        if _copilot_databricks_provider(spec) is not None:
-            return
     try:
+        if harness == "copilot":
+            from omnigent.runtime.workflow import _copilot_databricks_provider
+
+            if _copilot_databricks_provider(spec) is not None:
+                return
         resolve_secret(ref)
-    except (OmnigentError, OSError, ValueError) as exc:
+    except (OmnigentError, OSError, ValueError, AttributeError) as exc:
         detail = "Check the OS keyring or secrets.json and run setup again."
         if ref.startswith("env:") and isinstance(exc, OmnigentError):
             detail = exc.message
