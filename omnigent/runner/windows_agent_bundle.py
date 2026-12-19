@@ -126,7 +126,7 @@ def scan_local_agent_configs(configs_dir: Path) -> list[_JsonObject]:
         try:
             content, _ = _read_file(root, (configs_dir.name, name))
             loaded = yaml.safe_load(content.decode("utf-8"))
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         if not isinstance(loaded, dict):
             continue
