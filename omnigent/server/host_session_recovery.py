@@ -239,9 +239,13 @@ class HostSessionRecoverer:
             settings = (config.host_config or {}).get("host", {}) if config is not None else {}
             if isinstance(settings, dict):
                 custom = settings.get("recovery_prompt", custom)
-        return (
-            f"{RECOVERY_NOTICE}\n{custom.strip()}" if isinstance(custom, str) else RECOVERY_PROMPT
-        )
+        if not isinstance(custom, str):
+            return RECOVERY_PROMPT
+        instructions = custom.strip().removeprefix(RECOVERY_NOTICE).strip()
+        warning = "Check any interrupted operation's outcome before repeating it."
+        if warning not in instructions:
+            instructions = f"{instructions}\n{warning}"
+        return f"{RECOVERY_NOTICE}\n{instructions}"
 
     def enabled(self, host_id: str | None) -> bool:
         if (
