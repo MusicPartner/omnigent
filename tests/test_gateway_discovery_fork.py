@@ -48,6 +48,34 @@ def test_archestra_wire_api_uses_azure_catalog_provider(
     assert model.wire_api == expected
 
 
+def test_auto_discovery_keeps_saved_models_when_gateway_url_needs_repair(db_uri: str) -> None:
+    from omnigent.gateway_discovery import gateway_policy_from_config
+    from omnigent.managed_connections import STORE_PROVIDER, ManagedConnectionError
+    from tests.server.test_managed_connection_broker import World
+
+    service = World(db_uri).service
+    origin = "http://gateway.example.com"
+    service.gateway_policy = gateway_policy_from_config(
+        {"managed_connections": {"allowed_gateway_origins": [origin]}}
+    )
+    models = [{"id": "saved-model", "harnesses": ["claude"]}]
+    service._store.upsert(
+        "owner",
+        STORE_PROVIDER,
+        account_id="legacy",
+        secret={"api_key": "test-key"},
+        metadata={"gateway_url": origin, "models": models},
+    )
+
+    connection = service.ensure_auto_models("legacy", user_id="owner")
+    assert connection is not None
+    assert connection.models == tuple(models)
+    assert connection.auto_models["status"] == "failed"
+    assert "Update the connection URL" in connection.auto_models["message"]
+    with pytest.raises(ManagedConnectionError, match="Update the connection URL"):
+        service.secrets("legacy", user_id="owner")
+
+
 @pytest.mark.parametrize("restricted", [False, True])
 async def test_project_catalog_reaches_runner(db_uri: str, restricted: bool) -> None:
     import httpx
