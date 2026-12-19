@@ -3,6 +3,7 @@ import { nativeCodingAgentForHarness } from "./nativeCodingAgents";
 import { codexEffortLevelsForModel } from "./codexNativeModels";
 import { findModelLabelOption } from "./composerModelLabel";
 import { effortLevelsForFamily, supportsEffortControl } from "./sessionCapabilities";
+import { forkAcpEffortLevels } from "./forkHarnessRows";
 
 const EFFORT_LEVELS = ["low", "medium", "high"] as const;
 
@@ -64,7 +65,6 @@ function effectiveWrapperLabel(
   return nativeCodingAgentForHarness(conv?.harness)?.wrapperLabel;
 }
 
-/** Declared effort families apply to SDK harnesses; native bridges define their own support. */
 export function sdkEffortFamilyForHarness(
   harness: string | null | undefined,
   families: Readonly<Record<string, string>>,
@@ -90,14 +90,14 @@ export function effortLevelsForConv(
       return CLAUDE_NATIVE_EFFORT_LEVELS;
     case "devin-native-ui":
     case "codex-native-ui":
-      // Both catalogs declare effort per model; Devin encodes it as a model variant.
       return codexEffortLevelsForModel(codexModelOptions, currentModel);
     case "pi-native-ui":
       return PI_NATIVE_EFFORT_LEVELS;
     default:
-      // A non-native harness offers its declared family's ladder (claude-sdk →
-      // anthropic, codex → openai); with no family the shared default holds.
-      return effortFamily ? effortLevelsForFamily(effortFamily) : EFFORT_LEVELS;
+      return (
+        forkAcpEffortLevels(effortFamily, codexModelOptions, currentModel) ??
+        (effortFamily ? effortLevelsForFamily(effortFamily) : EFFORT_LEVELS)
+      );
   }
 }
 

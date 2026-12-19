@@ -3949,6 +3949,7 @@ function NewChatLandingContent({
       selectedHost?.status === "online" &&
       !hostModelsBlocked(selectedAgent?.harness ?? ""),
     storedProjectConfig,
+    pickedModel,
   );
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
   const copilotPermission = useCopilotPermission(
@@ -6963,11 +6964,8 @@ function NewChatLandingContent({
           model_override: normalizedModelOverride ?? undefined,
           reasoning_effort: normalizedReasoningEffort ?? undefined,
           cost_control_mode_override: costControlOverride,
-          // Top-level Smart Routing sends the same "auto" sentinel the bundle
-          // path does; the server tells them apart by the bound agent being a
-          // native wrapper, and routes at create time (the terminal launches
-          // with the row, so there is no first message to wait for). The
-          // routing hint is separate from first-input delivery.
+          // Top-level Smart Routing sends the bundle's "auto" sentinel too,
+          // but a native wrapper routes at create time before sending input.
           harness_override: smartRoutingHarnessSelected
             ? AUTO_HARNESS_ID
             : (pickedHarness ?? undefined),

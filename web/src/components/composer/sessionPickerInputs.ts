@@ -263,8 +263,6 @@ export function useSessionPickerInputs(
     codexModelOptions,
     acpHarnessIds,
   );
-  // Effort ladders key on the model the session is actually on: the reported
-  // `llmModel`, then the pinned `model_override` (devin pins its family there).
   const sdkEffortFamily = sdkEffortFamilyForHarness(
     capabilitySource.harness,
     harnessEffortFamilies,
@@ -274,7 +272,9 @@ export function useSessionPickerInputs(
       effortLevelsForConv(
         capabilitySource,
         codexModelOptions,
-        llmModel ?? sessionModelOverride,
+        sdkEffortFamily === "copilot-acp"
+          ? (sessionModelOverride ?? llmModel)
+          : (llmModel ?? sessionModelOverride),
         sdkEffortFamily,
       ),
     [capabilitySource, codexModelOptions, llmModel, sessionModelOverride, sdkEffortFamily],

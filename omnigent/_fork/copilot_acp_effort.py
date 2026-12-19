@@ -16,6 +16,107 @@ if TYPE_CHECKING:
 _HARNESS = "acp:copilot-cli"
 _LEVELS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 _OPTION = "reasoning_effort"
+_ROW_EFFORTS = "supportedReasoningEfforts"
+
+
+def session_harness_name(harness: str) -> str:
+    from omnigent.harness_aliases import canonicalize_harness
+
+    return harness if harness == _HARNESS else canonicalize_harness(harness) or harness
+
+
+def _effort_option(options: object) -> dict[str, Any]:
+    return (
+        next(
+            (opt for opt in options if isinstance(opt, dict) and opt.get("id") == _OPTION),
+            {},
+        )
+        if isinstance(options, list)
+        else {}
+    )
+
+
+def _offered_levels(option: dict[str, Any]) -> list[str]:
+    from omnigent.inner.acp_executor import _select_option_values
+
+    options = option.get("options") if option.get("type") == "select" else None
+    return list(dict.fromkeys(value for value, _ in _select_option_values(options)))
+
+
+def annotate_model_efforts(
+    rows: list[dict[str, object]], model: str | None, option: dict[str, Any]
+) -> list[dict[str, object]]:
+    levels = [{"reasoningEffort": level} for level in _offered_levels(option) if level in _LEVELS]
+    return [{**row, _ROW_EFFORTS: levels} if row["id"] == model else row for row in rows]
+
+
+def _model_options(original: Callable, _module: ModuleType):
+    def options(self: Any) -> list[dict[str, object]]:
+        rows = original(self)
+        state = self._copilot_effort
+        return (
+            rows
+            if state is None
+            else annotate_model_efforts(rows, self._active_model, state.option)
+        )
+
+    return options
+
+
+def _persist_model_options(original: Callable, module: ModuleType):
+    def persist(session_id: str, conv: Any, body: Any) -> None:
+        cache = module._pushed_model_options_cache
+        previous = cache.get(session_id)
+        original(session_id, conv, body)
+        raw = body.data["models"]
+        if not any(isinstance(row, dict) and _ROW_EFFORTS in row for row in raw):
+            return
+        if (
+            conv.labels.get("omnigent.wrapper") is not None
+            or module._resolve_harness(conv) != _HARNESS
+        ):
+            return
+        rows = cache[session_id]
+        efforts_by_model = {
+            row["id"]: [
+                {"reasoningEffort": effort["reasoningEffort"]}
+                for effort in row[_ROW_EFFORTS]
+                if isinstance(effort, dict)
+                and isinstance(effort.get("reasoningEffort"), str)
+                and effort["reasoningEffort"] in _LEVELS
+            ]
+            for row in raw
+            if isinstance(row, dict)
+            and isinstance(row.get("id"), str)
+            and isinstance(row.get(_ROW_EFFORTS), list)
+        }
+        enriched = [
+            {**row, _ROW_EFFORTS: efforts_by_model[row["id"]]}
+            if row["id"] in efforts_by_model
+            else row
+            for row in rows
+        ]
+        if enriched != rows:
+            cache[session_id] = enriched
+            if rows is previous:
+                module._publish_model_options(session_id)
+
+    return persist
+
+
+def _fetch_model_options(original: Callable, module: ModuleType):
+    async def fetch(runner_client: Any, session_id: str, conv: Any, *args: Any, **kwargs: Any):
+        rows = await original(runner_client, session_id, conv, *args, **kwargs)
+        reported = module._pushed_model_options_cache.get(session_id, [])
+        efforts = {row["id"]: row[_ROW_EFFORTS] for row in reported if _ROW_EFFORTS in row}
+        if not efforts:
+            return rows
+        return [
+            {**row, _ROW_EFFORTS: efforts[row["id"]]} if row["id"] in efforts else row
+            for row in (rows or module._model_options_cache.get(session_id, []))
+        ]
+
+    return fetch
 
 
 def _efforts(original: Callable[[str | None], frozenset[str] | None], _module: ModuleType):
@@ -53,9 +154,7 @@ def _reset(original: Callable, _module: ModuleType):
 def _note_options(original: Callable, _module: ModuleType):
     def note(self: Any, options: object) -> str | None:
         if self._copilot_effort is not None and isinstance(options, list):
-            self._copilot_effort.option = next(
-                (opt for opt in options if isinstance(opt, dict) and opt.get("id") == _OPTION), {}
-            )
+            self._copilot_effort.option = _effort_option(options)
         return original(self, options)
 
     return note
@@ -65,7 +164,7 @@ def _turn_options(original: Callable, module: ModuleType):
     def options(self: Any, config: ExecutorConfig | None):
         state = self._copilot_effort
         effort = config.extra.get(_OPTION) if config and config.extra else None
-        if state is None or (effort is None and not state.defaults):
+        if state is None:
             return original(self, config)
 
         async def configure(session_id: str) -> ExecutorError | None:
@@ -88,11 +187,10 @@ def _turn_options(original: Callable, module: ModuleType):
 async def apply_effort(
     executor: AcpExecutor, state: _Effort, session_id: str, effort: object
 ) -> None:
-    from omnigent.inner.acp_executor import _AGENT_METHOD_SET_CONFIG_OPTION, _select_option_values
+    from omnigent.inner.acp_executor import _AGENT_METHOD_SET_CONFIG_OPTION
 
     option = state.option
-    options = option.get("options") if option.get("type") == "select" else None
-    levels = [value for value, _ in _select_option_values(options)]
+    levels = _offered_levels(option)
     if effort is not None and effort not in levels:
         offered = ", ".join(levels) or "none (no selectable effort levels)"
         raise ValueError(
@@ -114,8 +212,12 @@ async def apply_effort(
     if "error" in response:
         raise RuntimeError(response["error"].get("message", "Copilot rejected the effort"))
     result = response.get("result")
-    if isinstance(result, dict):
-        executor._note_config_options(result.get("configOptions"))
+    options = result.get("configOptions") if isinstance(result, dict) else None
+    executor._note_config_options(options)
+    confirmed = _effort_option(options).get("currentValue")
+    if confirmed != target:
+        detail = f"reported {confirmed!r}" if isinstance(confirmed, str) else "did not confirm it"
+        raise ValueError(f"Requested reasoning effort {target!r}, but Copilot {detail}.")
 
 
 register(
@@ -129,6 +231,33 @@ register(
 )
 
 _EXECUTOR = "omnigent.inner.acp_executor"
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._model_options",
+        _model_options,
+        "cfea0187d64e8a79",
+        "report the active model's effort choices",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_persist_external_model_options",
+        _persist_model_options,
+        "25831e2ad105fc71",
+        "retain Copilot effort metadata in reported model options",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_fetch_model_options",
+        _fetch_model_options,
+        "f0e64c253b8a4791",
+        "keep reported effort when a connection curates the picker rows",
+    )
+)
 register(
     Patch(
         _EXECUTOR,

@@ -2525,7 +2525,7 @@ def _resolve_harness_impl(
     if conv.agent_id is None:
         return None
     try:
-        from omnigent.harness_aliases import canonicalize_harness
+        from omnigent._fork.copilot_acp_effort import session_harness_name
         from omnigent.runtime import get_agent_cache
 
         if agents_by_id is not None:
@@ -2559,7 +2559,7 @@ def _resolve_harness_impl(
         harness = (
             executor.config.get("harness") or spec.executor.config.get("harness") or executor.type
         )
-        return canonicalize_harness(harness) or harness
+        return session_harness_name(harness)
     # UUID bind failures are wrapped by SQLAlchemy; do not hide broader DB errors.
     except (
         KeyError,

@@ -252,7 +252,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
       selectedEffort !== null &&
       (isFusionModelUid(modelId) ||
         (nextEffort === undefined &&
-          modelPickerKind === "codex" &&
+          (modelPickerKind === "codex" || sessionHarness === "acp:copilot-cli") &&
           effortAfterModelChange(
             selectedEffort,
             codexEffortLevelsForModel(codexModelOptions, modelId),

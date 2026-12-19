@@ -3,6 +3,7 @@
  * the Copilot SDK joins the grid, and the Copilot CLI keeps its display name among the ACP agents.
  */
 import type { HarnessRow } from "@/lib/harnessRows";
+import type { NativeModelOption } from "@/lib/types";
 
 /** The Copilot SDK harness, a row of the main grid. */
 export const COPILOT_SDK_ROW: HarnessRow = {
@@ -24,7 +25,17 @@ export const FORK_ACP_DISPLAY_NAMES: Readonly<Record<string, string>> = {
 /** ACP agents that always have a row: an older host that doesn't report one shows it as such. */
 export const FORK_ACP_ALWAYS_IDS: readonly string[] = Object.keys(FORK_ACP_DISPLAY_NAMES);
 
-/** Effort ladders keyed by the ACP families advertised by the server. */
-export const FORK_ACP_EFFORT_LEVELS: Readonly<Record<string, readonly string[]>> = {
-  "copilot-acp": ["none", "low", "medium", "high", "xhigh", "max"],
-};
+export const COPILOT_ACP_EFFORT_FAMILY = "copilot-acp";
+
+/** The active model's advertised choices; an unreported model has no picker. */
+export function forkAcpEffortLevels(
+  family: string | null | undefined,
+  rows: readonly NativeModelOption[],
+  model: string | null,
+): readonly string[] | undefined {
+  if (family !== COPILOT_ACP_EFFORT_FAMILY) return undefined;
+  const selected = model
+    ? rows.find((row) => row.id === model || row.model === model)
+    : rows.find((row) => row.isDefault);
+  return selected?.supportedReasoningEfforts?.map(({ reasoningEffort }) => reasoningEffort) ?? [];
+}
