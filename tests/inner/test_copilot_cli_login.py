@@ -129,14 +129,21 @@ def test_a_login_for_another_host_keeps_the_gh_cli_token(
     assert copilot_executor._ambient_github_token("acme.ghe.com") is None
 
 
-async def test_start_failure_without_token_or_login_says_to_run_copilot_login(
+@pytest.mark.parametrize("managed", [False, True])
+async def test_only_github_auth_failure_suggests_copilot_login(
     monkeypatch: pytest.MonkeyPatch,
+    managed: bool,
 ) -> None:
+    from omnigent.inner.copilot_provider import CopilotProvider
+
     _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError("not authenticated"))
-    events = [e async for e in CopilotExecutor().run_turn([_user("hi")], [], "")]
+    executor = CopilotExecutor()
+    if managed:
+        executor._managed_provider = CopilotProvider("https://api.example.com", "fixture-key")
+    events = [e async for e in executor.run_turn([_user("hi")], [], "")]
     errors = [e for e in events if isinstance(e, ExecutorError)]
-    assert errors and COPILOT_LOGIN_HINT in errors[0].message
-    assert "not authenticated" in errors[0].message
+    assert errors and "not authenticated" in errors[0].message
+    assert (COPILOT_LOGIN_HINT in errors[0].message) is not managed
 
 
 async def test_start_failure_with_a_token_keeps_the_original_error(

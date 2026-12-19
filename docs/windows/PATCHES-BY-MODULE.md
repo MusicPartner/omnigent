@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-427 patches on 162 upstream modules.
+429 patches on 162 upstream modules.
 
 ## `omnigent._platform`
 
@@ -579,6 +579,8 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_ambient_github_token` | `windows_misc.py` | use a `copilot login` session before the `gh` CLI token, in the Copilot CLI's order |
 | `_permission_policy_input` | `windows_misc.py` | name a Copilot shell request PowerShell on Windows |
 | `_normalize_copilot_write_path` | `windows_misc.py` | read backslashes in a Copilot write path as Windows separators |
+| `CopilotExecutor._session_model` | `copilot_sdk.py` | resolve the model on the selected route |
+| `CopilotExecutor._session_provider` | `copilot_sdk.py` | select SDK provider and client auth |
 | `_with_byok_provider` | `copilot_sdk.py` | route SDK sessions through the selected BYOK model |
 | `_image_attachments` | `copilot_sdk.py` | attach inline user images on send and cold replay |
 | `CopilotExecutor._decide_permission` | `copilot_sdk.py` | share policy decisions with the pre-tool hook and honor managed approvals |

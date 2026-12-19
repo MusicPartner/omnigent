@@ -189,7 +189,7 @@ def wrap_ensure_session(
             if (
                 not IS_WINDOWS
                 or getattr(self, "_github_token", None)
-                or getattr(self, "_provider_for", None)
+                or getattr(self, "_managed_provider", None)
                 or getattr(self, "_gateway", None)
             ):
                 raise

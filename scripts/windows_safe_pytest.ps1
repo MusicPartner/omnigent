@@ -100,6 +100,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/stores/test_fork_project_delete_unfiles.py',
     'tests/test_project_connections_copilot.py',
     'tests/server/routes/test_project_connections_copilot_api.py',
+    'tests/inner/test_copilot_cli_login.py',
     'tests/inner/test_copilot_provider.py',
     'tests/runner/test_harness_connection_delivery.py',
     'tests/inner/test_sdk_connection_handoff.py',
