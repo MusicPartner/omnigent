@@ -14,6 +14,8 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -43,9 +45,9 @@ _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 _COPILOT_CLI_MANUAL_HINT = (
     "install the GitHub Copilot CLI from https://github.com/github/copilot-cli"
 )
-# The server waits 420 s for a host.install_harness reply; the web install must
-# finish (or time out) well inside that, like the 300 s npm installer cap.
+# Both subprocesses must finish inside the server's 420 s reply window.
 _WEB_INSTALL_TIMEOUT_S = 300.0
+_WEB_RUNTIME_TIMEOUT_S = 100.0
 _WEB_INSTALL_LOCK = threading.Lock()
 
 
@@ -102,16 +104,11 @@ def fork_name_to_key() -> dict[str, str]:
 
 
 def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
-    """Report a configured Copilot CLI as ``binary-missing`` when its binary is not on PATH.
-
-    The ACP ``acp:<slug>`` readiness only checks that an agent is configured, so a
-    Copilot CLI row without the ``copilot`` binary would read as ready.
-
-    :param harnesses: The readiness map from ``configured_harness_map``.
-    :returns: The map, with the Copilot CLI row replaced when its binary is missing.
-    """
+    """Mark configured Copilot harnesses whose local runtime is missing."""
     if harnesses.get(COPILOT_CLI_KEY) is True and resolve_cli_binary(_COPILOT_CLI_BINARY) is None:
-        return {**harnesses, COPILOT_CLI_KEY: HARNESS_BINARY_MISSING}
+        harnesses = {**harnesses, COPILOT_CLI_KEY: HARNESS_BINARY_MISSING}
+    if harnesses.get(COPILOT_SDK_KEY) is True and not copilot_sdk_is_installed():
+        harnesses = {**harnesses, COPILOT_SDK_KEY: HARNESS_BINARY_MISSING}
     return harnesses
 
 
@@ -134,8 +131,15 @@ def fork_install_key(harness: str) -> str | None:
 
 
 def copilot_sdk_is_installed() -> bool:
-    """Return whether the Copilot SDK is installed; a legacy mixed install reports False."""
-    return copilot_sdk_installed()
+    """Check for a usable SDK and cached runtime without downloading anything."""
+    if not copilot_sdk_installed():
+        return False
+    try:
+        from copilot._cli_download import get_cached_cli_path
+
+        return get_cached_cli_path() is not None
+    except (ImportError, OSError):
+        return False
 
 
 def copilot_sdk_version() -> tuple[str | None, None]:
@@ -150,13 +154,10 @@ def copilot_sdk_version() -> tuple[str | None, None]:
 def install_copilot_sdk_for_host() -> HarnessInstallResult:
     """Install the Copilot SDK extra for a web install request.
 
-    A leftover legacy ``github-copilot-sdk`` refuses the install with the
-    uninstall instruction; this never removes it. The install ends before the
-    server stops waiting and skips the runtime download (the SDK fetches it on
-    the first turn); a second request while one runs is refused.
+    A legacy SDK is never removed. A concurrent install is refused while the
+    package and its runtime are being prepared.
 
-    :returns: ``HarnessInstallResult(True, None)`` once the SDK is importable,
-        otherwise ``(False, reason)``.
+    :returns: Success only when the SDK is present and its runtime is cached.
     """
     from omnigent.onboarding.harness_install import HarnessInstallResult
 
@@ -168,11 +169,27 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
     if not _WEB_INSTALL_LOCK.acquire(blocking=False):
         return HarnessInstallResult(False, "the Copilot SDK is already being installed")
     try:
-        installed = install_copilot_sdk(_WEB_INSTALL_TIMEOUT_S, cache_runtime=False)
+        if copilot_sdk_is_installed():
+            return HarnessInstallResult(True, None)
+        if not copilot_sdk_installed() and not install_copilot_sdk(
+            _WEB_INSTALL_TIMEOUT_S, cache_runtime=False
+        ):
+            return HarnessInstallResult(
+                False, "installing the Copilot SDK did not complete; see the host log"
+            )
+        # The SDK reuses its pinned cache unless --force is passed.
+        try:
+            subprocess.run(
+                [sys.executable, "-P", "-m", "copilot", "download-runtime"],
+                check=True,
+                timeout=_WEB_RUNTIME_TIMEOUT_S,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return HarnessInstallResult(
+                False, "preparing the Copilot runtime did not complete; see the host log"
+            )
+        if not copilot_sdk_is_installed():
+            return HarnessInstallResult(False, "the Copilot runtime is not cached")
+        return HarnessInstallResult(True, None)
     finally:
         _WEB_INSTALL_LOCK.release()
-    if installed:
-        return HarnessInstallResult(True, None)
-    return HarnessInstallResult(
-        False, "installing the Copilot SDK did not complete; see the host log"
-    )
