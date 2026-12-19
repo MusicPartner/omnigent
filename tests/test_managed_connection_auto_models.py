@@ -315,6 +315,8 @@ def test_codex_runs_the_sessions_pick_when_the_connection_offers_it() -> None:
     assert "model_context_window=400000" in codex_config_overrides(
         delivered, model_pick="gpt-6-astra"
     )
-    # A pick the connection does not offer Codex falls back to its Codex default.
-    assert 'model="gpt-6-luna"' in codex_config_overrides(delivered, model_pick="claude-haiku-5")
+    # A pick the connection does not list for Codex goes to the gateway unchanged.
+    assert 'model="claude-haiku-5"' in codex_config_overrides(
+        delivered, model_pick="claude-haiku-5"
+    )
     assert claude_env(delivered)["ANTHROPIC_MODEL"] == "claude-haiku-5"

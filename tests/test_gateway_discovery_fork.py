@@ -48,10 +48,8 @@ def test_archestra_wire_api_uses_azure_catalog_provider(
     assert model.wire_api == expected
 
 
-@pytest.mark.parametrize("restricted", [True, False])
+@pytest.mark.parametrize("restricted", [False, True])
 async def test_project_catalog_reaches_runner(db_uri: str, restricted: bool) -> None:
-    from dataclasses import replace
-
     import httpx
 
     from omnigent.gateway_discovery import gateway_policy_from_config
@@ -82,12 +80,12 @@ async def test_project_catalog_reaches_runner(db_uri: str, restricted: bool) -> 
             }
         ],
     }
-    if not restricted:
-        body["model_allowlists"] = []
+    if restricted:
+        body["model_allowlists"] = ["claude"]
     cid = service.create(body, user_id=owner, allow_shared=False).id
     connection = service.fill_auto_models(cid, user_id=owner)
     assert connection is not None
-    expected = ["claude-opus-5"] if restricted else ["claude-opus-5", "claude-haiku-5"]
+    expected = ["claude-opus-5"] if restricted else ["claude-haiku-5", "claude-opus-5"]
     view = connection.to_response()["effective_models"]
     assert [m["id"] for m in view["claude"]] == expected
     assert {m["id"] for m in view["codex"]} >= {"gpt-6-luna", "gpt-6-astra"}
@@ -97,10 +95,74 @@ async def test_project_catalog_reaches_runner(db_uri: str, restricted: bool) -> 
     assert payload is not None
     rows = [m for m in payload["models"] if "claude" in m["harnesses"]]
     assert [m["id"] for m in rows] == expected
-    assert rows[0]["display_name"] == "Primary" and not rows[0]["vision"]
-    assert rows[0]["context_window"] == 4096
+    opus = next(row for row in rows if row["id"] == "claude-opus-5")
+    assert opus["display_name"] == "Primary" and not opus["vision"]
+    assert opus["context_window"] == 4096
     assert gateway.calls == 1
-    assert replace(connection, catalog_at=0).effective_models() == connection.models
-    gateway.listed = {"data": [{"id": "claude-opus-5"}]}
+    gateway.listed = {"data": [{"id": "claude-haiku-5"}]}
     service.discover(cid, user_id=owner)
-    assert managed_model_ids(service, cid, user_id=owner, family="claude") == ["claude-opus-5"]
+    assert managed_model_ids(service, cid, user_id=owner, family="claude") == [
+        "claude-opus-5" if restricted else "claude-haiku-5"
+    ]
+
+
+@pytest.mark.parametrize("family", ["claude", "codex"])
+async def test_passthrough_uses_native_picker_and_runner_model(db_uri: str, family: str) -> None:
+    from omnigent.project_connection_models import project_model_options
+    from omnigent.runner.managed_connection_delivery import (
+        DeliveredConnection,
+        claude_model_for,
+        codex_config_overrides,
+    )
+    from tests.server.routes.test_fork_connection_passthrough import _with_gateway
+    from tests.server.test_managed_connection_broker import H1, World
+
+    world = World(db_uri)
+    _with_gateway(world.service, ["openai:gpt-6-luna", "anthropic:claude-haiku-5"])
+    owner = "owner"
+    cid = world.service.create(
+        {
+            "name": "Team",
+            "gateway_url": "https://gateway.example.com",
+            "backend": "archestra",
+            "api_key": "inference-key",
+            "passthrough_key": "passthrough-key",
+            "passthrough_families": [family],
+            "model_allowlists": [family],
+            "models": [{"id": "saved-model", "harnesses": [family]}],
+        },
+        user_id=owner,
+        allow_shared=False,
+    ).id
+    world.service.fill_auto_models(cid, user_id=owner)
+    config = {"connections": {family: {"source": "managed", "connection_id": cid}}}
+    native = [{"id": "native-model", "displayName": "Native model", "isDefault": True}]
+    assert (
+        project_model_options(
+            native,
+            project_config=config,
+            family=family,
+            managed_connections=world.service,
+            user_id=owner,
+        )
+        == native
+    )
+    session = world.session(owner, H1, world.project(owner, config), family=family)
+    payload = await world.ask(owner, cid, session)
+    assert payload is not None
+    assert payload["models"] == []
+    delivered = DeliveredConnection(
+        cid,
+        payload["base_url"],
+        payload["api_key"],
+        tuple(payload["models"]),
+        auth_mode=payload["auth_mode"],
+        openai_base_url=payload["openai_base_url"],
+    )
+    assert delivered.subscription
+    if family == "claude":
+        assert claude_model_for(delivered, "native-model") == "native-model"
+    else:
+        assert 'model="native-model"' in codex_config_overrides(
+            delivered, model_pick="native-model"
+        )

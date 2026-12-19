@@ -116,6 +116,25 @@ describe("ManagedConnectionsSettings", () => {
     expect(api.updateManagedConnection.mock.calls[1][1]).toMatchObject({ api_key: "sk-new-key" });
   });
 
+  it("does not limit legacy saved models until the harness switch is on", async () => {
+    const legacy = { ...CONNECTION, models: [{ id: "claude-opus-5", harnesses: ["claude"] }] };
+    api.listManagedConnections.mockResolvedValue([legacy]);
+    api.updateManagedConnection.mockResolvedValue(legacy);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const claude = screen.getByRole("switch", { name: "Limit Claude to selected models" });
+    expect(claude).not.toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: "Limit Codex to selected models" }),
+    ).not.toBeChecked();
+    fireEvent.click(claude);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+    expect(api.updateManagedConnection.mock.calls[0][1]).toMatchObject({
+      model_allowlists: ["claude"],
+    });
+  });
+
   it("offers the shared switch to admins only", async () => {
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));

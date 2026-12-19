@@ -282,10 +282,9 @@ export function ManagedConnectionModels({
             {canDiscover && (
               <>
                 <p className="text-muted-foreground text-sm">
-                  Models are chosen per harness. Discover lists what the gateway serves with the
-                  inference API key. Select the models each harness may use and pick its default. A
-                  harness using the inference API key with no models selected is offered every
-                  suitable model automatically when you save.
+                  Harnesses on the inference key offer all compatible gateway models by default.
+                  Discover refreshes that list. Select entries to override their details, or turn on
+                  the harness's limit to use only the selected models and their chosen default.
                 </p>
                 <Button
                   type="button"

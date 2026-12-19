@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
+import type { ManagedConnection } from "@/lib/connectionsApi";
 import {
   fetchAcpModelOptions,
   isPickerModelHarnessAgent,
@@ -39,6 +40,16 @@ describe("picker harness models", () => {
     expect(projectPickerModels(config, "claude", [])).toBeUndefined();
     expect(projectPickerModels(config, "codex", [])?.map((m) => m.id)).toEqual(["first", "second"]);
   });
+  it.each(["claude", "codex"] as const)("keeps the native %s catalog on passthrough", (family) => {
+    const config = { connections: { [family]: { source: "managed", connection_id: "team" } } };
+    const connection = {
+      id: "team",
+      passthrough_families: [family],
+      effective_models: { [family]: [{ id: "gateway-model" }] },
+    } as ManagedConnection;
+    expect(projectPickerModels(config, family, [connection]) ?? models).toBe(models);
+  });
+
   it("loads host models for built-in SDK and ACP harness entries only", () => {
     expect(pickerModelHarness(agent("copilot"))).toBe("copilot");
     expect(pickerModelHarness(agent("acp:copilot-cli"))).toBe("acp:copilot-cli");

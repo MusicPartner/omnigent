@@ -123,6 +123,7 @@ export function projectPickerModels(
       ? binding.models.map((id, index) => ({ id, model: id, isDefault: index === 0 }))
       : undefined;
   const connection = connections?.find((c) => c.id === binding.connectionId);
+  if (family !== "copilot" && connection?.passthrough_families?.includes(family)) return undefined;
   const rows = connection?.effective_models?.[family] ?? [];
   const defaultId = rows.find((m) => m.default)?.id ?? rows[0]?.id;
   return rows.map(({ id, display_name }) => ({
