@@ -23,3 +23,8 @@ export const FORK_ACP_DISPLAY_NAMES: Readonly<Record<string, string>> = {
 
 /** ACP agents that always have a row: an older host that doesn't report one shows it as such. */
 export const FORK_ACP_ALWAYS_IDS: readonly string[] = Object.keys(FORK_ACP_DISPLAY_NAMES);
+
+/** Effort ladders keyed by the ACP families advertised by the server. */
+export const FORK_ACP_EFFORT_LEVELS: Readonly<Record<string, readonly string[]>> = {
+  "copilot-acp": ["none", "low", "medium", "high", "xhigh", "max"],
+};
