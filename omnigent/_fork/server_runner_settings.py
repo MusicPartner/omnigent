@@ -66,7 +66,7 @@ SETTINGS: tuple[Setting, ...] = tuple(
         accept=setting.from_wire,
         runner_env=_runner_env(setting),
     )
-    for setting in registry.SETTINGS
+    for setting in registry.freeze()
 )
 
 _pending: OrderedDict[str, dict[str, object]] = OrderedDict()

@@ -64,6 +64,7 @@ _TOPICS = (
     "omnigent._fork.windows_harness_cli",
     "omnigent._fork.copilot_harness_install",
     "omnigent._fork.features_command",
+    "omnigent._fork.azure_devops_settings",
     "omnigent._fork.server_runner_settings",
     "omnigent._fork.central_settings.host",
     "omnigent._fork.signin_expiry",

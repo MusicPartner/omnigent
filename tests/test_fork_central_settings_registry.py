@@ -47,6 +47,16 @@ class _FakeRow:
     updated_at: str = ""
 
 
+def test_launch_snapshot_closes_registration() -> None:
+    from omnigent._fork import server_runner_settings
+
+    assert [item.key for item in server_runner_settings.SETTINGS] == [
+        item.name for item in registry.SETTINGS
+    ]
+    with pytest.raises(RuntimeError, match="already frozen"):
+        registry.register(registry.SETTINGS[0], index=0)
+
+
 def _all_on(_feature: Feature) -> bool:
     return True
 

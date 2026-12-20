@@ -7,7 +7,6 @@ Standard library and the feature-flag module only, so runners and hosts import i
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -36,11 +35,6 @@ def _resolve_enforced_or_local(central: Any, local: Any) -> Any:
 def _resolve_stricter_or_local(central: Any, local: Any) -> Any:
     """True is the stricter value: the host may tighten an enforced setting, never loosen it."""
     return local if central is None else bool(central or local)
-
-
-def _resolve_union(central: Any, local: Any) -> Any:
-    """The enforced host list joins the host's own list."""
-    return tuple(dict.fromkeys((*local, *central))) if central is not None else local
 
 
 @dataclass(frozen=True)
@@ -82,50 +76,27 @@ class CentralSetting:
 
     def normalize(self, value: object) -> Any:
         """Return *value* in its stored form, or raise ``ValueError`` when it is not allowed."""
-        if self.value_type == "bool":
-            if not isinstance(value, bool):
-                raise ValueError(f"{self.name} must be true or false, not {value!r}")
-            normalized: Any = value
-        else:
-            from omnigent.git_providers.azure_devops_server_config import split_entries
-
-            if not isinstance(value, (list, tuple, str)):
-                raise ValueError(f"{self.name} must be a list of host entries, not {value!r}")
-            normalized = split_entries(value)
-        if self.allowed_values is not None and normalized not in self.allowed_values:
+        if not isinstance(value, bool):
+            raise ValueError(f"{self.name} must be true or false, not {value!r}")
+        if self.allowed_values is not None and value not in self.allowed_values:
             raise ValueError(f"{self.name} must be one of {list(self.allowed_values)!r}")
-        return normalized
+        return value
 
     def to_wire(self, value: Any) -> Any:
-        """The launch-frame value: a bool as is, a host list as the server stamp object."""
-        if self.value_type == "bool":
-            return value
-        return {"enabled": True, "hosts": list(value)}
+        """The launch-frame value."""
+        return value
 
     def from_wire(self, raw: object) -> Any:
         """The stored value of a launch-frame value, or ``None`` when it is malformed."""
-        if self.value_type == "bool":
-            return raw if isinstance(raw, bool) else None
-        from omnigent.git_providers.azure_devops_server_config import split_entries
-
-        if not isinstance(raw, dict) or raw.get("enabled") is not True:
-            return None
-        return split_entries(raw.get("hosts"))
+        return raw if isinstance(raw, bool) else None
 
     def env_text(self, value: Any) -> str:
         """The runner environment form of an enforced value."""
-        if self.value_type == "bool":
-            return "1" if value else "0"
-        return json.dumps(self.to_wire(value))
+        return "1" if value else "0"
 
     def from_env(self, text: str) -> Any:
         """The value of a runner environment entry, or ``None`` when it is not a valid form."""
-        if self.value_type == "bool":
-            return {"1": True, "0": False}.get(text)
-        try:
-            return self.from_wire(json.loads(text))
-        except ValueError:
-            return None
+        return {"1": True, "0": False}.get(text)
 
 
 SETTINGS: tuple[CentralSetting, ...] = (
@@ -172,27 +143,6 @@ SETTINGS: tuple[CentralSetting, ...] = (
         resolve=_resolve_enforced_or_local,
     ),
     CentralSetting(
-        name="azure_devops_server",
-        title="Azure DevOps Server hosts",
-        description=(
-            "On-premises Azure DevOps Server hosts that every runner recognizes, added to each "
-            "host's own list."
-        ),
-        feature=Feature.AZURE_DEVOPS_SERVER,
-        value_type="string_list",
-        modes=MODES,
-        default_value=(),
-        allowed_values=None,
-        stricter_locally=False,
-        applies=APPLIES_NEW_SESSIONS,
-        capability=CAP_AZURE_DEVOPS_SERVER,
-        host_delivered=True,
-        env_var="OMNIGENT_SERVER_AZURE_DEVOPS_SERVER",
-        pin_config=("azure_devops", "server_hosts"),
-        pin_env_var="OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
-        resolve=_resolve_union,
-    ),
-    CentralSetting(
         name="credentials_fail_closed",
         title="Fail closed on unreadable credentials",
         description=(
@@ -233,15 +183,32 @@ SETTINGS: tuple[CentralSetting, ...] = (
     ),
 )
 
-_BY_NAME: dict[str, CentralSetting] = {setting.name: setting for setting in SETTINGS}
+_BY_NAME: dict[str, CentralSetting] = {}
+
+
+def register(setting: CentralSetting, *, index: int) -> None:
+    """Topics register before the first lookup or runner delivery snapshot."""
+    global SETTINGS
+    if _BY_NAME:
+        raise RuntimeError("central settings already frozen")
+    SETTINGS = (*SETTINGS[:index], setting, *SETTINGS[index:])
+
+
+def freeze() -> tuple[CentralSetting, ...]:
+    """Index the final Admin order for host and runner delivery."""
+    if not _BY_NAME:
+        _BY_NAME.update((setting.name, setting) for setting in SETTINGS)
+    return SETTINGS
 
 
 def setting_named(name: str) -> CentralSetting | None:
     """The setting called *name*, or ``None``."""
+    freeze()
     return _BY_NAME.get(name)
 
 
 def effective_value(name: str, local: Any, central: Any) -> Any:
     """The effective value of setting *name*, given its enforced *central* value or ``None``."""
+    freeze()
     setting = _BY_NAME[name]
     return setting.resolve(central, local)
