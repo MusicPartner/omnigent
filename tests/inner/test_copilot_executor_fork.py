@@ -208,3 +208,11 @@ async def test_session_close_mid_turn_is_logged_at_info_without_traceback(
     (record,) = await _run_aborted_turn(monkeypatch, caplog, "close")
     assert record.levelno == logging.INFO
     assert record.exc_info is None
+
+
+def test_send_bound_never_cuts_an_active_turn() -> None:
+    """The runtime ends wedged turns; Copilot's own wait must outlast its absolute ceiling."""
+    from omnigent.inner import copilot_executor
+    from omnigent.runtime.harnesses import _scaffold
+
+    assert copilot_executor._SEND_TIMEOUT_S > _scaffold._TURN_ABSOLUTE_TIMEOUT_S

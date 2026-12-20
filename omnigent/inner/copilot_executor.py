@@ -140,10 +140,10 @@ COPILOT_HOST_ENV_VAR = "COPILOT_GH_HOST"
 _AMBIENT_HOST = os.environ.get(COPILOT_HOST_ENV_VAR) or None
 
 # Upper bound (seconds) on one ``send_and_wait``. The SDK default is 60s, far
-# too short for an agentic turn (sub-agent dispatches, long tool calls), so we
-# pass a generous finite bound: a wedged turn surfaces a timeout error instead
-# of hanging forever. The runner enforces its own per-turn timeout on top.
-_SEND_TIMEOUT_S = 3600.0
+# too short for an agentic turn (sub-agent dispatches, long tool calls). The
+# runtime's per-turn idle watchdog ends wedged turns and lets active ones run
+# (``runtime/harnesses/_scaffold.py``), so this bound must not cut an active turn.
+_SEND_TIMEOUT_S = 7 * 24 * 3600.0
 
 
 # Bound on one run of the gateway's bearer-token command.
