@@ -18,7 +18,7 @@ def test_explicit_sdk_install(monkeypatch, case):
     calls = []
     timeouts = []
     package = ["install-example-extra"]
-    runtime = [sys.executable, "-P", "-m", "copilot", "download-runtime"]
+    runtime = install._RUNTIME_COMMAND
 
     from omnigent.server.routes.hosts import _INSTALL_HARNESS_TIMEOUT_S
 
