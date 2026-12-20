@@ -55,7 +55,7 @@ register(
         _EXECUTOR,
         "AcpExecutor._respond_to_agent_request",
         _assisted("wrap_response"),
-        "feee0e85d4630b9e",
+        "9c8b798807a71527",
         "reject residual assisted permission requests once",
     )
 )
@@ -109,7 +109,7 @@ register(
         _EXECUTOR,
         "AcpExecutor._decide_permission",
         _decide_permission,
-        "61e72a6ceda6f709",
+        "87da481aea95c6d6",
         "name a hook-forced Copilot request plainly and let policy settle read-only calls",
     )
 )

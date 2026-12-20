@@ -114,7 +114,7 @@ for Claude working-status acceptance and kill-switch verification.
 
 ## Unattended sessions
 
-`unattended_sessions` is a default-off release flag (review 0.33.0). Users can select `manual` or `assisted` for Copilot SDK and Copilot CLI (assisted requires CLI 1.0.105 or later). In user-created top-level sessions, Claude `auto`, Codex `approve-for-me` and Copilot `assisted` reject policy ASK with feedback and a session event. Manual review, managed approvals, agent-created sessions and Factory roles keep their gates. DENY still blocks. Turning the flag off restores cards at the next ASK without changing running harness modes. Older servers reject unsupported modes and older runners ignore the selection. No polling or extra database queries.
+`unattended_sessions` is a default-off release flag (review 0.33.0). Users can select `manual` or `assisted` for Claude SDK, Codex SDK, `acp:<slug>` agents and Copilot SDK (Copilot CLI assisted requires CLI 1.0.105 or later). In user-created top-level sessions, Claude native `auto`, Codex native `approve-for-me` and explicit `assisted` reject policy ASK with feedback and a session event. For non-Copilot SDK and ACP sessions this choice only controls policy review; it leaves sandboxing and the harness's own permission prompts unchanged. Manual review, managed approvals, agent-created sessions and Factory roles keep their gates. DENY still blocks. Turning the flag off restores cards at the next ASK without changing running harness modes. Older servers reject unsupported modes and older runners ignore the selection. No polling or extra database queries.
 
 ## Rollout and rollback
 

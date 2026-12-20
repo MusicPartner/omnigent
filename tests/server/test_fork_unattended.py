@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from omnigent._fork.unattended import COPILOT, LABEL, copilot_env
+from omnigent._fork.unattended import COPILOT, LABEL, MODE, copilot_env
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers
 from omnigent.server.routes.sessions import routes_hooks
@@ -18,8 +18,14 @@ from tests.server.helpers import create_test_agent, policy_tool_call_request
     [
         ("claude-native", "auto"),
         ("codex-native", "approve-for-me"),
+        ("claude-sdk", "assisted"),
+        ("codex", "assisted"),
+        ("acp:example", "assisted"),
         ("copilot", "assisted"),
         ("acp:copilot-cli", "assisted"),
+        ("claude-sdk", None),
+        ("codex", None),
+        ("acp:example", None),
         ("copilot", "manual"),
         ("acp:copilot-cli", "manual"),
     ],
@@ -29,15 +35,17 @@ async def test_unattended_review(
     policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     harness: str,
-    mode: str,
+    mode: str | None,
 ) -> None:
     client, app = policy_client, policy_app
     agent = await create_test_agent(
         client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
-    body = {"agent_id": agent["id"], "permission_mode": mode}
+    body = {"agent_id": agent["id"]}
+    if mode:
+        body["permission_mode"] = mode
     off = await client.post("/v1/sessions", json=body)
-    if harness in COPILOT:
+    if mode in ("manual", "assisted"):
         assert off.status_code == 400
     else:
         assert LABEL not in off.raise_for_status().json()["labels"]
@@ -45,22 +53,25 @@ async def test_unattended_review(
     excluded = await client.post(
         "/v1/sessions", json={**body, "parent_session_id": agent["_session_id"]}
     )
-    if harness in COPILOT:
+    if mode in ("manual", "assisted"):
         assert excluded.status_code == 400
     else:
         assert LABEL not in excluded.raise_for_status().json()["labels"]
-    forged = await client.post("/v1/sessions", json={**body, "labels": {LABEL: harness}})
-    assert forged.status_code == 400
+    for key, value in [(LABEL, harness), (MODE, "assisted")]:
+        forged = await client.post("/v1/sessions", json={**body, "labels": {key: value}})
+        assert forged.status_code == 400
     created = await client.post("/v1/sessions", json=body)
     assert created.is_success, created.text
     session = created.json()
-    assert session["labels"][LABEL] == harness
+    assert session["labels"].get(LABEL) == (harness if mode else None)
     if harness in COPILOT:
         target = COPILOT[harness]
         assert copilot_env(session["labels"], target, {}) == {
             f"HARNESS_{target.upper()}_PERMISSION_MODE": mode
         }
         assert copilot_env(session["labels"], "other", {}) == {}
+    else:
+        assert copilot_env(session["labels"], "acp", {}) == {}
     path = f"/v1/sessions/{session['id']}/policies"
     policy = await client.post(
         path,
@@ -76,7 +87,7 @@ async def test_unattended_review(
     stream = Mock()
     monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
     monkeypatch.setattr(helpers, "session_stream", stream)
-    if mode == "manual":
+    if mode in (None, "manual"):
         await client.post(
             f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
         )
@@ -96,11 +107,28 @@ async def test_unattended_review(
             event = stream.publish.call_args.args[1]
             assert (event["tool"], event["kind"], event["mode"]) == ("PowerShell", kind, mode)
             assert verdict["reason"] in event["reason"]
+            assert verdict.get("data") == (
+                {"unattended_rejection": True} if harness == "acp:example" else None
+            )
             assert ("rewrite the command in a checkable form" in verdict["reason"]) == (
                 kind == "unanalysable"
             )
         else:
             assert "irreversible" in verdict["reason"]
+    stream.reset_mock()
+    mcp = await client.post(
+        f"/v1/sessions/{session['id']}/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "id": 1,
+            "params": {"name": "PowerShell", "arguments": {"command": "& $tool"}},
+        },
+    )
+    error = mcp.raise_for_status().json()["error"]
+    assert "rewrite the command" in error["message"]
+    assert stream.publish.call_args.args[1]["type"] == "response.policy_denied"
+    assert error["message"] in stream.publish.call_args.args[1]["reason"]
     app.state.feature_flags = resolve_feature_flags({})
     await client.post(
         f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
@@ -108,16 +136,18 @@ async def test_unattended_review(
     gate.assert_awaited_once()
 
 
+@pytest.mark.parametrize("harness", ["copilot", "claude-sdk", "codex", "acp:example"])
 async def test_refuse_unrestricted_modes(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
 ) -> None:
     policy_app.state.feature_flags = resolve_feature_flags(
         {"OMNIGENT_FEATURES": "unattended_sessions"}
     )
     agent = await create_test_agent(
-        policy_client, executor={"type": "omnigent", "config": {"harness": "copilot"}}
+        policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
     for extra in [
+        {"permission_mode": "assisted", "terminal_launch_args": ["--yolo"]},
         *(
             {"permission_mode": mode}
             for mode in ("allow-all", "bypassPermissions", "dontAsk", "full-access")

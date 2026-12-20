@@ -60,7 +60,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
 from omnigent.debug_logging import debug_event
-from omnigent.inner import _proc
+from omnigent.inner import _proc, acp_assisted
 from omnigent.inner._acp_metadata import _META_INPUT_ITEM_ID
 from omnigent.inner._acp_omnigent_mcp import OmnigentAcpMcp
 from omnigent.inner.acp_extension import NO_ACP_EXTENSION, AcpExtension
@@ -1106,7 +1106,7 @@ class AcpExecutor(Executor):
         try:
             if method == _AGENT_REQUEST_REQUEST_PERMISSION:
                 allow, option_id = await self._decide_permission(params)
-                result = self._permission_outcome(params, allow=allow, option_id=option_id)
+                result = acp_assisted.permission_result(self, params, allow, option_id)
             elif method == "fs/read_text_file" and self._fs_delegation:
                 result = await self._handle_fs_read(params)
             elif method == "fs/write_text_file" and self._fs_delegation:
@@ -1327,7 +1327,7 @@ class AcpExecutor(Executor):
                 verdict = await policy_eval(
                     "PHASE_TOOL_CALL", {"name": tool_name, "arguments": tool_input}
                 )
-                action = getattr(verdict, "action", None)
+                action = acp_assisted.permission_action(params, verdict)
             except Exception as exc:  # noqa: BLE001 — fail open to elicitation
                 logger.warning("acp TOOL_CALL policy eval failed for %s: %s", tool_name, exc)
                 action = None

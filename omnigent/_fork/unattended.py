@@ -14,7 +14,14 @@ if TYPE_CHECKING:
 
 LABEL = "omnigent.unattended_harness"
 COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
+# Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
+
+
+def _has_review_picker(harness: str) -> bool:
+    return harness in ("copilot", "claude-sdk", "codex") or (
+        harness.startswith("acp:") and len(harness) > 4
+    )
 
 
 def copilot_env(
@@ -38,7 +45,7 @@ def review_labels(
     args: list[str] | None,
     labels: Mapping[str, str],
 ) -> dict[str, str]:
-    """Retain the ACP slug lost during canonicalization; never infer a Copilot mode."""
+    """Keep the ACP slug and require explicit review selection outside native sessions."""
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.server.scheduled.fire import launch_args_skip_approval
     from omnigent.server.scheduled.harness_settings import CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY
@@ -55,7 +62,7 @@ def review_labels(
         return {LABEL: harness}
     if harness == "acp":
         harness = raw_harness
-    if harness in COPILOT and mode in ("manual", "assisted"):
+    if harness and _has_review_picker(harness) and mode in ("manual", "assisted"):
         if args is not None:
             raise OmnigentError(
                 "Choose permission_mode without terminal_launch_args", code=ErrorCode.INVALID_INPUT
@@ -89,6 +96,14 @@ register(
 )
 
 
+def denial_body(session: Conversation, feedback: str) -> dict[str, object]:
+    body: dict[str, object] = {"result": "POLICY_ACTION_DENY", "reason": feedback}
+    harness = session.labels[LABEL]
+    if harness.startswith("acp:") and harness not in COPILOT:
+        body["data"] = {"unattended_rejection": True}
+    return body
+
+
 def reject_ask(
     flags: FeatureFlags, session: Conversation, tool: str, result: PolicyResult, phase: str
 ) -> str | None:
@@ -104,7 +119,7 @@ def reject_ask(
 
     permission_mode = (
         session.labels.get(MODE)
-        if harness in COPILOT
+        if _has_review_picker(harness)
         else session_permission_mode(session, harness)
     )
     if permission_mode not in ("auto", "assisted", "approve-for-me"):

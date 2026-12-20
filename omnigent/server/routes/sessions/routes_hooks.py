@@ -1255,7 +1255,7 @@ def register_hooks_routes(
                         Phase.LLM_REQUEST,
                         Phase.REQUEST,
                     ):
-                        from omnigent._fork.unattended import reject_ask
+                        from omnigent._fork.unattended import denial_body, reject_ask
 
                         if feedback := reject_ask(
                             request.app.state.feature_flags,
@@ -1265,9 +1265,7 @@ def register_hooks_routes(
                             phase.value,
                         ):
                             return Response(
-                                content=json.dumps(
-                                    {"result": "POLICY_ACTION_DENY", "reason": feedback}
-                                ),
+                                content=json.dumps(denial_body(conv, feedback)),
                                 media_type="application/json",
                             )
                         try:

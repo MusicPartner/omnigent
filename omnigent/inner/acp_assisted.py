@@ -1,4 +1,4 @@
-"""Copilot ACP: check policy before the CLI's own permission decision."""
+"""ACP assisted review and Copilot CLI permission controls."""
 
 from __future__ import annotations
 
@@ -8,10 +8,14 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from omnigent.inner.acp_copilot_policy_hook import HookUnavailableError, is_copilot_command
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
+
+if TYPE_CHECKING:
+    from omnigent.inner.acp_executor import AcpExecutor
+    from omnigent.runtime.harnesses._scaffold import PolicyVerdictPayload
 
 
 def selected(executor: Any) -> str | None:
@@ -154,6 +158,36 @@ def wrap_rpc(original: Callable) -> Callable:
     return rpc
 
 
+# Local to one request; a JSON key from the agent cannot impersonate it.
+_FEEDBACK = object()
+
+
+def permission_action(params: dict, verdict: PolicyVerdictPayload) -> str | None:
+    action = getattr(verdict, "action", None)
+    if action == "POLICY_ACTION_DENY" and getattr(verdict, "data", None) == {
+        "unattended_rejection": True
+    }:
+        params[_FEEDBACK] = verdict.reason
+    return action
+
+
+def reject_once(executor: AcpExecutor, params: dict) -> dict:
+    options = [
+        o
+        for o in params.get("options") or []
+        if isinstance(o, dict) and o.get("kind") == "reject_once" and o.get("optionId")
+    ]
+    return executor._permission_outcome({"options": options}, allow=False)
+
+
+def permission_result(
+    executor: AcpExecutor, params: dict, allow: bool, option_id: str | None
+) -> dict:
+    if feedback := params.pop(_FEEDBACK, None):
+        return {**reject_once(executor, params), "_meta": {"ai.omnigent/policyFeedback": feedback}}
+    return executor._permission_outcome(params, allow=allow, option_id=option_id)
+
+
 def wrap_response(original: Callable) -> Callable:
     @functools.wraps(original)
     async def respond(self: Any, request: dict) -> None:
@@ -161,13 +195,7 @@ def wrap_response(original: Callable) -> Callable:
             await original(self, request)
             return
         # The judge has deferred to a human. Never turn that into an approval.
-        options = (request.get("params") or {}).get("options") or []
-        once = [
-            o
-            for o in options
-            if isinstance(o, dict) and o.get("kind") == "reject_once" and o.get("optionId")
-        ]
-        result = self._permission_outcome({"options": once}, allow=False)
+        result = reject_once(self, request.get("params") or {})
         await self._send({"jsonrpc": "2.0", "id": request["id"], "result": result})
 
     return respond

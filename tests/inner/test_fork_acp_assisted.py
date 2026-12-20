@@ -1,4 +1,4 @@
-"""Copilot ACP policy review without launching a CLI or server."""
+"""ACP policy review without launching a CLI or server."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -103,8 +103,16 @@ async def test_missing_assisted_support_stops() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("once", [True, False])
-async def test_residual_permission_never_grants_or_errors(once: bool) -> None:
-    ex = executor()
+@pytest.mark.parametrize("generic", [True, False])
+async def test_residual_permission_never_grants_or_errors(once: bool, generic: bool) -> None:
+    ex = AcpExecutor(AcpAgentConfig(command="example")) if generic else executor()
+    ex._elicitation_handler = AsyncMock(return_value=True)
+    feedback = "Please rewrite the command in a checkable form."
+    ex._policy_evaluator = AsyncMock(
+        return_value=SimpleNamespace(
+            action="POLICY_ACTION_DENY", reason=feedback, data={"unattended_rejection": True}
+        )
+    )
     ex._send = AsyncMock()
     options = [
         {"kind": "allow_once", "optionId": "yes"},
@@ -116,4 +124,8 @@ async def test_residual_permission_never_grants_or_errors(once: bool) -> None:
         {"method": "session/request_permission", "id": 0, "params": {"options": options}}
     )
     outcome = {"outcome": "selected", "optionId": "no"} if once else {"outcome": "cancelled"}
-    ex._send.assert_awaited_once_with({"jsonrpc": "2.0", "id": 0, "result": {"outcome": outcome}})
+    result = {"outcome": outcome}
+    if generic:
+        result["_meta"] = {"ai.omnigent/policyFeedback": feedback}
+    ex._send.assert_awaited_once_with({"jsonrpc": "2.0", "id": 0, "result": result})
+    ex._elicitation_handler.assert_not_awaited()

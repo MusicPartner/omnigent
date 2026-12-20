@@ -16,32 +16,42 @@ function Picker({ harness, info = enabled }: { harness: string; info?: ServerInf
   );
 }
 
-describe("Copilot launch permissions", () => {
-  it.each(["copilot", "acp:copilot-cli"])("selects assisted explicitly for %s", (harness) => {
-    const { rerender } = render(<Picker harness={harness} />);
-    expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"manual"}');
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Permission mode: Manual" }), {
-      button: 0,
-    });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Assisted" }));
-    expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"assisted"}');
-    rerender(<Picker harness={harness === "copilot" ? "acp:copilot-cli" : "copilot"} />);
-    expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"manual"}');
-    rerender(<Picker harness="codex-native" />);
-    expect(screen.getByRole("status").textContent).toBe("{}");
-  });
+describe("Session launch permissions", () => {
+  it.each(["copilot", "acp:copilot-cli", "claude-sdk", "codex", "acp:example"])(
+    "selects assisted explicitly for %s",
+    (harness) => {
+      const { rerender } = render(<Picker harness={harness} />);
+      const manual =
+        harness === "copilot" || harness === "acp:copilot-cli" ? { permission_mode: "manual" } : {};
+      expect(screen.getByRole("status").textContent).toBe(JSON.stringify(manual));
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Permission mode: Manual" }), {
+        button: 0,
+      });
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Assisted" }));
+      expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"assisted"}');
+      rerender(<Picker harness={harness === "copilot" ? "acp:copilot-cli" : "copilot"} />);
+      expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"manual"}');
+      for (const unsupported of ["codex-native", "acp", "acp:", "other"]) {
+        rerender(<Picker harness={unsupported} />);
+        expect(screen.getByRole("status").textContent).toBe("{}");
+      }
+    },
+  );
 
-  it("omits the picker and field until advertised and on live disable", () => {
-    const { rerender } = render(<Picker harness="copilot" info="loading" />);
-    for (const info of [
-      FALLBACK_SERVER_INFO,
-      { ...enabled, features: { unattended_sessions: false } },
-    ]) {
-      rerender(<Picker harness="copilot" />);
-      expect(screen.getByRole("button")).toBeEnabled();
-      rerender(<Picker harness="copilot" info={info} />);
-      expect(screen.queryByRole("button")).toBeNull();
-      expect(screen.getByRole("status").textContent).toBe("{}");
-    }
-  });
+  it.each(["copilot", "claude-sdk", "codex", "acp:example"])(
+    "hides %s until advertised and on live disable",
+    (harness) => {
+      const { rerender } = render(<Picker harness={harness} info="loading" />);
+      for (const info of [
+        FALLBACK_SERVER_INFO,
+        { ...enabled, features: { unattended_sessions: false } },
+      ]) {
+        rerender(<Picker harness={harness} />);
+        expect(screen.getByRole("button")).toBeEnabled();
+        rerender(<Picker harness={harness} info={info} />);
+        expect(screen.queryByRole("button")).toBeNull();
+        expect(screen.getByRole("status").textContent).toBe("{}");
+      }
+    },
+  );
 });

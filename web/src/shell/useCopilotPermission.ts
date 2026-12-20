@@ -14,15 +14,23 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
   } | null>(null);
   if (
     !harness ||
-    !isCopilotAccountHarness(harness) ||
-    !isFeatureEnabled(info, "unattended_sessions")
+    !isFeatureEnabled(info, "unattended_sessions") ||
+    !(
+      isCopilotAccountHarness(harness) ||
+      harness === "claude-sdk" ||
+      harness === "codex" ||
+      (harness.startsWith("acp:") && harness.length > 4)
+    )
   ) {
     return null;
   }
 
   const option = selection?.harness === harness ? selection.option : OPTIONS[0];
   return {
-    createFields: { permission_mode: option.value },
+    createFields:
+      option.value === "manual" && !isCopilotAccountHarness(harness)
+        ? {}
+        : { permission_mode: option.value },
     picker: {
       harness,
       label: "Permission mode",
