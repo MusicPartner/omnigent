@@ -1,4 +1,5 @@
 // Fork: the Azure DevOps trigger's WIQL, flag gate, MCP matching and prompt wording.
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
 import {
@@ -6,6 +7,8 @@ import {
   azureDevOpsMcpService,
   compileAzureDevOpsWiql,
   offeredTriggerSources,
+  useOfferedAutomationTemplates,
+  useOfferedTriggerTypes,
 } from "./azureDevOpsTrigger";
 import {
   decodeTriggerPrompt,
@@ -54,6 +57,21 @@ describe("offeredTriggerSources", () => {
     expect(offeredTriggerSources(ALL_TRIGGER_SOURCES, "loading", "azure_devops")).toContain(
       "azure_devops",
     );
+  });
+
+  it("hides disabled templates but keeps the edited source without a schedule option", () => {
+    const gallery = renderHook(() =>
+      useOfferedAutomationTemplates([{ id: "azure_devops" }, { id: "jira" }]),
+    );
+    expect(gallery.result.current).toEqual([{ id: "jira" }]);
+    const dialog = renderHook(
+      (edited: "azure_devops" | null) =>
+        useOfferedTriggerTypes(["schedule", "azure_devops", "jira"], edited),
+      { initialProps: null as "azure_devops" | null },
+    );
+    expect(dialog.result.current).toEqual(["schedule", "jira"]);
+    dialog.rerender("azure_devops");
+    expect(dialog.result.current).toEqual(["azure_devops", "jira"]);
   });
 
   it("offers the upstream sources unchanged with the flag off", () => {

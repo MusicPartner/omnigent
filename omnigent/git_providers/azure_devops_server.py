@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import quote
+from typing import TYPE_CHECKING
+from urllib.parse import quote, urlsplit
 
-from omnigent.git_providers import Instances
+from omnigent.git_providers import EnvInstances, Instances, ParsedPullRequest
 from omnigent.git_providers.azure_devops_server_config import server_stamp
 from omnigent.git_providers.gitlab import instance_authority
+
+if TYPE_CHECKING:
+    from omnigent.git_providers.azure_devops import AzureRepo
 
 PROVIDER_ID = "azure_devops"
 # Azure DevOps Services hosts are never Server hosts.
@@ -146,3 +150,64 @@ def pr_url(base_url: str, collection: str, project: str, repo: str, number: int)
     """Return the canonical, lower-cased web URL of a Server pull request."""
     names = [quote(name.lower(), safe="") for name in (collection, project, repo)]
     return f"{base_url}/{names[0]}/{names[1]}/_git/{names[2]}/pullrequest/{number}"
+
+
+def configured_server(host: str, instances: Instances | None = None) -> ServerHost | None:
+    """Match a configured authority using the caller's instances or the runner environment."""
+    return find_server(server_hosts(EnvInstances() if instances is None else instances), host)
+
+
+def server_remote(url: str, servers: tuple[ServerHost, ...]) -> AzureRepo | None:
+    """Parse an HTTPS, ``ssh://``, or scp-style remote of a configured Server, or ``None``."""
+    from omnigent.git_providers.azure_devops import _SCP_REMOTE, AzureRepo, _remote_path, _segments
+
+    candidate = url.strip()
+    scp = _SCP_REMOTE.match(candidate)
+    try:
+        if scp is not None:
+            host, path, scheme = scp["host"], scp["path"], "ssh"
+        else:
+            parts = urlsplit(candidate)
+            host = parts.hostname or ""
+            path, scheme = parts.path, parts.scheme
+            if parts.query or parts.fragment or scheme not in {"https", "ssh"}:
+                return None
+            if scheme == "https":
+                host = parts.netloc.rpartition("@")[2]
+    except ValueError:
+        return None
+    server = find_server(servers, host)
+    segments = _segments(_remote_path(path))
+    if server is None or segments is None:
+        return None
+    located = repo_from_segments(server, segments)
+    return None if located is None else AzureRepo(*located, base_url=server.base_url)
+
+
+def repo_pr_url(repo: AzureRepo, pr_id: int) -> str:
+    """Return the canonical PR URL of *repo*, on its Server when it has one."""
+    from omnigent.git_providers.azure_devops import canonical_pr_url
+
+    if repo.base_url is None:
+        return canonical_pr_url(repo.org, repo.project, repo.repo, pr_id)
+    return pr_url(repo.base_url, repo.org, repo.project, repo.repo, pr_id)
+
+
+def server_pull_request(
+    server: ServerHost, repo_path: list[str], number: str
+) -> ParsedPullRequest | None:
+    """Normalize a PR on a configured Server; the identity is ``collection/project/repo``."""
+    located = repo_from_segments(server, repo_path)
+    try:
+        pr_id = int(number)
+    except ValueError:
+        return None
+    if located is None:
+        return None
+    return ParsedPullRequest(
+        provider=PROVIDER_ID,
+        host=server.authority,
+        repository="/".join(located).lower(),
+        number=pr_id,
+        url=pr_url(server.base_url, *located, pr_id),
+    )

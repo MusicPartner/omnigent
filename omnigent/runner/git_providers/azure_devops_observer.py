@@ -17,7 +17,6 @@ from omnigent.git_providers.azure_devops import (
     parse_azure_devops_remote,
     repo_pr_url,
 )
-from omnigent.git_providers.azure_devops_server import find_server, server_hosts
 from omnigent.runner.git_providers import ShellPrOp, ShellSegment
 from omnigent.runner.session_prs import PullRequestRef
 
@@ -144,18 +143,6 @@ def _org_url(api_url: str) -> str | None:
     segments = parts.path.split("/")[1:]
     if parts.scheme != "https" or "_apis" not in segments:
         return None
-    server = find_server(server_hosts(EnvInstances()), parts.netloc)
-    if server is not None:
-        # On Server, the prefix and the collection come first; a project id may follow.
-        before = segments[: segments.index("_apis")]
-        prefix = server.prefix.split("/") if server.prefix else []
-        if (
-            len(before) <= len(prefix)
-            or [s.lower() for s in before[: len(prefix)]] != prefix
-            or not before[len(prefix)]
-        ):
-            return None
-        return f"{server.base_url}/{before[len(prefix)]}"
     if host == "dev.azure.com":
         # The organization is the first path segment, before ``_apis``.
         if not segments[0] or segments.index("_apis") == 0:

@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-432 patches on 162 upstream modules.
+441 patches on 165 upstream modules.
 
 ## `omnigent._platform`
 
@@ -78,6 +78,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `save_global_config` | `windows_atomic_writes.py` | retry the atomic state replace while another process holds the file open |
+
+## `omnigent.git_providers.azure_devops`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `parse_azure_devops_remote` | `azure_devops_server.py` | recognize remotes on explicitly configured servers |
+| `AzureDevOpsProvider.matches_host` | `azure_devops_server.py` | claim configured server hosts |
 
 ## `omnigent.harnesses.antigravity_native.bridge`
 
@@ -865,6 +872,13 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `_build_spawn_env_from_spec` | `harness_connections.py` | hand a routed Copilot session's harness its managed connection as a BYOK provider |
 | `forget_session_routing_class` | `harness_connections.py` | drop a closed session's Copilot connection |
 
+## `omnigent.runner.azure_devops_client`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `AzureDevOpsClient.__init__` | `azure_devops_server.py` | bind a server client to its PAT and collection origin |
+| `AzureDevOpsClient._send` | `azure_devops_server.py` | select the server's REST and preview versions |
+
 ## `omnigent.runner.content_search`
 
 | Name | Topic | Reason |
@@ -892,12 +906,16 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `_reference_repo` | `azure_devops_server.py` | resolve PR references only on known hosts |
+| `_evaluation_runs` | `azure_devops_server.py` | link build results to the repository server |
+| `AzureDevOpsPullRequests._client` | `azure_devops_server.py` | use the repository server and its configured API version |
 | `_token` | `azure_devops_cli_login.py` | use the PAT az devops login stored, for its organization or allowed hosts only |
 
 ## `omnigent.runner.git_providers.azure_devops_observer`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `_org_url` | `azure_devops_server.py` | recognize server collections in REST URLs |
 | `mcp_prs` | `azure_devops_mcp.py` | recognize Azure DevOps pull requests in MCP calls by argument and result shape |
 
 ## `omnigent.runner.git_providers.github_observer`
@@ -1099,6 +1117,12 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | --- | --- | --- |
 | `_permission_mode_launch_options` | `project_connections_topic.py` | scheduled runs follow the project connection |
 | `run_copy_dropped_label_keys` | `project_connections_topic.py` | a run copied from a source session drops the source's routing labels |
+
+## `omnigent.server.scheduled.schedule`
+
+| Name | Topic | Reason |
+| --- | --- | --- |
+| `TRIGGER_SERVICE_NAMES` | `azure_devops_server.py` | recognize saved Azure DevOps triggers |
 
 ## `omnigent.session_level_cap`
 

@@ -4,6 +4,7 @@
 
 import AzureMono from "@lobehub/icons/es/Azure/components/Mono";
 import { type ServerInfo, isFeatureEnabled } from "@/lib/capabilities";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
 import type {
   SourceText,
   TriggerCondition,
@@ -11,6 +12,7 @@ import type {
   TriggerEvent,
   TriggerFields,
   TriggerTemplate,
+  TriggerSource,
 } from "./triggerTemplates";
 
 export const AZURE_DEVOPS_TRIGGER_SOURCE = "azure_devops" as const;
@@ -36,6 +38,18 @@ export function offeredTriggerSources<T>(
     const source = sourceOf(item);
     return source !== AZURE_DEVOPS_TRIGGER_SOURCE || azureDevOpsOn || source === currentSource;
   });
+}
+
+export function useOfferedAutomationTemplates<T extends { id: string }>(templates: readonly T[]) {
+  return offeredTriggerSources(templates, useServerInfo(), null, (template) => template.id);
+}
+
+export function useOfferedTriggerTypes(
+  types: readonly ("schedule" | TriggerSource)[],
+  edited: TriggerSource | null,
+) {
+  const sources = edited === null ? types : types.filter((type) => type !== "schedule");
+  return offeredTriggerSources(sources, useServerInfo(), edited);
 }
 
 /** The catalog service that names Azure DevOps by id or by a title containing "devops". */

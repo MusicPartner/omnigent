@@ -264,6 +264,39 @@ def test_client_honors_per_host_api_version_for_plain_and_preview_calls() -> Non
     assert versions == ["7.2", "7.2-preview.1"]
 
 
+def test_panel_routes_requests_and_build_links_to_the_reference_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.runner.git_providers import azure_devops as provider
+    from omnigent.runner.session_prs import PullRequestRef
+
+    monkeypatch.setenv(HOSTS_ENV, "devops.example.com/tfs@7.0")
+    reference = PullRequestRef.from_url(PR_URL)
+    repo = provider._reference_repo(reference)
+    assert repo is not None
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    panel = provider.AzureDevOpsPullRequests(transport=httpx.MockTransport(respond))
+    with panel._client(repo, AzureToken("t", "pat")) as client:
+        client.connection_data()
+    assert (
+        str(requests[0].url)
+        == f"{SERVER.base_url}/coll/_apis/connectionData?api-version=7.0-preview.1"
+    )
+    build = {"configuration": {"type": {"displayName": "Build"}}}
+    runs = provider._evaluation_runs([{**build, "context": {"buildId": 8}}, build], repo)
+    assert [run["url"] for run in runs] == [
+        f"{SERVER.base_url}/coll/proj/_build/results?buildId=8",
+        None,
+    ]
+    monkeypatch.delenv(HOSTS_ENV)
+    assert provider._reference_repo(reference) is None
+
+
 def test_client_refuses_entra_tokens_on_server() -> None:
     with pytest.raises(AzureDevOpsError):
         AzureDevOpsClient("Coll", AzureToken("t", "bearer"), base_url=SERVER.base_url)

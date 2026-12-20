@@ -15,11 +15,8 @@ import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useProactiveAgentSettings } from "@/hooks/useProactiveAgentSettings";
 import { useSharing, useSetSharing } from "@/hooks/useSharing";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
-import {
-  isFeatureEnabled,
-  isSingleUserMode,
-  type SiblingSessionDestinations,
-} from "@/lib/capabilities";
+import { isSingleUserMode, type SiblingSessionDestinations } from "@/lib/capabilities";
+import { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 import { PROACTIVE_AGENT_DISPLAY_NAME } from "@/lib/proactiveInbox";
 import {
   NESTED_AGENT_DESTINATIONS_ENTRY,
@@ -57,7 +54,7 @@ export function AdminGeneralPage() {
   const isAdmin = useIsAdmin();
   const canManage = isSingleUserMode(info) || isAdmin;
   const nestedAgentsEnabled = info !== "loading" && info.sibling_sessions === true;
-  const centralSettingsOn = isFeatureEnabled(info, "central_settings");
+  const centralSettingsOn = useCentralSettingsOn();
   const { available: advisorAvailable, settings: advisorSettings } = useProactiveAgentSettings();
   const {
     data: sharing,

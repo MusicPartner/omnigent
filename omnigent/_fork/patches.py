@@ -82,6 +82,7 @@ _TOPICS = (
     "omnigent._fork.copilot_inventory",
     "omnigent._fork.copilot_account_probe",
     "omnigent._fork.request_secret",
+    "omnigent._fork.azure_devops_server",
     "omnigent._fork.azure_devops_mcp",
     "omnigent._fork.azure_devops_cli_login",
     "omnigent._fork.loop_guard_polling",

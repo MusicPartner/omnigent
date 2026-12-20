@@ -122,7 +122,7 @@ import { useAvailableAgents, type AvailableAgent } from "@/hooks/useAvailableAge
 import { useHosts } from "@/hooks/useHosts";
 import { useHostWorktrees } from "@/hooks/useHostWorktrees";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
-import { offeredTriggerSources } from "./azureDevOpsTrigger";
+import { useOfferedTriggerTypes } from "./azureDevOpsTrigger";
 import { McpRegistryPicker } from "@/components/McpRegistry";
 import { useMcpRegistryCatalog, useRegistrySignIn } from "@/hooks/useMcpRegistry";
 import { withBasePath } from "@/lib/basePath";
@@ -1199,6 +1199,7 @@ function ScheduledTaskDialogContent({
     editingTriggerSource === null
       ? null
       : (trigger ?? sourceSwitch?.source ?? editingTriggerSource);
+  const offeredTypes = useOfferedTriggerTypes(AUTOMATION_TRIGGER_TYPES, editedTriggerSource);
   // The polling session's state tracks the saved source's items, so a switch always resets it.
   const triggerSourceSwitched = sourceSwitch !== null;
   const workflowPrefix = skillInvocationPrefix(harnessSettings.harness);
@@ -2182,13 +2183,7 @@ function ScheduledTaskDialogContent({
                           </Tooltip>
                           <SelectContent position="popper" align="start">
                             <PickerSectionHeader>Trigger type</PickerSectionHeader>
-                            {offeredTriggerSources(
-                              editedTriggerSource !== null
-                                ? ALL_TRIGGER_SOURCES
-                                : AUTOMATION_TRIGGER_TYPES,
-                              info,
-                              editedTriggerSource,
-                            ).map((type) => (
+                            {offeredTypes.map((type) => (
                               <SelectItem
                                 key={type}
                                 value={type}

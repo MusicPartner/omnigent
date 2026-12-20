@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from omnigent.git_providers import EnvInstances
 from omnigent.git_providers.azure_devops import (
@@ -28,7 +28,6 @@ from omnigent.git_providers.azure_devops import (
     parse_azure_devops_remote,
     repo_pr_url,
 )
-from omnigent.git_providers.azure_devops_server import find_server, server_hosts
 from omnigent.runner.git_providers import (
     CHANGED_FILE_OBJECT,
     FILE_DIFF_OBJECT,
@@ -340,13 +339,10 @@ def _optional(
         return None
 
 
-def _token(repo: AzureRepo | None = None) -> AzureToken | None:
-    """Return the host's credential for *repo* (a PAT only on Server), or ``None``."""
-    from omnigent.runner.azure_devops_cli_login import resolve_server_token
+def _token(repo: AzureRepo | None = None) -> AzureToken | None:  # noqa: ARG001
+    """Return the host's Azure DevOps credential, or ``None``."""
     from omnigent.runner.azure_devops_client import resolve_token
 
-    if repo is not None and repo.base_url:
-        return resolve_server_token(urlsplit(repo.base_url).netloc)
     return resolve_token()
 
 
@@ -420,10 +416,7 @@ def _reference_repo(reference: PullRequestRef) -> AzureRepo | None:
     if len(parts) != 3 or not all(parts):
         return None
     org, project, repo = parts
-    if reference.host == "dev.azure.com":
-        return AzureRepo(org, project, repo)
-    server = find_server(server_hosts(EnvInstances()), reference.host)
-    return None if server is None else AzureRepo(org, project, repo, server.base_url)
+    return AzureRepo(org, project, repo)
 
 
 def _target_repo(root: str, reference: PullRequestRef | None) -> AzureRepo | None:
@@ -526,8 +519,7 @@ def _evaluation_runs(evaluations: list[dict[str, Any]], repo: AzureRepo) -> list
         url = None
         if build_id is not None:
             org, project = (quote(name, safe="") for name in (repo.org, repo.project))
-            base = repo.base_url or "https://dev.azure.com"
-            url = f"{base}/{org}/{project}/_build/results?buildId={build_id}"
+            url = f"https://dev.azure.com/{org}/{project}/_build/results?buildId={build_id}"
         runs.append(
             {
                 "name": _text(_nested(evaluation, "configuration", "settings", "displayName"))
@@ -746,18 +738,7 @@ class AzureDevOpsPullRequests:
     ) -> AzureDevOpsClient:
         from omnigent.runner.azure_devops_client import AzureDevOpsClient
 
-        api_version = None
-        if repo.base_url:
-            server = find_server(server_hosts(EnvInstances()), urlsplit(repo.base_url).netloc)
-            api_version = server.api_version if server else None
-        return AzureDevOpsClient(
-            repo.org,
-            token,
-            base_url=repo.base_url,
-            api_version=api_version,
-            deadline=deadline,
-            transport=self._transport,
-        )
+        return AzureDevOpsClient(repo.org, token, deadline=deadline, transport=self._transport)
 
     def workspace_info(self, root: str) -> dict[str, Any]:
         """Return the checked-out branch, the workspace's Azure DevOps repository, and its PR."""

@@ -9,6 +9,12 @@ import {
   type CentralSettingUpdate,
 } from "@/lib/forkCentralSettings";
 import { authenticatedFetch } from "@/lib/identity";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { isFeatureEnabled } from "@/lib/capabilities";
+
+export function useCentralSettingsOn() {
+  return isFeatureEnabled(useServerInfo(), "central_settings");
+}
 
 const CENTRAL_SETTINGS_QUERY_KEY = ["central-settings"];
 

@@ -15,14 +15,7 @@ import {
   parseSavedWorkflowRun,
   savedWorkflowRunOpening,
 } from "@/lib/savedWorkflowRun";
-// Fork seam: the Azure DevOps source lives in azureDevOpsTrigger.ts.
-import {
-  AZURE_DEVOPS_SERVICE_NAMES,
-  AZURE_DEVOPS_TRIGGER_SOURCE,
-  AZURE_DEVOPS_TRIGGER_TEMPLATE,
-  azureDevOpsMcpService,
-  azureDevOpsSourceText,
-} from "./azureDevOpsTrigger";
+import * as azureDevOps from "./azureDevOpsTrigger";
 
 export type TriggerSource =
   "jira" | "slack" | "github" | "azure_devops" | "linear" | "pagerduty" | "google_calendar";
@@ -222,7 +215,7 @@ export interface TriggerTemplate {
 }
 
 export const TRIGGER_TEMPLATES: Record<TriggerSource, TriggerTemplate> = {
-  [AZURE_DEVOPS_TRIGGER_SOURCE]: AZURE_DEVOPS_TRIGGER_TEMPLATE,
+  [azureDevOps.AZURE_DEVOPS_TRIGGER_SOURCE]: azureDevOps.AZURE_DEVOPS_TRIGGER_TEMPLATE,
   jira: {
     source: "jira",
     icon: JiraIcon,
@@ -594,12 +587,8 @@ export function factoryIntakePreset(
   };
 }
 
-/** Every source with a template, including Azure DevOps; used for recognising prompts. */
 export const ALL_TRIGGER_SOURCES = Object.keys(TRIGGER_TEMPLATES) as TriggerSource[];
-/** The upstream sources; Azure DevOps is offered only through the fork's flag gate. */
-export const TRIGGER_SOURCES = ALL_TRIGGER_SOURCES.filter(
-  (source) => source !== AZURE_DEVOPS_TRIGGER_SOURCE,
-);
+export const TRIGGER_SOURCES = ALL_TRIGGER_SOURCES.filter((source) => source !== "azure_devops");
 
 /** The scope operators a template offers, e.g. PagerDuty's service name `contains`. */
 export function triggerScopeOperators(source: TriggerSource): TriggerScopeOperator[] {
@@ -1025,7 +1014,7 @@ export function syncTriggerWorkflowId(prompt: string, workflowIdSupported: boole
 }
 
 const SERVICE_NAMES: Record<TriggerSource, string> = {
-  ...AZURE_DEVOPS_SERVICE_NAMES,
+  ...azureDevOps.AZURE_DEVOPS_SERVICE_NAMES,
   jira: "Jira",
   slack: "Slack",
   github: "GitHub",
@@ -1047,7 +1036,7 @@ export function triggerMcpService<T extends { id: string; title: string }>(
   source: TriggerSource,
   services: readonly T[],
 ): T | undefined {
-  if (source === AZURE_DEVOPS_TRIGGER_SOURCE) return azureDevOpsMcpService(services);
+  if (source === "azure_devops") return azureDevOps.azureDevOpsMcpService(services);
   const name = triggerServiceName(source).toLowerCase();
   return services.find(
     (service) =>
@@ -1823,7 +1812,7 @@ function jiraAssignedTo(target: string | undefined): string {
 }
 
 function sourceText(source: TriggerSource, fields: TriggerFields, shared: boolean): SourceText {
-  if (source === AZURE_DEVOPS_TRIGGER_SOURCE) return azureDevOpsSourceText(fields, shared);
+  if (source === "azure_devops") return azureDevOps.azureDevOpsSourceText(fields, shared);
   // How link-back and dedupe steps name the items this run already handled.
   const handled = shared ? "you sent to the task session" : "you started a session for";
   const startNone = shared ? "send no matches" : "start no sessions";

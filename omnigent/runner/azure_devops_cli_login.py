@@ -158,6 +158,8 @@ def wrap_token(original: TokenResolver) -> TokenResolver:
             token = cli_login_token(repo)
             if token is not None:
                 return token
+        if repo is not None and repo.base_url:
+            return resolve_server_token(urlsplit(repo.base_url).netloc)
         return original(repo)
 
     return _token

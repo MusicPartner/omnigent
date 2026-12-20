@@ -4,8 +4,7 @@ Backs the pull request panel for repositories hosted on Azure DevOps. The client
 takes the organization, project, and repository as arguments. Reading them from
 a remote or pull request URL is the caller's job.
 
-Only ``https://dev.azure.com`` (or a configured Server origin, with a PAT) is contacted.
-Corporate TLS proxies break
+Only ``https://dev.azure.com`` is contacted. Corporate TLS proxies break
 ``vssps.dev.azure.com``, so this module never calls it and never resolves an
 identity from a display name or an email address: :meth:`AzureDevOpsClient.connection_data`
 returns the signed-in user's id directly. ``az devops`` and ``az repos`` are never
@@ -33,13 +32,15 @@ from urllib.parse import quote
 
 import httpx
 
+from omnigent.runner.azure_devops_server import require_origin
 from omnigent.util.tls import client_ssl_context
 
 _logger = logging.getLogger(__name__)
 
 _ADO_HOST = "dev.azure.com"
 _API_VERSION = "7.1"
-# Preview-only resources reject a plain version; the client adds ``-preview.1``.
+# Preview-only resources reject a plain 7.1.
+_PREVIEW_API_VERSION = "7.1-preview.1"
 _PAGE_SIZE = 100
 # Bound the change walk so a server that ignores $skip cannot loop forever.
 _MAX_CHANGE_PAGES = 100
@@ -323,23 +324,16 @@ class AzureDevOpsClient:
         org: str,
         token: AzureToken,
         *,
-        base_url: str | None = None,
-        api_version: str | None = None,
+        base_url: str | None = None,  # noqa: ARG002
+        api_version: str | None = None,  # noqa: ARG002
         timeout: float | None = None,
         deadline: float | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        if base_url is not None and token.kind != "pat":
-            raise AzureDevOpsError(0, "Azure DevOps Server accepts only a personal access token")
-        # Server: ``base_url`` is ``https://host[:port][/prefix]`` and ``org`` the collection.
-        root = base_url.rstrip("/") if base_url else f"https://{_ADO_HOST}"
-        self._origin = httpx.URL(root)
-        self._api_version = api_version or _API_VERSION
-        self._preview_api_version = f"{self._api_version.split('-')[0]}-preview.1"
         self._timeout = _timeout_seconds() if timeout is None else timeout
         self._deadline = deadline
         self._client = httpx.Client(
-            base_url=f"{root}/{quote(org, safe='')}",
+            base_url=f"https://{_ADO_HOST}/{quote(org, safe='')}",
             headers={"Authorization": _authorization(token), "Accept": "application/json"},
             verify=client_ssl_context(),
             timeout=self._timeout,
@@ -364,7 +358,7 @@ class AzureDevOpsClient:
         segments: Sequence[str | int],
         params: Sequence[tuple[str, str | int]] = (),
         *,
-        api_version: str | None = None,
+        api_version: str = _API_VERSION,
     ) -> httpx.Response:
         """GET ``segments`` under the organization URL and return the raw response.
 
@@ -381,18 +375,10 @@ class AzureDevOpsClient:
         request = self._client.build_request(
             "GET",
             path,
-            params=[*params, ("api-version", api_version or self._api_version)],
+            params=[*params, ("api-version", api_version)],
             timeout=max(timeout, 0.0),
         )
-        origin = self._origin
-        if (request.url.scheme, request.url.host, request.url.port) != (
-            "https",
-            origin.host,
-            origin.port,
-        ):
-            raise AzureDevOpsError(
-                0, f"Refusing to send a request outside https://{origin.netloc.decode()}"
-            )
+        require_origin(self, request.url)
         if timeout <= 0:
             raise httpx.TimeoutException("The request deadline has passed", request=request)
         return self._client.send(request, follow_redirects=False)
@@ -402,7 +388,7 @@ class AzureDevOpsClient:
         segments: Sequence[str | int],
         params: Sequence[tuple[str, str | int]] = (),
         *,
-        api_version: str | None = None,
+        api_version: str = _API_VERSION,
     ) -> Any:
         """GET ``segments`` and return the parsed JSON body of a 2xx response."""
         return _parse(self._send(segments, params, api_version=api_version))
@@ -414,7 +400,7 @@ class AzureDevOpsClient:
 
         :raises AzureDevOpsError: On a non-2xx response.
         """
-        return self._get_json(["_apis", "connectionData"], api_version=self._preview_api_version)
+        return self._get_json(["_apis", "connectionData"], api_version=_PREVIEW_API_VERSION)
 
     def find_pull_requests(
         self, project: str, repo: str, source_branch: str, status: str = "all"
@@ -528,7 +514,7 @@ class AzureDevOpsClient:
         payload = self._get_json(
             [project, "_apis", "policy", "evaluations"],
             [("artifactId", f"vstfs:///CodeReview/CodeReviewId/{project_id}/{pr_id}")],
-            api_version=self._preview_api_version,
+            api_version=_PREVIEW_API_VERSION,
         )
         return _list_field(payload, "value")
 
