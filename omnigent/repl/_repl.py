@@ -855,6 +855,9 @@ class _ApprovalState:
         # When True, the current approval is URL-mode-only and
         # keyboard input (y/a/n) should be rejected.
         self._url_mode: bool = False
+        # ASKs waiting for the prompt while another is shown, by elicitation id;
+        # another client's verdict settles them without prompting.
+        self._queued: dict[str, asyncio.Future[bool]] = {}
         # (policy_name, phase) → "approve always" cache.
         # ``phase`` comes from the server as a string
         # (``"request"``, ``"tool_call"``, ...) so storing the
@@ -900,6 +903,33 @@ class _ApprovalState:
         :param phase: Phase string.
         """
         self._always.add((policy_name, phase))
+
+    async def wait_for_prompt(self, elicitation_id: str | None) -> bool | None:
+        """
+        Wait until no other ASK holds the prompt.
+
+        Parallel tool calls park several ASKs at once; each waits its turn
+        instead of refusing the one already on screen.
+
+        :param elicitation_id: Server id of the waiting ASK, e.g.
+            ``"elicit_abc123"``. ``None`` waits without a way to be
+            settled by another client.
+        :returns: ``None`` when the prompt is free, or the verdict
+            (``True`` approve) another client gave while this ASK waited.
+        """
+        if not self.pending:
+            return None
+        settled: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        if elicitation_id:
+            self._queued[elicitation_id] = settled
+        try:
+            while self.pending and not settled.done():
+                assert self._future is not None
+                await asyncio.wait({self._future, settled}, return_when=asyncio.FIRST_COMPLETED)
+            return settled.result() if settled.done() else None
+        finally:
+            if elicitation_id and self._queued.get(elicitation_id) is settled:
+                del self._queued[elicitation_id]
 
     def begin(
         self,
@@ -988,7 +1018,13 @@ class _ApprovalState:
         :returns: ``True`` iff the pending approval was for this
             elicitation and has now been resolved.
         """
-        if not self.pending or not elicitation_id:
+        if not elicitation_id:
+            return False
+        queued = self._queued.get(elicitation_id)
+        if queued is not None and not queued.done():
+            queued.set_result(_resolved_elsewhere_verdict(action) != _ApprovalVerdict.REFUSE)
+            return True
+        if not self.pending:
             return False
         if elicitation_id != self._current_elicitation_id:
             return False
@@ -1005,6 +1041,9 @@ class _ApprovalState:
         """
         if self._future is not None and not self._future.done():
             self._future.set_result(False)
+        for queued in self._queued.values():
+            if not queued.done():
+                queued.set_result(False)
         self._future = None
         self._current_policy = None
         self._current_phase = None
@@ -1149,6 +1188,11 @@ def _make_elicitation_prompt(
         :returns: ``True`` on user accept (one or always);
             ``False`` otherwise.
         """
+        if not state.is_pre_approved(ctx.policy_name, ctx.phase):
+            settled = await state.wait_for_prompt(ctx.elicitation_id or None)
+            if settled is not None:
+                return settled
+        # Re-checked after waiting: an "always" answer to the ASK ahead covers this one.
         if state.is_pre_approved(ctx.policy_name, ctx.phase):
             # Audit line — don't be silent when auto-approving,
             # the user might have forgotten they flipped it on.
