@@ -4,46 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-NPM_REGISTRY = "npm"
-"""Latest-version source kind: npm registry ``latest`` dist-tag."""
-PYPI_PROJECT = "pypi"
-"""Latest-version source kind: PyPI project JSON ``info.version``."""
-GITHUB_RELEASE = "github-release"
-"""Latest-version source kind: GitHub ``releases/latest`` tag, e.g. ``owner/repo``."""
+from omnigent._fork import harness_version_sources as _sources
 
-
-@dataclass(frozen=True)
-class LatestVersionSource:
-    """Where a harness's newest published version is read from.
-
-    :param kind: One of :data:`NPM_REGISTRY`, :data:`PYPI_PROJECT`, or
-        :data:`GITHUB_RELEASE`.
-    :param name: The registry name, e.g. ``"@openai/codex"``, ``"omnigent-kimi"``,
-        or ``"owner/repo"``.
-    """
-
-    kind: str
-    name: str
-
-
-@dataclass(frozen=True)
-class HarnessVersionSource:
-    """Version reporting for a harness with no CLI install spec.
-
-    Covers SDK harnesses and pip extras, whose installed version is a Python
-    distribution rather than a binary. They report versions but expose no
-    update action, because updating them is not an installer run.
-
-    :param display: Human label, e.g. ``"Kimi"``.
-    :param distribution: Installed distribution name read with
-        :mod:`importlib.metadata`, e.g. ``"omnigent-kimi"``.
-    :param latest: Where the newest version comes from; ``None`` reports
-        the installed version only.
-    """
-
-    display: str
-    distribution: str | None = None
-    latest: LatestVersionSource | None = None
+GITHUB_RELEASE = _sources.GITHUB_RELEASE
+NPM_REGISTRY = _sources.NPM_REGISTRY
+PYPI_PROJECT = _sources.PYPI_PROJECT
+HarnessVersionSource = _sources.HarnessVersionSource
+LatestVersionSource = _sources.LatestVersionSource
 
 
 @dataclass(frozen=True)
@@ -75,21 +42,10 @@ class HarnessInstallSpec:
     """Whether the web UI may upgrade this CLI by re-running its installer."""
 
     def latest_source(self) -> LatestVersionSource | None:
-        """Return where this CLI's newest version is published, or ``None``.
-
-        An explicit :attr:`latest_version` wins. Otherwise an unpinned npm
-        ``package`` maps to the npm registry. A version-pinned package
-        (``pkg@1.2.3``) has no source: an update would reinstall the pin, so
-        "newer than installed" can never be satisfied.
-
-        :returns: The :class:`LatestVersionSource`, e.g.
-            ``LatestVersionSource("npm", "@openai/codex")``, or ``None``.
-        """
+        """Use an explicit source or derive one from an unpinned npm package."""
         if self.latest_version is not None:
             return self.latest_version
-        if self.package is None:
-            return None
-        if self.package.rfind("@") > 0:
+        if self.package is None or self.package.rfind("@") > 0:
             return None
         return LatestVersionSource(NPM_REGISTRY, self.package)
 

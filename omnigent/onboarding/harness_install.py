@@ -57,7 +57,7 @@ from omnigent._platform import resolve_cli_binary
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.cli_invocation import cli_invocation
 from omnigent.harness_install_spec import HarnessInstallSpec, SetupStep
-from omnigent.harness_versions import parse_version
+from omnigent.harness_versions import parse_version, version_advanced_past
 from omnigent.harnesses.opencode_native.client import (
     OPENCODE_MAX_VERSION_EXCLUSIVE,
     OPENCODE_MIN_VERSION,
@@ -1015,8 +1015,6 @@ def _harness_cli_version_satisfies(
     if spec == _HARNESS_INSTALL[OPENCODE_KEY] and opencode_version_check_skipped():
         _warn_opencode_version_check_skipped(version, _version_range_str(spec))
         return True
-    # parse_version falls back to the leading X.Y.Z for pre-release strings packaging
-    # rejects (e.g. ``0.146.0-alpha.9.2``), so a newer pre-release is not "too old".
     parsed = parse_version(version)
     if parsed is None:
         return False
@@ -1432,24 +1430,6 @@ class HarnessInstallResult(NamedTuple):
     reason: str | None
 
 
-def _version_advanced_past(key: str, previous_version: str | None) -> bool:
-    """Whether the installed CLI for *key* is newer than *previous_version*.
-
-    :param key: A harness family or :data:`PI_KEY`.
-    :param previous_version: The version read before the install, e.g.
-        ``"2.1.160"``. ``None`` or an unparseable string (not an update, or the
-        old version was unreadable) accepts any installed version that already
-        passed the range check.
-    :returns: ``True`` when there is no previous version to compare against, or
-        when the current version parses and is strictly greater.
-    """
-    previous = parse_version(previous_version) if previous_version is not None else None
-    if previous is None:
-        return True
-    current = parse_version(harness_cli_version(key)[0])
-    return current is not None and current > previous
-
-
 def try_install_harness_cli(
     key: str, *, previous_version: str | None = None
 ) -> HarnessInstallResult:
@@ -1467,10 +1447,8 @@ def try_install_harness_cli(
     identically.
 
     :param key: A harness family or :data:`PI_KEY`.
-    :param previous_version: For an upgrade, the version read before the run.
-        A successful installer run that leaves the CLI at this version (or
-        older) is reported as a failure, so an upgrade cannot pass by
-        re-installing the same binary.
+    :param previous_version: Require the installer to advance past this version
+        when it can be parsed.
     :returns: A :class:`HarnessInstallResult` — ``(True, None)`` once the CLI
         resolves via :func:`resolve_cli_binary` and passes its version range
         (including the no-op where it was already present), otherwise
@@ -1507,7 +1485,7 @@ def try_install_harness_cli(
     # A failed upgrade leaves the outdated binary resolving, so success also needs
     # the version check readiness applies.
     in_range = resolved is not None and harness_cli_installed(key)
-    if in_range and _version_advanced_past(key, previous_version):
+    if in_range and version_advanced_past(previous_version, lambda: harness_cli_version(key)[0]):
         # Put the resolving dir on ``PATH`` for this process so the setup
         # wizard's *later* steps — harness_login / harness_cli_logged_in /
         # harness_logout — which shell out with the bare binary name and only

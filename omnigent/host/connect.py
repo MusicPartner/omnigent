@@ -42,6 +42,7 @@ import yaml
 from pydantic import ValidationError
 from websockets.exceptions import ConnectionClosed, InvalidStatus, InvalidURI
 
+from omnigent._fork import host_frames
 from omnigent._platform import (
     IS_POSIX,
     WINDOWS_ENV_PASSTHROUGH,
@@ -122,7 +123,6 @@ from omnigent.host.frames import (
     HostHarnessLogoutResultFrame,
     HostHarnessReadinessFrame,
     HostHarnessReportFrame,
-    HostHarnessReportResultFrame,
     HostHarnessStartupFrame,
     HostHarnessStartupResultFrame,
     HostHelloFrame,
@@ -170,7 +170,6 @@ from omnigent.host.frames import (
     HostStoreSecretFrame,
     HostStoreSecretResultFrame,
     HostUpdateHarnessFrame,
-    HostUpdateHarnessResultFrame,
     HostWorkspaceCallFrame,
     HostWorkspaceCancelFrame,
     ImportSessionChunkingUnsupportedError,
@@ -219,8 +218,6 @@ from omnigent.onboarding.harness_readiness import (
     configured_harness_map,
     harness_is_configured,
 )
-from omnigent.onboarding.harness_report import build_harness_report
-from omnigent.onboarding.harness_update import update_harness_cli
 from omnigent.onboarding.provider_config import ANTHROPIC_FAMILY, OPENAI_FAMILY
 from omnigent.process_logging import (
     LOG_TTY_FD_ENV_VAR,
@@ -3761,45 +3758,6 @@ class HostProcess:
             gateway_inference=gateway_inference_map(),
         )
 
-    def _handle_harness_report(
-        self, frame: HostHarnessReportFrame
-    ) -> HostHarnessReportResultFrame:
-        """Build this host's per-harness version report; latest versions only when asked."""
-        try:
-            rows = build_harness_report(check_latest=frame.check_latest)
-        except Exception as exc:  # the report is advisory; never break the channel
-            _logger.exception("Host harness report failed")
-            return HostHarnessReportResultFrame(
-                request_id=frame.request_id,
-                status="failed",
-                error=f"harness report failed: {type(exc).__name__}",
-            )
-        return HostHarnessReportResultFrame(
-            request_id=frame.request_id,
-            status="ok",
-            harnesses=[row.as_dict() for row in rows],
-        )
-
-    def _handle_update_harness(
-        self, frame: HostUpdateHarnessFrame
-    ) -> HostUpdateHarnessResultFrame:
-        """Upgrade one harness CLI, refusing while sessions run unless forced."""
-        outcome = update_harness_cli(
-            frame.harness, force=frame.force, running_sessions=len(self._runners)
-        )
-        configured, accounts = self._fresh_harness_state()
-        return HostUpdateHarnessResultFrame(
-            request_id=frame.request_id,
-            status=outcome.status,
-            version_before=outcome.version_before,
-            version_after=outcome.version_after,
-            running_sessions=outcome.running_sessions,
-            configured_harnesses=configured,
-            harness_accounts=accounts,
-            gateway_inference=gateway_inference_map(),
-            error=outcome.error,
-        )
-
     async def _handle_refresh_harnesses(
         self, frame: HostRefreshHarnessesFrame
     ) -> HostRefreshHarnessesResultFrame:
@@ -7279,22 +7237,8 @@ class HostProcess:
                 lambda: clone_repository(frame)
             )
             await self._send_text(ws, self._encode_frame(clone_result))
-        elif isinstance(frame, HostHarnessReportFrame):
-            report_result = await self._run_host_subprocess_in_thread(
-                lambda: self._handle_harness_report(frame)
-            )
-            await self._send_text(ws, self._encode_frame(report_result))
-        elif isinstance(frame, HostUpdateHarnessFrame):
-            # An upgrade shells out (npm) for minutes, so run it off the event loop.
-            update_result = await self._run_host_subprocess_in_thread(
-                lambda: self._handle_update_harness(frame)
-            )
-            if update_result.status in ("ok", "noop"):
-                self._replace_capabilities(
-                    update_result.configured_harnesses,
-                    update_result.gateway_inference,
-                )
-            await self._send_text(ws, self._encode_frame(update_result))
+        elif isinstance(frame, (HostHarnessReportFrame, HostUpdateHarnessFrame)):
+            await host_frames.handle_version_request(self, ws, frame)
         elif isinstance(frame, HostInstallHarnessFrame):
             # The installer shells out (npm) and can run for minutes, so run
             # it off the event loop and reply when it completes.

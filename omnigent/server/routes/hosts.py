@@ -2492,14 +2492,7 @@ def create_hosts_router(
         # coalesces onto it instead of starting a second npm install.
         install_key = ui_install_key(harness) or harness
         existing = conn.inflight_installs.get(install_key)
-        if existing is not None and existing.get_name().startswith(
-            host_routes.HARNESS_UPDATE_TASK_PREFIX
-        ):
-            # Coalescing onto an update would read its result as an install.
-            raise HTTPException(
-                status_code=409,
-                detail="an update is already running for this harness",
-            )
+        host_routes.reject_conflicting_update(existing)
         if existing is None:
             task = asyncio.create_task(
                 _proxy_install_harness(

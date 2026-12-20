@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from omnigent._fork import host_frames as _version_frames
 from omnigent.entities.scheduled_task import ScheduledRunLogContext
 from omnigent.harness_accounts import HarnessAccounts, normalize_harness_accounts
 from omnigent.harness_availability import (
@@ -50,6 +51,12 @@ from omnigent.inner.native_attachments import (
 from omnigent.scheduled_context import parse_scheduled_run
 from omnigent.util.json_types import JsonObject as _JsonObject
 from omnigent.util.tunnel_limits import RUNNER_TUNNEL_MAX_MESSAGE_BYTES
+
+CAP_HARNESS_REPORT = _version_frames.CAP_HARNESS_REPORT
+HostHarnessReportFrame = _version_frames.HostHarnessReportFrame
+HostHarnessReportResultFrame = _version_frames.HostHarnessReportResultFrame
+HostUpdateHarnessFrame = _version_frames.HostUpdateHarnessFrame
+HostUpdateHarnessResultFrame = _version_frames.HostUpdateHarnessResultFrame
 
 # Structured error code carried in ``HostLaunchRunnerResultFrame.error_code``
 # when the host refuses a launch because the session's harness is not
@@ -94,8 +101,6 @@ CAP_MCP_SERVER_ENABLED = "mcp_server_enabled"
 CAP_REFRESH_HARNESSES = "refresh_harnesses"
 CAP_HARNESS_ACCOUNTS = "harness_accounts"
 CAP_HARNESS_LOGIN = "harness_login"
-# Host answers harness-report reads and runs verified harness CLI updates.
-CAP_HARNESS_REPORT = "harness_report"
 CAP_MCP_REGISTRY = "mcp_registry"
 CAP_TCP_EGRESS = "tcp_egress"
 # The host bounds a whole worktree create by ``HostCreateWorktreeFrame.timeout_s``:
@@ -1117,74 +1122,6 @@ class HostInstallHarnessResultFrame:
     configured_harnesses: dict[str, HarnessAvailability] | None = None
     harness_accounts: HarnessAccounts | None = None
     version: str | None = None
-    gateway_inference: dict[str, bool] | None = None
-    error: str | None = None
-
-
-@dataclass
-class HostHarnessReportFrame:
-    """Server → host: read every harness's installed version, and optionally its latest.
-
-    Backs ``GET /v1/hosts/{id}/harnesses/report``. The host always reads installed
-    versions locally; it contacts a registry only when ``check_latest`` is set.
-    An older host ignores the unknown field.
-
-    :param check_latest: Look up each harness's newest published version.
-    """
-
-    request_id: str
-    check_latest: bool = False
-
-
-@dataclass
-class HostHarnessReportResultFrame:
-    """Host → server: the per-harness version report.
-
-    :param harnesses: One mapping per harness with ``harness``, ``display``,
-        ``installed_version``, ``minimum_version``, ``latest_version``,
-        ``latest_source``, ``latest_error``, ``status``, and ``can_update``.
-        ``None`` when the report could not be built.
-    """
-
-    request_id: str
-    status: str
-    harnesses: list[dict[str, Any]] | None = None
-    error: str | None = None
-
-
-@dataclass
-class HostUpdateHarnessFrame:
-    """Server → host: upgrade one harness CLI and verify the new version.
-
-    :param harness: Report identifier to update, e.g. ``"claude"``.
-    :param force: Run the update even while sessions are running on the host.
-    """
-
-    request_id: str
-    harness: str
-    force: bool = False
-
-
-@dataclass
-class HostUpdateHarnessResultFrame:
-    """Host → server: outcome of an update request.
-
-    :param status: ``"ok"`` when the version advanced, ``"noop"`` when already
-        current, ``"busy"`` when refused for running sessions, ``"unsupported"``
-        when the harness cannot be updated from the UI, or ``"failed"``.
-    :param version_before: Installed version before the run, or ``None``.
-    :param version_after: Installed version after the run, or ``None``.
-    :param running_sessions: Live runners counted when ``status`` is ``"busy"``.
-    :param configured_harnesses: Readiness map recomputed after the run.
-    """
-
-    request_id: str
-    status: str
-    version_before: str | None = None
-    version_after: str | None = None
-    running_sessions: int | None = None
-    configured_harnesses: dict[str, HarnessAvailability] | None = None
-    harness_accounts: HarnessAccounts | None = None
     gateway_inference: dict[str, bool] | None = None
     error: str | None = None
 
