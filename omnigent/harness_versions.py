@@ -83,6 +83,17 @@ def parse_version(text: str | None) -> Version | None:
             return None
 
 
+def version_advanced_past(
+    previous_version: str | None, read_current_version: Callable[[], str | None]
+) -> bool:
+    """Probe for an increase only if the previous version can be compared."""
+    previous = parse_version(previous_version)
+    if previous is None:
+        return True
+    current = parse_version(read_current_version())
+    return current is not None and current > previous
+
+
 def classify_harness_version(
     *,
     binary_present: bool,

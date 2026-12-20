@@ -33,6 +33,13 @@ _HARNESS_REPORT_TIMEOUT_S = 60.0
 HARNESS_UPDATE_TASK_PREFIX = "harness-update:"
 
 
+def reject_conflicting_update(existing: asyncio.Task[dict[str, Any]] | None) -> None:
+    if existing is not None and existing.get_name().startswith(HARNESS_UPDATE_TASK_PREFIX):
+        raise HTTPException(
+            status_code=409, detail="an update is already running for this harness"
+        )
+
+
 class UpdateHarnessRequest(BaseModel):
     """Request body for ``POST /v1/hosts/{id}/harnesses/{harness}/update``.
 

@@ -43,6 +43,10 @@ _SEAMS: dict[str, Counter[str]] = {
     # The opt-in ``families`` query parameter of the host MCP and plugin inventory routes.
     "server/routes/mcp_servers.py": Counter({"omnigent._fork.host_inventory": 1}),
     "server/routes/plugins.py": Counter({"omnigent._fork.host_inventory": 1}),
+    "harness_install_spec.py": Counter({"omnigent._fork.harness_version_sources": 1}),
+    "host/connect.py": Counter({"omnigent._fork.host_frames": 1}),
+    "host/frames.py": Counter({"omnigent._fork.host_frames": 1}),
+    "server/routes/host_tunnel.py": Counter({"omnigent._fork.host_frames": 1}),
     "server/routes/projects.py": Counter({"omnigent._fork.project_connection_routes": 1}),
     # One object per native launch supplies the project connection's model, key and env.
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 2}),

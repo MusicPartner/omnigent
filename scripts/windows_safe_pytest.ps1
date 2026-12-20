@@ -134,6 +134,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/native/test_native_resume_backup.py',
     'tests/server/routes/test_subagent_archived_child_idempotency.py',
     'tests/host/test_harness_report_frames.py',
+    'tests/host/test_fork_harness_version_dispatch.py',
     'tests/onboarding/test_harness_report.py',
     'tests/onboarding/test_harness_upgrade_verification.py',
     'tests/test_harness_versions.py',

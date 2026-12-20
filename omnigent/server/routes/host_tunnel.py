@@ -31,6 +31,7 @@ import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
+from omnigent._fork.host_frames import resolve_version_result
 from omnigent.db.db_models import InvalidUuidError, uuid_to_bytes
 from omnigent.db.utils import now_epoch
 from omnigent.debug_logging import debug_event, set_current_user_id
@@ -1235,33 +1236,8 @@ async def _receive_loop(
                 )
             continue
 
-        if isinstance(frame, HostHarnessReportResultFrame):
-            report_future = conn.pending_harness_reports.pop(frame.request_id, None)
-            if report_future is not None and not report_future.done():
-                report_future.set_result(
-                    {
-                        "status": frame.status,
-                        "harnesses": frame.harnesses,
-                        "error": frame.error,
-                    }
-                )
-            continue
-
-        if isinstance(frame, HostUpdateHarnessResultFrame):
-            update_future = conn.pending_harness_updates.pop(frame.request_id, None)
-            if update_future is not None and not update_future.done():
-                update_future.set_result(
-                    {
-                        "status": frame.status,
-                        "version_before": frame.version_before,
-                        "version_after": frame.version_after,
-                        "running_sessions": frame.running_sessions,
-                        "configured_harnesses": frame.configured_harnesses,
-                        "harness_accounts": frame.harness_accounts,
-                        "gateway_inference": frame.gateway_inference,
-                        "error": frame.error,
-                    }
-                )
+        if isinstance(frame, (HostHarnessReportResultFrame, HostUpdateHarnessResultFrame)):
+            resolve_version_result(conn, frame)
             continue
 
         if isinstance(frame, HostRefreshHarnessesResultFrame):

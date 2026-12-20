@@ -244,6 +244,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         upstream_pr=True,
         topics=_topics("host_frames"),
         paths=(
+            "omnigent/_fork/harness_version_sources.py",
             "omnigent/_fork/host_frames.py",
             "omnigent/_fork/host_routes.py",
             "omnigent/harness_versions.py",

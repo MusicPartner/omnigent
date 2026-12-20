@@ -127,9 +127,6 @@ class HarnessContribution:
     native_agents: tuple[NativeCodingAgent, ...] = ()
     native_providers: tuple[NativeHarnessProvider, ...] = ()
     install_specs: dict[str, HarnessInstallSpec] = field(default_factory=dict)
-    # Version reporting for harnesses without a CLI install spec (SDK or pip
-    # extras), keyed like ``install_specs``. Lets a plugin appear in the host
-    # harness report without a core change.
     version_sources: dict[str, HarnessVersionSource] = field(default_factory=dict)
     harness_install_keys: dict[str, str] = field(default_factory=dict)
     model_env_keys: dict[str, str] = field(default_factory=dict)
