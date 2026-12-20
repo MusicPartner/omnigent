@@ -161,8 +161,10 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="host_discovery",
         title="Host-discovered harnesses and models",
         upstream_pr=True,
-        topics=_topics("picker_agents"),
+        topics=_topics("picker_agents", "acp_launch_settings"),
         paths=(
+            "omnigent/_fork/acp_launch_settings.py",
+            "omnigent/_fork/host_inventory.py",
             "omnigent/_fork/picker_agents.py",
             "omnigent/inner/acp_models.py",
             "omnigent/server/fork_acp_model_options.py",

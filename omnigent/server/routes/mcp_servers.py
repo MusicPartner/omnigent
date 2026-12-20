@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import secrets
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
+from omnigent._fork.host_inventory import FamiliesQuery
 from omnigent.host.frames import (
     CAP_MCP_INVENTORY,
     CAP_MCP_SERVER_ENABLED,
@@ -94,7 +95,7 @@ def create_mcp_servers_router(
 
     @router.get("/hosts/{host_id}/mcp-servers")
     async def get_mcp_servers(
-        request: Request, host_id: str, families: Annotated[list[str] | None, Query()] = None
+        request: Request, host_id: str, families: FamiliesQuery = None
     ) -> McpServersResponse:
         """List the user-level MCP servers configured for each harness on a host.
 

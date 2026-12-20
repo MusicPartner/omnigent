@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-441 patches on 165 upstream modules.
+443 patches on 165 upstream modules.
 
 ## `omnigent._platform`
 
@@ -424,6 +424,9 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `ACP_HARNESS_PREFIX` | `acp_launch_settings.py` | name the ACP launch-settings constants |
+| `VALUE_NOT_SHOWN` | `acp_launch_settings.py` | name the ACP launch-settings constants |
+| `ACP_OMNIGENT_MCP_SERVER` | `acp_launch_settings.py` | name the ACP launch-settings constants |
 | `HarnessStartup` | `harness_startup_copilot.py` | withhold configured ACP arguments from startup reports |
 | `SUPPORTED_HARNESSES` | `harness_startup_copilot.py` | let the launch-settings route and host accept the Copilot harnesses |
 | `describe_harness_startup` | `harness_startup_copilot.py` | describe ACP and Copilot SDK launch settings |
@@ -447,8 +450,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `OPT_IN_FAMILIES` | `copilot_inventory.py` | cache Copilot inventory separately when requested |
-| `discover_mcp_servers` | `copilot_inventory.py` | list the Copilot CLI's user MCP servers in the inventory list |
+| `HostMcpInventory.discover` | `copilot_inventory.py` | list the Copilot CLI's user MCP servers in the inventory list when asked for them |
 
 ## `omnigent.host.plugins`
 
@@ -1090,7 +1092,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `canonicalize_harness` | `harness_startup_copilot.py` | keep the acp:copilot-cli agent slug through the launch-settings route |
+| `canonicalize_harness` | `acp_launch_settings.py` | keep the acp:<slug> agent slug through the launch-settings route |
 
 ## `omnigent.server.routes.harnesses`
 

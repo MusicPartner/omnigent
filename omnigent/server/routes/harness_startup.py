@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import secrets
 
 from fastapi import APIRouter, HTTPException, Request
 
 from omnigent.harness_aliases import canonicalize_harness
 from omnigent.host.frames import CAP_HARNESS_STARTUP, HostHarnessStartupFrame, encode_host_frame
-from omnigent.host.harness_startup import (
-    ACP_HARNESS_PREFIX,
-    HarnessStartup,
-    launch_settings_supported,
-)
+from omnigent.host.harness_startup import SUPPORTED_HARNESSES, HarnessStartup
 from omnigent.server.auth import AuthProvider
 from omnigent.server.host_registry import HostRegistry
 from omnigent.server.routes._auth_helpers import require_user
@@ -22,13 +17,6 @@ from omnigent.server.routes._host_launch import host_absent_error, resolve_host_
 from omnigent.stores.host_store import HostStore
 
 _STARTUP_TIMEOUT_S = 15.0
-# The slug shape the server's other ACP routes accept (``fork_acp_model_options``).
-_ACP_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_MAX_ACP_SLUG_LENGTH = 48
-
-
-def _is_acp_slug(slug: str) -> bool:
-    return len(slug) <= _MAX_ACP_SLUG_LENGTH and _ACP_SLUG.fullmatch(slug) is not None
 
 
 def create_harness_startup_router(
@@ -47,15 +35,9 @@ def create_harness_startup_router(
         host = await asyncio.to_thread(
             resolve_host_owner, user_id=user_id, host_id=host_id, host_store=host_store
         )
-        # ``acp:<slug>`` keeps its slug; canonicalization would collapse it to ``acp``.
-        if harness.startswith(ACP_HARNESS_PREFIX):
-            # The host owns the agent config: a slug only this server lacks may exist on the host.
-            if not _is_acp_slug(harness.removeprefix(ACP_HARNESS_PREFIX)):
-                raise HTTPException(404, "launch settings are not reported for this harness")
-        else:
-            harness = canonicalize_harness(harness) or harness
-            if not launch_settings_supported(harness):
-                raise HTTPException(404, "launch settings are not reported for this harness")
+        harness = canonicalize_harness(harness) or harness
+        if harness not in SUPPORTED_HARNESSES:
+            raise HTTPException(404, "launch settings are not reported for this harness")
         conn = host_registry.get(host_id)
         if conn is None:
             raise host_absent_error(host)

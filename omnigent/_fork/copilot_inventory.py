@@ -19,16 +19,21 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from omnigent._fork.outbound_privacy import COPILOT_PRIVACY_ENV
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from omnigent.host.mcp_inventory import ConfiguredMcpServer, McpServerSummary
+    from omnigent.host.mcp_inventory import (
+        ConfiguredMcpServer,
+        HostMcpInventory,
+        McpServerSummary,
+    )
     from omnigent.spec.skill_sources import SkillSourceContext
     from omnigent.spec.types import SkillSpec
 
@@ -273,18 +278,34 @@ def _copilot_skills_for(ctx: SkillSourceContext) -> list[SkillSpec]:
         return incomplete("Copilot skills unavailable; see the host log for details.")
 
 
-def _with_copilot_mcp(original: Callable[[], list[McpServerSummary]], module: object) -> object:
+class _CopilotMcpCache:
+    """One inventory's Copilot rows, rescanned after the base inventory's TTL."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.cached: tuple[float, list[McpServerSummary]] | None = None
+
+
+def _with_copilot_mcp(
+    original: Callable[[HostMcpInventory], list[McpServerSummary]], module: Any
+) -> Any:
     """Add Copilot summaries to the inventory list only, not the probes, toggles or Pi sync."""
 
     @functools.wraps(original)
-    def discover_mcp_servers(*families: str) -> list[McpServerSummary]:
-        servers = original()
-        if "copilot" in families:
-            copilot = _listing_or_empty("MCP servers", copilot_mcp_servers)
-            servers.extend(server.summary for server in copilot)
-        return servers
+    def discover(self: HostMcpInventory, *families: str) -> list[McpServerSummary]:
+        servers = original(self)
+        if COPILOT_FAMILY not in families:
+            return servers
+        cache = vars(self).setdefault("_copilot_cache", _CopilotMcpCache())
+        with cache.lock:
+            if cache.cached is None or cache.cached[0] <= time.monotonic():
+                rows = [s.summary for s in _listing_or_empty("MCP servers", copilot_mcp_servers)]
+                cache.cached = (time.monotonic() + module.MCP_INVENTORY_CACHE_TTL_SECONDS, rows)
+            copilot = [dict(row) for row in cache.cached[1]]
+        overlay = module._auth_status_overlay()
+        return [*servers, *module.apply_enabled_status(module.apply_auth_status(copilot, overlay))]
 
-    return discover_mcp_servers
+    return discover
 
 
 def _with_copilot_plugins(
@@ -323,19 +344,10 @@ def _with_copilot_skills(
 register(
     Patch(
         "omnigent.host.mcp_inventory",
-        "OPT_IN_FAMILIES",
-        lambda original, _module: original | {"copilot"},
-        None,
-        "cache Copilot inventory separately when requested",
-    )
-)
-register(
-    Patch(
-        "omnigent.host.mcp_inventory",
-        "discover_mcp_servers",
+        "HostMcpInventory.discover",
         _with_copilot_mcp,
-        "25fea7184223ffb5",
-        "list the Copilot CLI's user MCP servers in the inventory list",
+        "4f013c346bb6b20e",
+        "list the Copilot CLI's user MCP servers in the inventory list when asked for them",
     )
 )
 register(

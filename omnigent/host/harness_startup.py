@@ -6,7 +6,7 @@ import getopt
 import os
 import re
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -18,12 +18,6 @@ from omnigent.harness_aliases import canonicalize_harness
 from omnigent.harness_startup_config import resolve_harness_config
 
 SUPPORTED_HARNESSES = {"claude-native", "codex-native"}
-
-
-launch_settings_supported: Callable[[str], bool]
-ACP_HARNESS_PREFIX = "acp:"
-VALUE_NOT_SHOWN = "(value not shown)"
-ACP_OMNIGENT_MCP_SERVER = "omnigent"
 
 
 # ``env -S`` expands only the braced form.
@@ -63,7 +57,6 @@ class HarnessStartup(BaseModel):
     configured_command: str | None = None
     configured_args: list[str] | None = None
     environment: HarnessEnvironment | None = None
-    session_mcp_servers: list[str] | None = None
 
 
 def describe_harness_startup(harness: str) -> HarnessStartup:
