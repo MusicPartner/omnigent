@@ -3,6 +3,7 @@ import { nativeCodingAgentForHarness } from "./nativeCodingAgents";
 import { codexEffortLevelsForModel } from "./codexNativeModels";
 import { findModelLabelOption } from "./composerModelLabel";
 import { effortLevelsForFamily, supportsEffortControl } from "./sessionCapabilities";
+import { forkAcpEffortLevels } from "./forkHarnessRows";
 
 const EFFORT_LEVELS = ["low", "medium", "high"] as const;
 
@@ -97,7 +98,10 @@ export function effortLevelsForConv(
     default:
       // A non-native harness offers its declared family's ladder (claude-sdk →
       // anthropic, codex → openai); with no family the shared default holds.
-      return effortFamily ? effortLevelsForFamily(effortFamily) : EFFORT_LEVELS;
+      return (
+        forkAcpEffortLevels(effortFamily, codexModelOptions, currentModel) ??
+        (effortFamily ? effortLevelsForFamily(effortFamily) : EFFORT_LEVELS)
+      );
   }
 }
 

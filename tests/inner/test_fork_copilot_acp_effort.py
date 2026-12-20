@@ -8,7 +8,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
-from omnigent.inner.executor import ExecutorConfig, ExecutorError, TurnComplete
+from omnigent.inner.executor import (
+    ExecutorConfig,
+    ExecutorError,
+    ModelOptionsReported,
+    TurnComplete,
+)
 from omnigent.server.routes import harnesses
 from omnigent.util.reasoning_effort import validate_effort_for_harness
 
@@ -37,6 +42,7 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
     monkeypatch.setattr(executor, "_ensure_initialized", AsyncMock())
     model, effort = "auto", "medium"
     calls = []
+    reject_effort = True
 
     def options():
         rows = [{"id": "model", "type": "select", "currentValue": model}]
@@ -49,16 +55,30 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
                     "options": [{"value": level} for level in ("medium", "high")],
                 }
             )
+        elif model == "other-model":
+            rows.append(
+                {
+                    "id": "reasoning_effort",
+                    "type": "select",
+                    "currentValue": "low",
+                    "options": [{"options": [{"value": "low"}]}],
+                }
+            )
         return rows
 
     async def rpc(method, params, **_kwargs):
-        nonlocal model, effort
+        nonlocal model, effort, reject_effort
         if method == "session/new":
             return {
                 "result": {
                     "sessionId": "session",
                     "configOptions": options(),
-                    "models": {"availableModels": [{"modelId": "example-model"}]},
+                    "models": {
+                        "availableModels": [
+                            {"modelId": model_id}
+                            for model_id in ("auto", "example-model", "other-model")
+                        ]
+                    },
                 }
             }
         assert params["sessionId"] == "session"
@@ -73,7 +93,9 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
             model = value
         else:
             assert option == "reasoning_effort"
-            effort = value
+            if not reject_effort:
+                effort = value
+            reject_effort = False
         return {"result": {"configOptions": options()}}
 
     async def send(message):
@@ -85,12 +107,15 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
     monkeypatch.setattr(executor, "_rpc", rpc)
     monkeypatch.setattr(executor, "_send", send)
     is_copilot = command.startswith("copilot")
-    for model_override, requested, offered in [
-        ("auto", "high", "none (no selectable effort levels)"),
-        ("example-model", "high", None),
-        ("example-model", "high", None),
-        ("example-model", "max", "medium, high"),
-        ("example-model", None, None),
+    for model_override, requested, error, levels in [
+        ("auto", "high", "Available levels: none (no selectable effort levels)", []),
+        ("example-model", "high", "Copilot reported 'medium'", []),
+        ("example-model", "high", None, ["medium", "high"]),
+        ("example-model", "high", None, ["medium", "high"]),
+        ("example-model", "max", "Available levels: medium, high", []),
+        ("example-model", None, None, ["medium", "high"]),
+        ("other-model", None, None, ["low"]),
+        ("auto", None, None, []),
     ]:
         config = ExecutorConfig(model=model_override, extra={"reasoning_effort": requested})
         events = [
@@ -99,29 +124,45 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
                 [{"role": "user", "content": "Hi"}], [], "", config
             )
         ]
-        if is_copilot and offered is not None:
+        if is_copilot and error is not None:
             assert isinstance(events[-1], ExecutorError)
             assert events[-1].retryable
             assert events[-1].preserve_session
-            assert (
-                f"reasoning effort {requested!r}. Available levels: {offered}."
-                in events[-1].message
-            )
+            assert error in events[-1].message
         else:
             assert isinstance(events[-1], TurnComplete)
+            report = next(event for event in events if isinstance(event, ModelOptionsReported))
+            assert {
+                row["id"]: row["supportedReasoningEfforts"]
+                for row in report.models
+                if "supportedReasoningEfforts" in row
+            } == (
+                {model_override: [{"reasoningEffort": level} for level in levels]}
+                if is_copilot
+                else {}
+            )
 
     if is_copilot:
         assert calls == [
             ("model", "example-model"),
             ("reasoning_effort", "high"),
+            ("reasoning_effort", "high"),
             ("prompt", "high"),
             ("prompt", "high"),
             ("reasoning_effort", "medium"),
             ("prompt", "medium"),
+            ("model", "other-model"),
+            ("prompt", "medium"),
+            ("model", "auto"),
+            ("prompt", "medium"),
         ]
     else:
-        assert (
-            calls
-            == [("prompt", "medium"), ("legacy_model", "example-model")]
-            + [("prompt", "medium")] * 4
-        )
+        assert calls == [
+            ("prompt", "medium"),
+            ("legacy_model", "example-model"),
+            *[("prompt", "medium")] * 5,
+            ("legacy_model", "other-model"),
+            ("prompt", "medium"),
+            ("legacy_model", "auto"),
+            ("prompt", "medium"),
+        ]

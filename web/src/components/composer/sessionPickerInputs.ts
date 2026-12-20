@@ -274,7 +274,9 @@ export function useSessionPickerInputs(
       effortLevelsForConv(
         capabilitySource,
         codexModelOptions,
-        llmModel ?? sessionModelOverride,
+        sdkEffortFamily === "copilot-acp"
+          ? (sessionModelOverride ?? llmModel)
+          : (llmModel ?? sessionModelOverride),
         sdkEffortFamily,
       ),
     [capabilitySource, codexModelOptions, llmModel, sessionModelOverride, sdkEffortFamily],

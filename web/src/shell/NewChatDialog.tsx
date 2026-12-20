@@ -3949,6 +3949,7 @@ function NewChatLandingContent({
       selectedHost?.status === "online" &&
       !hostModelsBlocked(selectedAgent?.harness ?? ""),
     storedProjectConfig,
+    pickedModel,
   );
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
   const copilotPermission = useCopilotPermission(

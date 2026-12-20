@@ -43,7 +43,10 @@ _SEAMS: dict[str, Counter[str]] = {
     "server/routes/projects.py": Counter({"omnigent._fork.project_connection_routes": 1}),
     # One object per native launch supplies the project connection's model, key and env.
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 2}),
-    "server/routes/_sessions/helpers.py": Counter({"omnigent._fork.declined_elicitations": 1}),
+    "inner/acp_models.py": Counter({"omnigent._fork.copilot_acp_effort": 1}),
+    "server/routes/_sessions/helpers.py": Counter(
+        {"omnigent._fork.copilot_acp_effort": 1, "omnigent._fork.declined_elicitations": 1}
+    ),
     "server/routes/_sessions/orchestration.py": Counter(
         {"omnigent._fork.declined_elicitations": 1, "omnigent._fork.unattended": 1}
     ),

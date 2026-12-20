@@ -1,6 +1,6 @@
 /** UI-only session capability gates, derived from the live session snapshot. */
 
-import { FORK_ACP_EFFORT_LEVELS } from "./forkHarnessRows";
+import { COPILOT_ACP_EFFORT_FAMILY } from "./forkHarnessRows";
 
 export const SANDBOX_SWITCH_HOST_UNSUPPORTED =
   "Switching hosts is not supported for this sandbox session yet.";
@@ -39,7 +39,6 @@ const DEVIN_NATIVE_WRAPPER = "devin-native-ui";
 // ``codex-native`` is per-model and ``none`` has no ladder, so neither is here.
 // ``ultra`` is omitted from ``pi`` as it aliases to ``max``.
 const EFFORT_FAMILY_LEVELS: Readonly<Record<string, readonly string[]>> = {
-  ...FORK_ACP_EFFORT_LEVELS,
   anthropic: ["low", "medium", "high", "xhigh", "max"],
   openai: ["none", "minimal", "low", "medium", "high", "xhigh"],
   gemini: ["low", "medium", "high"],
@@ -105,7 +104,7 @@ export function supportsEffortControl(
     session != null &&
     wrapper == null &&
     session.parentSessionId == null &&
-    effortLevelsForFamily(effortFamily).length > 0
+    (effortFamily === COPILOT_ACP_EFFORT_FAMILY || effortLevelsForFamily(effortFamily).length > 0)
   );
 }
 

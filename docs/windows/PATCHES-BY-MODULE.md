@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-429 patches on 162 upstream modules.
+432 patches on 162 upstream modules.
 
 ## `omnigent._platform`
 
@@ -521,6 +521,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `AcpExecutor._build_spawn_env` | `acp_copilot_policy.py` | ask for every Copilot CLI tool call so each one reaches TOOL_CALL policies |
 | `AcpExecutor.run_turn` | `acp_copilot_policy.py` | stop a Copilot turn whose policy hook file the agent deleted or changed |
 | `AcpExecutor._decide_permission` | `acp_copilot_policy.py` | name a hook-forced Copilot request plainly and let policy settle read-only calls |
+| `AcpExecutor._model_options` | `copilot_acp_effort.py` | report the active model's effort choices |
 | `AcpExecutor.__init__` | `copilot_acp_effort.py` | scope effort state to Copilot CLI executors |
 | `AcpExecutor._reset_session_state` | `copilot_acp_effort.py` | forget effort defaults on session reset |
 | `AcpExecutor._note_config_options` | `copilot_acp_effort.py` | track the model's advertised effort levels |
@@ -1048,12 +1049,14 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `_build_evaluation_context` | `push_target.py` | preserve the host push target outside tool arguments |
+| `_persist_external_model_options` | `copilot_acp_effort.py` | retain Copilot effort metadata in reported model options |
 | `_reject_server_reserved_label_seed` | `project_connections_topic.py` | the project connection labels are server-owned |
 
 ## `omnigent.server.routes._sessions.orchestration`
 
 | Name | Topic | Reason |
 | --- | --- | --- |
+| `_fetch_model_options` | `copilot_acp_effort.py` | keep reported effort when a connection curates the picker rows |
 | `_persist_session_for_uploaded_agent` | `project_connections_topic.py` | uploaded agents follow the project connection |
 | `_persist_stored_session_bundle` | `project_connections_topic.py` | uploaded agents follow the project connection |
 | `_persist_native_terminal_failure` | `project_connections_topic.py` | a native terminal start failure stays on the session as last_task_error |

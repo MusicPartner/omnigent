@@ -123,6 +123,12 @@ async def _probe(config: Any) -> list[dict[str, object]]:
             await executor._ensure_initialized()
             await executor._ensure_session()
             rows = _catalog_rows(executor.raw_models) or _config_option_rows(executor.raw_options)
+            if executor._copilot_effort is not None:
+                from omnigent._fork.copilot_acp_effort import annotate_model_efforts
+
+                rows = annotate_model_efforts(
+                    rows, executor._active_model, executor._copilot_effort.option
+                )
             # Some agents list an id once per provider; the picker needs unique ids.
             return list({str(row["id"]): row for row in reversed(rows)}.values())[::-1]
         finally:

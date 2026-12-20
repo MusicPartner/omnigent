@@ -20,6 +20,7 @@ import {
 } from "@/lib/composerModelLabel";
 import { isPickerSdkHarnessAgent } from "@/lib/pickerSdkHarnesses";
 import { effortLevelsForFamily } from "@/lib/sessionCapabilities";
+import { forkAcpEffortLevels } from "@/lib/forkHarnessRows";
 import type { NativeModelOption } from "@/lib/types";
 
 type PickerAgent = Pick<AvailableAgent, "harness" | "mine">;
@@ -97,11 +98,15 @@ export function pickerHarnessModelOverride(
 /** Effort choices, only for a harness whose catalog declares an effort family. */
 export function pickerHarnessEffortOptions(
   family: string | null | undefined,
+  models: readonly NativeModelOption[] = [],
+  model: string | null = null,
 ): { value: string; label: string }[] {
-  return effortLevelsForFamily(family).map((value) => ({
-    value,
-    label: normalizeEffortLabel(value),
-  }));
+  return (forkAcpEffortLevels(family, models, model) ?? effortLevelsForFamily(family)).map(
+    (value) => ({
+      value,
+      label: normalizeEffortLabel(value),
+    }),
+  );
 }
 
 const projectFamilies: Record<string, ConnectionFamily> = {
@@ -140,6 +145,7 @@ export function usePickerHarnessModels(
   hostId: string | null,
   enabled: boolean,
   config?: object,
+  pickedModel = "",
 ) {
   const harness = pickerModelHarness(agent);
   const connected = useConnectionsEnabled();
@@ -176,6 +182,10 @@ export function usePickerHarnessModels(
     claude: family === "claude" ? project : undefined,
     codex: family === "codex" ? project : undefined,
     loading: project ? managed.isLoading : harness !== null && isLoading,
-    effortOptions: harness !== null ? pickerHarnessEffortOptions(families[harness]) : [],
+    effortOptions: pickerHarnessEffortOptions(
+      harness ? families[harness] : null,
+      project ?? models,
+      pickedModel || null,
+    ),
   };
 }
