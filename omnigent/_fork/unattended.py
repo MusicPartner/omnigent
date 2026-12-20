@@ -16,6 +16,13 @@ LABEL = "omnigent.unattended_harness"
 COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
 # Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
+REVIEW_MODES = ("manual", "assisted")
+# Modes beyond review, per harness slug. Policy ASK still raises a card in each.
+EXTRA_MODES = {"acp:copilot-cli": ("allow-all",)}
+
+
+def _modes(harness: str) -> tuple[str, ...]:
+    return (*REVIEW_MODES, *EXTRA_MODES.get(harness, ()))
 
 
 def _has_review_picker(harness: str) -> bool:
@@ -32,7 +39,7 @@ def copilot_env(
         labels
         and harness
         and COPILOT.get(labels.get(LABEL, "")) == harness
-        and labels.get(MODE) in ("manual", "assisted")
+        and labels.get(MODE) in _modes(labels[LABEL])
     ):
         return {**(env or {}), f"HARNESS_{harness.upper()}_PERMISSION_MODE": labels[MODE]}
     return env
@@ -62,7 +69,7 @@ def review_labels(
         return {LABEL: harness}
     if harness == "acp":
         harness = raw_harness
-    if harness and _has_review_picker(harness) and mode in ("manual", "assisted"):
+    if harness and _has_review_picker(harness) and mode in _modes(harness):
         if args is not None:
             raise OmnigentError(
                 "Choose permission_mode without terminal_launch_args", code=ErrorCode.INVALID_INPUT

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import logging
 import re
 import subprocess
 import sys
@@ -17,17 +18,19 @@ if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
     from omnigent.runtime.harnesses._scaffold import PolicyVerdictPayload
 
+logger = logging.getLogger(__name__)
+
 
 def selected(executor: Any) -> str | None:
     config = executor._config
     mode = getattr(config, "permission_mode", None)
-    if mode in ("manual", "assisted") and is_copilot_command(config.command):
+    if mode in ("manual", "assisted", "allow-all") and is_copilot_command(config.command):
         return mode
     return None
 
 
 def check_version(binary: str) -> None:
-    message = "Copilot ACP assisted permissions require GitHub Copilot CLI >= 1.0.105."
+    message = "Copilot ACP permission modes require GitHub Copilot CLI >= 1.0.105."
     try:
         result = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, timeout=15, check=True
@@ -66,10 +69,13 @@ class AssistedGate(CodexPolicyGate):
             verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
         except Exception:  # noqa: BLE001
             return denied
-        if getattr(verdict, "action", None) in (
-            "POLICY_ACTION_ALLOW",
-            "POLICY_ACTION_UNSPECIFIED",
-        ):
+        action = getattr(verdict, "action", None)
+        if action == "POLICY_ACTION_ASK" and selected(self._owner) == "allow-all":
+            # Allow-all has no CLI prompt left, so the card is the only approval.
+            handler = getattr(self._owner, "_elicitation_handler", None)
+            if handler is not None and await handler(name, arguments):
+                return None
+        if action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
             # An explicit hook allow would bypass the CLI's own safety judge.
             return None
         return {
@@ -90,9 +96,9 @@ def wrap_start(original: Callable) -> Callable:
             for arg in self._argv[1:]
         ):
             raise HookUnavailableError("Copilot ACP permission mode conflicts with launch flags.")
+        await asyncio.to_thread(check_version, self._argv[0])
         if mode == "manual":
             return await original(self)
-        await asyncio.to_thread(check_version, self._argv[0])
         if gate := getattr(self, "_copilot_gate", None):
             gate.close()
         self._copilot_gate = AssistedGate(self)
@@ -124,38 +130,58 @@ def wrap_rpc(original: Callable) -> Callable:
         reply = await original(self, method, params, *args, **kwargs)
         if method != "session/new" or "error" in reply or not (mode := selected(self)):
             return reply
-        from omnigent.inner.acp_executor import _select_option_values
-
-        result = reply["result"]
-        options = result.get("configOptions") or []
-        option = next(
-            (
-                o
-                for o in options
-                if o.get("id") in ("permission_mode", "permissionMode", "permissions")
-                or {"manual", "assisted"} <= dict(_select_option_values(o.get("options"))).keys()
-            ),
-            None,
-        )
-        if not option:
-            if mode == "manual":
-                return reply
-            raise HookUnavailableError("Copilot ACP did not advertise a permission mode.")
-        if option.get("currentValue") != mode:
-            change = await original(
-                self,
-                "session/set_config_option",
-                {"sessionId": result["sessionId"], "configId": option["id"], "value": mode},
+        session_id = reply["result"]["sessionId"]
+        await _command_reply(self, original, session_id, f"/permissions {_SLASH_ARGUMENT[mode]}")
+        shown = await _command_reply(self, original, session_id, "/permissions show")
+        if not policy_confirms(mode, shown):
+            raise HookUnavailableError(
+                f"Copilot ACP did not confirm {mode} permissions; it reported {shown.strip()!r}."
             )
-            updated = change.get("result", {}).get("configOptions") or []
-            if not any(
-                o.get("id") == option["id"] and o.get("currentValue") == mode for o in updated
-            ):
-                raise HookUnavailableError(f"Copilot ACP did not confirm {mode} permissions.")
-            result["configOptions"] = updated
+        logger.info("copilot acp session %s runs with %s permissions", session_id, mode)
         return reply
 
     return rpc
+
+
+# The CLI switches permissions through slash commands sent as a prompt.
+_SLASH_ARGUMENT = {"manual": "default", "assisted": "assisted", "allow-all": "allow-all"}
+_POLICY_PREFIX = "Permission policy:"
+_POLICY_LABELS = {"manual": "Manual Approval", "assisted": "Assisted Permissions"}
+
+
+def policy_confirms(mode: str, reply: str) -> bool:
+    """Whether a ``/permissions show`` reply reports *mode*.
+
+    Manual and assisted need their own label; allow-all is any other policy line.
+    """
+    status = reply.partition(_POLICY_PREFIX)[2].strip()
+    if mode in _POLICY_LABELS:
+        return status.startswith(_POLICY_LABELS[mode])
+    return bool(status) and not status.startswith(tuple(_POLICY_LABELS.values()))
+
+
+async def _command_reply(executor: Any, original: Callable, session_id: str, command: str) -> str:
+    """Send a slash command as a prompt and return the agent message text it produced."""
+    reply = await original(
+        executor,
+        "session/prompt",
+        {"sessionId": session_id, "prompt": [{"type": "text", "text": command}]},
+    )
+    if "error" in reply:
+        error = reply["error"]
+        raise HookUnavailableError(f"Copilot ACP rejected {command}: {error}")
+    text: list[str] = []
+    others: list[dict] = []
+    while not executor._queue.empty():
+        message = executor._queue.get_nowait()
+        update = (message.get("params") or {}).get("update") or {}
+        if update.get("sessionUpdate") == "agent_message_chunk":
+            text.append((update.get("content") or {}).get("text") or "")
+        else:
+            others.append(message)
+    for message in others:
+        executor._queue.put_nowait(message)
+    return "".join(text)
 
 
 # Local to one request; a JSON key from the agent cannot impersonate it.

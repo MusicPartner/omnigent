@@ -64,29 +64,71 @@ async def test_assisted_forces_hook_before_review(
     assert (await gate.decide(payload))["permissionDecision"] == "deny"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode,initial", [("manual", "assisted"), ("assisted", "manual")])
-async def test_confirms_mode(mode: str, initial: str) -> None:
-    def reply(value: str) -> dict:
-        return {
-            "result": {
-                "sessionId": "s",
-                "configOptions": [{"id": "permission_mode", "currentValue": value}],
-            }
-        }
+SHOWN = {
+    "manual": "Permission policy: Manual Approval for this session. Tool requests need approval.",
+    "assisted": "Permission policy: Assisted Permissions for this session. LLM review.",
+    "allow-all": "Permission policy: Allow All for this session.",
+}
 
+
+def fake_copilot(ex: AcpExecutor, shown: str) -> AsyncMock:
+    """A peer that answers each slash command with an agent message, then the prompt result."""
+
+    async def reply(_ex: AcpExecutor, method: str, params: dict) -> dict:
+        if method == "session/new":
+            return {"result": {"sessionId": "s"}}
+        command = params["prompt"][0]["text"]
+        text = shown if command == "/permissions show" else "Done."
+        for update in (
+            {"sessionUpdate": "agent_message_chunk", "content": {"text": text}},
+            {"sessionUpdate": "config_option_update"},
+        ):
+            ex._queue.put_nowait({"method": "session/update", "params": {"update": update}})
+        return {"result": {"stopReason": "end_turn"}}
+
+    return AsyncMock(side_effect=reply)
+
+
+@pytest.mark.parametrize(
+    "mode,argument", [("manual", "default"), ("assisted", "assisted"), ("allow-all", "allow-all")]
+)
+async def test_confirms_mode(mode: str, argument: str) -> None:
     ex = executor(mode)
-    original = AsyncMock(side_effect=[reply(initial), reply(mode)])
-    assert await assisted.wrap_rpc(original)(ex, "session/new", {}) == reply(mode)
-    original.assert_awaited_with(
-        ex,
-        "session/set_config_option",
-        {"sessionId": "s", "configId": "permission_mode", "value": mode},
+    original = fake_copilot(ex, SHOWN[mode])
+    await assisted.wrap_rpc(original)(ex, "session/new", {})
+    sent = [c.args[2]["prompt"][0]["text"] for c in original.await_args_list[1:]]
+    assert sent == [f"/permissions {argument}", "/permissions show"]
+    # Updates that are not the reply stay queued for the turn.
+    assert ex._queue.qsize() == 2
+
+
+@pytest.mark.parametrize(
+    "mode,shown",
+    [
+        ("assisted", SHOWN["manual"]),
+        ("manual", SHOWN["assisted"]),
+        ("allow-all", SHOWN["manual"]),
+        ("allow-all", SHOWN["assisted"]),
+        ("allow-all", "Unrecognised reply"),
+        ("manual", ""),
+    ],
+)
+async def test_unconfirmed_mode_stops(mode: str, shown: str) -> None:
+    ex = executor(mode)
+    with pytest.raises(hook.HookUnavailableError, match="did not confirm"):
+        await assisted.wrap_rpc(fake_copilot(ex, shown))(ex, "session/new", {})
+
+
+async def test_rejected_command_stops() -> None:
+    ex = executor("allow-all")
+    original = AsyncMock(
+        side_effect=[{"result": {"sessionId": "s"}}, {"error": {"message": "unknown command"}}]
     )
+    with pytest.raises(hook.HookUnavailableError, match="rejected /permissions allow-all"):
+        await assisted.wrap_rpc(original)(ex, "session/new", {})
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["manual", "assisted"])
+@pytest.mark.parametrize("mode", ["manual", "assisted", "allow-all"])
 async def test_no_blanket_permissions(mode: str) -> None:
     ex = executor(mode)
     ex._argv.append("--allow-all-tools")
@@ -94,11 +136,23 @@ async def test_no_blanket_permissions(mode: str) -> None:
         await ex._start_process()
 
 
-@pytest.mark.asyncio
-async def test_missing_assisted_support_stops() -> None:
-    rpc = assisted.wrap_rpc(AsyncMock(return_value={"result": {"sessionId": "s"}}))
-    with pytest.raises(hook.HookUnavailableError):
-        await rpc(executor(), "session/new", {})
+@pytest.mark.parametrize(
+    "action,approved,decision",
+    [
+        ("POLICY_ACTION_ASK", True, None),
+        ("POLICY_ACTION_ASK", False, "deny"),
+        ("POLICY_ACTION_DENY", True, "deny"),
+    ],
+)
+async def test_allow_all_gate_still_asks(
+    action: str, approved: bool, decision: str | None
+) -> None:
+    ex = executor("allow-all")
+    ex._policy_evaluator = AsyncMock(return_value=SimpleNamespace(action=action, reason="why"))
+    ex._elicitation_handler = AsyncMock(return_value=approved)
+    output = await assisted.AssistedGate(ex).decide({"toolName": "bash", "toolArgs": "{}"})
+    assert (output or {}).get("permissionDecision") == decision
+    assert ex._elicitation_handler.await_count == (action == "POLICY_ACTION_ASK")
 
 
 @pytest.mark.asyncio

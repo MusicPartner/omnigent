@@ -14,6 +14,8 @@ def main() -> None:
         with socket.create_connection(
             ("127.0.0.1", int(os.environ["OMNIGENT_ACP_GATE_PORT"])), timeout=5
         ) as connection:
+            # An allow-all ASK waits for the user's card, so the reply has no short limit.
+            connection.settimeout(None)
             connection.sendall(body.encode())
             connection.shutdown(socket.SHUT_WR)
             with connection.makefile("rb") as reader:

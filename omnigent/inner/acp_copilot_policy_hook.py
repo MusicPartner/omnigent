@@ -58,7 +58,7 @@ HOOK_FILE_NAME = "omnigent-ask-all.json"
 _HOOK_PATH_ATTR = "_omnigent_ask_all_hook"
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
-_HOOK_TIMEOUT_SECONDS = 10
+_HOOK_TIMEOUT_SECONDS = 900
 # The CLI's built-in tools it runs without asking; a policy ALLOW approves them without a card.
 # Anything else (MCP tools of any kind, web fetches, unknown tools) still asks the user.
 _READ_ONLY_KINDS = frozenset({"read", "search", "think"})
@@ -250,9 +250,9 @@ def wrap_build_spawn_env(
             hook_path = prepare_spawn_env(
                 env,
                 has_policies=getattr(self, "_policy_evaluator", None) is not None,
-                assisted=mode == "assisted",
+                assisted=mode in ("assisted", "allow-all"),
             )
-            if mode == "assisted":
+            if mode in ("assisted", "allow-all"):
                 env.update(self._copilot_gate.environment())
                 env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
         setattr(self, _HOOK_PATH_ATTR, hook_path)

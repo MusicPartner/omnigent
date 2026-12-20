@@ -116,7 +116,7 @@ def test_hook_file_asks_for_every_tool_only_under_the_env_var() -> None:
     [entry] = parsed["hooks"]["preToolUse"]
     assert hook.ASK_ALL_ENV in entry["powershell"] and hook.ASK_ALL_ENV in entry["bash"]
     assert '"permissionDecision": "ask"' in entry["powershell"]
-    assert entry["timeoutSec"] == 10
+    assert entry["timeoutSec"] == hook._HOOK_TIMEOUT_SECONDS
 
 
 def test_ensure_hook_file_writes_once_and_repairs(tmp_path: Path) -> None:

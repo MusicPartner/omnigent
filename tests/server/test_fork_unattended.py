@@ -193,3 +193,21 @@ async def test_refuse_unrestricted_modes(
             "/v1/sessions", json={"agent_id": agent["id"], **extra}
         )
         assert response.status_code == 400, extra
+
+
+async def test_copilot_cli_allow_all_needs_flag_and_owner(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI
+) -> None:
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "acp:copilot-cli"}}
+    )
+    body = {"agent_id": agent["id"], "permission_mode": "allow-all"}
+    assert (await policy_client.post("/v1/sessions", json=body)).status_code == 400
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    child = {**body, "parent_session_id": agent["_session_id"]}
+    assert (await policy_client.post("/v1/sessions", json=child)).status_code == 400
+    created = await policy_client.post("/v1/sessions", json=body)
+    labels = created.raise_for_status().json()["labels"]
+    assert copilot_env(labels, "acp", {}) == {"HARNESS_ACP_PERMISSION_MODE": "allow-all"}
