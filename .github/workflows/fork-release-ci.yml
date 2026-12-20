@@ -1101,6 +1101,7 @@ jobs:
           tests/dev/test_prepare_checkout.py
           tests/dev/test_prepare_checkout_p77.py
           tests/cli/test_host_daemon_env_windows.py
+          tests/host/test_daemon_lifecycle.py
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_subagent_recording.py
           tests/test_fork_push_target.py
