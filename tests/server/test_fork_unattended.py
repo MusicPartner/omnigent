@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 
 from omnigent._fork.unattended import COPILOT, LABEL, MODE, copilot_env
+from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers
 from omnigent.server.routes.sessions import routes_hooks
@@ -134,6 +135,32 @@ async def test_unattended_review(
         f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
     )
     gate.assert_awaited_once()
+
+
+async def test_clear_successor_drops_copied_review_labels(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI
+) -> None:
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    copied = {LABEL: "claude-native", MODE: "assisted"}
+    forged = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "labels": copied}
+    )
+    assert forged.status_code == 400
+    successor = await policy_client.post(
+        "/v1/sessions",
+        json={
+            "agent_id": agent["id"],
+            "labels": {**copied, CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "b1"},
+        },
+    )
+    labels = successor.raise_for_status().json()["labels"]
+    assert LABEL not in labels and MODE not in labels
+    assert labels[CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY] == "b1"
 
 
 @pytest.mark.parametrize("harness", ["copilot", "claude-sdk", "codex", "acp:example"])

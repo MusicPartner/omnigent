@@ -76,7 +76,17 @@ def _reserve(
 ) -> Callable[[Iterable[str]], None]:
     def reject(keys: Iterable[str]) -> None:
         from omnigent.errors import ErrorCode, OmnigentError
+        from omnigent.native.bridge_labels import (
+            CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
+            CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
+        )
 
+        # A native /clear successor copies its predecessor's labels; drop these, never enrol.
+        if isinstance(keys, dict) and (
+            CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY in keys or CODEX_NATIVE_BRIDGE_ID_LABEL_KEY in keys
+        ):
+            keys.pop(LABEL, None)
+            keys.pop(MODE, None)
         present = set(keys)
         if {LABEL, MODE} & present:
             raise OmnigentError("Unattended review is server-owned", code=ErrorCode.INVALID_INPUT)
