@@ -10,6 +10,12 @@ import shutil
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
+from omnigent._fork.acp_launch_settings import (
+    ACP_HARNESS_PREFIX,
+    ACP_OMNIGENT_MCP_SERVER,
+    VALUE_NOT_SHOWN,
+    AcpLaunchSettingsHarnesses,
+)
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -30,17 +36,13 @@ _SDK_RUNTIME_ENV = "COPILOT_CLI_PATH"
 
 def launch_settings_supported(harness: str) -> bool:
     from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
-    from omnigent.host.harness_startup import (
-        ACP_HARNESS_PREFIX,
-        SUPPORTED_HARNESSES,
-        canonicalize_harness,
-    )
+    from omnigent.host.harness_startup import SUPPORTED_HARNESSES, canonicalize_harness
 
     if harness.startswith(ACP_HARNESS_PREFIX):
         from omnigent.onboarding.acp_auth import resolve_acp_agent
 
         slug = harness.removeprefix(ACP_HARNESS_PREFIX)
-        return harness in SUPPORTED_HARNESSES or (
+        return harness in COPILOT_STARTUP_HARNESSES or (
             bool(slug) and resolve_acp_agent(slug) is not None
         )
     harness = canonicalize_harness(harness) or harness
@@ -52,6 +54,8 @@ def _startup_model(original: Any, module: Any) -> Any:
     from pydantic import model_serializer
 
     class HarnessStartup(original):
+        session_mcp_servers: list[str] | None = None
+
         @model_serializer(mode="wrap")
         def _omit_unreported_fields(
             self, handler: SerializerFunctionWrapHandler
@@ -98,12 +102,7 @@ def _acp_startup(
     passthrough: tuple[str, ...],
     omnigent_mcp: bool,
 ) -> HarnessStartup:
-    from omnigent.host.harness_startup import (
-        ACP_OMNIGENT_MCP_SERVER,
-        VALUE_NOT_SHOWN,
-        HarnessEnvironment,
-        HarnessStartup,
-    )
+    from omnigent.host.harness_startup import HarnessEnvironment, HarnessStartup
     from omnigent.inner._acp_omnigent_mcp import _mcp_enabled
 
     command, args = argv[0], argv[1:]
@@ -170,15 +169,15 @@ def _resolve_executable(command: str, path: str) -> str | None:
 
 
 def _supported_harnesses(original: Any, module: Any) -> frozenset[str]:
-    """Let the server route accept the Copilot harnesses alongside the native CLIs."""
-    return frozenset(original) | COPILOT_STARTUP_HARNESSES
+    """Let the launch-settings route accept the Copilot harnesses and any ``acp:<slug>``."""
+    return AcpLaunchSettingsHarnesses(frozenset(original) | COPILOT_STARTUP_HARNESSES)
 
 
 def _describe(original: Callable[[str], HarnessStartup], module: Any) -> Any:
     @functools.wraps(original)
     def describe_harness_startup(harness: str) -> HarnessStartup:
         from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
-        from omnigent.host.harness_startup import ACP_HARNESS_PREFIX, canonicalize_harness
+        from omnigent.host.harness_startup import canonicalize_harness
 
         if not harness.startswith(ACP_HARNESS_PREFIX):
             harness = canonicalize_harness(harness) or harness
@@ -217,18 +216,6 @@ def _describe(original: Callable[[str], HarnessStartup], module: Any) -> Any:
     return describe_harness_startup
 
 
-def _route_canonicalize(original: Callable[[str], str | None], module: Any) -> Any:
-    """Keep ``acp:copilot-cli`` intact: canonicalization would drop its agent slug."""
-
-    @functools.wraps(original)
-    def canonicalize_harness(harness: str) -> str | None:
-        if harness in COPILOT_STARTUP_HARNESSES:
-            return harness
-        return original(harness)
-
-    return canonicalize_harness
-
-
 register(
     Patch(
         "omnigent.host.connect",
@@ -243,7 +230,7 @@ register(
         "omnigent.host.harness_startup",
         "HarnessStartup",
         _startup_model,
-        "a64c8476dfd355b5",
+        "309c1da87ac52edd",
         "withhold configured ACP arguments from startup reports",
     )
 )
@@ -265,16 +252,6 @@ register(
         "describe ACP and Copilot SDK launch settings",
     )
 )
-register(
-    Patch(
-        "omnigent.server.routes.harness_startup",
-        "canonicalize_harness",
-        _route_canonicalize,
-        "bbe3e3fff437b4e0",
-        "keep the acp:copilot-cli agent slug through the launch-settings route",
-    )
-)
-
 register(
     Patch(
         "omnigent.host.harness_startup",

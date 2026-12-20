@@ -368,18 +368,19 @@ def test_mcp_wrapper_keeps_other_families_when_the_cli_fails(
 ) -> None:
     monkeypatch.setattr(inventory, "COPILOT_LISTING_TIMEOUT_S", 0.05)
     upstream = [{"name": "claude-one", "harness": "claude", "transport": "stdio", "scope": "user"}]
-    wrapped = inventory._with_copilot_mcp(lambda: list(upstream), None)
+    wrapped = inventory._with_copilot_mcp(lambda _self: list(upstream), mcp_inventory)
+    inventory_stub = SimpleNamespace()
     monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
     cli({("mcp", "list"): HANG})
 
-    assert wrapped("copilot") == upstream
+    assert wrapped(inventory_stub, "copilot") == upstream
 
     cli(_healthy_outputs())
-    names = [summary["name"] for summary in wrapped("copilot")]
+    names = [summary["name"] for summary in wrapped(SimpleNamespace(), "copilot")]
     assert names == ["claude-one", "docs-http", "notes-stdio", "plugin-http"]
 
 
-def test_inventory_caches_only_requested_opt_in_families(monkeypatch):
+def test_inventory_scans_copilot_only_when_requested_and_caches_it(monkeypatch):
     scans = []
     monkeypatch.setattr(
         mcp_inventory, "configured_mcp_servers", lambda: scans.append("base") or []
@@ -393,7 +394,30 @@ def test_inventory_caches_only_requested_opt_in_families(monkeypatch):
     cache.discover("other", "copilot")
     cache.discover("copilot")
     cache.discover()
-    assert scans == ["base", "base", "copilot"]
+    assert scans == ["base", "copilot"]
+
+
+def test_copilot_rows_get_the_account_state_overlay(monkeypatch):
+    monkeypatch.setattr(mcp_inventory, "configured_mcp_servers", list)
+    monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
+    monkeypatch.setattr(
+        inventory,
+        "copilot_mcp_servers",
+        lambda _: [
+            mcp_inventory.ConfiguredMcpServer(
+                {"name": "docs", "harness": "copilot", "transport": "http", "scope": "user"}, {}
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        mcp_inventory,
+        "_auth_status_overlay",
+        lambda: {("copilot", "docs"): {"auth_status": "sign_in_required"}},
+    )
+
+    (row,) = mcp_inventory.HostMcpInventory().discover("copilot")
+
+    assert row["auth_status"] == "sign_in_required"
 
 
 def test_probe_and_toggle_paths_never_start_the_copilot_cli(

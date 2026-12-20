@@ -65,13 +65,26 @@ def test_supported_harnesses_add_copilot_without_dropping_native():
     assert {"copilot", "acp:copilot-cli"} <= supported
 
 
-def test_route_canonicalization_keeps_the_acp_slug():
+def test_route_canonicalization_keeps_every_acp_slug():
     canonicalize = route.canonicalize_harness
     assert canonicalize("acp:copilot-cli") == "acp:copilot-cli"
+    assert canonicalize("acp:goose") == "acp:goose"
     assert canonicalize("copilot") == "copilot"
-    # Other ACP agents and harnesses keep their upstream canonicalization.
-    assert canonicalize("acp:goose") == "acp"
     assert canonicalize("pi-native") == "pi-native"
+
+
+@pytest.mark.parametrize(
+    ("harness", "accepted"),
+    [
+        ("acp:goose", True),
+        ("acp:Not_A_Slug", False),
+        ("acp:" + "a" * 49, False),
+        ("grok", True),
+        ("gemini-native", False),
+    ],
+)
+def test_supported_harnesses_accept_acp_slugs_by_shape(harness, accepted):
+    assert (harness in startup.SUPPORTED_HARNESSES) is accepted
 
 
 def test_acp_configured_hides_arguments_and_passthrough_values(copilot_env):
@@ -228,7 +241,7 @@ async def test_route_passes_an_acp_slug_only_this_server_lacks_to_the_host(monke
     def unexpected_server_lookup(harness: str) -> bool:
         raise AssertionError("the server must not resolve acp: slugs against its own config")
 
-    monkeypatch.setattr(route, "launch_settings_supported", unexpected_server_lookup)
+    monkeypatch.setattr(acp_auth, "resolve_acp_agent", unexpected_server_lookup)
     host_answer = startup.HarnessStartup(
         command="host-only-agent", resolved_path=None, command_source="config", arg_count=0
     )

@@ -6,9 +6,10 @@ import asyncio
 import secrets
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from omnigent._fork.host_inventory import PluginFamilies, PluginFamiliesQuery
 from omnigent.host.frames import (
     CAP_PLUGINS,
     HostPluginsFrame,
@@ -28,7 +29,6 @@ from omnigent.server.routes._host_launch import host_absent_error, resolve_host_
 from omnigent.stores.host_store import HostStore
 
 _PLUGINS_TIMEOUT_S = 15.0
-PluginFamily = Literal["claude", "copilot"]
 
 
 class PluginAsset(BaseModel):
@@ -63,7 +63,7 @@ class PluginSummary(BaseModel):
 
 
 class PluginsResponse(BaseModel):
-    """Installed plugins reported by the host (Claude and Copilot)."""
+    """Installed plugins reported by the host (Claude only)."""
 
     plugins: list[PluginSummary] = Field(max_length=MAX_PLUGINS)
 
@@ -79,15 +79,9 @@ def create_plugins_router(
 
     @router.get("/hosts/{host_id}/plugins")
     async def get_plugins(
-        request: Request,
-        host_id: str,
-        families: Annotated[list[PluginFamily] | None, Query()] = None,
+        request: Request, host_id: str, families: PluginFamiliesQuery = None
     ) -> PluginsResponse:
-        """List installed plugins of the named ``families``, Claude's by default.
-
-        A host that is not asked for ``families`` lists Claude's only, so an older server
-        that never sends the parameter keeps its response shape.
-        """
+        """List installed Claude plugins. The caller must own the host."""
         user_id = require_user(request, auth_provider)
         host = await asyncio.to_thread(
             resolve_host_owner, user_id=user_id, host_id=host_id, host_store=host_store
@@ -117,7 +111,7 @@ async def request_host_plugins(
     *,
     host_registry: HostRegistry,
     host_conn: HostConnection,
-    families: list[PluginFamily] | None = None,
+    families: PluginFamilies | None = None,
 ) -> HostPluginsResultFrame:
     """Request plugins over the host tunnel, with bounded waiting and cleanup."""
     request_id = secrets.token_hex(8)
