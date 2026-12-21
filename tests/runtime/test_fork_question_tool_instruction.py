@@ -5,27 +5,27 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from omnigent._fork.codex_sdk_question import USER_QUESTION_TOOL_INSTRUCTION
 from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.runtime.harnesses._executor_adapter import with_question_tool_instruction
+from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION
 from tests.inner.test_codex_sdk_thread_question_config import _thread_start_params
 
 
 def test_instruction_names_the_codex_and_claude_question_tools() -> None:
-    assert "request_user_input" in USER_QUESTION_TOOL_INSTRUCTION
-    assert "AskUserQuestion" in USER_QUESTION_TOOL_INSTRUCTION
-    assert "instead of writing" in USER_QUESTION_TOOL_INSTRUCTION
+    assert "request_user_input" in QUESTION_TOOL_INSTRUCTION
+    assert "AskUserQuestion" in QUESTION_TOOL_INSTRUCTION
+    assert "instead of writing" in QUESTION_TOOL_INSTRUCTION
 
 
 def test_codex_executor_gets_the_instruction_after_author_text() -> None:
     result = with_question_tool_instruction(CodexExecutor.__new__(CodexExecutor), "Be brief.")
-    assert result == f"Be brief.\n\n{USER_QUESTION_TOOL_INSTRUCTION}"
+    assert result == f"Be brief.\n\n{QUESTION_TOOL_INSTRUCTION}"
 
 
 def test_empty_prompt_becomes_the_instruction_alone() -> None:
     assert (
         with_question_tool_instruction(SimpleNamespace(exposes_question_tool=True), "")
-        == USER_QUESTION_TOOL_INSTRUCTION
+        == QUESTION_TOOL_INSTRUCTION
     )
 
 

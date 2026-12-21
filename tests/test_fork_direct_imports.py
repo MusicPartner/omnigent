@@ -38,7 +38,6 @@ _SEAMS: dict[str, Counter[str]] = {
         }
     ),
     "runner/resource_registry.py": Counter({"omnigent._fork.claude_native_turn_end": 2}),
-    "runtime/harnesses/_executor_adapter.py": Counter({"omnigent._fork.codex_sdk_question": 1}),
     "server/routes/hosts.py": Counter({"omnigent._fork.host_routes": 1}),
     # The opt-in ``families`` query parameter of the host MCP and plugin inventory routes.
     "server/routes/mcp_servers.py": Counter({"omnigent._fork.host_inventory": 1}),
@@ -59,7 +58,6 @@ _SEAMS: dict[str, Counter[str]] = {
     "server/routes/_sessions/orchestration.py": Counter(
         {"omnigent._fork.declined_elicitations": 1, "omnigent._fork.unattended": 1}
     ),
-    "server/routes/sessions/routes_hooks.py": Counter({"omnigent._fork.unattended": 1}),
     "server/routes/sessions/routes_core.py": Counter(
         {
             "omnigent._fork.project_connection_create": 1,

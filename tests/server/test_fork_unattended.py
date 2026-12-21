@@ -495,3 +495,48 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
     )
     assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
     assert not orchestration._harness_parked_elicitations
+
+
+@pytest.mark.parametrize(
+    "labels,enabled,watched,ask_kind,expected",
+    [
+        ({LABEL: "copilot", MODE: "assisted"}, True, False, None, ("Approval required", None)),
+        ({LABEL: "copilot", MODE: "assisted"}, True, True, None, None),
+        ({LABEL: "copilot", MODE: "assisted"}, False, False, None, None),
+        ({LABEL: "copilot", MODE: "manual"}, True, False, None, None),
+        ({}, True, False, None, None),
+        (
+            {LABEL: "acp:example", MODE: "assisted"},
+            True,
+            True,
+            "unanalysable",
+            (
+                "Approval required Please rewrite the command in a checkable form.",
+                {"unattended_rejection": True},
+            ),
+        ),
+    ],
+)
+def test_the_unattended_disposition_rejects_an_unwatched_ask(
+    monkeypatch: pytest.MonkeyPatch,
+    labels: dict[str, str],
+    enabled: bool,
+    watched: bool,
+    ask_kind: str | None,
+    expected: tuple[str, dict[str, bool] | None] | None,
+) -> None:
+    from types import SimpleNamespace
+
+    from omnigent.runtime.tool_events import AskDisposition, PolicyAsk
+
+    stream = Mock()
+    monkeypatch.setattr(helpers, "session_stream", stream)
+    monkeypatch.setattr(unattended, "_person_streams", {"conv_1": 1} if watched else {})
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
+    session = SimpleNamespace(id="conv_1", labels=labels)
+    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, ask_kind)  # type: ignore[arg-type]
+
+    result = unattended._UnattendedDisposition().disposition(ask)
+
+    assert result == (AskDisposition(*expected) if expected else None)
+    assert stream.publish.called is bool(expected)

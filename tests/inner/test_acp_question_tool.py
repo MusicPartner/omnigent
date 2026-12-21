@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from omnigent._fork.codex_sdk_question import USER_QUESTION_TOOL_INSTRUCTION
 from omnigent.harnesses.claude_native import bridge
 from omnigent.inner import acp_question_tool
 from omnigent.inner._acp_omnigent_mcp import OmnigentAcpMcp
@@ -20,6 +19,7 @@ from omnigent.runtime.harnesses._executor_adapter import (
     ExecutorAdapter,
     with_question_tool_instruction,
 )
+from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION
 from omnigent.server.schemas import ElicitationResult
 
 _QUESTION = {"question": "Which fix?", "options": [{"label": "A"}, {"label": "B"}]}
@@ -267,5 +267,5 @@ def test_instruction_follows_the_relay(relay_on: bool, instructed: bool) -> None
 
     prompt = with_question_tool_instruction(executor, "Be brief.")
 
-    assert (USER_QUESTION_TOOL_INSTRUCTION in prompt) is instructed
-    assert "ask_user_question" in USER_QUESTION_TOOL_INSTRUCTION
+    assert (QUESTION_TOOL_INSTRUCTION in prompt) is instructed
+    assert "ask_user_question" in QUESTION_TOOL_INSTRUCTION

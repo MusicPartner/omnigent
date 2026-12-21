@@ -10,41 +10,23 @@ A call seen by both paths is evaluated once, so count-based policies stay exact.
 from __future__ import annotations
 
 import json
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from omnigent.inner.windows_copilot_policy import shell_policy_input
+from omnigent.runtime.tool_events import (
+    EvaluatedToolCalls,
+    PolicyToolCall,
+    ToolCallEvent,
+    apply_dialects,
+    evaluate_tool_call,
+)
 
 _SHELL_TOOLS = frozenset({"bash", "powershell", "shell"})
 # Copilot tool name -> permission request ``kind`` the policies already know.
 _KIND_BY_TOOL = {"view": "read", "edit": "write", "create": "write", "web_fetch": "url"}
-_MAX_REMEMBERED_CALLS = 2048
 
 _Evaluator = Callable[[str, dict[str, object]], Awaitable[object]]
 _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
-
-
-class EvaluatedToolCalls:
-    """Bounded cache shared by the hook and permission callback."""
-
-    def __init__(self) -> None:
-        self._ids: OrderedDict[str, tuple[str, str]] = OrderedDict()
-
-    def claim(self, tool_call_id: object) -> tuple[str, str] | None:
-        """Return a previous verdict (or pending marker), or claim the call for evaluation."""
-        if not isinstance(tool_call_id, str) or not tool_call_id:
-            return None
-        if tool_call_id in self._ids:
-            return self._ids[tool_call_id]
-        self._ids[tool_call_id] = ("pending", "")
-        while len(self._ids) > _MAX_REMEMBERED_CALLS:
-            self._ids.popitem(last=False)
-        return None
-
-    def record(self, tool_call_id: object, action: str, reason: str) -> None:
-        if isinstance(tool_call_id, str) and tool_call_id in self._ids:
-            self._ids[tool_call_id] = (action, reason)
 
 
 def hook_policy_input(tool_name: str, tool_args: object) -> _PolicyInput:
@@ -57,7 +39,11 @@ def hook_policy_input(tool_name: str, tool_args: object) -> _PolicyInput:
         if isinstance(command, str):
             shell_args["fullCommandText"] = command
             shell_args["command"] = command
-        return shell_policy_input("shell", shell_args)
+        event = ToolCallEvent(
+            "copilot", None, tool_name, "shell", shell_args, None, "pre_tool_hook"
+        )
+        call = apply_dialects(event, PolicyToolCall("shell", shell_args))
+        return call.name, call.arguments
     kind = _KIND_BY_TOOL.get(lowered)
     if kind is not None:
         return kind, {**arguments, "kind": kind}
@@ -85,30 +71,24 @@ def build_pre_tool_use_hook(
         call_id = hook_input.get("toolCallId")
         if tool_name in get_bridged_names():
             return None
-        previous = evaluated.claim(call_id)
-        if previous is not None:
-            action, reason = previous
-        else:
-            name, arguments = hook_policy_input(tool_name, hook_input.get("toolArgs"))
-            try:
-                data: dict[str, object] = {"name": name, "arguments": arguments}
-                if cwd := hook_input.get("workingDirectory"):
-                    data["_hook_cwd"] = cwd
-                verdict = await evaluator("PHASE_TOOL_CALL", data)
-                action = getattr(verdict, "action", "") or ""
-                reason = getattr(verdict, "reason", "") or "blocked by policy"
-            except Exception:  # noqa: BLE001 — an unevaluable call is blocked, not run unchecked
-                action, reason = "POLICY_ACTION_DENY", "policy check failed"
-            evaluated.record(call_id, action, reason)
-        if previous is None and action == "POLICY_ACTION_ASK":
+        first_sight = not evaluated.seen(call_id)
+        name, arguments = hook_policy_input(tool_name, hook_input.get("toolArgs"))
+        decision = await evaluate_tool_call(
+            evaluator,
+            evaluated,
+            call_id,
+            PolicyToolCall(name, arguments),
+            hook_input.get("workingDirectory"),
+        )
+        if first_sight and decision.action == "ask":
             # Copilot then sends a permission request, which shows the approval card;
             # this call id is already claimed, so the policy is not evaluated twice.
-            return {"permissionDecision": "ask", "permissionDecisionReason": reason}
-        if action != "POLICY_ACTION_DENY":
+            return {"permissionDecision": "ask", "permissionDecisionReason": decision.reason}
+        if decision.action != "deny":
             return None
         return {
             "permissionDecision": "deny",
-            "permissionDecisionReason": f"Denied by Omnigent policy: {reason}",
+            "permissionDecisionReason": f"Denied by Omnigent policy: {decision.reason}",
         }
 
     return on_pre_tool_use

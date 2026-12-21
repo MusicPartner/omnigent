@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.inner import windows_tool_dialect
 
 _RUNNER_TRANSPORT = "omnigent.server._runner_transport"
 _RUNNER_TRANSPORT_EXPORTS = (
@@ -37,22 +38,10 @@ def _private_tokens_file(original: Any, module: Any) -> Any:
     return windows_auth_tokens.wrap_write_tokens_file(original)
 
 
-def _copilot_policy_input(original: Any, module: Any) -> Any:
-    from omnigent.inner.windows_copilot_policy import wrap_permission_policy_input
-
-    return wrap_permission_policy_input(original)
-
-
 def _copilot_write_path(original: Any, module: Any) -> Any:
     from omnigent.inner.windows_copilot_policy import wrap_normalize_write_path
 
     return wrap_normalize_write_path(original, module._PermissionPolicyInputError)
-
-
-def _acp_tool_call(original: Any, module: Any) -> Any:
-    from omnigent.inner.windows_acp_policy import wrap_extract_tool_call
-
-    return wrap_extract_tool_call(original)
 
 
 def _acp_windows_path_split(original: Any, module: Any) -> Any:
@@ -246,15 +235,6 @@ register(
 register(
     Patch(
         "omnigent.inner.copilot_executor",
-        "_permission_policy_input",
-        _copilot_policy_input,
-        "b8d1a64943ed20c5",
-        "name a Copilot shell request PowerShell on Windows",
-    )
-)
-register(
-    Patch(
-        "omnigent.inner.copilot_executor",
         "_normalize_copilot_write_path",
         _copilot_write_path,
         "c7aa5df15076cd40",
@@ -270,12 +250,4 @@ register(
         "split an ACP agent command without eating a Windows path's backslashes",
     )
 )
-register(
-    Patch(
-        "omnigent.inner.acp_executor",
-        "AcpExecutor._extract_tool_call",
-        _acp_tool_call,
-        "5a345ffeaa3987b7",
-        "name an ACP agent's command execution PowerShell so shell policies judge it",
-    )
-)
+windows_tool_dialect.register()

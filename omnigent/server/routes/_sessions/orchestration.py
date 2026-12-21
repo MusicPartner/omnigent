@@ -151,6 +151,7 @@ from omnigent.runtime.policies.builder import (
     load_session_usage_and_tree_usage,
 )
 from omnigent.runtime.policies.engine import PolicyEngine
+from omnigent.runtime.tool_events import ask_disposition
 from omnigent.runtime.workflow import _find_spec_by_name
 from omnigent.scheduled_context import scheduled_run_scope
 from omnigent.server import session_live_state, shutdown_state
@@ -16445,7 +16446,7 @@ async def _handle_mcp_tools_call(
 
         if call_result.action == PolicyAction.ASK:
             if request is not None and (
-                feedback := unattended.reject_ask(
+                disposition := ask_disposition(
                     request.app.state.feature_flags,
                     conv,
                     namespaced_name,
@@ -16453,7 +16454,7 @@ async def _handle_mcp_tools_call(
                     Phase.TOOL_CALL.value,
                 )
             ):
-                return _mcp_error_response(rpc_id, -32000, feedback)
+                return _mcp_error_response(rpc_id, -32000, disposition.feedback)
             # Emit elicitation SSE event (for REPL approval UI) and return
             # InputRequiredResult per the MCP MRTR spec so the runner can
             # park on the approval Future and retry when the user decides.
