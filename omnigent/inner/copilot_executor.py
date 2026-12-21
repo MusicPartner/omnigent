@@ -75,6 +75,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
+from omnigent._fork.copilot_modes import apply_sdk_mode, plan_exit_handler
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
@@ -462,6 +463,8 @@ class _CopilotSessionState:
     # Set when the user interrupted the turn, so the SDK's "Session aborted"
     # error that follows is not logged as a failure.
     user_stopped: bool = False
+    # Execution mode last applied to this session (see ``_fork.copilot_modes``).
+    execution_mode: str | None = None
 
 
 class CopilotExecutor(Executor):
@@ -787,6 +790,7 @@ class CopilotExecutor(Executor):
                     "on_elicitation_request": (
                         self._on_elicitation_request if self._form_elicitation_handler else None
                     ),
+                    "on_exit_plan_mode_request": plan_exit_handler(self),
                 },
                 "hooks": {"handlers": {"on_pre_tool_use": self._pre_tool_use_hook}},
                 "inference": {"reasoning_effort": reasoning_effort or None},
@@ -877,6 +881,11 @@ class CopilotExecutor(Executor):
             yield ExecutorError(message=f"Failed to start copilot-sdk session: {exc}")
             return
         if state.closed or state.session is None:
+            return
+        try:
+            await apply_sdk_mode(state, config)
+        except Exception as exc:  # noqa: BLE001 — the turn stops rather than run in the wrong mode
+            yield ExecutorError(message=f"Copilot execution mode failed: {exc}")
             return
 
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)

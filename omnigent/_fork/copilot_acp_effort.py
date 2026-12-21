@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.copilot_modes import apply_acp_mode
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -130,6 +131,8 @@ def _efforts(original: Callable[[str | None], frozenset[str] | None], _module: M
 class _Effort:
     option: dict[str, Any] = field(default_factory=dict)
     defaults: dict[str | None, str] = field(default_factory=dict)
+    # Execution mode last applied to this ACP session.
+    execution_mode: str | None = None
 
 
 def _initialize(original: Callable, _module: ModuleType):
@@ -169,11 +172,12 @@ def _turn_options(original: Callable, module: ModuleType):
 
         async def configure(session_id: str) -> ExecutorError | None:
             try:
+                await apply_acp_mode(self, state, session_id, config)
                 await apply_effort(self, state, session_id, effort)
             except Exception as exc:  # noqa: BLE001
                 detail = module.describe_exception(exc)
                 return module.ExecutorError(
-                    message=f"Copilot ACP effort selection failed: {detail}",
+                    message=f"Copilot ACP session setup failed: {detail}",
                     retryable=True,
                     preserve_session=True,
                 )

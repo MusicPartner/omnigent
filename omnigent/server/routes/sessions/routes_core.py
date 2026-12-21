@@ -4802,6 +4802,7 @@ def register_core_routes(
         set_launch_args = (
             body.terminal_launch_args is not None
             or body.permission_mode is not None
+            or body.execution_mode is not None
             or body.approval_mode is not None
             or _CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY in (body.labels or {})
             or _CLAUDE_NATIVE_PERMISSION_MODE_LABEL_KEY in (body.labels or {})
@@ -4976,6 +4977,23 @@ def register_core_routes(
                 )
             requested_permission_mode = body.permission_mode
         approval_mode_requested = "approval_mode" in body.model_fields_set
+        requested_execution_label: dict[str, str] = {}
+        if body.execution_mode is not None:
+            from omnigent._fork import unattended
+
+            conv_for_execution_mode = pre_write_conv
+            if conv_for_execution_mode is None:
+                raise _session_not_found()
+            if not request.app.state.feature_flags.enabled(Feature.UNATTENDED_SESSIONS):
+                raise OmnigentError(
+                    "execution_mode is not available", code=ErrorCode.INVALID_INPUT
+                )
+            requested_execution_label = unattended.execution_label(
+                _resolve_harness(
+                    conv_for_execution_mode, agent_store=agent_store, agent_cache=agent_cache
+                ),
+                body.execution_mode,
+            )
         requested_codex_approval_mode: str | None = None
         if approval_mode_requested:
             if body.approval_mode is None:
@@ -5011,6 +5029,7 @@ def register_core_routes(
             )
             family_pin_value = str(int(time.time() * 1000)) if body.family_pinned else ""
         labels_to_set = dict(body.labels or {})
+        labels_to_set.update(requested_execution_label)
         if PROJECT_LABEL_KEY in labels_to_set and (
             not set_project or labels_to_set[PROJECT_LABEL_KEY]
         ):

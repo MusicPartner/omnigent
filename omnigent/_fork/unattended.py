@@ -16,6 +16,7 @@ LABEL = "omnigent.unattended_harness"
 COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
 # Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
+EXECUTION = "omnigent.copilot_execution_mode"
 REVIEW_MODES = ("manual", "assisted")
 # Modes beyond review, per harness slug. Policy ASK still raises a card in each.
 EXTRA_MODES = {"acp:copilot-cli": ("allow-all",)}
@@ -51,6 +52,7 @@ def review_labels(
     mode: str | None,
     args: list[str] | None,
     labels: Mapping[str, str],
+    execution_mode: str | None = None,
 ) -> dict[str, str]:
     """Keep the ACP slug and require explicit review selection outside native sessions."""
     from omnigent.errors import ErrorCode, OmnigentError
@@ -69,13 +71,32 @@ def review_labels(
         return {LABEL: harness}
     if harness == "acp":
         harness = raw_harness
+    selected: dict[str, str] = {}
     if harness and _has_review_picker(harness) and mode in _modes(harness):
         if args is not None:
             raise OmnigentError(
                 "Choose permission_mode without terminal_launch_args", code=ErrorCode.INVALID_INPUT
             )
-        return {LABEL: harness, MODE: mode}
-    return {}
+        selected = {LABEL: harness, MODE: mode}
+    if execution_mode is not None:
+        selected = {**selected, **execution_label(harness, execution_mode)}
+    return selected
+
+
+def execution_label(harness: str | None, execution_mode: str) -> dict[str, str]:
+    """The server-owned label for a Copilot execution mode, or an error for any other session."""
+    from omnigent._fork.copilot_modes import EXECUTION_MODES
+    from omnigent.errors import ErrorCode, OmnigentError
+
+    if harness not in COPILOT:
+        raise OmnigentError(
+            "execution_mode is only supported for Copilot sessions", code=ErrorCode.INVALID_INPUT
+        )
+    if execution_mode not in EXECUTION_MODES:
+        raise OmnigentError(
+            f"execution_mode must be one of {list(EXECUTION_MODES)}", code=ErrorCode.INVALID_INPUT
+        )
+    return {EXECUTION: execution_mode}
 
 
 def _reserve(
@@ -94,8 +115,9 @@ def _reserve(
         ):
             keys.pop(LABEL, None)
             keys.pop(MODE, None)
+            keys.pop(EXECUTION, None)
         present = set(keys)
-        if {LABEL, MODE} & present:
+        if {LABEL, MODE, EXECUTION} & present:
             raise OmnigentError("Unattended review is server-owned", code=ErrorCode.INVALID_INPUT)
         original(present)
 

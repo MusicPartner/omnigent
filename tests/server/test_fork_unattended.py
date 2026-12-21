@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from omnigent._fork.unattended import COPILOT, LABEL, MODE, copilot_env
+from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, copilot_env
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers
@@ -211,3 +211,45 @@ async def test_copilot_cli_allow_all_needs_flag_and_owner(
     created = await policy_client.post("/v1/sessions", json=body)
     labels = created.raise_for_status().json()["labels"]
     assert copilot_env(labels, "acp", {}) == {"HARNESS_ACP_PERMISSION_MODE": "allow-all"}
+
+
+@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
+async def test_execution_mode_is_gated_validated_and_switchable(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
+) -> None:
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    body = {"agent_id": agent["id"], "execution_mode": "plan"}
+    assert (await policy_client.post("/v1/sessions", json=body)).status_code == 400
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    assert (
+        await policy_client.post("/v1/sessions", json={**body, "execution_mode": "yolo"})
+    ).status_code == 400
+    created = (await policy_client.post("/v1/sessions", json=body)).raise_for_status().json()
+    assert created["labels"][EXECUTION] == "plan"
+    patched = await policy_client.patch(
+        f"/v1/sessions/{created['id']}", json={"execution_mode": "autopilot"}
+    )
+    assert patched.raise_for_status().json()["labels"][EXECUTION] == "autopilot"
+    forged = await policy_client.patch(
+        f"/v1/sessions/{created['id']}", json={"labels": {EXECUTION: "agent"}}
+    )
+    assert forged.status_code == 400
+
+
+async def test_execution_mode_refused_for_other_harnesses(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI
+) -> None:
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-sdk"}}
+    )
+    response = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "execution_mode": "plan"}
+    )
+    assert response.status_code == 400

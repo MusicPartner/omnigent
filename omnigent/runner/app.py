@@ -7302,6 +7302,9 @@ def create_runner_app(
         _model_override = msg_body.get("model_override")
         if isinstance(_model_override, str) and _model_override:
             harness_body["model_override"] = _model_override
+        _execution_mode = msg_body.get("execution_mode")
+        if isinstance(_execution_mode, str) and _execution_mode:
+            harness_body["execution_mode"] = _execution_mode
         # The web's stable id for this message: stamped on the turn's failure
         # so the server can settle exactly this queued entry, not the oldest.
         _stable_id = msg_body.get("stable_id")
