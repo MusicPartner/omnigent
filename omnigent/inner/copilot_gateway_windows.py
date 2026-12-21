@@ -10,7 +10,7 @@ from typing import Any
 from omnigent._platform import IS_WINDOWS
 
 from .pi_windows_auth import run_auth_command_windows
-from .windows_static_key import static_key
+from .windows_static_key import env_var_name, static_key
 
 GATEWAY_UNSUPPORTED = (
     "Copilot through the Databricks AI Gateway is not supported on Windows; "
@@ -34,7 +34,8 @@ def wrap_resolve_gateway_config(original: Callable[[], Any]) -> Callable[[], Any
 def wrap_mint_gateway_token(module: Any, original: Callable[..., Any]) -> Callable[..., Any]:
     """Mint the provider bearer without ``sh`` or ``killpg`` on Windows.
 
-    A static key is returned as is. Any other command runs through the platform
+    A static key, or the variable of ``printf %s "$VAR"``, is read without a process.
+    Any other command runs through the platform
     shell and its whole process tree is killed on timeout or cancel.
 
     :param module: ``copilot_executor``, for the timeout and message defaults.
@@ -47,6 +48,9 @@ def wrap_mint_gateway_token(module: Any, original: Callable[..., Any]) -> Callab
         source = kwargs.get("source", module._DATABRICKS_TOKEN_SOURCE)
         fix = kwargs.get("fix", module._DATABRICKS_TOKEN_FIX)
         token = static_key(command)
+        env_var = env_var_name(command)
+        if env_var is not None:
+            token = os.environ.get(env_var, "").strip()
         if token is None:
             try:
                 returncode, stdout = await run_auth_command_windows(

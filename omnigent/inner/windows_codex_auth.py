@@ -10,16 +10,13 @@ from __future__ import annotations
 import functools
 import json
 import os
-import re
 import sys
 from collections.abc import Callable
 from typing import Any
 
 from omnigent import _platform
 
-from .windows_static_key import static_key
-
-_PRINTF_ENV_VAR = re.compile(r'printf %s "\$([A-Za-z_][A-Za-z0-9_]*)"')
+from .windows_static_key import env_var_name, static_key
 
 
 def auth_command_argv(auth_command: str) -> list[str]:
@@ -28,9 +25,9 @@ def auth_command_argv(auth_command: str) -> list[str]:
     A ``printf %s <key>`` static-key command (or ``"$VAR"`` reference) becomes a
     Python one-liner and anything else runs under ``cmd``.
     """
-    env_var = _PRINTF_ENV_VAR.fullmatch(auth_command)
+    env_var = env_var_name(auth_command)
     if env_var is not None:
-        reader = f"import os, sys; sys.stdout.write(os.environ.get({env_var.group(1)!r}, ''))"
+        reader = f"import os, sys; sys.stdout.write(os.environ.get({env_var!r}, ''))"
         return [sys.executable, "-I", "-c", reader]
     key = static_key(auth_command)
     if key is not None:
