@@ -45,7 +45,8 @@ def _verdicts(tool: str, command: str, *, powershell_host: bool) -> tuple[str, s
         "Get-Content $(Get-ChildItem -Name | Select-Object -First 1)",
         "echo $(git rev-parse HEAD)",
         "git log -- $(git ls-files | Select-Object -First 3)",
-        "git log --format=%H -- $(git diff --name-only)",
+        "git log -- $(git diff --name-only)",
+        "echo \"$(git ls-files ')')\"",
         "git log @{u}..HEAD",
         "git rev-parse @{upstream}",
         "git log HEAD@{1}",
@@ -63,7 +64,10 @@ def test_read_only_commands_are_allowed(command: str) -> None:
         ("rg x -- $(rg x -- $(Set-Content file text))", _REFUSED_RG),
         ("rg x -- $(git ls-files > file)", _REFUSED_RG),
         ("rg x -- $(git ls-files) >> file", _REFUSED_RG),
-        ("$f = $(git ls-files); rg x $f", ("ASK", "ASK", "ASK")),
+        ("$f = $(git ls-files); rg x $f", ("DENY", "ASK", "ASK")),
+        # A ``--`` after any option may be its value, so the substitution may be an option.
+        ("git log --format=%H -- $(git diff --name-only)", ("DENY", "ASK", "ASK")),
+        ("rg -i -- $(git ls-files)", ("DENY", "ASK", "ASK")),
         ("iex $(git ls-files)", ("DENY", "ASK", "ASK")),
         ("Invoke-Expression $(git ls-files)", ("DENY", "ASK", "ASK")),
         ("& $(git ls-files)", ("DENY", "ASK", "ASK")),
@@ -132,6 +136,10 @@ def test_bash_and_unrecorded_hosts_keep_the_substitution_refusal(
         ("git log -- $(git ls-files | Select-Object -First 3)", f"git log -- {PLACEHOLDER}"),
         ("Get-Content $(git ls-files -m)", f"Get-Content {PLACEHOLDER}"),
         ("echo $(Get-ChildItem a,b)", f"echo {PLACEHOLDER}"),
+        # The splitter reads the quoted ``)`` as text, like PowerShell.
+        ("echo \"$(git ls-files ')')\"", f'echo "{PLACEHOLDER}"'),
+        ("rg x -- $()", f"rg x -- {PLACEHOLDER}"),
+        ("rg x -- $(git ls-files) $(git ls-files)", f"rg x -- {PLACEHOLDER} {PLACEHOLDER}"),
         ("git status", "git status"),
     ],
 )
@@ -148,7 +156,6 @@ def test_mask_replaces_read_only_substitutions(command: str, masked: str) -> Non
         "rg x -- $(git ls-files && git status)",
         "rg x -- $(git ls-files $(git status))",
         "rg x -- $(git ls-files | ForEach-Object { $_ })",
-        "rg x -- $(git ls-files ../other)",
         "rg x -- $(Get-Content C:\\secret)",
         "rg x -- $(git -C other ls-files)",
         "rg x -- $(git push)",
@@ -156,7 +163,6 @@ def test_mask_replaces_read_only_substitutions(command: str, masked: str) -> Non
         "rg x -- $(git diff --output=out.txt)",
         "rg x -- $(git ls-files --recurse-submodules)",
         "rg x -- $(git ls-files",
-        "rg x -- $()",
         "rg x -- $(git ls-files `n)",
         "rg x -- $($path)",
         "rg x -- $(git ls-files) >> file",
@@ -187,16 +193,6 @@ def test_mask_replaces_read_only_substitutions(command: str, masked: str) -> Non
         "echo $(Get-Item README.md)",
         "echo $(Get-Content README.md)",
         "echo $(git ls-files | Select-Object -ExpandProperty Name)",
-        "echo $(Get-ChildItem -Path:..\\x)",
-        "echo $(Get-ChildItem -Path:C:\\x)",
-        "echo $(Get-ChildItem function:)",
-        "echo $(Get-ChildItem env:)",
-        "echo $(Get-ChildItem HKCU:\\Software)",
-        "echo $(Get-ChildItem cert:\\CurrentUser)",
-        "echo $(Get-ChildItem \\\\host\\share)",
-        "echo $(Get-ChildItem //host/share)",
-        "Get-Content -Path:..\\x $(git ls-files)",
-        "Get-Content \\\\host\\share\\x $(git ls-files)",
         "rg x -- $(git ls-files -O/x)",
         "rg x -- $(git ls-files --git-dir=x)",
         "rg x -- $(git log -n 3)",
@@ -209,18 +205,24 @@ def test_mask_replaces_read_only_substitutions(command: str, masked: str) -> Non
         "rg --hostname-bin app x -- $(git ls-files)",
         "git log -p -- $(git ls-files)",
         "echo “'” $(git ls-files) ; Remove-Item x ; “'”",
-        # A here-string's quotes are text; this scan would read them as quotes.
+        # Here-strings, braced names, redirection and script blocks are left to the analyzer.
         _HIDDEN_BY_HERE_STRING,
         'rg x -- $(git ls-files) @"\n a " b \' $(git push --force) \' c "\n"@',
         "echo $(git ls-files) @'\nx\n'@",
-        # A comma makes an array: every element must stay in the tree.
-        "Get-Content a,\\\\host\\share\\x $(git ls-files)",
-        "echo $(Get-ChildItem a,..\\x)",
+        "echo ${a'} $(git ls-files) ${b'}",
         "echo $(Get-ChildItem –Path:\\\\host\\share)",
-        # ``-e`` takes ``--`` as its value, so the substitution is still read as an option.
+        # The quoted ``)`` does not end the body: it also runs Remove-Item.
+        "echo \"$(git ls-files ')'; Remove-Item -Recurse -Force src)\"",
+        'echo "$(git ls-files # )\n)"',
+        # A ``--`` after any option may be its value, so the substitution may be an option.
         "rg -e -- $(git ls-files)",
         "git log --grep -- $(git ls-files)",
         "rg -o -- $(git ls-files)",
+        "rg -i -- $(git ls-files)",
+        "git log --oneline -- $(git ls-files)",
+        # A variable before ``--`` may be an option that takes the ``--`` as its value.
+        "$g = '-e'; rg $g -- $(git ls-files)",
+        "rg $g -- $(git ls-files)",
     ],
 )
 def test_mask_leaves_everything_else_alone(command: str) -> None:
@@ -263,7 +265,7 @@ _SCOPES = ["local", "global", "script", "private", "variable", "LOCAL"]
     [
         # A substitution's text becomes an option: ``git log --output=pwned.txt``.
         ("$f = $(echo --output=pwned.txt); git log ${}:f", ("DENY", "ASK", "ASK"), _ASK_ALL),
-        ("$f = $(git ls-files); git log ${}:f", _ASK_ALL, _ASK_ALL),
+        ("$f = $(git ls-files); git log ${}:f", ("DENY", "ASK", "ASK"), _ASK_ALL),
         (
             "$f = $(echo --pre=whoami.exe); rg hello ${}:f probe.txt",
             ("DENY", "ASK", "ASK"),
@@ -289,13 +291,6 @@ def test_scoped_variable_references_are_not_data(
             _ASK_ALL,
         ),
         ("Get-ChildItem | Select-Object -Property $(git ls-files)", _REFUSED, None),
-        ("Get-Content -Path:..\\x $(git ls-files)", _REFUSED, None),
-        ("echo $(Get-ChildItem -Path:..\\x)", _REFUSED, None),
-        ("echo $(Get-ChildItem -Path:C:\\x)", _REFUSED, None),
-        ("echo $(Get-ChildItem function:)", _REFUSED, None),
-        ("echo $(Get-ChildItem env:)", _REFUSED, None),
-        ("echo $(Get-ChildItem HKCU:\\Software)", _REFUSED, None),
-        ("rg x -- $(Get-ChildItem \\\\host\\share)", ("DENY", "ASK", "ASK"), _ASK_ALL),
         ("rg x -- $(git ls-files -O/x)", ("DENY", "ASK", "ASK"), _ASK_ALL),
         ("rg -z x -- $(git ls-files)", ("DENY", "ASK", "ASK"), _ASK_ALL),
         ("rg -nz x -- $(git ls-files)", ("DENY", "ASK", "ASK"), _ASK_ALL),
@@ -348,7 +343,7 @@ def test_hard_reset_to_a_reflog_or_upstream_revision_is_asked(tool: str, command
         ("git log '$f'", False),
         ("$f = 'main'; git log $f", False),
         ("$f = 'main'; git log $local:f", True),
-        # An option that takes a value consumes the ``--``: ``$f`` is still read as an option.
+        # A ``--`` after any option may be that option's value: ``$f`` may still be an option.
         ("rg -e -- $f", True),
         ("rg -ne -- $f", True),
         ("rg --glob -- $f", True),
@@ -356,9 +351,17 @@ def test_hard_reset_to_a_reflog_or_upstream_revision_is_asked(tool: str, command
         ("git log --grep -- $f", True),
         ("git log --author -- $f", True),
         ("git log -n -- $f", True),
-        ("rg -e -- -- $f", False),
-        ("rg -i -- $f", False),
+        ("gh api repos/o/r -p -- $f", True),
+        ("$f = '-XDEL' + 'ETE'; gh api repos/o/r -p -- $f", True),
+        ("rg -e -- -- $f", True),
+        ("rg -i -- $f", True),
+        ("git log --format=%H -- $f", True),
+        # A literal splat counts by its values: ``-e`` takes the ``--``.
+        ("$a = @('-e'); rg @a -- $f", True),
+        ("$a = @('x'); rg @a -- $f", False),
+        ("$g = '-e'; rg $g -- $f", True),
         ("rg x -- $f", False),
+        ("rg -e x -- $f", False),
     ],
 )
 def test_unknown_variables_in_native_arguments_ask_before_the_option_separator(
@@ -371,18 +374,18 @@ def test_unknown_variables_in_native_arguments_ask_before_the_option_separator(
     ("arguments", "index"),
     [
         (["x", "--", "$f"], 1),
+        (["-e", "x", "--", "$f"], 2),
         (["-e", "--", "$f"], 3),
-        (["-e", "--", "--", "$f"], 2),
+        (["-e", "--", "--", "$f"], 4),
         (["--grep", "--", "$f"], 3),
-        (["--grep=x", "--", "$f"], 1),
-        (["-i", "--", "$f"], 1),
+        (["--grep=x", "--", "$f"], 3),
+        (["-i", "--", "$f"], 3),
+        (["-p", "--", "$f"], 3),
         (["--", "--"], 0),
         ([], 0),
     ],
 )
-def test_the_option_separator_is_not_the_value_of_an_option(
-    arguments: list[str], index: int
-) -> None:
+def test_the_option_separator_only_follows_a_non_option(arguments: list[str], index: int) -> None:
     assert separator_index(arguments) == index
 
 
@@ -420,6 +423,142 @@ def test_a_here_string_does_not_hide_a_substitution(
 ) -> None:
     for tool, verdicts in _all_tools(command):
         assert verdicts[policy] in refused, (tool, verdicts)
+
+
+_DENY_ASK_ASK = ("DENY", "ASK", "ASK")
+_PUSH_DENIED = ("DENY", "DENY", "DENY")
+
+
+def _per_tool(powershell: tuple[str, ...], os_host: tuple[str, ...], bash: tuple[str, ...]):
+    return {"PowerShell": powershell, "sys_os_shell": os_host, "Bash": bash}
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # A here-string start inside a word (``-InputObject:@"``, ``[string]@"``, ``'a'+@"``)
+        # asks: whether PowerShell starts a here-string there depends on its parsing mode.
+        (
+            "Write-Output -InputObject:@\"\n' $(Remove-Item -Recurse -Force src) '\n\"@",
+            _per_tool(_ASK_ALL, _DENY_ASK_ASK, _DENY_ASK_ASK),
+        ),
+        (
+            "Write-Output -InputObject:@\"\n' $(git push -f) '\n\"@",
+            _per_tool(("ASK", "DENY", "DENY"), _PUSH_DENIED, _PUSH_DENIED),
+        ),
+        (
+            "Write-Output -InputObject:@\"\n' $(cd ..) '\n\"@",
+            _per_tool(_DENY_ASK_ASK, _DENY_ASK_ASK, _DENY_ASK_ASK),
+        ),
+        (
+            "$x = [string]@\"\n' $(Remove-Item -Recurse -Force src) '\n\"@",
+            _per_tool(_ASK_ALL, _DENY_ASK_ASK, _DENY_ASK_ASK),
+        ),
+        (
+            "$x = 'a'+@\"\n' $(Remove-Item -Recurse -Force src) '\n\"@",
+            _per_tool(_ASK_ALL, _DENY_ASK_ASK, _DENY_ASK_ASK),
+        ),
+        (
+            "Write-Output -InputObject:@'\nx'\n'@; Remove-Item -Recurse -Force src; echo 'y'''",
+            _per_tool(_ASK_ALL, _ASK_ALL, _ASK_ALL),
+        ),
+        (
+            "$x = [string]@'\nx'\n'@; cd ..; echo 'y'''",
+            _per_tool(_ASK_ALL, _DENY_ASK_ASK, _DENY_ASK_ASK),
+        ),
+    ],
+)
+def test_a_here_string_that_does_not_start_a_word_asks(
+    command: str, expected: dict[str, tuple[str, str, str]]
+) -> None:
+    assert dict(_all_tools(command)) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # ``${a'}`` names a variable; its quote does not hide the ``$( )`` that follows.
+        (
+            "echo ${a'} $(Remove-Item -Recurse -Force src) ${b'}",
+            _per_tool(*[("ALLOW", "ASK", "ALLOW")] * 3),
+        ),
+        (
+            "echo ${a'} $(Set-Location ..) ${b'}",
+            _per_tool(*[("DENY", "ALLOW", "ALLOW")] * 3),
+        ),
+        # Bash reads ``${a'} ... ${b'}`` as one bad substitution and runs nothing: unchanged.
+        (
+            "echo ${a'} $(git push -f) ${b'}",
+            _per_tool(("ALLOW", "DENY", "DENY"), ("ALLOW", "DENY", "DENY"), _ALLOW),
+        ),
+        (
+            'echo "${a"} \' $(Remove-Item -Recurse -Force src) \' ${b"}"',
+            _per_tool(*[("ALLOW", "ASK", "ALLOW")] * 3),
+        ),
+    ],
+)
+def test_a_quote_in_a_braced_variable_name_is_not_a_quote(
+    command: str, expected: dict[str, tuple[str, str, str]]
+) -> None:
+    assert dict(_all_tools(command)) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # ``-p`` takes the ``--`` as its value, so gh reads ``$f`` (``-XDELETE``) as an option.
+        # Bash has no ``$f = ...`` assignment: unchanged.
+        (
+            "$f = '-XDEL' + 'ETE'; gh api repos/o/r -p -- $f",
+            _per_tool(_ASK_ALL, _ASK_ALL, _ALLOW),
+        ),
+        ("$g = '-e'; rg $g -- $f", _per_tool(_ASK_ALL, _ASK_ALL, _ALLOW)),
+    ],
+)
+def test_a_double_dash_after_an_option_is_not_the_separator(
+    command: str, expected: dict[str, tuple[str, str, str]]
+) -> None:
+    assert dict(_all_tools(command)) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # PowerShell parses a ``$( )`` body as code: the quoted ``)`` does not end it.
+        (
+            "echo \"$(git ls-files ')'; Remove-Item -Recurse -Force src)\"",
+            _per_tool(("ALLOW", "ASK", "ALLOW"), _DENY_ASK_ASK, _DENY_ASK_ASK),
+        ),
+        (
+            "echo \"$(git ls-files ')'; Set-Location ..)\"",
+            _per_tool(
+                ("DENY", "ALLOW", "ALLOW"), ("DENY", "ALLOW", "ASK"), ("DENY", "ALLOW", "ASK")
+            ),
+        ),
+        (
+            "echo \"$(git ls-files ')'; git push --force)\"",
+            _per_tool(("ALLOW", "DENY", "DENY"), _PUSH_DENIED, _PUSH_DENIED),
+        ),
+    ],
+)
+def test_a_quoted_bracket_does_not_end_a_string_substitution(
+    command: str, expected: dict[str, tuple[str, str, str]]
+) -> None:
+    assert dict(_all_tools(command)) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # What each hidden command gets when written plainly.
+        ("Remove-Item -Recurse -Force src", ("ALLOW", "ASK", "ALLOW")),
+        ("cd ..", ("DENY", "ALLOW", "ALLOW")),
+        ("git push -f", ("ALLOW", "DENY", "DENY")),
+        ("gh api -X DELETE repos/o/r", ("ALLOW", "ALLOW", "DENY")),
+    ],
+)
+def test_the_literal_equivalents_are_refused(command: str, expected: tuple[str, str, str]) -> None:
+    assert _verdicts("PowerShell", command, powershell_host=False) == expected
 
 
 @pytest.mark.parametrize(
@@ -469,15 +608,9 @@ def test_dashes_and_quotes_are_spelled_like_powershell_reads_them() -> None:
 
 @pytest.mark.parametrize(
     "command",
-    [
-        "Get-Content a,\\\\host\\share\\x $(git ls-files)",
-        "echo $(Get-ChildItem a,..\\x)",
-        "echo $(Get-ChildItem –Path:\\\\host\\share)",
-        "echo $(Get-ChildItem –Path:a,..\\x)",
-        "rg x -- $(Get-ChildItem a,C:\\x)",
-    ],
+    ["echo $(Get-ChildItem –Path:\\\\host\\share)", "echo $(Get-ChildItem –Path:a,..\\x)"],
 )
-def test_comma_arrays_and_dash_parameters_keep_the_path_rules(command: str) -> None:
+def test_dash_parameters_are_left_to_the_analyzer(command: str) -> None:
     assert mask_read_only_substitutions(command) == command
     # On the PowerShell host the bash policies keep refusing the substitution, as for Bash.
     assert _verdicts("sys_os_shell", command, powershell_host=True)[0] == "DENY"
@@ -486,7 +619,34 @@ def test_comma_arrays_and_dash_parameters_keep_the_path_rules(command: str) -> N
 
 @pytest.mark.parametrize(
     "command",
-    ["rg -e -- $f", "git log --grep -- $f", "rg -o -- $f", "rg -ne -- $f"],
+    [
+        "rg x -- $(git ls-files ../other)",
+        "Get-Content -Path:..\\x $(git ls-files)",
+        "Get-Content a,\\\\host\\share\\x $(git ls-files)",
+        "echo $(Get-ChildItem a,..\\x)",
+        "echo $(Get-ChildItem -Path:C:\\x)",
+        "echo $(Get-ChildItem function:)",
+        "echo $(Get-ChildItem HKCU:\\Software)",
+        "rg x -- $(Get-ChildItem \\\\host\\share)",
+    ],
+)
+def test_read_roots_are_not_decided_by_the_masker(command: str) -> None:
+    # Reading outside the tree is allowed elsewhere too (``Get-Content C:\\x``); the masker
+    # only decides that nothing runs or writes.
+    assert mask_read_only_substitutions(command) != command
+    assert _verdicts("sys_os_shell", command, powershell_host=True) == _ALLOW
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rg -e -- $f",
+        "git log --grep -- $f",
+        "rg -o -- $f",
+        "rg -ne -- $f",
+        "rg -i -- $f",
+        "$g = '-e'; rg $g -- $f",
+    ],
 )
 def test_an_option_value_does_not_make_a_variable_data(command: str) -> None:
     assert _verdicts("sys_os_shell", command, powershell_host=True) == _ASK_ALL

@@ -125,55 +125,6 @@ _FOREACH_VERBS = frozenset({"%", "foreach-object", "foreach"})
 # Native tools whose options a variable's text could set (``git log $f`` with ``--output=x``).
 _VARIABLE_GATED = frozenset({"git", "gh", "glab", "rg"})
 _ARGUMENT_GATED = _VARIABLE_GATED | _REMOVE_VERBS
-# Options of git, rg and the like that read the next argument as their value, so a ``--`` right
-# after one is that value. The short set is generous (``-n``, ``-o``): over-asking is safe.
-_SHORT_VALUE_OPTIONS = frozenset("ABCEMTdefgjmnorStGLO")
-_VALUE_OPTIONS = frozenset(
-    {
-        "--regexp",
-        "--file",
-        "--glob",
-        "--iglob",
-        "--type",
-        "--type-not",
-        "--type-add",
-        "--max-count",
-        "--max-depth",
-        "--max-columns",
-        "--max-filesize",
-        "--context",
-        "--after-context",
-        "--before-context",
-        "--replace",
-        "--threads",
-        "--encoding",
-        "--engine",
-        "--colors",
-        "--sort",
-        "--sortr",
-        "--ignore-file",
-        "--path-separator",
-        "--pre",
-        "--pre-glob",
-        "--hostname-bin",
-        "--grep",
-        "--author",
-        "--committer",
-        "--since",
-        "--until",
-        "--after",
-        "--before",
-        "--format",
-        "--pretty",
-        "--date",
-        "--output",
-        "--skip",
-        "--max-parents",
-        "--min-parents",
-        "--diff-filter",
-        "--exclude",
-    }
-)
 # PowerShell reads these as quotes: ‘ ’ ‚ ‛ as ``'`` and “ ” „ as ``"``, and the en dash,
 # em dash and horizontal bar (U+2013..U+2015) as the ``-`` that starts a parameter.
 _TYPOGRAPHIC_PUNCTUATION = str.maketrans(
@@ -199,7 +150,14 @@ _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
 _PS_LITERAL_ARRAY = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*(?:,|\r?\n)\s*{_PS_QUOTED_LITERAL})*"
 # The opening line of a here-string: ``@"`` or ``@'`` ends its line. It closes at a line that
 # starts with the same quote and ``@``; quotes inside it are text, and only ``@"`` expands.
+# It is read as one only where a word starts; anywhere else (``-InputObject:@"``,
+# ``[string]@"``, ``'a'+@"``) whether PowerShell does depends on the parsing mode, so it asks.
 _HERE_STRING_START = re.compile(r"@([\"'])[ \t]*\r?\n")
+_HERE_STRING_IN_WORD = re.compile(r"(?<![\s;|&(){}])@[\"'][ \t]*\r?\n")
+_HERE_STRING_IN_WORD_REASON = "a here-string that does not start a word cannot be read"
+_HIDDEN_BODY_REASON = "a comment or here-string inside a quoted $( ) cannot be read"
+# ``${...}`` names any variable, quotes and spaces included: ``${a'}`` is not a quote.
+_ODD_BRACED_VARIABLE = re.compile(r"\$\{(?![\w:]+\})")
 # A git revision suffix such as the ``{u}`` of ``@{u}..HEAD`` or ``{1}`` of ``HEAD@{1}``.
 _GIT_REVISION_SUFFIX = re.compile(r"\{(?:u|upstream|push|-?\d+)\}")
 _PS_LITERAL_ASSIGNMENT = re.compile(
@@ -209,7 +167,7 @@ _PS_LITERAL_ASSIGNMENT = re.compile(
 _PS_LITERAL_ELEMENT = re.compile(_PS_QUOTED_LITERAL)
 _PS_LITERAL_SCAN = re.compile(
     r"""(?P<comment>(?<![^\s;|&(){}])(?:<\#[\s\S]*?(?:\#>|\Z)|\#[^\n]*))"""
-    r"""|(?P<quoted>(?<![^\s;|&(){}=,])@(?P<here>["'])[ \t]*\r?\n[\s\S]*?(?:\n(?P=here)@|\Z)"""
+    r"""|(?P<quoted>(?<![^\s;|&(){}])@(?P<here>["'])[ \t]*\r?\n[\s\S]*?(?:\n(?P=here)@|\Z)"""
     rf"""|'(?:[^']|'')*'|"(?:[^"`]|`[\s\S]|"")*")"""
     rf"|{_VARIABLE_REFERENCE}|{_SPLAT.pattern}|`(?:\r?\n|[\s\S])|[;\n(){{}}\[\]]"
 )
@@ -284,7 +242,7 @@ _POWERSHELL_SYNTAX = re.compile(
     r"|\|\s*(?:%|\?|foreach-object|where-object)(?=[\s{]|$)"
     r"|(?:^|[;{\n])\s*\$[\w:]+\s*(?:[-+*/%]|\?\?)?=(?!=)"
     r"|(?:^|[;{\n])\s*\.\s*[\"']"
-    r"|(?<![\w$])@[\"'][ \t]*\r?\n",
+    r"|@[\"'][ \t]*\r?\n",
     re.I,
 )
 
@@ -441,6 +399,7 @@ class _Suspended:
     word: list[str]
     receives_pipe: bool
     called: bool
+    start: int
 
 
 class _Splat(str):
@@ -456,7 +415,13 @@ class _VariableArgument(str):
 
 
 def _split_with_pipes(
-    text: str, *, escape: str, embedded: list[str] | None = None, powershell: bool = False
+    text: str,
+    *,
+    escape: str,
+    embedded: list[str] | None = None,
+    powershell: bool = False,
+    hazards: list[str] | None = None,
+    spans: list[tuple[int, int]] | None = None,
 ) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
     and statements that follow a single ``&`` (PowerShell's call operator).
@@ -468,6 +433,11 @@ def _split_with_pipes(
 
     :param embedded: Receives the text of each ``$( ... )`` inside a double-quoted
         string, which PowerShell and POSIX shells run.
+    :param hazards: Receives a reason for syntax this splitter cannot read the way
+        PowerShell does.
+    :param spans: Receives the ``(start, end)`` text indexes of each outermost argument
+        subexpression and each ``$( ... )`` in a double-quoted string, ``end`` being the
+        index of its ``)`` (or the text's length when it is unclosed).
     """
     statements: list[_Statement] = []
     receives_pipe = False
@@ -505,6 +475,13 @@ def _split_with_pipes(
             receives_pipe = False
             called = False
 
+    def note_body(inner: str) -> None:
+        """Record the ``$( )`` body of a string, which PowerShell runs."""
+        if embedded is not None:
+            embedded.append(inner)
+        if hazards is not None and _hidden_in_body(inner) and _HIDDEN_BODY_REASON not in hazards:
+            hazards.append(_HIDDEN_BODY_REASON)
+
     def close_bracket() -> None:
         """Close the innermost ``(``, resuming its paused statement if it has one."""
         nonlocal tokens, word, in_word, computed_word, receives_pipe, called
@@ -512,6 +489,8 @@ def _split_with_pipes(
         suspended = open_brackets.pop()
         if suspended is None:
             return
+        if spans is not None and not any(open_brackets):
+            spans.append((suspended.start, index))
         tokens, word = suspended.tokens, suspended.word
         receives_pipe, called = suspended.receives_pipe, suspended.called
         word.append(_SUBEXPRESSION)
@@ -526,10 +505,16 @@ def _split_with_pipes(
                 quote = None
             elif quote == '"' and single_quotes and char == "$" and following == "(":
                 end = _closing_bracket(text, index + 1)
-                if embedded is not None:
-                    embedded.append(text[index + 2 : end])
+                note_body(text[index + 2 : end])
+                if spans is not None:
+                    spans.append((index, end))
                 word.append(text[index : end + 1])
                 computed_word = True
+                index = end
+            elif quote == '"' and single_quotes and char == "$" and following == "{":
+                end = _braced_variable_end(text, index + 1)
+                word.append(text[index : end + 1])  # ``"${a"}"``: the quote names the variable
+                variable_word = True
                 index = end
             elif char == escape and quote == '"' and following:
                 word.append(following)
@@ -537,23 +522,37 @@ def _split_with_pipes(
             else:
                 word.append(char)
                 variable_word |= quote == '"' and char == "$"
+        elif char == "$" and following == "{" and single_quotes:
+            end = _braced_variable_end(text, index + 1)
+            word.append(text[index : end + 1])  # ``${a'}``: quotes in the braces are its name
+            in_word = variable_word = True
+            index = end
         elif (
             char == "@"
             and single_quotes
-            and (not word or word[-1].endswith(("=", ",")))
             and (here_string := _HERE_STRING_START.match(text, index))
         ):
-            # A here-string: its quotes are text, and ``@"`` still runs ``$( )`` in it.
-            terminator = "\n" + here_string[1] + "@"
-            end = text.find(terminator, here_string.end() - 1)
-            body = text[here_string.end() : len(text) if end < 0 else end]
-            if here_string[1] == '"':
-                expands, runs = _expand_here_string(body, embedded)
-                variable_word |= expands
-                computed_word |= runs
-            word.append(body)
-            in_word = quoted_word = True
-            index = (len(text) if end < 0 else end + len(terminator)) - 1
+            if in_word:
+                # ``-InputObject:@"``, ``[string]@"``: whether PowerShell starts a here-string
+                # here depends on its parsing mode, which this splitter does not follow.
+                if hazards is not None and _HERE_STRING_IN_WORD_REASON not in hazards:
+                    hazards.append(_HERE_STRING_IN_WORD_REASON)
+                word.append(char)
+            else:
+                # A here-string: its quotes are text, and ``@"`` still runs ``$( )`` in it.
+                terminator = "\n" + here_string[1] + "@"
+                end = text.find(terminator, here_string.end() - 1)
+                body = text[here_string.end() : len(text) if end < 0 else end]
+                if here_string[1] == '"':
+                    bodies: list[str] = []
+                    expands, runs = _expand_here_string(body, bodies)
+                    for inner in bodies:
+                        note_body(inner)
+                    variable_word |= expands
+                    computed_word |= runs
+                word.append(body)
+                in_word = quoted_word = True
+                index = (len(text) if end < 0 else end + len(terminator)) - 1
         elif char == '"' or (char == "'" and single_quotes):
             quote = char
             in_word = quoted_word = True
@@ -571,18 +570,16 @@ def _split_with_pipes(
         elif char == "{" and word and word[-1] == "$":
             word.append(char)
             in_braced_variable = True
-        elif (
-            char == "{"
-            and powershell
-            and word
-            and word[-1].endswith("@")
-            and not (quoted_word or computed_word)
-            and (revision := _GIT_REVISION_SUFFIX.match(text, index))
-        ):
-            word.append(
-                revision[0]
-            )  # ``@{u}``, ``HEAD@{1}``: git reads them, PowerShell runs nothing
-            index = revision.end() - 1
+        elif char == "{" and word and word[-1].endswith("@") and not quoted_word:
+            literal = powershell and not computed_word
+            revision = _GIT_REVISION_SUFFIX.match(text, index) if literal else None
+            if revision is not None:
+                # ``@{u}``, ``HEAD@{1}``: git reads them, PowerShell runs nothing.
+                word.append(revision[0])
+                index = revision.end() - 1
+            else:
+                computed_word = True  # ``@{a=1}`` is a hashtable, not a literal revision
+                flush_statement()
         elif char == "}" and in_braced_variable:
             word.append(char)
             in_braced_variable = False
@@ -598,17 +595,17 @@ def _split_with_pipes(
             )
         ):
             # An argument subexpression: ``-Path (Join-Path ...)``, ``x,$(...)``.
+            start = index
             if word and word[-1] in "$@":
                 word.pop()
-            open_brackets.append(_Suspended(tokens, word, receives_pipe, called))
+                start -= 1
+            open_brackets.append(_Suspended(tokens, word, receives_pipe, called, start))
             tokens, word = [], []
             in_word = receives_pipe = called = quoted_word = computed_word = False
             variable_word = False
         elif char == ")" and open_brackets:
             close_bracket()
         elif char in _UNQUOTED_BREAKS:
-            if char == "{" and word and word[-1].endswith("@") and not quoted_word:
-                computed_word = True  # ``@{u}`` and ``HEAD@{1}`` are not literal revisions.
             if char == "(":
                 open_brackets.append(None)
             if char == "(" and word == ["$"]:
@@ -632,6 +629,19 @@ def _split_with_pipes(
         close_bracket()
     flush_statement()
     return statements
+
+
+def _braced_variable_end(text: str, start: int) -> int:
+    """Return the index of the ``}`` closing the ``${`` whose ``{`` is at *start*.
+
+    A backtick escapes the next character, ``}`` included; an unclosed name runs to the end.
+    """
+    index = start + 1
+    while index < len(text):
+        if text[index] == "}":
+            return index
+        index += 2 if text[index] == _POWERSHELL_ESCAPE else 1
+    return len(text) - 1
 
 
 def _expand_here_string(body: str, embedded: list[str] | None) -> tuple[bool, bool]:
@@ -659,20 +669,49 @@ def _expand_here_string(body: str, embedded: list[str] | None) -> tuple[bool, bo
 
 
 def _closing_bracket(text: str, start: int) -> int:
-    """Return the index of the ``)`` closing the ``(`` at *start*, or the text's last index."""
+    """Return the index of the ``)`` closing the ``(`` at *start*, or the text's last index.
+
+    PowerShell parses a ``$( )`` body as code, so a bracket in its quotes, braced variable
+    names or escapes does not count: ``"$(git ls-files ')'; x)"`` closes after ``x``.
+    """
     depth = 0
-    for index in range(start, len(text)):
-        if text[index] == "(":
+    quote = ""
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == _POWERSHELL_ESCAPE and quote != "'":
+            index += 2
+            continue
+        if quote and char == quote:
+            quote = ""
+        elif quote == "'":
+            pass
+        elif text.startswith("${", index):
+            index = _braced_variable_end(text, index + 1)
+        elif quote:
+            if text.startswith("$(", index):
+                index = _closing_bracket(text, index + 1)
+        elif char in "'\"":
+            quote = char
+        elif char == "(":
             depth += 1
-        elif text[index] == ")":
+        elif char == ")":
             depth -= 1
             if depth == 0:
                 return index
+        index += 1
     return len(text) - 1
+
+
+def _hidden_in_body(body: str) -> bool:
+    """Whether a quoted ``$( )`` *body* has a comment or here-string the bracket scan skips."""
+    return "#" in body or _HERE_STRING_START.search(body) is not None
 
 
 def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
     """Collect single top-level literal assignments and mask their non-command RHS."""
+    if _HERE_STRING_IN_WORD.search(text) or _ODD_BRACED_VARIABLE.search(text):
+        return {}, text  # the scan below could pair quotes the splitter reads as text
     literals: _PowerShellLiterals = {}
     seen: set[str] = set()
     masked: list[str] = []
@@ -728,7 +767,9 @@ def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
             ):
                 literals.pop(name, None)
             seen.add(name)
-    return ({} if indirect_write else literals), "".join([*masked, text[end:]])
+    if indirect_write:
+        return {}, text  # the scan may have misread the text, so it is not rewritten either
+    return literals, "".join([*masked, text[end:]])
 
 
 def _analyze_text(
@@ -753,9 +794,14 @@ def _analyze_text(
         literals, text = _powershell_literals(text)
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
-    for statement in _split_with_pipes(
-        text, escape=escape, embedded=embedded, powershell=powershell
-    ):
+    hazards: list[str] = []
+    statements = _split_with_pipes(
+        text, escape=escape, embedded=embedded, powershell=powershell, hazards=hazards
+    )
+    analysis.unanalysable.extend(
+        reason for reason in hazards if reason not in analysis.unanalysable
+    )
+    for statement in statements:
         tokens = statement.tokens
         if escape == _CMD_ESCAPE:
             tokens = _cmd_statement(tokens)
@@ -981,29 +1027,23 @@ def _map_statement(
 def separator_index(arguments: Sequence[str]) -> int:
     """Return the index of the ``--`` that ends *arguments*' options, or ``len(arguments)``.
 
-    A ``--`` right after an option that takes a value (``rg -e --``, ``git log --grep --``)
-    is that option's value, not the separator, so a later argument still counts as an option.
+    A ``--`` right after an option may be that option's value (``rg -e --``, ``gh api -p
+    --``), so it ends the options only after an argument that does not start with ``-``.
+    Which options take a value differs per tool; this rule needs no list and over-asks.
     """
     for index, argument in enumerate(arguments):
-        if argument == "--" and not (index and _takes_value(arguments[index - 1])):
+        if argument == "--" and not (index and arguments[index - 1].startswith("-")):
             return index
     return len(arguments)
-
-
-def _takes_value(option: str) -> bool:
-    """Whether *option* (``-e``, ``-ne``, ``--grep``) reads the next argument as its value."""
-    if option.startswith("--"):
-        return option.lower() in _VALUE_OPTIONS
-    return option.startswith("-") and len(option) > 1 and option[-1] in _SHORT_VALUE_OPTIONS
 
 
 def _expand_splats(
     name: str, arguments: list[str], literals: _PowerShellLiterals, analysis: ShellAnalysis
 ) -> list[str]:
     expanded: list[str] = []
-    separator = separator_index(arguments)
-    for position, argument in enumerate(arguments):
-        options_end = position > separator
+    for argument in arguments:
+        # Judged on the values so far: a literal ``$o = '-e'`` before ``--`` makes it a value.
+        options_end = separator_index(expanded) < len(expanded)
         if isinstance(argument, _Splat):
             value = literals.get(argument[1:].lower())
             if value is not None:

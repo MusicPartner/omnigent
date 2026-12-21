@@ -5,15 +5,28 @@ anything. A PowerShell command made only of read-only commands, with read-only
 substitutions, is judged with each substitution replaced by a plain word instead. Any other
 shape is left alone, so it keeps the refusal.
 
-A substitution body may only list repository-relative paths or revisions (``git ls-files``,
-``Get-ChildItem``), so its text is a path, never a script block, option or network path.
+A substitution body may only list paths or revisions (``git ls-files``, ``Get-ChildItem``),
+so its value is data, never a script block. The command is read with the analyzer's own
+PowerShell splitter, so both agree on where every quote and substitution ends. Which
+directories may be read is not decided here.
 """
 
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 
-from omnigent.policies.windows_shell import normalize_punctuation, separator_index
+from omnigent.policies.windows_shell import (
+    _POWERSHELL_ESCAPE,
+    _SUBEXPRESSION,
+    _ComputedArgument,
+    _Splat,
+    _split_with_pipes,
+    _Statement,
+    _VariableArgument,
+    normalize_punctuation,
+    separator_index,
+)
 
 PLACEHOLDER = "__read_only_substitution__"
 
@@ -22,13 +35,8 @@ _LISTING_CMDLETS = frozenset({"get-childitem", "gci", "ls", "dir"})
 _PATH_CMDLETS = _LISTING_CMDLETS | {"get-content", "gc", "cat", "test-path"}
 # These print the substituted text.
 _TEXT_CMDLETS = frozenset({"write-output", "write-host", "echo"})
-# Pipeline filters: their only arguments are these options and counts.
-_FILTERS = {
-    "select-object": re.compile(r"-(?:first|last|skip|unique)|\d+", re.I),
-    "head": re.compile(r"-[nc]|\+?\d+"),
-    "tail": re.compile(r"-[nc]|\+?\d+"),
-    "wc": re.compile(r"-[lwc]"),
-}
+# The pipeline filter: its only arguments are these options and counts.
+_FILTERS = {"select-object": re.compile(r"-(?:first|last|skip|unique)|\d+", re.I)}
 _GIT_SUBCOMMANDS = frozenset(
     {"status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "describe"}
     | {"merge-base", "rev-list"}
@@ -52,68 +60,12 @@ _RG_FLAG = re.compile(
     r"|no-heading|count|column|no-ignore|json|stats"
     r"|(?:max-count|max-depth|context|after-context|before-context)=\d+|(?:glob|type|type-not)=.+)?"
 )
-# A path that leaves the tree: ``..\x``, ``a/../b``, ``/x``, ``\\host\x``, ``~``, ``C:\x``.
-_ESCAPING_PATH = re.compile(r"(?:^|[\\/=])\.\.(?:[\\/]|$)|^[\\/~]|^[A-Za-z]:")
-# A PowerShell provider path: ``function:cd..``, ``env:PATH``, ``HKCU:\x``, ``Reg::x``.
-_PROVIDER_PATH = re.compile(r"^[A-Za-z][\w.]*:|::")
 _PROGRAM = re.compile(r"[a-z][a-z0-9-]*")
 _VARIABLE = re.compile(r"\$[A-Za-z_]\w*")
-# A substitution body: no nesting, redirection, separators, variables, escapes or splats.
-_BODY = re.compile(r"[^$`(){};&<>#@\r\n]*")
-_WORD = r"""(?:'[^']*'|"[^"]*"|[^\s'";|&<>(){}`])+"""
-_TOKEN = re.compile(rf"(?P<operator>\r?\n|[;|&])|(?P<word>{_WORD})|\s+")
-
-
-def _tokens(text: str) -> list[str] | None:
-    """Split *text* into words and operators (``;`` ``|`` ``&`` newline), or ``None``.
-
-    ``None`` when it holds anything else (redirection, grouping, braces, a stray quote).
-    """
-    tokens: list[str] = []
-    index = 0
-    while index < len(text):
-        match = _TOKEN.match(text, index)
-        if match is None:
-            return None
-        if match.lastgroup == "operator":
-            tokens.append(match[0].strip() or ";")  # a line break ends a statement like ``;``
-        elif match.lastgroup == "word":
-            tokens.append(match[0])
-        index = match.end()
-    return tokens
-
-
-def _statements(tokens: list[str]) -> list[list[str]]:
-    statements: list[list[str]] = [[]]
-    for token in tokens:
-        if token in (";", "|", "&"):
-            statements.append([])
-        else:
-            statements[-1].append(token)
-    return [statement for statement in statements if statement]
-
-
-def _unquoted(word: str) -> str:
-    return word.replace("'", "").replace('"', "")
-
-
-def _paths_stay_local(program: str, arguments: list[str]) -> bool:
-    """Whether no argument, nor the value of ``-Path:x`` or ``--path=x``, leaves the tree.
-
-    A comma makes an array of paths (``a,\\\\host\\share``), so each element is checked.
-    """
-    provider = program in _PATH_CMDLETS
-    for argument in arguments:
-        values = [argument]
-        if argument.startswith("-"):
-            values += [argument.partition(separator)[2] for separator in ":="]
-        if any(
-            _ESCAPING_PATH.search(element) or (provider and _PROVIDER_PATH.search(element))
-            for value in values
-            for element in value.split(",")
-        ):
-            return False
-    return True
+# Text the splitter reads as words but PowerShell does not: redirection, script blocks,
+# hashtables, braced names, escapes and here-strings.
+_UNREAD_SYNTAX = re.compile(r"[<>{}`]|@[\"']")
+_UNKNOWN_VALUES = (_ComputedArgument, _VariableArgument, _Splat)
 
 
 def _git_is_read_only(arguments: list[str], *, body: bool) -> bool:
@@ -127,15 +79,8 @@ def _git_is_read_only(arguments: list[str], *, body: bool) -> bool:
     )
 
 
-def _is_body_stage(words: list[str], position: int) -> bool:
-    """Whether a pipeline stage of a substitution lists paths or filters such a listing."""
-    program = _unquoted(words[0]).lower().removesuffix(".exe")
-    arguments = [_unquoted(word) for word in words[1:]]
-    if position:
-        return _is_filter(program, arguments)
-    if program == "git":
-        return _git_is_read_only(arguments, body=True) and _paths_stay_local(program, arguments)
-    return program in _LISTING_CMDLETS and _paths_stay_local(program, arguments)
+def _program(words: list[str]) -> str:
+    return words[0].lower().removesuffix(".exe")
 
 
 def _is_filter(program: str, arguments: list[str]) -> bool:
@@ -143,56 +88,86 @@ def _is_filter(program: str, arguments: list[str]) -> bool:
     return pattern is not None and all(pattern.fullmatch(argument) for argument in arguments)
 
 
-def _is_read_only_stage(words: list[str]) -> bool:
-    """Whether one command of the outer text is read-only, with a substitution as data only."""
-    program = _unquoted(words[0]).lower().removesuffix(".exe")
-    arguments = [_unquoted(word) for word in words[1:]]
+def _is_body_stage(statement: _Statement) -> bool:
+    """Whether a statement of a substitution lists paths or filters such a listing."""
+    words = statement.tokens
+    if statement.called or any(isinstance(word, _UNKNOWN_VALUES) for word in words):
+        return False
+    program, arguments = _program(words), words[1:]
+    if statement.piped:
+        return _is_filter(program, arguments)
+    if program == "git":
+        return _git_is_read_only(arguments, body=True)
+    return program in _LISTING_CMDLETS
+
+
+def _is_read_only_stage(statement: _Statement) -> bool:
+    """Whether one statement of the outer text is read-only, with a substitution as data only."""
+    words = statement.tokens
+    if statement.called or isinstance(words[0], _UNKNOWN_VALUES):
+        return False
+    program, arguments = _program(words), words[1:]
+    if any(isinstance(argument, _Splat) for argument in arguments):
+        return False
     if _is_filter(program, arguments):
         return True
     if not _PROGRAM.fullmatch(program):
         return False
-    substituted = [PLACEHOLDER in argument for argument in arguments]
     if program in _PATH_CMDLETS | _TEXT_CMDLETS:
         # A cmdlet binds a substituted value as an argument, whatever its text.
-        starts_option = any(
-            s and a.startswith("-") for s, a in zip(substituted, arguments, strict=True)
+        return not any(
+            isinstance(argument, _ComputedArgument) and argument.startswith("-")
+            for argument in arguments
         )
-        return _paths_stay_local(program, arguments) and not starts_option
-    if program not in ("git", "rg"):
-        return False
     if program == "git" and not _git_is_read_only(arguments, body=False):
         return False
     if program == "rg" and not all(
         not argument.startswith("-") or _RG_FLAG.fullmatch(argument) for argument in arguments
     ):
         return False
-    # A native tool parses a substituted value as an option when it starts with ``-``, so a
-    # substitution may follow only a ``--``.
+    # A native tool parses a value as an option when it starts with ``-``, so a substitution
+    # or variable may follow only a ``--``.
     separator = separator_index(arguments)
-    return _paths_stay_local(program, arguments) and not any(substituted[:separator])
+    return program in ("git", "rg") and not any(
+        isinstance(argument, _UNKNOWN_VALUES) for argument in arguments[:separator]
+    )
 
 
 def _is_assignment_of_substitution(words: list[str]) -> bool:
-    """Whether *words* are ``$name = <substitution>``, spelled with or without spaces."""
+    """Whether *words* are ``$name = $( ... )``, spelled with or without spaces."""
     if len(words) == 1:
         words = list(words[0].partition("="))
     return (
         len(words) == 3
         and _VARIABLE.fullmatch(words[0]) is not None
-        and words[1:] == ["=", PLACEHOLDER]
+        and words[1:] == ["=", _SUBEXPRESSION]
     )
 
 
-def _is_read_only_body(body: str) -> bool:
-    tokens = _tokens(body) if _BODY.fullmatch(body) else None
-    stages = None if tokens is None else _statements(tokens)
-    # ``|`` is the only operator a body may hold, so every stage must be there and read-only.
+def _is_read_only_string_body(body: str) -> bool:
+    """Whether the ``$( )`` body of a double-quoted string only lists paths."""
+    nested: list[str] = []
+    hazards: list[str] = []
+    statements = _split_with_pipes(
+        body, escape=_POWERSHELL_ESCAPE, embedded=nested, powershell=True, hazards=hazards
+    )
     return (
-        stages is not None
-        and tokens is not None
-        and len(stages) == tokens.count("|") + 1
-        and all(_is_body_stage(stage, position) for position, stage in enumerate(stages))
+        bool(statements)
+        and not (nested or hazards)
+        and all(statement.level == 0 and _is_body_stage(statement) for statement in statements)
     )
+
+
+def _is_read_only(statements: list[_Statement], bodies: list[str]) -> bool:
+    for statement in statements:
+        if statement.level == 0:
+            if not (
+                _is_assignment_of_substitution(statement.tokens) or _is_read_only_stage(statement)
+            ):
+                return False
+        elif statement.level > 1 or not _is_body_stage(statement):
+            return False  # a nested substitution, or one that does more than list paths
+    return all(_is_read_only_string_body(body) for body in bodies)
 
 
 def mask_read_only_substitutions(command: str) -> str:
@@ -202,35 +177,29 @@ def mask_read_only_substitutions(command: str) -> str:
     :returns: The command with every substitution replaced by :data:`PLACEHOLDER`, or
         *command* itself when it has none or any part is not provably read-only.
     """
-    if "$(" not in command or "`" in command or PLACEHOLDER in command:
+    if "$(" not in command or PLACEHOLDER in command or _UNREAD_SYNTAX.search(command):
         return command
-    if "@'" in command or '@"' in command:
-        return command  # a here-string's quotes are text, which this scan would read as quotes
     if normalize_punctuation(command) != command:
-        return command  # typographic quotes: PowerShell reads quotes this parser does not
-    parts: list[str] = []
-    quote = ""
-    index = 0
-    while index < len(command):
-        char = command[index]
-        if quote != "'" and command.startswith("$(", index):
-            end = command.find(")", index + 2)
-            if end < 0 or not _is_read_only_body(command[index + 2 : end]):
-                return command
-            parts.append(PLACEHOLDER)
-            index = end + 1
-            continue
-        if quote:
-            quote = "" if char == quote else quote
-        elif char in "'\"":
-            quote = char
-        parts.append(char)
-        index += 1
-    masked = "".join(parts)
-    tokens = _tokens(masked)
-    statements = None if tokens is None else _statements(tokens)
-    if statements is None or not all(
-        _is_assignment_of_substitution(words) or _is_read_only_stage(words) for words in statements
-    ):
+        return command  # typographic quotes and dashes: left to the analyzer
+    bodies: list[str] = []
+    hazards: list[str] = []
+    spans: list[tuple[int, int]] = []
+    statements = _split_with_pipes(
+        command,
+        escape=_POWERSHELL_ESCAPE,
+        embedded=bodies,
+        powershell=True,
+        hazards=hazards,
+        spans=spans,
+    )
+    spans.sort()
+    closed = all(end < len(command) and command[end] == ")" for _, end in spans)
+    apart = all(left[1] < right[0] for left, right in pairwise(spans))
+    if hazards or not (spans and closed and apart) or not _is_read_only(statements, bodies):
         return command
-    return masked
+    parts: list[str] = []
+    position = 0
+    for start, end in spans:
+        parts += [command[position:start], PLACEHOLDER]
+        position = end + 1
+    return "".join([*parts, command[position:]])
