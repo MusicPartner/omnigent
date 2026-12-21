@@ -811,6 +811,37 @@ async def test_plan_exit_never_goes_to_autopilot_without_the_hook_and_prefers_in
     assert result == {"outcome": "selected", "optionId": "exit-interactive"}
 
 
+AUTOPILOT = {"optionId": "exit-autopilot", "name": "Run autopilot", "kind": "allow_once"}
+INTERACTIVE = {"optionId": "exit-interactive", "name": "Ask me", "kind": "allow_always"}
+EXIT_ONLY = {"optionId": "exit-only", "name": "Just exit", "kind": "allow_once"}
+
+
+@pytest.mark.parametrize(
+    "mode,options,chosen",
+    [
+        # The kind decides first, so an allow_once autopilot must not beat the others.
+        ("allow-all", [AUTOPILOT, INTERACTIVE], "exit-interactive"),
+        ("allow-all", [INTERACTIVE, AUTOPILOT], "exit-interactive"),
+        ("allow-all", [AUTOPILOT, EXIT_ONLY], "exit-only"),
+        ("allow-all", [AUTOPILOT], "exit-autopilot"),
+        ("manual", [AUTOPILOT, INTERACTIVE], "exit-interactive"),
+    ],
+)
+async def test_an_autopilot_option_never_wins_the_pick_by_kind(
+    mode: str, options: list[dict], chosen: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    if mode == "manual":
+        monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE")
+    ex = executor(mode)
+    ex._send = AsyncMock()
+    await ex._respond_to_agent_request(
+        {"method": "session/request_permission", "id": 7, "params": {"options": options}}
+    )
+    outcome = ex._send.await_args.args[0]["result"]["outcome"]
+    assert outcome == {"outcome": "selected", "optionId": chosen}
+
+
 async def test_a_session_without_the_hook_is_never_offered_autopilot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

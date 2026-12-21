@@ -1,5 +1,6 @@
 """Unattended sessions decline approval requests without parking the harness."""
 
+import asyncio
 import dataclasses
 from unittest.mock import AsyncMock, Mock
 
@@ -14,6 +15,7 @@ from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers
 from omnigent.server.routes.sessions import routes_hooks
+from omnigent.spec.types import Phase
 from tests.server.helpers import create_test_agent, policy_tool_call_request
 
 
@@ -90,7 +92,6 @@ async def test_unattended_review(
     policy.raise_for_status()
     gate = AsyncMock(return_value=False)
     stream = Mock()
-    stream.has_subscribers.return_value = False
     monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
     monkeypatch.setattr(helpers, "session_stream", stream)
     if mode in (None, "manual"):
@@ -321,7 +322,8 @@ async def test_only_copilot_asks_a_person_who_is_watching(
     created = await client.post(
         "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "assisted"}
     )
-    path = f"/v1/sessions/{created.raise_for_status().json()['id']}/policies"
+    session_id = created.raise_for_status().json()["id"]
+    path = f"/v1/sessions/{session_id}/policies"
     policy = await client.post(
         path,
         json={
@@ -334,10 +336,162 @@ async def test_only_copilot_asks_a_person_who_is_watching(
     policy.raise_for_status()
     gate = AsyncMock(return_value=False)
     stream = Mock()
-    stream.has_subscribers.return_value = watched
+    monkeypatch.setattr(unattended, "_person_streams", {session_id: 1} if watched else {})
     monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
     monkeypatch.setattr(helpers, "session_stream", stream)
     await client.post(
         f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
     )
     assert bool(gate.await_count) is (watched and harness in COPILOT)
+
+
+class _Stream:
+    """A request stand-in for the live event stream."""
+
+    def __init__(self, headers: dict[str, str]) -> None:
+        self.headers = headers
+
+    async def is_disconnected(self) -> bool:
+        return False
+
+
+@pytest.mark.parametrize(
+    "headers,person",
+    [
+        ({"user-agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130"}, True),
+        ({"user-agent": "Mozilla/5.0 Electron/33"}, True),
+        ({"x-omnigent-client": "ios"}, True),
+        ({"user-agent": "omnigent-cli/0.26 python-httpx/0.28"}, False),
+        ({"user-agent": "omnigent-runner/0.26 python-httpx/0.28"}, False),
+        ({"user-agent": "python-httpx/0.28"}, False),
+        ({"user-agent": "Mozilla/5.0", "x-omnigent-client": "runner"}, False),
+        ({}, False),
+    ],
+)
+async def test_only_a_stream_of_a_person_counts_as_a_person_watching(
+    headers: dict[str, str], person: bool
+) -> None:
+    from omnigent._fork import patches
+    from omnigent.runtime import session_stream
+
+    patches.install()
+    from omnigent.server.routes.sessions import _stream_live_events
+
+    session_stream._subscribers.clear()
+    unattended._person_streams.clear()
+    first = _stream_live_events(_Stream(headers), "conv_viewers")  # type: ignore[arg-type]
+    second = _stream_live_events(_Stream(headers), "conv_viewers")  # type: ignore[arg-type]
+    for stream in (first, second):
+        await anext(stream)
+    assert unattended._person_streams.get("conv_viewers", 0) == (2 if person else 0)
+    await first.aclose()
+    assert unattended._person_streams.get("conv_viewers", 0) == (1 if person else 0)
+    await second.aclose()
+    assert unattended._person_streams == {}
+
+
+@pytest.mark.parametrize(
+    "labels,enabled,bound",
+    [
+        ({LABEL: "copilot", MODE: "assisted"}, True, 780),
+        ({LABEL: "acp:copilot-cli", MODE: "allow-all", EXECUTION: "agent"}, True, 780),
+        ({LABEL: "copilot", MODE: "manual"}, True, None),
+        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "agent"}, True, None),
+        ({LABEL: "copilot", MODE: "manual", EXECUTION: "plan"}, True, 780),
+        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "autopilot"}, True, 780),
+        ({LABEL: "claude-sdk", MODE: "assisted"}, True, None),
+        ({LABEL: "claude-native"}, True, None),
+        ({}, True, None),
+        ({LABEL: "copilot", MODE: "assisted"}, False, None),
+    ],
+)
+def test_a_card_is_bounded_by_the_gate_that_guards_the_session(
+    monkeypatch: pytest.MonkeyPatch, labels: dict[str, str], enabled: bool, bound: float | None
+) -> None:
+    monkeypatch.setattr(unattended, "_modes_off", lambda: not enabled)
+    assert unattended.gate_wait(labels) == bound
+
+
+@pytest.mark.parametrize(
+    "labels,phase,approved",
+    [
+        ({LABEL: "copilot", MODE: "assisted"}, Phase.TOOL_CALL, False),
+        ({LABEL: "copilot", MODE: "assisted"}, Phase.REQUEST, True),
+        ({LABEL: "claude-sdk", MODE: "assisted"}, Phase.TOOL_CALL, True),
+    ],
+)
+async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
+    monkeypatch: pytest.MonkeyPatch, labels: dict[str, str], phase: Phase, approved: bool
+) -> None:
+    from omnigent.inner import acp_copilot_policy_hook
+
+    monkeypatch.setattr(unattended, "_modes_off", lambda: False)
+    # The bound is the gate's limit less a minute: 0.05 s here.
+    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.05)
+
+    async def person_accepts_late(request: object, **kwargs: object) -> bool:
+        await asyncio.sleep(0.3)
+        return True
+
+    store = Mock()
+    store.get_conversation.return_value = Mock(labels=labels)
+    hold = unattended._bound_ask_hold(person_accepts_late, None)
+    assert await hold(None, session_id="conv_1", phase=phase, conversation_store=store) is approved
+
+
+async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(unattended, "_modes_off", lambda: False)
+
+    async def broken(request: object, **kwargs: object) -> bool:
+        raise TimeoutError
+
+    store = Mock()
+    store.get_conversation.return_value = Mock(labels={LABEL: "copilot", MODE: "assisted"})
+    hold = unattended._bound_ask_hold(broken, None)
+    with pytest.raises(TimeoutError):
+        await hold(None, session_id="conv_1", phase=Phase.TOOL_CALL, conversation_store=store)
+
+
+async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_nothing(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real hold: no person answers, the card ends with the gate, the call is denied."""
+    from omnigent._fork import patches
+    from omnigent.inner import acp_copilot_policy_hook
+    from omnigent.server.routes._sessions import orchestration
+
+    patches.install()
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    policy_app.state.feature_flags = flags
+    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
+    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.2)
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "copilot"}}
+    )
+    created = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "allow-all"}
+    )
+    session_id = created.raise_for_status().json()["id"]
+    path = f"/v1/sessions/{session_id}/policies"
+    await policy_client.post(
+        path,
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
+            "factory_params": {"gate_pushes": True},
+        },
+    )
+    monkeypatch.setattr(unattended, "_person_streams", {session_id: 1})
+    # The policy's own limit is a day: only the gate's bound ends the wait within the test.
+    response = await asyncio.wait_for(
+        policy_client.post(
+            f"{path}/evaluate",
+            json=policy_tool_call_request("PowerShell", {"command": "Remove-Item -Recurse x"}),
+        ),
+        timeout=20,
+    )
+    assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
+    assert not orchestration._harness_parked_elicitations

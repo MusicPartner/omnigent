@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import dataclasses
 import functools
 from collections.abc import Callable, Iterable, Mapping
@@ -161,6 +163,97 @@ def wrap_session_init_payload(original: Callable[..., Any]) -> Callable[..., Any
     return build
 
 
+# Surfaces where a person reads an approval card; a script, runner or parent session streams too.
+_PERSON_SURFACES = frozenset({"web", "desktop", "ios", "android", "mobile"})
+# Open streams of such surfaces per session; a client that does not say what it is does not count.
+_person_streams: dict[str, int] = {}
+
+
+def _count_person_streams(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    @functools.wraps(original)
+    async def stream(request: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
+        from omnigent.telemetry.surface import resolve_client_surface
+
+        # Upstream tests stream with a request stand-in that has no headers.
+        person = resolve_client_surface(getattr(request, "headers", {})) in _PERSON_SURFACES
+        if person:
+            _person_streams[session_id] = _person_streams.get(session_id, 0) + 1
+        try:
+            async with contextlib.aclosing(original(request, session_id, *args, **kwargs)) as live:
+                async for chunk in live:
+                    yield chunk
+        finally:
+            if person:
+                _person_streams[session_id] -= 1
+                if not _person_streams[session_id]:
+                    del _person_streams[session_id]
+
+    return stream
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_stream_live_events",
+        _count_person_streams,
+        "36c80b599c19356a",
+        "an approval card is shown only to a person who is watching the session",
+    )
+)
+
+
+def gate_wait(labels: Mapping[str, str]) -> float | None:
+    """Seconds a card may stay parked when a Copilot gate guards the session, else ``None``.
+
+    The gate denies the call and stops waiting at its own limit, which also covers the policy
+    evaluation before the card; a card parked past that could still be accepted for nothing.
+    """
+    from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS
+
+    mode = labels.get(MODE)
+    if (
+        labels.get(LABEL) not in COPILOT
+        or mode not in PERMISSION_MODES
+        or (mode == "manual" and labels.get(EXECUTION) not in ("plan", "autopilot"))
+        or _modes_off()
+    ):
+        return None
+    return GATE_REVIEW_SECONDS - 60
+
+
+def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    @functools.wraps(original)
+    async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
+        from omnigent.spec.types import Phase
+
+        session = await asyncio.to_thread(
+            kwargs["conversation_store"].get_conversation, session_id
+        )
+        bound = gate_wait(session.labels) if session and phase == Phase.TOOL_CALL else None
+        limit = asyncio.timeout(bound)
+        try:
+            async with limit:
+                return await original(request, session_id=session_id, phase=phase, **kwargs)
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            # The card is cleared as an unanswered one; approving it later applies nothing.
+            return False
+
+    return hold
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_hold_native_ask_gate_impl",
+        _bound_ask_hold,
+        "c915c17aa83ddd5d",
+        "a card the Copilot gate gave up on expires with it, so a late accept applies nothing",
+    )
+)
+
+
 def denial_body(session: Conversation, feedback: str) -> dict[str, object]:
     body: dict[str, object] = {"result": "POLICY_ACTION_DENY", "reason": feedback}
     harness = session.labels[LABEL]
@@ -192,7 +285,7 @@ def reject_ask(
     from omnigent.server.routes._sessions.helpers import session_stream
 
     # A Copilot session with a person watching shows the card; only an unwatched one rejects.
-    if harness in COPILOT and session_stream.has_subscribers(session.id):
+    if harness in COPILOT and _person_streams.get(session.id):
         return None
 
     session_id = session.id
