@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-445 patches on 165 upstream modules.
+446 patches on 165 upstream modules.
 
 ## `omnigent._platform`
 
@@ -531,6 +531,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `AcpExecutor.run_turn` | `acp_copilot_policy.py` | stop a Copilot turn whose policy hook file the agent deleted or changed |
 | `AcpExecutor._decide_permission` | `acp_copilot_policy.py` | name a hook-forced Copilot request plainly and let policy settle read-only calls |
 | `AcpExecutor._send` | `acp_copilot_policy.py` | refuse a Copilot prompt that starts with a command that changes the session's modes |
+| `AcpExecutor._handle_session_update` | `acp_copilot_policy.py` | know which execution mode the Copilot CLI is in |
 | `AcpExecutor._model_options` | `copilot_acp_effort.py` | report the active model's effort choices |
 | `AcpExecutor.__init__` | `copilot_acp_effort.py` | scope effort state to Copilot CLI executors |
 | `AcpExecutor._reset_session_state` | `copilot_acp_effort.py` | forget effort defaults on session reset |

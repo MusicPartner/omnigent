@@ -161,14 +161,19 @@ def ensure_hook_file(home: Path | None = None, wait: bool = False) -> Path | Non
     return path
 
 
-def hold_hook_file(home: Path) -> Path | None:
-    """Mark the hook file in *home* as in use by this process; ``None`` if it cannot be marked."""
+def hold_hook_file(home: Path) -> Path:
+    """Mark the hook file in *home* as in use by this process, before the file is written.
+
+    :raises HookUnavailableError: The mark cannot be written, so a sibling could delete the file.
+    """
     lease = home / "hooks" / f"{LEASE_PREFIX}{os.getpid()}-{uuid.uuid4().hex}"
     try:
+        lease.parent.mkdir(parents=True, exist_ok=True)
         lease.write_text("", encoding="utf-8")
     except OSError as exc:
-        logger.warning("copilot policy hook: cannot write %s: %s", lease, exc)
-        return None
+        raise HookUnavailableError(
+            f"Cannot mark the Copilot CLI policy hook in use: {exc}"
+        ) from exc
     return lease
 
 
@@ -229,18 +234,25 @@ def _tampering_error(reason: str) -> ExecutorError:
     )
 
 
+def spawn_home(env: dict[str, str], source: Mapping[str, str]) -> Path:
+    """The Copilot home a spawn uses; the runner's ``COPILOT_HOME`` is passed into *env*."""
+    if COPILOT_HOME_ENV not in env and source.get(COPILOT_HOME_ENV):
+        env[COPILOT_HOME_ENV] = source[COPILOT_HOME_ENV]
+    return copilot_home(env)
+
+
 def prepare_spawn_env(
     env: dict[str, str],
     *,
     has_policies: bool,
     environ: Mapping[str, str] | None = None,
     assisted: bool = False,
-    wait: bool = False,
 ) -> Path | None:
     """Set up a Copilot CLI spawn env for the policy hook.
 
     Passes the runner's ``COPILOT_HOME`` through so the CLI reads the hooks folder the
-    file is written to. With the setting off the file is removed.
+    file is written to. With the setting off the file is removed, unless a live session
+    holds it. An *assisted* session gets the hook that waits for an approval card.
 
     :param env: The spawn env, updated in place.
     :param has_policies: Whether the session has a policy evaluator.
@@ -250,9 +262,7 @@ def prepare_spawn_env(
     :raises HookUnavailableError: The setting is on but the evaluator or hook is unavailable.
     """
     source = os.environ if environ is None else environ
-    if COPILOT_HOME_ENV not in env and source.get(COPILOT_HOME_ENV):
-        env[COPILOT_HOME_ENV] = source[COPILOT_HOME_ENV]
-    home = copilot_home(env)
+    home = spawn_home(env, source)
     if not assisted and not opted_in(source):
         remove_hook_file(home)
         return None
@@ -260,7 +270,7 @@ def prepare_spawn_env(
         raise HookUnavailableError(
             "Cannot launch Copilot CLI: acp_policy.all_tools requires a policy evaluator."
         )
-    path = ensure_hook_file(home, wait)
+    path = ensure_hook_file(home, assisted)
     if path is None:
         raise HookUnavailableError(
             f"Cannot write the Copilot CLI policy hook under {home / 'hooks'}, so its tool "
@@ -303,17 +313,22 @@ def wrap_build_spawn_env(
             if selected(self):
                 env.pop("COPILOT_ALLOW_ALL", None)
                 env.pop("COPILOT_ASSISTED_APPROVAL", None)
-            # Gated sessions send every call to the gate, which may wait for a card.
+            # Gated sessions send every call to the gate, which may wait for a card. Their
+            # lease is taken before the file is written and the previous one is dropped last.
             wait = gated(self)
-            hook_path = prepare_spawn_env(
-                env,
-                has_policies=getattr(self, "_policy_evaluator", None) is not None,
-                assisted=wait,
-                wait=wait,
-            )
+            lease = hold_hook_file(spawn_home(env, os.environ)) if wait else None
+            try:
+                hook_path = prepare_spawn_env(
+                    env,
+                    has_policies=getattr(self, "_policy_evaluator", None) is not None,
+                    assisted=wait,
+                )
+            except BaseException:
+                release_hook_file(lease)
+                raise
             if wait:
                 release_executor_lease(self)
-                setattr(self, _HOOK_LEASE_ATTR, hold_hook_file(copilot_home(env)))
+                setattr(self, _HOOK_LEASE_ATTR, lease)
                 env.update(self._copilot_gate.environment())
                 env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
         setattr(self, _HOOK_PATH_ATTR, hook_path)
