@@ -10,11 +10,12 @@ Resolved reads and writes use handle-relative opens to refuse new redirects.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import functools
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any, BinaryIO
@@ -250,13 +251,37 @@ def wrap_no_window(original: Callable[..., Any]) -> Callable[..., Any]:
 
     @functools.wraps(original)
     def no_window(*args: Any, **kwargs: Any) -> Any:
-        token = _NO_WINDOW.set(True)
-        try:
+        with _hidden_console():
             return original(*args, **kwargs)
-        finally:
-            _NO_WINDOW.reset(token)
 
     return no_window
+
+
+def wrap_no_window_async(
+    original: Callable[..., Awaitable[Any]],
+) -> Callable[..., Awaitable[Any]]:
+    """Await ``original`` so children it spawns through ``spawn_kwargs()`` get a hidden console.
+
+    The Codex app-server is one: Codex runs each hook through ``cmd.exe``, and without a
+    console of its own that shell opens a visible window per tool call when the runner has
+    none. The app-server stops through :func:`terminate_tree`, which never sends it CTRL_BREAK.
+    """
+
+    @functools.wraps(original)
+    async def no_window(*args: Any, **kwargs: Any) -> Any:
+        with _hidden_console():
+            return await original(*args, **kwargs)
+
+    return no_window
+
+
+@contextlib.contextmanager
+def _hidden_console() -> Iterator[None]:
+    token = _NO_WINDOW.set(True)
+    try:
+        yield
+    finally:
+        _NO_WINDOW.reset(token)
 
 
 def wrap_run_isolated(original: Callable[..., Any]) -> Callable[..., Any]:
