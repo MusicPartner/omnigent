@@ -56,9 +56,13 @@ HOOK_FILE_NAME = "omnigent-ask-all.json"
 # Executor attribute: the hook file its last spawn relies on, or None when that spawn
 # did not set ASK_ALL_ENV.
 _HOOK_PATH_ATTR = "_omnigent_ask_all_hook"
+# Executor attribute: whether that spawn needs the hook variant that waits for a card.
+_HOOK_WAIT_ATTR = "_omnigent_ask_all_hook_wait"
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
 _HOOK_TIMEOUT_SECONDS = 10
+# An allow-all policy ASK waits for a person to answer its card.
+_HOOK_WAIT_SECONDS = 900
 # The CLI's built-in tools it runs without asking; a policy ALLOW approves them without a card.
 # Anything else (MCP tools of any kind, web fetches, unknown tools) still asks the user.
 _READ_ONLY_KINDS = frozenset({"read", "search", "think"})
@@ -78,8 +82,11 @@ class HookUnavailableError(RuntimeError):
     """Every Copilot CLI tool call must reach policies, but the hook file is not in place."""
 
 
-def hook_file_content() -> str:
-    """The hook file: answers ``ask`` for every tool call while the env var is set."""
+def hook_file_content(wait: bool = False) -> str:
+    """The hook file: answers ``ask`` for every tool call while the env var is set.
+
+    :param wait: Whether the hook may wait for an approval card (allow-all).
+    """
     entry = {
         "type": "command",
         "powershell": (
@@ -93,7 +100,7 @@ def hook_file_content() -> str:
             'if [ -n "$OMNIGENT_ACP_GATE_PORT" ]; then exec "$OMNIGENT_ACP_PYTHON" '
             '-I -X utf8 "$OMNIGENT_ACP_HOOK"; fi; ' + _BASH
         ),
-        "timeoutSec": _HOOK_TIMEOUT_SECONDS,
+        "timeoutSec": _HOOK_WAIT_SECONDS if wait else _HOOK_TIMEOUT_SECONDS,
     }
     return json.dumps({"version": 1, "hooks": {"preToolUse": [entry]}}, indent=2) + "\n"
 
@@ -123,15 +130,20 @@ def copilot_home(environ: Mapping[str, str] | None = None) -> Path:
     return Path(override) if override else Path.home() / ".copilot"
 
 
-def ensure_hook_file(home: Path | None = None) -> Path | None:
+def _accepted_contents(wait: bool) -> tuple[str, ...]:
+    """The hook file contents a session may rely on: a waiting hook only for allow-all."""
+    return (hook_file_content(True),) if wait else (hook_file_content(), hook_file_content(True))
+
+
+def ensure_hook_file(home: Path | None = None, wait: bool = False) -> Path | None:
     """Write the hook file when missing or different.
 
     :returns: Its path, or ``None`` when the folder is not writable.
     """
     path = (home or copilot_home()) / "hooks" / HOOK_FILE_NAME
-    content = hook_file_content()
+    content = hook_file_content(wait)
     try:
-        if path.is_file() and path.read_text(encoding="utf-8") == content:
+        if path.is_file() and path.read_text(encoding="utf-8") in _accepted_contents(wait):
             return path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
@@ -150,7 +162,7 @@ def remove_hook_file(home: Path) -> None:
         logger.warning("copilot policy hook: cannot remove %s: %s", path, exc)
 
 
-def hook_tampering(path: Path) -> str | None:
+def hook_tampering(path: Path, wait: bool = False) -> str | None:
     """Describe how the hook file at *path* was removed or changed, or ``None`` if intact."""
     try:
         content = path.read_text(encoding="utf-8")
@@ -158,7 +170,7 @@ def hook_tampering(path: Path) -> str | None:
         return f"The Copilot CLI policy hook {path} was deleted"
     except (OSError, UnicodeDecodeError) as exc:
         return f"The Copilot CLI policy hook {path} cannot be read ({exc})"
-    if content != hook_file_content():
+    if content not in _accepted_contents(wait):
         return f"The Copilot CLI policy hook {path} was changed"
     return None
 
@@ -180,6 +192,7 @@ def prepare_spawn_env(
     has_policies: bool,
     environ: Mapping[str, str] | None = None,
     assisted: bool = False,
+    wait: bool = False,
 ) -> Path | None:
     """Set up a Copilot CLI spawn env for the policy hook.
 
@@ -204,7 +217,7 @@ def prepare_spawn_env(
         raise HookUnavailableError(
             "Cannot launch Copilot CLI: acp_policy.all_tools requires a policy evaluator."
         )
-    path = ensure_hook_file(home)
+    path = ensure_hook_file(home, wait)
     if path is None:
         raise HookUnavailableError(
             f"Cannot write the Copilot CLI policy hook under {home / 'hooks'}, so its tool "
@@ -240,22 +253,26 @@ def wrap_build_spawn_env(
         env = original(self)
         command = getattr(getattr(self, "_config", None), "command", "")
         hook_path = None
+        wait = False
         if is_copilot_command(command):
-            from omnigent.inner.acp_assisted import selected
+            from omnigent.inner.acp_assisted import gated, selected
 
-            mode = selected(self)
-            if mode:
+            if selected(self):
                 env.pop("COPILOT_ALLOW_ALL", None)
                 env.pop("COPILOT_ASSISTED_APPROVAL", None)
+            # Gated sessions send every call to the gate, which may wait for a card.
+            wait = gated(self)
             hook_path = prepare_spawn_env(
                 env,
                 has_policies=getattr(self, "_policy_evaluator", None) is not None,
-                assisted=mode == "assisted",
+                assisted=wait,
+                wait=wait,
             )
-            if mode == "assisted":
+            if wait:
                 env.update(self._copilot_gate.environment())
                 env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
         setattr(self, _HOOK_PATH_ATTR, hook_path)
+        setattr(self, _HOOK_WAIT_ATTR, wait)
         return env
 
     return _build_spawn_env
@@ -264,7 +281,9 @@ def wrap_build_spawn_env(
 def _executor_tampering(executor: Any) -> str | None:
     """How the hook file *executor*'s running Copilot CLI relies on was tampered with."""
     path = getattr(executor, _HOOK_PATH_ATTR, None)
-    return hook_tampering(path) if path is not None else None
+    if path is None:
+        return None
+    return hook_tampering(path, wait=getattr(executor, _HOOK_WAIT_ATTR, False))
 
 
 def wrap_run_turn(

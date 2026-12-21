@@ -89,10 +89,13 @@ register(
 
 
 def _run_turn(original: Any, module: Any) -> Any:
-    from omnigent.inner import acp_copilot_policy_hook, copilot_provider
+    from omnigent.inner import acp_assisted, acp_copilot_policy_hook, copilot_provider
 
-    # Also starts a routed Copilot CLI on the turn's connection model.
-    return acp_copilot_policy_hook.wrap_run_turn(copilot_provider.wrap_acp_run_turn(original))
+    # Also starts a routed Copilot CLI on the turn's connection model and refuses a turn
+    # that tries to change the session's permission or execution mode.
+    return acp_copilot_policy_hook.wrap_run_turn(
+        acp_assisted.wrap_run_turn(copilot_provider.wrap_acp_run_turn(original))
+    )
 
 
 register(

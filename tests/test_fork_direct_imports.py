@@ -51,6 +51,8 @@ _SEAMS: dict[str, Counter[str]] = {
     # One object per native launch supplies the project connection's model, key and env.
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 2}),
     "inner/acp_models.py": Counter({"omnigent._fork.copilot_acp_effort": 1}),
+    # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
+    "inner/acp_assisted.py": Counter({"omnigent._fork.copilot_modes": 1}),
     "server/routes/_sessions/helpers.py": Counter(
         {"omnigent._fork.copilot_acp_effort": 1, "omnigent._fork.declined_elicitations": 1}
     ),
