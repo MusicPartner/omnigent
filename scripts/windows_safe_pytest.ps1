@@ -313,6 +313,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/native/test_windows_bridge_cleanup.py',
     'tests/native/test_windows_local_attach_refusal.py',
     'tests/native/test_windows_owner_claim.py',
+    'tests/native/test_windows_python.py',
     'tests/native/test_windows_tool_observer.py',
     'tests/onboarding/test_native_psmux_readiness.py',
     'tests/runner/test_fork_primary_session_exit.py',

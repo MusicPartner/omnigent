@@ -8,6 +8,7 @@ from pathlib import Path
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 from omnigent.native.shell import shell_join
+from omnigent.native.windows_python import windowless_python
 
 __all__ = [
     "codex_hook_command_line",
@@ -47,12 +48,13 @@ def codex_hook_command_line(parts: list[str]) -> str:
     Codex runs hook commands through the session's PowerShell, which rejects a quoted
     program path followed by arguments (``"C:/a b/python.exe" -I``): the hook never
     starts and Codex lets the tool run. Paths needing quotes use their 8.3 short form;
-    when that is unavailable the PowerShell call operator is used instead.
+    when that is unavailable the PowerShell call operator is used instead. The
+    interpreter is the windowless ``pythonw.exe`` beside it, when present.
 
     :param parts: Hook argv, e.g. ``["C:/Py 3/python.exe", "-I", "-m", "pkg.hook"]``.
-    :returns: e.g. ``"C:/PY3~1/python.exe -I -m pkg.hook"``.
+    :returns: e.g. ``"C:/PY3~1/pythonw.exe -I -m pkg.hook"``.
     """
-    plain = [_plain_argument(part) for part in parts]
+    plain = [_plain_argument(part) for part in [windowless_python(parts[0]), *parts[1:]]]
     if all(_PLAIN_ARGUMENT.match(part) for part in plain):
         return " ".join(plain)
     return shell_join(plain, consumer="powershell")
