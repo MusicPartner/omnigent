@@ -562,6 +562,7 @@ class CopilotExecutor(Executor):
         # Built-in tool calls already policy-checked by the pre-tool hook or the
         # permission request, so a call seen by both is counted once.
         self._evaluated_tool_calls = EvaluatedToolCalls()
+        self._approval_queue = asyncio.Lock()
         self._bridged_tool_names: frozenset[str] = frozenset()
         self._pre_tool_use_hook = build_pre_tool_use_hook(
             lambda: self._policy_evaluator,

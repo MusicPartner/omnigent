@@ -30,6 +30,17 @@ class EvaluatedToolCalls:
 
     def __init__(self) -> None:
         self._ids: OrderedDict[str, tuple[str, str]] = OrderedDict()
+        self._agents: OrderedDict[str, str] = OrderedDict()
+
+    def note_agent(self, tool_call_id: object, agent: object) -> None:
+        """Remember which sub-agent made a call, so its approval card can name it."""
+        if isinstance(tool_call_id, str) and isinstance(agent, str) and agent:
+            self._agents[tool_call_id] = agent
+            while len(self._agents) > _MAX_REMEMBERED_CALLS:
+                self._agents.popitem(last=False)
+
+    def agent_of(self, tool_call_id: object) -> str | None:
+        return self._agents.get(tool_call_id) if isinstance(tool_call_id, str) else None
 
     def claim(self, tool_call_id: object) -> tuple[str, str] | None:
         """Return a previous verdict (or pending marker), or claim the call for evaluation."""
@@ -84,6 +95,7 @@ def build_pre_tool_use_hook(
         if evaluator is None or not isinstance(tool_name, str):
             return None
         call_id = hook_input.get("toolCallId")
+        evaluated.note_agent(call_id, hook_input.get("agentType") or hook_input.get("agentId"))
         if tool_name in get_bridged_names():
             return None
         previous = evaluated.claim(call_id)

@@ -302,15 +302,19 @@ async def _decide_permission(
     if handler is not None:
         approval = session_approval(_invocation)
         choose = self._elicitation_choice_handler
-        if approval is not None and choose is not None:
-            picked = await choose(name, args, [APPROVE_ONCE, APPROVE_SESSION, REJECT])
-            if picked == APPROVE_SESSION:
-                from copilot.rpc import PermissionDecisionApproveForSession
+        agent = self._evaluated_tool_calls.agent_of(call_id)
+        card_name = f"{name} (asked by sub-agent {agent})" if agent else name
+        # Parallel sub-agents raise requests together; ask one card at a time.
+        async with self._approval_queue:
+            if approval is not None and choose is not None:
+                picked = await choose(card_name, args, [APPROVE_ONCE, APPROVE_SESSION, REJECT])
+                if picked == APPROVE_SESSION:
+                    from copilot.rpc import PermissionDecisionApproveForSession
 
-                return PermissionDecisionApproveForSession(approval=approval)
-            approved = picked == APPROVE_ONCE
-        else:
-            approved = await handler(name, args)
+                    return PermissionDecisionApproveForSession(approval=approval)
+                approved = picked == APPROVE_ONCE
+            else:
+                approved = await handler(card_name, args)
         if not approved:
             self._approval_refused = True
             return PermissionDecisionReject(feedback="Denied via Omnigent approval UI")

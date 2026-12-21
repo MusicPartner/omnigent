@@ -1,5 +1,6 @@
 """Copilot runtime permission modes and host policy boundaries."""
 
+import asyncio
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -149,5 +150,44 @@ async def test_card_offers_session_approval_when_copilot_can_remember_it(
         assert offered == 1 and result.kind == expected
         if expected == "approve-for-session":
             assert result.approval.kind == ("commands" if kind == "commands" else kind)
+    finally:
+        await executor.close()
+
+
+async def test_sub_agent_approvals_name_the_agent_and_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[]])
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
+        executor._policy_evaluator = _recording_evaluator()
+        hook = state["create_kwargs"][0]["hooks"]["handlers"]["on_pre_tool_use"]
+        await hook(
+            {**_hook_input("bash", {"command": "ls"}, "call-a"), "agentType": "explore"}, {}
+        )
+        await hook(_hook_input("bash", {"command": "pwd"}, "call-b"), {})
+        running = 0
+        overlap = 0
+        names = []
+
+        async def card(name: str, args: dict) -> bool:
+            nonlocal running, overlap
+            running += 1
+            overlap = max(overlap, running)
+            names.append(name)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return True
+
+        executor._elicitation_handler = card
+        permissions = state["create_kwargs"][0]["permissions"]["on_request"]
+        await asyncio.gather(
+            permissions(_shell_permission("ls", "call-a"), {}),
+            permissions(_shell_permission("pwd", "call-b"), {}),
+        )
+        assert overlap == 1
+        assert len(names) == 2
+        assert [n.endswith("(asked by sub-agent explore)") for n in names].count(True) == 1
     finally:
         await executor.close()
