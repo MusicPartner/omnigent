@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from copilot.rpc import ModeSetRequest
-from copilot.session_events import SessionMode
+from copilot.session_events import PermissionMode, SessionMode
 
 from omnigent._fork import copilot_modes as modes
 from omnigent.inner.executor import ExecutorConfig
@@ -109,3 +109,35 @@ async def test_plan_exit_without_a_user_is_refused() -> None:
     request = {"summary": "s", "actions": ["exit_only"], "recommendedAction": "exit_only"}
     result = await modes.plan_exit_handler(executor)(request, {})
     assert result["approved"] is False
+
+
+def reported(mode: str, success: bool = True, reason: str | None = None) -> SimpleNamespace:
+    result = SimpleNamespace(mode=PermissionMode(mode), success=success, reason=reason)
+    return SimpleNamespace(permission_mode_result=result)
+
+
+@pytest.mark.parametrize(
+    "session,requested,message",
+    [
+        (reported("manual"), "allow-all", "reported manual"),
+        (reported("manual", False, "managed_policy"), "allow-all", "managed_policy"),
+        (reported("assisted"), "assisted", None),
+        (SimpleNamespace(permission_mode_result=None), "", None),
+    ],
+)
+def test_permission_result_is_authoritative(
+    session: SimpleNamespace, requested: str, message: str | None
+) -> None:
+    if message:
+        with pytest.raises(RuntimeError, match=message):
+            modes.check_permission_result(session, requested, {})
+    else:
+        modes.check_permission_result(session, requested, {})
+
+
+def test_session_start_logs_mode_and_directories(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger=modes.logger.name)
+    options = {"working_directory": "repo", "filesystem": {"additional_directories": ["extra"]}}
+    modes.check_permission_result(reported("assisted"), "assisted", options)
+    assert "permission mode=assisted, working directory=repo" in caplog.text
+    assert "additional directories=['extra']" in caplog.text

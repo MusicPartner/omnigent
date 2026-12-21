@@ -68,6 +68,7 @@ def build_pre_tool_use_hook(
     get_evaluator: Callable[[], _Evaluator | None],
     get_bridged_names: Callable[[], frozenset[str]],
     evaluated: EvaluatedToolCalls,
+    get_card: Callable[[], Callable[[str, dict[str, Any]], Awaitable[bool]] | None] | None = None,  # type: ignore[explicit-any]
 ) -> Callable[[Any, Any], Awaitable[dict[str, str] | None]]:  # type: ignore[explicit-any]
     """Build the SDK ``on_pre_tool_use`` handler.
 
@@ -100,6 +101,15 @@ def build_pre_tool_use_hook(
             except Exception:  # noqa: BLE001 — an unevaluable call is blocked, not run unchecked
                 action, reason = "POLICY_ACTION_DENY", "policy check failed"
             evaluated.record(call_id, action, reason)
+        card = get_card() if get_card is not None else None
+        if previous is None and action == "POLICY_ACTION_ASK" and card is not None:
+            # Copilot auto-approves everything in allow-all, so the card is asked here.
+            if await card(name, arguments):
+                return None
+            return {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "Denied via Omnigent approval UI",
+            }
         if previous is None and action == "POLICY_ACTION_ASK":
             # Copilot then sends a permission request, which shows the approval card;
             # this call id is already claimed, so the policy is not evaluated twice.

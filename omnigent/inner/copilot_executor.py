@@ -75,7 +75,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
-from omnigent._fork.copilot_modes import apply_sdk_mode, plan_exit_handler
+from omnigent._fork.copilot_modes import (
+    apply_sdk_mode,
+    check_permission_result,
+    plan_exit_handler,
+)
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
@@ -557,6 +561,7 @@ class CopilotExecutor(Executor):
             lambda: self._policy_evaluator,
             lambda: self._bridged_tool_names,
             self._evaluated_tool_calls,
+            lambda: self._elicitation_handler if self._permission_mode == "allow-all" else None,
         )
 
     def supports_streaming(self) -> bool:
@@ -796,11 +801,12 @@ class CopilotExecutor(Executor):
                 "inference": {"reasoning_effort": reasoning_effort or None},
             }
             # Assisted runs before on_request. Keep that handler for runtime escalations.
-            if self._permission_mode in {"manual", "assisted"}:
+            if self._permission_mode in {"manual", "assisted", "allow-all"}:
                 session_options["permissions"]["mode"] = self._permission_mode
             if provider is not None:
                 session_options = _with_byok_provider(session_options, provider, model)
             session = await client.create_session(**session_options)
+            check_permission_result(session, self._permission_mode, session_options)
             if state.closed:
                 await _safe_stop(session)
                 await _safe_stop(client)

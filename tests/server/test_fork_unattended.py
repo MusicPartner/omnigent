@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, copilot_env
+from omnigent._fork.unattended import COPILOT, EXECUTION, EXTRA_MODES, LABEL, MODE, copilot_env
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers
@@ -178,6 +178,7 @@ async def test_refuse_unrestricted_modes(
         *(
             {"permission_mode": mode}
             for mode in ("allow-all", "bypassPermissions", "dontAsk", "full-access")
+            if mode not in EXTRA_MODES.get(harness, ())
         ),
         *(
             {"terminal_launch_args": [arg]}

@@ -88,3 +88,22 @@ async def apply_acp_mode(executor: Any, state: Any, session_id: str, config: Any
         raise RuntimeError(f"Copilot did not confirm the {mode} execution mode.")
     state.execution_mode = mode
     logger.info("copilot acp session %s runs in %s execution mode", session_id, mode)
+
+
+def check_permission_result(session: Any, requested: str, options: dict[str, Any]) -> None:  # type: ignore[explicit-any]
+    """Log what the new SDK session runs with and refuse one that did not get *requested*."""
+    result = getattr(session, "permission_mode_result", None)
+    if result is not None and requested and (not result.success or result.mode.value != requested):
+        reason = f", {result.reason}" if result.reason else ""
+        raise RuntimeError(
+            f"Copilot did not apply the {requested} permission mode "
+            f"(it reported {result.mode.value}{reason})."
+        )
+    if result is None and requested:
+        logger.warning("Copilot did not report whether the %s permission mode applied", requested)
+    logger.info(
+        "copilot sdk session permission mode=%s, working directory=%s, additional directories=%s",
+        result.mode.value if result is not None else requested or "default",
+        options.get("working_directory"),
+        (options.get("filesystem") or {}).get("additional_directories") or [],
+    )

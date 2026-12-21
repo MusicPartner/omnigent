@@ -19,7 +19,7 @@ MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
 REVIEW_MODES = ("manual", "assisted")
 # Modes beyond review, per harness slug. Policy ASK still raises a card in each.
-EXTRA_MODES = {"acp:copilot-cli": ("allow-all",)}
+EXTRA_MODES = {"copilot": ("allow-all",), "acp:copilot-cli": ("allow-all",)}
 
 
 def _modes(harness: str) -> tuple[str, ...]:
