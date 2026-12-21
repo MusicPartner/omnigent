@@ -116,7 +116,6 @@ from omnigent.native._native_supersession import (
     post_clear_supersession,
     unfiled_clear_replacement_body,
 )
-from omnigent.native.elicitation_reattach import HELD_POLL_READ_TIMEOUT_S
 from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 
 _logger = logging.getLogger(__name__)
@@ -3048,7 +3047,6 @@ async def _post_agy_elicitation_request(
     timeout = httpx.Timeout(
         _AGY_ELICITATION_REQUEST_TIMEOUT_SECONDS,
         connect=_AGY_ELICITATION_CONNECT_TIMEOUT_SECONDS,
-        read=HELD_POLL_READ_TIMEOUT_S,
     )
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _AGY_ELICITATION_REQUEST_TIMEOUT_SECONDS
@@ -3057,15 +3055,6 @@ async def _post_agy_elicitation_request(
         response: httpx.Response | None = None
         try:
             response = await client.post(url, json=body, timeout=timeout)
-        except httpx.ReadTimeout:
-            # A poll silent this long was dropped without a close; re-post inside the
-            # server's re-park grace to collect a verdict it stored meanwhile.
-            _logger.info(
-                "Antigravity hook poll silent for %.0fs; re-posting: elicitation_id=%s",
-                HELD_POLL_READ_TIMEOUT_S,
-                elicitation_id,
-            )
-            backoff_s = _AGY_ELICITATION_RETRY_INITIAL_BACKOFF_SECONDS
         except httpx.HTTPError:
             _logger.warning(
                 "Antigravity elicitation hook POST failed; retrying: elicitation_id=%s",

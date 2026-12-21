@@ -101,25 +101,3 @@ async def test_closing_a_replaced_tracker_keeps_the_new_forwarder_registered() -
     assert fwd.forwarder_is_running("conv_swap")
     await new.close()
     assert not fwd.forwarder_is_running("conv_swap")
-
-
-@pytest.mark.asyncio
-async def test_antigravity_silently_dropped_poll_is_reposted(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The Antigravity reader shares the Codex policy: the read cap ends a dropped poll."""
-    from omnigent.harnesses.antigravity_native import reader
-    from omnigent.server.schemas import ElicitationRequestParams
-
-    monkeypatch.setattr(reader, "HELD_POLL_READ_TIMEOUT_S", 0.3)
-    monkeypatch.setattr(reader, "_agy_elicitation_retry_sleep", _no_backoff)
-    params = ElicitationRequestParams(mode="form", message="Run ls?")
-    async with _SilentThenAnsweringServer() as server:
-        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{server.port}") as client:
-            response = await reader._post_agy_elicitation_request(
-                client, "conv_x", elicitation_id="elicit_agy_1", params=params
-            )
-
-    assert response is not None
-    assert response.json() == {"decision": "accept"}
-    assert [b["elicitation_id"] for b in server.bodies] == ["elicit_agy_1", "elicit_agy_1"]

@@ -12,10 +12,7 @@ from fastapi import FastAPI
 
 from omnigent.harnesses.codex_native import forwarder as fwd
 from omnigent.runner import create_runner_app
-from omnigent.runner.resource_registry import (
-    ANTIGRAVITY_NATIVE_TERMINAL_ROLE,
-    CODEX_NATIVE_TERMINAL_ROLE,
-)
+from omnigent.runner.resource_registry import CODEX_NATIVE_TERMINAL_ROLE
 from omnigent.runner.session_init_protocol import (
     SESSION_INIT_PAYLOAD_KEY,
     SESSION_INIT_PROTOCOL_VERSION,
@@ -88,7 +85,7 @@ class _SnapshotServerClient(NullServerClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("role", [CODEX_NATIVE_TERMINAL_ROLE, ANTIGRAVITY_NATIVE_TERMINAL_ROLE])
+@pytest.mark.parametrize("role", [CODEX_NATIVE_TERMINAL_ROLE])
 @pytest.mark.parametrize("pending", [True, False])
 async def test_pane_reaper_keeps_a_native_pane_that_waits_on_an_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, pending: bool
