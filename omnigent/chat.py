@@ -4461,6 +4461,7 @@ def _run_repl(
         browser conversation URL when the session id becomes known.
     :param registered_agent: Catalog identity selected for a new remote session.
     """
+    from omnigent._fork.unattended import REPL_VIEWER, VIEWER_HEADER
     from omnigent.repl import run_repl
     from omnigent.repl._session_log import DEFAULT_LOG_DIR
     from omnigent.repl._tmux_pane import register_pane
@@ -4532,7 +4533,7 @@ def _run_repl(
 
         async with open_sdk_client(
             base_url,
-            headers=_server_headers(runner_id=runner_id),
+            headers={**_server_headers(runner_id=runner_id), VIEWER_HEADER: REPL_VIEWER},
             auth=_server_auth(server_url=base_url),
         ) as client:
             # When --fork is set, call the fork endpoint before
