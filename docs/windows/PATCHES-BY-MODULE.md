@@ -5,7 +5,7 @@ after adding, moving or removing a patch (`tests/test_fork_patch_listing.py` fai
 file is stale). Within a module, patches apply in the order listed. The topic is the
 `omnigent/_fork/` file that registers the patch.
 
-443 patches on 165 upstream modules.
+445 patches on 165 upstream modules.
 
 ## `omnigent._platform`
 
@@ -530,6 +530,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `AcpExecutor._build_spawn_env` | `acp_copilot_policy.py` | ask for every Copilot CLI tool call so each one reaches TOOL_CALL policies |
 | `AcpExecutor.run_turn` | `acp_copilot_policy.py` | stop a Copilot turn whose policy hook file the agent deleted or changed |
 | `AcpExecutor._decide_permission` | `acp_copilot_policy.py` | name a hook-forced Copilot request plainly and let policy settle read-only calls |
+| `AcpExecutor._send` | `acp_copilot_policy.py` | refuse a Copilot prompt that starts with a command that changes the session's modes |
 | `AcpExecutor._model_options` | `copilot_acp_effort.py` | report the active model's effort choices |
 | `AcpExecutor.__init__` | `copilot_acp_effort.py` | scope effort state to Copilot CLI executors |
 | `AcpExecutor._reset_session_state` | `copilot_acp_effort.py` | forget effort defaults on session reset |
@@ -596,6 +597,7 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | `CopilotExecutor._decide_permission` | `copilot_sdk.py` | share policy decisions with the pre-tool hook and honor managed approvals |
 | `CopilotExecutor._on_user_input_request` | `copilot_sdk.py` | answer SDK questions through the web question form |
 | `CopilotExecutor._on_elicitation_request` | `copilot_sdk.py` | route SDK elicitation to the web form |
+| `CopilotExecutor.run_turn` | `copilot_sdk.py` | a turn cannot change the session's permission or execution mode |
 
 ## `omnigent.inner.copilot_harness`
 

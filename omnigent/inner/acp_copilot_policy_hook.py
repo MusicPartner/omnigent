@@ -35,9 +35,12 @@ import json
 import logging
 import os
 import shlex
+import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+import psutil
 
 from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.executor import (
@@ -53,16 +56,21 @@ logger = logging.getLogger(__name__)
 ASK_ALL_ENV = "OMNIGENT_ACP_ASK_ALL"
 COPILOT_HOME_ENV = "COPILOT_HOME"
 HOOK_FILE_NAME = "omnigent-ask-all.json"
+# One empty file per process that relies on the hook file, so a sibling does not delete it.
+LEASE_PREFIX = "omnigent-ask-all.lease-"
 # Executor attribute: the hook file its last spawn relies on, or None when that spawn
 # did not set ASK_ALL_ENV.
 _HOOK_PATH_ATTR = "_omnigent_ask_all_hook"
 # Executor attribute: whether that spawn needs the hook variant that waits for a card.
 _HOOK_WAIT_ATTR = "_omnigent_ask_all_hook_wait"
+_HOOK_LEASE_ATTR = "_omnigent_ask_all_hook_lease"
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
 _HOOK_TIMEOUT_SECONDS = 10
 # An allow-all policy ASK waits for a person to answer its card.
 _HOOK_WAIT_SECONDS = 900
+# The gate answers deny this long before the CLI gives up on the hook.
+GATE_REVIEW_SECONDS = _HOOK_WAIT_SECONDS - 60
 # The CLI's built-in tools it runs without asking; a policy ALLOW approves them without a card.
 # Anything else (MCP tools of any kind, web fetches, unknown tools) still asks the user.
 _READ_ONLY_KINDS = frozenset({"read", "search", "think"})
@@ -153,8 +161,43 @@ def ensure_hook_file(home: Path | None = None, wait: bool = False) -> Path | Non
     return path
 
 
+def hold_hook_file(home: Path) -> Path | None:
+    """Mark the hook file in *home* as in use by this process; ``None`` if it cannot be marked."""
+    lease = home / "hooks" / f"{LEASE_PREFIX}{os.getpid()}-{uuid.uuid4().hex}"
+    try:
+        lease.write_text("", encoding="utf-8")
+    except OSError as exc:
+        logger.warning("copilot policy hook: cannot write %s: %s", lease, exc)
+        return None
+    return lease
+
+
+def release_hook_file(lease: Path | None) -> None:
+    """Drop a mark made by :func:`hold_hook_file`."""
+    if lease is not None:
+        lease.unlink(missing_ok=True)
+
+
+def release_executor_lease(executor: Any) -> None:
+    """Drop the mark *executor*'s gated spawn made on the hook file."""
+    release_hook_file(getattr(executor, _HOOK_LEASE_ATTR, None))
+    setattr(executor, _HOOK_LEASE_ATTR, None)
+
+
+def _hook_in_use(home: Path) -> bool:
+    """Whether a live process holds the hook file; marks left by dead processes are removed."""
+    for lease in (home / "hooks").glob(f"{LEASE_PREFIX}*"):
+        pid = lease.name.removeprefix(LEASE_PREFIX).partition("-")[0]
+        if pid.isdigit() and psutil.pid_exists(int(pid)):
+            return True
+        lease.unlink(missing_ok=True)
+    return False
+
+
 def remove_hook_file(home: Path) -> None:
-    """Delete the hook file from *home* if present, so it does not linger after opt-out."""
+    """Delete the hook file from *home* unless a live session relies on it."""
+    if _hook_in_use(home):
+        return
     path = home / "hooks" / HOOK_FILE_NAME
     try:
         path.unlink(missing_ok=True)
@@ -269,6 +312,8 @@ def wrap_build_spawn_env(
                 wait=wait,
             )
             if wait:
+                release_executor_lease(self)
+                setattr(self, _HOOK_LEASE_ATTR, hold_hook_file(copilot_home(env)))
                 env.update(self._copilot_gate.environment())
                 env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
         setattr(self, _HOOK_PATH_ATTR, hook_path)

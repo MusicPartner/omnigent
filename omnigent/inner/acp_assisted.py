@@ -12,10 +12,22 @@ import sys
 from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork.copilot_modes import PERMISSION_MODES, execution_mode
-from omnigent.inner.acp_copilot_policy_hook import HookUnavailableError, is_copilot_command
+from omnigent._fork.copilot_modes import (
+    MODE_REFUSAL,
+    PERMISSION_MODES,
+    enrolled,
+    execution_mode,
+    starts_with_mode_command,
+    starts_with_slash,
+)
+from omnigent.inner.acp_copilot_policy_hook import (
+    GATE_REVIEW_SECONDS,
+    HookUnavailableError,
+    is_copilot_command,
+    release_executor_lease,
+)
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
-from omnigent.inner.executor import ExecutorError, ExecutorEvent
+from omnigent.inner.executor import ExecutorError, ExecutorEvent, TurnComplete
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
@@ -25,23 +37,24 @@ logger = logging.getLogger(__name__)
 
 # `/permissions` and the `mode` option were captured on this release.
 _MIN_VERSION = (1, 0, 129)
-# Slash commands that change what a session may do; a turn must not send them.
-_MODE_COMMANDS = frozenset({"/permissions", "/allow-all", "/yolo", "/autopilot", "/add-dir"})
 _ACP_MODE_PREFIX = "https://agentclientprotocol.com/protocol/session-modes#"
 
 
 def selected(executor: Any) -> str | None:
+    """The permission mode to apply: assisted from any spec, the others only when enrolled."""
     config = executor._config
     mode = getattr(config, "permission_mode", None)
-    if mode in PERMISSION_MODES and is_copilot_command(config.command):
+    if is_copilot_command(config.command) and (
+        mode == "assisted" or (mode in PERMISSION_MODES and enrolled())
+    ):
         return mode
     return None
 
 
 def gated(executor: Any) -> bool:
-    """Whether every tool call must reach the policy hook: any mode but manual, or autopilot."""
+    """Whether every tool call must reach the policy hook: any mode but manual in agent mode."""
     mode = selected(executor)
-    return mode is not None and (mode != "manual" or execution_mode() == "autopilot")
+    return mode is not None and (mode != "manual" or execution_mode() in ("plan", "autopilot"))
 
 
 def check_version(binary: str) -> None:
@@ -87,8 +100,7 @@ class AssistedGate(CodexPolicyGate):
         action = getattr(verdict, "action", None)
         if action == "POLICY_ACTION_ASK":
             # A person decides when one is attached; with no reviewer the ask is denied.
-            reviewer = getattr(self._owner, "_elicitation_handler", None)
-            if reviewer is not None and await reviewer(name, arguments):
+            if await _review(getattr(self._owner, "_elicitation_handler", None), name, arguments):
                 return None
         if action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
             # An explicit hook allow would bypass the CLI's own safety judge.
@@ -98,6 +110,17 @@ class AssistedGate(CodexPolicyGate):
             "permissionDecisionReason": getattr(verdict, "reason", "")
             or "Denied by Omnigent policy",
         }
+
+
+async def _review(reviewer: Any, name: str, arguments: dict) -> bool:
+    """Whether the card was approved; no reviewer, an error or a late answer is a refusal."""
+    if reviewer is None:
+        return False
+    try:
+        async with asyncio.timeout(GATE_REVIEW_SECONDS):
+            return bool(await reviewer(name, arguments))
+    except Exception:  # noqa: BLE001 - the hook gives up soon after, so it must deny first
+        return False
 
 
 def wrap_start(original: Callable) -> Callable:
@@ -133,6 +156,7 @@ def wrap_close(original: Callable) -> Callable:
         try:
             await original(self)
         finally:
+            release_executor_lease(self)
             if gate := getattr(self, "_copilot_gate", None):
                 gate.close()
 
@@ -158,11 +182,15 @@ def policy_confirms(mode: str, reply: str) -> bool:
 
 async def _command_reply(executor: Any, original: Callable, session_id: str, command: str) -> str:
     """Send a slash command as a prompt and return the agent message text it produced."""
-    reply = await original(
-        executor,
-        "session/prompt",
-        {"sessionId": session_id, "prompt": [{"type": "text", "text": command}]},
-    )
+    executor._copilot_internal_prompt = True
+    try:
+        reply = await original(
+            executor,
+            "session/prompt",
+            {"sessionId": session_id, "prompt": [{"type": "text", "text": command}]},
+        )
+    finally:
+        executor._copilot_internal_prompt = False
     if "error" in reply:
         raise HookUnavailableError(f"Copilot ACP rejected {command}: {reply['error']}")
     text: list[str] = []
@@ -179,7 +207,7 @@ async def _command_reply(executor: Any, original: Callable, session_id: str, com
     return "".join(text)
 
 
-async def _require_permission(
+async def _require_confirmed(
     executor: Any, original: Callable, session_id: str, mode: str, command: str | None = None
 ) -> None:
     if command:
@@ -215,7 +243,7 @@ async def _set_execution(
             raise HookUnavailableError(f"Copilot ACP did not confirm the {execution} mode.")
     if execution != "agent":
         # Autopilot is described as enabling allow-all, so read the permissions again.
-        await _require_permission(executor, original, result["sessionId"], mode)
+        await _require_confirmed(executor, original, result["sessionId"], mode)
 
 
 def wrap_rpc(original: Callable) -> Callable:
@@ -225,7 +253,7 @@ def wrap_rpc(original: Callable) -> Callable:
         if method != "session/new" or "error" in reply or not (mode := selected(self)):
             return reply
         result = reply["result"]
-        await _require_permission(
+        await _require_confirmed(
             self, original, result["sessionId"], mode, f"/permissions {_SLASH_ARGUMENT[mode]}"
         )
         if execution := execution_mode():
@@ -241,39 +269,64 @@ def wrap_rpc(original: Callable) -> Callable:
     return rpc
 
 
-def _mode_command(executor: Any, messages: list) -> str | None:
-    """The permission-changing slash command the latest user message starts with, if any."""
-    for message in reversed(messages):
-        if isinstance(message, dict) and message.get("role") == "user":
-            content = message.get("content", "")
-            if isinstance(content, list):
-                content = executor._text_from_blocks(content, emit_image_marker=False)
-            words = content.split(None, 1) if isinstance(content, str) else []
-            return words[0].lower() if words and words[0].lower() in _MODE_COMMANDS else None
-    return None
+class ModeCommandRefused(Exception):
+    """The outgoing prompt starts with a command that changes the session's modes."""
+
+
+def wrap_send(original: Callable) -> Callable:
+    """Refuse a Copilot prompt, system prompt included, that starts with a mode command."""
+
+    @functools.wraps(original)
+    async def send(self: Any, msg: dict) -> None:
+        if (
+            msg.get("method") == "session/prompt"
+            and not getattr(self, "_copilot_internal_prompt", False)
+            and is_copilot_command(self._config.command)
+        ):
+            blocks = (msg.get("params") or {}).get("prompt") or []
+            text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict))
+            if starts_with_mode_command(text):
+                raise ModeCommandRefused
+            self._copilot_slash_turn = starts_with_slash(text)
+        await original(self, msg)
+
+    return send
+
+
+async def _call_rpc(executor: Any, method: str, params: dict) -> dict:
+    return await executor._rpc(method, params)
 
 
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncGenerator[ExecutorEvent, None]]:
-    """Refuse a Copilot turn that tries to change the session's permission or execution mode."""
+    """Refuse a Copilot turn that changes the modes, and check the modes after a slash command."""
 
     @functools.wraps(original)
     async def run_turn(
         self: Any, messages: list, *args: Any, **kwargs: Any
     ) -> AsyncGenerator[ExecutorEvent, None]:
-        is_copilot = is_copilot_command(self._config.command)
-        command = _mode_command(self, messages) if is_copilot else None
-        if command:
-            yield ExecutorError(
-                message=f"{command} is not available in a turn: the permission and execution "
-                "modes are chosen when the session is created."
-            )
-            return
+        sent_before = self._system_prompt_sent
+        self._copilot_slash_turn = False
         turn = original(self, messages, *args, **kwargs)
         try:
             async for event in turn:
+                if isinstance(event, TurnComplete) and self._copilot_slash_turn:
+                    mode = selected(self)
+                    try:
+                        if mode:
+                            await _require_confirmed(self, _call_rpc, self._session_id, mode)
+                    except HookUnavailableError as exc:
+                        # The next turn starts a fresh process in the requested modes.
+                        await self.close()
+                        yield ExecutorError(message=f"A slash command changed the modes: {exc}")
+                        return
                 yield event
+        except ModeCommandRefused:
+            self._system_prompt_sent = sent_before
+            self._pending.pop(self._active_prompt_request_id, None)
+            self._active_prompt_request_id = None
+            yield ExecutorError(message=MODE_REFUSAL)
         finally:
             await turn.aclose()
 

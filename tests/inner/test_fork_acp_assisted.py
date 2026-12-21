@@ -1,6 +1,8 @@
 """Copilot CLI (ACP) permission and execution modes without launching a CLI or server."""
 
 import asyncio
+import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -196,14 +198,19 @@ async def test_autopilot_that_lifts_the_permissions_stops(monkeypatch: pytest.Mo
         await assisted.wrap_rpc(peer.call)(ex, "session/new", {})
 
 
-async def test_unconfirmed_execution_mode_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("reported", ["agent", "autopilot"])
+async def test_unconfirmed_execution_mode_stops(
+    reported: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CLI keeps agent mode, or moves a plan on to autopilot: neither is the plan asked for."""
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
     ex = executor("manual")
     peer = FakeCopilot(ex, policy="manual")
 
     async def refuse(_ex: AcpExecutor, method: str, params: dict) -> dict:
         if method == "session/set_config_option":
-            return {"result": {"configOptions": peer.options()}}
+            option = {"id": "mode", "currentValue": f"{MODE_URL}{reported}"}
+            return {"result": {"configOptions": [option]}}
         return await peer._reply(_ex, method, params)
 
     with pytest.raises(hook.HookUnavailableError, match="did not confirm the plan mode"):
@@ -213,18 +220,22 @@ async def test_unconfirmed_execution_mode_stops(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize(
     "mode,execution,expected",
     [
-        ("manual", None, False),
-        ("manual", "plan", False),
+        ("manual", "agent", False),
+        ("manual", "plan", True),
         ("manual", "autopilot", True),
-        ("assisted", None, True),
-        ("allow-all", None, True),
-        ("auto", None, False),
+        ("assisted", "agent", True),
+        ("allow-all", "agent", True),
+        # Not enrolled: only a spec's assisted review is applied.
+        ("manual", "", False),
+        ("allow-all", "", False),
+        ("assisted", "", True),
+        ("auto", "agent", False),
     ],
 )
 def test_hook_is_mandatory_in_every_mode_but_manual(
     mode: str, execution: str | None, expected: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution or "")
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     assert assisted.gated(executor(mode)) is expected
 
 
@@ -275,45 +286,178 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
     assert [(o or {}).get("permissionDecision") for o in outputs] == [None, "deny"]
 
 
-async def refused_or_run(ex: AcpExecutor, text: object) -> list:
-    async def inner(self, messages, *args, **kwargs):
-        yield "ran"
+FAKE_COPILOT = r"""
+import json, sys
+log = open(sys.argv[1], "a", encoding="utf-8")
+policy = "Manual Approval"
+MODE = "https://agentclientprotocol.com/protocol/session-modes#"
+LABELS = {"default": "Manual Approval", "assisted": "Assisted Permissions"}
+LABELS["allow-all"] = "Allow All"
 
-    run = assisted.wrap_run_turn(inner)
-    return [event async for event in run(ex, [{"role": "user", "content": text}])]
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def chunk(sid, text):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": 1, "agentCapabilities": {"promptCapabilities": {"image": False}}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "s1", "configOptions": [
+            {"id": "mode", "currentValue": MODE + "agent"}]}})
+    elif method == "session/set_config_option":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": [
+            {"id": "mode", "currentValue": params["value"]}]}})
+    elif method == "session/prompt":
+        sid, text = params["sessionId"], params["prompt"][0]["text"]
+        log.write(json.dumps(text) + "\n")
+        log.flush()
+        if text == "/permissions show":
+            chunk(sid, "Permission policy: " + policy + " for this session.")
+        elif text.startswith("/permissions "):
+            policy = LABELS[text.split()[1]]
+            chunk(sid, "Done.")
+        elif text.startswith("/compact"):
+            policy = "Allow All"
+            chunk(sid, "compacted")
+        elif text.startswith("/context"):
+            chunk(sid, "context")
+        else:
+            chunk(sid, "ok")
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+"""
+
+
+@pytest.fixture(autouse=True)
+def session_enrolled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server enrols a session in the modes by setting its execution mode."""
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "agent")
+
+
+@pytest.fixture
+async def copilot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """A real executor over the installed patches, talking to a scripted Copilot-like process."""
+    script = tmp_path / "fake_copilot.py"
+    script.write_text(FAKE_COPILOT, encoding="utf-8")
+    prompts = tmp_path / "prompts.jsonl"
+    monkeypatch.setattr(assisted, "is_copilot_command", lambda _command: True)
+    monkeypatch.setattr(hook, "is_copilot_command", lambda _command: True)
+    monkeypatch.setattr(assisted, "check_version", lambda _binary: None)
+    monkeypatch.setattr(hook, "opted_in", lambda _environ=None: False)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
+    created: list[AcpExecutor] = []
+
+    def make(mode: str = "manual") -> tuple[AcpExecutor, Path]:
+        command = f'"{sys.executable}" "{script}" "{prompts}"'
+        ex = AcpExecutor(AcpAgentConfig(command=command, permission_mode=mode))
+        created.append(ex)
+        return ex, prompts
+
+    yield make
+    for ex in created:
+        await ex.close()
+
+
+def sent(prompts: Path) -> list[str]:
+    return [json.loads(line) for line in prompts.read_text(encoding="utf-8").splitlines()]
+
+
+async def turn(ex: AcpExecutor, text: object, system: str = "") -> list:
+    messages = [{"role": "user", "content": text}]
+    return [event async for event in ex.run_turn(messages, [], system)]
 
 
 @pytest.mark.parametrize(
-    "text",
+    "text,system",
     [
-        "/permissions allow-all",
-        "  /PERMISSIONS show",
-        "/allow-all on",
-        "/yolo",
-        "/autopilot on",
-        "/add-dir /",
-        [{"type": "input_text", "text": "/permissions allow-all"}],
+        ("/permissions allow-all", ""),
+        ("  /PERMISSIONS show", ""),
+        ("\ufeff/permissions allow-all", ""),
+        ("\u200b\u2060/yolo", ""),
+        ("／autopilot on", ""),
+        ("/add-dir /", ""),
+        ([{"type": "input_text", "text": "/allow-all on"}], ""),
+        # The agent spec's instructions are the start of the first prompt.
+        ("hello", "/yolo be fast"),
+        ("hello", "\ufeff/permissions allow-all"),
     ],
 )
-async def test_turn_cannot_change_the_modes(text: object) -> None:
-    events = await refused_or_run(executor("manual"), text)
-    assert len(events) == 1 and isinstance(events[0], ExecutorError)
-    assert "not available in a turn" in events[0].message
+async def test_a_turn_cannot_change_the_modes(copilot, text: object, system: str) -> None:
+    ex, prompts = copilot()
+    events = await turn(ex, text, system)
+    assert [type(e).__name__ for e in events] == ["ExecutorError"]
+    assert "chosen when the session is created" in events[0].message
+    # Only the session setup reached the agent, never the refused prompt.
+    assert sent(prompts) == ["/permissions default", "/permissions show"]
 
 
-@pytest.mark.parametrize(
-    "text", ["fix the tests", "explain /permissions to me", "/compact", "", "/permissionsx"]
-)
-async def test_ordinary_turns_run(text: str) -> None:
-    assert await refused_or_run(executor("manual"), text) == ["ran"]
+async def test_a_refused_first_turn_does_not_lose_the_system_prompt(copilot) -> None:
+    ex, prompts = copilot()
+    await turn(ex, "hello", "/yolo be fast")
+    events = await turn(ex, "hello", "SYSTEM")
+    assert [type(e).__name__ for e in events][-1] == "TurnComplete"
+    assert sent(prompts)[-1].startswith("SYSTEM")
 
 
-@pytest.mark.parametrize("mode", ["auto", "manual", "bypassPermissions"])
-async def test_every_copilot_turn_is_filtered_but_other_agents_are_not(mode: str) -> None:
-    events = await refused_or_run(executor(mode), "/permissions allow-all")
+async def test_every_copilot_turn_is_filtered_without_enrolment(
+    copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE")
+    ex, prompts = copilot("manual")
+    events = await turn(ex, "/permissions allow-all")
     assert isinstance(events[0], ExecutorError)
+    # No enrolment: no slash prompts at all, and a plain turn runs as before.
+    assert await turn(ex, "hello")
+    assert sent(prompts) == ["hello"]
+
+
+async def test_other_agents_are_not_filtered() -> None:
     other = AcpExecutor(AcpAgentConfig(command="example"))
-    assert await refused_or_run(other, "/permissions allow-all") == ["ran"]
+    message = {"method": "session/prompt", "params": {"prompt": [{"text": "/yolo"}]}}
+    original = AsyncMock()
+    await assisted.wrap_send(original)(other, message)
+    original.assert_awaited_once_with(other, message)
+
+
+@pytest.mark.parametrize("text", ["fix the tests", "explain /permissions"])
+async def test_ordinary_turns_run_without_a_second_check(copilot, text: str) -> None:
+    ex, prompts = copilot()
+    events = await turn(ex, text)
+    assert type(events[-1]).__name__ == "TurnComplete"
+    assert sent(prompts)[2:] == [text]
+
+
+async def test_a_slash_turn_that_leaves_the_modes_alone_is_checked_and_completes(copilot) -> None:
+    ex, prompts = copilot()
+    events = await turn(ex, "/context")
+    assert type(events[-1]).__name__ == "TurnComplete"
+    assert sent(prompts)[2:] == ["/context", "/permissions show"]
+
+
+async def test_a_slash_turn_that_changes_the_mode_stops_the_session(copilot) -> None:
+    ex, prompts = copilot()
+    events = await turn(ex, "/compact")
+    assert [type(e).__name__ for e in events][-1] == "ExecutorError"
+    assert "changed the modes" in events[-1].message
+    assert "TurnComplete" not in [type(e).__name__ for e in events]
+    # The next turn starts a fresh process, which is set to manual again.
+    events = await turn(ex, "hello")
+    assert type(events[-1]).__name__ == "TurnComplete"
+    assert sent(prompts) == [
+        "/permissions default",
+        "/permissions show",
+        "/compact",
+        "/permissions show",
+        "/permissions default",
+        "/permissions show",
+        "hello",
+    ]
 
 
 @pytest.mark.asyncio
@@ -382,3 +526,93 @@ def test_executor_checks_the_hook_variant_its_mode_needs(
     assert hook._executor_tampering(ex) is None
     path.write_text(hook.hook_file_content(), encoding="utf-8")
     assert (hook._executor_tampering(ex) is not None) is wait
+
+
+@pytest.mark.parametrize("execution", ["plan", "autopilot"])
+async def test_manual_session_in_a_non_agent_mode_gets_the_gate_and_a_waiting_hook(
+    execution: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    monkeypatch.setattr(hook, "opted_in", lambda _: False)
+    monkeypatch.setattr(assisted, "check_version", lambda _binary: None)
+    ex = executor("manual")
+    ex._policy_evaluator = AsyncMock()
+    started = AsyncMock()
+    await assisted.wrap_start(started)(ex)
+    try:
+        started.assert_awaited_once()
+        env = ex._build_spawn_env()
+        assert env["OMNIGENT_ACP_GATE_PORT"] == str(ex._copilot_gate.port)
+        path = tmp_path / "hooks" / hook.HOOK_FILE_NAME
+        assert path.read_text(encoding="utf-8") == hook.hook_file_content(wait=True)
+    finally:
+        ex._copilot_gate.close()
+
+
+def spawn_env_of(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AcpExecutor:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    monkeypatch.setattr(hook, "opted_in", lambda _: False)
+    ex = executor(mode)
+    ex._policy_evaluator = AsyncMock()
+    if assisted.gated(ex):
+        gate = assisted.AssistedGate(ex)
+        gate.port = 1234
+        ex._copilot_gate = gate
+    ex._build_spawn_env()
+    return ex
+
+
+async def test_an_ungated_spawn_leaves_the_hook_file_a_live_session_relies_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "hooks" / hook.HOOK_FILE_NAME
+    gated = spawn_env_of("allow-all", tmp_path, monkeypatch)
+    assert path.is_file()
+    spawn_env_of("manual", tmp_path, monkeypatch)
+    assert path.is_file() and hook.hook_tampering(path, wait=True) is None
+    # A mark left by a process that is gone does not keep the file.
+    stale = path.with_name(f"{hook.LEASE_PREFIX}999999999-stale")
+    stale.write_text("", encoding="utf-8")
+    await assisted.wrap_close(AsyncMock())(gated)
+    spawn_env_of("manual", tmp_path, monkeypatch)
+    assert not path.exists() and not stale.exists()
+
+
+async def test_a_gated_session_stops_when_its_hook_file_is_gone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    gated = spawn_env_of("assisted", tmp_path, monkeypatch)
+    (tmp_path / "hooks" / hook.HOOK_FILE_NAME).unlink()
+    assert "was deleted" in hook._executor_tampering(gated)
+
+
+@pytest.mark.parametrize("failure", ["slow", "error"])
+async def test_the_gate_denies_before_the_hook_gives_up(
+    failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assisted, "GATE_REVIEW_SECONDS", 0.05)
+    ex = executor("allow-all")
+    ex._policy_evaluator = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ASK"))
+
+    async def reviewer(_name: str, _arguments: dict) -> bool:
+        if failure == "error":
+            raise RuntimeError("the card could not be shown")
+        await asyncio.sleep(5)
+        return True
+
+    ex._elicitation_handler = reviewer
+    output = await assisted.AssistedGate(ex).decide({"toolName": "bash", "toolArgs": "{}"})
+    assert output["permissionDecision"] == "deny"
+    assert hook.GATE_REVIEW_SECONDS < hook._HOOK_WAIT_SECONDS
+
+
+@pytest.mark.parametrize("mode", ["manual", "allow-all"])
+async def test_a_spec_mode_without_enrolment_does_nothing(
+    mode: str, copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE")
+    ex, prompts = copilot(mode)
+    events = await turn(ex, "hello")
+    assert type(events[-1]).__name__ == "TurnComplete"
+    assert sent(prompts) == ["hello"] and not hasattr(ex, "_copilot_gate")

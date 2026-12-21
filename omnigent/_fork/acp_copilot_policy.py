@@ -116,3 +116,20 @@ register(
         "name a hook-forced Copilot request plainly and let policy settle read-only calls",
     )
 )
+
+
+def _send(original: Any, module: Any) -> Any:
+    from omnigent.inner import acp_assisted
+
+    return acp_assisted.wrap_send(original)
+
+
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._send",
+        _send,
+        "24dc9311bc6bca1b",
+        "refuse a Copilot prompt that starts with a command that changes the session's modes",
+    )
+)
