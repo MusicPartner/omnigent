@@ -189,20 +189,28 @@ async def test_an_unrouted_copilot_sdk_session_has_no_provider(
     assert kwargs["model"] == "gpt-5-mini"
 
 
-def test_a_managed_connection_clears_the_gateway_flag_before_the_executor_is_built(
+def test_a_managed_connection_clears_the_gateway_and_provider_settings_before_the_build(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for name, value in _handoff().items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("HARNESS_COPILOT_GATEWAY", "true")
-    seen: list[str | None] = []
+    transport = {
+        "HARNESS_COPILOT_GATEWAY": "true",
+        "HARNESS_COPILOT_PROVIDER_BASE_URL": "https://llm.example.com/v1",
+        "HARNESS_COPILOT_PROVIDER_TYPE": "openai",
+        "HARNESS_COPILOT_PROVIDER_AUTH_COMMAND": "printf fixture-key",
+        "HARNESS_COPILOT_PROVIDER_WIRE_API": "responses",
+    }
+    for name, value in transport.items():
+        monkeypatch.setenv(name, value)
+    seen: list[dict[str, str | None]] = []
 
     def build() -> SimpleNamespace:
-        seen.append(os.environ.get("HARNESS_COPILOT_GATEWAY"))
+        seen.append({name: os.environ.get(name) for name in transport})
         return SimpleNamespace(_model_override=None)
 
     copilot_provider.wrap_build_copilot_executor(build)()
-    assert seen == [""]
+    assert seen == [dict.fromkeys(transport, "")]
 
 
 def test_a_session_without_a_connection_keeps_the_gateway_flag(
