@@ -168,3 +168,17 @@ def offered_execution_modes(labels: Mapping[str, str]) -> tuple[str, ...] | None
         return tuple(str(mode) for mode in record["execution"])
     except (KeyError, ValueError, TypeError):
         return None
+
+
+def describe(labels: Mapping[str, str]) -> list[str] | None:
+    """Lines for a client to show: what the session offers and what it applied, or ``None``."""
+    try:
+        record = json.loads(labels[LABEL])
+        permission, execution = record["applied"]
+        offers = {kind: ", ".join(record[kind]) for kind in ("permission", "execution")}
+        return [
+            f"permission mode: {permission or 'unknown'} (offers {offers['permission']})",
+            f"execution mode: {execution or 'unknown'} (offers {offers['execution']})",
+        ]
+    except (KeyError, ValueError, TypeError):
+        return None

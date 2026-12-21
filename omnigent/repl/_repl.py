@@ -5299,6 +5299,34 @@ _MODEL_CLEAR_ALIASES = {"default", "off", "reset"}
 _MODEL_SHOW_ALIASES = {"show", "list", "status", "current"}
 
 
+@_cmd("/modes", "Show the permission and execution modes this Copilot session supports")
+async def _cmd_modes(
+    arg: str,  # noqa: ARG001 — dispatch-contract params
+    session: _ReplSession,
+    client: OmnigentClient,
+    host: TerminalHost,
+    fmt: RichBlockFormatter,
+) -> None:
+    """Print the capability record a Copilot session reported, and the modes it applied."""
+    from rich.text import Text
+
+    from omnigent._fork.copilot_capabilities import describe
+
+    lines = None
+    session_id = getattr(session, "session_id", None)
+    if isinstance(session_id, str):
+        snap = await client.sessions.get(
+            session_id,
+            include_items=False,
+            include_liveness=False,
+            include_live_status=False,
+            include_usage=False,
+        )
+        lines = describe(snap.labels)
+    for line in lines or ["no mode information: this session has not reported any"]:
+        host.output(Text.from_markup(f"  [{fmt.muted}]{line}[/{fmt.muted}]"))
+
+
 def _model_readout_harness(active_model: str | None) -> str:
     """Infer the harness whose active credential ``/model`` should describe.
 

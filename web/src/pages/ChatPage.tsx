@@ -289,6 +289,7 @@ import {
   subscribeSessionHostChanges,
 } from "@/lib/sessionHost";
 import { HostBadge } from "@/components/HostBadge";
+import { appliedModesText, copilotCapabilities } from "@/lib/forkCopilotCapabilities";
 import {
   MobileHeaderControlPortal,
   SessionControlPortal,
@@ -2505,14 +2506,14 @@ export {
  * Pulled up behind the card so a shelf peeks below; skips render when empty.
  * Session cost lives in the header agent-info popover, not here.
  */
-function ComposerStatusLine() {
+function ComposerStatusLine({ copilotModes }: { copilotModes?: string | null }) {
   const conversationId = useChatStore((s) => s.conversationId);
   const codexPlanMode = useChatStore((s) => s.codexPlanMode);
 
   // The PR link, context ring, and goal indicator live in the workspace bar;
-  // this line carries only the plan-mode marker.
+  // this line carries the plan-mode marker and a Copilot session's applied modes.
   const showPlanMode = !!conversationId && codexPlanMode;
-  if (!showPlanMode) return null;
+  if (!showPlanMode && !copilotModes) return null;
 
   return (
     <div
@@ -2524,6 +2525,11 @@ function ComposerStatusLine() {
       )}
     >
       <div className="flex min-w-0 shrink-0 items-center gap-3">
+        {copilotModes && (
+          <span data-testid="composer-copilot-modes" className="text-sm text-muted-foreground">
+            {copilotModes}
+          </span>
+        )}
         {showPlanMode && (
           <span
             data-testid="composer-plan-mode"
@@ -5807,7 +5813,9 @@ function ComposerImpl(
           blockedReason={workflowBlockedReason}
         />
       )}
-      <ComposerStatusLine />
+      <ComposerStatusLine
+        copilotModes={appliedModesText(copilotCapabilities(composerSession?.labels))}
+      />
     </form>
   );
   return portalTarget ? createPortal(form, portalTarget) : form;

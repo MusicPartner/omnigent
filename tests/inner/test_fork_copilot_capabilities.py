@@ -141,3 +141,18 @@ async def test_the_runner_stores_the_label_once_and_survives_a_failure() -> None
         await caps.post_capabilities(client, "conv_a", "label")
     assert len(sent) == 2
     assert sent[0] == {"labels": {caps.LABEL: "label"}, "silent": True}
+
+
+@pytest.mark.parametrize("labels", [{}, {caps.LABEL: "not json"}, {caps.LABEL: "{}"}])
+def test_describe_is_empty_without_a_record(labels: dict) -> None:
+    assert caps.describe(labels) is None
+
+
+def test_describe_shows_applied_and_offered_modes() -> None:
+    labels = {
+        caps.LABEL: caps.acp_capabilities(mode_option("agent", "plan"), "assisted").to_label()
+    }
+    assert caps.describe(labels) == [
+        "permission mode: assisted (offers manual, assisted, allow-all)",
+        "execution mode: agent (offers agent, plan)",
+    ]
