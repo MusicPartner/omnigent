@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from copilot.session_events import PermissionMode
 
 from omnigent.inner.copilot_executor import CopilotExecutor
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
@@ -21,7 +20,8 @@ def runtime_applies_the_requested_mode(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def rpc(self) -> SimpleNamespace:
         mode = self._state["create_kwargs"][-1]["permissions"].get("mode") or "manual"
-        get_mode = AsyncMock(return_value=SimpleNamespace(mode=PermissionMode(mode)))
+        # The readback only uses ``.mode.value``; no SDK type (Windows CI has no Copilot SDK).
+        get_mode = AsyncMock(return_value=SimpleNamespace(mode=SimpleNamespace(value=mode)))
         return SimpleNamespace(permissions=SimpleNamespace(get_mode=get_mode))
 
     monkeypatch.setattr(
