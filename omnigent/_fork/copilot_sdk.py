@@ -48,6 +48,20 @@ register_launch_contributor(
 )
 
 
+def _cli_route_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    from omnigent._fork import copilot_routes
+
+    return copilot_routes.acp_spawn_contribution(request)
+
+
+# Points a Copilot CLI ACP agent at the session's managed route.
+register_launch_contributor(
+    LaunchContributor(
+        "copilot-cli-route", 250, frozenset({LaunchStage.AGENT_PROCESS}), _cli_route_contribution
+    )
+)
+
+
 def _session_model(self: CopilotExecutor, requested: str | None) -> str | None:
     from omnigent._fork.copilot_routes import route_model
     from omnigent.inner.copilot_executor import _gateway_wire_model, _resolve_model

@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from omnigent._fork import outbound_privacy
+from omnigent._fork import copilot_routes, outbound_privacy
 from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import EXECUTION, LABEL, MODE
 from omnigent.errors import OmnigentError
+from omnigent.inner import acp_copilot_policy_hook as hook
+from omnigent.inner import copilot_executor, copilot_provider, windows_powershell
+from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, CopilotExecutor
+from omnigent.onboarding import copilot_auth
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -23,18 +31,24 @@ from omnigent.runtime.launch_contributions import (
     LaunchContributor,
     LaunchRequest,
     LaunchStage,
+    NativeLaunchPlan,
+    apply_contribution,
     compose_env,
+    compose_native,
+    env_replacement,
     launch_contributors,
     register_launch_contributor,
     worker_start_env,
     wrap_build_spawn_env,
 )
+from omnigent.server.feature_flags import FEATURES_ENV_VAR
 from tests._helpers.managed_route import (
     forget_sessions,
     harness_env,
     route_session,
     routed_labels,
 )
+from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.test_outbound_privacy_fork import _set_flag
 
 CID = "0123456789abcdef0123456789abcdef"
@@ -98,11 +112,16 @@ def test_registration_rejects_a_duplicate_id_an_equal_order_and_a_late_contribut
 
 
 def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
-    assert [(item.id, item.order) for item in launch_contributors()] == [
-        ("copilot-permission-mode", 100),
-        ("managed-connection", 200),
-        ("privacy", 300),
-        ("review", 500),
+    spawn, start = LaunchStage.WORKER_SPAWN, LaunchStage.WORKER_START
+    process, native = LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH
+    assert [(item.id, item.order, item.stages) for item in launch_contributors()] == [
+        ("copilot-permission-mode", 100, {spawn}),
+        ("managed-connection", 200, {spawn}),
+        ("copilot-cli-route", 250, {process}),
+        ("privacy", 300, {spawn, process, native}),
+        ("copilot-cli-policy-hook", 400, {process}),
+        ("review", 500, {start}),
+        ("windows", 600, {process, native}),
     ]
 
 
@@ -272,3 +291,258 @@ def test_the_review_label_sets_the_picker_mode_over_the_spawn_env(harness: str) 
 def test_a_routed_label_set_alone_changes_no_worker_start_env() -> None:
     labels = {PROJECT_CONNECTION_LABEL_KEY: "copilot", MANAGED_CONNECTION_LABEL_KEY: CID}
     assert worker_start_env("s1", "copilot", BUILT, labels) == BUILT
+
+
+# Agent-process and native stages. The expectations below are what the wrappers composed
+# before the stages existed; they hold for any composition that keeps behaviour.
+
+PROVIDER_URL = "https://gateway.example.com/v1"
+PROVIDER_KEY = "sk-fixture-1234567890"
+PROVIDER_MODELS = ({"id": "gateway-model", "default": True},)
+
+
+def _flags(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    monkeypatch.setenv(FEATURES_ENV_VAR, ",".join(names))
+
+
+def _upstream(function: Any) -> Any:
+    """The function the fork wrapped, before any fork wrapper."""
+    return function.__fork_original__
+
+
+def _host_shell(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, windows: bool) -> Path | None:
+    """Make the host a POSIX one, or a Windows one with a PowerShell 7 install to prefer."""
+    monkeypatch.setattr(windows_powershell, "IS_WINDOWS", windows)
+    if not windows:
+        return None
+    pwsh = tmp_path / "pwsh-root" / "PowerShell" / "7" / "pwsh.exe"
+    pwsh.parent.mkdir(parents=True)
+    pwsh.write_text("", encoding="utf-8")
+    monkeypatch.setenv("ProgramW6432", str(tmp_path / "pwsh-root"))
+    return pwsh.parent
+
+
+@pytest.mark.parametrize("hook_on", [False, True], ids=["hook-off", "hook-on"])
+@pytest.mark.parametrize("routed", [False, True], ids=["unrouted", "routed"])
+@pytest.mark.parametrize("privacy", [False, True], ids=["privacy-off", "privacy-on"])
+@pytest.mark.parametrize("command", ["copilot --acp", "goose acp"])
+def test_the_acp_agent_env_composes_connection_privacy_and_hook(
+    command: str,
+    privacy: bool,
+    routed: bool,
+    hook_on: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    _flags(
+        monkeypatch,
+        *(["outbound_privacy"] if privacy else []),
+        *(["acp_policy_all_tools"] if hook_on else []),
+    )
+    route = copilot_provider.copilot_route(PROVIDER_URL, PROVIDER_KEY, PROVIDER_MODELS)
+    handoff = copilot_provider.provider_handoff_env(route)
+    if routed:
+        for name, value in handoff.items():
+            monkeypatch.setenv(name, value)
+    executor = AcpExecutor(AcpAgentConfig(command=command))
+    executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    copilot = command.startswith("copilot")
+    base = _upstream(AcpExecutor._build_spawn_env)(executor)
+
+    env = executor._build_spawn_env()
+
+    expected = {key: value for key, value in base.items() if key not in handoff}
+    if copilot:
+        expected["COPILOT_HOME"] = str(tmp_path)
+    if copilot and routed:
+        expected |= copilot_routes.cli_provider_env(route, "gateway-model")
+    if copilot and privacy:
+        expected["COPILOT_TELEMETRY_DISABLED"] = "true"
+    if copilot and hook_on:
+        expected[hook.ASK_ALL_ENV] = "1"
+    assert env == expected
+    hook_file = tmp_path / "hooks" / hook.HOOK_FILE_NAME
+    assert getattr(executor, hook._HOOK_PATH_ATTR) == (hook_file if copilot and hook_on else None)
+    assert hook_file.exists() is (copilot and hook_on)
+
+
+def test_a_gated_copilot_spawn_holds_its_lease_before_the_previous_one_is_released(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    config = AcpAgentConfig(command="copilot --acp", permission_mode="assisted")
+    executor = AcpExecutor(config)
+    executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    executor._copilot_gate = SimpleNamespace(environment=lambda: {"OMNIGENT_ACP_GATE_PORT": "1"})
+    leases = lambda: sorted(  # noqa: E731
+        path.name for path in (tmp_path / "hooks").glob(f"{hook.LEASE_PREFIX}*")
+    )
+    held_while_writing: list[list[str]] = []
+    write_hook_file = hook.prepare_spawn_env
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        held_while_writing.append(leases())
+        return write_hook_file(*args, **kwargs)
+
+    monkeypatch.setattr(hook, "prepare_spawn_env", spy)
+
+    executor._build_spawn_env()
+    (first,) = leases()
+    executor._build_spawn_env()
+
+    (second,) = leases()
+    assert second != first
+    assert held_while_writing == [[first], sorted([first, second])]
+    assert getattr(executor, hook._HOOK_LEASE_ATTR).name == second
+
+
+@pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
+@pytest.mark.parametrize("privacy", [False, True], ids=["privacy-off", "privacy-on"])
+def test_the_claude_native_terminal_env_gets_privacy_then_the_windows_shell(
+    privacy: bool,
+    windows: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from omnigent.harnesses.claude_native import main as claude_main
+
+    monkeypatch.delenv("CLAUDE_CODE_USE_POWERSHELL_TOOL", raising=False)
+    _flags(monkeypatch, *(["outbound_privacy"] if privacy else []))
+    monkeypatch.setattr(outbound_privacy, "_is_windows", lambda: windows)
+    pwsh_dir = _host_shell(monkeypatch, tmp_path, windows=windows)
+    expected = _upstream(claude_main.build_native_claude_terminal_env)(None)
+    if privacy:
+        expected |= outbound_privacy.claude_privacy_env(expected)
+    expected = windows_powershell.prepare_native_powershell_env(
+        expected, installation_env=os.environ
+    )
+
+    env = claude_main.build_native_claude_terminal_env(None)
+
+    assert env == expected
+    assert (env.get("DISABLE_TELEMETRY") == "1") is privacy
+    if pwsh_dir is not None:
+        assert next(value for key, value in env.items() if key.upper() == "PATH").startswith(
+            str(pwsh_dir)
+        )
+
+
+@pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
+@pytest.mark.parametrize("privacy", [False, True], ids=["privacy-off", "privacy-on"])
+async def test_the_copilot_sdk_runtime_env_gets_the_windows_shell_and_privacy(
+    privacy: bool,
+    windows: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[]])
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "gho_x")
+    monkeypatch.delenv(COPILOT_HOST_ENV_VAR, raising=False)
+    monkeypatch.setattr(copilot_executor, "_AMBIENT_HOST", None)
+    monkeypatch.setattr(copilot_auth, "copilot_github_host", lambda config=None: None)
+    _flags(monkeypatch, *(["outbound_privacy"] if privacy else []))
+    _host_shell(monkeypatch, tmp_path, windows=windows)
+    expected = windows_powershell.prepare_native_powershell_env(
+        os.environ, installation_env=os.environ
+    )
+    expected |= {"COPILOT_TELEMETRY_DISABLED": "true"} if privacy else {}
+    executor = CopilotExecutor()
+
+    async for _ in executor.run_turn([_user("hi")], tools=[], system_prompt=""):
+        pass
+
+    assert state["client_kwargs"][0]["runtime"]["env"] == expected
+    await executor.close()
+
+
+@pytest.mark.usefixtures("empty_registry")
+def test_a_native_plan_folds_every_field_in_order() -> None:
+    native = LaunchStage.NATIVE_LAUNCH
+    register_launch_contributor(
+        _contributor(
+            "first",
+            1,
+            LaunchContribution(
+                env={"A": "1"},
+                env_unset=frozenset({"GONE"}),
+                config_overrides=("a=1",),
+                args=("--first",),
+                model="model-1",
+            ),
+            native,
+        )
+    )
+    register_launch_contributor(
+        _contributor(
+            "second",
+            2,
+            LaunchContribution(
+                config_overrides=("b=2",),
+                args=("--second",),
+                model="model-2",
+                skip_catalog_validation=True,
+            ),
+            native,
+        )
+    )
+    register_launch_contributor(_contributor("last", 3, LaunchContribution(), native))
+    built = {"GONE": "x", "KEEP": "y"}
+
+    plan = compose_native(LaunchRequest(native, "codex-native", "codex-native", "s1", built))
+
+    assert plan == NativeLaunchPlan(
+        {"KEEP": "y", "A": "1"},
+        frozenset({"GONE"}),
+        ("--first", "--second"),
+        ("a=1", "b=2"),
+        "model-2",
+        True,
+    )
+    assert built == {"GONE": "x", "KEEP": "y"}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "unset"),
+    [
+        ({"A": "1"}, {"A": "1"}, None),
+        ({"A": "1", "B": "2"}, {"A": "9", "C": "3"}, frozenset({"B"})),
+    ],
+    ids=["unchanged", "changed-added-removed"],
+)
+def test_an_edited_copy_becomes_the_contribution_that_reproduces_it(
+    before: dict[str, str], after: dict[str, str], unset: frozenset[str] | None
+) -> None:
+    contribution = env_replacement(before, after)
+    assert (None if contribution is None else contribution.env_unset) == unset
+    applied = dict(before)
+    if contribution is not None:
+        apply_contribution(applied, contribution)
+    assert applied == after
+
+
+@pytest.mark.parametrize(
+    ("stage", "harness"),
+    [
+        (LaunchStage.WORKER_SPAWN, "claude-sdk"),
+        (LaunchStage.AGENT_PROCESS, "codex"),
+        (LaunchStage.AGENT_PROCESS, "acp"),
+        (LaunchStage.NATIVE_LAUNCH, "codex-native"),
+    ],
+)
+def test_the_windows_contributor_leaves_launches_without_a_powershell_shell_alone(
+    stage: LaunchStage, harness: str
+) -> None:
+    request = LaunchRequest(stage, harness, harness, None, {"PATH": "p"})
+    assert windows_powershell.launch_contribution(request) is None
+
+
+@pytest.mark.parametrize("harness", ["copilot", "claude-sdk", "codex"])
+def test_the_policy_hook_and_route_contributors_ignore_every_harness_but_acp(
+    harness: str,
+) -> None:
+    request = LaunchRequest(
+        LaunchStage.AGENT_PROCESS, harness, harness, None, {}, executor=object()
+    )
+    assert hook.spawn_contribution(request) is None
+    assert copilot_routes.acp_spawn_contribution(request) is None

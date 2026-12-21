@@ -75,13 +75,6 @@ def _router_aclose(original: Any, module: Any) -> Any:
     return transport_locator.wrap_aclose(original)
 
 
-def _terminal_env(original: Any, module: Any) -> Any:
-    from omnigent._fork import outbound_privacy
-    from omnigent.harnesses.claude_native import windows_launch
-
-    return windows_launch.wrap_terminal_env(outbound_privacy.wrap_claude_terminal_env(original))
-
-
 def _handle_loop_exception(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_entry
 
@@ -182,15 +175,6 @@ register(
         _claude_shutil,
         None,
         "look up the host multiplexer where the source says tmux",
-    )
-)
-register(
-    Patch(
-        _CLAUDE_MAIN,
-        "build_native_claude_terminal_env",
-        _terminal_env,
-        "e83ab2d5fbf336c5",
-        "add the PowerShell settings the native pane needs",
     )
 )
 register(

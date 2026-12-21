@@ -7,6 +7,13 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    register_launch_contributor,
+)
 
 
 def _exec_launcher(original: Any, module: Any) -> Any:
@@ -26,6 +33,21 @@ def _find_system_claude(original: Any, module: Any) -> Any:
 
     return windows_claude_sdk.prefer_native_claude(original)
 
+
+def _powershell_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    from omnigent.inner import windows_powershell
+
+    return windows_powershell.launch_contribution(request)
+
+
+register_launch_contributor(
+    LaunchContributor(
+        "windows",
+        600,
+        frozenset({LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH}),
+        _powershell_contribution,
+    )
+)
 
 register(
     Patch(

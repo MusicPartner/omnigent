@@ -12,6 +12,13 @@ from typing import Any
 from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register
 from omnigent.inner import acp_policy_server_setting
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    register_launch_contributor,
+)
 from omnigent.server.feature_flags import Feature
 
 _EXECUTOR = "omnigent.inner.acp_executor"
@@ -70,29 +77,22 @@ register(
 )
 
 
-def _spawn_env(original: Any, module: Any) -> Any:
-    from omnigent._fork import copilot_routes, outbound_privacy
-    from omnigent.inner import acp_copilot_policy_hook
-
-    # Also points the Copilot CLI at the session's managed route (copilot_routes).
-    return acp_copilot_policy_hook.wrap_build_spawn_env(
-        outbound_privacy.wrap_copilot_spawn_env(copilot_routes.wrap_acp_spawn_env(original))
-    )
-
-
 def _decide_permission(original: Any, module: Any) -> Any:
     from omnigent.inner import acp_copilot_policy_hook
 
     return acp_copilot_policy_hook.wrap_decide_permission(original)
 
 
-register(
-    Patch(
-        _EXECUTOR,
-        "AcpExecutor._build_spawn_env",
-        _spawn_env,
-        "c40f216c0607163d",
-        "ask for every Copilot CLI tool call so each one reaches TOOL_CALL policies",
+def _hook_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    from omnigent.inner import acp_copilot_policy_hook
+
+    return acp_copilot_policy_hook.spawn_contribution(request)
+
+
+# Asks for every Copilot CLI tool call so each one reaches TOOL_CALL policies.
+register_launch_contributor(
+    LaunchContributor(
+        "copilot-cli-policy-hook", 400, frozenset({LaunchStage.AGENT_PROCESS}), _hook_contribution
     )
 )
 

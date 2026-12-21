@@ -4,10 +4,10 @@ Gated by the ``outbound_privacy`` release feature, read on each call so it turns
 off live. Off, every wrapper calls the upstream function unchanged. The Omnigent server,
 configured LLM gateways, user MCP servers and git hosts are not affected.
 
-Wrappers that need a registry key of their own are registered below. Wrappers that must
-share a key with another fork leaf are composed into that leaf's factory instead
-(``windows_runner``, ``acp_copilot_policy``); the claude-sdk spawn environment is a launch
-contributor.
+Wrappers that need a registry key of their own are registered below. What the harness
+launches receive (Claude Code and Copilot CLI telemetry switches, the Codex analytics
+override) is one launch contributor; the stage wrappers that apply it are in
+``launch_stages``.
 """
 
 # ruff: noqa: ARG001
@@ -17,7 +17,7 @@ from __future__ import annotations
 import functools
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from omnigent._fork.central_settings import registry
@@ -40,6 +40,15 @@ CLAUDE_CODE_PRIVACY_ENV: dict[str, str] = {
 CLAUDE_CODE_POWERSHELL_TOOL_ENV = "CLAUDE_CODE_USE_POWERSHELL_TOOL"
 CODEX_DISABLE_ANALYTICS = "analytics.enabled=false"
 COPILOT_PRIVACY_ENV = {"COPILOT_TELEMETRY_DISABLED": "true"}
+# Launches that take Claude Code's switches as environment, and Codex's as ``-c`` overrides.
+_CLAUDE_ENV_LAUNCHES = {
+    (LaunchStage.WORKER_SPAWN, "claude-sdk"),
+    (LaunchStage.NATIVE_LAUNCH, "claude-native"),
+}
+_CODEX_LAUNCHES = {
+    (LaunchStage.AGENT_PROCESS, "codex"),
+    (LaunchStage.NATIVE_LAUNCH, "codex-native"),
+}
 
 
 def outbound_privacy_enabled() -> bool:
@@ -75,11 +84,6 @@ def claude_privacy_env(env: Mapping[str, str]) -> dict[str, str]:
     return privacy
 
 
-def add_claude_privacy_env(env: dict[str, str]) -> None:
-    """Add :func:`claude_privacy_env` to *env*."""
-    env.update(claude_privacy_env(env))
-
-
 def wrap_is_disabled(original: Callable[[], bool]) -> Callable[[], bool]:
     """Report telemetry as opted out, so ``emit`` drops events and the host hello says so."""
 
@@ -101,67 +105,28 @@ def wrap_update_check(original: Callable[..., None]) -> Callable[..., None]:
     return update_check
 
 
-def wrap_claude_terminal_env(
-    original: Callable[..., dict[str, str]],
-) -> Callable[..., dict[str, str]]:
-    """Add Claude Code's privacy switches to the native terminal and probe environment."""
+def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    """What a harness launch gets while outbound privacy is on.
 
-    @functools.wraps(original)
-    def build(*args: Any, **kwargs: Any) -> dict[str, str]:
-        env = original(*args, **kwargs)
-        if outbound_privacy_enabled():
-            add_claude_privacy_env(env)
-        return env
+    Claude Code's privacy switches for the claude-sdk spawn and the native terminal, the
+    Codex analytics override for the SDK worker and the native app-server, and the Copilot
+    CLI telemetry switch for the Copilot SDK runtime and a Copilot CLI ACP agent.
+    """
+    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
 
-    return build
-
-
-def claude_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
-    """Claude Code's privacy switches for a claude-sdk session's spawn environment."""
-    from omnigent.harness_aliases import is_claude_sdk_harness_name
-
-    if is_claude_sdk_harness_name(request.requested_harness) and outbound_privacy_enabled():
+    if not outbound_privacy_enabled():
+        return None
+    launch = (request.stage, request.harness)
+    if launch in _CLAUDE_ENV_LAUNCHES:
         return LaunchContribution(env=claude_privacy_env(request.env or {}))
+    if launch in _CODEX_LAUNCHES:
+        return LaunchContribution(config_overrides=(CODEX_DISABLE_ANALYTICS,))
+    command = getattr(getattr(request.executor, "_config", None), "command", "")
+    if launch == (LaunchStage.AGENT_PROCESS, "copilot") or (
+        launch == (LaunchStage.AGENT_PROCESS, "acp") and is_copilot_command(command)
+    ):
+        return LaunchContribution(env=COPILOT_PRIVACY_ENV)
     return None
-
-
-def wrap_prepare_codex_provider_config(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Disable Codex analytics in the provider config for the remote TUI and SDK worker."""
-
-    @functools.wraps(original)
-    async def prepare(*args: Any, **kwargs: Any) -> list[str]:
-        overrides: list[str] = await original(*args, **kwargs)
-        if outbound_privacy_enabled():
-            return [*overrides, CODEX_DISABLE_ANALYTICS]
-        return overrides
-
-    return prepare
-
-
-def wrap_codex_sdk_spawn(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Disable Codex analytics even when the SDK worker skips provider config."""
-
-    @functools.wraps(original)
-    async def spawn(self: Any, overrides: Sequence[str], proc_env: dict[str, str]) -> Any:
-        if outbound_privacy_enabled() and CODEX_DISABLE_ANALYTICS not in overrides:
-            overrides = [*overrides, CODEX_DISABLE_ANALYTICS]
-        return await original(self, overrides, proc_env)
-
-    return spawn
-
-
-def wrap_build_native_codex_app_server_argv(
-    original: Callable[..., list[str]],
-) -> Callable[..., list[str]]:
-    """Disable Codex analytics for app-server and discovery launches."""
-
-    @functools.wraps(original)
-    def build(*, config_overrides: tuple[str, ...] | list[str], **kwargs: Any) -> list[str]:
-        if outbound_privacy_enabled():
-            config_overrides = (*config_overrides, CODEX_DISABLE_ANALYTICS)
-        return original(config_overrides=config_overrides, **kwargs)
-
-    return build
 
 
 def wrap_resolve_databricks_token(original: Callable[..., Any]) -> Callable[..., Any]:
@@ -194,47 +159,12 @@ def wrap_read_databrickscfg(original: Callable[..., Any]) -> Callable[..., Any]:
     return read
 
 
-def wrap_copilot_spawn_env(
-    original: Callable[[Any], dict[str, str]],
-) -> Callable[[Any], dict[str, str]]:
-    """Disable Copilot CLI telemetry when it runs as the ACP command."""
-
-    @functools.wraps(original)
-    def build(self: Any) -> dict[str, str]:
-        env = original(self)
-        from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
-
-        command = getattr(getattr(self, "_config", None), "command", "")
-        if outbound_privacy_enabled() and is_copilot_command(command):
-            env.update(COPILOT_PRIVACY_ENV)
-        return env
-
-    return build
-
-
-def copilot_sdk_env_overrides() -> dict[str, str]:
-    """Environment entries for the Copilot CLI that the Copilot SDK spawns."""
-    return dict(COPILOT_PRIVACY_ENV) if outbound_privacy_enabled() else {}
-
-
 def _is_disabled(original: Any, module: Any) -> Any:
     return wrap_is_disabled(original)
 
 
 def _update_check(original: Any, module: Any) -> Any:
     return wrap_update_check(original)
-
-
-def _prepare_codex_provider_config(original: Any, module: Any) -> Any:
-    return wrap_prepare_codex_provider_config(original)
-
-
-def _codex_sdk_spawn(original: Any, module: Any) -> Any:
-    return wrap_codex_sdk_spawn(original)
-
-
-def _build_native_codex_app_server_argv(original: Any, module: Any) -> Any:
-    return wrap_build_native_codex_app_server_argv(original)
 
 
 def _resolve_databricks_token(original: Any, module: Any) -> Any:
@@ -247,7 +177,12 @@ def _read_databrickscfg(original: Any, module: Any) -> Any:
 
 register_launch_contributor(
     LaunchContributor(
-        "privacy", 300, frozenset({LaunchStage.WORKER_SPAWN}), claude_spawn_contribution
+        "privacy",
+        300,
+        frozenset(
+            {LaunchStage.WORKER_SPAWN, LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH}
+        ),
+        launch_contribution,
     )
 )
 
@@ -285,33 +220,6 @@ register(
         _update_check,
         "65415ab706dabe6d",
         "skip the background update-cache refresh",
-    )
-)
-register(
-    Patch(
-        "omnigent.harnesses.codex_native.app_server",
-        "prepare_codex_provider_config",
-        _prepare_codex_provider_config,
-        "6f94fe6979d38832",
-        "disable Codex analytics in the provider config",
-    )
-)
-register(
-    Patch(
-        "omnigent.harnesses.codex_native.app_server",
-        "_build_native_codex_app_server_argv",
-        _build_native_codex_app_server_argv,
-        "68c884347d10d9e4",
-        "disable Codex analytics in app-server launches",
-    )
-)
-register(
-    Patch(
-        "omnigent.inner.codex_executor",
-        "_CodexAppServerSession._spawn_and_initialize",
-        _codex_sdk_spawn,
-        "d6c9657484339691",
-        "disable Codex analytics in every Codex SDK worker spawn",
     )
 )
 register(

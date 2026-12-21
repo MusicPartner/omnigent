@@ -25,6 +25,11 @@ from omnigent.inner.copilot_provider import (
 from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
 from omnigent.model_routes import PreparedRoute, RoutedModelInfo
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchRequest,
+    env_replacement,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -120,30 +125,26 @@ def _routed_provider(executor: Any) -> PreparedRoute | None:
     return provider_from_env(os.environ) if is_copilot_command(command) else None
 
 
-def wrap_acp_spawn_env(
-    original: Callable[[Any], dict[str, str]],
-) -> Callable[[Any], dict[str, str]]:
+def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Point a Copilot CLI agent at the session's route, when it has one.
 
     The CLI starts on the model the turn asked for (see :func:`wrap_acp_run_turn`).
     """
-
-    @functools.wraps(original)
-    def _build_spawn_env(self: Any) -> dict[str, str]:
-        env = original(self)
-        route = _routed_provider(self)
-        # The handoff itself never reaches the agent; the CLI gets only its own provider variables.
-        remove_env_names(env, [KEY_ENV, PROVIDER_ENV])
-        if route is None:
-            return env
+    if request.harness != "acp":
+        return None
+    executor = request.executor
+    before = request.env or {}
+    env = dict(before)
+    route = _routed_provider(executor)
+    # The handoff itself never reaches the agent; the CLI gets only its own provider variables.
+    remove_env_names(env, [KEY_ENV, PROVIDER_ENV])
+    if route is not None:
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
-        model = getattr(self, _WANTED_MODEL_ATTR, None) or route_model(route, None)
-        setattr(self, _SPAWNED_MODEL_ATTR, model)
+        model = getattr(executor, _WANTED_MODEL_ATTR, None) or route_model(route, None)
+        setattr(executor, _SPAWNED_MODEL_ATTR, model)
         set_env_values(env, cli_provider_env(route, model))
-        return env
-
-    return _build_spawn_env
+    return env_replacement(before, env)
 
 
 def wrap_acp_run_turn(

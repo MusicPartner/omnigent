@@ -1,14 +1,13 @@
-"""Windows adjustments for the Claude SDK executor's CLI and child environment."""
+"""Windows adjustments for the Claude SDK executor's CLI."""
 
 from __future__ import annotations
 
 import functools
-import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
-from omnigent.inner import claude_windows, windows_powershell
+from omnigent.inner import claude_windows
 
 
 def prefer_native_claude(find: Callable[[], str | None]) -> Callable[[], str | None]:
@@ -28,8 +27,3 @@ def prefer_native_claude(find: Callable[[], str | None]) -> Callable[[], str | N
         return resolved
 
     return wrapper
-
-
-def prepare_env(env: Mapping[str, str]) -> dict[str, str]:
-    """Prefer a native PowerShell on PATH for the SDK child process."""
-    return windows_powershell.prepare_native_powershell_env(env, installation_env=os.environ)
