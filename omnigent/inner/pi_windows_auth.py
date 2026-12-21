@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 
 from ._proc import kill_tree, spawn_kwargs
 from .async_utils import run_sync_on_thread
+
+_CREATE_NO_WINDOW = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+# How long to wait for the pipe to close after the tree is killed.
+_REAP_TIMEOUT_S = 3.0
 
 
 async def run_auth_command_windows(command: str, *, timeout_s: float) -> tuple[int | None, str]:
@@ -21,18 +26,25 @@ async def run_auth_command_windows(command: str, *, timeout_s: float) -> tuple[i
     :returns: The exit code and the decoded stdout.
     :raises TimeoutError: When the helper outlives *timeout_s*.
     """
+    isolation = spawn_kwargs()
     process = await asyncio.create_subprocess_shell(
         command,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
-        **spawn_kwargs(),
+        creationflags=isolation.get("creationflags", 0) | _CREATE_NO_WINDOW,
+        start_new_session=isolation.get("start_new_session", False),
     )
     try:
         stdout, _ = await asyncio.wait_for(process.communicate(), timeout_s)
     except (TimeoutError, asyncio.CancelledError):
-        # Children may still hold stdout open after the helper shell exits.
         await run_sync_on_thread(kill_tree, process)
-        await process.communicate()
+        # A detached grandchild can keep stdout open after the shell exits: wait a
+        # moment for the pipe, then drop it rather than hold the caller until the
+        # grandchild ends.
+        try:
+            await asyncio.wait_for(process.communicate(), _REAP_TIMEOUT_S)
+        except TimeoutError:
+            process._transport.close()  # type: ignore[attr-defined]
         raise
     return process.returncode, stdout.decode()
 

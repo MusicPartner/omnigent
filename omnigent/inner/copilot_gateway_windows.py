@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import functools
 import os
-import shlex
 from collections.abc import Callable
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
 
 from .pi_windows_auth import run_auth_command_windows
+from .windows_static_key import static_key
 
 GATEWAY_UNSUPPORTED = (
     "Copilot through the Databricks AI Gateway is not supported on Windows; "
@@ -29,19 +29,6 @@ def wrap_resolve_gateway_config(original: Callable[[], Any]) -> Callable[[], Any
         return original()
 
     return resolve
-
-
-def static_key(command: str) -> str | None:
-    """The key in a static-key command (``printf %s <key>``), or ``None`` for any other command.
-
-    A stock Windows host has no ``printf`` for the shell to run, so the key is read
-    from the command instead.
-    """
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return None
-    return words[2] if len(words) == 3 and words[:2] == ["printf", "%s"] else None
 
 
 def wrap_mint_gateway_token(module: Any, original: Callable[..., Any]) -> Callable[..., Any]:
