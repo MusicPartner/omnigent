@@ -63,19 +63,19 @@ class CentralSetting:
     title: str
     description: str
     feature: Feature
-    value_type: str
-    modes: tuple[str, ...]
     default_value: Any
     allowed_values: tuple[Any, ...] | None
-    stricter_locally: bool
     applies: str
-    capability: str
-    host_delivered: bool
     env_var: str
-    pin_config: tuple[str, str] | None
-    pin_env_var: str | None
     resolve: Resolver
     order: int
+    value_type: str = "bool"
+    modes: tuple[str, ...] = MODES
+    stricter_locally: bool = False
+    capability: str = CAP_CENTRAL_SETTINGS
+    host_delivered: bool = False
+    pin_config: tuple[str, str] | None = None
+    pin_env_var: str | None = None
 
     def normalize(self, value: object) -> Any:
         """Return *value* in its stored form, or raise ``ValueError`` when it is not allowed."""
