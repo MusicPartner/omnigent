@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from omnigent.policies.windows_shell import normalize_quotes
+from omnigent.policies.windows_shell import normalize_punctuation, separator_index
 
 PLACEHOLDER = "__read_only_substitution__"
 
@@ -98,15 +98,19 @@ def _unquoted(word: str) -> str:
 
 
 def _paths_stay_local(program: str, arguments: list[str]) -> bool:
-    """Whether no argument, nor the value of ``-Path:x`` or ``--path=x``, leaves the tree."""
+    """Whether no argument, nor the value of ``-Path:x`` or ``--path=x``, leaves the tree.
+
+    A comma makes an array of paths (``a,\\\\host\\share``), so each element is checked.
+    """
     provider = program in _PATH_CMDLETS
     for argument in arguments:
         values = [argument]
         if argument.startswith("-"):
             values += [argument.partition(separator)[2] for separator in ":="]
         if any(
-            _ESCAPING_PATH.search(value) or (provider and _PROVIDER_PATH.search(value))
+            _ESCAPING_PATH.search(element) or (provider and _PROVIDER_PATH.search(element))
             for value in values
+            for element in value.split(",")
         ):
             return False
     return True
@@ -164,7 +168,7 @@ def _is_read_only_stage(words: list[str]) -> bool:
         return False
     # A native tool parses a substituted value as an option when it starts with ``-``, so a
     # substitution may follow only a ``--``.
-    separator = arguments.index("--") if "--" in arguments else len(arguments)
+    separator = separator_index(arguments)
     return _paths_stay_local(program, arguments) and not any(substituted[:separator])
 
 
@@ -200,7 +204,9 @@ def mask_read_only_substitutions(command: str) -> str:
     """
     if "$(" not in command or "`" in command or PLACEHOLDER in command:
         return command
-    if normalize_quotes(command) != command:
+    if "@'" in command or '@"' in command:
+        return command  # a here-string's quotes are text, which this scan would read as quotes
+    if normalize_punctuation(command) != command:
         return command  # typographic quotes: PowerShell reads quotes this parser does not
     parts: list[str] = []
     quote = ""
