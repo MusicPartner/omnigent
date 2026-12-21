@@ -12,26 +12,19 @@ from typing import Any
 import httpx
 import pytest
 
+from omnigent._fork.copilot_routes import cli_provider_env, route_model, sdk_provider_config
 from omnigent.gateway_models import (
     AUTH_SUBSCRIPTION,
     AUTH_VIRTUAL_KEY,
     CONNECTION_KEY_MISSING,
     PASSTHROUGH_KEY_MISSING,
 )
-from omnigent.inner.copilot_provider import (
-    KEY_ENV,
-    cli_provider_env,
-    provider_from_env,
-    sdk_provider_config,
-)
+from omnigent.inner.copilot_provider import KEY_ENV, provider_from_env, route_family
 from omnigent.inner.sdk_connection_handoff import take_handoff
-from omnigent.project_connections import (
-    MANAGED_CONNECTION_LABEL_KEY,
-    PROJECT_CONNECTION_LABEL_KEY,
-    ProjectConnectionError,
-)
+from omnigent.model_routes import SignInToken
+from omnigent.project_connections import ProjectConnectionError
 from omnigent.runner import copilot_github_token, harness_connection
-from omnigent.runner.copilot_github_token import read_copilot_github_token, token_directories
+from omnigent.runner.copilot_github_token import find_copilot_sign_in, token_directories
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     CODEX_PROVIDER_ID,
@@ -44,12 +37,19 @@ from omnigent.runner.managed_connection_delivery import (
     copilot_passthrough_provider,
     fetch_managed_connection,
 )
+from omnigent.runtime import launch_contributions
+from tests._helpers.managed_route import (
+    SERVER_URL,
+    forget_sessions,
+    harness_env,
+    prepare,
+    routed_labels,
+)
 
 GATEWAY = "https://gateway.example.com"
 INFERENCE = "sk-inference-1234567890abcdef"
 PASS = "pk-passthrough-1234567890abcd"
 GITHUB = "fixture-github-token-not-real"
-SERVER = {"RUNNER_SERVER_URL": "http://server.example.com"}
 MODELS = (
     {"id": "openai:gpt-6-luna", "default": True, "harnesses": ["codex", "copilot"]},
     {"id": "claude-haiku-5-5", "harnesses": ["claude", "copilot"]},
@@ -75,7 +75,7 @@ def _delivered(*, passthrough: bool, **fields: Any) -> DeliveredConnection:
 @pytest.fixture(autouse=True)
 def _clean_routes() -> Iterator[None]:
     yield
-    harness_connection._routes.clear()
+    forget_sessions()
 
 
 async def _routed(family: str, harness: str, delivered: DeliveredConnection) -> None:
@@ -84,10 +84,29 @@ async def _routed(family: str, harness: str, delivered: DeliveredConnection) -> 
     async def fetch(_connection_id: str, **_kwargs: Any) -> DeliveredConnection:
         return delivered
 
-    harness_connection.note_session_labels(
-        "s1", {PROJECT_CONNECTION_LABEL_KEY: family, MANAGED_CONNECTION_LABEL_KEY: "c1"}
-    )
-    await harness_connection.prepare_session("s1", harness, fetch=fetch, environ=SERVER)
+    launch_contributions.note_session_labels("s1", routed_labels(family, "c1"))
+    await prepare("s1", harness, fetch=fetch)
+
+
+class _SignIn:
+    """A host's Copilot sign-in: the adapter ``sign_in_adapter("copilot")`` answers with."""
+
+    family = "copilot"
+
+    def __init__(self, token: str | None) -> None:
+        self._token = token
+
+    def token(self, *, host: str | None = None) -> SignInToken | None:
+        if self._token is None:
+            return None
+        return SignInToken(self._token, "github.com", "vendor-login")
+
+    def present(self, *, host: str | None = None) -> bool:
+        return self._token is not None
+
+
+def _host_sign_in(monkeypatch: pytest.MonkeyPatch, token: str | None) -> None:
+    monkeypatch.setattr(harness_connection, "sign_in_adapter", lambda family: _SignIn(token))
 
 
 # -- the GitHub Copilot sign-in of the host ---------------------------------------------
@@ -101,6 +120,11 @@ def _apps(directory: Path, entries: object, name: str = "apps.json") -> None:
 
 def _entry(token: object) -> dict[str, object]:
     return {"user": "octo", "oauth_token": token, "githubAppId": "Iv1.fixture"}
+
+
+def _read_token(home: Path) -> str | None:
+    found = find_copilot_sign_in({}, home=home)
+    return found.token if found is not None else None
 
 
 def test_the_token_directories_follow_the_platform(
@@ -126,7 +150,7 @@ def test_the_token_directories_follow_the_platform(
 def test_the_token_is_read_from_the_github_com_entry(tmp_path: Path) -> None:
     directory = tmp_path / ".config" / "github-copilot"
     _apps(directory, {"github.com:Iv1.fixture": _entry(GITHUB)})
-    assert read_copilot_github_token({}, home=tmp_path) == GITHUB
+    assert _read_token(tmp_path) == GITHUB
 
 
 @pytest.mark.parametrize(
@@ -147,9 +171,9 @@ def test_the_token_is_read_from_the_github_com_entry(tmp_path: Path) -> None:
     ],
 )
 def test_a_missing_or_malformed_sign_in_reads_as_none(tmp_path: Path, entries: object) -> None:
-    assert read_copilot_github_token({}, home=tmp_path) is None
+    assert _read_token(tmp_path) is None
     _apps(tmp_path / ".config" / "github-copilot", entries)
-    assert read_copilot_github_token({}, home=tmp_path) is None
+    assert _read_token(tmp_path) is None
 
 
 def test_with_several_entries_the_first_usable_github_com_one_wins(tmp_path: Path) -> None:
@@ -163,12 +187,12 @@ def test_with_several_entries_the_first_usable_github_com_one_wins(tmp_path: Pat
             "github.com": _entry("fixture-second-token-not-real"),
         },
     )
-    assert read_copilot_github_token({}, home=tmp_path) == GITHUB
+    assert _read_token(tmp_path) == GITHUB
     # ``apps.json`` is read before the older ``hosts.json``.
     _apps(directory, {"github.com": _entry("fixture-hosts-token-not-real")}, "hosts.json")
-    assert read_copilot_github_token({}, home=tmp_path) == GITHUB
+    assert _read_token(tmp_path) == GITHUB
     (directory / "apps.json").unlink()
-    assert read_copilot_github_token({}, home=tmp_path) == "fixture-hosts-token-not-real"
+    assert _read_token(tmp_path) == "fixture-hosts-token-not-real"
 
 
 # -- Claude: native terminal and Claude SDK ---------------------------------------------
@@ -200,7 +224,7 @@ def test_claude_native_on_the_inference_key_gets_the_key_as_its_token() -> None:
 
 async def test_claude_sdk_on_passthrough_keeps_its_login() -> None:
     await _routed("claude", "claude-sdk", _delivered(passthrough=True))
-    taken = take_handoff(dict(harness_connection.harness_env("s1", "claude-sdk", {})))
+    taken = take_handoff(dict(harness_env("s1", "claude-sdk", {})))
     assert taken is not None and taken.family == "claude"
     assert "ANTHROPIC_AUTH_TOKEN" not in taken.env and "ANTHROPIC_API_KEY" not in taken.env
     assert f"X-Archestra-Virtual-Key: {PASS}" in taken.env["ANTHROPIC_CUSTOM_HEADERS"]
@@ -210,7 +234,7 @@ async def test_claude_sdk_on_passthrough_keeps_its_login() -> None:
 
 async def test_claude_sdk_on_the_inference_key_gets_the_key_as_its_token() -> None:
     await _routed("claude", "claude-sdk", _delivered(passthrough=False))
-    taken = take_handoff(dict(harness_connection.harness_env("s1", "claude-sdk", {})))
+    taken = take_handoff(dict(harness_env("s1", "claude-sdk", {})))
     assert taken is not None and taken.env["ANTHROPIC_AUTH_TOKEN"] == INFERENCE
     assert INFERENCE not in json.dumps(taken.settings_env)
 
@@ -260,7 +284,7 @@ def test_codex_native_on_the_inference_key_sends_the_key_as_its_bearer() -> None
 
 async def test_codex_sdk_on_passthrough_keeps_its_login() -> None:
     await _routed("codex", "codex", _delivered(passthrough=True))
-    env = harness_connection.harness_env("s1", "codex", {})
+    env = harness_env("s1", "codex", {})
     taken = take_handoff(dict(env))
     assert taken is not None and taken.env == {CODEX_KEY_ENV: PASS}
     _assert_codex_passthrough(list(taken.config_overrides))
@@ -269,7 +293,7 @@ async def test_codex_sdk_on_passthrough_keeps_its_login() -> None:
 
 async def test_codex_sdk_on_the_inference_key_sends_the_key_as_its_bearer() -> None:
     await _routed("codex", "codex", _delivered(passthrough=False))
-    taken = take_handoff(dict(harness_connection.harness_env("s1", "codex", {})))
+    taken = take_handoff(dict(harness_env("s1", "codex", {})))
     assert taken is not None and taken.env == {CODEX_KEY_ENV: INFERENCE}
     _assert_codex_inference(list(taken.config_overrides))
 
@@ -307,9 +331,9 @@ def test_copilot_passthrough_without_a_sign_in_or_proxy_is_refused() -> None:
 async def test_copilot_on_passthrough_sends_the_hosts_github_token_and_the_key_as_a_header(
     harness: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(harness_connection, "read_copilot_github_token", lambda: GITHUB)
+    _host_sign_in(monkeypatch, GITHUB)
     await _routed("copilot", harness, _delivered(passthrough=True))
-    env = harness_connection.harness_env("s1", harness)
+    env = harness_env("s1", harness)
     # The GitHub token is only in the key variable, never in the provider description.
     assert env[KEY_ENV] == GITHUB and GITHUB not in "".join(
         v for k, v in env.items() if k != KEY_ENV
@@ -317,7 +341,7 @@ async def test_copilot_on_passthrough_sends_the_hosts_github_token_and_the_key_a
     assert INFERENCE not in repr(env)
     provider = provider_from_env(env)
     assert provider is not None and GITHUB not in repr(provider)
-    model = provider.model(None)
+    model = route_model(provider, None)
     assert model == "openai:gpt-6-luna"
     headers = {
         "X-Archestra-Agent-Id": "github_copilot_cli",
@@ -350,10 +374,10 @@ async def test_copilot_on_passthrough_sends_the_hosts_github_token_and_the_key_a
 async def test_copilot_on_passthrough_is_refused_on_a_host_without_a_github_sign_in(
     harness: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(harness_connection, "read_copilot_github_token", lambda: None)
+    _host_sign_in(monkeypatch, None)
     await _routed("copilot", harness, _delivered(passthrough=True))
     with pytest.raises(ProjectConnectionError) as refused:
-        harness_connection.harness_env("s1", harness)
+        harness_env("s1", harness)
     assert refused.value.message == COPILOT_SIGN_IN_NEEDED
 
 
@@ -361,17 +385,17 @@ async def test_copilot_on_passthrough_is_refused_on_a_host_without_a_github_sign
 async def test_copilot_on_the_inference_key_never_reads_the_github_sign_in(
     harness: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def never() -> str:
+    def never(family: str) -> _SignIn:
         raise AssertionError("the GitHub sign-in is read only for a passthrough session")
 
-    monkeypatch.setattr(harness_connection, "read_copilot_github_token", never)
+    monkeypatch.setattr(harness_connection, "sign_in_adapter", never)
     await _routed("copilot", harness, _delivered(passthrough=False))
-    env = harness_connection.harness_env("s1", harness)
+    env = harness_env("s1", harness)
     provider = provider_from_env(env)
     assert provider is not None and env[KEY_ENV] == INFERENCE
-    assert provider.base_url == f"{GATEWAY}/v1/model-router"
+    assert route_family(provider).base_url == f"{GATEWAY}/v1/model-router"
     assert provider.headers == (("X-Archestra-Session-Id", "s1"),)
-    config = sdk_provider_config(provider, provider.model(None))
+    config = sdk_provider_config(provider, route_model(provider, None))
     assert config["api_key"] == INFERENCE and "X-Archestra-Virtual-Key" not in config["headers"]
     assert cli_provider_env(provider, None)["COPILOT_PROVIDER_API_KEY"] == INFERENCE
 
@@ -399,7 +423,7 @@ async def test_the_fetched_reply_carries_the_copilot_proxy_and_the_auth_mode() -
         "api_key": PASS,
         "auth_mode": AUTH_SUBSCRIPTION,
     }
-    fetched = await _server(reply)("c1", session_id="s1", server_url=SERVER["RUNNER_SERVER_URL"])
+    fetched = await _server(reply)("c1", session_id="s1", server_url=SERVER_URL)
     assert fetched.subscription and fetched.copilot_base_url == f"{GATEWAY}/v1/github-copilot"
     assert PASS not in repr(fetched)
 
@@ -437,7 +461,7 @@ async def test_a_missing_key_refuses_every_harness_with_a_message_on_the_session
 
     fetch = _server({"connected": False, "problem": problem, "family": family})
     with pytest.raises(ProjectConnectionError) as refused:
-        await fetch("c1", session_id="s1", server_url=SERVER["RUNNER_SERVER_URL"])
+        await fetch("c1", session_id="s1", server_url=SERVER_URL)
     message = refused.value.message
     assert message.startswith(f"{label} on this project's connection {wording}.")
     assert key in message and "not started on another key or credential" in message
@@ -455,10 +479,8 @@ async def test_a_missing_key_refuses_every_harness_with_a_message_on_the_session
         assert key not in other["message"] and label + " on this project's" not in other["message"]
         return
     # An SDK or ACP launch: the spawn is refused with the same message.
-    harness_connection.note_session_labels(
-        "s1", {PROJECT_CONNECTION_LABEL_KEY: family, MANAGED_CONNECTION_LABEL_KEY: "c1"}
-    )
-    await harness_connection.prepare_session("s1", fetch=fetch, environ=SERVER)
+    launch_contributions.note_session_labels("s1", routed_labels(family, "c1"))
+    await prepare("s1", fetch=fetch)
     with pytest.raises(ProjectConnectionError) as spawn:
-        harness_connection.harness_env("s1", harness)
+        harness_env("s1", harness)
     assert spawn.value.message == message

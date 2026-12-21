@@ -112,7 +112,7 @@ if TYPE_CHECKING:
     )
     from copilot.session import Attachment, PermissionInvocation
 
-    from omnigent.inner.copilot_provider import CopilotProvider
+    from omnigent.model_routes import PreparedRoute
     from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 
     def _with_byok_provider(
@@ -572,7 +572,7 @@ class CopilotExecutor(Executor):
             # Resolved before the token: a GHE user's token must come from that host.
             self._github_host = github_host or _configured_github_host()
             self._github_token = github_token or _ambient_github_token(self._github_host)
-        self._managed_provider: CopilotProvider | None = None
+        self._managed_provider: PreparedRoute | None = None
         self._bundle_dir = bundle_dir
         self._agent_name = agent_name
         self._skills_filter = skills_filter

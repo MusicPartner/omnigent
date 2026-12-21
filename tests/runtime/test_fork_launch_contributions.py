@@ -16,7 +16,6 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
 )
-from omnigent.runner import harness_connection
 from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV, DeliveredConnection
 from omnigent.runtime import launch_contributions as lc
 from omnigent.runtime.launch_contributions import (
@@ -29,6 +28,12 @@ from omnigent.runtime.launch_contributions import (
     register_launch_contributor,
     worker_start_env,
     wrap_build_spawn_env,
+)
+from tests._helpers.managed_route import (
+    forget_sessions,
+    harness_env,
+    route_session,
+    routed_labels,
 )
 from tests.test_outbound_privacy_fork import _set_flag
 
@@ -159,7 +164,7 @@ def host_without_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/operator.pem")
     yield
-    harness_connection._routes.clear()
+    forget_sessions()
 
 
 @pytest.mark.parametrize("harness", ["claude-sdk", "codex", "copilot", "acp:copilot-cli"])
@@ -202,9 +207,9 @@ def test_a_routed_session_gets_its_handoff_and_only_the_host_operator_proxy(
 ) -> None:
     _set_flag(monkeypatch, enabled=True)
     monkeypatch.setattr(outbound_privacy, "_is_windows", lambda: False)
-    harness_connection._routes["s1"] = harness_connection._Route(family, CID, DELIVERED)
+    route_session("s1", family, CID, DELIVERED)
     canonical = "acp" if harness.startswith("acp:") else harness
-    handoff = harness_connection.harness_env("s1", canonical, BUILT)
+    handoff = harness_env("s1", canonical, BUILT)
     expected = {
         key: value
         for key, value in BUILT.items()
@@ -221,10 +226,22 @@ def test_a_routed_session_gets_its_handoff_and_only_the_host_operator_proxy(
 
 @pytest.mark.usefixtures("host_without_proxy")
 def test_a_routed_session_without_a_key_refuses_the_spawn_but_not_the_worker_start() -> None:
-    harness_connection._routes["s1"] = harness_connection._Route(
-        "copilot", CID, None, "The project's managed connection cannot be used: declined"
+    route_session(
+        "s1",
+        "copilot",
+        CID,
+        None,
+        refusal="The project's managed connection cannot be used: declined",
     )
     with pytest.raises(OmnigentError, match="declined"):
+        _spawn("copilot")
+    assert worker_start_env("s1", "copilot", BUILT, {}) == BUILT
+
+
+@pytest.mark.usefixtures("host_without_proxy")
+def test_a_routed_session_whose_route_was_never_prepared_refuses_the_spawn() -> None:
+    lc.note_session_labels("s1", routed_labels("copilot", CID))
+    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
         _spawn("copilot")
     assert worker_start_env("s1", "copilot", BUILT, {}) == BUILT
 

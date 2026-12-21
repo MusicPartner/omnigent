@@ -95,17 +95,3 @@ def find_copilot_sign_in(
             if found is not None:
                 return CopilotSignIn(name, *found)
     return None
-
-
-def read_copilot_github_token(
-    environ: Mapping[str, str] | None = None, *, home: Path | None = None
-) -> str | None:
-    """This host's GitHub OAuth token for Copilot, or ``None`` when nobody signed in.
-
-    Never log or return the value to a client.
-
-    :param environ: The runner environment (default ``os.environ``).
-    :param home: The user's home directory (default ``Path.home()``).
-    """
-    sign_in = find_copilot_sign_in(environ, home=home)
-    return sign_in.token if sign_in is not None else None

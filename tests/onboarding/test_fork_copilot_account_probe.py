@@ -62,7 +62,7 @@ def test_apps_json_sign_in_names_the_account_and_never_the_token(tmp_path: Path)
 
 
 def test_the_login_comes_from_the_entry_whose_token_passthrough_sends(tmp_path: Path) -> None:
-    from omnigent.runner.copilot_github_token import read_copilot_github_token
+    from omnigent.runner.copilot_github_token import find_copilot_sign_in
 
     xdg = tmp_path / "xdg"
     _write_json(
@@ -76,7 +76,8 @@ def test_the_login_comes_from_the_entry_whose_token_passthrough_sends(tmp_path: 
 
     providers = _account(environ=environ, home=tmp_path)["providers"]
 
-    assert read_copilot_github_token(environ, home=tmp_path) == SECRET_TOKEN
+    sign_in = find_copilot_sign_in(environ, home=tmp_path)
+    assert sign_in is not None and sign_in.token == SECRET_TOKEN
     assert [row["label"] for row in providers] == ["GitHub account octo-cat"]
 
 

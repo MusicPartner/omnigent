@@ -49,10 +49,11 @@ register_launch_contributor(
 
 
 def _session_model(self: CopilotExecutor, requested: str | None) -> str | None:
+    from omnigent._fork.copilot_routes import route_model
     from omnigent.inner.copilot_executor import _gateway_wire_model, _resolve_model
 
     if self._managed_provider is not None:
-        return self._managed_provider.model(requested)
+        return route_model(self._managed_provider, requested)
     if self._gateway is not None and requested:
         return _gateway_wire_model(requested)
     if self._provider is not None:
@@ -63,7 +64,7 @@ def _session_model(self: CopilotExecutor, requested: str | None) -> str | None:
 async def _session_provider(
     self: CopilotExecutor, state: _CopilotSessionState, model: str | None
 ) -> tuple[dict[str, object] | None, ClientGitHubOptions]:
-    from omnigent.inner.copilot_provider import sdk_provider_config
+    from omnigent._fork.copilot_routes import sdk_provider_config
 
     github: ClientGitHubOptions = {"token": self._github_token}
     if self._managed_provider is not None:
