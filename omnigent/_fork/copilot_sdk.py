@@ -330,6 +330,13 @@ async def _decide_permission(
 def _translate_child(original: Callable, module: Any) -> Callable:
     @functools.wraps(original)
     def translate(self, event, ctx):
+        from omnigent._fork.copilot_capabilities import CapabilitiesFrame, CapabilitiesReported
+
+        if isinstance(event, CapabilitiesReported):
+            ctx.emit(
+                CapabilitiesFrame(type="copilot.capabilities", label=event.capabilities.to_label())
+            )
+            return None
         if isinstance(event, module.SubAgentCompleted):
             from omnigent._fork.copilot_children import Child, ChildCompletion
             from omnigent.inner.copilot_executor import _finalize_usage

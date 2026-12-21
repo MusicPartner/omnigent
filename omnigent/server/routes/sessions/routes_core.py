@@ -4993,6 +4993,7 @@ def register_core_routes(
                     conv_for_execution_mode, agent_store=agent_store, agent_cache=agent_cache
                 ),
                 body.execution_mode,
+                conv_for_execution_mode.labels,
             )
         requested_codex_approval_mode: str | None = None
         if approval_mode_requested:

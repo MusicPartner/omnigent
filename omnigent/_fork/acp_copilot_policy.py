@@ -89,10 +89,13 @@ register(
 
 
 def _run_turn(original: Any, module: Any) -> Any:
+    from omnigent._fork import copilot_capabilities
     from omnigent.inner import acp_copilot_policy_hook, copilot_provider
 
-    # Also starts a routed Copilot CLI on the turn's connection model.
-    return acp_copilot_policy_hook.wrap_run_turn(copilot_provider.wrap_acp_run_turn(original))
+    # Also starts a routed Copilot CLI on the turn's connection model, and reports capabilities.
+    return acp_copilot_policy_hook.wrap_run_turn(
+        copilot_capabilities.wrap_acp_run_turn(copilot_provider.wrap_acp_run_turn(original))
+    )
 
 
 register(

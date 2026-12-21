@@ -133,6 +133,9 @@ class _Effort:
     defaults: dict[str | None, str] = field(default_factory=dict)
     # Execution mode last applied to this ACP session.
     execution_mode: str | None = None
+    # The CLI's advertised ``mode`` option, and whether the session reported its capabilities.
+    mode_option: dict[str, Any] | None = None
+    capabilities_reported: bool = False
 
 
 def _initialize(original: Callable, _module: ModuleType):
@@ -158,6 +161,9 @@ def _note_options(original: Callable, _module: ModuleType):
     def note(self: Any, options: object) -> str | None:
         if self._copilot_effort is not None and isinstance(options, list):
             self._copilot_effort.option = _effort_option(options)
+            self._copilot_effort.mode_option = next(
+                (o for o in options if isinstance(o, dict) and o.get("id") == "mode"), None
+            )
         return original(self, options)
 
     return note

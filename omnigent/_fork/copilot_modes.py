@@ -14,8 +14,9 @@ logger = logging.getLogger(__name__)
 EXECUTION_MODES = ("agent", "plan", "autopilot")
 # The SDK calls "agent" interactive.
 _SDK_NAMES = {"agent": "interactive", "plan": "plan", "autopilot": "autopilot"}
-_ACP_OPTION = "mode"
-_ACP_PREFIX = "https://agentclientprotocol.com/protocol/session-modes#"
+SDK_TO_EXECUTION = {sdk: mode for mode, sdk in _SDK_NAMES.items()}
+ACP_MODE_OPTION = "mode"
+ACP_MODE_PREFIX = "https://agentclientprotocol.com/protocol/session-modes#"
 
 
 def requested_mode(config: Any) -> str | None:  # type: ignore[explicit-any]
@@ -67,10 +68,10 @@ async def apply_acp_mode(executor: Any, state: Any, session_id: str, config: Any
     mode = requested_mode(config)
     if mode is None or mode == state.execution_mode:
         return
-    value = f"{_ACP_PREFIX}{mode}"
+    value = f"{ACP_MODE_PREFIX}{mode}"
     response = await executor._rpc(
         _AGENT_METHOD_SET_CONFIG_OPTION,
-        {"sessionId": session_id, "configId": _ACP_OPTION, "value": value},
+        {"sessionId": session_id, "configId": ACP_MODE_OPTION, "value": value},
     )
     if "error" in response:
         raise RuntimeError(response["error"].get("message", f"the {mode} mode was refused"))
@@ -80,7 +81,7 @@ async def apply_acp_mode(executor: Any, state: Any, session_id: str, config: Any
         (
             option.get("currentValue")
             for option in options or []
-            if isinstance(option, dict) and option.get("id") == _ACP_OPTION
+            if isinstance(option, dict) and option.get("id") == ACP_MODE_OPTION
         ),
         None,
     )

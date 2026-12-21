@@ -10,7 +10,7 @@ from copilot.session_events import PermissionMode, SessionMode
 from omnigent._fork import copilot_modes as modes
 from omnigent.inner.executor import ExecutorConfig
 
-ACP_URL = modes._ACP_PREFIX
+ACP_URL = modes.ACP_MODE_PREFIX
 
 
 def turn(mode: str | None) -> ExecutorConfig:

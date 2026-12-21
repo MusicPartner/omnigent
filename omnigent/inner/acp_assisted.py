@@ -137,6 +137,7 @@ def wrap_rpc(original: Callable) -> Callable:
             raise HookUnavailableError(
                 f"Copilot ACP did not confirm {mode} permissions; it reported {shown.strip()!r}."
             )
+        self._copilot_permission = mode
         logger.info("copilot acp session %s runs with %s permissions", session_id, mode)
         return reply
 

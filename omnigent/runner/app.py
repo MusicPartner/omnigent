@@ -42,6 +42,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
+from omnigent._fork.copilot_capabilities import post_capabilities
 from omnigent._fork.copilot_sdk import complete_child
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._fork.turn_cancel_log import turn_cancel_log_level
@@ -8669,6 +8670,20 @@ def create_runner_app(
                                             session_id=conv_id,
                                             models=_advertised,
                                             background=_background_tasks,
+                                        )
+                                    continue
+
+                                if _evt_type == "copilot.capabilities":
+                                    # A Copilot session's supported modes, kept on the
+                                    # session for the pickers. Never relayed.
+                                    _capabilities = event.get("label")
+                                    if isinstance(_capabilities, str):
+                                        _dispatch_tasks.append(
+                                            _asyncio.create_task(
+                                                post_capabilities(
+                                                    server_client, conv_id, _capabilities
+                                                )
+                                            )
                                         )
                                     continue
 

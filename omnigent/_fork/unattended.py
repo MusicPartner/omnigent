@@ -83,8 +83,14 @@ def review_labels(
     return selected
 
 
-def execution_label(harness: str | None, execution_mode: str) -> dict[str, str]:
-    """The server-owned label for a Copilot execution mode, or an error for any other session."""
+def execution_label(
+    harness: str | None, execution_mode: str, labels: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """The server-owned label for a Copilot execution mode, or an error for any other session.
+
+    A running session that reported its capabilities only accepts the modes it offered.
+    """
+    from omnigent._fork.copilot_capabilities import offered_execution_modes
     from omnigent._fork.copilot_modes import EXECUTION_MODES
     from omnigent.errors import ErrorCode, OmnigentError
 
@@ -95,6 +101,12 @@ def execution_label(harness: str | None, execution_mode: str) -> dict[str, str]:
     if execution_mode not in EXECUTION_MODES:
         raise OmnigentError(
             f"execution_mode must be one of {list(EXECUTION_MODES)}", code=ErrorCode.INVALID_INPUT
+        )
+    offered = offered_execution_modes(labels or {})
+    if offered is not None and execution_mode not in offered:
+        raise OmnigentError(
+            f"This Copilot session offers execution modes {list(offered)}, not {execution_mode!r}",
+            code=ErrorCode.INVALID_INPUT,
         )
     return {EXECUTION: execution_mode}
 

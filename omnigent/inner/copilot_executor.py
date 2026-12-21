@@ -75,6 +75,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
+from omnigent._fork.copilot_capabilities import CapabilitiesReported, sdk_capabilities
 from omnigent._fork.copilot_modes import (
     apply_sdk_mode,
     check_permission_result,
@@ -469,6 +470,7 @@ class _CopilotSessionState:
     user_stopped: bool = False
     # Execution mode last applied to this session (see ``_fork.copilot_modes``).
     execution_mode: str | None = None
+    capabilities_reported: bool = False
 
 
 class CopilotExecutor(Executor):
@@ -897,6 +899,9 @@ class CopilotExecutor(Executor):
         except Exception as exc:  # noqa: BLE001 — the turn stops rather than run in the wrong mode
             yield ExecutorError(message=f"Copilot execution mode failed: {exc}")
             return
+        if not state.capabilities_reported:
+            state.capabilities_reported = True
+            yield CapabilitiesReported(await sdk_capabilities(state.session))
 
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
         attachments = _image_attachments(messages, cold=is_first_turn)
