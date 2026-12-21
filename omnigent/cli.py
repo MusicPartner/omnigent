@@ -8384,8 +8384,13 @@ def session_import(input_path: str, title: str | None, server: str | None) -> No
 @click.option(
     "--permission-mode",
     default=None,
-    help="Permission mode in the agent's own terms, e.g. auto for Claude. Modes "
-    "that skip approval are refused.",
+    help="Permission mode in the agent's own terms, e.g. auto for Claude or "
+    "manual, assisted, allow-all for Copilot. Other modes that skip approval are refused.",
+)
+@click.option(
+    "--execution-mode",
+    default=None,
+    help="Copilot execution mode: agent, plan or autopilot. Independent of the permission mode.",
 )
 @click.option(
     "--workspace",
@@ -8422,6 +8427,7 @@ def session_create(
     model: str | None,
     reasoning_effort: str | None,
     permission_mode: str | None,
+    execution_mode: str | None,
     workspace: str | None,
     host_id: str | None,
     message: str | None,
@@ -8513,6 +8519,7 @@ def session_create(
             model=model,
             reasoning_effort=reasoning_effort,
             permission_mode=permission_mode,
+            execution_mode=execution_mode,
         )
         session_id = create_session(client, spec)
 

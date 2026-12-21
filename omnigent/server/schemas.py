@@ -1842,6 +1842,7 @@ class _SessionCreateRequestBase(_SandboxProfileSelection):
     git: SessionGitOptions | None = None
     terminal_launch_args: list[str] | None = None
     permission_mode: str | None = Field(default=None, min_length=1, max_length=64)
+    execution_mode: str | None = Field(default=None, min_length=1, max_length=32)
     automatic_approval: Annotated[bool, Strict()] | None = None
     model_override: str | None = None
     reasoning_effort: str | None = None

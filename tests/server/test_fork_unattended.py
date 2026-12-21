@@ -1,12 +1,15 @@
 """Unattended sessions decline approval requests without parking the harness."""
 
+import dataclasses
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
-from omnigent._fork.unattended import COPILOT, LABEL, MODE, copilot_env
+from omnigent._fork import unattended
+from omnigent._fork.copilot_modes import EXECUTION_ENV
+from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, copilot_env
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers
@@ -68,7 +71,8 @@ async def test_unattended_review(
     if harness in COPILOT:
         target = COPILOT[harness]
         assert copilot_env(session["labels"], target, {}) == {
-            f"HARNESS_{target.upper()}_PERMISSION_MODE": mode
+            f"HARNESS_{target.upper()}_PERMISSION_MODE": mode,
+            EXECUTION_ENV: "agent",
         }
         assert copilot_env(session["labels"], "other", {}) == {}
     else:
@@ -177,7 +181,8 @@ async def test_refuse_unrestricted_modes(
         {"permission_mode": "assisted", "terminal_launch_args": ["--yolo"]},
         *(
             {"permission_mode": mode}
-            for mode in ("allow-all", "bypassPermissions", "dontAsk", "full-access")
+            for mode in ("bypassPermissions", "dontAsk", "full-access")
+            + (() if harness == "copilot" else ("allow-all",))
         ),
         *(
             {"terminal_launch_args": [arg]}
@@ -193,3 +198,89 @@ async def test_refuse_unrestricted_modes(
             "/v1/sessions", json={"agent_id": agent["id"], **extra}
         )
         assert response.status_code == 400, extra
+
+
+@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
+async def test_copilot_modes_are_server_owned_and_flag_gated(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
+) -> None:
+    client = policy_client
+    agent = await create_test_agent(
+        client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    body = {"agent_id": agent["id"], "permission_mode": "allow-all", "execution_mode": "plan"}
+    assert (await client.post("/v1/sessions", json=body)).status_code == 400
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    created = (await client.post("/v1/sessions", json=body)).raise_for_status().json()
+    assert created["labels"][MODE] == "allow-all" and created["labels"][EXECUTION] == "plan"
+    target = COPILOT[harness]
+    assert copilot_env(created["labels"], target, {}) == {
+        f"HARNESS_{target.upper()}_PERMISSION_MODE": "allow-all",
+        EXECUTION_ENV: "plan",
+    }
+    # An execution mode alone keeps the default review, which is then applied and read back.
+    only = await client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "execution_mode": "autopilot"}
+    )
+    assert only.raise_for_status().json()["labels"][MODE] == "manual"
+    for refused in (
+        {"execution_mode": "yolo"},
+        {
+            "execution_mode": "plan",
+            "terminal_launch_args": ["--plan"],
+            "permission_mode": "manual",
+        },
+        {"permission_mode": "allow-all", "parent_session_id": agent["_session_id"]},
+        {"execution_mode": "plan", "parent_session_id": agent["_session_id"]},
+        {"labels": {EXECUTION: "plan"}},
+    ):
+        response = await client.post("/v1/sessions", json={"agent_id": agent["id"], **refused})
+        assert response.status_code == 400, refused
+
+
+async def test_execution_mode_is_refused_outside_copilot(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI
+) -> None:
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-sdk"}}
+    )
+    response = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "execution_mode": "plan"}
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_runner_start_drops_the_modes_once_the_flag_is_off(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    @dataclasses.dataclass
+    class Session:
+        labels: dict[str, str]
+
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
+    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
+    labels = {LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan", "keep": "me"}
+    sent = unattended.wrap_session_init_payload(lambda session: session.labels)(Session(labels))
+    assert sent == (labels if enabled else {LABEL: "copilot", "keep": "me"})
+    assert MODE in labels
+
+
+def test_a_failing_flag_provider_reads_as_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken() -> None:
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", broken)
+    assert unattended._modes_off() is True
+
+
+def test_outside_a_server_the_modes_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", None)
+    labels = {MODE: "allow-all"}
+    wrapped = unattended.wrap_session_init_payload(lambda session: session)
+    assert wrapped(dataclasses.make_dataclass("S", ["labels"])(labels)).labels == labels

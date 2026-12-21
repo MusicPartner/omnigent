@@ -14967,6 +14967,11 @@ async def _create_session_from_existing_agent(
             body.permission_mode,
             body.terminal_launch_args,
             body.labels,
+            body.execution_mode,
+        )
+    if body.execution_mode is not None and unattended.EXECUTION not in review_labels:
+        raise OmnigentError(
+            "execution_mode is not available for this session", code=ErrorCode.INVALID_INPUT
         )
     if body.permission_mode is not None and unattended.MODE not in review_labels:
         from omnigent.native.permission_modes import created_session_launch_args

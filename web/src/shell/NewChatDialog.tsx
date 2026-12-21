@@ -8423,12 +8423,22 @@ function NewChatLandingContent({
                           testId="new-chat-landing-permission-loading"
                         />
                       ) : copilotPermission ? (
-                        <ComposerPermissionPicker
-                          {...copilotPermission.picker}
-                          loading={pickerLoading}
-                          interactiveWhileLoading={interactiveWhileLoading}
-                          testIdPrefix="new-chat-landing"
-                        />
+                        <>
+                          <ComposerPermissionPicker
+                            {...copilotPermission.picker}
+                            loading={pickerLoading}
+                            interactiveWhileLoading={interactiveWhileLoading}
+                            testIdPrefix="new-chat-landing"
+                          />
+                          {copilotPermission.executionPicker && (
+                            <ComposerPermissionPicker
+                              {...copilotPermission.executionPicker}
+                              loading={pickerLoading}
+                              interactiveWhileLoading={interactiveWhileLoading}
+                              testIdPrefix="new-chat-landing-execution"
+                            />
+                          )}
+                        </>
                       ) : visiblePermissionRow ? (
                         <ComposerPermissionPicker
                           label={visiblePermissionRow.label}

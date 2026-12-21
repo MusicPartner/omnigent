@@ -66,6 +66,7 @@ APPROVAL_SKIPPING_PERMISSION_MODES: frozenset[str] = frozenset(
         "yolo",  # cursor-native
         "skip",  # antigravity-native
         "dangerous",  # devin-native
+        "allow-all",  # copilot, copilot-cli (acp)
     }
 )
 

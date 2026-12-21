@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 from collections.abc import Callable, Iterable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.copilot_modes import EXECUTION_ENV, EXECUTION_MODES, PERMISSION_MODES
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -16,12 +19,19 @@ LABEL = "omnigent.unattended_harness"
 COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
 # Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
+EXECUTION = "omnigent.copilot_execution_mode"
+# Manual and assisted review for every picker; allow-all and execution modes are Copilot only.
+REVIEW_MODES = ("manual", "assisted")
 
 
 def _has_review_picker(harness: str) -> bool:
     return harness in ("copilot", "claude-sdk", "codex") or (
         harness.startswith("acp:") and len(harness) > 4
     )
+
+
+def _picker_modes(harness: str) -> tuple[str, ...]:
+    return PERMISSION_MODES if harness in COPILOT else REVIEW_MODES
 
 
 def copilot_env(
@@ -32,9 +42,13 @@ def copilot_env(
         labels
         and harness
         and COPILOT.get(labels.get(LABEL, "")) == harness
-        and labels.get(MODE) in ("manual", "assisted")
+        and labels.get(MODE) in _picker_modes(labels[LABEL])
     ):
-        return {**(env or {}), f"HARNESS_{harness.upper()}_PERMISSION_MODE": labels[MODE]}
+        return {
+            **(env or {}),
+            f"HARNESS_{harness.upper()}_PERMISSION_MODE": labels[MODE],
+            EXECUTION_ENV: labels.get(EXECUTION) or EXECUTION_MODES[0],
+        }
     return env
 
 
@@ -44,6 +58,7 @@ def review_labels(
     mode: str | None,
     args: list[str] | None,
     labels: Mapping[str, str],
+    execution_mode: str | None = None,
 ) -> dict[str, str]:
     """Keep the ACP slug and require explicit review selection outside native sessions."""
     from omnigent.errors import ErrorCode, OmnigentError
@@ -62,12 +77,25 @@ def review_labels(
         return {LABEL: harness}
     if harness == "acp":
         harness = raw_harness
-    if harness and _has_review_picker(harness) and mode in ("manual", "assisted"):
+    if execution_mode is not None and (
+        harness not in COPILOT or execution_mode not in EXECUTION_MODES
+    ):
+        raise OmnigentError(
+            f"execution_mode must be one of {list(EXECUTION_MODES)} on a Copilot session",
+            code=ErrorCode.INVALID_INPUT,
+        )
+    # An execution mode alone keeps Copilot's default review, applied and read back.
+    mode = mode or (REVIEW_MODES[0] if execution_mode else None)
+    if harness and _has_review_picker(harness) and mode in _picker_modes(harness):
         if args is not None:
             raise OmnigentError(
                 "Choose permission_mode without terminal_launch_args", code=ErrorCode.INVALID_INPUT
             )
-        return {LABEL: harness, MODE: mode}
+        return {
+            LABEL: harness,
+            MODE: mode,
+            **({EXECUTION: execution_mode} if execution_mode else {}),
+        }
     return {}
 
 
@@ -87,8 +115,9 @@ def _reserve(
         ):
             keys.pop(LABEL, None)
             keys.pop(MODE, None)
+            keys.pop(EXECUTION, None)
         present = set(keys)
-        if {LABEL, MODE} & present:
+        if {LABEL, MODE, EXECUTION} & present:
             raise OmnigentError("Unattended review is server-owned", code=ErrorCode.INVALID_INPUT)
         original(present)
 
@@ -104,6 +133,32 @@ register(
         "clients and policies cannot opt in through labels",
     )
 )
+
+
+def _modes_off() -> bool:
+    """Whether this server is running and has the Copilot modes turned off, read live."""
+    from omnigent.server import feature_flags
+
+    current = feature_flags._serving_feature_flags
+    if current is None:
+        return False
+    try:
+        return not current().enabled(feature_flags.Feature.UNATTENDED_SESSIONS)
+    except Exception:  # noqa: BLE001 - a failing provider reads as off, the safe default
+        return True
+
+
+def wrap_session_init_payload(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Start a runner session in the default modes once the flag is off."""
+
+    @functools.wraps(original)
+    def build(conversation: Conversation, **kwargs: Any) -> Any:
+        if _modes_off() and {MODE, EXECUTION} & conversation.labels.keys():
+            labels = {k: v for k, v in conversation.labels.items() if k not in (MODE, EXECUTION)}
+            conversation = dataclasses.replace(conversation, labels=labels)
+        return original(conversation, **kwargs)
+
+    return build
 
 
 def denial_body(session: Conversation, feedback: str) -> dict[str, object]:

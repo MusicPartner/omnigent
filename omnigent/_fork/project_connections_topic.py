@@ -73,9 +73,12 @@ register(
 
 
 def _session_init_payload(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_launch
+    from omnigent._fork import project_connection_launch, unattended
 
-    return project_connection_launch.wrap_session_init_payload(original, module)
+    # Also drops the Copilot mode labels while that feature is off.
+    return unattended.wrap_session_init_payload(
+        project_connection_launch.wrap_session_init_payload(original, module)
+    )
 
 
 # Importers bind the wrapped builder: the patch applies before they import it.
