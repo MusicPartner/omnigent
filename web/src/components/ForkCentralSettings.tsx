@@ -18,6 +18,8 @@ import {
   type CentralSettingDraft,
 } from "@/lib/forkCentralSettings";
 
+export { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
+
 /** Admin section: one row per central setting whose release flag is on. */
 export function ForkCentralSettings() {
   const { data: settings, error, isLoading } = useCentralSettings();

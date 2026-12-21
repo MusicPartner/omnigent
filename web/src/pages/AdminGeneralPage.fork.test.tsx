@@ -16,7 +16,8 @@ vi.mock("@/lib/CapabilitiesContext", () => ({
     features: mocks.features,
   }),
 }));
-vi.mock("@/components/ForkCentralSettings", () => ({
+vi.mock("@/components/ForkCentralSettings", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   ForkCentralSettings: () => <div data-testid="central-settings-section" />,
 }));
 vi.mock("@/hooks/useSharing", () => ({

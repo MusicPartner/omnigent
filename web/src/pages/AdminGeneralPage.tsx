@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ForkCentralSettings } from "@/components/ForkCentralSettings";
+import { ForkCentralSettings, useCentralSettingsOn } from "@/components/ForkCentralSettings";
 import { PageScroll } from "@/components/PageScroll";
 import { ProactiveAgentAdminControls } from "@/components/ProactiveAgentAdminControls";
 import { ProactiveAgentSettingControl } from "@/components/ProactiveAgentSettingControl";
@@ -16,7 +16,6 @@ import { useProactiveAgentSettings } from "@/hooks/useProactiveAgentSettings";
 import { useSharing, useSetSharing } from "@/hooks/useSharing";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isSingleUserMode, type SiblingSessionDestinations } from "@/lib/capabilities";
-import { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 import { PROACTIVE_AGENT_DISPLAY_NAME } from "@/lib/proactiveInbox";
 import {
   NESTED_AGENT_DESTINATIONS_ENTRY,
