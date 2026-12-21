@@ -1,0 +1,190 @@
+"""A managed route as the Copilot SDK provider and the Copilot CLI environment (fork feature).
+
+The Copilot SDK takes the route as its session ``provider``; the Copilot CLI agent
+(``copilot --acp``) takes it as its ``COPILOT_PROVIDER_*`` environment. Either then sends
+its model calls to the gateway instead of GitHub Copilot. The Copilot CLI agent sees the
+key: ``COPILOT_PROVIDER_API_KEY`` is the only way that CLI takes a provider key.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import functools
+import logging
+import os
+from collections.abc import AsyncGenerator, Callable
+from typing import Any
+
+from omnigent.gateway_models import match_offered_model, vendor_family, wire_api_for
+from omnigent.inner.copilot_provider import (
+    KEY_ENV,
+    PROVIDER_ENV,
+    provider_from_env,
+    route_family,
+)
+from omnigent.inner.executor import ExecutorConfig
+from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
+from omnigent.model_routes import PreparedRoute, RoutedModelInfo
+
+_logger = logging.getLogger(__name__)
+
+# Gateways behind managed connections speak the OpenAI API.
+_PROVIDER_TYPE = "openai"
+# The Copilot CLI reads these; any inherited value could redirect or override ours.
+_CLI_PROVIDER_PREFIX = "COPILOT_PROVIDER_"
+_CLI_PROVIDERS_CONFIG = "COPILOT_PROVIDERS_CONFIG"
+# Executor attributes: the model the next spawn should run, and the one the live agent runs.
+_WANTED_MODEL_ATTR = "_copilot_wanted_model"
+_SPAWNED_MODEL_ATTR = "_copilot_spawned_model"
+
+
+def route_model(route: PreparedRoute, requested: str | None) -> str | None:
+    """Resolve a listed alias, pass through an unlisted id, or use the default."""
+    if requested and requested.strip():
+        offered = [{"id": name, "default": info.default} for name, info in route.models.items()]
+        picked = match_offered_model(offered, requested)
+        return str(picked["id"]) if picked else requested
+    default = next((name for name, info in route.models.items() if info.default), None)
+    return default or next(iter(route.models), None)
+
+
+def _model_info(route: PreparedRoute, model: str | None) -> RoutedModelInfo | None:
+    return route.models.get(model) if model else None
+
+
+def route_wire_api(route: PreparedRoute, model: str | None) -> str:
+    """Copilot's name for the model's API: ``"responses"`` or ``"completions"``."""
+    info = _model_info(route, model)
+    wire = info.wire_api if info else None
+    if info is None and model:
+        provider = "azure" if model.lower().startswith(("azure:", "azure/")) else None
+        wire = wire_api_for(vendor_family(model), provider=provider)
+    return "responses" if wire == "responses" else "completions"
+
+
+def sdk_provider_config(route: PreparedRoute, model: str | None) -> dict[str, Any]:
+    """The settings used to build Copilot SDK inference options for *model*.
+
+    :param route: The session's route.
+    :param model: The session's model.
+    """
+    family = route_family(route)
+    info = _model_info(route, model)
+    config: dict[str, Any] = {
+        "type": _PROVIDER_TYPE,
+        "base_url": family.base_url,
+        "api_key": family.api_key,
+        "wire_api": route_wire_api(route, model),
+        "vision": info is not None and info.vision,
+    }
+    if info is not None and info.max_prompt_tokens is not None:
+        config["max_prompt_tokens"] = info.max_prompt_tokens
+    if route.headers:
+        config["headers"] = dict(route.headers)
+    return config
+
+
+def cli_provider_env(route: PreparedRoute, model: str | None) -> dict[str, str]:
+    """The Copilot CLI ``COPILOT_PROVIDER_*`` environment for *model*.
+
+    :param route: The session's route.
+    :param model: The model to run; ``None`` lets the CLI pick.
+    """
+    family = route_family(route)
+    info = _model_info(route, model)
+    env = {
+        "COPILOT_PROVIDER_TYPE": _PROVIDER_TYPE,
+        "COPILOT_PROVIDER_BASE_URL": family.base_url,
+        "COPILOT_PROVIDER_API_KEY": family.api_key or "",
+        "COPILOT_PROVIDER_WIRE_API": route_wire_api(route, model),
+    }
+    if model:
+        env["COPILOT_MODEL"] = model
+    if info is not None and info.vision:
+        env["COPILOT_PROVIDER_VISION"] = "true"
+    if info is not None and info.max_prompt_tokens is not None:
+        env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(info.max_prompt_tokens)
+    if route.headers:
+        # Newline-separated "Name: Value" pairs (`copilot help environment`).
+        env["COPILOT_PROVIDER_HEADERS"] = "\n".join(
+            f"{name}: {value}" for name, value in route.headers
+        )
+    return env
+
+
+def _routed_provider(executor: Any) -> PreparedRoute | None:
+    """The session's route when *executor* drives the Copilot CLI, else ``None``."""
+    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
+
+    command = getattr(getattr(executor, "_config", None), "command", "")
+    return provider_from_env(os.environ) if is_copilot_command(command) else None
+
+
+def wrap_acp_spawn_env(
+    original: Callable[[Any], dict[str, str]],
+) -> Callable[[Any], dict[str, str]]:
+    """Point a Copilot CLI agent at the session's route, when it has one.
+
+    The CLI starts on the model the turn asked for (see :func:`wrap_acp_run_turn`).
+    """
+
+    @functools.wraps(original)
+    def _build_spawn_env(self: Any) -> dict[str, str]:
+        env = original(self)
+        route = _routed_provider(self)
+        # The handoff itself never reaches the agent; the CLI gets only its own provider variables.
+        remove_env_names(env, [KEY_ENV, PROVIDER_ENV])
+        if route is None:
+            return env
+        remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
+        remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
+        model = getattr(self, _WANTED_MODEL_ATTR, None) or route_model(route, None)
+        setattr(self, _SPAWNED_MODEL_ATTR, model)
+        set_env_values(env, cli_provider_env(route, model))
+        return env
+
+    return _build_spawn_env
+
+
+def wrap_acp_run_turn(
+    original: Callable[..., AsyncGenerator[Any, None]],
+) -> Callable[..., AsyncGenerator[Any, None]]:
+    """Run each turn of a routed Copilot CLI agent on the connection model it asked for.
+
+    With ``COPILOT_PROVIDER_*`` the CLI knows only the model in its environment, so a
+    turn that asks for another connection model restarts the agent on that model; the
+    conversation is replayed into the new ACP session.
+    """
+
+    @functools.wraps(original)
+    async def _run_turn(
+        self: Any,
+        messages: list[Any],
+        tools: list[Any],
+        system_prompt: str,
+        config: ExecutorConfig | None = None,
+    ) -> AsyncGenerator[Any, None]:
+        route = _routed_provider(self)
+        if route is not None:
+            agent = self._config
+            pick = (config.model if config else None) or agent.default_model or agent.model
+            model = route_model(route, pick)
+            setattr(self, _WANTED_MODEL_ATTR, model)
+            proc = getattr(self, "_proc", None)
+            running = proc is not None and proc.returncode is None
+            if running and getattr(self, _SPAWNED_MODEL_ATTR, model) != model:
+                _logger.info("restarting the Copilot CLI agent on model %r", model)
+                await self.close()
+                # close() drops the Omnigent tool relay the old cache still names.
+                self._mcp = type(self._mcp)(label=agent.name)
+                self._active_model = None
+            if config is not None:
+                config = dataclasses.replace(config, model=model)
+        turn = original(self, messages, tools, system_prompt, config)
+        try:
+            async for event in turn:
+                yield event
+        finally:
+            await turn.aclose()
+
+    return _run_turn

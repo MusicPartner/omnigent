@@ -134,12 +134,12 @@ async def test_only_github_auth_failure_suggests_copilot_login(
     monkeypatch: pytest.MonkeyPatch,
     managed: bool,
 ) -> None:
-    from omnigent.inner.copilot_provider import CopilotProvider
+    from omnigent.inner.copilot_provider import copilot_route
 
     _install_fake_copilot(monkeypatch, [[]], start_exc=RuntimeError("not authenticated"))
     executor = CopilotExecutor()
     if managed:
-        executor._managed_provider = CopilotProvider("https://api.example.com", "fixture-key")
+        executor._managed_provider = copilot_route("https://api.example.com", "fixture-key", ())
     events = [e async for e in executor.run_turn([_user("hi")], [], "")]
     errors = [e for e in events if isinstance(e, ExecutorError)]
     assert errors and "not authenticated" in errors[0].message

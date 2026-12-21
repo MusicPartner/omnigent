@@ -119,6 +119,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/harness_startup_copilot.py",
             "omnigent/inner/copilot_models.py",
             "omnigent/onboarding/copilot_cli_login.py",
+            "omnigent/onboarding/copilot_sign_in.py",
             "omnigent/onboarding/fork_copilot_install.py",
             "omnigent/runner/copilot_github_token.py",
             "web/src/lib/forkCopilotAccount*",
@@ -285,8 +286,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/rotation.py",
             "omnigent/cli_project.py",
             "omnigent/gateway_discovery.py",
-            "omnigent/gateway_models.py",
-            "omnigent/inner/copilot_provider.py",
             "omnigent/inner/sdk_connection_handoff.py",
             "omnigent/managed_connections.py",
             "omnigent/project_binding.py",
@@ -357,6 +356,11 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/patches.py",
             "omnigent/_fork/server_app.py",
             "omnigent/features_cli.py",
+            # Shared by features 2 and 11: the route contract, the model rules, and the
+            # handoff codec that stays until the Copilot SDK 2 adapter replaces it.
+            "omnigent/gateway_models.py",
+            "omnigent/inner/copilot_provider.py",
+            "omnigent/model_routes.py",
             "omnigent/runtime/launch_contributions.py",
             "dev/fork/*",
         ),

@@ -128,6 +128,7 @@ class HarnessContribution:
     native_providers: tuple[NativeHarnessProvider, ...] = ()
     install_specs: dict[str, HarnessInstallSpec] = field(default_factory=dict)
     version_sources: dict[str, HarnessVersionSource] = field(default_factory=dict)
+    sign_in_adapters: dict[str, str] = field(default_factory=dict)
     harness_install_keys: dict[str, str] = field(default_factory=dict)
     model_env_keys: dict[str, str] = field(default_factory=dict)
     spawn_env_builders: dict[str, str] = field(default_factory=dict)
@@ -945,6 +946,7 @@ _BUILTIN_CONTRIBUTION = HarnessContribution(
         for name, row in ACP_CLI_HARNESSES.items()
         for spelling in (name, *row.aliases)
     },
+    sign_in_adapters={"copilot": "omnigent.onboarding.copilot_sign_in:COPILOT_SIGN_IN"},
     model_env_keys={
         "acp": "HARNESS_ACP_MODEL",
         "antigravity": "HARNESS_ANTIGRAVITY_MODEL",
@@ -1294,6 +1296,11 @@ def install_specs() -> dict[str, HarnessInstallSpec]:
 def harness_version_sources() -> dict[str, HarnessVersionSource]:
     """Return plugin-provided version reporting, keyed like :func:`install_specs`."""
     return _merge_dict(lambda contribution: contribution.version_sources)
+
+
+def harness_sign_in_adapters() -> dict[str, str]:
+    """Return family-to-import-path of each harness family's sign-in adapter."""
+    return _merge_dict(lambda contribution: contribution.sign_in_adapters)
 
 
 def harness_install_keys() -> dict[str, str]:

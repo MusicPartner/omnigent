@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork.copilot_routes import route_model
 from omnigent.inner.copilot_provider import KEY_ENV, provider_from_env
 from omnigent.inner.sdk_connection_handoff import take_handoff
 from omnigent.project_connections import (
@@ -16,9 +17,10 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
 )
-from omnigent.runner import harness_connection
 from omnigent.runner.managed_connection_delivery import DeliveredConnection
-from omnigent.runtime.launch_contributions import wrap_build_spawn_env
+from omnigent.runtime import launch_contributions
+from omnigent.runtime.launch_contributions import note_session_labels, wrap_build_spawn_env
+from tests._helpers.managed_route import forget_sessions, harness_env, prepare, routed_labels
 
 CID = "0123456789abcdef0123456789abcdef"
 KEY = "sk-fixture-1234567890"
@@ -26,13 +28,12 @@ ROUTED = {PROJECT_CONNECTION_LABEL_KEY: "copilot+isolated", MANAGED_CONNECTION_L
 DELIVERED = DeliveredConnection(
     CID, "https://gateway.example.com/v1", KEY, ({"id": "gateway-model", "default": True},)
 )
-SERVER = {"RUNNER_SERVER_URL": "http://server.example.com"}
 
 
 @pytest.fixture(autouse=True)
 def _clean() -> Iterator[None]:
     yield
-    harness_connection._routes.clear()
+    forget_sessions()
 
 
 async def _fetch_ok(connection_id: str, **kwargs: Any) -> DeliveredConnection:
@@ -46,25 +47,28 @@ async def _fetch_refused(connection_id: str, **kwargs: Any) -> DeliveredConnecti
 
 
 async def test_a_routed_session_gets_the_provider_handoff_on_every_spawn() -> None:
-    harness_connection.note_session_labels("s1", ROUTED)
-    await harness_connection.prepare_session("s1", fetch=_fetch_ok, environ=SERVER)
+    note_session_labels("s1", ROUTED)
+    await prepare("s1", fetch=_fetch_ok)
     for harness in ("copilot", "acp"):
-        env = harness_connection.harness_env("s1", harness)
-        provider = provider_from_env(env)
-        assert provider is not None and provider.model(None) == "gateway-model"
+        env = harness_env("s1", harness)
+        route = provider_from_env(env)
+        assert route is not None and route_model(route, None) == "gateway-model"
         assert env[KEY_ENV] == KEY
     # Another harness of the session never gets the key.
-    assert harness_connection.harness_env("s1", "claude-sdk") == {}
+    assert harness_env("s1", "claude-sdk") == {}
 
 
 async def test_an_unfetched_key_refuses_the_spawn_with_the_reason() -> None:
-    harness_connection.note_session_labels("s1", ROUTED)
-    await harness_connection.prepare_session("s1", fetch=_fetch_refused, environ=SERVER)
+    note_session_labels("s1", ROUTED)
+    # A routed session whose route was never prepared is refused too.
+    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
+        harness_env("s1", "copilot")
+    await prepare("s1", fetch=_fetch_refused)
     with pytest.raises(ProjectConnectionError, match="declined"):
-        harness_connection.harness_env("s1", "copilot")
-    await harness_connection.prepare_session("s1", fetch=_fetch_ok, environ={})
+        harness_env("s1", "copilot")
+    await prepare("s1", fetch=_fetch_ok, server_url="")
     with pytest.raises(ProjectConnectionError, match="no server URL"):
-        harness_connection.harness_env("s1", "copilot")
+        harness_env("s1", "copilot")
 
 
 @pytest.mark.parametrize(
@@ -77,32 +81,33 @@ async def test_an_unfetched_key_refuses_the_spawn_with_the_reason() -> None:
     ],
 )
 async def test_an_unrouted_session_is_unchanged(labels: dict[str, str] | None) -> None:
-    harness_connection.note_session_labels("s1", labels)
+    note_session_labels("s1", labels)
 
     async def never(*_a: object, **_k: object) -> DeliveredConnection:
         raise AssertionError("no fetch for an unrouted session")
 
-    await harness_connection.prepare_session("s1", fetch=never, environ=SERVER)
-    assert harness_connection.harness_env("s1", "copilot") == {}
+    await prepare("s1", fetch=never)
+    assert harness_env("s1", "copilot") == {}
 
 
 async def test_the_spawn_env_wrapper_adds_the_handoff_and_forget_drops_it() -> None:
-    harness_connection.note_session_labels("s1", ROUTED)
-    await harness_connection.prepare_session("s1", fetch=_fetch_ok, environ=SERVER)
+    note_session_labels("s1", ROUTED)
+    await prepare("s1", fetch=_fetch_ok)
     build = wrap_build_spawn_env(lambda spec, harness, **kwargs: {"HARNESS_COPILOT_MODEL": "x"})
     spec = SimpleNamespace(executor=SimpleNamespace(config={}))
     assert KEY_ENV in build(spec, "copilot", session_id="s1")
     assert KEY_ENV not in build(spec, "copilot", session_id="other")
-    harness_connection.wrap_forget(lambda session_id: None)("s1")
+    launch_contributions.wrap_forget(lambda session_id: None)("s1")
+    # The forgotten session is unrouted again.
     assert KEY_ENV not in build(spec, "copilot", session_id="s1")
 
 
 def test_the_envelope_wrapper_records_the_session_labels() -> None:
     envelope = SimpleNamespace(session_id="s1", snapshot=SimpleNamespace(labels=ROUTED))
-    parse = harness_connection.wrap_parse_envelope(lambda body: envelope)
+    parse = launch_contributions.wrap_parse_envelope(lambda body: envelope)
     assert parse({}) is envelope
-    assert harness_connection._routes["s1"].connection_id == CID
-    assert harness_connection.wrap_parse_envelope(lambda body: None)({}) is None
+    assert launch_contributions._sessions["s1"].labels[MANAGED_CONNECTION_LABEL_KEY] == CID
+    assert launch_contributions.wrap_parse_envelope(lambda body: None)({}) is None
 
 
 MODELS = (
@@ -128,17 +133,15 @@ async def _fetch_sdk(connection_id: str, **kwargs: Any) -> DeliveredConnection:
 def _sdk_handoff(
     family: str, harness: str, spawn_env: dict[str, str]
 ) -> tuple[Any, dict[str, str]]:
-    env = harness_connection.harness_env("s1", harness, spawn_env)
+    env = harness_env("s1", harness, spawn_env)
     taken = take_handoff(dict(env))
     assert taken is not None and taken.family == family
     return taken, env
 
 
 async def _routed(family: str, harness: str) -> None:
-    harness_connection.note_session_labels(
-        "s1", {PROJECT_CONNECTION_LABEL_KEY: family, MANAGED_CONNECTION_LABEL_KEY: CID}
-    )
-    await harness_connection.prepare_session("s1", harness, fetch=_fetch_sdk, environ=SERVER)
+    note_session_labels("s1", routed_labels(family, CID))
+    await prepare("s1", harness, fetch=_fetch_sdk)
 
 
 async def test_a_claude_sdk_session_gets_the_claude_environment_and_a_served_model() -> None:
@@ -170,10 +173,8 @@ async def test_a_subscription_claude_sdk_session_keeps_the_host_login() -> None:
     async def fetch(connection_id: str, **kwargs: Any) -> DeliveredConnection:
         return subscription
 
-    harness_connection.note_session_labels(
-        "s1", {PROJECT_CONNECTION_LABEL_KEY: "claude", MANAGED_CONNECTION_LABEL_KEY: CID}
-    )
-    await harness_connection.prepare_session("s1", "claude-sdk", fetch=fetch, environ=SERVER)
+    note_session_labels("s1", routed_labels("claude", CID))
+    await prepare("s1", "claude-sdk", fetch=fetch)
     taken, _ = _sdk_handoff("claude", "claude-sdk", {})
     assert "ANTHROPIC_AUTH_TOKEN" not in taken.env
     assert "ANTHROPIC_API_KEY" not in taken.env
@@ -200,15 +201,13 @@ async def test_a_codex_sdk_session_gets_the_provider_block_and_a_served_model() 
 
 
 async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None:
-    harness_connection.note_session_labels(
-        "s1", {PROJECT_CONNECTION_LABEL_KEY: "claude", MANAGED_CONNECTION_LABEL_KEY: CID}
-    )
+    note_session_labels("s1", routed_labels("claude", CID))
 
     async def never(*_a: object, **_k: object) -> DeliveredConnection:
         raise AssertionError("a native harness fetches its own key")
 
-    await harness_connection.prepare_session("s1", "claude-native", fetch=never, environ=SERVER)
-    assert harness_connection.harness_env("s1", "claude-native", {}) == {}
+    await prepare("s1", "claude-native", fetch=never)
+    assert harness_env("s1", "claude-native", {}) == {}
     # A routed Claude session never gets Copilot's or Codex's handoff.
-    assert harness_connection.harness_env("s1", "codex", {}) == {}
-    assert harness_connection.harness_env("s1", "copilot", {}) == {}
+    assert harness_env("s1", "codex", {}) == {}
+    assert harness_env("s1", "copilot", {}) == {}

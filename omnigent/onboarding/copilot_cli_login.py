@@ -101,6 +101,7 @@ def wrap_harness_availability(
         if not IS_WINDOWS:
             return result
         from omnigent.harness_availability import HARNESS_BINARY_MISSING
+        from omnigent.model_routes import sign_in_adapter
         from omnigent.onboarding.copilot_auth import copilot_sdk_installed
         from omnigent.onboarding.harness_readiness import COPILOT_KEY
 
@@ -108,7 +109,8 @@ def wrap_harness_availability(
             return result
         if not copilot_sdk_installed():
             return HARNESS_BINARY_MISSING
-        if result is not True and copilot_cli_login_present(_configured_host()):
+        sign_in = sign_in_adapter("copilot")
+        if result is not True and sign_in is not None and sign_in.present(host=_configured_host()):
             return True
         return result
 

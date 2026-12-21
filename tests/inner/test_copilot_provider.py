@@ -10,17 +10,22 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork import copilot_routes
+from omnigent._fork.copilot_routes import (
+    cli_provider_env,
+    route_model,
+    sdk_provider_config,
+)
 from omnigent.inner import copilot_provider
 from omnigent.inner.copilot_executor import CopilotExecutor, CopilotGatewayConfig
 from omnigent.inner.copilot_provider import (
     KEY_ENV,
     PROVIDER_ENV,
-    CopilotProvider,
     CopilotProviderError,
-    cli_provider_env,
+    copilot_route,
     provider_from_env,
     provider_handoff_env,
-    sdk_provider_config,
+    route_family,
     take_provider,
 )
 from omnigent.inner.executor import ExecutorConfig
@@ -42,13 +47,23 @@ MODELS = (
 
 
 def _handoff() -> dict[str, str]:
-    return provider_handoff_env(BASE_URL, KEY, MODELS)
+    return provider_handoff_env(copilot_route(BASE_URL, KEY, MODELS))
 
 
 def test_the_handoff_round_trips_and_keeps_the_key_out_of_repr() -> None:
-    provider = provider_from_env(_handoff())
-    assert provider == CopilotProvider(BASE_URL, KEY, MODELS)
-    assert KEY not in repr(provider)
+    route = provider_from_env(_handoff())
+    assert route is not None
+    family = route_family(route)
+    assert (family.base_url, family.api_key) == (BASE_URL, KEY)
+    assert list(route.models) == ["small", "large", "unknown"]
+    assert [info.default for info in route.models.values()] == [False, True, False]
+    assert [info.vision for info in route.models.values()] == [False, True, False]
+    assert route.models["small"].wire_api == "chat"
+    assert route.models["large"].wire_api == "responses"
+    assert route.models["large"].max_prompt_tokens == 200000
+    assert route.models["small"].max_prompt_tokens is None
+    assert route.headers == ()
+    assert KEY not in repr(route)
     assert KEY not in _handoff()[PROVIDER_ENV]
 
 
@@ -72,16 +87,16 @@ def test_an_incomplete_handoff_refuses_instead_of_using_the_copilot_sign_in(
 
 
 def test_only_an_absent_model_uses_the_connection_default() -> None:
-    provider = CopilotProvider(BASE_URL, KEY, MODELS)
-    assert provider.model("small") == "small"
-    assert provider.model("claude-haiku-4.5") == "claude-haiku-4.5"
-    assert provider.model(None) == "large"
-    assert CopilotProvider(BASE_URL, KEY, ({"id": "only"},)).model(None) == "only"
-    assert CopilotProvider(BASE_URL, KEY).model("any") == "any"
+    route = copilot_route(BASE_URL, KEY, MODELS)
+    assert route_model(route, "small") == "small"
+    assert route_model(route, "claude-haiku-4.5") == "claude-haiku-4.5"
+    assert route_model(route, None) == "large"
+    assert route_model(copilot_route(BASE_URL, KEY, ({"id": "only"},)), None) == "only"
+    assert route_model(copilot_route(BASE_URL, KEY, ()), "any") == "any"
 
 
 def test_the_sdk_provider_config_follows_the_model() -> None:
-    provider = CopilotProvider(BASE_URL, KEY, MODELS)
+    provider = copilot_route(BASE_URL, KEY, MODELS)
     assert sdk_provider_config(provider, "large") == {
         "type": "openai",
         "base_url": BASE_URL,
@@ -95,7 +110,7 @@ def test_the_sdk_provider_config_follows_the_model() -> None:
 
 
 def test_the_cli_environment_names_the_gateway_and_model() -> None:
-    env = cli_provider_env(CopilotProvider(BASE_URL, KEY, MODELS), "large")
+    env = cli_provider_env(copilot_route(BASE_URL, KEY, MODELS), "large")
     assert env == {
         "COPILOT_PROVIDER_TYPE": "openai",
         "COPILOT_PROVIDER_BASE_URL": BASE_URL,
@@ -251,7 +266,7 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
 
 
 def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
-    build = copilot_provider.wrap_acp_spawn_env(lambda self: dict(inherited))
+    build = copilot_routes.wrap_acp_spawn_env(lambda self: dict(inherited))
     return build(SimpleNamespace(_config=SimpleNamespace(command=command)))
 
 
@@ -262,7 +277,7 @@ def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
     monkeypatch: pytest.MonkeyPatch, model: str, vision: str | None
 ) -> None:
     entries = tuple({**entry, "default": entry["id"] == model} for entry in MODELS)
-    for name, value in provider_handoff_env(BASE_URL, KEY, entries).items():
+    for name, value in provider_handoff_env(copilot_route(BASE_URL, KEY, entries)).items():
         monkeypatch.setenv(name, value)
     inherited = {
         "PATH": "/bin",
@@ -325,7 +340,7 @@ class _FakeCliExecutor:
         self.spawned: list[str] = []
         self.seen_models: list[str | None] = []
         self.closed = 0
-        self._spawn_env = copilot_provider.wrap_acp_spawn_env(lambda _self: {})
+        self._spawn_env = copilot_routes.wrap_acp_spawn_env(lambda _self: {})
 
     async def close(self) -> None:
         self.closed += 1
@@ -341,7 +356,7 @@ class _FakeCliExecutor:
         yield "done"
 
     async def turn(self, model: str | None) -> None:
-        run_turn = copilot_provider.wrap_acp_run_turn(type(self)._original_run_turn)
+        run_turn = copilot_routes.wrap_acp_run_turn(type(self)._original_run_turn)
         config = ExecutorConfig(model=model)
         _ = [event async for event in run_turn(self, [], [], "", config)]
 
@@ -355,7 +370,8 @@ _CONNECTION_MODELS = (
 async def test_a_routed_copilot_cli_agent_starts_on_the_requested_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for name, value in provider_handoff_env(BASE_URL, KEY, _CONNECTION_MODELS).items():
+    route = copilot_route(BASE_URL, KEY, _CONNECTION_MODELS)
+    for name, value in provider_handoff_env(route).items():
         monkeypatch.setenv(name, value)
     agent = _FakeCliExecutor()
     await agent.turn("azure:gpt-6.2-sol")
@@ -379,7 +395,7 @@ async def test_a_routed_cli_turn_uses_the_selected_model_and_wire_api(
         {"id": "openai:gpt-6.2-sol", "default": True, "wire_api": "responses"},
         {"id": "github-copilot:claude-sonnet-5-5", "wire_api": "chat"},
     )
-    for name, value in provider_handoff_env(BASE_URL, KEY, models).items():
+    for name, value in provider_handoff_env(copilot_route(BASE_URL, KEY, models)).items():
         monkeypatch.setenv(name, value)
     agent = _FakeCliExecutor()
     await agent.turn(requested)
@@ -390,7 +406,8 @@ async def test_a_routed_cli_turn_uses_the_selected_model_and_wire_api(
 async def test_a_model_change_restarts_the_agent_on_the_new_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for name, value in provider_handoff_env(BASE_URL, KEY, _CONNECTION_MODELS).items():
+    route = copilot_route(BASE_URL, KEY, _CONNECTION_MODELS)
+    for name, value in provider_handoff_env(route).items():
         monkeypatch.setenv(name, value)
     agent = _FakeCliExecutor()
     await agent.turn("azure:gpt-6.2-sol")
@@ -411,7 +428,7 @@ async def test_an_unrouted_copilot_cli_turn_is_untouched(monkeypatch: pytest.Mon
 
 
 def test_the_model_matches_the_connection_under_another_spelling() -> None:
-    provider = copilot_provider.CopilotProvider(
+    route = copilot_route(
         "https://gateway.example.test/v1",
         "key",
         (
@@ -419,7 +436,10 @@ def test_the_model_matches_the_connection_under_another_spelling() -> None:
             {"id": "github-copilot:claude-sonnet-5-5"},
         ),
     )
-    assert provider.model("claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
-    assert provider.model("sonnet") == "github-copilot:claude-sonnet-5-5"
-    assert provider.model("github-copilot:claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
-    assert provider.model("gpt-9") == "gpt-9"
+    assert route_model(route, "claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
+    assert route_model(route, "sonnet") == "github-copilot:claude-sonnet-5-5"
+    assert (
+        route_model(route, "github-copilot:claude-sonnet-5-5")
+        == "github-copilot:claude-sonnet-5-5"
+    )
+    assert route_model(route, "gpt-9") == "gpt-9"

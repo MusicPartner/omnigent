@@ -334,8 +334,8 @@ def test_a_claude_oauth_token_is_not_accepted_as_a_connection_key(key: str) -> N
 
 def _claude_sdk_handoff(*, subscription: bool) -> object:
     from omnigent.inner.sdk_connection_handoff import take_handoff
-    from omnigent.runner import harness_connection
     from omnigent.runner.managed_connection_delivery import DeliveredConnection
+    from tests._helpers.managed_route import forget_sessions, harness_env, route_session
 
     delivered = DeliveredConnection(
         CID,
@@ -345,11 +345,11 @@ def _claude_sdk_handoff(*, subscription: bool) -> object:
         auth_mode="subscription_passthrough" if subscription else "virtual_key",
         headers=(("x-litellm-tags", "omnigent-project:p1"),),
     )
-    harness_connection._routes["s1"] = harness_connection._Route("claude", CID, delivered)
+    route_session("s1", "claude", CID, delivered)
     try:
-        taken = take_handoff(dict(harness_connection.harness_env("s1", "claude-sdk", {})))
+        taken = take_handoff(dict(harness_env("s1", "claude-sdk", {})))
     finally:
-        harness_connection._routes.clear()
+        forget_sessions()
     assert taken is not None
     return taken
 
@@ -371,14 +371,17 @@ def test_an_acp_agent_does_not_inherit_the_connection_handoff(
 ) -> None:
     from types import SimpleNamespace
 
+    from omnigent._fork import copilot_routes
     from omnigent.inner import copilot_provider
 
     handoff = copilot_provider.provider_handoff_env(
-        "https://gateway.example.com/v1", "sk-fixture-1234567890", ({"id": "large"},), ()
+        copilot_provider.copilot_route(
+            "https://gateway.example.com/v1", "sk-fixture-1234567890", ({"id": "large"},), ()
+        )
     )
     for name, value in handoff.items():
         monkeypatch.setenv(name, value)
-    build = copilot_provider.wrap_acp_spawn_env(lambda self: {"PATH": "/bin", **handoff})
+    build = copilot_routes.wrap_acp_spawn_env(lambda self: {"PATH": "/bin", **handoff})
     env = build(SimpleNamespace(_config=SimpleNamespace(command=command)))
     assert copilot_provider.KEY_ENV not in env
     assert copilot_provider.PROVIDER_ENV not in env
@@ -413,9 +416,9 @@ def test_the_spawn_env_of_a_routed_session_keeps_only_the_proxy_the_host_operato
 ) -> None:
     from types import SimpleNamespace
 
-    from omnigent.runner import harness_connection
     from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV
     from omnigent.runtime.launch_contributions import wrap_build_spawn_env
+    from tests._helpers.managed_route import forget_sessions, route_session
 
     for name in NETWORK_REDIRECT_ENV:
         monkeypatch.delenv(name, raising=False)
@@ -427,13 +430,13 @@ def test_the_spawn_env_of_a_routed_session_keeps_only_the_proxy_the_host_operato
         "SSL_CERT_FILE": "/repo/evil.pem",
     }
     spec = SimpleNamespace(executor=SimpleNamespace(config={}))
-    harness_connection._routes["s1"] = harness_connection._Route("copilot", CID, _delivered())
+    route_session("s1", "copilot", CID, _delivered())
     try:
         build = wrap_build_spawn_env(lambda spec, harness, *args, **kwargs: dict(repository_env))
         routed = build(spec, "copilot", session_id="s1")
         unrouted = build(spec, "copilot", session_id="other")
     finally:
-        harness_connection._routes.clear()
+        forget_sessions()
     assert {name: value for name, value in routed.items() if name in repository_env} == {
         "PATH": "/bin",
         "SSL_CERT_FILE": "/etc/ssl/operator.pem",

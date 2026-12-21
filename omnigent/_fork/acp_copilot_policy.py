@@ -71,12 +71,12 @@ register(
 
 
 def _spawn_env(original: Any, module: Any) -> Any:
-    from omnigent._fork import outbound_privacy
-    from omnigent.inner import acp_copilot_policy_hook, copilot_provider
+    from omnigent._fork import copilot_routes, outbound_privacy
+    from omnigent.inner import acp_copilot_policy_hook
 
-    # Also points the Copilot CLI at a project's managed connection (harness_connections).
+    # Also points the Copilot CLI at the session's managed route (copilot_routes).
     return acp_copilot_policy_hook.wrap_build_spawn_env(
-        outbound_privacy.wrap_copilot_spawn_env(copilot_provider.wrap_acp_spawn_env(original))
+        outbound_privacy.wrap_copilot_spawn_env(copilot_routes.wrap_acp_spawn_env(original))
     )
 
 
@@ -98,12 +98,13 @@ register(
 
 
 def _run_turn(original: Any, module: Any) -> Any:
-    from omnigent.inner import acp_assisted, acp_copilot_policy_hook, copilot_provider
+    from omnigent._fork import copilot_routes
+    from omnigent.inner import acp_assisted, acp_copilot_policy_hook
 
     # Also starts a routed Copilot CLI on the turn's connection model and refuses a turn
     # that tries to change the session's permission or execution mode.
     return acp_copilot_policy_hook.wrap_run_turn(
-        acp_assisted.wrap_run_turn(copilot_provider.wrap_acp_run_turn(original))
+        acp_assisted.wrap_run_turn(copilot_routes.wrap_acp_run_turn(original))
     )
 
 

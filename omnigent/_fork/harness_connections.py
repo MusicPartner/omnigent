@@ -1,20 +1,22 @@
 """Route SDK harness sessions through a project's managed connection (all platforms).
 
 The logic lives in :mod:`omnigent.runner.harness_connection` (runner side),
-:mod:`omnigent.inner.copilot_provider` (Copilot SDK harness side) and
+:mod:`omnigent.inner.copilot_provider` (the Copilot handoff) and
 :mod:`omnigent.inner.sdk_connection_handoff` (Claude SDK and Codex SDK harness side).
-The Copilot CLI
-agent's environment is wired in :mod:`omnigent._fork.acp_copilot_policy`, which
-already wraps ``AcpExecutor._build_spawn_env``.
+The connection is a route source for the session init (``omnigent.model_routes``) and a
+launch contributor for the harness spawn; the Copilot CLI agent's environment is wired in
+:mod:`omnigent._fork.copilot_routes`.
 """
 
 # ruff: noqa: ARG001
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.model_routes import PreparedRoute, RouteRequest, register_route_source
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -23,60 +25,20 @@ from omnigent.runtime.launch_contributions import (
     register_launch_contributor,
 )
 
-_RUNNER_APP = "omnigent.runner.app"
+
+@dataclass(frozen=True)
+class _ManagedConnectionRoutes:
+    """The managed connection as a route source; the runner module loads on first use."""
+
+    id: str = "managed-connection"
+
+    async def prepare(self, request: RouteRequest) -> PreparedRoute | None:
+        from omnigent.runner import harness_connection
+
+        return await harness_connection.prepare_route(request)
 
 
-def _parse_envelope(original: Any, module: Any) -> Any:
-    from omnigent.runner import harness_connection
-
-    return harness_connection.wrap_parse_envelope(original)
-
-
-def _ensure_router(original: Any, module: Any) -> Any:
-    from omnigent.runner import harness_connection
-
-    return harness_connection.wrap_ensure_router(original)
-
-
-def _forget(original: Any, module: Any) -> Any:
-    from omnigent.runner import harness_connection
-
-    return harness_connection.wrap_forget(original)
-
-
-def _build_executor(original: Any, module: Any) -> Any:
-    from omnigent.inner import copilot_provider
-
-    return copilot_provider.wrap_build_copilot_executor(original)
-
-
-register(
-    Patch(
-        _RUNNER_APP,
-        "parse_runner_session_init_envelope",
-        _parse_envelope,
-        "20bb5955d4db3c23",
-        "remember whether a session init routes Copilot through a managed connection",
-    )
-)
-register(
-    Patch(
-        _RUNNER_APP,
-        "_ensure_session_subagent_router",
-        _ensure_router,
-        "6f4afe8cb1bc938f",
-        "fetch a routed Copilot session's managed connection key at session init",
-    )
-)
-register(
-    Patch(
-        _RUNNER_APP,
-        "forget_session_routing_class",
-        _forget,
-        "110bcdc55bdddf1f",
-        "drop a closed session's Copilot connection",
-    )
-)
+register_route_source(_ManagedConnectionRoutes())
 
 
 def _spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
@@ -90,6 +52,12 @@ register_launch_contributor(
         "managed-connection", 200, frozenset({LaunchStage.WORKER_SPAWN}), _spawn_contribution
     )
 )
+
+
+def _build_executor(original: Any, module: Any) -> Any:
+    from omnigent.inner import copilot_provider
+
+    return copilot_provider.wrap_build_copilot_executor(original)
 
 
 def _build_claude_sdk_executor(original: Any, module: Any) -> Any:

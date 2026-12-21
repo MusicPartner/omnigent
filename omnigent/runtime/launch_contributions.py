@@ -6,6 +6,10 @@ stage, in ``order``, over the environment upstream built and never changes that
 environment in place. A contributor that must refuse a launch raises its own error, which
 propagates unchanged.
 
+The runtime also owns each session's labels and prepared route (:class:`SessionLaunchState`):
+:func:`prepare_session` asks the registered route sources (``omnigent.model_routes``) for the
+session's route once at init, and every composition for that session sees it.
+
 Standard library only at import, so topic modules import it cheaply.
 """
 
@@ -13,11 +17,14 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable, Mapping
+import os
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
+
+from omnigent.model_routes import PreparedRoute, RouteRequest, route_sources, sign_in_adapter
 
 if TYPE_CHECKING:
     from omnigent.spec.types import AgentSpec
@@ -47,7 +54,9 @@ class LaunchRequest:
     spec: AgentSpec | None = None
     """``WORKER_SPAWN`` only."""
     labels: Mapping[str, str] | None = None
-    """``WORKER_START`` only: the session's labels."""
+    """The session's labels: the caller's at ``WORKER_START``, else the init envelope's."""
+    route: PreparedRoute | None = None
+    """The session's route from :func:`prepare_session`; filled in by :func:`compose_env`."""
 
 
 @dataclass(frozen=True)
@@ -69,6 +78,60 @@ class LaunchContributor:
     """Total order, lowest first; a tie is a registration error."""
     stages: frozenset[LaunchStage]
     contribute: Callable[[LaunchRequest], LaunchContribution | None]
+
+
+@dataclass
+class SessionLaunchState:
+    """Runtime-owned, per session; created at init, dropped by :func:`forget_session`."""
+
+    labels: Mapping[str, str]
+    route: PreparedRoute | None = None
+
+
+# custom-lint: disable-next=workspace-scoped-cache -- session ids are unique per runner
+_sessions: dict[str, SessionLaunchState] = {}
+
+
+def note_session_labels(session_id: str, labels: Mapping[str, str] | None) -> None:
+    """Record the labels of a session's init envelope."""
+    frozen = MappingProxyType(dict(labels or {}))
+    state = _sessions.get(session_id)
+    if state is None:
+        _sessions[session_id] = SessionLaunchState(frozen)
+    else:
+        state.labels = frozen
+
+
+async def prepare_session(session_id: str, harness: str | None) -> None:
+    """Ask the route sources for the session's route; the first answer wins.
+
+    A source that cannot deliver its route answers with a refusal, which every spawn
+    of the session then raises; nothing here raises.
+
+    :param session_id: The session being initialized.
+    :param harness: Its canonical harness, or ``None`` when the caller does not know it.
+    """
+    state = _sessions.get(session_id)
+    if state is None:
+        return
+    request = RouteRequest(
+        session_id,
+        harness,
+        state.labels,
+        os.environ.get("RUNNER_SERVER_URL", ""),
+        sign_in_adapter,
+    )
+    route = None
+    for source in route_sources():
+        route = await source.prepare(request)
+        if route is not None:
+            break
+    state.route = route
+
+
+def forget_session(session_id: str) -> None:
+    """Drop a closed session's labels and route."""
+    _sessions.pop(session_id, None)
 
 
 _registered: list[LaunchContributor] = []
@@ -106,6 +169,13 @@ def compose_env(request: LaunchRequest) -> dict[str, str] | None:
     from omnigent.inner.secret_env import remove_env_names
 
     env = None if request.env is None else dict(request.env)
+    state = _sessions.get(request.session_id) if request.session_id else None
+    if state is not None:
+        request = dataclasses.replace(
+            request,
+            labels=state.labels if request.labels is None else request.labels,
+            route=state.route,
+        )
     for contributor in launch_contributors():
         if request.stage not in contributor.stages:
             continue
@@ -130,6 +200,41 @@ def worker_start_env(
         LaunchStage.WORKER_START, harness, harness, session_id, env, labels=labels
     )
     return compose_env(request)
+
+
+def wrap_parse_envelope(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Record the labels of every parsed session init envelope."""
+
+    @functools.wraps(original)
+    def parse(body: Any) -> Any:
+        envelope = original(body)
+        if envelope is not None:
+            note_session_labels(envelope.session_id, envelope.snapshot.labels)
+        return envelope
+
+    return parse
+
+
+def wrap_ensure_router(original: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """Prepare the session's route at init, next to the routing endpoint start."""
+
+    @functools.wraps(original)
+    async def ensure(session_id: str, harness: str | None, *args: Any, **kwargs: Any) -> None:
+        await original(session_id, harness, *args, **kwargs)
+        await prepare_session(session_id, harness)
+
+    return ensure
+
+
+def wrap_forget(original: Callable[[str], None]) -> Callable[[str], None]:
+    """Drop the session's launch state when the runner forgets the session."""
+
+    @functools.wraps(original)
+    def forget(session_id: str) -> None:
+        original(session_id)
+        forget_session(session_id)
+
+    return forget
 
 
 def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
