@@ -990,8 +990,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        # --extra copilot: the Copilot mode tests need the SDK types (they skip without it).
-        run: uv sync --locked --group test --extra tracing --extra copilot
+        run: uv sync --locked --group test --extra tracing
 
       # The Windows search tests need ripgrep; windows-native installs it in its transport step.
       - name: Install ripgrep

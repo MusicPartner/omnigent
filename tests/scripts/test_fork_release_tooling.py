@@ -487,6 +487,8 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         # The Windows bridge cases moved to test_claude_native_bridge_windows.py.
         "Verify candidate buffer routing and paste failure safety",
         "Claude chat paste routing and failure safety",
+        # Adds --extra copilot: the Copilot mode tests need the SDK types.
+        "Install focused test and lint dependencies",
     }
     expected_additions = {
         "terminal-preparation-contracts": [
