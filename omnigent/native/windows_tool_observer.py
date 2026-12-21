@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from omnigent.native import shell as native_shell
+from omnigent.native.windows_python import windowless_python
 
 HookSettings = Callable[..., dict[str, object]]
 
@@ -40,7 +41,10 @@ def with_command_formatter(upstream: HookSettings) -> HookSettings:
         command = (
             command_formatter(parts)
             if command_formatter is not None
-            else {"type": "command", "command": native_shell.shell_join(parts)}
+            else {
+                "type": "command",
+                "command": native_shell.shell_join([windowless_python(python), *parts[1:]]),
+            }
         )
         return {**command, "timeout": 3}
 
