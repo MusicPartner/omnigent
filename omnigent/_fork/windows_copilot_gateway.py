@@ -1,9 +1,9 @@
-"""Windows guard: the Databricks Copilot gateway and model providers are not supported on Windows.
+"""Windows support for the Copilot model provider; the Databricks gateway stays unsupported.
 
-Both mint their token with a POSIX shell and process group (``sh -c``,
-``os.killpg``). Selecting the gateway implicitly falls back to the GitHub route;
-requesting it, or a model provider, explicitly fails with a clear message instead
-of a shell error, and setup and readiness report a selected provider as unusable.
+The provider's token command runs without ``sh`` and ``os.killpg`` (a static key needs
+no process). The Databricks gateway token is a POSIX shell pipeline: selecting the
+gateway implicitly falls back to the GitHub route, and requesting it explicitly fails
+with a clear message instead of a shell error.
 """
 
 # ruff: noqa: ARG001
@@ -27,34 +27,19 @@ def _no_default_provider(original: Any, module: Any) -> Any:
     return copilot_gateway_windows.wrap_default_provider(original)
 
 
-def _refuse_provider(original: Any, module: Any) -> Any:
+def _mint_token(original: Any, module: Any) -> Any:
     from omnigent.inner import copilot_gateway_windows
 
-    return copilot_gateway_windows.wrap_resolve_provider_config(original)
-
-
-def _no_selected_provider(original: Any, module: Any) -> Any:
-    from omnigent.inner import copilot_gateway_windows
-
-    return copilot_gateway_windows.wrap_selected_provider(original)
+    return copilot_gateway_windows.wrap_mint_gateway_token(module, original)
 
 
 register(
     Patch(
-        "omnigent.inner.copilot_harness",
-        "_resolve_provider_config",
-        _refuse_provider,
-        "fb7b6db7dfe20de3",
-        "refuse a Copilot model provider on Windows, which cannot mint its token",
-    )
-)
-register(
-    Patch(
-        "omnigent.onboarding.copilot_auth",
-        "copilot_selected_provider",
-        _no_selected_provider,
-        "76cff89ea7597550",
-        "report a selected Copilot model provider as unusable on Windows",
+        "omnigent.inner.copilot_executor",
+        "_mint_gateway_token",
+        _mint_token,
+        "baa20fc8fcf0a0a6",
+        "mint the Copilot provider bearer without sh/killpg on Windows",
     )
 )
 register(
