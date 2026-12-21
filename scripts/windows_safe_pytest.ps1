@@ -326,6 +326,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/e2e/test_fork_unattended_e2e.py',
     'tests/inner/test_fork_acp_assisted.py',
     'tests/inner/test_fork_copilot_assisted.py',
+    'tests/inner/test_fork_copilot_modes.py',
     'tests/server/test_peer_send_recovery.py',
     'tests/server/test_windows_runner_transport.py',
     'tests/stores/test_windows_workspace_sharers.py',

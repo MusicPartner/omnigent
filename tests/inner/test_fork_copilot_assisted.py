@@ -1,8 +1,10 @@
 """Copilot runtime permission modes and host policy boundaries."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from copilot.session_events import PermissionMode
 
 from omnigent.inner.copilot_executor import CopilotExecutor
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
@@ -11,6 +13,20 @@ from tests.inner.test_copilot_executor_hook import (
     _recording_evaluator,
     _shell_permission,
 )
+
+
+@pytest.fixture(autouse=True)
+def runtime_applies_the_requested_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake runtime reports the permission mode its session was created with."""
+
+    def rpc(self) -> SimpleNamespace:
+        mode = self._state["create_kwargs"][-1]["permissions"].get("mode") or "manual"
+        get_mode = AsyncMock(return_value=SimpleNamespace(mode=PermissionMode(mode)))
+        return SimpleNamespace(permissions=SimpleNamespace(get_mode=get_mode))
+
+    monkeypatch.setattr(
+        "tests.inner.test_copilot_executor._FakeSession.rpc", property(rpc), raising=False
+    )
 
 
 @pytest.mark.parametrize("mode", ["manual", "assisted", "allow-all"])
@@ -22,7 +38,7 @@ async def test_runtime_mode_and_escalation(monkeypatch: pytest.MonkeyPatch, mode
         _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
         options = state["create_kwargs"][0]
         permissions = options["permissions"]
-        assert permissions.get("mode") == (None if mode == "allow-all" else mode)
+        assert permissions["mode"] == mode
         executor._policy_evaluator = _recording_evaluator()
         card = AsyncMock(return_value=False)
         executor._elicitation_handler = card

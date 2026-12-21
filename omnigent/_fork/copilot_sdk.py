@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.copilot_modes import PERMISSION_MODES
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -279,7 +280,7 @@ async def _decide_permission(
     # person to approve (the SDK's ``approve_all`` refuses these too).
     if managed_approval:
         return PermissionDecisionReject(feedback="Managed approval required")
-    if self._permission_mode in {"manual", "assisted"}:
+    if action == "POLICY_ACTION_ASK" or self._permission_mode in PERMISSION_MODES:
         return PermissionDecisionReject(
             feedback="Copilot requested approval but no UI is available"
         )

@@ -793,12 +793,14 @@ class CopilotExecutor(Executor):
                 "hooks": {"handlers": {"on_pre_tool_use": self._pre_tool_use_hook}},
                 "inference": {"reasoning_effort": reasoning_effort or None},
             }
+            from omnigent._fork.copilot_modes import apply_session_options, verify_session_modes
+
             # Assisted runs before on_request. Keep that handler for runtime escalations.
-            if self._permission_mode in {"manual", "assisted"}:
-                session_options["permissions"]["mode"] = self._permission_mode
+            apply_session_options(self, session_options, cwd)
             if provider is not None:
                 session_options = _with_byok_provider(session_options, provider, model)
             session = await client.create_session(**session_options)
+            await verify_session_modes(self, session)
             if state.closed:
                 await _safe_stop(session)
                 await _safe_stop(client)
