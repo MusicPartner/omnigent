@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 import os
@@ -39,28 +40,37 @@ def enrolled() -> bool:
     return execution_mode() is not None
 
 
-def requested_permission(executor: CopilotExecutor) -> str | None:
+def applicable_permission(mode: str | None) -> str | None:
     """The permission mode to apply: allow-all only for an enrolled session, never from a spec."""
-    mode = executor._permission_mode
     if mode in ("manual", "assisted") or (mode == "allow-all" and enrolled()):
         return mode
     return None
 
 
-def _as_read(text: str) -> str:
-    """*text* as the CLI would read its start: NFKC, no format characters, no leading space."""
-    plain = unicodedata.normalize("NFKC", text)
-    return "".join(c for c in plain if unicodedata.category(c) != "Cf").lstrip().lower()
+# The CLI reads a slash command at the very start of a prompt, so only the start is checked.
+_HEAD_CHARS = 64
+
+
+def prompt_head(text: str) -> str:
+    """The start of *text* as the CLI reads it: no leading space or format characters, NFKC."""
+    start = 0
+    while start < len(text) and (
+        text[start].isspace() or unicodedata.category(text[start]) == "Cf"
+    ):
+        start += 1
+    head = unicodedata.normalize("NFKC", text[start : start + _HEAD_CHARS])
+    head = "".join(char for char in head if unicodedata.category(char) != "Cf")
+    return head.lstrip().lower()
 
 
 def starts_with_mode_command(text: str) -> bool:
     """Whether *text* starts with a slash command that changes the modes."""
-    return _as_read(text).startswith(MODE_COMMANDS)
+    return prompt_head(text).startswith(MODE_COMMANDS)
 
 
 def starts_with_slash(text: str) -> bool:
     """Whether *text* starts with any slash command."""
-    return _as_read(text).startswith("/")
+    return prompt_head(text).startswith("/")
 
 
 MODE_REFUSAL = (
@@ -72,19 +82,17 @@ MODE_REFUSAL = (
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncGenerator[ExecutorEvent, None]]:
-    """Refuse an SDK turn whose prompt starts with a mode-changing slash command."""
+    """Refuse a turn of an enrolled SDK session that starts with a mode-changing command."""
 
     @functools.wraps(original)
     async def run_turn(
         self: CopilotExecutor, messages: list, *args: Any, **kwargs: Any
     ) -> AsyncGenerator[ExecutorEvent, None]:
-        from omnigent.inner.copilot_executor import _build_copilot_prompt
+        from omnigent.inner.copilot_executor import _latest_user_text
         from omnigent.inner.executor import ExecutorError
 
-        if any(
-            starts_with_mode_command(_build_copilot_prompt(messages, is_first_turn=first))
-            for first in (True, False)
-        ):
+        # The system prompt travels apart from the prompt, so the latest user text starts it.
+        if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
             yield ExecutorError(message=MODE_REFUSAL)
             return
         turn = original(self, messages, *args, **kwargs)
@@ -104,10 +112,15 @@ def _deny(reason: str) -> dict[str, str]:
 def guard_hook(
     executor: CopilotExecutor, hook: Callable[[Any, Any], Awaitable[dict[str, str] | None]]
 ) -> Callable[[Any, Any], Awaitable[dict[str, str] | None]]:
-    """Answer a policy ASK in the hook: the runtime may approve a hook ``ask`` without a card."""
+    """Answer a policy ASK in the hook: the runtime may approve a hook ``ask`` without a card.
+
+    The whole call, policy evaluation included, is bounded: an abandoned card is a denial,
+    not a turn that waits for the policy's own 24 h limit.
+    """
+    from omnigent.inner import acp_copilot_policy_hook
     from omnigent.inner.copilot_tool_hook import hook_policy_input
 
-    async def guarded(hook_input: Any, invocation: Any) -> dict[str, str] | None:
+    async def decide(hook_input: Any, invocation: Any) -> dict[str, str] | None:
         decision = await hook(hook_input, invocation)
         if not decision or decision.get("permissionDecision") != "ask":
             return decision
@@ -115,12 +128,17 @@ def guard_hook(
         if reviewer is None:
             return _deny("Approval required, but no reviewer is available")
         name, arguments = hook_policy_input(hook_input["toolName"], hook_input.get("toolArgs"))
-        try:
-            approved = await reviewer(name, arguments)
-        except Exception:  # noqa: BLE001 - an unanswered card is a refusal
-            return _deny("The approval could not be asked")
         # The person approved this call, so the runtime's own review must not ask again.
-        return {"permissionDecision": "allow"} if approved else _deny("Denied via approval UI")
+        if await reviewer(name, arguments):
+            return {"permissionDecision": "allow"}
+        return _deny("Denied via approval UI")
+
+    async def guarded(hook_input: Any, invocation: Any) -> dict[str, str] | None:
+        try:
+            async with asyncio.timeout(acp_copilot_policy_hook.GATE_REVIEW_SECONDS):
+                return await decide(hook_input, invocation)
+        except Exception:  # noqa: BLE001 - a late or failed approval is a refusal
+            return _deny("The approval was not answered in time")
 
     return guarded
 
@@ -155,7 +173,7 @@ def apply_session_options(
     cwd: str,
 ) -> None:
     """Add the permission mode and, when enrolled, plan exit and shared agent profiles."""
-    mode = requested_permission(executor)
+    mode = applicable_permission(executor._permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
     execution = execution_mode()
@@ -190,7 +208,7 @@ async def verify_session_modes(executor: CopilotExecutor, session: Any) -> None:
     execution = execution_mode()
     if execution is None:
         return
-    requested = requested_permission(executor)
+    requested = applicable_permission(executor._permission_mode)
     if requested:
         await _require_applied(session, requested)
     from copilot.rpc import ModeSetRequest

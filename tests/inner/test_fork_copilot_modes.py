@@ -216,6 +216,32 @@ async def test_guarded_hook_asks_the_card_or_denies(action: str, reviewer, expec
         assert reviewer.await_count == (action == "ask")
 
 
+@pytest.mark.parametrize("failure", ["parked evaluation", "slow card"])
+async def test_an_abandoned_ask_is_denied_instead_of_stalling_the_turn(
+    failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner import acp_copilot_policy_hook
+
+    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 0.05)
+
+    async def never(*_args) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    inner = (
+        never
+        if failure == "parked evaluation"
+        else AsyncMock(
+            return_value={"permissionDecision": "ask", "permissionDecisionReason": "why"}
+        )
+    )
+    hook = modes.guard_hook(SimpleNamespace(_elicitation_handler=never), inner)
+    decision = await asyncio.wait_for(
+        hook({"toolName": "bash", "toolArgs": {"command": "pwd"}}, {}), timeout=2
+    )
+    assert decision["permissionDecision"] == "deny"
+
+
 async def test_parallel_cards_are_answered_independently() -> None:
     answers = {"first": True, "second": False}
 
@@ -283,13 +309,30 @@ async def test_policy_ask_without_a_card_is_rejected_in_every_mode(
         "/add-dir /",
     ],
 )
-async def test_a_turn_cannot_change_the_modes(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+async def test_a_turn_cannot_change_the_modes(
+    monkeypatch: pytest.MonkeyPatch, enrolled, text: str
+) -> None:
+    enrolled("agent")
     state = _install_fake_copilot(monkeypatch, [[]])
     executor = CopilotExecutor(github_token="fixture-token")
     try:
         events = [event async for event in executor.run_turn([_user(text)], [], "")]
         assert [type(e).__name__ for e in events] == ["ExecutorError"]
         assert state["create_kwargs"] == [] and state["sent"] == []
+    finally:
+        await executor.close()
+
+
+async def test_a_session_the_server_did_not_enrol_is_not_filtered(
+    monkeypatch: pytest.MonkeyPatch, enrolled
+) -> None:
+    """With the feature off the SDK session behaves as it did before."""
+    enrolled(None)
+    state = _install_fake_copilot(monkeypatch, [[]])
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [e async for e in executor.run_turn([_user("/permissions allow-all")], [], "")]
+        assert state["sent"] == ["/permissions allow-all"]
     finally:
         await executor.close()
 
@@ -393,5 +436,33 @@ async def test_session_that_did_not_get_allow_all_fails_to_start(
     try:
         events = [event async for event in executor.run_turn([_user("hi")], [], "")]
         assert any("applied the manual permission mode" in str(e) for e in events)
+    finally:
+        await executor.close()
+
+
+async def test_a_parked_policy_evaluation_does_not_stall_a_gated_session(
+    monkeypatch: pytest.MonkeyPatch, enrolled
+) -> None:
+    """Through the installed hook chain: the server parks an ASK until a person answers."""
+    from omnigent.inner import acp_copilot_policy_hook
+
+    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 0.05)
+    enrolled("agent")
+    state = _install_fake_copilot(monkeypatch, [[]])
+    installed_runtime(monkeypatch, runtime("assisted"))
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "assisted")
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
+
+        async def parked(_phase: str, _call: dict) -> SimpleNamespace:
+            await asyncio.Event().wait()
+
+        executor._policy_evaluator = parked
+        hook = state["create_kwargs"][0]["hooks"]["handlers"]["on_pre_tool_use"]
+        decision = await asyncio.wait_for(
+            hook(_hook_input("bash", {"command": "pwd"}), {}), timeout=2
+        )
+        assert decision["permissionDecision"] == "deny"
     finally:
         await executor.close()
