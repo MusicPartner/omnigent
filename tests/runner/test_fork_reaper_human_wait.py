@@ -128,10 +128,11 @@ async def test_codex_tracker_reports_pending_wait_until_it_finishes() -> None:
     assert not codex_forwarder.has_pending_elicitation("conv_wait")
 
 
-async def test_verdict_for_reaped_harness_is_logged_and_surfaced(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize("turn_in_flight", [True, False])
+async def test_verdict_for_reaped_harness_is_logged_and_fails_only_a_running_turn(
+    caplog: pytest.LogCaptureFixture, turn_in_flight: bool
 ) -> None:
-    """A verdict with no live harness warns and marks the session as needing attention."""
+    """A verdict with no live harness always warns, but only fails a turn still in flight."""
 
     class _ReapedManager:
         async def get_client(self, *_args: object, **_kwargs: object) -> httpx.AsyncClient:
@@ -143,6 +144,8 @@ async def test_verdict_for_reaped_harness_is_logged_and_surfaced(
         process_manager=cast(HarnessProcessManager, _ReapedManager()),
         server_client=NullServerClient(),  # type: ignore[arg-type]
     )
+    if turn_in_flight:
+        app.state.active_turns["conv_wait"] = None
     caplog.set_level("WARNING", logger="omnigent.runner.app")
     async with _runner_test_client(app) as http:
         resp = await http.post(
@@ -157,8 +160,11 @@ async def test_verdict_for_reaped_harness_is_logged_and_surfaced(
     )
 
     assert resp.status_code == 409
-    assert failed is not None
-    assert failed["error"]["code"] == "approval_verdict_undelivered"
+    if turn_in_flight:
+        assert failed is not None
+        assert failed["error"]["code"] == "approval_verdict_undelivered"
+    else:
+        assert failed is None
     assert any(
         "conv_wait" in record.getMessage() and "elicit_late" in record.getMessage()
         for record in caplog.records

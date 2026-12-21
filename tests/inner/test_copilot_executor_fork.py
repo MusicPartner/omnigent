@@ -210,9 +210,27 @@ async def test_session_close_mid_turn_is_logged_at_info_without_traceback(
     assert record.exc_info is None
 
 
-def test_send_bound_never_cuts_an_active_turn() -> None:
-    """The runtime ends wedged turns; Copilot's own wait must outlast its absolute ceiling."""
+async def test_send_bound_outlasts_an_overridden_turn_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Copilot's own wait follows the runtime's absolute ceiling, so it never cuts a turn first."""
     from omnigent.inner import copilot_executor
     from omnigent.runtime.harnesses import _scaffold
 
-    assert copilot_executor._SEND_TIMEOUT_S > _scaffold._TURN_ABSOLUTE_TIMEOUT_S
+    monkeypatch.setattr(_scaffold, "_TURN_ABSOLUTE_TIMEOUT_S", 123.0)
+    _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="done")]])
+    timeouts: list[float] = []
+    send = _FakeSession.send_and_wait
+
+    async def record_timeout(session, prompt, *, timeout, attachments=None):
+        timeouts.append(timeout)
+        return await send(session, prompt, timeout=timeout)
+
+    monkeypatch.setattr(_FakeSession, "send_and_wait", record_timeout)
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
+    finally:
+        await executor.close()
+
+    assert timeouts == [123.0 + copilot_executor._SEND_TIMEOUT_MARGIN_S]

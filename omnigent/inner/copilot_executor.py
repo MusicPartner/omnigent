@@ -76,6 +76,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
+from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
 
@@ -142,8 +143,9 @@ _AMBIENT_HOST = os.environ.get(COPILOT_HOST_ENV_VAR) or None
 # Upper bound (seconds) on one ``send_and_wait``. The SDK default is 60s, far
 # too short for an agentic turn (sub-agent dispatches, long tool calls). The
 # runtime's per-turn idle watchdog ends wedged turns and lets active ones run
-# (``runtime/harnesses/_scaffold.py``), so this bound must not cut an active turn.
-_SEND_TIMEOUT_S = 7 * 24 * 3600.0
+# (``runtime/harnesses/_scaffold.py``), so this bound is the runtime's absolute
+# turn ceiling plus a margin and never cuts an active turn.
+_SEND_TIMEOUT_MARGIN_S = 600.0
 
 
 # Bound on one run of the gateway's bearer-token command.
@@ -917,10 +919,11 @@ class CopilotExecutor(Executor):
             queue.put_nowait(event)
 
         unsubscribe = session.on(_on_event)
+        send_timeout_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S + _SEND_TIMEOUT_MARGIN_S
         send_task: asyncio.Task[Any] = asyncio.ensure_future(  # type: ignore[explicit-any]
-            session.send_and_wait(prompt, attachments=attachments, timeout=_SEND_TIMEOUT_S)
+            session.send_and_wait(prompt, attachments=attachments, timeout=send_timeout_s)
             if attachments
-            else session.send_and_wait(prompt, timeout=_SEND_TIMEOUT_S)
+            else session.send_and_wait(prompt, timeout=send_timeout_s)
         )
 
         response_text = ""

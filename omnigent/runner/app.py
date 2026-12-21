@@ -6001,6 +6001,9 @@ def create_runner_app(
             elicitation_id,
             extra={"session_id": conv_id},
         )
+        # A late click on an old card must not fail a turn that already finished.
+        if not _session_turn_running(conv_id):
+            return
         _publish_turn_status(
             conv_id,
             "failed",
