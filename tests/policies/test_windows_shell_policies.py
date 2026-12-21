@@ -578,8 +578,9 @@ def _strictest_verdict(tool: str, command: str) -> tuple[str, list[str]]:
         ("PowerShell", "$s='work'; $zip=Join-Path $s 'base.tar'; Remove-Item $zip", "ASK"),
         ("PowerShell", "$zip='base.tar'; Remove-Item -LiteralPath ${ZIP}", "ALLOW"),
         ("PowerShell", r"$p='C:\Windows'; Remove-Item -Recurse $p", "DENY"),
-        ("PowerShell", "git rev-parse HEAD @{u}", "ASK"),
-        ("PowerShell", "git rev-parse HEAD@{1}", "ASK"),
+        ("PowerShell", "git rev-parse HEAD @{u}", "ALLOW"),
+        ("PowerShell", "git rev-parse HEAD@{1}", "ALLOW"),
+        ("PowerShell", "git rev-parse HEAD @{u=1}", "ASK"),
         ("PowerShell", "git status $(Get-Ref)", "ASK"),
         ("PowerShell", 'gh pr comment --body "note $(Get-Note)"', "ASK"),
         ("PowerShell", 'Remove-Item "dir/$(Get-Name)"', "ASK"),
@@ -715,3 +716,98 @@ def test_analyze_command_keeps_subexpression_arguments_in_their_statement(
 def test_working_dir_policy_denies_a_subexpression_directory_change() -> None:
     for command in ("Set-Location (Join-Path $HOME 'x')", "cd $(Resolve-Path ..)"):
         assert _result(_CD(_event("PowerShell", command=command))) == "DENY"
+
+
+def _verdicts(tool: str, command: str, *, powershell_host: bool) -> tuple[str, str, str]:
+    event = _shell_call(tool, command, powershell_host=powershell_host)
+    return _result(_CD(event)), _result(_BLAST_ASK(event, {})), _result(_GITHUB(event))
+
+
+# pwsh 7.6 passes ``HEAD@{1}`` as ``HEAD@`` plus a script block that is not run, and a bare
+# ``@{u}`` is a parse error that runs nothing: none of these spellings executes anything.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git log @{u}..HEAD",
+        "git rev-parse @{upstream}",
+        "git rev-parse HEAD @{u}",
+        "git rev-parse HEAD@{1}",
+        "git stash show stash@{0}",
+        "git rev-parse HEAD @{push}",
+        "git diff @{-1}",
+        "git push origin @{u}",
+        "git push --force origin @{u}",
+        "git reset --soft @{u}",
+        "git reset --hard origin/main",
+        "git rev-parse HEAD '@{u}'",
+    ],
+)
+def test_git_revisions_get_the_same_verdicts_as_on_bash(command: str) -> None:
+    bash = _verdicts("Bash", command, powershell_host=False)
+    assert _verdicts("PowerShell", command, powershell_host=False) == bash
+    assert _verdicts("sys_os_shell", command, powershell_host=True) == bash
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["git reset --hard @{u}", "git reset --hard HEAD@{1}", "git reset @{upstream} --hard"],
+)
+def test_hard_reset_to_a_revision_asks_on_powershell_and_is_as_upstream_on_bash(
+    command: str,
+) -> None:
+    # Upstream does not see behind ``@{``: PowerShell keeps the ASK it had; Bash is unchanged.
+    for tool, host in (("PowerShell", False), ("sys_os_shell", True)):
+        assert _verdicts(tool, command, powershell_host=host)[1] == "ASK"
+    event = _shell_call("Bash", command, powershell_host=False)
+    upstream = getattr(blast_radius, patches._ORIGINAL_ATTR)()
+    assert _result(upstream(event, {})) == _verdicts("Bash", command, powershell_host=False)[1]
+
+
+@pytest.mark.parametrize("command", ["git rev-parse HEAD @{u=1}", "git rev-parse HEAD @{a=1}"])
+def test_a_hashtable_argument_is_not_a_revision(command: str) -> None:
+    assert _verdicts("PowerShell", command, powershell_host=False) == ("ASK", "ASK", "ASK")
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("$files = @(\n  'a.py'\n  'b.py'\n)\ngit add -- @files", ["git add -- a.py b.py"]),
+        ("$files = @('a.py'\n'b.py'); Remove-Item -LiteralPath $files", ["rm a.py b.py"]),
+        ("$files = @('a.py'\n$b); git add -- @files", None),
+    ],
+)
+def test_a_multi_line_literal_array_is_read_like_a_comma_list(
+    command: str, expected: list[str] | None
+) -> None:
+    analysis = analyze_command(command, powershell=True)
+    if expected is None:
+        assert analysis.unanalysable
+    else:
+        assert analysis.commands == expected
+        assert not analysis.unanalysable
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "sys_os_shell", "Bash"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo \u201c'\u201d ; Remove-Item -Recurse -Force src ; \u201c'\u201d",
+        'echo \u2018"\u2019 ; Remove-Item -Recurse -Force src ; \u2018"\u2019',
+        "echo \u201ex\u201d ; Remove-Item -Recurse -Force src",
+        "Remove-Item \u2013Recurse \u2014Force src",
+        "Remove-Item \u2015Recurse src",
+    ],
+)
+def test_typographic_quotes_and_dashes_are_read_like_powershell_does(
+    tool: str, command: str
+) -> None:
+    event = _shell_call(tool, command, powershell_host=tool == "sys_os_shell")
+    assert _result(_BLAST_ASK(event, {})) == "ASK"
+
+
+@pytest.mark.parametrize(
+    ("tool", "powershell_host"), [("PowerShell", False), ("sys_os_shell", True)]
+)
+def test_the_function_drive_asks(tool: str, powershell_host: bool) -> None:
+    event = _shell_call(tool, "Get-Item 'function:cd..'", powershell_host=powershell_host)
+    assert _result(_BLAST_ASK(event, {})) == "ASK"

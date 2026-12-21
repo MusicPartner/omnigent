@@ -99,6 +99,10 @@ _TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (re.compile(r"-workingdirectory\b", re.I), "-WorkingDirectory changes the working directory"),
     (
+        re.compile(r"(?<!\w)function:\w", re.I),
+        "the function: drive hands out script blocks (such as cd) that cannot be checked",
+    ),
+    (
         re.compile(r"\[\s*(?:system\.)?io\.(?:directory|file)\s*\]\s*::\s*delete", re.I),
         "a direct .NET delete cannot be analysed",
     ),
@@ -119,6 +123,11 @@ _RISKY_METHOD = re.compile(
 _FOREACH_VERBS = frozenset({"%", "foreach-object", "foreach"})
 # Commands whose arguments the policies read; a splatted or computed argument hides them.
 _ARGUMENT_GATED = frozenset({"git", "gh", "glab"}) | _REMOVE_VERBS
+# PowerShell reads these as quotes: ‘ ’ ‚ ‛ as ``'`` and “ ” „ as ``"``, and the en dash,
+# em dash and horizontal bar (U+2013..U+2015) as the ``-`` that starts a parameter.
+_TYPOGRAPHIC_PUNCTUATION = str.maketrans(
+    "\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u2013\u2014\u2015", "''''\"\"\"---"
+)
 # A cmd ``for`` loop variable, e.g. ``%d`` or ``%%d`` in a batch file.
 _CMD_LOOP_VARIABLE = re.compile(r"^%%?[A-Za-z]$")
 # cmd accepts switches glued to a built-in's name: ``rd/s/q``, ``del/f``.
@@ -135,8 +144,12 @@ _VARIABLE_HEAD = re.compile(_VARIABLE_REFERENCE)
 _SPLAT = re.compile(r"@[A-Za-z_]\w*")
 _PS_QUOTED_LITERAL = r"""(?:'(?:[^'$`]|'')*'|"(?:[^"$`]|"")*")"""
 _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
+# Inside ``@( )`` a line break separates elements like a comma does.
+_PS_LITERAL_ARRAY = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*(?:,|\r?\n)\s*{_PS_QUOTED_LITERAL})*"
+# A git revision suffix such as the ``{u}`` of ``@{u}..HEAD`` or ``{1}`` of ``HEAD@{1}``.
+_GIT_REVISION_SUFFIX = re.compile(r"\{(?:u|upstream|push|-?\d+)\}")
 _PS_LITERAL_ASSIGNMENT = re.compile(
-    rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_LIST}\s*\)|{_PS_LITERAL_LIST})"
+    rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_ARRAY}\s*\)|{_PS_LITERAL_LIST})"
     r"(?=[ \t]*(?:[;\r\n}]|$)|[ \t]+#)"
 )
 _PS_LITERAL_ELEMENT = re.compile(_PS_QUOTED_LITERAL)
@@ -326,6 +339,11 @@ def _expand_environment(match: re.Match[str]) -> str:
     return _ENVIRONMENT_PATHS.get(name, match.group(0))
 
 
+def normalize_punctuation(text: str) -> str:
+    """Spell the typographic quotes and dashes PowerShell reads as ASCII ones."""
+    return text.translate(_TYPOGRAPHIC_PUNCTUATION)
+
+
 def split_statements(text: str, *, escape: str) -> list[list[str]]:
     """Split a PowerShell / cmd command line into statements of unquoted tokens.
 
@@ -338,6 +356,8 @@ def split_statements(text: str, *, escape: str) -> list[list[str]]:
     :param escape: The dialect's escape character.
     :returns: One token list per non-empty statement.
     """
+    if escape == _POWERSHELL_ESCAPE:
+        text = normalize_punctuation(text)
     return [statement.tokens for statement in _split_with_pipes(text, escape=escape)]
 
 
@@ -493,9 +513,16 @@ def _split_with_pipes(
             in_word = receives_pipe = called = quoted_word = computed_word = False
         elif char == ")" and open_brackets:
             close_bracket()
+        elif char == "{" and word and word[-1].endswith("@") and not quoted_word:
+            literal = powershell and not computed_word
+            revision = _GIT_REVISION_SUFFIX.match(text, index) if literal else None
+            if revision is not None:
+                word.append(revision[0])  # ``@{u}``, ``HEAD@{1}``: git reads them, nothing runs
+                index = revision.end() - 1
+            else:
+                computed_word = True  # ``@{a=1}`` is a hashtable, not a literal revision
+                flush_statement()
         elif char in _UNQUOTED_BREAKS:
-            if char == "{" and word and word[-1].endswith("@") and not quoted_word:
-                computed_word = True  # ``@{u}`` and ``HEAD@{1}`` are not literal revisions.
             if char == "(":
                 open_brackets.append(None)
             if char == "(" and word == ["$"]:
@@ -599,6 +626,8 @@ def _analyze_text(
     if depth > _MAX_NESTING:
         analysis.unanalysable.append("the command nests shells too deeply")
         return
+    if escape == _POWERSHELL_ESCAPE:
+        text = normalize_punctuation(text)
     # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
     powershell = emit_all and escape == _POWERSHELL_ESCAPE
     if escape == _CMD_ESCAPE or powershell:
