@@ -24,7 +24,7 @@ EXECUTION_MODES = ("agent", "plan", "autopilot")
 # Set at spawn for a session enrolled in the modes; absent for every other session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
 # Slash commands that change what a session may do; a turn must not start with one.
-MODE_COMMANDS = ("/permissions", "/allow-all", "/yolo", "/autopilot", "/add-dir")
+MODE_COMMANDS = ("/permissions", "/allow-all", "/yolo", "/autopilot", "/add-dir", "/fleet")
 # The SDK calls "agent" interactive.
 _SDK_EXECUTION = {"agent": "interactive", "plan": "plan", "autopilot": "autopilot"}
 

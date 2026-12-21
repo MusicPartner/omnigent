@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omnigent._fork import patches
+from omnigent._fork.copilot_acp_effort import _Effort
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
@@ -112,7 +113,7 @@ class FakeCopilot:
             text = SHOWN[self.policy] if self.shown is None else self.shown
         for update in (
             {"sessionUpdate": "agent_message_chunk", "content": {"text": text}},
-            {"sessionUpdate": "config_option_update"},
+            {"sessionUpdate": "available_commands_update"},
         ):
             self.ex._queue.put_nowait({"method": "session/update", "params": {"update": update}})
         return {"result": {"stopReason": "end_turn"}}
@@ -298,6 +299,15 @@ def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
+mode_now = MODE + "agent"
+locked = refuse = False
+
+def mode_update(sid):
+    update = {"sessionUpdate": "config_option_update",
+              "configOptions": [{"id": "mode", "currentValue": mode_now}]}
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": sid, "update": update}})
+
 def chunk(sid, text):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
         "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
@@ -312,8 +322,15 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "s1", "configOptions": [
             {"id": "mode", "currentValue": MODE + "agent"}]}})
     elif method == "session/set_config_option":
+        log.write(json.dumps("set:" + params["value"]) + "\n")
+        log.flush()
+        if refuse:
+            send({"jsonrpc": "2.0", "id": mid, "error": {"message": "refused"}})
+            continue
+        if not locked:
+            mode_now = params["value"]
         send({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": [
-            {"id": "mode", "currentValue": params["value"]}]}})
+            {"id": "mode", "currentValue": mode_now}]}})
     elif method == "session/prompt":
         sid, text = params["sessionId"], params["prompt"][0]["text"]
         log.write(json.dumps(text) + "\n")
@@ -326,17 +343,29 @@ for line in sys.stdin:
         elif text.startswith("/compact"):
             policy = "Allow All"
             chunk(sid, "compacted")
-        elif text.startswith("/fleet"):
-            update = {"sessionUpdate": "config_option_update",
-                      "configOptions": [{"id": "mode", "currentValue": MODE + "autopilot"}]}
-            send({"jsonrpc": "2.0", "method": "session/update",
-                  "params": {"sessionId": sid, "update": update}})
-            chunk(sid, "fleet started")
+        elif text.startswith("/delegate"):
+            mode_now = MODE + "autopilot"
+            mode_update(sid)
+            chunk(sid, "delegated")
+        elif text.startswith("/late"):
+            mode_now = MODE + "autopilot"
+            chunk(sid, "late")
+        elif text.startswith("/silent"):
+            mode_now, locked = MODE + "autopilot", True
+            chunk(sid, "silent")
+        elif text.startswith("/mute"):
+            mode_now, refuse = MODE + "autopilot", True
+            chunk(sid, "mute")
+        elif text.startswith("/echo"):
+            mode_update(sid)
+            chunk(sid, "echo")
         elif text.startswith("/context"):
             chunk(sid, "context")
         else:
             chunk(sid, "ok")
         send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        if text.startswith("/late"):
+            mode_update(sid)
 """
 
 
@@ -363,6 +392,8 @@ async def copilot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         command = f'"{sys.executable}" "{script}" "{prompts}"'
         ex = AcpExecutor(AcpAgentConfig(command=command, permission_mode=mode))
         ex._policy_evaluator = AsyncMock()
+        # The scripted process is not named copilot, which is how the effort state is enabled.
+        ex._copilot_effort = _Effort()
         created.append(ex)
         return ex, prompts
 
@@ -389,6 +420,7 @@ async def turn(ex: AcpExecutor, text: object, system: str = "") -> list:
         ("\u200b\u2060/yolo", ""),
         ("／autopilot on", ""),
         ("/add-dir /", ""),
+        ("/fleet start", ""),
         ([{"type": "input_text", "text": "/allow-all on"}], ""),
         # The agent spec's instructions are the start of the first prompt.
         ("hello", "/yolo be fast"),
@@ -438,13 +470,6 @@ async def test_ordinary_turns_run_without_a_second_check(copilot, text: str) -> 
     events = await turn(ex, text)
     assert type(events[-1]).__name__ == "TurnComplete"
     assert sent(prompts)[2:] == [text]
-
-
-async def test_a_slash_turn_that_leaves_the_modes_alone_is_checked_and_completes(copilot) -> None:
-    ex, prompts = copilot()
-    events = await turn(ex, "/context")
-    assert type(events[-1]).__name__ == "TurnComplete"
-    assert sent(prompts)[2:] == ["/context", "/permissions show"]
 
 
 async def test_a_slash_turn_that_changes_the_mode_stops_the_session(copilot) -> None:
@@ -714,8 +739,17 @@ async def test_a_spec_manual_session_has_no_version_floor(
     checked.assert_not_called()
 
 
-@pytest.mark.parametrize("command", ["/fleet", "/compact"])
-async def test_a_slash_turn_that_leaves_the_execution_mode_stops_the_session(
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/compact",  # the permissions change
+        "/delegate",  # the CLI reports autopilot during the turn
+        "/late",  # the report arrives after the prompt's reply
+        "/silent",  # no report, and asking again keeps autopilot
+        "/mute",  # no report, and asking again gets an error
+    ],
+)
+async def test_a_slash_turn_that_leaves_the_modes_stops_the_session(
     copilot, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
@@ -726,14 +760,25 @@ async def test_a_slash_turn_that_leaves_the_execution_mode_stops_the_session(
     assert "changed the modes" in events[-1].message
 
 
-async def test_a_slash_turn_that_keeps_the_execution_mode_completes(
+async def test_a_slash_turn_without_a_report_asks_the_mode_once(
     copilot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
     ex, prompts = copilot()
     events = await turn(ex, "/context")
     assert type(events[-1]).__name__ == "TurnComplete"
-    assert sent(prompts)[-2:] == ["/context", "/permissions show"]
+    # The question after the command follows the start-up change to plan.
+    assert sent(prompts)[-3:] == ["/context", "/permissions show", f"set:{MODE_URL}plan"]
+
+
+async def test_a_report_that_names_the_mode_needs_no_question(
+    copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    ex, prompts = copilot()
+    events = await turn(ex, "/echo")
+    assert type(events[-1]).__name__ == "TurnComplete"
+    assert sent(prompts)[-2:] == ["/echo", "/permissions show"]
 
 
 def plan_exit_params() -> dict:

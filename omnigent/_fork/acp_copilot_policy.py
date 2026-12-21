@@ -133,20 +133,3 @@ register(
         "refuse a Copilot prompt that starts with a command that changes the session's modes",
     )
 )
-
-
-def _session_update(original: Any, module: Any) -> Any:
-    from omnigent.inner import acp_assisted
-
-    return acp_assisted.wrap_session_update(original)
-
-
-register(
-    Patch(
-        _EXECUTOR,
-        "AcpExecutor._handle_session_update",
-        _session_update,
-        "85560ab3711b18e6",
-        "know which execution mode the Copilot CLI is in",
-    )
-)

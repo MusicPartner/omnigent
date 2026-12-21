@@ -307,6 +307,7 @@ async def test_policy_ask_without_a_card_is_rejected_in_every_mode(
         "\u200b\u2060/yolo",
         "／autopilot on",
         "/add-dir /",
+        "/fleet start",
     ],
 )
 async def test_a_turn_cannot_change_the_modes(

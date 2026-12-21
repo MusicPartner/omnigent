@@ -213,8 +213,11 @@ async def _command_reply(executor: Any, original: Callable, session_id: str, com
     while not executor._queue.empty():
         message = executor._queue.get_nowait()
         update = (message.get("params") or {}).get("update") or {}
-        if update.get("sessionUpdate") == "agent_message_chunk":
+        kind = update.get("sessionUpdate")
+        if kind == "agent_message_chunk":
             text.append((update.get("content") or {}).get("text") or "")
+        elif kind == "config_option_update":
+            executor._note_config_options(update.get("configOptions"))
         else:
             others.append(message)
     for message in others:
@@ -234,6 +237,16 @@ async def _require_confirmed(
         )
 
 
+async def _select_mode(executor: Any, call: Callable, session_id: str, value: str) -> list[dict]:
+    """Send the ``mode`` option and return the options the CLI answers with; none on an error."""
+    change = await call(
+        executor,
+        "session/set_config_option",
+        {"sessionId": session_id, "configId": "mode", "value": value},
+    )
+    return change.get("result", {}).get("configOptions") or []
+
+
 async def _set_execution(
     executor: Any, original: Callable, result: dict, mode: str, execution: str
 ) -> None:
@@ -248,14 +261,10 @@ async def _set_execution(
         {},
     )
     if option.get("currentValue") != value:
-        change = await original(
-            executor,
-            "session/set_config_option",
-            {"sessionId": result["sessionId"], "configId": "mode", "value": value},
-        )
-        options = change.get("result", {}).get("configOptions") or []
+        options = await _select_mode(executor, original, result["sessionId"], value)
         if not any(o.get("id") == "mode" and o.get("currentValue") == value for o in options):
             raise HookUnavailableError(f"Copilot ACP did not confirm the {execution} mode.")
+        result["configOptions"] = options
     if execution != "agent":
         # Autopilot is described as enabling allow-all, so read the permissions again.
         await _require_confirmed(executor, original, result["sessionId"], mode)
@@ -273,7 +282,6 @@ def wrap_rpc(original: Callable) -> Callable:
         )
         if execution := execution_mode():
             await _set_execution(self, original, result, mode, execution)
-            self._copilot_mode_value = f"{_ACP_MODE_PREFIX}{execution}"
         logger.info(
             "copilot acp session %s runs with %s permissions and %s mode",
             result["sessionId"],
@@ -306,6 +314,8 @@ def wrap_send(original: Callable) -> Callable:
             if starts_with_mode_command(text):
                 raise ModeCommandRefused
             self._copilot_slash_turn = starts_with_slash(text)
+            # Only a report made after this command shows where the CLI is now.
+            self._copilot_mode_value = None
         await original(self, msg)
 
     return send
@@ -315,30 +325,34 @@ async def _call_rpc(executor: Any, method: str, params: dict) -> dict:
     return await executor._rpc(method, params)
 
 
+def note_mode(executor: Any, options: list) -> None:
+    """Keep the execution mode the CLI last reported, whichever path brought the report."""
+    for option in options:
+        if isinstance(option, dict) and option.get("id") == "mode":
+            executor._copilot_mode_value = option.get("currentValue")
+
+
+async def _require_execution(executor: Any, execution: str) -> None:
+    """Stop unless the CLI is in *execution* mode: by its last report, else by asking it."""
+    expected = f"{_ACP_MODE_PREFIX}{execution}"
+    if getattr(executor, "_copilot_mode_value", None) is None:
+        # No report followed the slash command, so ask: the answer must name the mode.
+        options = await _select_mode(executor, _call_rpc, executor._session_id, expected)
+        if options:
+            executor._note_config_options(options)
+    if getattr(executor, "_copilot_mode_value", None) != expected:
+        raise HookUnavailableError(f"Copilot ACP is not in the {execution} mode any more.")
+
+
 async def _require_unchanged(executor: Any) -> None:
     """Stop when a slash command moved the session out of its permission or execution mode."""
     mode = applied(executor)
     if mode is None:
         return
-    execution = execution_mode()
-    expected = f"{_ACP_MODE_PREFIX}{execution}"
-    if execution and getattr(executor, "_copilot_mode_value", expected) != expected:
-        raise HookUnavailableError(f"Copilot ACP left the {execution} mode.")
+    # This also reads reports that arrived after the command's reply.
     await _require_confirmed(executor, _call_rpc, executor._session_id, mode)
-
-
-def wrap_session_update(original: Callable) -> Callable:
-    """Keep the execution mode the CLI last reported."""
-
-    @functools.wraps(original)
-    def update(self: Any, update: dict) -> list:
-        if update.get("sessionUpdate") == "config_option_update":
-            for option in update.get("configOptions") or []:
-                if isinstance(option, dict) and option.get("id") == "mode":
-                    self._copilot_mode_value = option.get("currentValue")
-        return original(self, update)
-
-    return update
+    if execution := execution_mode():
+        await _require_execution(executor, execution)
 
 
 def wrap_run_turn(
@@ -358,7 +372,7 @@ def wrap_run_turn(
                 if isinstance(event, TurnComplete) and self._copilot_slash_turn:
                     try:
                         await _require_unchanged(self)
-                    except HookUnavailableError as exc:
+                    except (HookUnavailableError, TimeoutError) as exc:
                         # The next turn starts a fresh process in the requested modes.
                         await self.close()
                         yield ExecutorError(message=f"A slash command changed the modes: {exc}")
