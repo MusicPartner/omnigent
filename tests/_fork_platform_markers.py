@@ -5554,3 +5554,24 @@ MARKER_ENTRIES = (
         )
     ),
 )
+
+
+@pytest.fixture(autouse=True)
+def _copilot_sdk_readiness_follows_stubbed_cli(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make the fork's Copilot SDK checks follow the readiness tests' stubbed CLI lookup.
+
+    Those tests declare which CLIs are installed through ``shutil.which``; the fork's SDK
+    checks read the installed package and runtime cache instead, so the verdict would
+    depend on the machine.
+    """
+    if request.node.nodeid.split("::")[0] != "tests/onboarding/test_harness_readiness.py":
+        return
+    from omnigent.onboarding import copilot_auth, fork_copilot_install
+
+    def cli_installed() -> bool:
+        return shutil.which("copilot") is not None
+
+    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", cli_installed)
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", cli_installed)
