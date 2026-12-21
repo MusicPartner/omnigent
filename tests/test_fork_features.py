@@ -178,8 +178,8 @@ def test_imported_names_resolve_relative_imports(tmp_path: Path, monkeypatch) ->
     assert {"pkg.sub.sibling", "pkg.other.thing", "os"} <= _imported_names("pkg/sub/mod.py")
 
 
-def test_report_undeclared_cross_feature_imports() -> None:
-    """Report only; each feature's edges become blocking once its dependencies are declared."""
+@cache
+def _undeclared_edges() -> dict[tuple[str, str], list[tuple[str, str]]]:
     paths = {
         path.removesuffix(".py").replace("/", ".").removesuffix(".__init__"): path
         for path in _repo_files()
@@ -188,7 +188,21 @@ def test_report_undeclared_cross_feature_imports() -> None:
     owned = {module: _owners(path)[0] for module, path in paths.items()}
     imports = {module: _imported_names(path) for module, path in paths.items()}
     depends = {feature.id: feature.depends for feature in FEATURES}
-    edges = _cross_feature_edges(owned, imports, depends)
+    return _cross_feature_edges(owned, imports, depends)
+
+
+def test_central_settings_framework_imports_only_the_windows_file_helper() -> None:
+    """Features register their settings with the framework; it imports none of them.
+
+    The state file's retry on a Windows sharing violation is the one recorded exception.
+    """
+    imported = {target for (source, target) in _undeclared_edges() if source == "central_settings"}
+    assert imported <= {"windows"}
+
+
+def test_report_undeclared_cross_feature_imports() -> None:
+    """Report only; each feature's edges become blocking once its dependencies are declared."""
+    edges = _undeclared_edges()
     if not edges:
         return
     summary = "\n".join(

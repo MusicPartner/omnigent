@@ -156,6 +156,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/copilot_tool_hook.py",
             "omnigent/server/fork_acp_policy_host_gate.py",
         ),
+        depends=("central_settings",),
     ),
     ForkFeature(
         id="host_discovery",
@@ -194,6 +195,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/runner/git_providers/azure_devops_mcp.py",
             "web/src/components/scheduled/azureDevOpsTrigger*",
         ),
+        depends=("central_settings",),
     ),
     ForkFeature(
         id="central_settings",
@@ -220,6 +222,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/outbound_privacy.py",
             "web/src/lib/outboundPrivacy*",
         ),
+        depends=("central_settings",),
     ),
     ForkFeature(
         id="secrets",
@@ -237,6 +240,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/server/fork_request_secret.py",
             "web/src/components/blocks/ElicitationSchemaForm.secret.test.ts",
         ),
+        depends=("central_settings",),
     ),
     ForkFeature(
         id="harness_versions",
@@ -371,6 +375,5 @@ MIXED_TOPICS: dict[str, tuple[str, ...]] = {
     "omnigent._fork.harness_startup_copilot": ("host_discovery", "policy_parity"),
     "omnigent._fork.host_frames": ("copilot",),
     "omnigent._fork.server_sessions": ("windows", "azure_devops", "policy_parity"),
-    "omnigent._fork.server_runner_settings": ("policy_parity",),
     "omnigent._fork.process_logging_quiet_http": ("windows",),
 }

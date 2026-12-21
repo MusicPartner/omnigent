@@ -159,12 +159,6 @@ def advertise_capability(capabilities: list[str]) -> list[str]:
     return capabilities
 
 
-def _send_text(original: Any, module: Any) -> Any:
-    from omnigent.server import fork_acp_policy_host_gate
-
-    return fork_acp_policy_host_gate.wrap_send_text(original)
-
-
 register(
     Patch(
         "omnigent.host.frames",
@@ -181,14 +175,5 @@ register(
         _decode_launch_runner,
         "d218fa735252885a",
         "keep the server's runner settings from a launch-runner frame for its runner",
-    )
-)
-register(
-    Patch(
-        "omnigent.server.host_registry",
-        "HostRegistry.send_text",
-        _send_text,
-        "3d448b427d86cc64",
-        "refuse ACP launches to hosts that cannot apply the server's acp_policy.all_tools",
     )
 )

@@ -26,6 +26,12 @@ def _assisted(wrapper: str) -> Any:
     return apply
 
 
+def _send_text(original: Any, module: Any) -> Any:
+    from omnigent.server import fork_acp_policy_host_gate
+
+    return fork_acp_policy_host_gate.wrap_send_text(original)
+
+
 register(
     Patch(
         _EXECUTOR,
@@ -134,6 +140,15 @@ register(
         _send,
         "24dc9311bc6bca1b",
         "refuse a Copilot prompt that starts with a command that changes the session's modes",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.host_registry",
+        "HostRegistry.send_text",
+        _send_text,
+        "3d448b427d86cc64",
+        "refuse ACP launches to hosts that cannot apply the server's acp_policy.all_tools",
     )
 )
 registry.register(
