@@ -90,6 +90,7 @@ async def test_unattended_review(
     policy.raise_for_status()
     gate = AsyncMock(return_value=False)
     stream = Mock()
+    stream.has_subscribers.return_value = False
     monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
     monkeypatch.setattr(helpers, "session_stream", stream)
     if mode in (None, "manual"):
@@ -259,16 +260,31 @@ async def test_execution_mode_is_refused_outside_copilot(
 def test_runner_start_drops_the_modes_once_the_flag_is_off(
     monkeypatch: pytest.MonkeyPatch, enabled: bool
 ) -> None:
-    @dataclasses.dataclass
-    class Session:
-        labels: dict[str, str]
+    """Through the installed patch chain and the real init-payload builder."""
+    from omnigent._fork import patches
+    from omnigent.entities import Conversation
+
+    patches.install()
+    from omnigent.runner.session_init_protocol import (
+        SESSION_INIT_PAYLOAD_KEY,
+        build_runner_session_init_payload,
+    )
 
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
     monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
     labels = {LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan", "keep": "me"}
-    sent = unattended.wrap_session_init_payload(lambda session: session.labels)(Session(labels))
+    session = Conversation(
+        id="conv_1",
+        created_at=1,
+        updated_at=1,
+        root_conversation_id="conv_1",
+        agent_id="agent_1",
+        labels=labels,
+    )
+    payload = build_runner_session_init_payload(session, server_version="1.0")
+    sent = payload[SESSION_INIT_PAYLOAD_KEY]["snapshot"]["labels"]
     assert sent == (labels if enabled else {LABEL: "copilot", "keep": "me"})
-    assert MODE in labels
+    assert session.labels == labels
 
 
 def test_a_failing_flag_provider_reads_as_off(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -284,3 +300,44 @@ def test_outside_a_server_the_modes_are_kept(monkeypatch: pytest.MonkeyPatch) ->
     labels = {MODE: "allow-all"}
     wrapped = unattended.wrap_session_init_payload(lambda session: session)
     assert wrapped(dataclasses.make_dataclass("S", ["labels"])(labels)).labels == labels
+
+
+@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli", "claude-sdk"])
+@pytest.mark.parametrize("watched", [True, False])
+async def test_only_copilot_asks_a_person_who_is_watching(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+    watched: bool,
+) -> None:
+    client = policy_client
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    created = await client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "assisted"}
+    )
+    path = f"/v1/sessions/{created.raise_for_status().json()['id']}/policies"
+    policy = await client.post(
+        path,
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
+            "factory_params": {"gate_pushes": True},
+        },
+    )
+    policy.raise_for_status()
+    gate = AsyncMock(return_value=False)
+    stream = Mock()
+    stream.has_subscribers.return_value = watched
+    monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
+    monkeypatch.setattr(helpers, "session_stream", stream)
+    await client.post(
+        f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
+    )
+    assert bool(gate.await_count) is (watched and harness in COPILOT)

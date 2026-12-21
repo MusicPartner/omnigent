@@ -153,7 +153,7 @@ def wrap_session_init_payload(original: Callable[..., Any]) -> Callable[..., Any
 
     @functools.wraps(original)
     def build(conversation: Conversation, **kwargs: Any) -> Any:
-        if _modes_off() and {MODE, EXECUTION} & conversation.labels.keys():
+        if {MODE, EXECUTION} & conversation.labels.keys() and _modes_off():
             labels = {k: v for k, v in conversation.labels.items() if k not in (MODE, EXECUTION)}
             conversation = dataclasses.replace(conversation, labels=labels)
         return original(conversation, **kwargs)
@@ -190,6 +190,10 @@ def reject_ask(
     if permission_mode not in ("auto", "assisted", "approve-for-me"):
         return None
     from omnigent.server.routes._sessions.helpers import session_stream
+
+    # A Copilot session with a person watching shows the card; only an unwatched one rejects.
+    if harness in COPILOT and session_stream.has_subscribers(session.id):
+        return None
 
     session_id = session.id
 

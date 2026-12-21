@@ -170,6 +170,7 @@ export {
 } from "@/lib/sandboxRepositories";
 import { SandboxRepositoryPicker } from "./SandboxRepositoryPicker";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { CopilotPermissionPickers } from "./CopilotPermissionPickers";
 import { useCopilotPermission } from "./useCopilotPermission";
 import { HarnessFixDialog } from "@/pages/settings/HarnessFixDialog";
 import { applyHarnessFixResult, harnessFixMode, harnessStatus } from "@/lib/harnessFix";
@@ -8423,22 +8424,11 @@ function NewChatLandingContent({
                           testId="new-chat-landing-permission-loading"
                         />
                       ) : copilotPermission ? (
-                        <>
-                          <ComposerPermissionPicker
-                            {...copilotPermission.picker}
-                            loading={pickerLoading}
-                            interactiveWhileLoading={interactiveWhileLoading}
-                            testIdPrefix="new-chat-landing"
-                          />
-                          {copilotPermission.executionPicker && (
-                            <ComposerPermissionPicker
-                              {...copilotPermission.executionPicker}
-                              loading={pickerLoading}
-                              interactiveWhileLoading={interactiveWhileLoading}
-                              testIdPrefix="new-chat-landing-execution"
-                            />
-                          )}
-                        </>
+                        <CopilotPermissionPickers
+                          permission={copilotPermission}
+                          loading={pickerLoading}
+                          interactiveWhileLoading={interactiveWhileLoading}
+                        />
                       ) : visiblePermissionRow ? (
                         <ComposerPermissionPicker
                           label={visiblePermissionRow.label}
