@@ -2419,12 +2419,34 @@ class _PendingCodexElicitation:
     :param request_id: Codex JSON-RPC request id, e.g. ``12``.
     :param elicitation_id: Omnigent elicitation id, e.g.
         ``"elicit_codex_abc123"``.
+    :param session_id: Omnigent conversation id the hook wait posts on, e.g.
+        ``"conv_abc123"``.
     """
 
     thread_id: str | None
     turn_id: str | None
     request_id: int | str
     elicitation_id: str
+    session_id: str
+
+
+# Every live tracker, so the runner can ask whether a session is parked on a
+# Codex approval without holding the forwarder's per-thread state.
+_ELICITATION_TRACKERS: weakref.WeakSet[_CodexElicitationTaskTracker] = weakref.WeakSet()
+
+
+def has_pending_elicitation(session_id: str) -> bool:
+    """
+    Whether a Codex approval or question for *session_id* still awaits its verdict.
+
+    :param session_id: Omnigent conversation id, e.g. ``"conv_abc123"``.
+    :returns: ``True`` while any tracker holds an unanswered hook wait for it.
+    """
+    return any(
+        pending.session_id == session_id
+        for tracker in list(_ELICITATION_TRACKERS)
+        for pending in list(tracker._pending.values())
+    )
 
 
 class _CodexElicitationTaskTracker:
@@ -2451,6 +2473,7 @@ class _CodexElicitationTaskTracker:
         self._unanswered_async_questions: dict[str, asyncio.Task[None]] = {}
         # Whether ``GET /v1/info`` advertised async question cards; ``None`` until read.
         self._server_shows_async_question_cards: bool | None = None
+        _ELICITATION_TRACKERS.add(self)
 
     def start(
         self,
@@ -2495,6 +2518,7 @@ class _CodexElicitationTaskTracker:
                 method,
                 request_id,
             ),
+            session_id=session_id,
         )
         task.add_done_callback(self._discard_done)
 
@@ -2534,6 +2558,7 @@ class _CodexElicitationTaskTracker:
                     _CODEX_TOOL_REQUEST_USER_INPUT_METHOD,
                     question.request_id,
                 ),
+                session_id=session_id,
             )
             self._unanswered_async_questions[question.key] = task
             task.add_done_callback(self._discard_done)
