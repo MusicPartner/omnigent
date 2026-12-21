@@ -135,8 +135,12 @@ _VARIABLE_HEAD = re.compile(_VARIABLE_REFERENCE)
 _SPLAT = re.compile(r"@[A-Za-z_]\w*")
 _PS_QUOTED_LITERAL = r"""(?:'(?:[^'$`]|'')*'|"(?:[^"$`]|"")*")"""
 _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
+# Inside ``@( )`` a line break separates elements like a comma does.
+_PS_LITERAL_ARRAY = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*(?:,|\r?\n)\s*{_PS_QUOTED_LITERAL})*"
+# A git revision suffix such as the ``{u}`` of ``@{u}..HEAD`` or ``{1}`` of ``HEAD@{1}``.
+_GIT_REVISION_SUFFIX = re.compile(r"\{(?:u|upstream|push|-?\d+)\}")
 _PS_LITERAL_ASSIGNMENT = re.compile(
-    rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_LIST}\s*\)|{_PS_LITERAL_LIST})"
+    rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_ARRAY}\s*\)|{_PS_LITERAL_LIST})"
     r"(?=[ \t]*(?:[;\r\n}]|$)|[ \t]+#)"
 )
 _PS_LITERAL_ELEMENT = re.compile(_PS_QUOTED_LITERAL)
@@ -471,6 +475,18 @@ def _split_with_pipes(
         elif char == "{" and word and word[-1] == "$":
             word.append(char)
             in_braced_variable = True
+        elif (
+            char == "{"
+            and powershell
+            and word
+            and word[-1].endswith("@")
+            and not (quoted_word or computed_word)
+            and (revision := _GIT_REVISION_SUFFIX.match(text, index))
+        ):
+            word.append(
+                revision[0]
+            )  # ``@{u}``, ``HEAD@{1}``: git reads them, PowerShell runs nothing
+            index = revision.end() - 1
         elif char == "}" and in_braced_variable:
             word.append(char)
             in_braced_variable = False

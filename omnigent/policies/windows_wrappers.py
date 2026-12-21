@@ -29,6 +29,7 @@ from omnigent.policies.windows_shell import (
     to_posix_path,
     uses_powershell_syntax,
 )
+from omnigent.policies.windows_shell_reads import mask_read_only_substitutions
 from omnigent.policies.windows_shell_writes import shell_write_targets
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,21 @@ def shell_command(arguments: Mapping[str, Any]) -> str | list[str] | None:  # ty
         if isinstance(value, list) and value and all(isinstance(part, str) for part in value):
             return value
     return None
+
+
+def _with_command(
+    event: _Event,
+    arguments: dict[str, Any],  # type: ignore[explicit-any]
+    command: str | list[str],
+    replacement: str | list[str],
+) -> _Event:
+    """Return *event* with the shell *command* in its *arguments* replaced."""
+    if replacement is command:
+        return event
+    replaced = {
+        key: replacement if value is command else value for key, value in arguments.items()
+    }
+    return _derived_event(event, event["data"]["name"], replaced)
 
 
 def patch_paths(arguments: Mapping[str, Any]) -> list[str]:  # type: ignore[explicit-any]
@@ -203,20 +219,26 @@ def _shell_evaluator(
 
     @functools.wraps(evaluator)
     def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
-        verdict = evaluator(event, *rest)
         call = _tool_call(event)
         if call is None or call[0] not in SHELL_TOOLS | WINDOWS_SHELL_TOOLS:
-            return verdict
+            return evaluator(event, *rest)
         tool_name = _gated_tool_name(call[0], gated_tools)
         command = shell_command(call[1])
         if tool_name is None or command is None:
-            return verdict
+            return evaluator(event, *rest)
         dialect = os_shell_dialect(event) if call[0] == OS_SHELL_TOOL else None
         powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or dialect is True
+        # The policies refuse a bash substitution; a read-only PowerShell one is judged as a word.
+        masked = (
+            mask_read_only_substitutions(command)
+            if powershell and isinstance(command, str)
+            else command
+        )
+        verdict = evaluator(_with_command(event, call[1], command, masked), *rest)
 
         def analyze(as_powershell: bool) -> ShellAnalysis:
             return analyze_command(
-                command,
+                masked,
                 powershell=as_powershell,
                 skip_path_heads=defer_path_heads and not as_powershell,
                 strip_prefixes=strip_prefixes,
