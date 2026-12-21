@@ -13,7 +13,14 @@ from typing import Any
 import pytest
 
 from omnigent._fork import outbound_privacy, patches
-from omnigent.runtime.launch_contributions import wrap_build_spawn_env
+from omnigent.runtime.launch_contributions import (
+    LaunchRequest,
+    LaunchStage,
+    wrap_build_spawn_env,
+    wrap_codex_app_server_argv,
+    wrap_codex_provider_config,
+    wrap_codex_sdk_spawn,
+)
 from omnigent.server.feature_flags import FEATURES_ENV_VAR, Feature, resolve_feature_flags
 
 patches.install()
@@ -178,9 +185,7 @@ def test_claude_privacy_env_keeps_the_windows_powershell_tool_default(
         monkeypatch.delenv("CLAUDE_CODE_USE_POWERSHELL_TOOL", raising=False)
     else:
         monkeypatch.setenv("CLAUDE_CODE_USE_POWERSHELL_TOOL", process_env)
-    env = dict(child_env)
-
-    outbound_privacy.add_claude_privacy_env(env)
+    env = {**child_env, **outbound_privacy.claude_privacy_env(child_env)}
 
     assert env.get("CLAUDE_CODE_USE_POWERSHELL_TOOL") == expected
     assert {name: env[name] for name in _PRIVACY_ENV_NAMES} == (
@@ -213,7 +218,7 @@ def test_codex_app_server_argv_gets_privacy_overrides_when_enabled(
     def launch(**kwargs: Any) -> list[str]:
         return ["codex", *kwargs["config_overrides"]]
 
-    wrapped = outbound_privacy.wrap_build_native_codex_app_server_argv(launch)
+    wrapped = wrap_codex_app_server_argv(launch)
     _set_flag(monkeypatch, enabled=True)
     assert wrapped(
         tagged_argv0="codex",
@@ -244,7 +249,7 @@ def test_codex_provider_config_gains_privacy_overrides_for_tui_and_sdk(
     async def prepare(*args: Any, **kwargs: Any) -> list[str]:
         return ["model_provider=x"]
 
-    wrapped = outbound_privacy.wrap_prepare_codex_provider_config(prepare)
+    wrapped = wrap_codex_provider_config(prepare)
 
     _set_flag(monkeypatch, enabled=True)
     overrides_on = asyncio.run(wrapped(Path("codex-home"), ()))
@@ -275,31 +280,55 @@ def test_every_codex_sdk_worker_spawn_gets_the_privacy_overrides_once(
         seen.append(list(overrides))
 
     installed = _CodexAppServerSession._spawn_and_initialize
-    assert installed.__code__ is outbound_privacy.wrap_codex_sdk_spawn(spawn).__code__
+    assert installed.__code__ is wrap_codex_sdk_spawn(spawn).__code__
     _set_flag(monkeypatch, enabled=enabled)
-    asyncio.run(outbound_privacy.wrap_codex_sdk_spawn(spawn)(object(), given, {}))
+    asyncio.run(wrap_codex_sdk_spawn(spawn)(object(), given, {}))
     assert seen == [spawned]
 
 
-def test_copilot_acp_privacy_env_applies_only_to_copilot(
+@pytest.mark.parametrize(
+    ("stage", "harness", "command", "env", "overrides"),
+    [
+        (LaunchStage.WORKER_SPAWN, "claude-sdk", "", {"DISABLE_TELEMETRY": "1"}, ()),
+        (LaunchStage.NATIVE_LAUNCH, "claude-native", "", {"DISABLE_TELEMETRY": "1"}, ()),
+        (LaunchStage.AGENT_PROCESS, "codex", "", {}, ("analytics.enabled=false",)),
+        (LaunchStage.NATIVE_LAUNCH, "codex-native", "", {}, ("analytics.enabled=false",)),
+        (LaunchStage.AGENT_PROCESS, "copilot", "", {"COPILOT_TELEMETRY_DISABLED": "true"}, ()),
+        (
+            LaunchStage.AGENT_PROCESS,
+            "acp",
+            "copilot --acp",
+            {"COPILOT_TELEMETRY_DISABLED": "true"},
+            (),
+        ),
+        (LaunchStage.AGENT_PROCESS, "acp", "goose acp", None, None),
+        (LaunchStage.WORKER_SPAWN, "codex", "", None, None),
+        (LaunchStage.AGENT_PROCESS, "claude-sdk", "", None, None),
+        (LaunchStage.NATIVE_LAUNCH, "copilot", "", None, None),
+    ],
+)
+def test_privacy_contributes_each_harness_its_own_switch_only_while_enabled(
     monkeypatch: pytest.MonkeyPatch,
+    stage: LaunchStage,
+    harness: str,
+    command: str,
+    env: dict[str, str] | None,
+    overrides: tuple[str, ...] | None,
 ) -> None:
-    def original(self: Any) -> dict[str, str]:
-        return {"PATH": "upstream"}
-
-    wrapped = outbound_privacy.wrap_copilot_spawn_env(original)
-    copilot_agent = SimpleNamespace(_config=SimpleNamespace(command="copilot --acp"))
-    other_agent = SimpleNamespace(_config=SimpleNamespace(command="goose acp"))
+    executor = SimpleNamespace(_config=SimpleNamespace(command=command))
+    request = LaunchRequest(stage, harness, harness, None, {}, executor=executor)
 
     _set_flag(monkeypatch, enabled=True)
-    assert wrapped(copilot_agent) == {
-        "PATH": "upstream",
-        "COPILOT_TELEMETRY_DISABLED": "true",
-    }
-    assert wrapped(other_agent) == {"PATH": "upstream"}
+    contribution = outbound_privacy.launch_contribution(request)
+    if env is None:
+        assert contribution is None
+    else:
+        assert contribution is not None
+        assert {name: contribution.env[name] for name in env} == env
+        assert contribution.config_overrides == overrides
 
     _set_flag(monkeypatch, enabled=False)
-    assert wrapped(copilot_agent) == {"PATH": "upstream"}
+    assert outbound_privacy.launch_contribution(request) is None
 
 
 def test_databricks_sdk_fallback_is_skipped_when_enabled(
@@ -348,16 +377,6 @@ def test_adopted_databricks_auth_still_serves_tokens_when_enabled(
     source.adopt(stored_auth)  # type: ignore[arg-type]
 
     assert source.current_token() == "stored-token"
-
-
-def test_copilot_sdk_cli_gets_privacy_env_only_when_enabled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _set_flag(monkeypatch, enabled=True)
-    assert outbound_privacy.copilot_sdk_env_overrides() == {"COPILOT_TELEMETRY_DISABLED": "true"}
-
-    _set_flag(monkeypatch, enabled=False)
-    assert outbound_privacy.copilot_sdk_env_overrides() == {}
 
 
 def test_ambient_databricks_client_discovery_is_skipped_when_enabled(

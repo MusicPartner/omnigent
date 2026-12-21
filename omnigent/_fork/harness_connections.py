@@ -4,8 +4,7 @@ The logic lives in :mod:`omnigent.runner.harness_connection` (runner side),
 :mod:`omnigent.inner.copilot_provider` (Copilot SDK harness side) and
 :mod:`omnigent.inner.sdk_connection_handoff` (Claude SDK and Codex SDK harness side).
 The Copilot CLI
-agent's environment is wired in :mod:`omnigent._fork.acp_copilot_policy`, which
-already wraps ``AcpExecutor._build_spawn_env``.
+agent's environment is a launch contributor below, composed by ``launch_stages``.
 """
 
 # ruff: noqa: ARG001
@@ -79,15 +78,21 @@ register(
 )
 
 
-def _spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
+def _launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    from omnigent.inner import copilot_provider
     from omnigent.runner import harness_connection
 
+    if request.stage is LaunchStage.AGENT_PROCESS:
+        return copilot_provider.acp_spawn_contribution(request)
     return harness_connection.spawn_contribution(request)
 
 
 register_launch_contributor(
     LaunchContributor(
-        "managed-connection", 200, frozenset({LaunchStage.WORKER_SPAWN}), _spawn_contribution
+        "managed-connection",
+        200,
+        frozenset({LaunchStage.WORKER_SPAWN, LaunchStage.AGENT_PROCESS}),
+        _launch_contribution,
     )
 )
 

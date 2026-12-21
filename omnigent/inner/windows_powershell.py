@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import logging
 import ntpath
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchRequest,
+    LaunchStage,
+    env_replacement,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -82,3 +89,19 @@ def prepare_native_powershell_env(
             "portable PowerShell directory containing pwsh.exe to PATH."
         )
     return result
+
+
+# Launches whose vendor CLI runs the agent's commands through PowerShell on Windows.
+_POWERSHELL_LAUNCHES = {
+    (LaunchStage.AGENT_PROCESS, "claude-sdk"),
+    (LaunchStage.AGENT_PROCESS, "copilot"),
+    (LaunchStage.NATIVE_LAUNCH, "claude-native"),
+}
+
+
+def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    """The native PowerShell choice for a launch whose vendor CLI runs commands in a shell."""
+    if request.env is None or (request.stage, request.harness) not in _POWERSHELL_LAUNCHES:
+        return None
+    prepared = prepare_native_powershell_env(request.env, installation_env=os.environ)
+    return env_replacement(request.env, prepared)

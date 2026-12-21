@@ -372,14 +372,30 @@ def test_an_acp_agent_does_not_inherit_the_connection_handoff(
     from types import SimpleNamespace
 
     from omnigent.inner import copilot_provider
+    from omnigent.runtime.launch_contributions import (
+        LaunchRequest,
+        LaunchStage,
+        apply_contribution,
+    )
 
     handoff = copilot_provider.provider_handoff_env(
         "https://gateway.example.com/v1", "sk-fixture-1234567890", ({"id": "large"},), ()
     )
     for name, value in handoff.items():
         monkeypatch.setenv(name, value)
-    build = copilot_provider.wrap_acp_spawn_env(lambda self: {"PATH": "/bin", **handoff})
-    env = build(SimpleNamespace(_config=SimpleNamespace(command=command)))
+    inherited = {"PATH": "/bin", **handoff}
+    request = LaunchRequest(
+        LaunchStage.AGENT_PROCESS,
+        "acp",
+        "acp",
+        None,
+        inherited,
+        executor=SimpleNamespace(_config=SimpleNamespace(command=command)),
+    )
+    contribution = copilot_provider.acp_spawn_contribution(request)
+    assert contribution is not None
+    env = dict(inherited)
+    apply_contribution(env, contribution)
     assert copilot_provider.KEY_ENV not in env
     assert copilot_provider.PROVIDER_ENV not in env
 

@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import functools
-import os
 import shutil
 from typing import Any
 
 import click
 
 from omnigent._platform import IS_WINDOWS
-from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native.mux import psmux_on_path, terminal_mux_program
 
 
@@ -33,25 +31,10 @@ def preflight_mux() -> None:
         )
 
 
-def finalize_terminal_env(terminal_env: dict[str, str]) -> dict[str, str]:
-    """Add the PowerShell settings the native pane needs on Windows."""
-    return prepare_native_powershell_env(terminal_env, installation_env=os.environ)
-
-
 def resolve_claude_command(command: str | None, default: str) -> str:
     """Return the stripped Claude command, falling back to ``default`` when blank."""
     stripped = command.strip() if isinstance(command, str) else ""
     return stripped or default
-
-
-def wrap_terminal_env(original: Any) -> Any:
-    """Wrap ``build_native_claude_terminal_env`` to finalize its result for the host."""
-
-    @functools.wraps(original)
-    def build_native_claude_terminal_env(*args: Any, **kwargs: Any) -> dict[str, str]:
-        return finalize_terminal_env(original(*args, **kwargs))
-
-    return build_native_claude_terminal_env
 
 
 def wrap_run_claude_native(original: Any, module: Any) -> Any:

@@ -79,6 +79,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.runtime.harnesses import _scaffold
+from omnigent.runtime.launch_contributions import agent_process_env
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
 
@@ -786,12 +787,7 @@ class CopilotExecutor(Executor):
         # (e.g. ``.``), so always resolve to an absolute path.
         cwd = os.path.abspath(self._cwd or os.getcwd())
         # The SDK uses this complete environment for its spawned CLI and tools.
-        from omnigent.inner.windows_powershell import prepare_native_powershell_env
-
-        env = prepare_native_powershell_env(os.environ, installation_env=os.environ)
-        from omnigent._fork.outbound_privacy import copilot_sdk_env_overrides
-
-        env.update(copilot_sdk_env_overrides())
+        env = agent_process_env("copilot", os.environ)
         if self._github_host:
             env[COPILOT_HOST_ENV_VAR] = self._github_host
         else:

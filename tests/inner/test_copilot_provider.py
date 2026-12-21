@@ -24,6 +24,7 @@ from omnigent.inner.copilot_provider import (
     take_provider,
 )
 from omnigent.inner.executor import ExecutorConfig
+from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage, apply_contribution
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 
 KEY = "sk-fixture-1234567890"
@@ -250,9 +251,19 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
     assert kwargs["model"] == "omnigent/claude-haiku-4.5"
 
 
+def _acp_env(executor: Any, inherited: dict[str, str]) -> dict[str, str]:
+    """The agent's spawn environment after the connection's launch contribution."""
+    env = dict(inherited)
+    request = LaunchRequest(
+        LaunchStage.AGENT_PROCESS, "acp", "acp", None, inherited, executor=executor
+    )
+    if contribution := copilot_provider.acp_spawn_contribution(request):
+        apply_contribution(env, contribution)
+    return env
+
+
 def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
-    build = copilot_provider.wrap_acp_spawn_env(lambda self: dict(inherited))
-    return build(SimpleNamespace(_config=SimpleNamespace(command=command)))
+    return _acp_env(SimpleNamespace(_config=SimpleNamespace(command=command)), inherited)
 
 
 @pytest.mark.parametrize(
@@ -325,7 +336,6 @@ class _FakeCliExecutor:
         self.spawned: list[str] = []
         self.seen_models: list[str | None] = []
         self.closed = 0
-        self._spawn_env = copilot_provider.wrap_acp_spawn_env(lambda _self: {})
 
     async def close(self) -> None:
         self.closed += 1
@@ -333,7 +343,7 @@ class _FakeCliExecutor:
 
     async def _original_run_turn(self, messages, tools, system_prompt, config=None):
         if self._proc is None:
-            env = self._spawn_env(self)
+            env = _acp_env(self, {})
             self.spawned.append(env.get("COPILOT_MODEL", ""))
             self.wire_api = env.get("COPILOT_PROVIDER_WIRE_API")
             self._proc = SimpleNamespace(returncode=None)
