@@ -1,14 +1,19 @@
-"""Windows guard for the Databricks Copilot gateway."""
+"""Windows Copilot provider token minting and the Databricks gateway refusal."""
 
 from __future__ import annotations
 
+import asyncio
+import sys
+import textwrap
+import time
 from pathlib import Path
 
+import psutil
 import pytest
-import yaml
 
-from omnigent.errors import OmnigentError
+from omnigent.inner import copilot_executor
 from omnigent.inner import copilot_gateway_windows as guard
+from omnigent.native.shell import shell_join
 
 
 def test_windows_refuses_a_session_that_requests_the_gateway(
@@ -38,40 +43,6 @@ def test_other_platforms_pass_the_gateway_through(monkeypatch: pytest.MonkeyPatc
     assert guard.wrap_resolve_gateway_config(lambda: "gateway-config")() == "gateway-config"
 
 
-@pytest.mark.parametrize("windows", [True, False], ids=["windows", "other"])
-def test_a_selected_model_provider_is_refused_only_on_windows(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, windows: bool
-) -> None:
-    """The provider route mints its token with `sh`: Windows refuses it and reports it unready."""
-    from omnigent.onboarding.copilot_auth import copilot_selected_provider
-    from omnigent.onboarding.harness_readiness import _harness_availability_core
-
-    monkeypatch.setattr(guard, "IS_WINDOWS", windows)
-    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
-    provider = {
-        "kind": "gateway",
-        "openai": {"base_url": "https://llm.example.com/v1", "api_key_ref": "env:ROUTER_KEY"},
-    }
-    config = {
-        "providers": {"router": provider},
-        "copilot": {"backend": "provider", "provider": "router"},
-    }
-    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
-
-    monkeypatch.setenv("HARNESS_COPILOT_PROVIDER_BASE_URL", "https://llm.example.com/v1")
-    resolve = guard.wrap_resolve_provider_config(lambda: "provider-config")
-    if windows:
-        with pytest.raises(OmnigentError, match="not supported on Windows"):
-            copilot_selected_provider()
-        with pytest.raises(RuntimeError, match="not supported on Windows"):
-            resolve()
-        assert _harness_availability_core("copilot") is False
-    else:
-        assert copilot_selected_provider().name == "router"
-        assert resolve() == "provider-config"
-        assert _harness_availability_core("copilot") is True
-
-
 def test_windows_reports_no_default_databricks_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(guard, "IS_WINDOWS", True)
 
@@ -84,3 +55,150 @@ def test_other_platforms_keep_the_default_databricks_provider(
     monkeypatch.setattr(guard, "IS_WINDOWS", False)
 
     assert guard.wrap_default_provider(lambda config=None: "provider")({}) == "provider"
+
+
+@pytest.mark.parametrize(
+    ("command", "key"),
+    [
+        ("printf %s sk-abc", "sk-abc"),
+        ("printf %s 'a b'", "a b"),
+        ("printf %s 'it'\"'\"'s'", "it's"),
+        ("printf %s ''", ""),
+        ("printf fixture-key", None),
+        ("printf %s a b", None),
+        ("echo sk-abc", None),
+        ("printf %s 'unbalanced", None),
+    ],
+)
+def test_static_key_reads_only_the_printf_form(command: str, key: str | None) -> None:
+    assert guard.static_key(command) == key
+
+
+@pytest.fixture
+def windows_mint(monkeypatch: pytest.MonkeyPatch):
+    """The Windows-wrapped minter with a short deadline, as the executor module calls it."""
+    monkeypatch.setattr(guard, "IS_WINDOWS", True)
+    monkeypatch.setattr(copilot_executor, "_GATEWAY_AUTH_TIMEOUT_S", 5.0)
+    return guard.wrap_mint_gateway_token(copilot_executor, copilot_executor._mint_gateway_token)
+
+
+def _python(script: str) -> str:
+    return shell_join([sys.executable, "-c", script])
+
+
+async def test_a_command_prints_the_token(windows_mint) -> None:
+    assert await windows_mint(_python("print('  tok  ')")) == "tok"
+
+
+async def test_a_static_key_needs_no_process(
+    windows_mint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stock Windows host has neither `sh` nor `printf`: the key is read, not run."""
+
+    async def _no_process(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a static key must not start a process")
+
+    monkeypatch.setattr(guard, "run_auth_command_windows", _no_process)
+    monkeypatch.setenv("PATH", "")
+
+    assert await windows_mint("printf %s 'sk-test key'") == "sk-test key"
+    with pytest.raises(RuntimeError, match="returned no token"):
+        await windows_mint("printf %s ''")
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "import sys; print('partial-secret-output'); sys.exit(1)",
+        "print('  ')",
+    ],
+)
+async def test_a_failed_or_empty_command_raises_without_its_output(
+    windows_mint, script: str
+) -> None:
+    with pytest.raises(
+        RuntimeError, match="the Databricks gateway token command returned no token"
+    ) as failure:
+        await windows_mint(_python(script))
+
+    assert "partial-secret-output" not in str(failure.value)
+    assert "databricks auth login" in str(failure.value)
+
+
+async def test_a_provider_names_itself_and_its_fix(windows_mint) -> None:
+    with pytest.raises(
+        RuntimeError, match=r"the Copilot model provider token command.*check the key"
+    ):
+        await windows_mint(
+            _python("import sys; sys.exit(1)"),
+            source="the Copilot model provider",
+            fix="check the key",
+        )
+
+
+_SPAWN_GRANDCHILD = textwrap.dedent(
+    """
+    import os, subprocess, sys, time
+    grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    with open(sys.argv[1], "w") as handle:
+        handle.write(f"{os.getpid()} {grandchild.pid}")
+    time.sleep(120)
+    """
+)
+
+
+def _tree_command(tmp_path: Path) -> tuple[str, Path]:
+    script = tmp_path / "spawn_tree.py"
+    script.write_text(_SPAWN_GRANDCHILD)
+    pids = tmp_path / "pids"
+    return shell_join([sys.executable, str(script), str(pids)]), pids
+
+
+async def _tree_pids(pids: Path) -> list[int]:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        found = pids.read_text().split() if pids.exists() else []
+        if len(found) == 2:
+            return [int(pid) for pid in found]
+        await asyncio.sleep(0.05)
+    raise AssertionError("the command never started its child")
+
+
+async def _assert_gone(pids: list[int]) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and any(psutil.pid_exists(pid) for pid in pids):
+        await asyncio.sleep(0.05)
+    assert not [pid for pid in pids if psutil.pid_exists(pid)]
+
+
+async def test_a_timeout_kills_the_whole_tree(windows_mint, tmp_path: Path) -> None:
+    command, pids = _tree_command(tmp_path)
+
+    with pytest.raises(RuntimeError, match="token command timed out"):
+        await windows_mint(command)
+
+    await _assert_gone(await _tree_pids(pids))
+
+
+async def test_a_cancel_kills_the_whole_tree_and_propagates(
+    windows_mint, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(copilot_executor, "_GATEWAY_AUTH_TIMEOUT_S", 120.0)
+    command, pids = _tree_command(tmp_path)
+    task = asyncio.ensure_future(windows_mint(command))
+    tree = await _tree_pids(pids)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await _assert_gone(tree)
+
+
+async def test_other_platforms_use_the_upstream_minter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(guard, "IS_WINDOWS", False)
+
+    async def original(command: str, **kwargs: object) -> str:
+        return f"upstream:{command}"
+
+    assert await guard.wrap_mint_gateway_token(copilot_executor, original)("cmd") == "upstream:cmd"

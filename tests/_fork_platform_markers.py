@@ -5519,38 +5519,21 @@ if sys.platform == "win32":
         ),
     )
 
-# The Copilot model provider's token command runs through POSIX `sh -c`, which a Windows
-# host lacks, so these tests cannot mint a token there.
+# These tests give the Copilot model provider a POSIX token command (`printf`, `cat`,
+# `echo ...; exit 1`) that the Windows shell cannot run; the fork's Windows minting is
+# covered by tests/inner/test_copilot_gateway_windows.py.
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
     *(
         MarkerEntry(
             f"tests/inner/test_copilot_executor.py::{name}",
             "posix_only",
-            "the provider token command needs POSIX `sh`, which a Windows host may lack",
+            "the provider token command is POSIX shell, which cmd.exe cannot run",
         )
         for name in (
             "test_compatible_provider_session_uses_byok_without_github_token",
             "test_compatible_provider_resumes_only_when_the_bearer_changes",
             "test_compatible_provider_token_failure_names_the_provider",
-        )
-    ),
-    *(
-        MarkerEntry(
-            nodeid,
-            "posix_only",
-            "the fork refuses a Copilot model provider on Windows "
-            "(tests/inner/test_copilot_gateway_windows.py)",
-        )
-        for nodeid in (
-            "tests/onboarding/test_harness_readiness.py::"
-            "test_copilot_ready_via_selected_compatible_provider[router-True]",
-            "tests/inner/test_copilot_harness.py::test_build_executor_threads_compatible_provider",
-            "tests/inner/test_copilot_harness.py::test_compatible_provider_without_credential_fails",
-            "tests/onboarding/test_copilot_auth.py::"
-            "test_selected_provider_returns_named_compatible_provider",
-            "tests/runtime/test_copilot_spawn_env.py::"
-            "test_setup_provider_choice_routes_through_named_provider",
         )
     ),
 )
