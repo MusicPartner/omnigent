@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register
+from omnigent.inner import acp_policy_server_setting
+from omnigent.server.feature_flags import Feature
 
 _EXECUTOR = "omnigent.inner.acp_executor"
 
@@ -131,5 +134,24 @@ register(
         _send,
         "24dc9311bc6bca1b",
         "refuse a Copilot prompt that starts with a command that changes the session's modes",
+    )
+)
+registry.register(
+    registry.CentralSetting(
+        name=acp_policy_server_setting.SETTING_NAME,
+        title="Copilot CLI tool calls to policies",
+        description=(
+            "Send every Copilot CLI (ACP) tool call to tool-call policies. Enforced on or off "
+            "for all runners; host decides keeps each host's own setting."
+        ),
+        feature=Feature.ACP_POLICY_ALL_TOOLS,
+        default_value=False,
+        allowed_values=(True, False),
+        applies=registry.APPLIES_NEW_SESSIONS,
+        capability=acp_policy_server_setting.CAP_HOST_SETTING,
+        env_var=acp_policy_server_setting.STAMP_ENV_VAR,
+        pin_config=("acp_policy", "all_tools"),
+        resolve=registry.resolve_enforced_or_local,
+        order=20,
     )
 )

@@ -21,9 +21,9 @@ MODES = (HOST_DECIDES, ENFORCED)
 APPLIES_NEW_SESSIONS = "new_sessions"
 APPLIES_NOW = "now"
 
-# Host capabilities. A host advertising one stamps the matching setting into its runners.
+# Host capability: the host applies the server's host-delivered values. A setting may name
+# its own capability when a host stamps it into the runners it launches.
 CAP_CENTRAL_SETTINGS = "central_settings"
-CAP_ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools_setting"
 
 Resolver = Callable[[Any, Any], Any]
 
@@ -133,98 +133,3 @@ def effective_value(name: str, local: Any, central: Any) -> Any:
     """The effective value of setting *name*, given its enforced *central* value or ``None``."""
     settings()
     return _by_name[name].resolve(central, local)
-
-
-register(
-    CentralSetting(
-        name="outbound_privacy",
-        title="Outbound privacy",
-        description=(
-            "Stop Omnigent usage telemetry and update checks on every host, and Claude Code, "
-            "Codex and Copilot CLI telemetry and self-update traffic in every runner."
-        ),
-        feature=Feature.OUTBOUND_PRIVACY,
-        value_type="bool",
-        modes=MODES,
-        default_value=True,
-        allowed_values=(True,),
-        stricter_locally=True,
-        applies=APPLIES_NOW,
-        capability=CAP_CENTRAL_SETTINGS,
-        host_delivered=True,
-        env_var="OMNIGENT_SERVER_OUTBOUND_PRIVACY",
-        pin_config=None,
-        pin_env_var=None,
-        resolve=resolve_stricter_or_local,
-        order=10,
-    )
-)
-register(
-    CentralSetting(
-        name="acp_policy_all_tools",
-        title="Copilot CLI tool calls to policies",
-        description=(
-            "Send every Copilot CLI (ACP) tool call to tool-call policies. Enforced on or off "
-            "for all runners; host decides keeps each host's own setting."
-        ),
-        feature=Feature.ACP_POLICY_ALL_TOOLS,
-        value_type="bool",
-        modes=MODES,
-        default_value=False,
-        allowed_values=(True, False),
-        stricter_locally=False,
-        applies=APPLIES_NEW_SESSIONS,
-        capability=CAP_ACP_POLICY_ALL_TOOLS,
-        host_delivered=False,
-        env_var="OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS",
-        pin_config=("acp_policy", "all_tools"),
-        pin_env_var=None,
-        resolve=resolve_enforced_or_local,
-        order=20,
-    )
-)
-register(
-    CentralSetting(
-        name="credentials_fail_closed",
-        title="Fail closed on unreadable credentials",
-        description=(
-            "Block a Cursor, Copilot or Antigravity session whose stored key cannot be read, "
-            "instead of running it on an inherited key."
-        ),
-        feature=Feature.CREDENTIALS_FAIL_CLOSED,
-        value_type="bool",
-        modes=MODES,
-        default_value=True,
-        allowed_values=(True,),
-        stricter_locally=True,
-        applies=APPLIES_NEW_SESSIONS,
-        capability=CAP_CENTRAL_SETTINGS,
-        host_delivered=False,
-        env_var="OMNIGENT_SERVER_CREDENTIALS_FAIL_CLOSED",
-        pin_config=None,
-        pin_env_var=None,
-        resolve=resolve_stricter_or_local,
-        order=40,
-    )
-)
-register(
-    CentralSetting(
-        name="request_secret",
-        title="Secret request tool",
-        description="Offer the request_secret tool to agents on every runner.",
-        feature=Feature.REQUEST_SECRET,
-        value_type="bool",
-        modes=MODES,
-        default_value=False,
-        allowed_values=(True, False),
-        stricter_locally=False,
-        applies=APPLIES_NEW_SESSIONS,
-        capability=CAP_CENTRAL_SETTINGS,
-        host_delivered=False,
-        env_var="OMNIGENT_SERVER_REQUEST_SECRET",
-        pin_config=None,
-        pin_env_var=None,
-        resolve=resolve_enforced_or_local,
-        order=50,
-    )
-)

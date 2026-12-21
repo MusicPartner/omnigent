@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register
+from omnigent.server.feature_flags import Feature
 
 _WORKFLOW = "omnigent.runtime.workflow"
 
@@ -117,5 +119,23 @@ register(
         _stdio_client,
         "f7a05f63ab657fb3",
         "on Windows, start a stdio MCP server with the spec's spelling of each env name",
+    )
+)
+registry.register(
+    registry.CentralSetting(
+        name="credentials_fail_closed",
+        title="Fail closed on unreadable credentials",
+        description=(
+            "Block a Cursor, Copilot or Antigravity session whose stored key cannot be read, "
+            "instead of running it on an inherited key."
+        ),
+        feature=Feature.CREDENTIALS_FAIL_CLOSED,
+        default_value=True,
+        allowed_values=(True,),
+        stricter_locally=True,
+        applies=registry.APPLIES_NEW_SESSIONS,
+        env_var="OMNIGENT_SERVER_CREDENTIALS_FAIL_CLOSED",
+        resolve=registry.resolve_stricter_or_local,
+        order=40,
     )
 )

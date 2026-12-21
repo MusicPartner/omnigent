@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 SETTING_NAME = "acp_policy_all_tools"
 STAMP_ENV_VAR = "OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS"
 # Host capability: this host stamps the server's value into its runners.
-CAP_HOST_SETTING = registry.CAP_ACP_POLICY_ALL_TOOLS
+CAP_HOST_SETTING = "acp_policy_all_tools_setting"
 
 _logged_source: str | None = None
 

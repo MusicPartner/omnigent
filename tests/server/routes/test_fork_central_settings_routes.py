@@ -19,6 +19,7 @@ from omnigent._fork.central_settings import registry, state
 from omnigent._fork.central_settings.host import HOST_FRAME_KIND
 from omnigent._fork.central_settings.routes import create_central_settings_router
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.inner import acp_policy_server_setting as acp_setting
 from omnigent.server.feature_flags import Feature
 
 ADMIN = "admin-1"
@@ -147,7 +148,7 @@ def test_list_is_admin_only() -> None:
 
 def test_a_row_reports_its_pin_reason_and_each_hosts_support() -> None:
     connections = {
-        "host-new": _Connection("Alpha", [registry.CAP_ACP_POLICY_ALL_TOOLS]),
+        "host-new": _Connection("Alpha", [acp_setting.CAP_HOST_SETTING]),
         "host-old": _Connection("Beta", []),
     }
     client, _ = _client(

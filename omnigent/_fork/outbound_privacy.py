@@ -19,7 +19,9 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register
+from omnigent.server.feature_flags import Feature
 
 CLAUDE_CODE_PRIVACY_ENV: dict[str, str] = {
     "DISABLE_TELEMETRY": "1",
@@ -37,8 +39,8 @@ def outbound_privacy_enabled() -> bool:
 
     The local ``outbound_privacy`` flag is read now; an enforced central value overrides it.
     """
-    from omnigent._fork.central_settings import registry, state
-    from omnigent.server.feature_flags import Feature, resolve_feature_flags
+    from omnigent._fork.central_settings import state
+    from omnigent.server.feature_flags import resolve_feature_flags
 
     local = resolve_feature_flags().enabled(Feature.OUTBOUND_PRIVACY)
     return bool(
@@ -314,5 +316,24 @@ register(
         _read_databrickscfg,
         "72dedf33c0c5997e",
         "skip ambient Databricks SDK discovery in the client's remote-server auth",
+    )
+)
+registry.register(
+    registry.CentralSetting(
+        name="outbound_privacy",
+        title="Outbound privacy",
+        description=(
+            "Stop Omnigent usage telemetry and update checks on every host, and Claude Code, "
+            "Codex and Copilot CLI telemetry and self-update traffic in every runner."
+        ),
+        feature=Feature.OUTBOUND_PRIVACY,
+        default_value=True,
+        allowed_values=(True,),
+        stricter_locally=True,
+        applies=registry.APPLIES_NOW,
+        host_delivered=True,
+        env_var="OMNIGENT_SERVER_OUTBOUND_PRIVACY",
+        resolve=registry.resolve_stricter_or_local,
+        order=10,
     )
 )

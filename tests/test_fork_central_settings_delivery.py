@@ -178,7 +178,7 @@ def test_the_host_advertises_the_central_capability_with_the_old_ones() -> None:
     assert set(capabilities) == {
         registry.CAP_CENTRAL_SETTINGS,
         CAP_AZURE_DEVOPS_SERVER,
-        registry.CAP_ACP_POLICY_ALL_TOOLS,
+        acp_setting.CAP_HOST_SETTING,
     }
 
 

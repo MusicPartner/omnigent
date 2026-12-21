@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register
+from omnigent.server.feature_flags import Feature
 
 _ADAPTER = "omnigent.runtime.harnesses._executor_adapter"
 
@@ -59,5 +61,19 @@ register(
         _resolve_elicitation,
         "4586d170e68fb86d",
         "drop a request_secret answer from the stored verdicts",
+    )
+)
+registry.register(
+    registry.CentralSetting(
+        name="request_secret",
+        title="Secret request tool",
+        description="Offer the request_secret tool to agents on every runner.",
+        feature=Feature.REQUEST_SECRET,
+        default_value=False,
+        allowed_values=(True, False),
+        applies=registry.APPLIES_NEW_SESSIONS,
+        env_var="OMNIGENT_SERVER_REQUEST_SECRET",
+        resolve=registry.resolve_enforced_or_local,
+        order=50,
     )
 )
