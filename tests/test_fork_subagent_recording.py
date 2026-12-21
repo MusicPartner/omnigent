@@ -10,7 +10,7 @@ import pytest
 from omnigent._fork.copilot_sdk import complete_child
 from omnigent.harnesses.claude_native.bridge import read_transcript_items_from_offset
 from omnigent.inner.copilot_executor import CopilotExecutor
-from omnigent.inner.executor import SubAgentCompleted, SubAgentStarted, TurnComplete
+from omnigent.inner.executor import SubAgentCompleted, SubAgentStarted, TextChunk, TurnComplete
 from tests.harnesses.claude_native.forwarder.test_subagent_delivery import (
     _subagent_assistant_record,
 )
@@ -116,6 +116,7 @@ async def test_copilot_child_usage(monkeypatch: pytest.MonkeyPatch) -> None:
                     inputTokens=10,
                     outputTokens=2,
                 ),
+                _ev("ASSISTANT_MESSAGE_DELTA", agentId="worker", deltaContent="child text"),
                 _ev("SUBAGENT_COMPLETED", agentId="worker", toolCallId="call"),
                 _ev("ASSISTANT_USAGE", model="parent", inputTokens=1),
                 _ev("ASSISTANT_MESSAGE_DELTA", deltaContent="done"),
@@ -128,6 +129,8 @@ async def test_copilot_child_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         await executor.close()
     assert SubAgentStarted(child_key="call", title="Worker") in events
+    # The sub-agent's own streamed text never reaches the parent's answer.
+    assert [e.text for e in events if isinstance(e, TextChunk)] == ["done"]
     child = next(event for event in events if isinstance(event, SubAgentCompleted))
     parent = next(event for event in events if isinstance(event, TurnComplete))
     assert parent.usage and parent.usage["total_tokens"] == 1

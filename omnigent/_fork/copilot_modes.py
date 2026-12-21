@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -108,3 +109,13 @@ def check_permission_result(session: Any, requested: str, options: dict[str, Any
         options.get("working_directory"),
         (options.get("filesystem") or {}).get("additional_directories") or [],
     )
+
+
+def agent_profile_options(cwd: str) -> dict[str, list[str]]:
+    """Point the SDK at the repository's custom agent profiles, which it does not discover alone.
+
+    A profile that sets ``include-custom-instructions: true`` sees AGENTS.md; that and its
+    tool list belong to the profile file, not to this session.
+    """
+    profiles = Path(cwd) / ".github" / "agents"
+    return {"directories": [str(profiles)]} if profiles.is_dir() else {}

@@ -141,3 +141,10 @@ def test_session_start_logs_mode_and_directories(caplog: pytest.LogCaptureFixtur
     modes.check_permission_result(reported("assisted"), "assisted", options)
     assert "permission mode=assisted, working directory=repo" in caplog.text
     assert "additional directories=['extra']" in caplog.text
+
+
+def test_agent_profiles_are_passed_only_when_the_repository_has_them(tmp_path) -> None:
+    assert modes.agent_profile_options(str(tmp_path)) == {}
+    profiles = tmp_path / ".github" / "agents"
+    profiles.mkdir(parents=True)
+    assert modes.agent_profile_options(str(tmp_path)) == {"directories": [str(profiles)]}

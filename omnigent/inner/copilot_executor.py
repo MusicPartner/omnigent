@@ -77,6 +77,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from omnigent._fork.copilot_capabilities import CapabilitiesReported, sdk_capabilities
 from omnigent._fork.copilot_modes import (
+    agent_profile_options,
     apply_sdk_mode,
     check_permission_result,
     plan_exit_handler,
@@ -806,6 +807,7 @@ class CopilotExecutor(Executor):
                 },
                 "hooks": {"handlers": {"on_pre_tool_use": self._pre_tool_use_hook}},
                 "inference": {"reasoning_effort": reasoning_effort or None},
+                "agents": agent_profile_options(cwd),
             }
             # Assisted runs before on_request. Keep that handler for runtime escalations.
             if self._permission_mode in {"manual", "assisted", "allow-all"}:
