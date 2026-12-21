@@ -330,6 +330,9 @@ def test_privacy_contributes_each_harness_its_own_switch_only_while_enabled(
     _set_flag(monkeypatch, enabled=False)
     assert outbound_privacy.launch_contribution(request) is None
 
+    _set_flag(monkeypatch, enabled=True)
+    assert outbound_privacy.launch_contribution(request) == contribution
+
 
 def test_databricks_sdk_fallback_is_skipped_when_enabled(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
