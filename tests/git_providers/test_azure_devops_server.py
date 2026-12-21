@@ -116,7 +116,7 @@ def test_server_hosts_reads_environment() -> None:
 def test_server_remotes_parse_to_collection_project_repo(url: str) -> None:
     repo = parse_azure_devops_remote(url, EnvInstances())
     assert repo == AzureRepo("Coll", "Proj", "Repo", "https://devops.example.com/tfs")
-    assert repo is not None and repo.collection == "Coll"
+    assert repo is not None
 
 
 def test_server_remote_with_port_and_no_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,7 +201,7 @@ def test_services_output_is_unchanged_with_a_server_configured() -> None:
     instances = EnvInstances()
     repo = parse_azure_devops_remote(SERVICES_REMOTE, instances)
     assert repo == AzureRepo("org", "project", "repo")
-    assert repo is not None and repo.base_url is None and repo.collection is None
+    assert repo is not None and repo.base_url is None
     remote = resolve_remote(SERVICES_REMOTE)
     assert (remote.host, remote.repository) == ("dev.azure.com", "org/project/repo")
     pr = resolve_pr_url("https://Org.visualstudio.com/Project/_git/Repo/pullrequest/42")

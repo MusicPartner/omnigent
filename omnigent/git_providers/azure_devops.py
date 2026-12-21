@@ -14,7 +14,6 @@ from omnigent.git_providers import (
     ParsedRemote,
     host_of,
 )
-from omnigent.git_providers import azure_devops_server as server_support
 from omnigent.git_providers.azure_devops_server import repo_pr_url as repo_pr_url
 
 _PROVIDER_ID = "azure_devops"
@@ -34,11 +33,6 @@ class AzureRepo:
     project: str
     repo: str
     base_url: str | None = None
-
-    @property
-    def collection(self) -> str | None:
-        """The collection name on Azure DevOps Server, or ``None`` on Services."""
-        return self.org if self.base_url else None
 
 
 def _decode(segment: str) -> str | None:
@@ -150,27 +144,17 @@ def canonical_pr_url(org: str, project: str, repo: str, pr_id: int) -> str:
     return f"https://{_CANONICAL_HOST}/{org}/{project}/_git/{repo}/pullrequest/{pr_id}"
 
 
-def parse_azure_devops_pr_url(
-    url: str, instances: Instances | None = None
-) -> ParsedPullRequest | None:
+def parse_azure_devops_pr_url(url: str) -> ParsedPullRequest | None:
     """Normalize an HTTPS Azure DevOps pull request URL to its ``dev.azure.com`` form.
 
-    Query strings and fragments are dropped. URLs with credentials or a port are rejected,
-    except on a Server host configured in *instances*, which keeps its own authority.
+    Query strings and fragments are dropped. URLs with credentials or a port are rejected.
     """
     try:
         parts = urlsplit(url.strip())
         host = parts.hostname or ""
     except ValueError:
         return None
-    if parts.scheme != "https":
-        return None
-    server = (
-        server_support.configured_server(parts.netloc, instances)
-        if instances is not None
-        else None
-    )
-    if parts.netloc.lower() != host and (server is None or "@" in parts.netloc):
+    if parts.scheme != "https" or parts.netloc.lower() != host:
         return None
     segments = _segments(parts.path.removeprefix("/").removesuffix("/"))
     if segments is None or len(segments) < 2:
@@ -178,8 +162,6 @@ def parse_azure_devops_pr_url(
     *repo_path, marker, number = segments
     if marker.lower() != "pullrequest" or _PR_NUMBER.fullmatch(number) is None:
         return None
-    if server is not None:
-        return server_support.server_pull_request(server, repo_path, number)
     repo = _repo_from_path(host, repo_path)
     if repo is None:
         return None
@@ -220,12 +202,12 @@ class AzureDevOpsProvider:
         host = host_of(url)
         if host is None or not self.matches_host(host, instances):
             return None
-        repo = parse_azure_devops_remote(url, instances)
+        repo = parse_azure_devops_remote(url)
         if repo is None:
             return None
         return ParsedRemote(
             provider=self.id,
-            host=_CANONICAL_HOST if repo.base_url is None else urlsplit(repo.base_url).netloc,
+            host=_CANONICAL_HOST,
             repository=f"{repo.org}/{repo.project}/{repo.repo}",
         )
 
@@ -234,7 +216,7 @@ class AzureDevOpsProvider:
         host = host_of(url)
         if host is None or not self.matches_host(host, instances):
             return None
-        return parse_azure_devops_pr_url(url, instances)
+        return parse_azure_devops_pr_url(url)
 
 
 PROVIDER: GitProvider = AzureDevOpsProvider()

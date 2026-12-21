@@ -57,6 +57,21 @@ def test_launch_snapshot_closes_registration() -> None:
         registry.register(registry.SETTINGS[0], index=0)
 
 
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        lambda: registry.setting_named("request_secret"),
+        lambda: registry.effective_value("request_secret", True, None),
+    ],
+    ids=["setting_named", "effective_value"],
+)
+def test_a_lookup_closes_registration(monkeypatch: pytest.MonkeyPatch, lookup: Any) -> None:
+    monkeypatch.setattr(registry, "_BY_NAME", {})
+    lookup()
+    with pytest.raises(RuntimeError, match="already frozen"):
+        registry.register(registry.SETTINGS[0], index=0)
+
+
 def _all_on(_feature: Feature) -> bool:
     return True
 

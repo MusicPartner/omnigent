@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from omnigent._fork.azure_devops_settings import CAP_AZURE_DEVOPS_SERVER
 from omnigent._fork.central_settings import registry, state
 from omnigent._fork.central_settings.host import HOST_FRAME_KIND
 from omnigent._fork.central_settings.routes import create_central_settings_router
@@ -198,9 +199,7 @@ def test_put_stores_the_value_returns_the_row_and_pushes_to_capable_hosts() -> N
 
 
 def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
-    capable = _Connection(
-        "Alpha", [registry.CAP_CENTRAL_SETTINGS, registry.CAP_AZURE_DEVOPS_SERVER]
-    )
+    capable = _Connection("Alpha", [registry.CAP_CENTRAL_SETTINGS, CAP_AZURE_DEVOPS_SERVER])
     client, _ = _client(
         features={Feature.AZURE_DEVOPS_SERVER},
         connections={"host-new": capable},
@@ -418,9 +417,7 @@ def test_summary_caps_the_exceptions_and_counts_the_rest() -> None:
 def test_an_exception_names_the_version_a_host_needs_for_a_host_delivered_setting() -> None:
     client, _ = _client(
         features={Feature.AZURE_DEVOPS_SERVER},
-        connections={
-            "host-old": _Connection("Older", [registry.CAP_AZURE_DEVOPS_SERVER], "0.24.0")
-        },
+        connections={"host-old": _Connection("Older", [CAP_AZURE_DEVOPS_SERVER], "0.24.0")},
         store=_Store(),
     )
     row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][0]

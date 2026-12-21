@@ -149,11 +149,7 @@ def _decode_launch_runner(original: Any, module: Any) -> Any:
 
 def advertise_capability(capabilities: list[str]) -> list[str]:
     """Add the capabilities of the settings this host stamps to *capabilities* in place."""
-    for capability in (
-        registry.CAP_CENTRAL_SETTINGS,
-        registry.CAP_AZURE_DEVOPS_SERVER,
-        registry.CAP_ACP_POLICY_ALL_TOOLS,
-    ):
+    for capability in dict.fromkeys(setting.capability for setting in registry.freeze()):
         if capability not in capabilities:
             capabilities.append(capability)
     return capabilities

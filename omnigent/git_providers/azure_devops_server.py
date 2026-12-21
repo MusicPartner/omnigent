@@ -211,3 +211,23 @@ def server_pull_request(
         number=pr_id,
         url=pr_url(server.base_url, *located, pr_id),
     )
+
+
+def server_pull_request_url(url: str, instances: Instances) -> ParsedPullRequest | None:
+    """Normalize an HTTPS PR URL on a configured Server (which may carry a port), or ``None``."""
+    from omnigent.git_providers.azure_devops import _PR_NUMBER, _segments
+
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if parts.scheme != "https" or "@" in parts.netloc:
+        return None
+    server = configured_server(parts.netloc, instances)
+    segments = _segments(parts.path.removeprefix("/").removesuffix("/"))
+    if server is None or segments is None or len(segments) < 2:
+        return None
+    *repo_path, marker, number = segments
+    if marker.lower() != "pullrequest" or _PR_NUMBER.fullmatch(number) is None:
+        return None
+    return server_pull_request(server, repo_path, number)

@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 
 from omnigent import _platform
+from omnigent._fork.acp_launch_settings import VALUE_NOT_SHOWN
 from omnigent.host import harness_startup as startup
 from omnigent.host.frames import CAP_HARNESS_STARTUP
 from omnigent.onboarding import acp_auth, copilot_auth
@@ -101,7 +102,7 @@ def test_acp_configured_hides_arguments_and_passthrough_values(copilot_env):
     assert result.args is result.configured_command is result.configured_args is None
     assert result.environment is not None
     assert result.environment.inherit is False
-    assert result.environment.variables == {PASSTHROUGH_NAME: startup.VALUE_NOT_SHOWN}
+    assert result.environment.variables == {PASSTHROUGH_NAME: VALUE_NOT_SHOWN}
     assert PASSTHROUGH_SECRET not in result.model_dump_json()
 
 

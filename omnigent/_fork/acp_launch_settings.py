@@ -47,21 +47,6 @@ def _route_canonicalize(original: Callable[[str], str | None], _module: Any) -> 
     return canonicalize_harness
 
 
-for _name, _value in (
-    ("ACP_HARNESS_PREFIX", ACP_HARNESS_PREFIX),
-    ("VALUE_NOT_SHOWN", VALUE_NOT_SHOWN),
-    ("ACP_OMNIGENT_MCP_SERVER", ACP_OMNIGENT_MCP_SERVER),
-):
-    register(
-        Patch(
-            "omnigent.host.harness_startup",
-            _name,
-            lambda _original, _module, value=_value: value,
-            None,
-            "name the ACP launch-settings constants",
-            create=True,
-        )
-    )
 register(
     Patch(
         "omnigent.server.routes.harness_startup",

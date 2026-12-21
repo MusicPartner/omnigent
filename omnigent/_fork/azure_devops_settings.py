@@ -7,12 +7,14 @@ from typing import Any
 
 from omnigent._fork.central_settings.registry import (
     APPLIES_NEW_SESSIONS,
-    CAP_AZURE_DEVOPS_SERVER,
     MODES,
     CentralSetting,
     register,
 )
 from omnigent.server.feature_flags import Feature
+
+# Host capability: the host stamps the server's hosts into the runners it launches.
+CAP_AZURE_DEVOPS_SERVER = "azure_devops_server_config"
 
 
 class _ServerHosts(CentralSetting):

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent._fork.azure_devops_settings import CAP_AZURE_DEVOPS_SERVER
 from omnigent._fork.central_settings import state
 from omnigent._fork.server_runner_settings import advertise_capability
 from omnigent.git_providers import azure_devops_server_config as config
@@ -65,4 +66,4 @@ def test_a_host_process_applies_the_list_it_was_sent_and_keeps_it() -> None:
 
 
 def test_hosts_advertise_the_capability_that_marks_them_as_stamping_the_list() -> None:
-    assert config.CAP_SERVER_CONFIG in advertise_capability([])
+    assert CAP_AZURE_DEVOPS_SERVER in advertise_capability([])

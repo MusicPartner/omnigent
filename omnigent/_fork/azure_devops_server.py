@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from omnigent.git_providers import Instances
+    from omnigent.git_providers import Instances, ParsedPullRequest
     from omnigent.git_providers.azure_devops import AzureRepo
     from omnigent.runner.azure_devops_client import AzureToken
     from omnigent.runner.session_prs import PullRequestRef
@@ -29,6 +29,56 @@ def _remote(original: Any, _module: Any) -> Any:
         if repo is None and instances is not None:
             return server_remote(url, server_hosts(instances))
         return repo
+
+    return parse
+
+
+def _pr_url(original: Any, _module: Any) -> Any:
+    from omnigent.git_providers.azure_devops_server import server_pull_request_url
+
+    @functools.wraps(original)
+    def parse(url: str, instances: Instances | None = None) -> ParsedPullRequest | None:
+        parsed = original(url)
+        if parsed is None and instances is not None:
+            return server_pull_request_url(url, instances)
+        return parsed
+
+    return parse
+
+
+def _provider_remote(original: Any, _module: Any) -> Any:
+    from omnigent.git_providers import ParsedRemote, host_of
+    from omnigent.git_providers.azure_devops_server import server_hosts, server_remote
+
+    @functools.wraps(original)
+    def parse(self: Any, url: str, instances: Instances) -> ParsedRemote | None:
+        parsed = original(self, url, instances)
+        host = host_of(url)
+        if parsed is not None or host is None or not self.matches_host(host, instances):
+            return parsed
+        repo = server_remote(url, server_hosts(instances))
+        if repo is None or repo.base_url is None:
+            return None
+        return ParsedRemote(
+            provider=self.id,
+            host=urlsplit(repo.base_url).netloc,
+            repository=f"{repo.org}/{repo.project}/{repo.repo}",
+        )
+
+    return parse
+
+
+def _provider_pr_url(original: Any, _module: Any) -> Any:
+    from omnigent.git_providers import host_of
+    from omnigent.git_providers.azure_devops_server import server_pull_request_url
+
+    @functools.wraps(original)
+    def parse(self: Any, url: str, instances: Instances) -> ParsedPullRequest | None:
+        parsed = original(self, url, instances)
+        host = host_of(url)
+        if parsed is not None or host is None or not self.matches_host(host, instances):
+            return parsed
+        return server_pull_request_url(url, instances)
 
     return parse
 
@@ -171,6 +221,33 @@ register(
         _remote,
         "a50eddd1d3f74a16",
         "recognize remotes on explicitly configured servers",
+    )
+)
+register(
+    Patch(
+        _DESCRIPTOR,
+        "parse_azure_devops_pr_url",
+        _pr_url,
+        "53e87fdf7d2954f4",
+        "recognize pull request URLs on explicitly configured servers",
+    )
+)
+register(
+    Patch(
+        _DESCRIPTOR,
+        "AzureDevOpsProvider.parse_remote_url",
+        _provider_remote,
+        "17abfe56c6916877",
+        "describe remotes on configured servers",
+    )
+)
+register(
+    Patch(
+        _DESCRIPTOR,
+        "AzureDevOpsProvider.parse_pr_url",
+        _provider_pr_url,
+        "7f23e7e85dd5a8ac",
+        "describe pull request URLs on configured servers",
     )
 )
 register(

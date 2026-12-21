@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from omnigent._fork.acp_launch_settings import ACP_OMNIGENT_MCP_SERVER
 from omnigent.host import connect, harness_startup
 from omnigent.inner import _acp_omnigent_mcp
 from omnigent.onboarding import acp_auth
@@ -18,9 +19,7 @@ def test_acp_launch_report_honors_both_relay_switches(monkeypatch, configured, g
 
     report = harness_startup.describe_harness_startup("acp:copilot-cli")
     expected = (
-        [harness_startup.ACP_OMNIGENT_MCP_SERVER]
-        if configured is not False and global_setting == "1"
-        else []
+        [ACP_OMNIGENT_MCP_SERVER] if configured is not False and global_setting == "1" else []
     )
     assert report.session_mcp_servers == expected
 

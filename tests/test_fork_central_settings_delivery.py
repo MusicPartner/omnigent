@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import server_runner_settings as runner_settings
+from omnigent._fork.azure_devops_settings import CAP_AZURE_DEVOPS_SERVER
 from omnigent._fork.central_settings import host, registry, state
 from omnigent._fork.central_settings.registry import ENFORCED, HOST_DECIDES
 from omnigent.git_providers import azure_devops_server_config as ado_config
@@ -176,7 +177,7 @@ def test_the_host_advertises_the_central_capability_with_the_old_ones() -> None:
     capabilities = runner_settings.advertise_capability([])
     assert set(capabilities) == {
         registry.CAP_CENTRAL_SETTINGS,
-        registry.CAP_AZURE_DEVOPS_SERVER,
+        CAP_AZURE_DEVOPS_SERVER,
         registry.CAP_ACP_POLICY_ALL_TOOLS,
     }
 

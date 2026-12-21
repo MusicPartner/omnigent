@@ -84,6 +84,9 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 | Name | Topic | Reason |
 | --- | --- | --- |
 | `parse_azure_devops_remote` | `azure_devops_server.py` | recognize remotes on explicitly configured servers |
+| `parse_azure_devops_pr_url` | `azure_devops_server.py` | recognize pull request URLs on explicitly configured servers |
+| `AzureDevOpsProvider.parse_remote_url` | `azure_devops_server.py` | describe remotes on configured servers |
+| `AzureDevOpsProvider.parse_pr_url` | `azure_devops_server.py` | describe pull request URLs on configured servers |
 | `AzureDevOpsProvider.matches_host` | `azure_devops_server.py` | claim configured server hosts |
 
 ## `omnigent.harnesses.antigravity_native.bridge`
@@ -424,9 +427,6 @@ file is stale). Within a module, patches apply in the order listed. The topic is
 
 | Name | Topic | Reason |
 | --- | --- | --- |
-| `ACP_HARNESS_PREFIX` | `acp_launch_settings.py` | name the ACP launch-settings constants |
-| `VALUE_NOT_SHOWN` | `acp_launch_settings.py` | name the ACP launch-settings constants |
-| `ACP_OMNIGENT_MCP_SERVER` | `acp_launch_settings.py` | name the ACP launch-settings constants |
 | `HarnessStartup` | `harness_startup_copilot.py` | withhold configured ACP arguments from startup reports |
 | `SUPPORTED_HARNESSES` | `harness_startup_copilot.py` | let the launch-settings route and host accept the Copilot harnesses |
 | `describe_harness_startup` | `harness_startup_copilot.py` | describe ACP and Copilot SDK launch settings |

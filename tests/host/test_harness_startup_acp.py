@@ -6,13 +6,12 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
+from omnigent._fork.acp_launch_settings import ACP_OMNIGENT_MCP_SERVER, VALUE_NOT_SHOWN
 from omnigent._platform import IS_WINDOWS
 from omnigent.harnesses.claude_native.bridge import _MCP_SERVER_NAME
 from omnigent.host import connect
 from omnigent.host import harness_startup as startup
 from omnigent.host.harness_startup import (
-    ACP_OMNIGENT_MCP_SERVER,
-    VALUE_NOT_SHOWN,
     HarnessEnvironment,
     HarnessStartup,
     describe_harness_startup,

@@ -22,7 +22,6 @@ APPLIES_NOW = "now"
 # Host capabilities. A host advertising one stamps the matching setting into its runners.
 CAP_CENTRAL_SETTINGS = "central_settings"
 CAP_ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools_setting"
-CAP_AZURE_DEVOPS_SERVER = "azure_devops_server_config"
 
 Resolver = Callable[[Any, Any], Any]
 

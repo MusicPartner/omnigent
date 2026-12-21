@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork.azure_devops_settings import CAP_AZURE_DEVOPS_SERVER
 from omnigent._fork.central_settings import registry
 from omnigent._fork.central_settings.host_status import (
     APPLIES,
@@ -59,7 +60,7 @@ class _Hosts:
 
 class TestHostStatus:
     def test_a_host_with_the_setting_applies(self) -> None:
-        caps = [registry.CAP_AZURE_DEVOPS_SERVER, registry.CAP_CENTRAL_SETTINGS]
+        caps = [CAP_AZURE_DEVOPS_SERVER, registry.CAP_CENTRAL_SETTINGS]
         row = host_status(_HOST_DELIVERED, "h1", "Alpha", caps)
         assert row == HostStatus("h1", "Alpha", APPLIES, None)
 
@@ -68,10 +69,10 @@ class TestHostStatus:
             _HOST_DELIVERED,
             "h1",
             "Alpha",
-            [registry.CAP_AZURE_DEVOPS_SERVER, registry.CAP_CENTRAL_SETTINGS],
+            [CAP_AZURE_DEVOPS_SERVER, registry.CAP_CENTRAL_SETTINGS],
         )
         assert row.status == APPLIES
-        older = host_status(_HOST_DELIVERED, "h2", "Beta", [registry.CAP_AZURE_DEVOPS_SERVER])
+        older = host_status(_HOST_DELIVERED, "h2", "Beta", [CAP_AZURE_DEVOPS_SERVER])
         assert older == HostStatus("h2", "Beta", UNSUPPORTED, older_host_reason(""))
 
     def test_a_host_without_the_setting_capability_names_the_version_it_needs(self) -> None:
