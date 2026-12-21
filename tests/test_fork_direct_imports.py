@@ -21,6 +21,8 @@ _SEAMS: dict[str, Counter[str]] = {
     # Fork-owned leaf; not an upstream file.
     "terminals/windows_registry.py": Counter({"omnigent._fork.repl_terminal_log": 1}),
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
+    # The REPL marks its requests so an unattended gate counts it as a person watching.
+    "chat.py": Counter({"omnigent._fork.unattended": 1}),
     # Windows file reads, edits and listings open through one link-refusing opener.
     "inner/os_env.py": Counter({"omnigent._fork.confined_fs": 1}),
     "runner/environment_filesystem.py": Counter({"omnigent._fork.confined_fs": 1}),
