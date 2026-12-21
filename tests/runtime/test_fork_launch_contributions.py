@@ -310,6 +310,18 @@ def _upstream(function: Any) -> Any:
     return function.__fork_original__
 
 
+def _seed_upstream_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in UPSTREAM_KEYS.items():
+        monkeypatch.setenv(name, value)
+
+
+def _assert_upstream_env_kept(env: dict[str, str], base: dict[str, str]) -> None:
+    """Every upstream-set key that reached the launch is still there, unchanged."""
+    reached = {name: value for name, value in UPSTREAM_KEYS.items() if base.get(name) == value}
+    assert reached
+    assert {name: env.get(name) for name in reached} == reached
+
+
 def _host_shell(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, windows: bool) -> Path | None:
     """Make the host a POSIX one, or a Windows one with a PowerShell 7 install to prefer."""
     monkeypatch.setattr(windows_powershell, "IS_WINDOWS", windows)
@@ -429,6 +441,24 @@ def test_the_claude_native_terminal_env_gets_privacy_then_the_windows_shell(
 
 
 @pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
+def test_upstream_launch_keys_survive_the_acp_and_claude_native_stages(
+    windows: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    _flags(monkeypatch, "outbound_privacy", "acp_policy_all_tools")
+    monkeypatch.setattr(outbound_privacy, "_is_windows", lambda: windows)
+    _host_shell(monkeypatch, tmp_path, windows=windows)
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
+    executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+
+    acp = lc.wrap_acp_spawn_env(lambda _self: dict(BUILT))(executor)
+    claude = lc.wrap_claude_terminal_env(lambda *_: dict(BUILT))(None)
+
+    for env in (acp, claude):
+        assert {name: env[name] for name in UPSTREAM_KEYS} == UPSTREAM_KEYS
+
+
+@pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
 @pytest.mark.parametrize("privacy", [False, True], ids=["privacy-off", "privacy-on"])
 async def test_the_copilot_sdk_runtime_env_gets_the_windows_shell_and_privacy(
     privacy: bool,
@@ -441,8 +471,10 @@ async def test_the_copilot_sdk_runtime_env_gets_the_windows_shell_and_privacy(
     monkeypatch.delenv(COPILOT_HOST_ENV_VAR, raising=False)
     monkeypatch.setattr(copilot_executor, "_AMBIENT_HOST", None)
     monkeypatch.setattr(copilot_auth, "copilot_github_host", lambda config=None: None)
+    _seed_upstream_env(monkeypatch)
     _flags(monkeypatch, *(["outbound_privacy"] if privacy else []))
     _host_shell(monkeypatch, tmp_path, windows=windows)
+    base = dict(os.environ)
     expected = windows_powershell.prepare_native_powershell_env(
         os.environ, installation_env=os.environ
     )
@@ -452,7 +484,9 @@ async def test_the_copilot_sdk_runtime_env_gets_the_windows_shell_and_privacy(
     async for _ in executor.run_turn([_user("hi")], tools=[], system_prompt=""):
         pass
 
-    assert state["client_kwargs"][0]["runtime"]["env"] == expected
+    env = state["client_kwargs"][0]["runtime"]["env"]
+    assert env == expected
+    _assert_upstream_env_kept(env, base)
     await executor.close()
 
 
