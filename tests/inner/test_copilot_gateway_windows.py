@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import shlex
 import sys
 import textwrap
 import time
@@ -11,8 +13,9 @@ from pathlib import Path
 import psutil
 import pytest
 
-from omnigent.inner import copilot_executor
+from omnigent.inner import copilot_executor, pi_windows_auth, windows_codex_auth
 from omnigent.inner import copilot_gateway_windows as guard
+from omnigent.inner.windows_static_key import static_key
 from omnigent.native.shell import shell_join
 
 
@@ -60,18 +63,45 @@ def test_other_platforms_keep_the_default_databricks_provider(
 @pytest.mark.parametrize(
     ("command", "key"),
     [
-        ("printf %s sk-abc", "sk-abc"),
-        ("printf %s 'a b'", "a b"),
-        ("printf %s 'it'\"'\"'s'", "it's"),
-        ("printf %s ''", ""),
+        (f"printf %s {shlex.quote(key)}", key)
+        for key in ("sk-abc", "a b", "it's", "$HOME", "~", "a*b", "${K:-x}")
+    ]
+    + [
+        ('printf %s "$API_KEY"', None),
+        ("printf %s ~/key", None),
+        ("printf %s *", None),
+        ("printf %s ${K:-x}", None),
+        ("printf  %s  sk-abc", None),
+        ("printf %s 'a'b", None),
+        ("printf %s ''", None),
         ("printf fixture-key", None),
         ("printf %s a b", None),
         ("echo sk-abc", None),
         ("printf %s 'unbalanced", None),
     ],
 )
-def test_static_key_reads_only_the_printf_form(command: str, key: str | None) -> None:
-    assert guard.static_key(command) == key
+def test_static_key_reads_only_the_generated_form(command: str, key: str | None) -> None:
+    assert static_key(command) == key
+
+
+@pytest.mark.parametrize(
+    ("command", "argv_tail"),
+    [
+        ("printf %s '~'", "import sys; sys.stdout.write('~')"),
+        ("printf %s '$HOME'", "import sys; sys.stdout.write('$HOME')"),
+    ],
+)
+def test_the_codex_helper_shares_the_static_key_rule(command: str, argv_tail: str) -> None:
+    assert windows_codex_auth.auth_command_argv(command)[-1] == argv_tail
+
+
+@pytest.mark.parametrize(
+    "command", ["printf %s ~", "printf %s ~/key", "printf %s *", "printf %s a b"]
+)
+def test_the_codex_helper_leaves_other_printf_commands_to_the_shell(command: str) -> None:
+    argv = windows_codex_auth.auth_command_argv(command)
+
+    assert argv[1:] == ["/c", command]
 
 
 @pytest.fixture
@@ -102,8 +132,12 @@ async def test_a_static_key_needs_no_process(
     monkeypatch.setenv("PATH", "")
 
     assert await windows_mint("printf %s 'sk-test key'") == "sk-test key"
+
+
+async def test_an_expanding_printf_is_not_taken_for_a_static_key(windows_mint) -> None:
+    """The shell gets it, and fails with the clear message rather than a literal key."""
     with pytest.raises(RuntimeError, match="returned no token"):
-        await windows_mint("printf %s ''")
+        await windows_mint('printf %s "$OMNIGENT_UNSET_KEY"')
 
 
 @pytest.mark.parametrize(
@@ -193,6 +227,47 @@ async def test_a_cancel_kills_the_whole_tree_and_propagates(
         await task
 
     await _assert_gone(tree)
+
+
+_DETACH_GRANDCHILD = textwrap.dedent(
+    """
+    import os, subprocess, sys
+    kwargs = {"creationflags": 0x208} if os.name == "nt" else {"start_new_session": True}
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], stdout=1, **kwargs
+    )
+    open(sys.argv[1], "w").write(str(child.pid))
+    """
+)
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["timeout", "cancel"])
+async def test_a_detached_grandchild_holding_the_pipe_does_not_hold_the_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cancel: bool
+) -> None:
+    """The shell exits at once, so only the pipe the grandchild keeps open is left to wait on."""
+    monkeypatch.setattr(pi_windows_auth, "_REAP_TIMEOUT_S", 1.0)
+    script = tmp_path / "detach.py"
+    script.write_text(_DETACH_GRANDCHILD)
+    pidfile = tmp_path / "grandchild"
+    command = shell_join([sys.executable, str(script), str(pidfile)])
+    started = time.monotonic()
+    call = asyncio.ensure_future(
+        pi_windows_auth.run_auth_command_windows(command, timeout_s=60 if cancel else 1)
+    )
+    try:
+        if cancel:
+            async with asyncio.timeout(20):
+                while not pidfile.exists() or not pidfile.read_text():
+                    await asyncio.sleep(0.05)
+            call.cancel()
+        with pytest.raises(asyncio.CancelledError if cancel else TimeoutError):
+            await call
+        assert time.monotonic() - started < 15
+    finally:
+        if pidfile.exists():
+            with contextlib.suppress(psutil.NoSuchProcess):
+                psutil.Process(int(pidfile.read_text())).kill()
 
 
 async def test_other_platforms_use_the_upstream_minter(monkeypatch: pytest.MonkeyPatch) -> None:

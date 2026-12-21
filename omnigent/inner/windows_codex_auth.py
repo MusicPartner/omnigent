@@ -11,14 +11,14 @@ import functools
 import json
 import os
 import re
-import shlex
 import sys
 from collections.abc import Callable
 from typing import Any
 
 from omnigent import _platform
 
-_PRINTF_PREFIX = "printf %s "
+from .windows_static_key import static_key
+
 _PRINTF_ENV_VAR = re.compile(r'printf %s "\$([A-Za-z_][A-Za-z0-9_]*)"')
 
 
@@ -32,13 +32,9 @@ def auth_command_argv(auth_command: str) -> list[str]:
     if env_var is not None:
         reader = f"import os, sys; sys.stdout.write(os.environ.get({env_var.group(1)!r}, ''))"
         return [sys.executable, "-I", "-c", reader]
-    if auth_command.startswith(_PRINTF_PREFIX):
-        try:
-            tokens = shlex.split(auth_command)
-        except ValueError:
-            tokens = []
-        if len(tokens) == 3:
-            return [sys.executable, "-I", "-c", f"import sys; sys.stdout.write({tokens[2]!r})"]
+    key = static_key(auth_command)
+    if key is not None:
+        return [sys.executable, "-I", "-c", f"import sys; sys.stdout.write({key!r})"]
     return [os.environ.get("COMSPEC") or "cmd.exe", "/c", auth_command]
 
 
