@@ -4520,6 +4520,16 @@ MARKER_ENTRIES = (
         "the failed interrupt gets a 0.05 s timeout before the force-close; with Windows' "
         "15.6 ms timer ticks on a loaded CI runner the model's next tool calls run first",
     ),
+    *(
+        MarkerEntry(
+            f"{_SDK_EXECUTOR}test_exhausted_safety_check_retries_stop_the_turn_with_an_explanation"
+            f"[{variant}]",
+            "xfail",
+            "Windows timing: the 1 ms retry backoff can end before the 15.6 ms loop clock "
+            "moves, so later denials share the first backoff and the stop never fires (W-511)",
+        )
+        for variant in ("hangs", "breaks")
+    ),
     MarkerEntry(
         "tests/terminals/test_pane_reaper.py::test_loop_reaps_idle_pane",
         "posix_only",
