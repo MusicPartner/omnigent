@@ -15,7 +15,7 @@ import pytest
 
 from omnigent.inner import copilot_executor, pi_windows_auth, windows_codex_auth
 from omnigent.inner import copilot_gateway_windows as guard
-from omnigent.inner.windows_static_key import static_key
+from omnigent.inner.windows_static_key import env_var_name, static_key
 from omnigent.native.shell import shell_join
 
 
@@ -85,6 +85,22 @@ def test_static_key_reads_only_the_generated_form(command: str, key: str | None)
 
 
 @pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ('printf %s "$API_KEY"', "API_KEY"),
+        ('printf %s "$_k1"', "_k1"),
+        ("printf %s '$API_KEY'", None),
+        ("printf %s $API_KEY", None),
+        ('printf %s "${API_KEY}"', None),
+        ('printf %s "$API_KEY" extra', None),
+        ('printf  %s "$API_KEY"', None),
+    ],
+)
+def test_env_var_name_reads_only_the_quoted_variable_form(command: str, name: str | None) -> None:
+    assert env_var_name(command) == name
+
+
+@pytest.mark.parametrize(
     ("command", "argv_tail"),
     [
         ("printf %s '~'", "import sys; sys.stdout.write('~')"),
@@ -120,24 +136,52 @@ async def test_a_command_prints_the_token(windows_mint) -> None:
     assert await windows_mint(_python("print('  tok  ')")) == "tok"
 
 
-async def test_a_static_key_needs_no_process(
-    windows_mint, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A stock Windows host has neither `sh` nor `printf`: the key is read, not run."""
+@pytest.fixture
+def no_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No `sh` or `printf` on PATH, and any attempt to start a process fails the test."""
 
     async def _no_process(*args: object, **kwargs: object) -> None:
-        raise AssertionError("a static key must not start a process")
+        raise AssertionError("this command must not start a process")
 
     monkeypatch.setattr(guard, "run_auth_command_windows", _no_process)
     monkeypatch.setenv("PATH", "")
 
+
+@pytest.mark.usefixtures("no_process")
+async def test_a_static_key_needs_no_process(windows_mint) -> None:
     assert await windows_mint("printf %s 'sk-test key'") == "sk-test key"
 
 
-async def test_an_expanding_printf_is_not_taken_for_a_static_key(windows_mint) -> None:
-    """The shell gets it, and fails with the clear message rather than a literal key."""
-    with pytest.raises(RuntimeError, match="returned no token"):
+@pytest.mark.usefixtures("no_process")
+async def test_a_printf_variable_is_read_from_the_environment(
+    windows_mint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """cmd.exe does not expand `$VAR`, so a `printf` on PATH would print the literal text."""
+    monkeypatch.setenv("OMNIGENT_TEST_KEY", " sk-from-env\n")
+    monkeypatch.delenv("OMNIGENT_UNSET_KEY", raising=False)
+
+    assert await windows_mint('printf %s "$OMNIGENT_TEST_KEY"') == "sk-from-env"
+    with pytest.raises(RuntimeError, match="returned no token") as failure:
         await windows_mint('printf %s "$OMNIGENT_UNSET_KEY"')
+    assert "$OMNIGENT_UNSET_KEY" not in str(failure.value)
+
+
+@pytest.mark.parametrize("command", ["printf %s ~/key", "printf %s *", "printf %s a b"])
+async def test_any_other_printf_command_goes_to_the_shell(
+    windows_mint, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    ran: list[str] = []
+
+    async def _fails(command: str, **kwargs: object) -> tuple[int, str]:
+        ran.append(command)
+        return 1, ""
+
+    monkeypatch.setattr(guard, "run_auth_command_windows", _fails)
+    monkeypatch.setenv("PATH", "")
+
+    with pytest.raises(RuntimeError, match="returned no token"):
+        await windows_mint(command)
+    assert ran == [command]
 
 
 @pytest.mark.parametrize(
