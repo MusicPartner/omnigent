@@ -38,7 +38,8 @@ async def test_runtime_mode_and_escalation(monkeypatch: pytest.MonkeyPatch, mode
         _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
         options = state["create_kwargs"][0]
         permissions = options["permissions"]
-        assert permissions["mode"] == mode
+        # A spec's allow-all is applied only to a session the server enrolled.
+        assert permissions.get("mode") == (None if mode == "allow-all" else mode)
         executor._policy_evaluator = _recording_evaluator()
         card = AsyncMock(return_value=False)
         executor._elicitation_handler = card

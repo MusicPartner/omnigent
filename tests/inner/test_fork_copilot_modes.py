@@ -1,6 +1,8 @@
 """Copilot SDK permission and execution modes: applied, read back, and never past policy."""
 
 import asyncio
+import sys
+import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,6 +11,7 @@ from copilot.rpc import ModeSetRequest
 from copilot.session_events import PermissionMode, SessionMode
 
 from omnigent._fork import copilot_modes as modes
+from omnigent._fork import patches
 from omnigent.inner.copilot_executor import CopilotExecutor
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
@@ -16,6 +19,8 @@ from tests.inner.test_copilot_executor_hook import (
     _recording_evaluator,
     _shell_permission,
 )
+
+patches.install()
 
 
 def runtime(permission: str = "manual", execution: str = "interactive", lifts_to: str = ""):
@@ -69,26 +74,29 @@ def enrolled(monkeypatch: pytest.MonkeyPatch):
 async def test_permission_mode_is_read_back(
     requested: str, applied: str, message: str | None, enrolled
 ) -> None:
-    enrolled(None)
+    enrolled("agent")
     session = runtime(applied)
     if message:
         with pytest.raises(RuntimeError, match=message):
             await modes.verify_session_modes(holder(requested), session)
     else:
         await modes.verify_session_modes(holder(requested), session)
-    session.rpc.mode.set.assert_not_awaited()
 
 
 async def test_refusal_reason_is_reported(enrolled) -> None:
-    enrolled(None)
+    enrolled("agent")
     session = runtime("manual")
     session.permission_mode_result = SimpleNamespace(reason="managed_policy")
     with pytest.raises(RuntimeError, match="managed_policy"):
         await modes.verify_session_modes(holder("allow-all"), session)
 
 
-@pytest.mark.parametrize("permission", ["bypassPermissions", ""])
-async def test_session_outside_the_modes_makes_no_calls(permission: str, enrolled) -> None:
+@pytest.mark.parametrize(
+    "permission", ["manual", "assisted", "allow-all", "bypassPermissions", ""]
+)
+async def test_a_session_the_server_did_not_enrol_makes_no_calls(
+    permission: str, enrolled
+) -> None:
     enrolled(None)
     session = runtime()
     await modes.verify_session_modes(holder(permission), session)
@@ -135,98 +143,110 @@ def options() -> dict:
 
 
 @pytest.mark.parametrize(
-    "permission,expected",
+    "permission,execution,mode,guarded",
     [
-        ("manual", "manual"),
-        ("assisted", "assisted"),
-        ("allow-all", "allow-all"),
-        ("bypassPermissions", None),
+        ("manual", None, "manual", False),
+        ("assisted", None, "assisted", True),
+        # A spec value takes effect only for an enrolled session.
+        ("allow-all", None, None, False),
+        ("bypassPermissions", "agent", None, False),
+        ("manual", "agent", "manual", False),
+        ("manual", "plan", "manual", True),
+        ("manual", "autopilot", "manual", True),
+        ("assisted", "agent", "assisted", True),
+        ("allow-all", "agent", "allow-all", True),
     ],
 )
-def test_session_options_carry_the_permission_mode(
-    permission: str, expected: str | None, enrolled, tmp_path
+def test_session_options_follow_the_modes(
+    permission: str, execution: str | None, mode: str | None, guarded: bool, enrolled, tmp_path
 ) -> None:
-    enrolled(None)
+    enrolled(execution)
     built = options()
     original = built["hooks"]["handlers"]["on_pre_tool_use"]
     modes.apply_session_options(holder(permission), built, str(tmp_path))
-    assert built["permissions"].get("mode") == expected
-    # Only allow-all gets a guarded hook; plan exit and profiles need enrolment.
-    assert (built["hooks"]["handlers"]["on_pre_tool_use"] is not original) == (
-        permission == "allow-all"
-    )
-    assert built["interaction"] == {} and "agents" not in built
+    assert built["permissions"].get("mode") == mode
+    assert (built["hooks"]["handlers"]["on_pre_tool_use"] is not original) is guarded
 
 
-def test_enrolled_session_gets_plan_exit_and_existing_profiles(enrolled, tmp_path) -> None:
-    enrolled("plan")
-    built = options()
-    modes.apply_session_options(holder("manual"), built, str(tmp_path))
-    assert "on_exit_plan_mode_request" in built["interaction"] and "agents" not in built
+def test_plan_exit_and_profiles_need_enrolment(enrolled, tmp_path) -> None:
     profiles = tmp_path / ".github" / "agents"
     profiles.mkdir(parents=True)
+    enrolled(None)
+    built = options()
     modes.apply_session_options(holder("manual"), built, str(tmp_path))
+    assert built["interaction"] == {} and "agents" not in built
+    enrolled("plan")
+    modes.apply_session_options(holder("manual"), built, str(tmp_path))
+    assert "on_exit_plan_mode_request" in built["interaction"]
     assert built["agents"] == {"directories": [str(profiles)]}
 
 
-def guarded(action: str, reviewer) -> tuple:
-    hook = modes.guard_allow_all(
-        SimpleNamespace(_elicitation_handler=reviewer),
-        AsyncMock(
-            return_value={"permissionDecision": "ask", "permissionDecisionReason": "why"}
-            if action == "ask"
-            else None
-            if action == "allow"
-            else {"permissionDecision": "deny", "permissionDecisionReason": "no"}
-        ),
+def guarded_hook(action: str, reviewer):
+    decisions = {
+        "ask": {"permissionDecision": "ask", "permissionDecisionReason": "why"},
+        "allow": None,
+        "deny": {"permissionDecision": "deny", "permissionDecisionReason": "no"},
+    }
+    hook = modes.guard_hook(
+        SimpleNamespace(_elicitation_handler=reviewer), AsyncMock(return_value=decisions[action])
     )
     return hook, {"toolName": "bash", "toolArgs": {"command": "pwd"}}
+
+
+async def failing(*_args) -> bool:
+    raise RuntimeError("the card could not be shown")
 
 
 @pytest.mark.parametrize(
     "action,reviewer,expected",
     [
-        ("ask", AsyncMock(return_value=True), None),
+        ("ask", AsyncMock(return_value=True), "allow"),
         ("ask", AsyncMock(return_value=False), "deny"),
         ("ask", None, "deny"),
+        ("ask", failing, "deny"),
         ("allow", AsyncMock(return_value=True), None),
         ("deny", AsyncMock(return_value=True), "deny"),
     ],
 )
-async def test_allow_all_hook_asks_the_card_or_denies(action: str, reviewer, expected) -> None:
-    hook, payload = guarded(action, reviewer)
+async def test_guarded_hook_asks_the_card_or_denies(action: str, reviewer, expected) -> None:
+    hook, payload = guarded_hook(action, reviewer)
     decision = await hook(payload, {})
     assert (decision or {}).get("permissionDecision") == expected
-    if reviewer is not None:
+    if isinstance(reviewer, AsyncMock):
         assert reviewer.await_count == (action == "ask")
 
 
-async def test_parallel_allow_all_cards_are_answered_independently() -> None:
+async def test_parallel_cards_are_answered_independently() -> None:
     answers = {"first": True, "second": False}
 
     async def reviewer(_name: str, arguments: dict) -> bool:
         await asyncio.sleep(0)
         return answers[arguments["command"]]
 
-    hook, _ = guarded("ask", reviewer)
+    hook, _ = guarded_hook("ask", reviewer)
     calls = (hook({"toolName": "bash", "toolArgs": {"command": c}}, {}) for c in answers)
     decisions = await asyncio.gather(*calls)
-    assert [(d or {}).get("permissionDecision") for d in decisions] == [None, "deny"]
+    assert [(d or {}).get("permissionDecision") for d in decisions] == ["allow", "deny"]
 
 
 @pytest.mark.parametrize(
     "approves,actions,expected",
     [
         (True, ["exit_only", "autopilot"], {"approved": True, "selectedAction": "exit_only"}),
+        (
+            True,
+            ["exit_only", "interactive", "autopilot"],
+            {"approved": True, "selectedAction": "interactive"},
+        ),
         (False, ["exit_only"], {"approved": False, "feedback": "The plan was not approved."}),
         (
             True,
-            ["autopilot"],
+            ["autopilot", "autopilot_fleet"],
             {"approved": False, "feedback": "The plan could not be approved here."},
         ),
     ],
 )
-async def test_plan_exit_asks_and_never_picks_autopilot(
+async def test_plan_exit_asks_prefers_interactive_and_never_picks_autopilot(
     approves: bool, actions: list[str], expected: dict
 ) -> None:
     executor = SimpleNamespace(_elicitation_handler=AsyncMock(return_value=approves))
@@ -252,41 +272,112 @@ async def test_policy_ask_without_a_card_is_rejected_in_every_mode(
     assert result.kind == "reject"
 
 
-async def test_allow_all_request_without_a_card_is_rejected(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _install_fake_copilot(monkeypatch)
-    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "allow-all")
-    executor = CopilotExecutor()
-    executor._policy_evaluator = _recording_evaluator()
-    result = await executor._on_permission_request(_shell_permission("pwd", "call-1"), {})
-    assert result.kind == "reject"
-
-
-async def test_allow_all_session_is_created_checked_and_guarded(
-    monkeypatch: pytest.MonkeyPatch, enrolled
-) -> None:
-    enrolled(None)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/permissions allow-all",
+        "  /ALLOW-ALL on",
+        "\ufeff/permissions allow-all",
+        "\u200b\u2060/yolo",
+        "／autopilot on",
+        "/add-dir /",
+    ],
+)
+async def test_a_turn_cannot_change_the_modes(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
     state = _install_fake_copilot(monkeypatch, [[]])
-    fake_session = runtime("allow-all")
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        events = [event async for event in executor.run_turn([_user(text)], [], "")]
+        assert [type(e).__name__ for e in events] == ["ExecutorError"]
+        assert state["create_kwargs"] == [] and state["sent"] == []
+    finally:
+        await executor.close()
+
+
+@pytest.mark.parametrize("text", ["fix the tests", "explain /permissions", "/compact", "/permit"])
+async def test_ordinary_turns_run_and_pass_no_agent_mode(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[]])
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        events = [event async for event in executor.run_turn([_user(text)], [], "")]
+        assert not [e for e in events if type(e).__name__ == "ExecutorError"]
+        assert state["sent"] == [text]
+    finally:
+        await executor.close()
+
+
+def installed_runtime(monkeypatch: pytest.MonkeyPatch, session) -> None:
+    """Give the fake SDK the mode requests and the runtime the real SDK has."""
     monkeypatch.setattr(
-        "tests.inner.test_copilot_executor._FakeSession.rpc",
-        fake_session.rpc,
-        raising=False,
+        sys.modules["copilot.rpc"], "ModeSetRequest", ModeSetRequest, raising=False
     )
-    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "allow-all")
+    events = types.ModuleType("copilot.session_events")
+    events.SessionMode = SessionMode
+    monkeypatch.setitem(sys.modules, "copilot.session_events", events)
+    monkeypatch.setattr(
+        "tests.inner.test_copilot_executor._FakeSession.rpc", session.rpc, raising=False
+    )
+
+
+@pytest.mark.parametrize(
+    "mode,execution", [("assisted", "agent"), ("manual", "autopilot"), ("allow-all", "plan")]
+)
+async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
+    monkeypatch: pytest.MonkeyPatch, enrolled, mode: str, execution: str
+) -> None:
+    enrolled(execution)
+    state = _install_fake_copilot(monkeypatch, [[]])
+    installed_runtime(monkeypatch, runtime(mode))
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
     executor = CopilotExecutor(github_token="fixture-token")
     try:
         events = [event async for event in executor.run_turn([_user("hi")], [], "")]
         assert not [e for e in events if type(e).__name__ == "ExecutorError"]
         created = state["create_kwargs"][0]
-        assert created["permissions"]["mode"] == "allow-all"
-        fake_session.rpc.permissions.get_mode.assert_awaited()
+        assert created["permissions"]["mode"] == mode
         executor._policy_evaluator = _recording_evaluator("POLICY_ACTION_ASK", "needs approval")
         hook = created["hooks"]["handlers"]["on_pre_tool_use"]
-        # No reviewer is connected, so the ask is denied instead of auto-approved.
+        # No reviewer is connected, so the ask is denied instead of left to the runtime.
         denied = await hook(_hook_input("bash", {"command": "pwd"}), {})
         assert denied["permissionDecision"] == "deny"
+        executor._elicitation_handler = AsyncMock(return_value=True)
+        allowed = await hook(_hook_input("bash", {"command": "ls"}, call_id="call-2"), {})
+        assert allowed == {"permissionDecision": "allow"}
+    finally:
+        await executor.close()
+
+
+async def test_manual_agent_session_keeps_the_runtime_ask(
+    monkeypatch: pytest.MonkeyPatch, enrolled
+) -> None:
+    enrolled("agent")
+    state = _install_fake_copilot(monkeypatch, [[]])
+    installed_runtime(monkeypatch, runtime("manual"))
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "manual")
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
+        executor._policy_evaluator = _recording_evaluator("POLICY_ACTION_ASK", "needs approval")
+        hook = state["create_kwargs"][0]["hooks"]["handlers"]["on_pre_tool_use"]
+        ask = await hook(_hook_input("bash", {"command": "pwd"}), {})
+        assert ask["permissionDecision"] == "ask"
+    finally:
+        await executor.close()
+
+
+async def test_a_spec_allow_all_without_enrolment_is_not_applied(
+    monkeypatch: pytest.MonkeyPatch, enrolled
+) -> None:
+    enrolled(None)
+    state = _install_fake_copilot(monkeypatch, [[]])
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "allow-all")
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        events = [event async for event in executor.run_turn([_user("hi")], [], "")]
+        assert not [e for e in events if type(e).__name__ == "ExecutorError"]
+        assert "mode" not in state["create_kwargs"][0]["permissions"]
     finally:
         await executor.close()
 
@@ -294,13 +385,9 @@ async def test_allow_all_session_is_created_checked_and_guarded(
 async def test_session_that_did_not_get_allow_all_fails_to_start(
     monkeypatch: pytest.MonkeyPatch, enrolled
 ) -> None:
-    enrolled(None)
+    enrolled("agent")
     _install_fake_copilot(monkeypatch, [[]])
-    monkeypatch.setattr(
-        "tests.inner.test_copilot_executor._FakeSession.rpc",
-        runtime("manual").rpc,
-        raising=False,
-    )
+    installed_runtime(monkeypatch, runtime("manual"))
     monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "allow-all")
     executor = CopilotExecutor(github_token="fixture-token")
     try:

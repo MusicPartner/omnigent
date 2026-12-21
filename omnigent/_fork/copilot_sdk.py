@@ -404,3 +404,20 @@ for _attr, _callback, _reason in (
             create=True,
         )
     )
+
+
+def _refuse_mode_commands(original: Callable, _module: Any) -> Callable:
+    from omnigent._fork.copilot_modes import wrap_run_turn
+
+    return wrap_run_turn(original)
+
+
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "CopilotExecutor.run_turn",
+        _refuse_mode_commands,
+        "fa7cb405c31a5011",
+        "a turn cannot change the session's permission or execution mode",
+    )
+)
