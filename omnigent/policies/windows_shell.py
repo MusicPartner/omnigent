@@ -99,6 +99,10 @@ _TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (re.compile(r"-workingdirectory\b", re.I), "-WorkingDirectory changes the working directory"),
     (
+        re.compile(r"(?<!\w)function:\w", re.I),
+        "the function: drive hands out script blocks (such as cd) that cannot be checked",
+    ),
+    (
         re.compile(r"\[\s*(?:system\.)?io\.(?:directory|file)\s*\]\s*::\s*delete", re.I),
         "a direct .NET delete cannot be analysed",
     ),
@@ -118,7 +122,11 @@ _RISKY_METHOD = re.compile(
 )
 _FOREACH_VERBS = frozenset({"%", "foreach-object", "foreach"})
 # Commands whose arguments the policies read; a splatted or computed argument hides them.
-_ARGUMENT_GATED = frozenset({"git", "gh", "glab"}) | _REMOVE_VERBS
+# Native tools whose options a variable's text could set (``git log $f`` with ``--output=x``).
+_VARIABLE_GATED = frozenset({"git", "gh", "glab", "rg"})
+_ARGUMENT_GATED = _VARIABLE_GATED | _REMOVE_VERBS
+# PowerShell reads these as quotes: ‘ ’ ‚ ‛ as ``'`` and “ ” „ as ``"``.
+_TYPOGRAPHIC_QUOTES = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e", "''''\"\"\"")
 # A cmd ``for`` loop variable, e.g. ``%d`` or ``%%d`` in a batch file.
 _CMD_LOOP_VARIABLE = re.compile(r"^%%?[A-Za-z]$")
 # cmd accepts switches glued to a built-in's name: ``rd/s/q``, ``del/f``.
@@ -330,6 +338,11 @@ def _expand_environment(match: re.Match[str]) -> str:
     return _ENVIRONMENT_PATHS.get(name, match.group(0))
 
 
+def normalize_quotes(text: str) -> str:
+    """Spell the typographic quotes PowerShell treats as quotes with ASCII ones."""
+    return text.translate(_TYPOGRAPHIC_QUOTES)
+
+
 def split_statements(text: str, *, escape: str) -> list[list[str]]:
     """Split a PowerShell / cmd command line into statements of unquoted tokens.
 
@@ -342,6 +355,8 @@ def split_statements(text: str, *, escape: str) -> list[list[str]]:
     :param escape: The dialect's escape character.
     :returns: One token list per non-empty statement.
     """
+    if escape == _POWERSHELL_ESCAPE:
+        text = normalize_quotes(text)
     return [statement.tokens for statement in _split_with_pipes(text, escape=escape)]
 
 
@@ -379,6 +394,10 @@ class _ComputedArgument(str):
     """A PowerShell argument containing a subexpression or hashtable syntax."""
 
 
+class _VariableArgument(str):
+    """A PowerShell argument that expands a variable, e.g. ``$f``, ``$local:f`` or ``"a$f"``."""
+
+
 def _split_with_pipes(
     text: str, *, escape: str, embedded: list[str] | None = None, powershell: bool = False
 ) -> list[_Statement]:
@@ -398,7 +417,7 @@ def _split_with_pipes(
     called = False
     tokens: list[str] = []
     word: list[str] = []
-    in_word = quoted_word = computed_word = False
+    in_word = quoted_word = computed_word = variable_word = False
     in_braced_variable = False
     quote: str | None = None
     single_quotes = escape == _POWERSHELL_ESCAPE
@@ -406,16 +425,18 @@ def _split_with_pipes(
     open_brackets: list[_Suspended | None] = []
 
     def flush_word() -> None:
-        nonlocal in_word, quoted_word, computed_word
+        nonlocal in_word, quoted_word, computed_word, variable_word
         if in_word:
             token = "".join(word)
             if powershell and computed_word:
                 token = _ComputedArgument(token)
             elif powershell and not quoted_word and _SPLAT.fullmatch(token):
                 token = _Splat(token)
+            elif powershell and variable_word:
+                token = _VariableArgument(token)
             tokens.append(token)
             word.clear()
-            in_word = quoted_word = computed_word = False
+            in_word = quoted_word = computed_word = variable_word = False
 
     def flush_statement() -> None:
         nonlocal receives_pipe, called
@@ -458,6 +479,7 @@ def _split_with_pipes(
                 index += 1
             else:
                 word.append(char)
+                variable_word |= quote == '"' and char == "$"
         elif char == '"' or (char == "'" and single_quotes):
             quote = char
             in_word = quoted_word = True
@@ -507,6 +529,7 @@ def _split_with_pipes(
             open_brackets.append(_Suspended(tokens, word, receives_pipe, called))
             tokens, word = [], []
             in_word = receives_pipe = called = quoted_word = computed_word = False
+            variable_word = False
         elif char == ")" and open_brackets:
             close_bracket()
         elif char in _UNQUOTED_BREAKS:
@@ -528,6 +551,7 @@ def _split_with_pipes(
         else:
             word.append(char)
             in_word = True
+            variable_word |= char == "$"
         index += 1
     # An unclosed subexpression still leaves an unknown argument in its statement.
     while open_brackets:
@@ -615,6 +639,8 @@ def _analyze_text(
     if depth > _MAX_NESTING:
         analysis.unanalysable.append("the command nests shells too deeply")
         return
+    if escape == _POWERSHELL_ESCAPE:
+        text = normalize_quotes(text)
     # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
     powershell = emit_all and escape == _POWERSHELL_ESCAPE
     if escape == _CMD_ESCAPE or powershell:
@@ -858,14 +884,32 @@ def _expand_splats(
     name: str, arguments: list[str], literals: _PowerShellLiterals, analysis: ShellAnalysis
 ) -> list[str]:
     expanded: list[str] = []
+    options_end = False
     for argument in arguments:
+        options_end |= argument == "--"
         if isinstance(argument, _Splat):
             value = literals.get(argument[1:].lower())
             if value is not None:
                 expanded.extend((value,) if isinstance(value, str) else value)
                 continue
-        if isinstance(argument, (_Splat, _ComputedArgument)):
-            analysis.unanalysable.append(f"{name} gets arguments from {argument}")
+        elif isinstance(argument, _VariableArgument) and name in _VARIABLE_GATED:
+            # Before ``--`` a variable's text may be an option such as ``--output=x``.
+            variable = _VARIABLE_HEAD.fullmatch(argument)
+            value = (
+                literals.get((variable["braced"] or variable["plain"]).lower())
+                if variable
+                else None
+            )
+            if isinstance(value, str):
+                expanded.append(value)
+                continue
+            if options_end:
+                expanded.append(argument)
+                continue
+        elif not isinstance(argument, _ComputedArgument):
+            expanded.append(argument)
+            continue
+        analysis.unanalysable.append(f"{name} gets arguments from {argument}")
         expanded.append(argument)
     return expanded
 

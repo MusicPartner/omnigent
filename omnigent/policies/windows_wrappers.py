@@ -50,6 +50,11 @@ _SHELL_PATCH_HEAD = re.compile(
     r"(?:^|[;&|(\n])\s*(?:\S*[\\/])?apply_?patch(?:\.exe)?(?=\s|<|$)", re.I
 )
 _PATCH_TEXT_KEYS = ("command", "input", "patch", "diff")
+# ``git reset --hard @{u}`` discards commits like ``reset --hard origin/main``, which the
+# upstream ``blast_radius`` rule does not see behind ``@{``.
+_RESET_HARD_TO_REVISION = re.compile(
+    r"\bgit(?:\.exe)?\b(?=[^;|&\n]*\breset\b)(?=[^;|&\n]*--hard\b)[^;|&\n]*@\{", re.I
+)
 _PATH_KEYS = ("path", "file_path", "notebook_path")
 # Written to a derived write event when a patch names no path, so path guards fail closed.
 _UNKNOWN_PATCH_PATH = "/"
@@ -259,6 +264,10 @@ def _shell_evaluator(
                     "ask_kind": "unanalysable",
                     "reason": "Could not check this shell command. Approve to run it?",
                 },
+            )
+        if disk_deny_reason is not None and _RESET_HARD_TO_REVISION.search(_command_text(command)):
+            analysis.unanalysable.append(
+                "git reset --hard to a revision like @{u} cannot be checked"
             )
         if not ask_unanalysable:
             analysis.unanalysable = []

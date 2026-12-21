@@ -4,44 +4,60 @@ The built-in shell policies refuse every command substitution, because a bash on
 anything. A PowerShell command made only of read-only commands, with read-only
 substitutions, is judged with each substitution replaced by a plain word instead. Any other
 shape is left alone, so it keeps the refusal.
+
+A substitution body may only list repository-relative paths or revisions (``git ls-files``,
+``Get-ChildItem``), so its text is a path, never a script block, option or network path.
 """
 
 from __future__ import annotations
 
 import re
 
+from omnigent.policies.windows_shell import normalize_quotes
+
 PLACEHOLDER = "__read_only_substitution__"
 
-# A cmdlet binds a substituted value as an argument, whatever its text.
-_READ_ONLY_CMDLETS = frozenset(
-    {"get-childitem", "gci", "ls", "dir", "get-content", "gc", "cat", "get-item", "gi"}
-    | {"select-object", "sort-object", "measure-object", "test-path", "resolve-path"}
-    | {"split-path", "join-path", "get-location", "pwd", "get-date", "write-output", "write-host"}
-    | {"echo"}
-)
-# A native tool parses a substituted value as an option when it starts with ``-``, so a
-# substitution may follow only a ``--``.
-_READ_ONLY_NATIVE_TOOLS = frozenset({"git", "rg", "grep", "head", "tail", "wc"})
-_GIT_READ_SUBCOMMANDS = frozenset(
+_LISTING_CMDLETS = frozenset({"get-childitem", "gci", "ls", "dir"})
+# These take the substituted text as a path.
+_PATH_CMDLETS = _LISTING_CMDLETS | {"get-content", "gc", "cat", "test-path"}
+# These print the substituted text.
+_TEXT_CMDLETS = frozenset({"write-output", "write-host", "echo"})
+# Pipeline filters: their only arguments are these options and counts.
+_FILTERS = {
+    "select-object": re.compile(r"-(?:first|last|skip|unique)|\d+", re.I),
+    "head": re.compile(r"-[nc]|\+?\d+"),
+    "tail": re.compile(r"-[nc]|\+?\d+"),
+    "wc": re.compile(r"-[lwc]"),
+}
+_GIT_SUBCOMMANDS = frozenset(
     {"status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "describe"}
     | {"merge-base", "rev-list"}
 )
-# Short options (``-n``, ``-sb``, ``-3``) and these long ones only read; any other long
-# option may write (``--output``) or run a program (``--ext-diff``).
+# What a body may list: paths and revisions, not file or message text.
+_GIT_BODY_SUBCOMMANDS = frozenset(
+    {"ls-files", "ls-tree", "rev-parse", "rev-list", "merge-base", "describe", "diff"}
+)
+# Only these options: any other may write (``--output``) or run a program (``--ext-diff``).
 _GIT_FLAG = re.compile(
-    r"-[A-Za-z0-9]+|--(?:oneline|stat|numstat|shortstat|name-only|name-status|short|porcelain"
-    r"|branch|no-color|show-toplevel|show-prefix|show-cdup|abbrev-ref|symbolic-full-name"
-    r"|verify|cached|staged|all|graph|decorate|first-parent|no-merges|merges|reverse|follow"
-    r"|others|ignored|exclude-standard|deleted|modified|full-name|tags|always|count"
+    r"-(?:\d+|[nsbqzcdmok]|sb)|--(?:oneline|stat|numstat|shortstat|name-only|name-status|short"
+    r"|porcelain|branch|no-color|show-toplevel|show-prefix|show-cdup|abbrev-ref|verify|cached"
+    r"|symbolic-full-name|staged|all|graph|decorate|first-parent|no-merges|merges|reverse"
+    r"|others|exclude-standard|deleted|modified|full-name|tags|always|count"
     r"|(?:max-count|format|pretty|since|until|author|grep|abbrev|diff-filter)=.+)?"
 )
-# ripgrep runs the program of ``--pre`` on every file and the one of ``--hostname-bin``.
-_RG_PROGRAM_OPTION = re.compile(r"--(?:pre|hostname-bin)", re.I)
-# A path that leaves the working directory: ``..\x``, ``a/../b``, ``/x``, ``~``, ``C:\x``.
+# Any short option but ``-z`` (it runs a decompressor); no ``--pre`` or ``--hostname-bin``.
+_RG_FLAG = re.compile(
+    r"-(?!-)[A-Za-y0-9]+|--(?:files|files-with-matches|files-without-match|hidden|ignore-case"
+    r"|smart-case|case-sensitive|fixed-strings|word-regexp|line-number|no-line-number|heading"
+    r"|no-heading|count|column|no-ignore|json|stats"
+    r"|(?:max-count|max-depth|context|after-context|before-context)=\d+|(?:glob|type|type-not)=.+)?"
+)
+# A path that leaves the tree: ``..\x``, ``a/../b``, ``/x``, ``\\host\x``, ``~``, ``C:\x``.
 _ESCAPING_PATH = re.compile(r"(?:^|[\\/=])\.\.(?:[\\/]|$)|^[\\/~]|^[A-Za-z]:")
+# A PowerShell provider path: ``function:cd..``, ``env:PATH``, ``HKCU:\x``, ``Reg::x``.
+_PROVIDER_PATH = re.compile(r"^[A-Za-z][\w.]*:|::")
 _PROGRAM = re.compile(r"[a-z][a-z0-9-]*")
 _VARIABLE = re.compile(r"\$[A-Za-z_]\w*")
-_NO_SUBSTITUTION = re.compile(r"(?!)")  # never matches: a substitution body holds none
 # A substitution body: no nesting, redirection, separators, variables, escapes or splats.
 _BODY = re.compile(r"[^$`(){};&<>#@\r\n]*")
 _WORD = r"""(?:'[^']*'|"[^"]*"|[^\s'";|&<>(){}`])+"""
@@ -81,40 +97,86 @@ def _unquoted(word: str) -> str:
     return word.replace("'", "").replace('"', "")
 
 
-def _arguments_are_read_only(program: str, arguments: list[str]) -> bool:
-    if any(_ESCAPING_PATH.search(argument) for argument in arguments):
+def _paths_stay_local(program: str, arguments: list[str]) -> bool:
+    """Whether no argument, nor the value of ``-Path:x`` or ``--path=x``, leaves the tree."""
+    provider = program in _PATH_CMDLETS
+    for argument in arguments:
+        values = [argument]
+        if argument.startswith("-"):
+            values += [argument.partition(separator)[2] for separator in ":="]
+        if any(
+            _ESCAPING_PATH.search(value) or (provider and _PROVIDER_PATH.search(value))
+            for value in values
+        ):
+            return False
+    return True
+
+
+def _git_is_read_only(arguments: list[str], *, body: bool) -> bool:
+    subcommands = _GIT_BODY_SUBCOMMANDS if body else _GIT_SUBCOMMANDS
+    if not arguments or arguments[0] not in subcommands:
         return False
-    if program == "rg":
-        return not any(_RG_PROGRAM_OPTION.match(argument) for argument in arguments)
-    if program != "git":
-        return True
-    if not arguments or arguments[0] not in _GIT_READ_SUBCOMMANDS:
-        return False
+    if body and arguments[0] == "diff" and "--name-only" not in arguments:
+        return False  # a diff body lists changed paths, not changed text
     return all(
         not argument.startswith("-") or _GIT_FLAG.fullmatch(argument) for argument in arguments[1:]
     )
 
 
-def _is_read_only_stage(words: list[str], substituted: re.Pattern[str]) -> bool:
-    """Whether one command is read-only and uses *substituted* values only as data.
-
-    :param substituted: Matches a substitution, or a variable assigned from one.
-    """
+def _is_body_stage(words: list[str], position: int) -> bool:
+    """Whether a pipeline stage of a substitution lists paths or filters such a listing."""
     program = _unquoted(words[0]).lower().removesuffix(".exe")
-    native = program in _READ_ONLY_NATIVE_TOOLS
-    if not _PROGRAM.fullmatch(program) or not (native or program in _READ_ONLY_CMDLETS):
-        return False
     arguments = [_unquoted(word) for word in words[1:]]
-    if not _arguments_are_read_only(program, arguments):
+    if position:
+        return _is_filter(program, arguments)
+    if program == "git":
+        return _git_is_read_only(arguments, body=True) and _paths_stay_local(program, arguments)
+    return program in _LISTING_CMDLETS and _paths_stay_local(program, arguments)
+
+
+def _is_filter(program: str, arguments: list[str]) -> bool:
+    pattern = _FILTERS.get(program)
+    return pattern is not None and all(pattern.fullmatch(argument) for argument in arguments)
+
+
+def _is_read_only_stage(words: list[str]) -> bool:
+    """Whether one command of the outer text is read-only, with a substitution as data only."""
+    program = _unquoted(words[0]).lower().removesuffix(".exe")
+    arguments = [_unquoted(word) for word in words[1:]]
+    if _is_filter(program, arguments):
+        return True
+    if not _PROGRAM.fullmatch(program):
         return False
-    after_separator = False
-    for argument in arguments:
-        if substituted.search(argument) and (
-            argument.startswith("-") or (native and not after_separator)
-        ):
-            return False
-        after_separator |= argument == "--"
-    return True
+    substituted = [PLACEHOLDER in argument for argument in arguments]
+    if program in _PATH_CMDLETS | _TEXT_CMDLETS:
+        # A cmdlet binds a substituted value as an argument, whatever its text.
+        starts_option = any(
+            s and a.startswith("-") for s, a in zip(substituted, arguments, strict=True)
+        )
+        return _paths_stay_local(program, arguments) and not starts_option
+    if program not in ("git", "rg"):
+        return False
+    if program == "git" and not _git_is_read_only(arguments, body=False):
+        return False
+    if program == "rg" and not all(
+        not argument.startswith("-") or _RG_FLAG.fullmatch(argument) for argument in arguments
+    ):
+        return False
+    # A native tool parses a substituted value as an option when it starts with ``-``, so a
+    # substitution may follow only a ``--``.
+    separator = arguments.index("--") if "--" in arguments else len(arguments)
+    return _paths_stay_local(program, arguments) and not any(substituted[:separator])
+
+
+def _is_assignment_of_substitution(words: list[str]) -> bool:
+    """Whether *words* are ``$name = <substitution>``, spelled with or without spaces."""
+    if len(words) == 1:
+        words = list(words[0].partition("="))
+    return (
+        len(words) == 3
+        and _VARIABLE.fullmatch(words[0]) is not None
+        and words[1:] == ["=", PLACEHOLDER]
+    )
 
 
 def _is_read_only_body(body: str) -> bool:
@@ -125,17 +187,8 @@ def _is_read_only_body(body: str) -> bool:
         stages is not None
         and tokens is not None
         and len(stages) == tokens.count("|") + 1
-        and all(_is_read_only_stage(stage, _NO_SUBSTITUTION) for stage in stages)
+        and all(_is_body_stage(stage, position) for position, stage in enumerate(stages))
     )
-
-
-def _assigned_variable(words: list[str]) -> str | None:
-    """Return ``name`` of ``$name = <substitution>`` (spelled with or without spaces)."""
-    if len(words) == 1:
-        words = list(words[0].partition("="))
-    if len(words) == 3 and words[1:] == ["=", PLACEHOLDER] and _VARIABLE.fullmatch(words[0]):
-        return words[0][1:]
-    return None
 
 
 def mask_read_only_substitutions(command: str) -> str:
@@ -147,6 +200,8 @@ def mask_read_only_substitutions(command: str) -> str:
     """
     if "$(" not in command or "`" in command or PLACEHOLDER in command:
         return command
+    if normalize_quotes(command) != command:
+        return command  # typographic quotes: PowerShell reads quotes this parser does not
     parts: list[str] = []
     quote = ""
     index = 0
@@ -168,15 +223,8 @@ def mask_read_only_substitutions(command: str) -> str:
     masked = "".join(parts)
     tokens = _tokens(masked)
     statements = None if tokens is None else _statements(tokens)
-    if statements is None:
-        return command
-    variables = [name for words in statements if (name := _assigned_variable(words))]
-    substituted = re.compile(
-        "|".join([re.escape(PLACEHOLDER), *(rf"[$@]\{{?{name}\b" for name in variables)]), re.I
-    )
-    if not all(
-        _assigned_variable(words) or _is_read_only_stage(words, substituted)
-        for words in statements
+    if statements is None or not all(
+        _is_assignment_of_substitution(words) or _is_read_only_stage(words) for words in statements
     ):
         return command
     return masked

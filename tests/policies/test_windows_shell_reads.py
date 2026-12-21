@@ -20,6 +20,7 @@ from tests.policies.test_windows_shell_policies import (
 
 _ALLOW = ("ALLOW", "ALLOW", "ALLOW")
 _REFUSED = ("DENY", "ALLOW", "ASK")  # a bash substitution: the bash policies refuse it
+_REFUSED_RG = ("DENY", "ASK", "ASK")  # rg is also asked about an argument it cannot read
 
 
 def _verdicts(tool: str, command: str, *, powershell_host: bool) -> tuple[str, str, str]:
@@ -35,7 +36,8 @@ def _verdicts(tool: str, command: str, *, powershell_host: bool) -> tuple[str, s
         "$f = $(git ls-files '*.py'); rg -n foo -- $f",
         "Get-Content $(Get-ChildItem -Name | Select-Object -First 1)",
         "echo $(git rev-parse HEAD)",
-        "rg x -- $(git log --format='%H %s' -n 3)",
+        "git log -- $(git ls-files | Select-Object -First 3)",
+        "git log --format=%H -- $(git diff --name-only)",
         "git log @{u}..HEAD",
         "git rev-parse @{upstream}",
         "git log HEAD@{1}",
@@ -49,23 +51,24 @@ def test_read_only_commands_are_allowed(command: str) -> None:
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
-        ("rg x -- $(Set-Content file text)", _REFUSED),
-        ("rg x -- $(rg x -- $(Set-Content file text))", _REFUSED),
-        ("rg x -- $(git ls-files > file)", _REFUSED),
-        ("rg x -- $(git ls-files) >> file", _REFUSED),
+        ("rg x -- $(Set-Content file text)", _REFUSED_RG),
+        ("rg x -- $(rg x -- $(Set-Content file text))", _REFUSED_RG),
+        ("rg x -- $(git ls-files > file)", _REFUSED_RG),
+        ("rg x -- $(git ls-files) >> file", _REFUSED_RG),
+        ("$f = $(git ls-files); rg x $f", ("ASK", "ASK", "ASK")),
         ("iex $(git ls-files)", ("DENY", "ASK", "ASK")),
         ("Invoke-Expression $(git ls-files)", ("DENY", "ASK", "ASK")),
         ("& $(git ls-files)", ("DENY", "ASK", "ASK")),
         ("$f = $(git ls-files); & $f", ("DENY", "ASK", "ASK")),
         ("rg x -- $(git push)", ("DENY", "ASK", "ASK")),
-        ("rg x -- $(git -C other ls-files)", _REFUSED),
-        ("rg --pre app x -- $(git ls-files)", _REFUSED),
+        ("rg x -- $(git -C other ls-files)", _REFUSED_RG),
+        ("rg --pre app x -- $(git ls-files)", _REFUSED_RG),
         ("git diff $(git rev-parse HEAD)", ("DENY", "ASK", "ASK")),
         ("cd $(git rev-parse --show-toplevel)", _REFUSED),
         ("git -C $(git rev-parse --show-toplevel) status", ("DENY", "ASK", "ASK")),
         ("Remove-Item $(git ls-files)", ("DENY", "ASK", "ASK")),
         ("git fetch; echo $(git rev-parse HEAD)", _REFUSED),
-        ("rg x -- $(git ls-files | ForEach-Object { $_ })", _REFUSED),
+        ("rg x -- $(git ls-files | ForEach-Object { $_ })", _REFUSED_RG),
         ("git push @{u}", ("ALLOW", "ASK", "ASK")),
         ("git diff @{a=1}", ("ASK", "ASK", "ASK")),
         ("git status && cd ..", ("DENY", "ALLOW", "ALLOW")),
@@ -118,7 +121,8 @@ def test_bash_and_unrecorded_hosts_keep_the_substitution_refusal(
         ('echo "files: $(git ls-files)"', f'echo "files: {PLACEHOLDER}"'),
         ("echo '$(git rm x)'", "echo '$(git rm x)'"),
         ("$f=$(git ls-files); rg x -- $f", f"$f={PLACEHOLDER}; rg x -- $f"),
-        ("git log -- $(git ls-files | rg py)", f"git log -- {PLACEHOLDER}"),
+        ("git log -- $(git ls-files | Select-Object -First 3)", f"git log -- {PLACEHOLDER}"),
+        ("Get-Content $(git ls-files -m)", f"Get-Content {PLACEHOLDER}"),
         ("git status", "git status"),
     ],
 )
@@ -159,11 +163,43 @@ def test_mask_replaces_read_only_substitutions(command: str, masked: str) -> Non
         "iex $(git ls-files)",
         "& $(git ls-files)",
         ". $(git ls-files)",
-        "$f = $(git ls-files); rg x $f",
         "$f = $(git ls-files); & $f",
         "$env:PATH = $(git ls-files)",
         'pwsh -Command "rg x $(git ls-files)"',
         'bash -c "echo $(git ls-files)"',
+        # Review findings: a body is a listing of repository paths, never text or objects.
+        "$f = $(echo --output=pwned.txt); git log -- $f",
+        "echo $(echo --output=pwned.txt)",
+        "Get-ChildItem | Sort-Object -Property $(git ls-files)",
+        "Get-ChildItem | Select-Object -Property $(git ls-files)",
+        "Get-ChildItem | Measure-Object -Property $(git ls-files)",
+        "Get-ChildItem | Where-Object $(git ls-files)",
+        "echo $(Get-Item 'function:cd..' | Select-Object -ExpandProperty ScriptBlock)",
+        "echo $(Get-Item README.md)",
+        "echo $(Get-Content README.md)",
+        "echo $(git ls-files | Select-Object -ExpandProperty Name)",
+        "echo $(Get-ChildItem -Path:..\\x)",
+        "echo $(Get-ChildItem -Path:C:\\x)",
+        "echo $(Get-ChildItem function:)",
+        "echo $(Get-ChildItem env:)",
+        "echo $(Get-ChildItem HKCU:\\Software)",
+        "echo $(Get-ChildItem cert:\\CurrentUser)",
+        "echo $(Get-ChildItem \\\\host\\share)",
+        "echo $(Get-ChildItem //host/share)",
+        "Get-Content -Path:..\\x $(git ls-files)",
+        "Get-Content \\\\host\\share\\x $(git ls-files)",
+        "rg x -- $(git ls-files -O/x)",
+        "rg x -- $(git ls-files --git-dir=x)",
+        "rg x -- $(git log -n 3)",
+        "rg x -- $(git show HEAD)",
+        "rg x -- $(git diff)",
+        "rg -z x -- $(git ls-files)",
+        "rg -nz x -- $(git ls-files)",
+        "rg --search-zip x -- $(git ls-files)",
+        "rg --pre=app x -- $(git ls-files)",
+        "rg --hostname-bin app x -- $(git ls-files)",
+        "git log -p -- $(git ls-files)",
+        "echo “'” $(git ls-files) ; Remove-Item x ; “'”",
     ],
 )
 def test_mask_leaves_everything_else_alone(command: str) -> None:
@@ -194,3 +230,106 @@ def test_revisions_and_literal_arrays_are_read(
 ) -> None:
     analysis = analyze_command(command, powershell=True)
     assert (analysis.commands, analysis.unanalysable) == (statements, unanalysable)
+
+
+_ASK_ALL = ("ASK", "ASK", "ASK")
+_SCOPES = ["local", "global", "script", "private", "variable", "LOCAL"]
+
+
+@pytest.mark.parametrize("scope", _SCOPES)
+@pytest.mark.parametrize(
+    ("template", "os_host", "ps_tool"),
+    [
+        # A substitution's text becomes an option: ``git log --output=pwned.txt``.
+        ("$f = $(echo --output=pwned.txt); git log ${}:f", ("DENY", "ASK", "ASK"), _ASK_ALL),
+        ("$f = $(git ls-files); git log ${}:f", _ASK_ALL, _ASK_ALL),
+        (
+            "$f = $(echo --pre=whoami.exe); rg hello ${}:f probe.txt",
+            ("DENY", "ASK", "ASK"),
+            _ASK_ALL,
+        ),
+    ],
+)
+def test_scoped_variable_references_are_not_data(
+    scope: str, template: str, os_host: tuple[str, str, str], ps_tool: tuple[str, str, str]
+) -> None:
+    command = template.replace("${}", f"${scope}")
+    assert _verdicts("sys_os_shell", command, powershell_host=True) == os_host
+    assert _verdicts("PowerShell", command, powershell_host=False) == ps_tool
+
+
+@pytest.mark.parametrize(
+    ("command", "os_host", "ps_tool"),
+    [
+        (
+            "Get-ChildItem | Sort-Object -Property $(Get-Item 'function:cd..'"
+            " | Select-Object -ExpandProperty ScriptBlock)",
+            ("DENY", "ASK", "ASK"),
+            _ASK_ALL,
+        ),
+        ("Get-ChildItem | Select-Object -Property $(git ls-files)", _REFUSED, None),
+        ("Get-Content -Path:..\\x $(git ls-files)", _REFUSED, None),
+        ("echo $(Get-ChildItem -Path:..\\x)", _REFUSED, None),
+        ("echo $(Get-ChildItem -Path:C:\\x)", _REFUSED, None),
+        ("echo $(Get-ChildItem function:)", _REFUSED, None),
+        ("echo $(Get-ChildItem env:)", _REFUSED, None),
+        ("echo $(Get-ChildItem HKCU:\\Software)", _REFUSED, None),
+        ("rg x -- $(Get-ChildItem \\\\host\\share)", ("DENY", "ASK", "ASK"), _ASK_ALL),
+        ("rg x -- $(git ls-files -O/x)", ("DENY", "ASK", "ASK"), _ASK_ALL),
+        ("rg -z x -- $(git ls-files)", ("DENY", "ASK", "ASK"), _ASK_ALL),
+        ("rg -nz x -- $(git ls-files)", ("DENY", "ASK", "ASK"), _ASK_ALL),
+        ("rg --search-zip x -- $(git ls-files)", ("DENY", "ASK", "ASK"), _ASK_ALL),
+        ("rg --pre=app x -- $(git ls-files)", ("DENY", "ASK", "ASK"), _ASK_ALL),
+    ],
+)
+def test_review_bypasses_stay_refused(
+    command: str, os_host: tuple[str, str, str], ps_tool: tuple[str, str, str] | None
+) -> None:
+    assert _verdicts("sys_os_shell", command, powershell_host=True) == os_host
+    if ps_tool is not None:  # the other rows were never asked about on the PowerShell tool
+        assert _verdicts("PowerShell", command, powershell_host=False) == ps_tool
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "sys_os_shell", "Bash"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo “'” ; Remove-Item -Recurse -Force src ; “'”",
+        'echo ‘"’ ; Remove-Item -Recurse -Force src ; ‘"’',
+        "echo „x” ; Remove-Item -Recurse -Force src",
+    ],
+)
+def test_typographic_quotes_are_quotes_like_in_powershell(tool: str, command: str) -> None:
+    event = _shell_call(tool, command, powershell_host=tool == "sys_os_shell")
+    assert _result(_BLAST_ASK(event, {})) == "ASK"
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "sys_os_shell", "Bash"])
+@pytest.mark.parametrize(
+    "command",
+    ["git reset --hard @{u}", "git reset --hard HEAD@{1}", "git reset @{upstream} --hard"],
+)
+def test_hard_reset_to_a_reflog_or_upstream_revision_is_asked(tool: str, command: str) -> None:
+    event = _shell_call(tool, command, powershell_host=tool == "sys_os_shell")
+    assert _result(_BLAST_ASK(event, {})) == "ASK"
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("git log $f", True),
+        ("git log $local:f", True),
+        ("git log ${env:X}", True),
+        ('git log "msg $f"', True),
+        ("rg x $env:X probe.txt", True),
+        ("Write-Output --output=x -OutVariable f; git log $f", True),
+        ("git log -- $f", False),
+        ("git log '$f'", False),
+        ("$f = 'main'; git log $f", False),
+        ("$f = 'main'; git log $local:f", True),
+    ],
+)
+def test_unknown_variables_in_native_arguments_ask_before_the_option_separator(
+    command: str, asks: bool
+) -> None:
+    assert bool(analyze_command(command, powershell=True).unanalysable) == asks
