@@ -630,3 +630,48 @@ def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.Monkey
     monkeypatch.setattr("omnigent.repl._tmux_pane.register_pane", lambda **_kw: None)
     chat_module._run_repl("http://127.0.0.1:9", "agent", None)
     assert [r.headers.get(unattended.VIEWER_HEADER) for r in seen] == [unattended.REPL_VIEWER]
+
+
+@pytest.mark.parametrize(
+    "labels,enabled,watched,ask_kind,expected",
+    [
+        ({LABEL: "copilot", MODE: "assisted"}, True, False, None, ("Approval required", None)),
+        ({LABEL: "copilot", MODE: "assisted"}, True, True, None, None),
+        ({LABEL: "copilot", MODE: "assisted"}, False, False, None, None),
+        ({LABEL: "copilot", MODE: "manual"}, True, False, None, None),
+        ({}, True, False, None, None),
+        (
+            {LABEL: "acp:example", MODE: "assisted"},
+            True,
+            True,
+            "unanalysable",
+            (
+                "Approval required Please rewrite the command in a checkable form.",
+                {"unattended_rejection": True},
+            ),
+        ),
+    ],
+)
+def test_the_unattended_disposition_rejects_an_unwatched_ask(
+    monkeypatch: pytest.MonkeyPatch,
+    labels: dict[str, str],
+    enabled: bool,
+    watched: bool,
+    ask_kind: str | None,
+    expected: tuple[str, dict[str, bool] | None] | None,
+) -> None:
+    from types import SimpleNamespace
+
+    from omnigent.runtime.tool_events import AskDisposition, PolicyAsk
+
+    stream = Mock()
+    monkeypatch.setattr(helpers, "session_stream", stream)
+    monkeypatch.setattr(unattended, "_person_streams", {"conv_1": 1} if watched else {})
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
+    session = SimpleNamespace(id="conv_1", labels=labels)
+    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, ask_kind)  # type: ignore[arg-type]
+
+    result = unattended._UnattendedDisposition().disposition(ask)
+
+    assert result == (AskDisposition(*expected) if expected else None)
+    assert stream.publish.called is bool(expected)

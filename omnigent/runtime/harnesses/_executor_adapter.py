@@ -24,7 +24,6 @@ from typing import Any
 
 from fastapi import Response
 
-from omnigent._fork.codex_sdk_question import USER_QUESTION_TOOL_INSTRUCTION
 from omnigent.debug_logging import phase_scope
 from omnigent.errors import ElicitationDeclinedError, ErrorPhase
 from omnigent.harnesses.codex_native.shell_input import native_shell_authorization
@@ -63,6 +62,7 @@ from omnigent.native.input_diagnostics import (
 from omnigent.policies.types import FAIL_CLOSED_PHASES
 from omnigent.runtime.harnesses._scaffold import HarnessApp, PolicyVerdictPayload, TurnContext
 from omnigent.runtime.prompt import append_framework_instructions, dedupe_tool_output_images
+from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION
 from omnigent.runtime.tool_output import cap_tool_output
 from omnigent.server.ask_user_question import structured_ask_user_question
 from omnigent.server.schemas import (
@@ -167,7 +167,7 @@ def with_question_tool_instruction(executor: object, system_prompt: str) -> str:
     """Append the question-tool instruction when *executor* exposes a question tool."""
     if not getattr(executor, "exposes_question_tool", False):
         return system_prompt
-    return append_framework_instructions(system_prompt, (USER_QUESTION_TOOL_INSTRUCTION,)) or ""
+    return append_framework_instructions(system_prompt, (QUESTION_TOOL_INSTRUCTION,)) or ""
 
 
 def _keep_turn_usage(event: ExecutorEvent, ctx: TurnContext) -> None:

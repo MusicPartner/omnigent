@@ -1255,9 +1255,9 @@ def register_hooks_routes(
                         Phase.LLM_REQUEST,
                         Phase.REQUEST,
                     ):
-                        from omnigent._fork.unattended import denial_body, reject_ask
+                        from omnigent.runtime.tool_events import ask_disposition
 
-                        if feedback := reject_ask(
+                        if disposition := ask_disposition(
                             request.app.state.feature_flags,
                             conv,
                             (data.get("name") if isinstance(data, dict) else None) or phase.value,
@@ -1265,7 +1265,7 @@ def register_hooks_routes(
                             phase.value,
                         ):
                             return Response(
-                                content=json.dumps(denial_body(conv, feedback)),
+                                content=json.dumps(disposition.native_hook_body()),
                                 media_type="application/json",
                             )
                         try:

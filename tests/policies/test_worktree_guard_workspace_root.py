@@ -260,7 +260,7 @@ def test_patch_and_shell_writes_use_the_workspace(
 
 def test_acp_string_raw_input_is_patch_text() -> None:
     """An ACP agent that sends a bare patch string keeps it as ``input`` for the policies."""
-    from omnigent.inner.windows_acp_policy import patch_text_call
+    from omnigent.inner.tool_event_wrappers import patch_text_call
 
     params = {"toolCall": {"title": "apply_patch", "rawInput": "*** Begin Patch"}}
     assert patch_text_call(params, ("apply_patch", {})) == (

@@ -19,11 +19,10 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
+from omnigent.runtime.tool_events import AskDisposition, PolicyAsk, register_ask_disposition
 
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
-    from omnigent.policies.types import PolicyResult
-    from omnigent.server.feature_flags import FeatureFlags
 
 LABEL = "omnigent.unattended_harness"
 COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
@@ -313,55 +312,51 @@ register(
 )
 
 
-def denial_body(session: Conversation, feedback: str) -> dict[str, object]:
-    body: dict[str, object] = {"result": "POLICY_ACTION_DENY", "reason": feedback}
-    harness = session.labels[LABEL]
-    if harness.startswith("acp:") and harness not in COPILOT:
-        body["data"] = {"unattended_rejection": True}
-    return body
+class _UnattendedDisposition:
+    id = "unattended"
+
+    def disposition(self, ask: PolicyAsk) -> AskDisposition | None:
+        """Reject without applying any of the ASK's deferred writes or interrupting the turn."""
+        from omnigent.server.feature_flags import Feature
+
+        if not ask.flags.enabled(Feature.UNATTENDED_SESSIONS):
+            return None
+        session = ask.session
+        harness = session.labels.get(LABEL)
+        if not harness:
+            return None
+        from omnigent.server.scheduled.harness_settings import session_permission_mode
+
+        permission_mode = (
+            session.labels.get(MODE)
+            if _has_review_picker(harness)
+            else session_permission_mode(session, harness)
+        )
+        if permission_mode not in ("auto", "assisted", "approve-for-me"):
+            return None
+        from omnigent.server.routes._sessions.helpers import session_stream
+
+        # A Copilot session with a person watching shows the card; only an unwatched one rejects.
+        if harness in COPILOT and _person_streams.get(session.id):
+            return None
+
+        reason = ask.reason or "Approval required"
+        if ask.ask_kind == "unanalysable":
+            reason = f"{reason} Please rewrite the command in a checkable form."
+        session_stream.publish(
+            session.id,
+            {
+                "type": "response.policy_denied",
+                "conversation_id": session.id,
+                "phase": ask.phase,
+                "tool": ask.tool,
+                "kind": ask.ask_kind,
+                "mode": permission_mode,
+                "reason": f"{ask.tool} ({ask.ask_kind}, {permission_mode}): {reason}",
+            },
+        )
+        rejected_by_acp = harness.startswith("acp:") and harness not in COPILOT
+        return AskDisposition(reason, {"unattended_rejection": True} if rejected_by_acp else None)
 
 
-def reject_ask(
-    flags: FeatureFlags, session: Conversation, tool: str, result: PolicyResult, phase: str
-) -> str | None:
-    """Reject without applying any of the ASK's deferred writes or interrupting the turn."""
-    from omnigent.server.feature_flags import Feature
-
-    if not flags.enabled(Feature.UNATTENDED_SESSIONS):
-        return None
-    harness = session.labels.get(LABEL)
-    if not harness:
-        return None
-    from omnigent.server.scheduled.harness_settings import session_permission_mode
-
-    permission_mode = (
-        session.labels.get(MODE)
-        if _has_review_picker(harness)
-        else session_permission_mode(session, harness)
-    )
-    if permission_mode not in ("auto", "assisted", "approve-for-me"):
-        return None
-    from omnigent.server.routes._sessions.helpers import session_stream
-
-    # A Copilot session with a person watching shows the card; only an unwatched one rejects.
-    if harness in COPILOT and _person_streams.get(session.id):
-        return None
-
-    session_id = session.id
-
-    reason = result.reason or "Approval required"
-    if result.ask_kind == "unanalysable":
-        reason = f"{reason} Please rewrite the command in a checkable form."
-    session_stream.publish(
-        session_id,
-        {
-            "type": "response.policy_denied",
-            "conversation_id": session_id,
-            "phase": phase,
-            "tool": tool,
-            "kind": result.ask_kind,
-            "mode": permission_mode,
-            "reason": f"{tool} ({result.ask_kind}, {permission_mode}): {reason}",
-        },
-    )
-    return reason
+register_ask_disposition(_UnattendedDisposition())

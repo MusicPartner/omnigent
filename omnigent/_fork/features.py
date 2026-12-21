@@ -99,6 +99,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/lib/windowsPathLinks*",
             "web/src/shell/hostPaths*",
         ),
+        depends=("policy_parity",),
     ),
     ForkFeature(
         id="copilot",
@@ -137,6 +138,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "acp_copilot_policy",
             "codex_sdk_question",
             "acp_question",
+            "tool_events",
         ),
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
@@ -144,6 +146,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/codex_sdk_policy.py",
             "omnigent/_fork/codex_sdk_question.py",
             "omnigent/_fork/declined_elicitations.py",
+            "omnigent/_fork/tool_events.py",
             "omnigent/harnesses/codex_native/async_question.py",
             "omnigent/inner/acp_assisted.py",
             "omnigent/inner/acp_assisted_hook.py",
@@ -154,6 +157,8 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/codex_sdk_policy_hook.py",
             "omnigent/inner/codex_sdk_question.py",
             "omnigent/inner/copilot_tool_hook.py",
+            "omnigent/inner/tool_event_wrappers.py",
+            "omnigent/runtime/tool_events.py",
             "omnigent/server/fork_acp_policy_host_gate.py",
         ),
         depends=("central_settings",),
@@ -272,6 +277,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         flags=("unattended_sessions",),
         topics=_topics("unattended"),
         paths=("omnigent/_fork/unattended.py",),
+        depends=("policy_parity",),
     ),
     ForkFeature(
         id="connections",

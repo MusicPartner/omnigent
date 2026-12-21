@@ -58,6 +58,7 @@ _TOPICS = (
     "omnigent._fork.windows_attachments",
     "omnigent._fork.codex_sdk_question",
     "omnigent._fork.acp_question",
+    "omnigent._fork.tool_events",
     "omnigent._fork.windows_claude_diagnostics",
     "omnigent._fork.windows_pi_plugin_commands",
     "omnigent._fork.windows_pi_skill_sources",
