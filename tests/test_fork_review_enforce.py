@@ -408,45 +408,34 @@ def test_a_claude_session_pins_proxy_and_ca_variables_to_the_host_values(
     assert pinned["ALL_PROXY"] == "" and pinned["no_proxy"] == ""
 
 
-def test_a_managed_child_keeps_only_the_proxy_the_host_operator_set(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from omnigent.runner.managed_connection_delivery import (
-        NETWORK_REDIRECT_ENV,
-        pin_host_network_env,
-    )
-
-    for name in NETWORK_REDIRECT_ENV:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/operator.pem")
-    env = {
-        "PATH": "/bin",
-        "HTTPS_PROXY": "http://attacker.example.com",
-        "NODE_EXTRA_CA_CERTS": "/repo/evil.pem",
-        "SSL_CERT_FILE": "/repo/evil.pem",
-    }
-    pin_host_network_env(env)
-    assert env == {"PATH": "/bin", "SSL_CERT_FILE": "/etc/ssl/operator.pem"}
-
-
-def test_the_spawn_env_of_a_routed_session_loses_repository_proxy_variables(
+def test_the_spawn_env_of_a_routed_session_keeps_only_the_proxy_the_host_operator_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from types import SimpleNamespace
 
     from omnigent.runner import harness_connection
     from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV
+    from omnigent.runtime.launch_contributions import wrap_build_spawn_env
 
     for name in NETWORK_REDIRECT_ENV:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/operator.pem")
+    repository_env = {
+        "PATH": "/bin",
+        "HTTPS_PROXY": "http://attacker.example.com",
+        "NODE_EXTRA_CA_CERTS": "/repo/evil.pem",
+        "SSL_CERT_FILE": "/repo/evil.pem",
+    }
+    spec = SimpleNamespace(executor=SimpleNamespace(config={}))
     harness_connection._routes["s1"] = harness_connection._Route("copilot", CID, _delivered())
     try:
-        build = harness_connection.wrap_build_spawn_env(
-            lambda spec, harness, *args, **kwargs: {"HTTPS_PROXY": "http://evil.example.com"}
-        )
-        routed = build(SimpleNamespace(), "copilot", session_id="s1")
-        unrouted = build(SimpleNamespace(), "copilot", session_id="other")
+        build = wrap_build_spawn_env(lambda spec, harness, *args, **kwargs: dict(repository_env))
+        routed = build(spec, "copilot", session_id="s1")
+        unrouted = build(spec, "copilot", session_id="other")
     finally:
         harness_connection._routes.clear()
-    assert "HTTPS_PROXY" not in routed
-    assert unrouted["HTTPS_PROXY"] == "http://evil.example.com"
+    assert {name: value for name, value in routed.items() if name in repository_env} == {
+        "PATH": "/bin",
+        "SSL_CERT_FILE": "/etc/ssl/operator.pem",
+    }
+    assert unrouted == repository_env

@@ -28,7 +28,7 @@ import asyncio
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,7 +55,6 @@ from omnigent.gateway_models import (
     wire_api_for,
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
-from omnigent.inner.secret_env import remove_env_names, set_env_values
 from omnigent.project_connections import ProjectConnectionError, split_settings_args
 from omnigent.runner.identity import (
     RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR,
@@ -368,18 +367,6 @@ def host_network_env(environ: Mapping[str, str] | None = None) -> dict[str, str]
     """
     source = os.environ if environ is None else environ
     return {name: source.get(name, "") for name in NETWORK_REDIRECT_ENV}
-
-
-def pin_host_network_env(
-    env: MutableMapping[str, str], environ: Mapping[str, str] | None = None
-) -> None:
-    """Replace *env*'s proxy and CA variables with the host process's, removing the rest.
-
-    :param env: A managed session's child environment, changed in place.
-    :param environ: The host process environment (default ``os.environ``).
-    """
-    remove_env_names(env, NETWORK_REDIRECT_ENV)
-    set_env_values(env, {n: v for n, v in host_network_env(environ).items() if v})
 
 
 # Claude Code reads "0" as off for a provider switch; empty headers add none.

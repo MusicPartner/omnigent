@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import outbound_privacy, patches
+from omnigent.runtime.launch_contributions import wrap_build_spawn_env
 from omnigent.server.feature_flags import FEATURES_ENV_VAR, Feature, resolve_feature_flags
 
 patches.install()
@@ -139,9 +140,7 @@ def test_claude_sdk_spawn_env_gets_privacy_switches_only_for_claude_sdk(
     def original(spec: Any, harness: str, **kwargs: Any) -> dict[str, str] | None:
         return {"PATH": "upstream"}
 
-    wrapped: Callable[..., dict[str, str] | None] = outbound_privacy.wrap_claude_spawn_env(
-        original
-    )
+    wrapped: Callable[..., dict[str, str] | None] = wrap_build_spawn_env(original)
 
     _set_flag(monkeypatch, enabled=True)
     env_sdk = wrapped(None, "claude-sdk")
@@ -193,7 +192,7 @@ def test_claude_sdk_spawn_env_adds_no_powershell_default_while_privacy_is_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(outbound_privacy, "_is_windows", lambda: True)
-    wrapped = outbound_privacy.wrap_claude_spawn_env(lambda spec, harness, **kwargs: {})
+    wrapped = wrap_build_spawn_env(lambda spec, harness, **kwargs: {})
     _set_flag(monkeypatch, enabled=False)
     assert wrapped(None, "claude-sdk") == {}
 
@@ -201,7 +200,7 @@ def test_claude_sdk_spawn_env_adds_no_powershell_default_while_privacy_is_off(
 def test_claude_sdk_spawn_env_passes_an_absent_env_through(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    wrapped = outbound_privacy.wrap_claude_spawn_env(lambda spec, harness, **kwargs: None)
+    wrapped = wrap_build_spawn_env(lambda spec, harness, **kwargs: None)
     _set_flag(monkeypatch, enabled=True)
     assert wrapped(None, "claude-sdk") is None
 

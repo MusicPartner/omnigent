@@ -28,7 +28,6 @@ from omnigent.gateway_models import models_for_family
 from omnigent.harness_plugins import model_env_keys
 from omnigent.inner.copilot_provider import provider_handoff_env
 from omnigent.inner.sdk_connection_handoff import handoff_env
-from omnigent.inner.secret_env import set_env_values
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -37,6 +36,7 @@ from omnigent.project_connections import (
 )
 from omnigent.runner.copilot_github_token import read_copilot_github_token
 from omnigent.runner.managed_connection_delivery import (
+    NETWORK_REDIRECT_ENV,
     DeliveredConnection,
     claude_env,
     claude_model_for,
@@ -47,8 +47,9 @@ from omnigent.runner.managed_connection_delivery import (
     codex_model_name,
     copilot_passthrough_provider,
     fetch_managed_connection,
-    pin_host_network_env,
+    host_network_env,
 )
+from omnigent.runtime.launch_contributions import LaunchContribution, LaunchRequest
 
 _logger = logging.getLogger(__name__)
 
@@ -218,23 +219,22 @@ def wrap_ensure_router(original: Callable[..., Awaitable[None]]) -> Callable[...
     return ensure
 
 
-def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Add the connection handoff to a routed session's harness environment."""
-    from omnigent.harness_aliases import canonicalize_harness
+def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    """The connection handoff for a routed session's harness spawn; ``None`` when unrouted.
 
-    @functools.wraps(original)
-    def build(spec: Any, harness: str, *args: Any, **kwargs: Any) -> Any:
-        env = original(spec, harness, *args, **kwargs)
-        session_id = kwargs.get("session_id")
-        if env is not None and session_id:
-            handoff = harness_env(session_id, canonicalize_harness(harness) or harness, env)
-            if handoff:
-                # Only the host operator's proxy and CA settings may reach a managed session.
-                pin_host_network_env(env)
-            set_env_values(env, handoff)
-        return env
+    Only the host operator's proxy and CA settings may reach a managed session.
 
-    return build
+    :raises ProjectConnectionError: When the session is routed but has no key.
+    """
+    if not request.session_id:
+        return None
+    handoff = harness_env(request.session_id, request.harness, request.env)
+    if not handoff:
+        return None
+    return LaunchContribution(
+        env={**{name: value for name, value in host_network_env().items() if value}, **handoff},
+        env_unset=frozenset((*NETWORK_REDIRECT_ENV, *handoff)),
+    )
 
 
 def wrap_forget(original: Callable[[str], None]) -> Callable[[str], None]:

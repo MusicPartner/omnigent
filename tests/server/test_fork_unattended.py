@@ -10,7 +10,7 @@ from fastapi import FastAPI
 
 from omnigent._fork import unattended
 from omnigent._fork.copilot_modes import EXECUTION_ENV
-from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, copilot_env
+from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_env
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.server.feature_flags import resolve_feature_flags
@@ -75,13 +75,13 @@ async def test_unattended_review(
     assert session["labels"].get(LABEL) == (harness if mode else None)
     if harness in COPILOT:
         target = COPILOT[harness]
-        assert copilot_env(session["labels"], target, {}) == {
+        assert review_env(session["labels"], target) == {
             f"HARNESS_{target.upper()}_PERMISSION_MODE": mode,
             EXECUTION_ENV: "agent",
         }
-        assert copilot_env(session["labels"], "other", {}) == {}
+        assert review_env(session["labels"], "other") == {}
     else:
-        assert copilot_env(session["labels"], "acp", {}) == {}
+        assert review_env(session["labels"], "acp") == {}
     path = f"/v1/sessions/{session['id']}/policies"
     policy = await client.post(
         path,
@@ -221,7 +221,7 @@ async def test_copilot_modes_are_server_owned_and_flag_gated(
     created = (await client.post("/v1/sessions", json=body)).raise_for_status().json()
     assert created["labels"][MODE] == "allow-all" and created["labels"][EXECUTION] == "plan"
     target = COPILOT[harness]
-    assert copilot_env(created["labels"], target, {}) == {
+    assert review_env(created["labels"], target) == {
         f"HARNESS_{target.upper()}_PERMISSION_MODE": "allow-all",
         EXECUTION_ENV: "plan",
     }

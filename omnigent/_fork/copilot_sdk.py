@@ -11,6 +11,13 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_modes import PERMISSION_MODES
 from omnigent._fork.patches import Patch, register
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    register_launch_contributor,
+)
 
 if TYPE_CHECKING:
     from copilot import ClientGitHubOptions, PermissionRequest, PermissionRequestResult
@@ -22,15 +29,23 @@ if TYPE_CHECKING:
 logger = logging.getLogger("omnigent.inner.copilot_executor")
 
 
-def wrap_spawn_env(original: Callable[..., dict[str, str]]) -> Callable[..., dict[str, str]]:
-    @functools.wraps(original)
-    def build(spec: Any, **kwargs: Any) -> dict[str, str]:
-        env = original(spec, **kwargs)
-        if permission_mode := spec.executor.config.get("permission_mode"):
-            env["HARNESS_COPILOT_PERMISSION_MODE"] = str(permission_mode)
-        return env
+def _permission_mode_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    if request.harness == "copilot" and request.spec is not None:
+        if permission_mode := request.spec.executor.config.get("permission_mode"):
+            return LaunchContribution(
+                env={"HARNESS_COPILOT_PERMISSION_MODE": str(permission_mode)}
+            )
+    return None
 
-    return build
+
+register_launch_contributor(
+    LaunchContributor(
+        "copilot-permission-mode",
+        100,
+        frozenset({LaunchStage.WORKER_SPAWN}),
+        _permission_mode_contribution,
+    )
+)
 
 
 def _session_model(self: CopilotExecutor, requested: str | None) -> str | None:

@@ -18,6 +18,7 @@ from omnigent.project_connections import (
 )
 from omnigent.runner import harness_connection
 from omnigent.runner.managed_connection_delivery import DeliveredConnection
+from omnigent.runtime.launch_contributions import wrap_build_spawn_env
 
 CID = "0123456789abcdef0123456789abcdef"
 KEY = "sk-fixture-1234567890"
@@ -88,13 +89,12 @@ async def test_an_unrouted_session_is_unchanged(labels: dict[str, str] | None) -
 async def test_the_spawn_env_wrapper_adds_the_handoff_and_forget_drops_it() -> None:
     harness_connection.note_session_labels("s1", ROUTED)
     await harness_connection.prepare_session("s1", fetch=_fetch_ok, environ=SERVER)
-    build = harness_connection.wrap_build_spawn_env(
-        lambda spec, harness, **kwargs: {"HARNESS_COPILOT_MODEL": "x"}
-    )
-    assert KEY_ENV in build(None, "copilot", session_id="s1")
-    assert KEY_ENV not in build(None, "copilot", session_id="other")
+    build = wrap_build_spawn_env(lambda spec, harness, **kwargs: {"HARNESS_COPILOT_MODEL": "x"})
+    spec = SimpleNamespace(executor=SimpleNamespace(config={}))
+    assert KEY_ENV in build(spec, "copilot", session_id="s1")
+    assert KEY_ENV not in build(spec, "copilot", session_id="other")
     harness_connection.wrap_forget(lambda session_id: None)("s1")
-    assert KEY_ENV not in build(None, "copilot", session_id="s1")
+    assert KEY_ENV not in build(spec, "copilot", session_id="s1")
 
 
 def test_the_envelope_wrapper_records_the_session_labels() -> None:

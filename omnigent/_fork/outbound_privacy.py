@@ -6,7 +6,8 @@ configured LLM gateways, user MCP servers and git hosts are not affected.
 
 Wrappers that need a registry key of their own are registered below. Wrappers that must
 share a key with another fork leaf are composed into that leaf's factory instead
-(``windows_runner``, ``harness_connections``, ``acp_copilot_policy``).
+(``windows_runner``, ``acp_copilot_policy``); the claude-sdk spawn environment is a launch
+contributor.
 """
 
 # ruff: noqa: ARG001
@@ -16,11 +17,18 @@ from __future__ import annotations
 import functools
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    register_launch_contributor,
+)
 from omnigent.server.feature_flags import Feature
 
 CLAUDE_CODE_PRIVACY_ENV: dict[str, str] = {
@@ -54,14 +62,22 @@ def _is_windows() -> bool:
     return sys.platform == "win32"
 
 
-def add_claude_privacy_env(env: dict[str, str]) -> None:
-    """Add Claude Code's privacy switches to *env*, keeping its Windows PowerShell default.
+def claude_privacy_env(env: Mapping[str, str]) -> dict[str, str]:
+    """Claude Code's privacy switches for *env*, keeping its Windows PowerShell default.
 
     A ``CLAUDE_CODE_USE_POWERSHELL_TOOL`` the user set (in *env* or this process) is kept.
     """
-    env.update(CLAUDE_CODE_PRIVACY_ENV)
+    privacy = dict(CLAUDE_CODE_PRIVACY_ENV)
     if _is_windows() and CLAUDE_CODE_POWERSHELL_TOOL_ENV not in env:
-        env[CLAUDE_CODE_POWERSHELL_TOOL_ENV] = os.environ.get(CLAUDE_CODE_POWERSHELL_TOOL_ENV, "1")
+        privacy[CLAUDE_CODE_POWERSHELL_TOOL_ENV] = os.environ.get(
+            CLAUDE_CODE_POWERSHELL_TOOL_ENV, "1"
+        )
+    return privacy
+
+
+def add_claude_privacy_env(env: dict[str, str]) -> None:
+    """Add :func:`claude_privacy_env` to *env*."""
+    env.update(claude_privacy_env(env))
 
 
 def wrap_is_disabled(original: Callable[[], bool]) -> Callable[[], bool]:
@@ -100,21 +116,13 @@ def wrap_claude_terminal_env(
     return build
 
 
-def wrap_claude_spawn_env(
-    original: Callable[..., dict[str, str] | None],
-) -> Callable[..., dict[str, str] | None]:
-    """Add Claude Code's privacy switches to a claude-sdk session's spawn environment."""
+def claude_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    """Claude Code's privacy switches for a claude-sdk session's spawn environment."""
+    from omnigent.harness_aliases import is_claude_sdk_harness_name
 
-    @functools.wraps(original)
-    def build(spec: Any, harness: str, *args: Any, **kwargs: Any) -> dict[str, str] | None:
-        env = original(spec, harness, *args, **kwargs)
-        from omnigent.harness_aliases import is_claude_sdk_harness_name
-
-        if env is not None and is_claude_sdk_harness_name(harness) and outbound_privacy_enabled():
-            add_claude_privacy_env(env)
-        return env
-
-    return build
+    if is_claude_sdk_harness_name(request.requested_harness) and outbound_privacy_enabled():
+        return LaunchContribution(env=claude_privacy_env(request.env or {}))
+    return None
 
 
 def wrap_prepare_codex_provider_config(original: Callable[..., Any]) -> Callable[..., Any]:
@@ -236,6 +244,12 @@ def _resolve_databricks_token(original: Any, module: Any) -> Any:
 def _read_databrickscfg(original: Any, module: Any) -> Any:
     return wrap_read_databrickscfg(original)
 
+
+register_launch_contributor(
+    LaunchContributor(
+        "privacy", 300, frozenset({LaunchStage.WORKER_SPAWN}), claude_spawn_contribution
+    )
+)
 
 register(
     Patch(

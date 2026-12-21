@@ -12,6 +12,13 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_modes import EXECUTION_ENV, EXECUTION_MODES, PERMISSION_MODES
 from omnigent._fork.patches import Patch, register
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    register_launch_contributor,
+)
 
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
@@ -37,9 +44,7 @@ def _picker_modes(harness: str) -> tuple[str, ...]:
     return PERMISSION_MODES if harness in COPILOT else REVIEW_MODES
 
 
-def copilot_env(
-    labels: Mapping[str, str] | None, harness: str | None, env: dict[str, str] | None
-) -> dict[str, str] | None:
+def review_env(labels: Mapping[str, str] | None, harness: str | None) -> dict[str, str]:
     """Forward the user's selection only to the intended harness."""
     if (
         labels
@@ -48,11 +53,20 @@ def copilot_env(
         and labels.get(MODE) in _picker_modes(labels[LABEL])
     ):
         return {
-            **(env or {}),
             f"HARNESS_{harness.upper()}_PERMISSION_MODE": labels[MODE],
             EXECUTION_ENV: labels.get(EXECUTION) or EXECUTION_MODES[0],
         }
-    return env
+    return {}
+
+
+def _review_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    env = review_env(request.labels, request.harness)
+    return LaunchContribution(env=env) if env else None
+
+
+register_launch_contributor(
+    LaunchContributor("review", 500, frozenset({LaunchStage.WORKER_START}), _review_contribution)
+)
 
 
 def review_labels(

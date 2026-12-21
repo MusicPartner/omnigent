@@ -15,6 +15,13 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    register_launch_contributor,
+)
 
 _RUNNER_APP = "omnigent.runner.app"
 
@@ -29,15 +36,6 @@ def _ensure_router(original: Any, module: Any) -> Any:
     from omnigent.runner import harness_connection
 
     return harness_connection.wrap_ensure_router(original)
-
-
-def _spawn_env(original: Any, module: Any) -> Any:
-    from omnigent._fork import outbound_privacy
-    from omnigent.runner import harness_connection
-
-    return outbound_privacy.wrap_claude_spawn_env(
-        harness_connection.wrap_build_spawn_env(original)
-    )
 
 
 def _forget(original: Any, module: Any) -> Any:
@@ -73,19 +71,23 @@ register(
 register(
     Patch(
         _RUNNER_APP,
-        "_build_spawn_env_from_spec",
-        _spawn_env,
-        "ff460da9063fc45b",
-        "hand a routed Copilot session's harness its managed connection as a BYOK provider",
-    )
-)
-register(
-    Patch(
-        _RUNNER_APP,
         "forget_session_routing_class",
         _forget,
         "110bcdc55bdddf1f",
         "drop a closed session's Copilot connection",
+    )
+)
+
+
+def _spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    from omnigent.runner import harness_connection
+
+    return harness_connection.spawn_contribution(request)
+
+
+register_launch_contributor(
+    LaunchContributor(
+        "managed-connection", 200, frozenset({LaunchStage.WORKER_SPAWN}), _spawn_contribution
     )
 )
 

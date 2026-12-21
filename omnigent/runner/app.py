@@ -247,6 +247,7 @@ from omnigent.runner.subagent_work import (
 )
 from omnigent.runtime import routing_stamp, set_remote_routing_available
 from omnigent.runtime.harnesses.process_manager import HarnessProcessManager, NoLiveHarnessError
+from omnigent.runtime.launch_contributions import worker_start_env
 from omnigent.runtime.prompt import (
     GATED_COMPOSED_INSTRUCTION_HARNESSES,
     build_instructions,
@@ -3991,12 +3992,10 @@ def create_runner_app(
             spawn_env = None
 
         try:
-            from omnigent._fork.unattended import copilot_env
-
             await process_manager.get_client(
                 session_id,
                 harness_name,
-                env=copilot_env(surface_labels, harness_name, spawn_env),
+                env=worker_start_env(session_id, harness_name, spawn_env, surface_labels),
             )
         except RuntimeError as exc:
             _logger.error(
@@ -7915,10 +7914,10 @@ def create_runner_app(
         _required_terminal_exit_errors.pop(conv_id, None)
         _clean_terminal_exit_responses.pop(conv_id, None)
         try:
-            from omnigent._fork.unattended import copilot_env
-
             client = await manager.get_client(
-                conv_id, harness_name, env=copilot_env(startup_labels, harness_name, spawn_env)
+                conv_id,
+                harness_name,
+                env=worker_start_env(conv_id, harness_name, spawn_env, startup_labels),
             )
         except RuntimeError as exc:
             return JSONResponse(

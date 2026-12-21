@@ -39,10 +39,6 @@ def _spawn_env(harness: str) -> Any:
     def factory(original: Any, module: Any) -> Any:
         from omnigent.runtime import strict_secrets
 
-        if harness == "copilot":
-            from omnigent._fork.copilot_sdk import wrap_spawn_env
-
-            original = wrap_spawn_env(original)
         return strict_secrets.wrap_harness_spawn_env(harness)(original)
 
     factory.__qualname__ = f"_spawn_env_{harness}"

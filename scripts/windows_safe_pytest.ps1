@@ -110,6 +110,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_secret_env_fork.py',
     'tests/runtime/test_strict_secrets_fork.py',
     'tests/runtime/test_fork_copilot_spawn_env.py',
+    'tests/runtime/test_fork_launch_contributions.py',
     'tests/test_outbound_privacy_fork.py',
     'tests/git_providers/test_azure_devops_server_flag.py',
     'tests/git_providers/test_azure_devops_server_config.py',
