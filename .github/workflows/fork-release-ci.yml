@@ -686,6 +686,7 @@ jobs:
           tests/host/test_disk_status.py
           tests/host/test_runner_process_stop.py
           tests/host/test_windows_create_dir.py
+          tests/runner/test_fork_reaper_human_wait.py
           tests/native/test_windows_bridge_cleanup.py
           tests/native/test_windows_local_attach_refusal.py
           tests/native/test_windows_owner_claim.py
@@ -1301,6 +1302,7 @@ jobs:
           tests/host/test_runner_process_stop.py
           tests/host/test_windows_create_dir.py
           tests/host/test_windows_path_refresh.py
+          tests/runner/test_fork_reaper_human_wait.py
           tests/native/test_windows_bridge_cleanup.py
           tests/native/test_windows_local_attach_refusal.py
           tests/native/test_windows_owner_claim.py

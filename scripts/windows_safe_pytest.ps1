@@ -65,6 +65,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_fork_project_connection_rebind.py',
     'tests/test_fork_project_connection_runner.py',
     'tests/runner/test_fork_codex_managed_resume.py',
+    'tests/runner/test_fork_reaper_human_wait.py',
     'tests/harnesses/codex_native/test_fork_codex_worktree.py',
     'tests/test_project_binding.py',
     'tests/test_project_config_isolation.py',

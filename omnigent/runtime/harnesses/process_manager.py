@@ -672,6 +672,19 @@ class HarnessProcessManager:
         # Only fires when the replaced process had an in-flight response; invoked
         # outside the spawn lock so the callback can re-enter get_client without deadlock.
         self._on_harness_respawn: Callable[[str, str, str], Awaitable[None]] | None = None
+        # Reports a conversation parked on a human (approval, question); the
+        # idle reaper never reaps one. Wired by the runner, which owns those registries.
+        self._awaits_human: Callable[[str], bool] | None = None
+
+    def set_human_wait_check(self, check: Callable[[str], bool] | None) -> None:
+        """Register the runner-side "conversation is waiting for a human" predicate.
+
+        :param check: ``(conversation_id) -> bool``, or ``None`` to clear.
+        """
+        self._awaits_human = check
+
+    def _is_awaiting_human(self, conversation_id: str) -> bool:
+        return self._awaits_human is not None and self._awaits_human(conversation_id)
 
     def set_respawn_hook(self, hook: Callable[[str, str, str], Awaitable[None]] | None) -> None:
         """Register the runner-side respawn→resync hook.
@@ -1248,6 +1261,7 @@ class HarnessProcessManager:
                         current is None
                         or current.last_used_at > only_if_idle_cutoff
                         or conversation_id in self._in_flight_response_ids
+                        or self._is_awaiting_human(conversation_id)
                     ):
                         _logger.info(
                             "skipping idle reap for conversation %s: entry became "
@@ -1614,7 +1628,7 @@ class HarnessProcessManager:
         ``OMNIGENT_HARNESS_IDLE_TIMEOUT_S=0``) disables reaping — each
         pass is a no-op.
 
-        Two safety guards beyond raw ``last_used_at`` checks:
+        Three safety guards beyond raw ``last_used_at`` checks:
 
         1. **In-flight skip** — entries with an active
            harness ``response_id`` (set when the harness
@@ -1640,6 +1654,11 @@ class HarnessProcessManager:
            different clock sources; ``time.monotonic()`` is
            the single process-wide source both ends of the
            comparison agree on.
+
+        A third guard skips a conversation parked on an approval or
+        question (:meth:`set_human_wait_check`): it has no open stream and a
+        frozen ``last_used_at``, but reaping it drops the harness the
+        verdict must reach.
         """
         while True:
             try:
@@ -1661,6 +1680,8 @@ class HarnessProcessManager:
                     if entry.last_used_at > cutoff:
                         continue
                     if conv_id in self._in_flight_response_ids:
+                        continue
+                    if self._is_awaiting_human(conv_id):
                         continue
                     stale.append(conv_id)
             for conv_id in stale:

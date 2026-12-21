@@ -5973,6 +5973,46 @@ def create_runner_app(
     if process_manager is not None and hasattr(process_manager, "set_respawn_hook"):
         process_manager.set_respawn_hook(_resync_turn_state_on_harness_respawn)
 
+    def _awaiting_human(conv_id: str) -> bool:
+        """Whether this session is parked on an approval or question, on any harness."""
+        from omnigent.harnesses.claude_native.bridge import approval_wait_is_fresh
+        from omnigent.runtime import pending_elicitations
+
+        if pending_approvals.has_pending(conv_id) or pending_elicitations.count_for(conv_id) > 0:
+            return True
+        if approval_wait_is_fresh(conv_id):
+            return True
+        if _session_harness_name(conv_id) != _CODEX_NATIVE_HARNESS:
+            return False
+        # Loaded only for Codex sessions, keeping its deps out of other runners.
+        from omnigent.harnesses.codex_native.forwarder import has_pending_elicitation
+
+        return has_pending_elicitation(conv_id)
+
+    if process_manager is not None and hasattr(process_manager, "set_human_wait_check"):
+        process_manager.set_human_wait_check(_awaiting_human)
+
+    def _report_undelivered_verdict(conv_id: str, elicitation_id: object) -> None:
+        """Tell the user a verdict found no harness to receive it, so the turn needs attention."""
+        _logger.warning(
+            "approval verdict for session %s card %s arrived after its harness was gone; "
+            "the parked turn cannot continue",
+            conv_id,
+            elicitation_id,
+            extra={"session_id": conv_id},
+        )
+        _publish_turn_status(
+            conv_id,
+            "failed",
+            error={
+                "code": "approval_verdict_undelivered",
+                "message": (
+                    "Your answer arrived after the agent process that asked had been "
+                    "stopped, so it could not be delivered. Send a message to continue."
+                ),
+            },
+        )
+
     async def _claude_prompt_bridge_dir(session_id: str) -> Path:
         """Resolve the bridge label before inspecting a native prompt."""
         from omnigent.harnesses.claude_native.bridge import bridge_dir_for_bridge_id
@@ -9920,6 +9960,7 @@ def create_runner_app(
                 )
             return Response(status_code=204)
 
+        runner_owned_approval = False
         if body_type == "approval":
             _data = body.get("data") or body
             _elicit_action = _data.get("action", "")
@@ -9958,6 +9999,14 @@ def create_runner_app(
         try:
             harness_client = await process_manager.get_client(conversation_id, "any")
         except NoLiveHarnessError:
+            # Native sessions answer through the server-side hook and forwarder, not the
+            # harness process; for any other harness the parked turn died with it.
+            if (
+                body_type == "approval"
+                and not runner_owned_approval
+                and not _is_native_harness(conversation_id)
+            ):
+                _report_undelivered_verdict(conversation_id, body.get("elicitation_id"))
             return JSONResponse(
                 status_code=409,
                 content={
