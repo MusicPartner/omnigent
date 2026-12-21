@@ -919,7 +919,9 @@ class CopilotExecutor(Executor):
             queue.put_nowait(event)
 
         unsubscribe = session.on(_on_event)
-        send_timeout_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S + _SEND_TIMEOUT_MARGIN_S
+        # A ceiling <= 0 disables the runtime bound; the SDK needs a finite one, so use a week.
+        ceiling_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S
+        send_timeout_s = (ceiling_s if ceiling_s > 0 else 7 * 24 * 3600.0) + _SEND_TIMEOUT_MARGIN_S
         send_task: asyncio.Task[Any] = asyncio.ensure_future(  # type: ignore[explicit-any]
             session.send_and_wait(prompt, attachments=attachments, timeout=send_timeout_s)
             if attachments
