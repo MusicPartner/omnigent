@@ -157,7 +157,7 @@ def test_settings_update_survives_another_process_holding_the_file_open(
 ) -> None:
     target = tmp_path / central_state.APPLIED_FILE_NAME
     monkeypatch.setattr(central_state, "_applied_path", lambda: target)
-    setting = next(item for item in central_state.registry.SETTINGS if item.host_delivered)
+    setting = next(item for item in central_state.registry.settings() if item.host_delivered)
     value = setting.normalize(setting.default_value)
     central_state._write_applied_file({})
 
