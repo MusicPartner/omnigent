@@ -1,4 +1,4 @@
-"""The checked-in listing of fork patches by target module matches the registry."""
+"""The generated listing of fork patches by target module matches the registry."""
 
 from __future__ import annotations
 
@@ -20,13 +20,11 @@ def _script() -> ModuleType:
     return module
 
 
-def test_listing_is_up_to_date() -> None:
+def test_listing_is_written_to_the_given_path(tmp_path: Path) -> None:
     script = _script()
-    current = script.LISTING.read_text(encoding="utf-8")
-    assert current == script.render(), (
-        "docs/windows/PATCHES-BY-MODULE.md is stale; run "
-        "`uv run --no-sync python dev/fork/list_patches_by_module.py`"
-    )
+    output = tmp_path / "listing.md"
+    assert script.main([str(output)]) == 0
+    assert output.read_text(encoding="utf-8") == script.render()
 
 
 def test_listing_groups_every_patch_under_its_target_module() -> None:

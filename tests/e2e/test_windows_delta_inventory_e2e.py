@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / ".github" / "scripts" / "ci" / "audit-windows-delta.py"
-OWNER_MAP = ROOT / "docs" / "windows" / "WINDOWS-INTEGRATION-MAP.json"
+OWNER_MAP = ROOT / "dev" / "fork" / "windows-integration-map.json"
 
 
 @pytest.fixture(autouse=True)

@@ -381,6 +381,7 @@ jobs:
       - name: Focused integration tests
         run: >-
           uv run pytest -q -p no:cacheprovider
+          tests/test_fork_no_public_docs.py
           tests/host/test_host_listing.py
           tests/inner/test_codex_windows.py
           tests/inner/test_codex_windows_mcp_login.py
@@ -487,6 +488,7 @@ jobs:
           tests/test_fork_patch_guards.py
           tests/test_fork_features.py
           tests/test_fork_patch_listing.py
+          tests/test_fork_no_public_docs.py
           tests/test_fork_patch_concurrency.py
           tests/test_fork_loop_guard_polling.py
           tests/test_fork_harness_startup_copilot.py
@@ -1115,6 +1117,7 @@ jobs:
           tests/test_fork_patch_guards.py
           tests/test_fork_features.py
           tests/test_fork_patch_listing.py
+          tests/test_fork_no_public_docs.py
           tests/test_fork_patch_concurrency.py
           tests/test_fork_loop_guard_polling.py
           tests/test_fork_harness_startup_copilot.py

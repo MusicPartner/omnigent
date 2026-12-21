@@ -15,8 +15,6 @@ BUNDLE_FILES = {
     "scripts/uninstall_windows_bundle.ps1": "uninstall.ps1",
     "scripts/windows_bundle_state.ps1": "windows_bundle_state.ps1",
     "scripts/windows_safe_pytest.ps1": "windows_safe_pytest.ps1",
-    "docs/windows/README.md": "WINDOWS-README.md",
-    "docs/windows/test-execution.md": "TESTING.md",
 }
 
 

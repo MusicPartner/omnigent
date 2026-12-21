@@ -1111,8 +1111,6 @@ def test_bundle_assembly_preserves_template_bytes_layout_and_wheel_checksums(
         "INSTALL.cmd",
         "UNINSTALL.cmd",
         "README.txt",
-        "WINDOWS-README.md",
-        "TESTING.md",
         "install.ps1",
         "uninstall.ps1",
         "windows_bundle_state.ps1",
