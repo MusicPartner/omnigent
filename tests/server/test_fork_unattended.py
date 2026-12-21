@@ -2,7 +2,7 @@
 
 import asyncio
 import dataclasses
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import pytest
@@ -12,11 +12,14 @@ from omnigent._fork import unattended
 from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, copilot_env
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
+from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers
 from omnigent.server.routes.sessions import routes_hooks
 from omnigent.spec.types import Phase
 from tests.server.helpers import create_test_agent, policy_tool_call_request
+
+LATE = "conv_" + "0" * 31 + "1"
 
 
 @pytest.mark.parametrize(
@@ -354,6 +357,10 @@ class _Stream:
     async def is_disconnected(self) -> bool:
         return False
 
+    async def receive(self) -> dict[str, str]:
+        await asyncio.Event().wait()
+        raise AssertionError("a connected client never disconnects")
+
 
 @pytest.mark.parametrize(
     "headers,person",
@@ -362,6 +369,12 @@ class _Stream:
         ({"user-agent": "Mozilla/5.0 Electron/33"}, True),
         ({"x-omnigent-client": "ios"}, True),
         ({"user-agent": "omnigent-cli/0.26 python-httpx/0.28"}, False),
+        # The interactive REPL says so; the same CLI User-Agent without it is a script.
+        ({"user-agent": "omnigent-cli/0.26 python-httpx/0.28", "x-omnigent-viewer": "repl"}, True),
+        (
+            {"user-agent": "omnigent-cli/0.26 python-httpx/0.28", "x-omnigent-viewer": "other"},
+            False,
+        ),
         ({"user-agent": "omnigent-runner/0.26 python-httpx/0.28"}, False),
         ({"user-agent": "python-httpx/0.28"}, False),
         ({"user-agent": "Mozilla/5.0", "x-omnigent-client": "runner"}, False),
@@ -434,9 +447,14 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
         return True
 
     store = Mock()
-    store.get_conversation.return_value = Mock(labels=labels)
+    store.get_labels.return_value = labels
     hold = unattended._bound_ask_hold(person_accepts_late, None)
     assert await hold(None, session_id="conv_1", phase=phase, conversation_store=store) is approved
+    # Only the label keys the bound needs are read, and only for a tool call.
+    assert store.get_labels.call_args_list == (
+        [call("conv_1", (LABEL, MODE, EXECUTION))] if phase == Phase.TOOL_CALL else []
+    )
+    store.get_conversation.assert_not_called()
 
 
 async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
@@ -448,7 +466,7 @@ async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
         raise TimeoutError
 
     store = Mock()
-    store.get_conversation.return_value = Mock(labels={LABEL: "copilot", MODE: "assisted"})
+    store.get_labels.return_value = {LABEL: "copilot", MODE: "assisted"}
     hold = unattended._bound_ask_hold(broken, None)
     with pytest.raises(TimeoutError):
         await hold(None, session_id="conv_1", phase=Phase.TOOL_CALL, conversation_store=store)
@@ -495,3 +513,120 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
     )
     assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
     assert not orchestration._harness_parked_elicitations
+
+
+def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Mock, PolicyResult]:
+    """A Copilot session with a policy gate whose card is bound for *bound* seconds."""
+    from omnigent.inner import acp_copilot_policy_hook
+
+    monkeypatch.setattr(unattended, "_modes_off", lambda: False)
+    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60 + bound)
+    store = Mock()
+    store.get_labels.return_value = {LABEL: "copilot", MODE: "assisted"}
+    store.get_conversation.return_value = None
+    engine = Mock(ask_timeout=86400)
+    engine.spec_for.return_value = None
+    result = PolicyResult(
+        action=PolicyAction.ASK,
+        reason="Approve?",
+        deciding_policies=["guard"],
+        set_labels={"approved": "1"},
+        state_updates=[Mock()],
+    )
+    return store, engine, result
+
+
+async def test_a_sibling_ask_that_waited_for_the_gate_lock_is_not_carded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate's limit began when the call arrived, not when the lock came free."""
+    from omnigent.server.routes._sessions import orchestration
+
+    assert routes_hooks._native_ask_gate_lock is helpers._native_ask_gate_lock
+    store, engine, result = _gated_ask(monkeypatch, bound=0.1)
+    card = AsyncMock(return_value=Mock(action="accept"))
+    monkeypatch.setattr(orchestration, "_publish_and_wait_for_harness_elicitation", card)
+    first = helpers._native_ask_gate_lock("conv_siblings", "guard")
+    await first.acquire()
+
+    async def sibling() -> bool:
+        async with helpers._native_ask_gate_lock("conv_siblings", "guard"):
+            return await orchestration._hold_native_ask_gate_impl(
+                _Stream({}),
+                session_id="conv_siblings",
+                phase=Phase.TOOL_CALL,
+                data={"name": "PowerShell"},
+                engine=engine,
+                result=result,
+                conversation_store=store,
+            )
+
+    task = asyncio.create_task(sibling())
+    await asyncio.sleep(0.3)
+    first.release()
+    assert await asyncio.wait_for(task, timeout=5) is False
+    card.assert_not_called()
+    engine.apply_label_writes.assert_not_called()
+
+
+async def test_an_accept_after_the_bound_applies_nothing_and_the_card_clears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.server.routes import sessions as sessions_facade
+    from omnigent.server.routes._sessions import orchestration
+
+    store, engine, result = _gated_ask(monkeypatch, bound=0.2)
+    monkeypatch.setattr(sessions_facade, "_HARNESS_ELICITATION_REPARK_GRACE_S", 0.01)
+    cleared = Mock(wraps=orchestration._publish_elicitation_resolved)
+    monkeypatch.setattr(orchestration, "_publish_elicitation_resolved", cleared)
+    task = asyncio.create_task(
+        orchestration._hold_native_ask_gate_impl(
+            _Stream({}),
+            session_id=LATE,
+            phase=Phase.TOOL_CALL,
+            data={"name": "PowerShell"},
+            engine=engine,
+            result=result,
+            conversation_store=store,
+            elicitation_id="elicit_late",
+        )
+    )
+    assert await asyncio.wait_for(task, timeout=5) is False
+    await orchestration._resolve_elicitation(
+        LATE, {"elicitation_id": "elicit_late", "action": "accept"}, None
+    )
+    await asyncio.sleep(0.1)
+    engine.apply_label_writes.assert_not_called()
+    engine.apply_state_updates.assert_not_called()
+    assert not orchestration._harness_parked_elicitations
+    assert call(LATE, "elicit_late", reason="unanswered") in cleared.call_args_list
+
+
+def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real SDK client built by the REPL entry point carries the viewer header."""
+    import omnigent.chat as chat_module
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text="event: x\ndata: [DONE]\n\n"
+        )
+
+    real_open = chat_module.open_sdk_client
+
+    async def run_repl(client: object, *args: object, **kwargs: object) -> None:
+        async for _ in client.sessions.stream("conv_repl"):  # type: ignore[attr-defined]
+            pass
+
+    monkeypatch.setattr(
+        chat_module,
+        "open_sdk_client",
+        lambda *a, **kw: real_open(*a, transport=httpx.MockTransport(handler), **kw),
+    )
+    monkeypatch.setattr(chat_module, "_server_auth", lambda *_a, **_kw: None)
+    monkeypatch.setattr("omnigent.repl.run_repl", run_repl)
+    monkeypatch.setattr("omnigent.repl._tmux_pane.register_pane", lambda **_kw: None)
+    chat_module._run_repl("http://127.0.0.1:9", "agent", None)
+    assert [r.headers.get(unattended.VIEWER_HEADER) for r in seen] == [unattended.REPL_VIEWER]

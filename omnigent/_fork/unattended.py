@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import functools
 from collections.abc import Callable, Iterable, Mapping
@@ -165,7 +166,11 @@ def wrap_session_init_payload(original: Callable[..., Any]) -> Callable[..., Any
 
 # Surfaces where a person reads an approval card; a script, runner or parent session streams too.
 _PERSON_SURFACES = frozenset({"web", "desktop", "ios", "android", "mobile"})
-# Open streams of such surfaces per session; a client that does not say what it is does not count.
+# The interactive REPL (``omnigent attach``, the session view) says so on its requests; other CLI
+# commands and scripts send the same User-Agent but not this header.
+VIEWER_HEADER = "x-omnigent-viewer"
+REPL_VIEWER = "repl"
+# Open streams of such viewers per session; a client that does not say what it is does not count.
 _person_streams: dict[str, int] = {}
 
 
@@ -175,7 +180,11 @@ def _count_person_streams(original: Callable[..., Any], _module: object) -> Call
         from omnigent.telemetry.surface import resolve_client_surface
 
         # Upstream tests stream with a request stand-in that has no headers.
-        person = resolve_client_surface(getattr(request, "headers", {})) in _PERSON_SURFACES
+        headers = getattr(request, "headers", {})
+        person = (
+            headers.get(VIEWER_HEADER) == REPL_VIEWER
+            or resolve_client_surface(headers) in _PERSON_SURFACES
+        )
         if person:
             _person_streams[session_id] = _person_streams.get(session_id, 0) + 1
         try:
@@ -221,16 +230,52 @@ def gate_wait(labels: Mapping[str, str]) -> float | None:
     return GATE_REVIEW_SECONDS - 60
 
 
+# Loop time at which this request's ASK reached the gate lock; the gate's own wait began then.
+_gate_started: contextvars.ContextVar[float] = contextvars.ContextVar("unattended_gate_started")
+_GATE_KEYS = (LABEL, MODE, EXECUTION)
+
+
+def _start_gate_clock(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    @functools.wraps(original)
+    def lock(*args: Any, **kwargs: Any) -> Any:
+        _gate_started.set(asyncio.get_running_loop().time())
+        return original(*args, **kwargs)
+
+    return lock
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_native_ask_gate_lock",
+        _start_gate_clock,
+        "f6f77e098e7b861f",
+        "time spent waiting for the gate lock counts against the gate's limit",
+    )
+)
+
+
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
         from omnigent.spec.types import Phase
 
-        session = await asyncio.to_thread(
-            kwargs["conversation_store"].get_conversation, session_id
+        labels = (
+            await asyncio.to_thread(
+                kwargs["conversation_store"].get_labels, session_id, _GATE_KEYS
+            )
+            if phase == Phase.TOOL_CALL
+            else {}
         )
-        bound = gate_wait(session.labels) if session and phase == Phase.TOOL_CALL else None
-        limit = asyncio.timeout(bound)
+        bound = gate_wait(labels)
+        if bound is None:
+            return await original(request, session_id=session_id, phase=phase, **kwargs)
+        now = asyncio.get_running_loop().time()
+        deadline = _gate_started.get(now) + bound
+        # The gate already denied: show no card at all.
+        if deadline <= now:
+            return False
+        limit = asyncio.timeout_at(deadline)
         try:
             async with limit:
                 return await original(request, session_id=session_id, phase=phase, **kwargs)
