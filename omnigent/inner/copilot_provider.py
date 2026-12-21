@@ -38,8 +38,14 @@ _PROVIDER_TYPE = "openai"
 # The Copilot CLI reads these; any inherited value could redirect or override ours.
 _CLI_PROVIDER_PREFIX = "COPILOT_PROVIDER_"
 _CLI_PROVIDERS_CONFIG = "COPILOT_PROVIDERS_CONFIG"
-# The harness reads this to build its Databricks gateway transport.
-_GATEWAY_ENV = "HARNESS_COPILOT_GATEWAY"
+# The harness reads these to build its Databricks gateway or model provider transport.
+_TRANSPORT_ENVS = (
+    "HARNESS_COPILOT_GATEWAY",
+    "HARNESS_COPILOT_PROVIDER_BASE_URL",
+    "HARNESS_COPILOT_PROVIDER_TYPE",
+    "HARNESS_COPILOT_PROVIDER_AUTH_COMMAND",
+    "HARNESS_COPILOT_PROVIDER_WIRE_API",
+)
 # Executor attributes: the model the next spawn should run, and the one the live agent runs.
 _WANTED_MODEL_ATTR = "_copilot_wanted_model"
 _SPAWNED_MODEL_ATTR = "_copilot_spawned_model"
@@ -208,15 +214,16 @@ def take_provider(environ: MutableMapping[str, str]) -> CopilotProvider | None:
 def wrap_build_copilot_executor(original: Callable[[], Any]) -> Callable[[], Any]:
     """Give the Copilot SDK executor the session's provider, when it has one.
 
-    A managed connection never reaches the Databricks gateway: the flag is cleared before
-    the executor is built, so the gateway is neither resolved nor required for the session.
+    A managed connection never reaches the Databricks gateway or a selected model provider:
+    their settings are cleared before the executor is built, so neither is resolved, required
+    or given its key command for the session.
     """
 
     @functools.wraps(original)
     def build() -> Any:
         provider = take_provider(os.environ)
         if provider is not None:
-            os.environ[_GATEWAY_ENV] = ""
+            os.environ.update(dict.fromkeys(_TRANSPORT_ENVS, ""))
         executor = original()
         if provider is not None:
             executor._managed_provider = provider
