@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -47,14 +48,23 @@ class _FakeRow:
     updated_at: str = ""
 
 
+@pytest.fixture
+def open_registry(monkeypatch: pytest.MonkeyPatch) -> list[registry.CentralSetting]:
+    """The registry before its first lookup, with its own list so no test leaks a setting."""
+    registered = list(registry._registered)
+    monkeypatch.setattr(registry, "_registered", registered)
+    monkeypatch.setattr(registry, "_frozen", None)
+    return registered
+
+
 def test_launch_snapshot_closes_registration() -> None:
     from omnigent._fork import server_runner_settings
 
-    assert [item.key for item in server_runner_settings.SETTINGS] == [
-        item.name for item in registry.SETTINGS
+    assert [item.key for item in server_runner_settings.launch_settings()] == [
+        item.name for item in registry.settings()
     ]
     with pytest.raises(RuntimeError, match="already frozen"):
-        registry.register(registry.SETTINGS[0], index=0)
+        registry.register(registry.settings()[0])
 
 
 @pytest.mark.parametrize(
@@ -65,11 +75,20 @@ def test_launch_snapshot_closes_registration() -> None:
     ],
     ids=["setting_named", "effective_value"],
 )
-def test_a_lookup_closes_registration(monkeypatch: pytest.MonkeyPatch, lookup: Any) -> None:
-    monkeypatch.setattr(registry, "_BY_NAME", {})
+def test_a_lookup_closes_registration(open_registry: list[Any], lookup: Any) -> None:
     lookup()
     with pytest.raises(RuntimeError, match="already frozen"):
-        registry.register(registry.SETTINGS[0], index=0)
+        registry.register(open_registry[0])
+
+
+def test_settings_list_in_declared_order_whatever_the_registration_order(
+    open_registry: list[Any],
+) -> None:
+    registry.register(dataclasses.replace(open_registry[0], name="first_by_order", order=1))
+    listed = registry.settings()
+    assert listed[0].name == "first_by_order"
+    assert [setting.order for setting in listed] == sorted(setting.order for setting in listed)
+    assert registry.setting_named("first_by_order") is listed[0]
 
 
 def _all_on(_feature: Feature) -> bool:
@@ -139,7 +158,7 @@ def test_resolve_host_list_is_a_union_when_enforced(
 
 
 def test_setting_names_are_the_five_known_settings() -> None:
-    assert [setting.name for setting in registry.SETTINGS] == [
+    assert [setting.name for setting in registry.settings()] == [
         "outbound_privacy",
         "acp_policy_all_tools",
         "azure_devops_server",
@@ -150,7 +169,7 @@ def test_setting_names_are_the_five_known_settings() -> None:
 
 
 def test_only_outbound_privacy_and_the_host_list_reach_hosts() -> None:
-    delivered = {setting.name for setting in registry.SETTINGS if setting.host_delivered}
+    delivered = {setting.name for setting in registry.settings() if setting.host_delivered}
     assert delivered == {"outbound_privacy", "azure_devops_server"}
 
 

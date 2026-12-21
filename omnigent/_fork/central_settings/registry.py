@@ -1,7 +1,9 @@
-"""The central settings, what each one accepts, and the one precedence rule for each.
+"""The central settings framework: what a setting declares and its one precedence rule.
 
-A setting is live only while its release feature is on. ``resolve(central, local)`` returns
-the effective value: ``central`` is the enforced value, or ``None`` under ``host_decides``.
+A feature registers its settings with :func:`register` while its topic module imports. The
+first lookup freezes the registry, so a later ``register`` raises. A setting is live only
+while its release feature is on. ``resolve(central, local)`` returns the effective value:
+``central`` is the enforced value, or ``None`` under ``host_decides``.
 Standard library and the feature-flag module only, so runners and hosts import it cheaply.
 """
 
@@ -26,12 +28,12 @@ CAP_ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools_setting"
 Resolver = Callable[[Any, Any], Any]
 
 
-def _resolve_enforced_or_local(central: Any, local: Any) -> Any:
+def resolve_enforced_or_local(central: Any, local: Any) -> Any:
     """The enforced value replaces the local one."""
     return local if central is None else central
 
 
-def _resolve_stricter_or_local(central: Any, local: Any) -> Any:
+def resolve_stricter_or_local(central: Any, local: Any) -> Any:
     """True is the stricter value: the host may tighten an enforced setting, never loosen it."""
     return local if central is None else bool(central or local)
 
@@ -54,6 +56,7 @@ class CentralSetting:
     :ivar pin_config: ``(section, key)`` of a legacy server config key that also pins the setting.
     :ivar pin_env_var: Environment variable that pins the setting and wins over its config key.
     :ivar resolve: ``resolve(central, local) -> effective``.
+    :ivar order: Position in the Admin list and host capability list, lowest first.
     """
 
     name: str
@@ -72,6 +75,7 @@ class CentralSetting:
     pin_config: tuple[str, str] | None
     pin_env_var: str | None
     resolve: Resolver
+    order: int
 
     def normalize(self, value: object) -> Any:
         """Return *value* in its stored form, or raise ``ValueError`` when it is not allowed."""
@@ -98,7 +102,40 @@ class CentralSetting:
         return {"1": True, "0": False}.get(text)
 
 
-SETTINGS: tuple[CentralSetting, ...] = (
+_registered: list[CentralSetting] = []
+_frozen: tuple[CentralSetting, ...] | None = None
+_by_name: dict[str, CentralSetting] = {}
+
+
+def register(setting: CentralSetting) -> None:
+    """Add *setting*; every feature registers before the first lookup or delivery snapshot."""
+    if _frozen is not None:
+        raise RuntimeError("central settings already frozen")
+    _registered.append(setting)
+
+
+def settings() -> tuple[CentralSetting, ...]:
+    """Every registered setting in Admin order; the first call closes registration."""
+    global _frozen, _by_name
+    if _frozen is None:
+        _frozen = tuple(sorted(_registered, key=lambda setting: setting.order))
+        _by_name = {setting.name: setting for setting in _frozen}
+    return _frozen
+
+
+def setting_named(name: str) -> CentralSetting | None:
+    """The setting called *name*, or ``None``."""
+    settings()
+    return _by_name.get(name)
+
+
+def effective_value(name: str, local: Any, central: Any) -> Any:
+    """The effective value of setting *name*, given its enforced *central* value or ``None``."""
+    settings()
+    return _by_name[name].resolve(central, local)
+
+
+register(
     CentralSetting(
         name="outbound_privacy",
         title="Outbound privacy",
@@ -118,8 +155,11 @@ SETTINGS: tuple[CentralSetting, ...] = (
         env_var="OMNIGENT_SERVER_OUTBOUND_PRIVACY",
         pin_config=None,
         pin_env_var=None,
-        resolve=_resolve_stricter_or_local,
-    ),
+        resolve=resolve_stricter_or_local,
+        order=10,
+    )
+)
+register(
     CentralSetting(
         name="acp_policy_all_tools",
         title="Copilot CLI tool calls to policies",
@@ -139,8 +179,11 @@ SETTINGS: tuple[CentralSetting, ...] = (
         env_var="OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS",
         pin_config=("acp_policy", "all_tools"),
         pin_env_var=None,
-        resolve=_resolve_enforced_or_local,
-    ),
+        resolve=resolve_enforced_or_local,
+        order=20,
+    )
+)
+register(
     CentralSetting(
         name="credentials_fail_closed",
         title="Fail closed on unreadable credentials",
@@ -160,8 +203,11 @@ SETTINGS: tuple[CentralSetting, ...] = (
         env_var="OMNIGENT_SERVER_CREDENTIALS_FAIL_CLOSED",
         pin_config=None,
         pin_env_var=None,
-        resolve=_resolve_stricter_or_local,
-    ),
+        resolve=resolve_stricter_or_local,
+        order=40,
+    )
+)
+register(
     CentralSetting(
         name="request_secret",
         title="Secret request tool",
@@ -178,36 +224,7 @@ SETTINGS: tuple[CentralSetting, ...] = (
         env_var="OMNIGENT_SERVER_REQUEST_SECRET",
         pin_config=None,
         pin_env_var=None,
-        resolve=_resolve_enforced_or_local,
-    ),
+        resolve=resolve_enforced_or_local,
+        order=50,
+    )
 )
-
-_BY_NAME: dict[str, CentralSetting] = {}
-
-
-def register(setting: CentralSetting, *, index: int) -> None:
-    """Topics register before the first lookup or runner delivery snapshot."""
-    global SETTINGS
-    if _BY_NAME:
-        raise RuntimeError("central settings already frozen")
-    SETTINGS = (*SETTINGS[:index], setting, *SETTINGS[index:])
-
-
-def freeze() -> tuple[CentralSetting, ...]:
-    """Index the final Admin order for host and runner delivery."""
-    if not _BY_NAME:
-        _BY_NAME.update((setting.name, setting) for setting in SETTINGS)
-    return SETTINGS
-
-
-def setting_named(name: str) -> CentralSetting | None:
-    """The setting called *name*, or ``None``."""
-    freeze()
-    return _BY_NAME.get(name)
-
-
-def effective_value(name: str, local: Any, central: Any) -> Any:
-    """The effective value of setting *name*, given its enforced *central* value or ``None``."""
-    freeze()
-    setting = _BY_NAME[name]
-    return setting.resolve(central, local)

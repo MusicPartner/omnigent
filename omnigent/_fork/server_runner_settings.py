@@ -3,7 +3,7 @@
 The server adds each central setting's enforced value as a top-level key of the
 ``host.launch_runner`` frame. The host keeps the accepted values per binding token when it
 decodes the frame and writes them into that runner's environment when it builds it. The keys
-and their wire forms come from :data:`omnigent._fork.central_settings.registry.SETTINGS`;
+and their wire forms come from :func:`omnigent._fork.central_settings.registry.settings`;
 a setting that is not enforced sends nothing.
 """
 
@@ -59,15 +59,19 @@ def _runner_env(setting: registry.CentralSetting) -> Callable[[object], dict[str
     return runner_env
 
 
-SETTINGS: tuple[Setting, ...] = tuple(
-    Setting(
-        key=setting.name,
-        server_value=_server_wire_value(setting),
-        accept=setting.from_wire,
-        runner_env=_runner_env(setting),
+@functools.cache
+def launch_settings() -> tuple[Setting, ...]:
+    """The launch-frame form of every registered setting; the first call closes registration."""
+    return tuple(
+        Setting(
+            key=setting.name,
+            server_value=_server_wire_value(setting),
+            accept=setting.from_wire,
+            runner_env=_runner_env(setting),
+        )
+        for setting in registry.settings()
     )
-    for setting in registry.freeze()
-)
+
 
 _pending: OrderedDict[str, dict[str, object]] = OrderedDict()
 
@@ -76,7 +80,7 @@ def add_to_launch_payload(payload: dict[str, Any]) -> None:
     """Add this server's enforced values to a launch-runner payload, keeping present keys."""
     if payload.get("kind") != _LAUNCH_RUNNER_KIND:
         return
-    for setting in SETTINGS:
+    for setting in launch_settings():
         if setting.key in payload:
             continue
         value = setting.server_value()
@@ -87,7 +91,7 @@ def add_to_launch_payload(payload: dict[str, Any]) -> None:
 def remember(binding_token: str, msg: dict[str, Any]) -> None:
     """Keep the accepted settings of a decoded launch frame for its runner's environment."""
     accepted: dict[str, object] = {}
-    for setting in SETTINGS:
+    for setting in launch_settings():
         value = setting.accept(msg.get(setting.key))
         if value is not None:
             accepted[setting.key] = value
@@ -109,7 +113,7 @@ def take(binding_token: str | None) -> dict[str, str]:
     accepted = _pending.pop(binding_token, None)
     if not accepted:
         return {}
-    by_key = {setting.key: setting for setting in SETTINGS}
+    by_key = {setting.key: setting for setting in launch_settings()}
     env: dict[str, str] = {}
     for key, value in accepted.items():
         env.update(by_key[key].runner_env(value))
@@ -149,7 +153,7 @@ def _decode_launch_runner(original: Any, module: Any) -> Any:
 
 def advertise_capability(capabilities: list[str]) -> list[str]:
     """Add the capabilities of the settings this host stamps to *capabilities* in place."""
-    for capability in dict.fromkeys(setting.capability for setting in registry.freeze()):
+    for capability in dict.fromkeys(setting.capability for setting in registry.settings()):
         if capability not in capabilities:
             capabilities.append(capability)
     return capabilities

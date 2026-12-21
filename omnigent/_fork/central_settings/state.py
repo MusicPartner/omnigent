@@ -22,7 +22,6 @@ from omnigent._fork.central_settings.registry import (
     ENFORCED,
     HOST_DECIDES,
     MODES,
-    SETTINGS,
     CentralSetting,
 )
 from omnigent.server.feature_flags import Feature
@@ -127,7 +126,7 @@ def load_pins(config: Mapping[str, object], environ: Mapping[str, str]) -> dict[
     if section is not None and not isinstance(section, Mapping):
         raise ValueError(f"{CONFIG_SECTION} in the server config must be a mapping")
     pins: dict[str, Pin] = {}
-    for setting in SETTINGS:
+    for setting in registry.settings():
         if setting.pin_env_var is not None and environ.get(setting.pin_env_var, "").strip():
             value = setting.normalize(environ[setting.pin_env_var])
             if value:
@@ -172,7 +171,7 @@ class CentralSettings:
 
     def any_enabled(self) -> bool:
         """Whether at least one central setting is live on this server."""
-        return any(self.setting_enabled(setting) for setting in SETTINGS)
+        return any(self.setting_enabled(setting) for setting in registry.settings())
 
     def enforced_value(self, name: str) -> Any | None:
         """The enforced value of *name*, or ``None`` when hosts decide or the feature is off."""
@@ -192,7 +191,7 @@ class CentralSettings:
     def host_values(self) -> dict[str, Any]:
         """The enforced values hosts apply, keyed by name (the host frame's payload)."""
         values: dict[str, Any] = {}
-        for setting in SETTINGS:
+        for setting in registry.settings():
             if not setting.host_delivered:
                 continue
             value = self.enforced_value(setting.name)

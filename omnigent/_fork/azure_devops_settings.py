@@ -71,6 +71,6 @@ register(
         pin_config=("azure_devops", "server_hosts"),
         pin_env_var="OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
         resolve=_resolve_union,
-    ),
-    index=2,
+        order=30,
+    )
 )

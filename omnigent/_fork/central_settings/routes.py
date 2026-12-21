@@ -89,7 +89,7 @@ def create_central_settings_router(
         """Every central setting whose release feature is on, each with its host summary."""
         await _require_admin(request, auth_provider, permission_store)
         host_registry = request.app.state.host_registry
-        enabled = [setting for setting in registry.SETTINGS if central.setting_enabled(setting)]
+        enabled = [setting for setting in registry.settings() if central.setting_enabled(setting)]
         # A cache miss reads the database; keep it off the event loop.
         currents = await asyncio.to_thread(lambda: [central.current(each) for each in enabled])
         return {
