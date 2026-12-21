@@ -1,8 +1,11 @@
 """Copilot runtime permission modes and host policy boundaries."""
 
+import sys
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from copilot import rpc as real_rpc
 
 from omnigent.inner.copilot_executor import CopilotExecutor
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
@@ -89,5 +92,62 @@ async def test_policy_ask_still_asks_in_every_mode(
         output = await hook(_hook_input("bash", {"command": "pwd"}), {})
         assert (output or {}).get("permissionDecision") == expected
         assert card.await_count == (mode == "allow-all")
+    finally:
+        await executor.close()
+
+
+REAL_RPC = (
+    "PermissionDecisionApproveForSession",
+    "PermissionDecisionApproveForSessionApprovalCommands",
+    "PermissionDecisionApproveForSessionApprovalRead",
+    "PermissionDecisionApproveForSessionApprovalWrite",
+)
+
+
+def _prompt(kind: str, can_offer: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(
+        kind=kind, can_offer_session_approval=can_offer, command_identifiers=["git status"]
+    )
+
+
+@pytest.mark.parametrize(
+    "kind,can_offer,answer,expected",
+    [
+        ("commands", True, "Approve for this session", "approve-for-session"),
+        ("write", True, "Approve for this session", "approve-for-session"),
+        ("commands", True, "Approve once", "approve-once"),
+        ("commands", True, "Reject", "reject"),
+        ("commands", True, None, "reject"),
+        ("mcp", True, "Approve for this session", None),
+        ("commands", False, "Approve for this session", None),
+    ],
+)
+async def test_card_offers_session_approval_when_copilot_can_remember_it(
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    can_offer: bool,
+    answer: str | None,
+    expected: str | None,
+) -> None:
+    _install_fake_copilot(monkeypatch, [[]])
+    for name in REAL_RPC:
+        monkeypatch.setattr(
+            sys.modules["copilot.rpc"], name, getattr(real_rpc, name), raising=False
+        )
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        executor._elicitation_handler = AsyncMock(return_value=True)
+        executor._elicitation_choice_handler = AsyncMock(return_value=answer)
+        invocation = {"prompt_request": _prompt(kind, can_offer)}
+        result = await executor._decide_permission(
+            _shell_permission("git status", "call-9"), invocation, "bash", {}
+        )
+        offered = executor._elicitation_choice_handler.await_count
+        if expected is None:
+            assert offered == 0 and result.kind == "approve-once"
+            return
+        assert offered == 1 and result.kind == expected
+        if expected == "approve-for-session":
+            assert result.approval.kind == ("commands" if kind == "commands" else kind)
     finally:
         await executor.close()

@@ -56,6 +56,7 @@ class ScriptedSession:
     :param reasoning_effort: Reasoning effort, e.g. ``"high"``.
     :param permission_mode: Permission mode in the harness's vocabulary, e.g.
         ``"auto"`` for Claude.
+    :param execution_mode: Copilot execution mode, ``"agent"``, ``"plan"`` or ``"autopilot"``.
     """
 
     agent_id: str | None
@@ -66,6 +67,7 @@ class ScriptedSession:
     model: str | None = None
     reasoning_effort: str | None = None
     permission_mode: str | None = None
+    execution_mode: str | None = None
 
 
 def resolve_agent_id(
@@ -119,6 +121,7 @@ def create_body(spec: ScriptedSession) -> JsonObject:
         "model_override": spec.model,
         "reasoning_effort": spec.reasoning_effort,
         "permission_mode": spec.permission_mode,
+        "execution_mode": spec.execution_mode,
     }
     body.update({key: value for key, value in optional_fields.items() if value is not None})
     return body

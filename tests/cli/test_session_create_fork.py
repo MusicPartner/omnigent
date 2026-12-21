@@ -175,3 +175,18 @@ def test_delete_session_reports_a_refused_or_unreachable_delete() -> None:
 )
 def test_host_workspace_accepts_posix_drive_and_unc_paths(path: str, expected: bool) -> None:
     assert is_host_absolute_path(path) is expected
+
+
+def test_session_create_sends_the_copilot_modes_it_was_given() -> None:
+    from omnigent.session_create_cli import ScriptedSession, create_body
+
+    spec = ScriptedSession(
+        agent_id="agent_1",
+        host_id="host_1",
+        workspace=None,
+        permission_mode="allow-all",
+        execution_mode="plan",
+    )
+    body = create_body(spec)
+    assert (body["permission_mode"], body["execution_mode"]) == ("allow-all", "plan")
+    assert "execution_mode" not in create_body(ScriptedSession("agent_1", "host_1", None))

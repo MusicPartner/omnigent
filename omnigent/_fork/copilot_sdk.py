@@ -232,6 +232,37 @@ async def _on_elicitation_request(
     return result.model_dump(exclude_none=True)
 
 
+APPROVE_ONCE = "Approve once"
+APPROVE_SESSION = "Approve for this session"
+REJECT = "Reject"
+
+
+def session_approval(invocation: Mapping[str, Any]) -> Any:  # type: ignore[explicit-any]
+    """The session-scoped approval Copilot can remember for this request, or ``None``.
+
+    Built from the request itself: shell commands carry the identifiers Copilot would
+    remember, and file reads and writes need none.
+    """
+    prompt = invocation.get("prompt_request")
+    if prompt is None or not prompt.can_offer_session_approval:
+        return None
+    from copilot.rpc import (
+        PermissionDecisionApproveForSessionApprovalCommands,
+        PermissionDecisionApproveForSessionApprovalRead,
+        PermissionDecisionApproveForSessionApprovalWrite,
+    )
+
+    if prompt.kind == "commands":
+        return PermissionDecisionApproveForSessionApprovalCommands(
+            command_identifiers=list(prompt.command_identifiers)
+        )
+    if prompt.kind == "read":
+        return PermissionDecisionApproveForSessionApprovalRead()
+    if prompt.kind == "write":
+        return PermissionDecisionApproveForSessionApprovalWrite()
+    return None
+
+
 async def _decide_permission(
     self: CopilotExecutor,
     request: PermissionRequest,
@@ -269,7 +300,17 @@ async def _decide_permission(
     # Stage 2 — user elicitation: surface an approval card.
     handler = self._elicitation_handler
     if handler is not None:
-        approved = await handler(name, args)
+        approval = session_approval(_invocation)
+        choose = self._elicitation_choice_handler
+        if approval is not None and choose is not None:
+            picked = await choose(name, args, [APPROVE_ONCE, APPROVE_SESSION, REJECT])
+            if picked == APPROVE_SESSION:
+                from copilot.rpc import PermissionDecisionApproveForSession
+
+                return PermissionDecisionApproveForSession(approval=approval)
+            approved = picked == APPROVE_ONCE
+        else:
+            approved = await handler(name, args)
         if not approved:
             self._approval_refused = True
             return PermissionDecisionReject(feedback="Denied via Omnigent approval UI")

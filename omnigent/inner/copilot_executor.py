@@ -553,6 +553,10 @@ class CopilotExecutor(Executor):
         self._form_elicitation_handler: (
             Callable[[str, ElicitationRequestParams], Awaitable[ElicitationResult]] | None
         ) = None
+        # Installed by the runtime adapter; offers the approval card with "for this session".
+        self._elicitation_choice_handler: (
+            Callable[[str, dict[str, object], list[str]], Awaitable[str | None]] | None
+        ) = None
         # Built-in tool calls already policy-checked by the pre-tool hook or the
         # permission request, so a call seen by both is counted once.
         self._evaluated_tool_calls = EvaluatedToolCalls()
