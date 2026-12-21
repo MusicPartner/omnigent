@@ -423,17 +423,21 @@ def permission_result(
     return executor._permission_outcome(params, allow=allow, option_id=option_id)
 
 
-def _keep_autopilot_last(executor: Any, params: dict) -> None:
-    """Never offer autopilot without the policy hook, and prefer any other way to go on."""
+def _drop_autopilot(executor: Any, params: dict) -> None:
+    """Offer autopilot only with the policy hook and only when nothing else lets the call go on.
+
+    The pick is by kind first, so an autopilot option left in the list could win over an
+    interactive option of another kind.
+    """
     options = [o for o in params.get("options") or [] if isinstance(o, dict)]
 
     def autopilot(option: dict) -> bool:
         return "autopilot" in f"{option.get('optionId')} {option.get('name')}".lower()
 
-    if not gated(executor):
-        options = [o for o in options if not autopilot(o)]
+    other_way = any("allow" in str(o.get("kind")) and not autopilot(o) for o in options)
+    keep = gated(executor) and not other_way
     if "options" in params:
-        params["options"] = sorted(options, key=autopilot)
+        params["options"] = [o for o in options if keep or not autopilot(o)]
 
 
 def wrap_response(original: Callable) -> Callable:
@@ -442,7 +446,7 @@ def wrap_response(original: Callable) -> Callable:
         if request.get("method") == "session/request_permission" and is_copilot_command(
             self._config.command
         ):
-            _keep_autopilot_last(self, request.get("params") or {})
+            _drop_autopilot(self, request.get("params") or {})
         if request.get("method") != "session/request_permission" or selected(self) != "assisted":
             await original(self, request)
             return
