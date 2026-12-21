@@ -306,6 +306,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/harnesses/claude_native/test_claude_native_copy_mode.py',
     'tests/harnesses/claude_native/test_claude_native_overdrawn_prompt.py',
     'tests/harnesses/claude_native/test_claude_native_readiness_exit.py',
+    'tests/harnesses/codex_native/test_windows_hook_console.py',
     'tests/harnesses/codex_native/test_windows_process_cleanup.py',
     'tests/host/test_disk_status.py',
     'tests/host/test_runner_process_stop.py',

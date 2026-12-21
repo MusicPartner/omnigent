@@ -57,6 +57,12 @@ def _evaluation_request(original: Any, module: Any) -> Any:
     return windows_hook_dialect.wrap_evaluation_request(original)
 
 
+def _app_server_hidden_console(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_text
+
+    return windows_os_text.wrap_no_window_async(original)
+
+
 def _route_turn_hook(original: Any, module: Any) -> Any:
     return _app_server_leaf()._wrap_route_turn_hook(original)
 
@@ -130,6 +136,15 @@ for _attr, _factory, _fp, _why in (
     ),
 ):
     register(Patch(_APP_SERVER, _attr, _factory, _fp, _why))
+register(
+    Patch(
+        _APP_SERVER,
+        "CodexNativeAppServer._spawn_app_server_process",
+        _app_server_hidden_console,
+        "fbb5f4a9bbb96b1c",
+        "give the app-server a hidden console so the cmd.exe running each hook opens no window",
+    )
+)
 for _attr, _factory, _fp, _why in (
     (
         "_find_codex_cli",
