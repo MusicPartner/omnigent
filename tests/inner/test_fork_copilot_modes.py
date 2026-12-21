@@ -7,6 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
+# The shared dev venv has no Copilot SDK (it breaks pyrefly); skip there like other Copilot tests.
+pytest.importorskip("copilot")
 from copilot.rpc import ModeSetRequest
 from copilot.session_events import PermissionMode, SessionMode
 
