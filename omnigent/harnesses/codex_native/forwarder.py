@@ -90,6 +90,7 @@ from omnigent.native._native_supersession import (
     post_clear_supersession,
     unfiled_clear_replacement_body,
 )
+from omnigent.native.elicitation_reattach import HELD_POLL_READ_TIMEOUT_S
 from omnigent.process_logging import log_info_once
 from omnigent.runner.launch_failure import is_codex_provider_auth_failure
 from omnigent.runtime.tool_output import cap_tool_output
@@ -182,10 +183,12 @@ _CODEX_STREAMING_DELTA_METHODS = frozenset(
     }
 )
 _EXTERNAL_CODEX_COLLABORATION_MODE_CHANGE_TYPE = "external_codex_collaboration_mode_change"
-# Per-attempt client budget for the elicitation long-poll, slightly above
-# the server-side wait (``_CODEX_NATIVE_ELICITATION_HOOK_TIMEOUT_S``) so
-# the server's own timeout (empty-body fail-ask) wins over a client cut.
-# Also reused as the total re-POST budget across severed long-polls.
+# Total re-POST budget across long-poll attempts, slightly above the
+# server-side wait (``_CODEX_NATIVE_ELICITATION_HOOK_TIMEOUT_S``) so the
+# server's own timeout (empty-body fail-ask) wins over a client cut. Each
+# attempt reads for at most ``HELD_POLL_READ_TIMEOUT_S``: a poll a proxy
+# dropped silently never errors, so only that read timeout re-posts it and
+# collects the verdict the server stored meanwhile.
 _CODEX_ELICITATION_REQUEST_TIMEOUT_SECONDS = 86405.0
 # Fail unreachable-server connects fast into the backoff loop instead of
 # inheriting the day-long read budget.
@@ -2427,6 +2430,22 @@ class _PendingCodexElicitation:
     elicitation_id: str
 
 
+# Live trackers by session id; the runner asks whether a session still has a forwarder.
+_ELICITATION_TRACKERS: weakref.WeakValueDictionary[str, _CodexElicitationTaskTracker] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def forwarder_is_running(session_id: str) -> bool:
+    """
+    Whether a Codex forwarder is live for *session_id* to receive its verdicts.
+
+    :param session_id: Omnigent conversation id, e.g. ``"conv_abc123"``.
+    :returns: ``False`` once the forwarder closed, so no hook wait can re-post.
+    """
+    return session_id in _ELICITATION_TRACKERS
+
+
 class _CodexElicitationTaskTracker:
     """
     Run Codex elicitation hook waits off the event-drain path.
@@ -2439,12 +2458,18 @@ class _CodexElicitationTaskTracker:
     exact ``serverRequest/resolved`` notification for the same request id.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, session_id: str | None = None) -> None:
         """
         Initialize an empty pending-task tracker.
 
+        :param session_id: Omnigent conversation id this forwarder serves, e.g.
+            ``"conv_abc123"``. Registers the tracker so the runner can ask about
+            the session; ``None`` leaves it unregistered.
         :returns: None.
         """
+        self._session_id = session_id
+        if session_id is not None:
+            _ELICITATION_TRACKERS[session_id] = self
         self._pending: dict[asyncio.Task[None], _PendingCodexElicitation] = {}
         self._posted_resolutions: set[str] = set()
         self._started_async_questions: set[str] = set()
@@ -2676,6 +2701,8 @@ class _CodexElicitationTaskTracker:
 
         :returns: None after all background hook tasks have finished.
         """
+        if self._session_id is not None and _ELICITATION_TRACKERS.get(self._session_id) is self:
+            del _ELICITATION_TRACKERS[self._session_id]
         tasks = list(self._pending)
         for task in tasks:
             task.cancel()
@@ -2957,7 +2984,7 @@ async def supervise_forwarder(
             thread_id=thread_id,
             delta_coalescer=_OutputTextDeltaCoalescer(ap_client, session_id),
             usage_coalescer=_SessionUsageCoalescer(ap_client, session_id),
-            elicitation_tracker=_CodexElicitationTaskTracker(),
+            elicitation_tracker=_CodexElicitationTaskTracker(session_id),
         )
         forwarder_state = _CodexForwarderState(
             parent_session_id=session_id,
@@ -3350,7 +3377,7 @@ async def _maybe_rotate_session_on_thread_started(
     target.thread_id = new_thread_id
     target.delta_coalescer = _OutputTextDeltaCoalescer(ap_client, new_session_id)
     target.usage_coalescer = _SessionUsageCoalescer(ap_client, new_session_id)
-    target.elicitation_tracker = _CodexElicitationTaskTracker()
+    target.elicitation_tracker = _CodexElicitationTaskTracker(new_session_id)
     await old_delta_coalescer.close()
     await old_usage_coalescer.close()
     await old_elicitation_tracker.close()
@@ -6572,7 +6599,7 @@ async def _post_codex_elicitation_request(
     so a re-POST of the same envelope re-parks the SAME elicitation
     server-side (keeping the approval card alive) and can collect a
     verdict that landed between attempts via the server's pre-resolved
-    tombstone. Retries transport errors and 5xx responses within the
+    tombstone. Retries transport errors, read timeouts and 5xx responses within the
     ``_CODEX_ELICITATION_REQUEST_TIMEOUT_SECONDS`` budget. A 429 means a
     rate limiter refused the request before the server took it, so it is
     waited out inside the same budget (``Retry-After`` as a floor, then a
@@ -6590,6 +6617,7 @@ async def _post_codex_elicitation_request(
     timeout = httpx.Timeout(
         _CODEX_ELICITATION_REQUEST_TIMEOUT_SECONDS,
         connect=_CODEX_ELICITATION_CONNECT_TIMEOUT_SECONDS,
+        read=HELD_POLL_READ_TIMEOUT_S,
     )
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _CODEX_ELICITATION_REQUEST_TIMEOUT_SECONDS
@@ -6601,6 +6629,12 @@ async def _post_codex_elicitation_request(
             response = await wait_out_rate_limits(
                 lambda: client.post(url, json=event, timeout=timeout),
                 budget_s=max(0.0, deadline - loop.time()),
+            )
+        except httpx.ReadTimeout:
+            _logger.info(
+                "Codex elicitation hook poll silent for %.0fs; re-posting: method=%s",
+                HELD_POLL_READ_TIMEOUT_S,
+                event.get("method"),
             )
         except httpx.HTTPError:
             _logger.warning(
