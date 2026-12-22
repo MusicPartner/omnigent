@@ -51,7 +51,7 @@ class SdkConnectionHandoff:
 
     family: str
     env: dict[str, str] = field(repr=False)
-    settings_env: dict[str, str] = field(default_factory=dict)
+    settings_env: dict[str, str] = field(default_factory=dict, repr=False)
     config_overrides: tuple[str, ...] = ()
     models: tuple[dict[str, Any], ...] = ()
 

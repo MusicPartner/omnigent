@@ -169,6 +169,13 @@ def test_a_claude_alias_prefers_the_family_default_over_the_newest() -> None:
     assert match_offered_model(offered, "opus") == {"id": "claude-opus-4-1", "default": True}
 
 
+def test_a_claude_alias_takes_the_larger_window_only_when_asked() -> None:
+    marked, plain = {"id": "claude-opus-5-5[1m]"}, {"id": "claude-opus-5-5"}
+    for offered in ([marked, plain], [plain, marked]):
+        assert match_offered_model(offered, "opus") == plain
+        assert offered_claude_name(offered, "opus[1m]") == "claude-opus-5-5[1m]"
+
+
 def test_a_bare_codex_name_matches_its_prefixed_entry() -> None:
     offered = [{"id": "openai:gpt-6-luna"}, {"id": "openai:gpt-6-astra"}]
     assert match_offered_model(offered, "gpt-6-astra") == {"id": "openai:gpt-6-astra"}

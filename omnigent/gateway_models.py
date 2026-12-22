@@ -218,8 +218,11 @@ def _comparable(name: str) -> str:
     return backing_name(name).lower().replace(".", "-")
 
 
-def _version_key(entry: Mapping[str, Any]) -> tuple[int, ...]:
-    return tuple(int(part) for part in re.findall(r"\d+", backing_name(_spellings(entry)[-1])))
+def _version_key(entry: Mapping[str, Any]) -> tuple[tuple[int, ...], bool]:
+    """The version, then the entry without a context marker, whose digits are no version."""
+    name = backing_name(_spellings(entry)[-1])
+    bare = _CONTEXT_MARKER.sub("", name)
+    return tuple(int(part) for part in re.findall(r"\d+", bare)), bare == name
 
 
 def match_offered_model(
