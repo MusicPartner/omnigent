@@ -5,7 +5,9 @@ from __future__ import annotations
 import pytest
 
 from omnigent import workspace_fs
+from omnigent._fork.windows_misc import _runner_required_is_offline
 from omnigent.runtime.filesystem_registry import GitStatusUnavailable, RunnerRequired
+from omnigent.server.routes import _host_filesystem
 from omnigent.workspace_runner_required import wrap_runner_required
 
 
@@ -42,3 +44,23 @@ def test_success_passes_through() -> None:
     read = wrap_runner_required(lambda session_id: {"session": session_id}, workspace_fs)
 
     assert read("conv_1") == {"session": "conv_1"}
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "raised_type"),
+    [
+        (503, "runner_required", _host_filesystem.HostFsUnavailableError),
+        (500, "git_status_failed", _host_filesystem.HostFsError),
+        (404, "not_found", _host_filesystem.HostFsError),
+    ],
+)
+async def test_the_server_reads_runner_required_as_an_offline_runner(
+    status: int, code: str, raised_type: type[Exception]
+) -> None:
+    async def host_answer(**kwargs: object) -> None:
+        raise _host_filesystem.HostFsError(status, code, "from the host")
+
+    read = _runner_required_is_offline(host_answer, _host_filesystem)
+
+    with pytest.raises(raised_type, match="from the host"):
+        await read(op="changes")
