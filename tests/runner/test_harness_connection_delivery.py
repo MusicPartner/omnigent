@@ -108,6 +108,19 @@ async def test_an_unfetched_key_refuses_the_spawn_with_the_reason() -> None:
         harness_env("s1", "copilot")
 
 
+async def test_an_unexpected_fetch_failure_refuses_the_spawn_without_its_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise ValueError("bad header: sekrit")
+
+    note_session_labels("s1", ROUTED)
+    await prepare("s1", fetch=broken)
+    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
+        harness_env("s1", "copilot")
+    assert "ValueError" in caplog.text and "sekrit" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "labels",
     [

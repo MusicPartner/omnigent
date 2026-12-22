@@ -191,6 +191,20 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     assert kwargs["github"] == {"capi": {"enabled": False}}
 
 
+async def test_a_copilot_sdk_session_keeps_its_provider_after_a_failed_turn(
+    routed_sdk_creates: list[dict[str, Any]],
+) -> None:
+    build = copilot_provider.wrap_build_copilot_executor(
+        lambda: CopilotExecutor(github_token="fixture-token")
+    )
+    build()
+    # The worker builds a new executor after an error; the handoff left the environment.
+    _ = [e async for e in build().run_turn([_user("hi", "conv1")], [], "", ExecutorConfig())]
+    (kwargs,) = routed_sdk_creates
+    (named,) = kwargs["inference"]["providers"]
+    assert (named["base_url"], named["api_key"]) == (BASE_URL, KEY)
+
+
 async def test_an_unrouted_copilot_sdk_session_has_no_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

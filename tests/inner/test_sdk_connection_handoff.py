@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnigent.inner import sdk_connection_handoff as handoff
+from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.sdk_connection_handoff import HANDOFF_ENV, SdkConnectionError
 
 KEY = "sk-fixture-1234567890"
@@ -103,6 +104,38 @@ def test_the_codex_wrapper_gives_the_executor_its_key_and_provider(
     assert executor._env == {"OMNIGENT_MANAGED_CONNECTION_KEY": KEY}
     assert executor._codex_config_overrides == ["features.x=false", *overrides]
     assert HANDOFF_ENV not in environ
+
+
+def test_an_executor_built_again_after_a_failed_turn_keeps_the_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fresh() -> SimpleNamespace:
+        return SimpleNamespace(
+            _env={"OPENAI_API_KEY": "ambient"},
+            _codex_config_overrides=[],
+            run_turn=lambda _messages, _tools, _system, config: config.model,
+        )
+
+    config = ExecutorConfig(model="gpt-5-mini")
+    models = [{"id": "openai:gpt-5-mini"}]
+    codex_env = {"OMNIGENT_MANAGED_CONNECTION_KEY": KEY}
+    monkeypatch.setattr(
+        os,
+        "environ",
+        handoff.handoff_env("codex", codex_env, config_overrides=("a=1",), models=models),
+    )
+    build = handoff.wrap_build_codex_executor(fresh)
+    for executor in (build(), build()):
+        assert executor._env == codex_env
+        assert executor._codex_config_overrides == ["a=1"]
+        assert executor.run_turn([], [], "", config) == "openai:gpt-5-mini"
+
+    monkeypatch.setattr(
+        os, "environ", handoff.handoff_env("claude", CLAUDE_ENV, models=[{"id": "gw/opus-5"}])
+    )
+    build = handoff.wrap_build_claude_sdk_executor(fresh)
+    first, second = (build().run_turn([], [], "", ExecutorConfig(model="opus-5")) for _ in "12")
+    assert first == second == "gw/opus-5"
 
 
 def test_the_codex_wrapper_leaves_an_unrouted_executor_alone() -> None:

@@ -158,10 +158,13 @@ def wrap_build_copilot_executor(original: Callable[[], Any]) -> Callable[[], Any
     their settings are cleared before the executor is built, so neither is resolved, required
     or given its key command for the session.
     """
+    taken: PreparedRoute | None = None
 
     @functools.wraps(original)
     def build() -> Any:
-        route = take_provider(os.environ)
+        nonlocal taken
+        # A failed turn builds a new executor in the same worker, after the handoff was removed.
+        route = taken = take_provider(os.environ) or taken
         if route is not None:
             os.environ.update(dict.fromkeys(_TRANSPORT_ENVS, ""))
         executor = original()

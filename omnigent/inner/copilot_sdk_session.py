@@ -106,9 +106,12 @@ class CopilotSdk:
         from omnigent._fork.copilot_routes import sdk_provider_config
 
         executor = self._executor
-        github: ClientGitHubOptions = {"token": executor._github_token}
         if executor._managed_provider is not None:
-            return sdk_provider_config(executor._managed_provider, model), github
+            # The connection's key signs every call; the person's own token stays out of it.
+            return sdk_provider_config(executor._managed_provider, model), {
+                "use_logged_in_user": False
+            }
+        github: ClientGitHubOptions = {"token": executor._github_token}
         if executor._gateway is None and executor._provider is None:
             return None, github
         if model is None:

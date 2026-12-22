@@ -146,10 +146,12 @@ def wrap_build_claude_sdk_executor(original: Callable[[], Any]) -> Callable[[], 
     The values go into the process environment before the executor builds (not its own env) so a
     sandboxed CLI's environment allowlist, which is built from it, keeps them.
     """
+    taken: SdkConnectionHandoff | None = None
 
     @functools.wraps(original)
     def build() -> Any:
-        handoff = take_handoff(os.environ)
+        nonlocal taken
+        handoff = taken = take_handoff(os.environ) or taken
         if handoff is not None:
             _apply(os.environ, handoff)
             _pinned_settings_env.clear()
@@ -199,10 +201,13 @@ def _on_connection_model(
 
 def wrap_build_codex_executor(original: Callable[[], Any]) -> Callable[[], Any]:
     """Give a routed Codex SDK session its connection's key, provider and model name."""
+    taken: SdkConnectionHandoff | None = None
 
     @functools.wraps(original)
     def build() -> Any:
-        handoff = take_handoff(os.environ)
+        nonlocal taken
+        # A failed turn builds a new executor in the same worker, after the handoff was removed.
+        handoff = taken = take_handoff(os.environ) or taken
         executor = original()
         if handoff is not None:
             _apply(executor._env, handoff)

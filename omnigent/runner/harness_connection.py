@@ -89,6 +89,7 @@ _SETUP_TRANSPORT_ENVS: dict[str, tuple[str, ...]] = {
         "HARNESS_CODEX_GATEWAY_BASE_URL",
         "HARNESS_CODEX_GATEWAY_AUTH_COMMAND",
         "HARNESS_CODEX_GATEWAY_AUTH_REFRESH_INTERVAL_MS",
+        "HARNESS_CODEX_BROKERED_GATEWAY",
         "HARNESS_CODEX_DATABRICKS_PROFILE",
         "HARNESS_CODEX_MODEL_PROVIDER",
         "HARNESS_CODEX_SIGNER_PROVIDER",
@@ -191,6 +192,11 @@ async def prepare_route(
             enforced = exc.enforced
         _logger.warning(
             "managed connection for session %s unavailable: %s", request.session_id, exc
+        )
+    except Exception as exc:  # noqa: BLE001 - its text may hold what the sign-in sent
+        refusal = _NOT_FETCHED
+        _logger.warning(
+            "managed connection for session %s failed: %s", request.session_id, type(exc).__name__
         )
     return connection_route(family, connection_id, delivered, refusal, enforced=enforced)
 
