@@ -69,7 +69,7 @@ UPSTREAM_KEYS = {
 }
 BUILT = {**UPSTREAM_KEYS, "PATH": "/bin", "HTTPS_PROXY": "http://repository.example.com"}
 # A Copilot worker the server did not enrol: blank, so the host's own value cannot enrol it.
-NOT_ENROLLED = {**BUILT, EXECUTION_ENV: ""}
+NOT_ENROLLED = {**BUILT, EXECUTION_ENV: "", "HARNESS_COPILOT_PERMISSION_MODE": ""}
 DELIVERED = DeliveredConnection(
     CID,
     "https://gateway.example.com/v1",
@@ -310,6 +310,31 @@ def test_the_hosts_environment_cannot_enrol_a_session_in_the_modes(
     monkeypatch.setenv(EXECUTION_ENV, worker[EXECUTION_ENV])
     assert not copilot_modes.enrolled()
     assert copilot_modes.applicable_permission("allow-all") is None
+
+
+@pytest.mark.parametrize("own", [None, "assisted", "bypassPermissions"])
+@pytest.mark.parametrize("harness", ["copilot", "acp"])
+def test_only_the_agent_not_the_hosts_environment_sets_the_permission_mode(
+    harness: str, own: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner import acp_harness
+    from omnigent.inner.copilot_executor import CopilotExecutor
+
+    mode_key = f"HARNESS_{harness.upper()}_PERMISSION_MODE"
+    monkeypatch.setenv("HARNESS_ACP_COMMAND", "agent --acp")
+
+    def mode_read() -> str:
+        if harness == "copilot":
+            return CopilotExecutor()._sdk.permission_mode
+        return acp_harness._build_acp_executor()._config.permission_mode
+
+    monkeypatch.delenv(mode_key, raising=False)
+    unset = mode_read()
+    monkeypatch.setenv(mode_key, "bypassPermissions")
+    built = {**BUILT, mode_key: own} if own else BUILT
+    worker = _build_harness_spawn_env(worker_start_env("s1", harness, built, {}))
+    monkeypatch.setenv(mode_key, worker[mode_key])
+    assert mode_read() == (own or unset)
 
 
 # Agent-process and native stages. The expectations below are what the wrappers composed

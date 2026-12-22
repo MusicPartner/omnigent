@@ -71,9 +71,13 @@ def review_env(labels: Mapping[str, str] | None, harness: str | None) -> dict[st
 def _review_contribution(request: LaunchRequest) -> LaunchContribution | None:
     if request.harness not in COPILOT.values():
         return None
-    # The worker inherits the host's environment, so a session that is not enrolled says so.
     env = review_env(request.labels, request.harness)
-    return LaunchContribution(env=env or {EXECUTION_ENV: ""})
+    if not env:
+        # The worker inherits the host's environment. Blank reads as unset, so only the agent's
+        # own permission mode, which the launch already set, applies to a session not enrolled.
+        mode_key = f"HARNESS_{request.harness.upper()}_PERMISSION_MODE"
+        env = {EXECUTION_ENV: "", mode_key: (request.env or {}).get(mode_key, "")}
+    return LaunchContribution(env=env)
 
 
 register_launch_contributor(
