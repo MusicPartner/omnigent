@@ -95,9 +95,14 @@ def default_claude_config_source() -> Path:
 
 def _copy_carried(source: str, target: str) -> str:
     """Copy one file into a config directory that a launch may already have filled."""
-    # A read-only file from an earlier launch, like a Git object, cannot be overwritten on Windows.
+    # Replaced, not written through: the old file can be a link to one outside the directory.
     with contextlib.suppress(FileNotFoundError):
-        os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
+        try:
+            os.unlink(target)
+        except PermissionError:
+            # Windows does not delete a read-only file, such as a Git object.
+            os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
+            os.unlink(target)
     try:
         return shutil.copy2(source, target)
     except FileNotFoundError:

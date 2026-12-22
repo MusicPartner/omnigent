@@ -100,6 +100,22 @@ def test_a_second_launch_replaces_read_only_files(tmp_path: Path) -> None:
     assert copied.read_text(encoding="utf-8") == "changed"
 
 
+def test_a_relaunch_never_writes_through_a_link_to_an_outside_file(tmp_path: Path) -> None:
+    source = _user_claude_dir(tmp_path)
+    target = prepare_claude_config_dir(tmp_path / "private", source)
+    outside = tmp_path / "outside.md"
+    outside.write_text("mine", encoding="utf-8")
+    outside.chmod(0o444)
+    copied = target / "commands" / "review.md"
+    copied.unlink()
+    copied.hardlink_to(outside)
+
+    prepare_claude_config_dir(target, source)
+
+    assert outside.read_text(encoding="utf-8") == "mine"
+    assert copied.read_text(encoding="utf-8") == "review"
+
+
 def test_a_file_that_disappears_during_the_copy_is_left_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
