@@ -378,12 +378,14 @@ class _Statement:
     :param called: It follows a single ``&`` (PowerShell's call operator).
     :param level: How many argument subexpressions enclose it; a pipe feeds it the
         previous statement of the same level.
+    :param only_string: It is one quoted string and nothing else.
     """
 
     tokens: list[str]
     piped: bool
     called: bool
     level: int
+    only_string: bool
 
 
 @dataclass
@@ -424,6 +426,8 @@ def _split_with_pipes(
     tokens: list[str] = []
     word: list[str] = []
     in_word = quoted_word = computed_word = False
+    # Whether the word, and the statement so far, consist of quoted text only.
+    string_word = only_string = False
     in_braced_variable = False
     quote: str | None = None
     single_quotes = escape == _POWERSHELL_ESCAPE
@@ -431,8 +435,9 @@ def _split_with_pipes(
     open_brackets: list[_Suspended | None] = []
 
     def flush_word() -> None:
-        nonlocal in_word, quoted_word, computed_word
+        nonlocal in_word, quoted_word, computed_word, only_string
         if in_word:
+            only_string = string_word and not tokens
             token = "".join(word)
             if powershell and computed_word:
                 token = _ComputedArgument(token)
@@ -447,14 +452,14 @@ def _split_with_pipes(
         flush_word()
         if tokens:
             level = sum(bracket is not None for bracket in open_brackets)
-            statements.append(_Statement(list(tokens), receives_pipe, called, level))
+            statements.append(_Statement(list(tokens), receives_pipe, called, level, only_string))
             tokens.clear()
             receives_pipe = False
             called = False
 
     def close_bracket() -> None:
         """Close the innermost ``(``, resuming its paused statement if it has one."""
-        nonlocal tokens, word, in_word, computed_word, receives_pipe, called
+        nonlocal tokens, word, in_word, computed_word, string_word, receives_pipe, called
         flush_statement()
         suspended = open_brackets.pop()
         if suspended is None:
@@ -463,6 +468,7 @@ def _split_with_pipes(
         receives_pipe, called = suspended.receives_pipe, suspended.called
         word.append(_SUBEXPRESSION)
         in_word = computed_word = True
+        string_word = False
 
     index = 0
     while index < len(text):
@@ -485,11 +491,13 @@ def _split_with_pipes(
                 word.append(char)
         elif char == '"' or (char == "'" and single_quotes):
             quote = char
+            string_word = string_word or not in_word
             in_word = quoted_word = True
         elif char == escape and following:
             if following != "\n":
                 word.append(following)
                 in_word = quoted_word = True
+                string_word = False
             index += 1
         elif char == "<" and following == "#" and not in_word and single_quotes:
             end = text.find("#>", index + 2)
@@ -548,6 +556,7 @@ def _split_with_pipes(
         else:
             word.append(char)
             in_word = True
+            string_word = False
         index += 1
     # An unclosed subexpression still leaves an unknown argument in its statement.
     while open_brackets:
@@ -656,6 +665,16 @@ def _analyze_text(
         text, escape=escape, embedded=embedded, powershell=powershell
     ):
         tokens = statement.tokens
+        if (
+            literals is not None
+            and statement.only_string
+            and not statement.called
+            and sources.get(statement.level) != ["."]
+        ):
+            # PowerShell prints a string; what a subexpression in it runs is in ``embedded``.
+            _check_function_drive(tokens, analysis, literals)
+            sources[statement.level] = tokens
+            continue
         if escape == _CMD_ESCAPE:
             tokens = _cmd_statement(tokens)
         if (escape == _CMD_ESCAPE or powershell) and len(tokens) == 1:
