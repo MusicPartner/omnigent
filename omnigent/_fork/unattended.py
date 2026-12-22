@@ -33,7 +33,7 @@ COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
 # Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
-# A person's choice: a session that something else starts never takes these over.
+# A person's choice: a session that something else starts takes over only manual review.
 REVIEW_LABEL_KEYS = (LABEL, MODE, EXECUTION)
 # Manual and assisted review for every picker; allow-all and execution modes are Copilot only.
 REVIEW_MODES = ("manual", "assisted")
@@ -227,21 +227,32 @@ register(
 )
 
 
-def fork_dropped_label_keys(request: Request) -> frozenset[str]:
-    """The review labels a copy leaves behind: all of them when an agent asked for it."""
+def _dropped_without_a_person(labels: Mapping[str, str]) -> frozenset[str]:
+    """The review labels of a session with *labels* that a copy no person started leaves behind.
+
+    Manual review and a plan stay: the agent's own mode can be looser than the one chosen.
+    """
+    if labels.get(MODE) != "manual":
+        return frozenset(REVIEW_LABEL_KEYS)
+    return frozenset(() if labels.get(EXECUTION) == "plan" else (EXECUTION,))
+
+
+def fork_dropped_label_keys(request: Request, source_labels: Mapping[str, str]) -> frozenset[str]:
+    """The review labels a fork leaves behind; a person's fork keeps them."""
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
-    return frozenset(REVIEW_LABEL_KEYS if request_from_agent(request) else ())
+    return _dropped_without_a_person(source_labels) if request_from_agent(request) else frozenset()
 
 
 def wrap_run_copy_dropped_label_keys(
     original: Callable[..., frozenset[str]],
 ) -> Callable[..., frozenset[str]]:
-    """A scheduled run copied from a session drops its review labels: nobody starts it."""
+    """A scheduled run copied from a session keeps only its manual review: nobody starts it."""
 
     @functools.wraps(original)
-    def dropped(*args: Any, **kwargs: Any) -> frozenset[str]:
-        return original(*args, **kwargs).union(REVIEW_LABEL_KEYS)
+    def dropped(source_labels: dict[str, str], *, agent_changed: bool) -> frozenset[str]:
+        keys = original(source_labels, agent_changed=agent_changed)
+        return keys | _dropped_without_a_person(source_labels)
 
     return dropped
 
