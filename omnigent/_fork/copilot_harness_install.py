@@ -1,14 +1,18 @@
-"""Make the Copilot SDK and Copilot CLI installable from the web install path.
+"""Make the Copilot SDK 2 and Copilot CLI installable from the web and terminal setup.
 
 The install route, host frame and web dialogs already serve ``harness_install``
 for npm and key-auth CLIs. These wrappers add the two Copilot harnesses to the
 allowlist, install specs, readiness and probes; their behaviour lives in
 ``omnigent/onboarding/fork_copilot_install.py``. The try-install branch is in
 ``omnigent/onboarding/fork_harness_cli.py`` (see ``windows_harness_cli.py``).
+
+Upstream's SDK check and install accept any ``copilot`` package; the last wrappers make
+them, and the terminal prompt, tell SDK 2 from a leftover SDK 1.x.
 """
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -75,6 +79,36 @@ def _cli_version(original: Any, _module: Any) -> Any:
     return harness_cli_version
 
 
+def _sdk_installed(original: Any, _module: Any) -> Any:
+    from omnigent.onboarding.copilot_sdk_distribution import copilot_sdk2_is_the_only_sdk
+
+    @functools.wraps(original)
+    def copilot_sdk_installed() -> bool:
+        return copilot_sdk2_is_the_only_sdk() and original()
+
+    return copilot_sdk_installed
+
+
+def _install_sdk(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def install_copilot_sdk() -> bool:
+        installed = original()
+        if installed:
+            _leaf().cache_copilot_runtime()
+        return installed
+
+    return install_copilot_sdk
+
+
+def _install_prompt(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def _prompt_install_copilot() -> str | None:
+        refusal = _leaf().legacy_sdk_refusal()
+        return f"✗ {refusal}" if refusal else original()
+
+    return _prompt_install_copilot
+
+
 for _attr, _factory, _fingerprint, _why in (
     (
         "ui_installable_harnesses",
@@ -124,3 +158,28 @@ register(
         "report the Copilot CLI as binary-missing when its binary is not on PATH",
     )
 )
+
+for _module_name, _attr, _factory, _fingerprint, _why in (
+    (
+        "omnigent.onboarding.copilot_auth",
+        "copilot_sdk_installed",
+        _sdk_installed,
+        "b5985598231e108d",
+        "count only SDK 2 without a leftover SDK 1.x as installed",
+    ),
+    (
+        "omnigent.onboarding.copilot_auth",
+        "install_copilot_sdk",
+        _install_sdk,
+        "5e80933e15b4e33c",
+        "download the SDK 2 runtime with the install",
+    ),
+    (
+        "omnigent.cli_config",
+        "_prompt_install_copilot",
+        _install_prompt,
+        "fefcc91e24446a1e",
+        "name the uninstall of a leftover SDK 1.x instead of offering an install",
+    ),
+):
+    register(Patch(_module_name, _attr, _factory, _fingerprint, _why))

@@ -2,11 +2,10 @@
 
 Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
 
-- ``copilot``: the Copilot SDK, the optional ``copilot`` pip extra. Installed
-  by :func:`~omnigent.onboarding.copilot_auth.install_copilot_sdk`, which also
-  downloads the runtime. A leftover legacy ``github-copilot-sdk`` is never
-  removed here: the install refuses with the same uninstall instruction the
-  terminal setup shows.
+- ``copilot``: the Copilot SDK 2, the optional ``copilot`` pip extra, with its
+  runtime. A leftover legacy ``github-copilot-sdk`` 1.x is never removed here:
+  the web install and the terminal setup refuse with the same uninstall
+  instruction.
 - ``acp:copilot-cli``: the Copilot CLI behind the ACP agent. On Windows it is
   installed with winget (the same argv as the prerequisite check); elsewhere it
   stays a manual install.
@@ -14,6 +13,7 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
 
 from __future__ import annotations
 
+import importlib
 import subprocess
 import sys
 import threading
@@ -23,12 +23,12 @@ from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
 from omnigent.harness_availability import HARNESS_BINARY_MISSING
 from omnigent.harness_install_spec import HarnessInstallSpec
-from omnigent.onboarding.copilot_auth import (
+from omnigent.onboarding.copilot_auth import copilot_install_command, copilot_sdk_installed
+from omnigent.onboarding.copilot_sdk_distribution import (
     COPILOT_LEGACY_DISTRIBUTION,
-    copilot_install_command,
+    COPILOT_SDK_DISTRIBUTION,
     copilot_legacy_sdk_installed,
-    copilot_sdk_installed,
-    install_copilot_sdk,
+    dist_version,
 )
 
 if TYPE_CHECKING:
@@ -38,8 +38,6 @@ if TYPE_CHECKING:
 COPILOT_SDK_KEY = "copilot"
 COPILOT_CLI_KEY = "acp:copilot-cli"
 
-# Distribution name of the SDK; the spec's binary is never resolved on PATH.
-_COPILOT_SDK_DISTRIBUTION = "microsoft-copilot-sdk"
 _COPILOT_CLI_BINARY = "copilot"
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 _COPILOT_CLI_MANUAL_HINT = (
@@ -57,6 +55,29 @@ _RUNTIME_COMMAND = [
 _WEB_INSTALL_LOCK = threading.Lock()
 
 
+def legacy_sdk_refusal() -> str | None:
+    """Return what to do about a leftover legacy SDK before an install, if there is one."""
+    if not copilot_legacy_sdk_installed():
+        return None
+    # The extra install would leave the legacy package beside SDK 2, so offer no install.
+    return f"Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}` first, then reinstall"
+
+
+def cache_copilot_runtime() -> None:
+    """Download the SDK 2 runtime now so the first turn does not wait on it.
+
+    Best effort: a failed download (offline, proxy) is retried by the SDK on the
+    first turn, so failures are ignored here. ``-P`` keeps a ``copilot/`` folder in
+    the current directory from shadowing the installed package.
+    """
+    try:
+        subprocess.run(
+            [sys.executable, "-P", "-m", "copilot", "download-runtime"], check=False, timeout=600
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+
+
 def copilot_sdk_install_spec() -> HarnessInstallSpec:
     """Return the install spec for the Copilot SDK extra.
 
@@ -66,7 +87,8 @@ def copilot_sdk_install_spec() -> HarnessInstallSpec:
     """
     return HarnessInstallSpec(
         "Copilot SDK",
-        _COPILOT_SDK_DISTRIBUTION,
+        # A distribution name; the spec's binary is never resolved on PATH.
+        COPILOT_SDK_DISTRIBUTION,
         package=None,
         install_command=tuple(copilot_install_command()),
     )
@@ -150,11 +172,19 @@ def copilot_sdk_is_installed() -> bool:
 
 def copilot_sdk_version() -> tuple[str | None, None]:
     """Return the installed SDK version, or ``None`` when the SDK is not installed."""
-    from omnigent.onboarding.copilot_auth import _dist_version
-
     if not copilot_sdk_installed():
         return None, None
-    return _dist_version(_COPILOT_SDK_DISTRIBUTION), None
+    return dist_version(COPILOT_SDK_DISTRIBUTION), None
+
+
+def _install_sdk_extra() -> bool:
+    """Run the extra install within the web's time limit; return whether the SDK is present."""
+    try:
+        subprocess.run(copilot_install_command(), check=False, timeout=_WEB_INSTALL_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    importlib.invalidate_caches()
+    return copilot_sdk_installed()
 
 
 def install_copilot_sdk_for_host() -> HarnessInstallResult:
@@ -167,19 +197,14 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
     """
     from omnigent.onboarding.harness_install import HarnessInstallResult
 
-    if copilot_legacy_sdk_installed():
-        return HarnessInstallResult(
-            False,
-            f"Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}` first, then reinstall",
-        )
+    if refusal := legacy_sdk_refusal():
+        return HarnessInstallResult(False, refusal)
     if not _WEB_INSTALL_LOCK.acquire(blocking=False):
         return HarnessInstallResult(False, "the Copilot SDK is already being installed")
     try:
         if copilot_sdk_is_installed():
             return HarnessInstallResult(True, None)
-        if not copilot_sdk_installed() and not install_copilot_sdk(
-            _WEB_INSTALL_TIMEOUT_S, cache_runtime=False
-        ):
+        if not copilot_sdk_installed() and not _install_sdk_extra():
             return HarnessInstallResult(
                 False, "installing the Copilot SDK did not complete; see the host log"
             )

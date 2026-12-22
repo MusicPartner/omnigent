@@ -154,7 +154,7 @@ def _reset(original: Callable, _module: ModuleType):
 def _note_options(original: Callable, _module: ModuleType):
     def note(self: Any, options: object) -> str | None:
         if self._copilot_effort is not None and isinstance(options, list):
-            from omnigent.inner.acp_assisted import note_mode
+            from omnigent.inner.copilot_cli_modes import note_mode
 
             self._copilot_effort.option = _effort_option(options)
             note_mode(self, options)

@@ -44,7 +44,7 @@ def test_explicit_sdk_install(monkeypatch, case):
     monkeypatch.setattr(install, "copilot_legacy_sdk_installed", lambda: False)
     monkeypatch.setattr(install, "copilot_sdk_installed", lambda: present)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: present)
-    monkeypatch.setattr(copilot_auth, "copilot_install_command", lambda: package)
+    monkeypatch.setattr(install, "copilot_install_command", lambda: package)
     monkeypatch.setattr(subprocess, "run", run)
 
     from omnigent.harness_availability import HARNESS_BINARY_MISSING

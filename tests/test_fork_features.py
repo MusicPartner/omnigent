@@ -200,6 +200,11 @@ def test_central_settings_framework_imports_only_the_windows_file_helper() -> No
     assert imported <= {"windows"}
 
 
+def test_policy_parity_imports_nothing_of_the_copilot_harness() -> None:
+    """The Copilot harness builds on the shared policy gate, never the other way round."""
+    assert ("policy_parity", "copilot") not in _undeclared_edges()
+
+
 def test_report_undeclared_cross_feature_imports() -> None:
     """Report only; each feature's edges become blocking once its dependencies are declared."""
     edges = _undeclared_edges()

@@ -301,6 +301,11 @@ def strip_hook_reason(params: _Params) -> tuple[_Params, bool]:
     return {**params, "toolCall": {**request, "title": plain}}, True
 
 
+def require_gate(executor: Any, required: bool) -> None:
+    """Whether *executor*'s next spawn sends every call to its gate, which may wait for a card."""
+    setattr(executor, _HOOK_WAIT_ATTR, required)
+
+
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Make a Copilot agent's spawn env ask permission for every tool call."""
     if request.harness != "acp":
@@ -310,16 +315,10 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     env = dict(before)
     command = getattr(getattr(executor, "_config", None), "command", "")
     hook_path = None
-    wait = False
     if is_copilot_command(command):
-        from omnigent.inner.acp_assisted import gated, selected
-
-        if selected(executor):
-            env.pop("COPILOT_ALLOW_ALL", None)
-            env.pop("COPILOT_ASSISTED_APPROVAL", None)
-        # Gated sessions send every call to the gate, which may wait for a card. Their
-        # lease is taken before the file is written and the previous one is dropped last.
-        wait = gated(executor)
+        # A gated session's lease is taken before the file is written and the previous one
+        # is dropped last.
+        wait = getattr(executor, _HOOK_WAIT_ATTR, False)
         lease = hold_hook_file(spawn_home(env, os.environ)) if wait else None
         try:
             hook_path = prepare_spawn_env(
@@ -336,7 +335,6 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             env.update(executor._copilot_gate.environment())
             env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
     setattr(executor, _HOOK_PATH_ATTR, hook_path)
-    setattr(executor, _HOOK_WAIT_ATTR, wait)
     return env_replacement(before, env)
 
 

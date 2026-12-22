@@ -13,6 +13,7 @@ from omnigent._fork import patches
 from omnigent._fork.copilot_acp_effort import _Effort
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
+from omnigent.inner import copilot_cli_modes as cli_modes
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.executor import ExecutorError
 
@@ -31,15 +32,15 @@ def executor(mode: str = "assisted") -> AcpExecutor:
 )
 def test_version_floor(version: str, accepted: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        assisted.subprocess,
+        cli_modes.subprocess,
         "run",
         lambda *a, **kw: SimpleNamespace(stdout=f"GitHub Copilot CLI {version}.\n"),
     )
     if accepted:
-        assisted.check_version("copilot")
+        cli_modes.check_version("copilot")
     else:
         with pytest.raises(hook.HookUnavailableError, match=r"1\.0\.129"):
-            assisted.check_version("copilot")
+            cli_modes.check_version("copilot")
 
 
 @pytest.mark.asyncio
@@ -125,7 +126,7 @@ class FakeCopilot:
 async def test_confirms_mode(mode: str, argument: str) -> None:
     ex = executor(mode)
     peer = FakeCopilot(ex, policy="manual" if mode != "manual" else "assisted")
-    await assisted.wrap_rpc(peer.call)(ex, "session/new", {})
+    await cli_modes.wrap_rpc(peer.call)(ex, "session/new", {})
     assert peer.sent == [f"/permissions {argument}", "/permissions show"]
     # Updates that are not the reply stay queued for the turn.
     assert ex._queue.qsize() == 2
@@ -147,7 +148,7 @@ async def test_unconfirmed_mode_stops(mode: str, shown: str) -> None:
     ex = executor(mode)
     peer = FakeCopilot(ex, policy="manual", shown=shown)
     with pytest.raises(hook.HookUnavailableError, match="did not confirm"):
-        await assisted.wrap_rpc(peer.call)(ex, "session/new", {})
+        await cli_modes.wrap_rpc(peer.call)(ex, "session/new", {})
 
 
 async def test_rejected_command_stops() -> None:
@@ -156,7 +157,7 @@ async def test_rejected_command_stops() -> None:
         side_effect=[{"result": {"sessionId": "s"}}, {"error": {"message": "unknown command"}}]
     )
     with pytest.raises(hook.HookUnavailableError, match="rejected /permissions allow-all"):
-        await assisted.wrap_rpc(original)(ex, "session/new", {})
+        await cli_modes.wrap_rpc(original)(ex, "session/new", {})
 
 
 @pytest.mark.parametrize("mode", ["manual", "assisted", "allow-all"])
@@ -174,7 +175,7 @@ async def test_execution_mode_is_set_and_permissions_read_again(
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     ex = executor("manual")
     peer = FakeCopilot(ex, policy="assisted")
-    await assisted.wrap_rpc(peer.call)(ex, "session/new", {})
+    await cli_modes.wrap_rpc(peer.call)(ex, "session/new", {})
     assert peer.sent == [
         "/permissions default",
         "/permissions show",
@@ -187,7 +188,7 @@ async def test_agent_mode_is_not_set_again(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "agent")
     ex = executor("manual")
     peer = FakeCopilot(ex, policy="manual")
-    await assisted.wrap_rpc(peer.call)(ex, "session/new", {})
+    await cli_modes.wrap_rpc(peer.call)(ex, "session/new", {})
     assert peer.sent == ["/permissions default", "/permissions show"]
 
 
@@ -196,7 +197,7 @@ async def test_autopilot_that_lifts_the_permissions_stops(monkeypatch: pytest.Mo
     ex = executor("manual")
     peer = FakeCopilot(ex, policy="manual", lifts_to="allow-all")
     with pytest.raises(hook.HookUnavailableError, match="did not confirm manual"):
-        await assisted.wrap_rpc(peer.call)(ex, "session/new", {})
+        await cli_modes.wrap_rpc(peer.call)(ex, "session/new", {})
 
 
 @pytest.mark.parametrize("reported", ["agent", "autopilot"])
@@ -215,7 +216,7 @@ async def test_unconfirmed_execution_mode_stops(
         return await peer._reply(_ex, method, params)
 
     with pytest.raises(hook.HookUnavailableError, match="did not confirm the plan mode"):
-        await assisted.wrap_rpc(AsyncMock(side_effect=refuse))(ex, "session/new", {})
+        await cli_modes.wrap_rpc(AsyncMock(side_effect=refuse))(ex, "session/new", {})
 
 
 @pytest.mark.parametrize(
@@ -237,7 +238,7 @@ def test_hook_is_mandatory_in_every_mode_but_manual(
     mode: str, execution: str | None, expected: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
-    assert assisted.gated(executor(mode)) is expected
+    assert cli_modes.gated(executor(mode)) is expected
 
 
 @pytest.mark.parametrize(
@@ -381,9 +382,9 @@ async def copilot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     script = tmp_path / "fake_copilot.py"
     script.write_text(FAKE_COPILOT, encoding="utf-8")
     prompts = tmp_path / "prompts.jsonl"
-    monkeypatch.setattr(assisted, "is_copilot_command", lambda _command: True)
+    monkeypatch.setattr(cli_modes, "is_copilot_command", lambda _command: True)
     monkeypatch.setattr(hook, "is_copilot_command", lambda _command: True)
-    monkeypatch.setattr(assisted, "check_version", lambda _binary: None)
+    monkeypatch.setattr(cli_modes, "check_version", lambda _binary: None)
     monkeypatch.setattr(hook, "opted_in", lambda _environ=None: False)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
     created: list[AcpExecutor] = []
@@ -460,7 +461,7 @@ async def test_other_agents_are_not_filtered() -> None:
     other = AcpExecutor(AcpAgentConfig(command="example"))
     message = {"method": "session/prompt", "params": {"prompt": [{"text": "/yolo"}]}}
     original = AsyncMock()
-    await assisted.wrap_send(original)(other, message)
+    await cli_modes.wrap_send(original)(other, message)
     original.assert_awaited_once_with(other, message)
 
 
@@ -567,11 +568,11 @@ async def test_manual_session_in_a_non_agent_mode_gets_the_gate_and_a_waiting_ho
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     monkeypatch.setattr(hook, "opted_in", lambda _: False)
-    monkeypatch.setattr(assisted, "check_version", lambda _binary: None)
+    monkeypatch.setattr(cli_modes, "check_version", lambda _binary: None)
     ex = executor("manual")
     ex._policy_evaluator = AsyncMock()
     started = AsyncMock()
-    await assisted.wrap_start(started)(ex)
+    await cli_modes.wrap_start(started)(ex)
     try:
         started.assert_awaited_once()
         env = ex._build_spawn_env()
@@ -587,7 +588,7 @@ def spawn_env_of(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(hook, "opted_in", lambda _: False)
     ex = executor(mode)
     ex._policy_evaluator = AsyncMock()
-    if assisted.gated(ex):
+    if cli_modes.gated(ex):
         gate = assisted.AssistedGate(ex)
         gate.port = 1234
         ex._copilot_gate = gate
@@ -732,9 +733,9 @@ async def test_a_spec_manual_session_has_no_version_floor(
 ) -> None:
     monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE")
     checked = AsyncMock()
-    monkeypatch.setattr(assisted, "check_version", checked)
+    monkeypatch.setattr(cli_modes, "check_version", checked)
     started = AsyncMock()
-    await assisted.wrap_start(started)(executor("manual"))
+    await cli_modes.wrap_start(started)(executor("manual"))
     started.assert_awaited_once()
     checked.assert_not_called()
 

@@ -106,7 +106,7 @@ def test_sdk_install_refuses_a_legacy_install_without_uninstalling(
     def _must_not_install() -> bool:
         raise AssertionError("a legacy install must not be installed over")
 
-    monkeypatch.setattr(leaf, "install_copilot_sdk", _must_not_install)
+    monkeypatch.setattr(leaf, "_install_sdk_extra", _must_not_install)
     result = leaf.install_copilot_sdk_for_host()
     assert result == install.HarnessInstallResult(
         False, "Run `pip uninstall github-copilot-sdk` first, then reinstall"
@@ -123,11 +123,9 @@ def test_try_install_routes_the_copilot_sdk_to_the_leaf(monkeypatch: pytest.Monk
 def test_sdk_probe_reports_installed_version(
     monkeypatch: pytest.MonkeyPatch, cached: bool
 ) -> None:
-    from omnigent.onboarding import copilot_auth
-
     monkeypatch.setattr(leaf, "copilot_sdk_installed", lambda: True)
     monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: cached)
-    monkeypatch.setattr(copilot_auth, "_dist_version", lambda name: "2.1.0")
+    monkeypatch.setattr(leaf, "dist_version", lambda name: "2.1.0")
     assert install.harness_cli_installed("copilot") is cached
     assert install.harness_cli_version("copilot") == ("2.1.0", None)
 

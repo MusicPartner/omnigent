@@ -28,8 +28,6 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/environment_filesystem.py": Counter({"omnigent._fork.confined_fs": 1}),
     "workspace_file_search.py": Counter({"omnigent._fork.confined_fs": 1}),
     "workspace_fs.py": Counter({"omnigent._fork.confined_fs": 1}),
-    # The ACP agent parser and its save path share one default: Copilot CLI opens file mentions.
-    "onboarding/acp_auth.py": Counter({"omnigent._fork.acp_copilot_file_mentions": 1}),
     # Copilot SDK sub-agent completion carries the child's usage (W-478).
     "runner/app.py": Counter(
         {
@@ -52,7 +50,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 2}),
     "inner/acp_models.py": Counter({"omnigent._fork.copilot_acp_effort": 1}),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
-    "inner/acp_assisted.py": Counter({"omnigent._fork.copilot_modes": 1}),
+    "inner/copilot_cli_modes.py": Counter({"omnigent._fork.copilot_modes": 1}),
     "server/routes/_sessions/helpers.py": Counter(
         {"omnigent._fork.copilot_acp_effort": 1, "omnigent._fork.declined_elicitations": 1}
     ),

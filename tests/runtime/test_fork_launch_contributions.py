@@ -120,6 +120,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
         ("copilot-cli-route", 250, {process}),
         ("privacy", 300, {spawn, process, native}),
         ("claude-usage", 350, {spawn}),
+        ("copilot-cli-modes", 390, {process}),
         ("copilot-cli-policy-hook", 400, {process}),
         ("review", 500, {start}),
         ("windows", 600, {process, native}),

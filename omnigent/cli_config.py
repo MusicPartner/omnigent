@@ -2996,7 +2996,7 @@ def _manage_kimi_harness() -> None:
 def _prompt_install_copilot() -> str | None:
     """Offer to install the missing ``copilot`` extra; return a status line.
 
-    Shown atop the Copilot drill-in when the optional-extra ``microsoft-copilot-sdk``
+    Shown atop the Copilot drill-in when the optional-extra ``github-copilot-sdk``
     is absent. Three-choice ``select`` like :func:`_prompt_install_cursor` /
     :func:`_prompt_install_antigravity` (install now / set token anyway / show
     command), and like them does NOT gate token management on the SDK: the
@@ -3010,18 +3010,9 @@ def _prompt_install_copilot() -> str | None:
     """
     from rich.markup import escape as _rich_escape
 
-    from omnigent.onboarding.copilot_auth import (
-        COPILOT_EXTRA,
-        COPILOT_LEGACY_DISTRIBUTION,
-        copilot_legacy_sdk_installed,
-        install_copilot_sdk,
-    )
+    from omnigent.onboarding.copilot_auth import COPILOT_EXTRA, install_copilot_sdk
     from omnigent.onboarding.extra_install import extra_install_display
     from omnigent.onboarding.interactive import console, select
-
-    if copilot_legacy_sdk_installed():
-        # The extra install would leave the legacy package beside SDK 2, so offer no install.
-        return f"✗ Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}` first, then reinstall"
 
     cmd = extra_install_display(COPILOT_EXTRA)
     # ``select`` renders text through Rich markup; escape the literal
@@ -3061,14 +3052,14 @@ def _prompt_install_copilot() -> str | None:
 def _manage_copilot_harness() -> None:
     """Run the level-2 loop for Copilot: manage its GitHub token.
 
-    Copilot runs via the ``microsoft-copilot-sdk`` package and authenticates against
+    Copilot runs via the ``github-copilot-sdk`` package and authenticates against
     GitHub's Copilot backend with a GitHub token — the SDK requires one and it
     has no provider/gateway family. So this manages exactly that credential:
     set / replace / remove a token stored in the omnigent secret store, mirroring
     how cursor / antigravity persist theirs (the secret in the store, a
     ``keychain:``/``env:`` reference in ``~/.omnigent/config.yaml``).
 
-    When the optional ``microsoft-copilot-sdk`` is missing, the drill-in first
+    When the optional ``github-copilot-sdk`` is missing, the drill-in first
     offers to install it (:func:`_prompt_install_copilot`). Unlike the CLI-backed
     harnesses (which gate on the CLI), declining still drops into the token
     menu — the ``copilot:`` token is independently storable. Mirrors cursor /
@@ -3094,6 +3085,7 @@ def _manage_copilot_harness() -> None:
         copilot_selected_databricks_provider,
         copilot_selected_provider,
         copilot_token_removal_settings,
+        gh_cli_github_token,
     )
     from omnigent.onboarding.copilot_cli_login import copilot_login_credential
     from omnigent.onboarding.interactive import select
@@ -3166,8 +3158,10 @@ def _manage_copilot_harness() -> None:
         elif token_set:
             header = "Copilot — GitHub token configured"
         elif login_credential := copilot_login_credential(host):
-            # No stored token, but a ``gh`` or ``copilot login`` session works as one.
             header = f"Copilot — using your {login_credential}"
+        elif gh_cli_github_token(host) is not None:
+            # No stored token, but a ``gh auth login`` session works as one.
+            header = "Copilot — using your GitHub CLI login"
         else:
             header = "Copilot — no GitHub token yet"
         idx = select(header, [r.label for r in rows], clear_on_exit=True, status=status)
@@ -4522,7 +4516,7 @@ def _run_configure_harnesses_interactive() -> None:
                     )
                 )
 
-        # Copilot — GitHub token or Databricks (microsoft-copilot-sdk extra is soft).
+        # Copilot — GitHub token or Databricks (github-copilot-sdk extra is soft).
         try:
             _copilot_dbx = copilot_databricks_provider_for_default_model(config)
         except OmnigentError:

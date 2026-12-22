@@ -33,7 +33,6 @@ import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from omnigent._fork.acp_copilot_file_mentions import default_workspace_file_mentions
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.onboarding.provider_config import load_config
 
@@ -62,8 +61,7 @@ class AcpAgentEntry:
         :attr:`omnigent.inner.acp_executor.AcpAgentConfig.inject_system_prompt`.
     :param workspace_file_mentions: Whether the agent opens workspace-relative
         ``[Attached: <path>]`` markers in user messages with its own file tools.
-        Enables ``@``-file mentions and "Attach to agent" in the web UI. Defaults
-        on for the Copilot CLI (fork), off otherwise.
+        Enables ``@``-file mentions and "Attach to agent" in the web UI.
     :param env_passthrough: Environment variable *names* the agent may read at
         spawn, e.g. ``("XAI_API_KEY",)``. The spawn env is deny-by-default and
         the executor cannot know which variable an arbitrary agent
@@ -184,10 +182,7 @@ def acp_agents(config: dict[str, object] | None = None) -> list[AcpAgentEntry]:
                 send_model=bool(raw.get("send_model", False)),
                 omnigent_mcp=omnigent_mcp,
                 inject_system_prompt=inject_system_prompt,
-                workspace_file_mentions=raw.get(
-                    "workspace_file_mentions", default_workspace_file_mentions(command.strip())
-                )
-                is True,
+                workspace_file_mentions=raw.get("workspace_file_mentions") is True,
                 env_passthrough=parse_env_passthrough(raw.get("env_passthrough")),
             )
         )
@@ -251,9 +246,8 @@ def acp_agents_settings(entries: list[AcpAgentEntry]) -> dict[str, object]:
             item["omnigent_mcp"] = False
         if not e.inject_system_prompt:
             item["inject_system_prompt"] = False
-        # Write only a value that differs from the default, so an opt-out survives a save.
-        if e.workspace_file_mentions != default_workspace_file_mentions(e.command):
-            item["workspace_file_mentions"] = e.workspace_file_mentions
+        if e.workspace_file_mentions:
+            item["workspace_file_mentions"] = True
         if e.env_passthrough:
             item["env_passthrough"] = list(e.env_passthrough)
         agents.append(item)
