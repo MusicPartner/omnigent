@@ -108,7 +108,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         topics=_topics(
             "acp_copilot_file_mentions",
             "copilot_acp_effort",
-            "copilot_approval",
             "copilot_cli",
             "copilot_sdk",
             "copilot_harness_install",
@@ -166,6 +165,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/codex_sdk_question.py",
             "omnigent/inner/copilot_tool_hook.py",
             "omnigent/inner/tool_event_wrappers.py",
+            "omnigent/inner/tool_vocabularies.py",
             "omnigent/runtime/tool_events.py",
             "omnigent/server/fork_acp_policy_host_gate.py",
         ),

@@ -62,7 +62,7 @@ from omnigent.native.input_diagnostics import (
 from omnigent.policies.types import FAIL_CLOSED_PHASES
 from omnigent.runtime.harnesses._scaffold import HarnessApp, PolicyVerdictPayload, TurnContext
 from omnigent.runtime.prompt import dedupe_tool_output_images
-from omnigent.runtime.tool_events import with_question_tool_instruction
+from omnigent.runtime.tool_events import prepare_executor
 from omnigent.runtime.tool_output import cap_tool_output
 from omnigent.server.ask_user_question import structured_ask_user_question
 from omnigent.server.schemas import (
@@ -298,7 +298,7 @@ class ExecutorAdapter(HarnessApp):
         # model_override is the per-request override; takes precedence over the spec default.
         config = ExecutorConfig(model=request.model_override, extra=extra)
         tools = _normalize_tool_schemas(request.tools or [])
-        system_prompt = with_question_tool_instruction(executor, request.instructions or "")
+        system_prompt = prepare_executor(self, executor, request.instructions or "")
         # Install stable bridges once on first use — the SDK closure-captures them from the first
         # turn; per-turn rebinding would leave later tool calls dispatching into a dead ctx.
         if getattr(executor, "_tool_executor", None) is None:

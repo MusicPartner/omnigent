@@ -20,7 +20,7 @@ from omnigent._fork.copilot_children import ChildEvents
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
-from omnigent.runtime.tool_events import EvaluatedToolCalls
+from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
 
 if TYPE_CHECKING:
     from copilot import (
@@ -68,13 +68,12 @@ class CopilotSdk:
         # The permission callback carries no session key, so a refusal is tracked per
         # executor and reset at the start of each turn.
         self.approval_refused = False
-        # Built-in calls already policy-checked by the hook or the permission request.
-        self.evaluated_tool_calls = EvaluatedToolCalls()
+        self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
         self.pre_tool_use_hook = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
-            self.evaluated_tool_calls,
+            self._port.evaluated,
         )
 
     def start_turn(self, state: _CopilotSessionState) -> None:
@@ -280,9 +279,31 @@ class CopilotSdk:
         args: dict[str, object],
     ) -> PermissionRequestResult:
         """Decide a native-tool permission request by policy, mode and approval card."""
-        from omnigent._fork.copilot_sdk import _decide_permission
+        from copilot.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
 
-        return await _decide_permission(self._executor, request, invocation, name, args)
+        from omnigent._fork.copilot_modes import PERMISSION_MODES
+
+        managed = invocation.get("managed_settings_enabled", False) or (
+            getattr(request, "managed_approval_required", False) is True
+        )
+        decision = await self._port.permission(
+            ToolCallEvent(
+                harness="copilot",
+                call_id=getattr(request, "tool_call_id", None),
+                vendor_name=name,
+                vendor_kind=getattr(request, "kind", None),
+                arguments=args,
+                cwd=None,
+                source="permission_request",
+                permission_mode=self.permission_mode,
+                managed_approval=bool(managed),
+                needs_reviewer=self.permission_mode in PERMISSION_MODES,
+            )
+        )
+        if decision.outcome == "approve_once":
+            return PermissionDecisionApproveOnce()
+        self.approval_refused |= decision.declined
+        return PermissionDecisionReject(feedback=decision.feedback)
 
     async def on_user_input_request(
         self,

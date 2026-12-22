@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,6 +18,7 @@ from omnigent.runtime.tool_events import (
     PolicyToolCall,
     ToolCallEvent,
     ToolResultEvent,
+    ToolVocabulary,
     apply_dialects,
     ask_disposition,
     evaluate_tool_call,
@@ -53,14 +55,24 @@ class _Evaluator:
         return SimpleNamespace(action=self.action, reason="why", data=None)
 
 
-def _port(evaluator: _Evaluator, *, approve: bool = True) -> BridgePort:
+def _port(evaluator: _Evaluator | None, *, approve: bool | None = True) -> BridgePort:
+    """The port of an executor with *evaluator* and a reviewer; ``approve=None`` has none."""
+
     async def approval(name: str, arguments: dict[str, object]) -> bool:
         return approve
 
     async def echo(*args: Any) -> Any:
         return args[-1]
 
-    return BridgePort(evaluate=evaluator, approve=approval, ask=echo, form=echo)
+    port = BridgePort(
+        SimpleNamespace(
+            _policy_evaluator=evaluator,
+            _elicitation_handler=None if approve is None else approval,
+            _form_elicitation_handler=echo,
+        )
+    )
+    port.question_bridge = echo
+    return port
 
 
 def test_registration_closes_at_the_first_read() -> None:
@@ -162,10 +174,7 @@ def test_the_bounded_cache_forgets_the_oldest_call(monkeypatch: pytest.MonkeyPat
 
 
 async def test_the_port_names_a_call_by_its_vocabulary_then_the_dialect() -> None:
-    class Vocabulary:
-        harness = "copilot"
-        decline_cancels_turn = False
-
+    class Vocabulary(ToolVocabulary):
         def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
             return PolicyToolCall("shell", dict(event.arguments))
 
@@ -175,7 +184,7 @@ async def test_the_port_names_a_call_by_its_vocabulary_then_the_dialect() -> Non
         def normalise(self, event: ToolCallEvent, call: PolicyToolCall) -> PolicyToolCall:
             return PolicyToolCall(call.name.upper(), call.arguments)
 
-    tool_events.register_vocabulary(Vocabulary())
+    tool_events.register_vocabulary(Vocabulary("copilot", "module.Executor"))
     tool_events.register_dialect(Dialect())
     evaluator = _Evaluator()
     decision = await _port(evaluator).pre_tool(_event(vendor_name="bash"))
@@ -192,18 +201,88 @@ async def test_an_approved_permission_is_one_time() -> None:
 async def test_a_declined_permission_cancels_the_turn_unless_its_vocabulary_says_not(
     vocabulary_cancels: bool | None,
 ) -> None:
-    class Vocabulary:
-        harness = "copilot"
-        decline_cancels_turn = bool(vocabulary_cancels)
-
-        def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
-            return PolicyToolCall(event.vendor_name, dict(event.arguments))
-
     if vocabulary_cancels is not None:
-        tool_events.register_vocabulary(Vocabulary())
+        tool_events.register_vocabulary(
+            ToolVocabulary("copilot", "module.Executor", decline_cancels_turn=vocabulary_cancels)
+        )
     declined = await _port(_Evaluator(), approve=False).permission(_event())
     assert declined.outcome == "reject"
+    assert declined.declined is True
     assert declined.cancel_turn is (vocabulary_cancels is not False)
+
+
+_CARD_REFUSAL = "Denied via Omnigent approval UI"
+_NO_REVIEWER = "Copilot requested approval but no UI is available"
+
+
+def _expected_permission(
+    action: str, mode: str, managed: bool, needs_reviewer: bool, approve: bool | None
+) -> tuple[str, str | None]:
+    """The permission rule, written out apart from the port's code."""
+    verdict = action.removeprefix("POLICY_ACTION_")
+    if verdict == "DENY":
+        return "reject", "Denied by Omnigent policy: why"
+    if verdict in ("", "ALLOW", "UNSPECIFIED") and mode == "bypassPermissions" and not managed:
+        return "approve_once", None
+    if approve is not None:
+        return ("approve_once", None) if approve else ("reject", _CARD_REFUSAL)
+    if managed:
+        return "reject", "Managed approval required"
+    if verdict == "ASK" or needs_reviewer:
+        return "reject", _NO_REVIEWER
+    return "approve_once", None
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "",
+        *(f"POLICY_ACTION_{v}" for v in ("UNSPECIFIED", "ALLOW", "ASK", "DENY", "NEW")),
+        "pending",
+    ],
+)
+@pytest.mark.parametrize("approve", [True, False, None])
+async def test_a_permission_is_decided_by_policy_then_mode_then_a_person(
+    action: str, approve: bool | None
+) -> None:
+    for mode, managed, needs_reviewer in itertools.product(
+        ("", "manual", "bypassPermissions"), (False, True), (False, True)
+    ):
+        port = _port(_Evaluator(action), approve=approve)
+        if action == "pending":  # the pre-tool hook is still evaluating this call
+            port.evaluated.claim("call_1")
+        decision = await port.permission(
+            _event(permission_mode=mode, managed_approval=managed, needs_reviewer=needs_reviewer)
+        )
+        expected = _expected_permission(action, mode, managed, needs_reviewer, approve)
+        assert (decision.outcome, decision.feedback) == expected
+        assert decision.declined is (decision.feedback == _CARD_REFUSAL)
+        # Only a person's refusal may end the turn.
+        assert decision.cancel_turn is (decision.outcome == "approve_once" or decision.declined)
+
+
+async def test_a_failed_permission_evaluation_raises_and_is_never_remembered_as_allowed() -> None:
+    port = _port(_Evaluator(fail=True))
+    with pytest.raises(RuntimeError, match="evaluator down"):
+        await port.permission(_event())
+    assert port.evaluated.claim("call_1") == ("pending", "")
+
+
+async def test_without_an_evaluator_a_pre_tool_call_is_denied() -> None:
+    assert (await _port(None).pre_tool(_event())).action == "deny"
+
+
+async def test_the_adapter_keeps_bridges_an_executor_already_has() -> None:
+    async def preset(_name: str, _arguments: dict[str, object]) -> bool:
+        return True
+
+    executor = SimpleNamespace(_elicitation_handler=preset)
+    path = f"{SimpleNamespace.__module__}.{SimpleNamespace.__qualname__}"
+    tool_events.register_vocabulary(ToolVocabulary("copilot", path, decline_cancels_turn=False))
+    adapter: Any = SimpleNamespace(_stable_ask_question_handler=preset)
+    assert tool_events.prepare_executor(adapter, executor, "Be brief.") == "Be brief."
+    assert executor._elicitation_handler is preset
+    assert tool_events.tool_event_port(executor).question_bridge is preset
 
 
 async def test_the_result_phase_fails_open_and_the_port_forwards_questions() -> None:

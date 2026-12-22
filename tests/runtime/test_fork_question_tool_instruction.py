@@ -6,8 +6,10 @@ import asyncio
 from types import SimpleNamespace
 
 from omnigent.inner.codex_executor import CodexExecutor
-from omnigent.runtime.harnesses._executor_adapter import with_question_tool_instruction
-from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION
+from omnigent.runtime.tool_events import (
+    QUESTION_TOOL_INSTRUCTION,
+    with_question_tool_instruction,
+)
 from tests.inner.test_codex_sdk_thread_question_config import _thread_start_params
 
 

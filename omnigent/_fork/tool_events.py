@@ -1,4 +1,4 @@
-"""Run the Copilot SDK and ACP permission paths through the tool-event dialects.
+"""Register the harnesses' tool vocabularies and apply the dialects to their permission paths.
 
 The wrappers stand at the patch keys the executors have today, until they call
 :mod:`omnigent.runtime.tool_events` themselves. The logic lives in
@@ -12,6 +12,11 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.inner.tool_vocabularies import VOCABULARIES
+from omnigent.runtime.tool_events import register_vocabulary
+
+for _vocabulary in VOCABULARIES:
+    register_vocabulary(_vocabulary)
 
 
 def _copilot_policy_input(original: Any, module: Any) -> Any:

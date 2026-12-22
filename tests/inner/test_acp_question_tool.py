@@ -15,11 +15,13 @@ from omnigent.inner import acp_question_tool
 from omnigent.inner._acp_omnigent_mcp import OmnigentAcpMcp
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.executor import ToolCallRequest
-from omnigent.runtime.harnesses._executor_adapter import (
-    ExecutorAdapter,
+from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+from omnigent.runtime.tool_events import (
+    QUESTION_TOOL_INSTRUCTION,
+    install_port,
+    tool_event_port,
     with_question_tool_instruction,
 )
-from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION
 from omnigent.server.schemas import ElicitationResult
 
 _QUESTION = {"question": "Which fix?", "options": [{"label": "A"}, {"label": "B"}]}
@@ -48,8 +50,8 @@ def _wired_executor(
     adapter = ExecutorAdapter(executor_factory=lambda: executor)
     turn = _Turn(reply)
     adapter._current_ctx = turn  # type: ignore[assignment]
-    assert executor._ask_question_handler is None
-    executor._ask_question_handler = adapter._stable_ask_question_handler
+    assert tool_event_port(executor).question_bridge is None
+    install_port(adapter, executor)
     if policy_action is not None:
         verdict = SimpleNamespace(action=policy_action, reason="no questions here")
         executor._policy_evaluator = AsyncMock(return_value=verdict)  # type: ignore[attr-defined]

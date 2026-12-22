@@ -4,8 +4,8 @@ ACP has no question method, and an agent such as the Copilot CLI does not answer
 MCP elicitation, so an ACP agent had no way to put a choice to the user. This
 module adds one tool to the Omnigent MCP relay the ACP executor already serves
 (:mod:`omnigent.inner._acp_omnigent_mcp`). The runner answers it itself through
-the executor's ``_ask_question_handler``, the bridge that renders the
-``ask_user_question`` card for the Claude SDK, Codex SDK and Copilot SDK, and
+the executor's tool-event port, whose question bridge renders the
+``ask_user_question`` card for the Claude SDK, Codex SDK and Copilot SDK too, and
 returns the user's answers as the tool result.
 
 The tool is not a server tool, so it stays out of the relay's dispatch
@@ -20,6 +20,8 @@ import functools
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
+
+from omnigent.runtime.tool_events import tool_event_port
 
 logger = logging.getLogger(__name__)
 
@@ -97,16 +99,15 @@ async def ask_user_question(owner: Any, arguments: dict[str, Any]) -> dict[str, 
     A TOOL_CALL ``DENY`` refuses the call. ``ASK`` shows the card as usual: the
     question is itself the prompt, so no separate approval is asked for.
 
-    :param owner: The ACP executor; supplies ``_ask_question_handler`` and
-        ``_policy_evaluator``.
+    :param owner: The ACP executor; supplies its port and ``_policy_evaluator``.
     :param arguments: The tool input, e.g. ``{"questions": [{"question": "Which
         fix?", "options": [{"label": "A"}, {"label": "B"}]}]}``.
     :returns: ``{"answers": {question: answer}}`` when the user answered,
         ``{"result": reason}`` when they did not, ``{"error": ...}`` when the
         call was refused or the card is unavailable.
     """
-    handler = getattr(owner, "_ask_question_handler", None)
-    if handler is None:
+    port = tool_event_port(owner)
+    if port.question_bridge is None:
         return {"error": _UNAVAILABLE}
     evaluator = getattr(owner, "_policy_evaluator", None)
     if evaluator is not None:
@@ -120,7 +121,7 @@ async def ask_user_question(owner: Any, arguments: dict[str, Any]) -> dict[str, 
             if getattr(verdict, "action", None) == "POLICY_ACTION_DENY":
                 reason = getattr(verdict, "reason", None) or "blocked by policy"
                 return {"error": f"ask_user_question was blocked: {reason}", "blocked": True}
-    outcome = await handler(arguments)
+    outcome = await port.ask_question(arguments)
     answers = outcome.get("answers") if isinstance(outcome, dict) else None
     if isinstance(answers, dict) and answers:
         return {"answers": answers}
@@ -150,7 +151,7 @@ def wrap_session_mcp_servers(original: Callable[[Any], Any]) -> Callable[[Any], 
     def _session_mcp_servers(self: Any) -> Any:
         tools = self._omnigent_tools
         executor = getattr(self, "_tool_executor", None)
-        if executor is None or getattr(self, "_ask_question_handler", None) is None:
+        if executor is None or tool_event_port(self).question_bridge is None:
             return original(self)
         self._omnigent_tools = [*tools, TOOL_SPEC]
         self._tool_executor = with_question_tool(self, executor)
@@ -187,8 +188,3 @@ def wrap_ask_user(original: Callable[..., Awaitable[Any]]) -> Callable[..., Awai
         return await original(self, tool_name, tool_input, params)
 
     return _ask_user
-
-
-def exposes_question_tool(self: Any) -> bool:
-    """Whether this ACP agent gets the question tool: only with the Omnigent relay on."""
-    return bool(self._config.omnigent_mcp)

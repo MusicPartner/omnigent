@@ -3,14 +3,18 @@
 A harness reports pre-tool, result, permission and question activity as a
 :class:`ToolCallEvent`. Its :class:`ToolVocabulary` names the call for policies, a
 :class:`ToolNameDialect` renames it for the platform, and the :class:`ToolEventPort`
-evaluates it through the existing policy path. An :class:`AskDispositionProvider` settles
-an ASK without a card, for the server's native and MCP ASK gates.
+evaluates it through the existing policy path. The runtime adapter calls
+:func:`prepare_executor` once per turn, which gives each executor its port. An
+:class:`AskDispositionProvider` settles an ASK without a card, for the server's native and
+MCP ASK gates.
 
 Registries accept registrations until their first read, then freeze.
 """
 
 from __future__ import annotations
 
+import logging
+import secrets
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -19,9 +23,14 @@ from typing import TYPE_CHECKING, Literal, Protocol
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
     from omnigent.policies.types import PolicyResult
+    from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
     from omnigent.server.feature_flags import FeatureFlags
 
-PolicyAction = Literal["allow", "ask", "deny"]
+logger = logging.getLogger(__name__)
+
+# ``pending`` is no verdict to act on: the call's other path is still being evaluated, or the
+# verdict is one this version does not know. It is never an allow.
+PolicyAction = Literal["allow", "ask", "deny", "pending"]
 
 # Models print a multiple-choice question as plain text even when a question tool is
 # listed, so no question card reaches the user. Appended by harnesses that expose such a
@@ -39,17 +48,20 @@ def with_question_tool_instruction(executor: object, system_prompt: str) -> str:
     """Append the question-tool instruction when *executor* exposes a question tool."""
     from omnigent.runtime.prompt import append_framework_instructions
 
-    if not getattr(executor, "exposes_question_tool", False):
+    if not (vocabulary_of(executor) or _PLAIN_NAMES).exposes_question_tool(executor):
         return system_prompt
     return append_framework_instructions(system_prompt, (QUESTION_TOOL_INSTRUCTION,)) or ""
 
 
 _ACTIONS: dict[str, PolicyAction] = {
+    "": "allow",
+    "POLICY_ACTION_UNSPECIFIED": "allow",  # the server's answer when no policy applies
     "POLICY_ACTION_ALLOW": "allow",
     "POLICY_ACTION_ASK": "ask",
     "POLICY_ACTION_DENY": "deny",
 }
 _MAX_REMEMBERED_CALLS = 2048
+_PORT_ATTR = "_tool_event_port"
 
 
 @dataclass(frozen=True)
@@ -61,6 +73,10 @@ class ToolCallEvent:
     arguments: Mapping[str, object]
     cwd: str | None
     source: Literal["pre_tool_hook", "permission_request"]
+    # What decides a permission request besides policy.
+    permission_mode: str = ""
+    managed_approval: bool = False  # managed settings require a person's approval
+    needs_reviewer: bool = False  # the mode promises that a person decides
 
 
 @dataclass(frozen=True)
@@ -86,6 +102,7 @@ class PermissionDecision:
     option_id: str | None = None
     feedback: str | None = None
     cancel_turn: bool = True
+    declined: bool = False  # a person refused the card
 
 
 @dataclass(frozen=True)
@@ -96,13 +113,27 @@ class ToolResultEvent:
     output: object
 
 
-class ToolVocabulary(Protocol):
-    """Per-harness mapping from vendor events to policy input."""
+@dataclass(frozen=True)
+class ToolVocabulary:
+    """Per-harness mapping from vendor events to policy input.
+
+    Policies see the vendor's own name unless a harness overrides :meth:`policy_call`.
+    """
 
     harness: str
-    decline_cancels_turn: bool
+    executor: str  # dotted path of the executor class that reports the events
+    # ``False``: a declined card refuses its own call and the turn goes on.
+    decline_cancels_turn: bool = True
 
-    def policy_call(self, event: ToolCallEvent) -> PolicyToolCall: ...
+    def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
+        return PolicyToolCall(event.vendor_name, dict(event.arguments))
+
+    def exposes_question_tool(self, executor: object) -> bool:
+        """Whether the model of this *executor* has a tool that shows the question card."""
+        return bool(getattr(executor, "exposes_question_tool", False))
+
+
+_PLAIN_NAMES = ToolVocabulary("", "")
 
 
 class ToolNameDialect(Protocol):
@@ -199,6 +230,12 @@ def vocabulary_for(harness: str) -> ToolVocabulary | None:
     return next((v for v in _vocabularies.items() if v.harness == harness), None)
 
 
+def vocabulary_of(executor: object) -> ToolVocabulary | None:
+    """The vocabulary registered for *executor*'s class or a base of it."""
+    classes = {f"{cls.__module__}.{cls.__qualname__}" for cls in type(executor).__mro__}
+    return next((v for v in _vocabularies.items() if v.executor in classes), None)
+
+
 def apply_dialects(event: ToolCallEvent, call: PolicyToolCall) -> PolicyToolCall:
     """*call* renamed by every registered dialect, in registration order."""
     for dialect in _dialects.items():
@@ -240,12 +277,38 @@ class EvaluatedToolCalls:
 
 
 _Evaluator = Callable[[str, dict[str, object]], Awaitable[object]]
+_Reviewer = Callable[[str, dict[str, object]], Awaitable[bool]]
+_QuestionBridge = Callable[[dict[str, object]], Awaitable[Mapping[str, object] | str]]
+_FormBridge = Callable[[str, Mapping[str, object]], Awaitable[Mapping[str, object]]]
 
 
 def _decision(action: str, reason: str, data: object = None) -> ToolDecision:
     return ToolDecision(
-        _ACTIONS.get(action, "allow"), reason, data if isinstance(data, Mapping) else None
+        _ACTIONS.get(action, "pending"), reason, data if isinstance(data, Mapping) else None
     )
+
+
+async def _evaluate_once(
+    evaluate: _Evaluator | None,
+    evaluated: EvaluatedToolCalls,
+    call_id: object,
+    call: PolicyToolCall,
+    cwd: str | None,
+) -> ToolDecision:
+    """One evaluation per call id; without an evaluator no policy applies."""
+    previous = evaluated.claim(call_id)
+    if previous is not None:
+        return _decision(*previous)
+    if evaluate is None:
+        return _decision("", "")
+    data: dict[str, object] = {"name": call.name, "arguments": call.arguments}
+    if cwd:
+        data["_hook_cwd"] = cwd
+    verdict = await evaluate("PHASE_TOOL_CALL", data)
+    action = getattr(verdict, "action", "") or ""
+    reason = getattr(verdict, "reason", "") or "blocked by policy"
+    evaluated.record(call_id, action, reason)
+    return _decision(action, reason)
 
 
 async def evaluate_tool_call(
@@ -256,54 +319,37 @@ async def evaluate_tool_call(
     cwd: str | None,
 ) -> ToolDecision:
     """Evaluate one tool call once per id; an unevaluable call is denied, not run unchecked."""
-    previous = evaluated.claim(call_id)
-    if previous is not None:
-        return _decision(*previous)
-    data: dict[str, object] = {"name": call.name, "arguments": call.arguments}
-    if cwd:
-        data["_hook_cwd"] = cwd
     try:
-        verdict = await evaluate("PHASE_TOOL_CALL", data)
-        action = getattr(verdict, "action", "") or ""
-        reason = getattr(verdict, "reason", "") or "blocked by policy"
+        return await _evaluate_once(evaluate, evaluated, call_id, call, cwd)
     except Exception:
-        action, reason = "POLICY_ACTION_DENY", "policy check failed"
-    evaluated.record(call_id, action, reason)
-    return _decision(action, reason)
+        evaluated.record(call_id, "POLICY_ACTION_DENY", "policy check failed")
+        return _decision("POLICY_ACTION_DENY", "policy check failed")
 
 
 class BridgePort:
-    """The port over a runtime adapter's stable bridges, which hold the active turn.
+    """The port over the bridges the runtime adapter installs on one executor.
 
-    The bridges fail closed with no turn (TOOL_CALL denies, advisory phases allow), as
-    ``FAIL_CLOSED_PHASES`` says; the port adds no fail mode of its own.
+    The executor's bridge attributes are read at each call; ``None`` means no evaluator or no
+    reviewer. The adapter's bridges fail closed with no turn (TOOL_CALL denies, advisory phases
+    allow), as ``FAIL_CLOSED_PHASES`` says; the port adds no fail mode of its own.
     """
 
-    def __init__(
-        self,
-        *,
-        evaluate: _Evaluator,
-        approve: Callable[[str, dict[str, object]], Awaitable[bool]],
-        ask: Callable[[Mapping[str, object]], Awaitable[Mapping[str, object] | str]],
-        form: Callable[[str, Mapping[str, object]], Awaitable[Mapping[str, object]]],
-        evaluated: EvaluatedToolCalls | None = None,
-    ) -> None:
-        self._evaluate = evaluate
-        self._approve = approve
-        self._ask = ask
-        self._form = form
-        self.evaluated = evaluated or EvaluatedToolCalls()
+    def __init__(self, executor: object) -> None:
+        self._executor = executor
+        self.evaluated = EvaluatedToolCalls()
+        self.question_bridge: _QuestionBridge | None = None
+
+    @property
+    def _evaluate(self) -> _Evaluator | None:
+        return getattr(self._executor, "_policy_evaluator", None)
 
     def _policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
-        vocabulary = vocabulary_for(event.harness)
-        call = (
-            vocabulary.policy_call(event)
-            if vocabulary
-            else PolicyToolCall(event.vendor_name, dict(event.arguments))
-        )
-        return apply_dialects(event, call)
+        vocabulary = vocabulary_for(event.harness) or _PLAIN_NAMES
+        return apply_dialects(event, vocabulary.policy_call(event))
 
     async def pre_tool(self, event: ToolCallEvent) -> ToolDecision:
+        if self._evaluate is None:
+            return ToolDecision("deny", "no policy evaluator is wired")
         return await evaluate_tool_call(
             self._evaluate, self.evaluated, event.call_id, self._policy_call(event), event.cwd
         )
@@ -313,32 +359,109 @@ class BridgePort:
 
         phase = "PHASE_TOOL_RESULT"
         try:
+            if self._evaluate is None:
+                raise RuntimeError("no policy evaluator is wired")
             verdict = await self._evaluate(phase, {"name": event.name, "result": event.output})
         except Exception:
             return ToolDecision(
                 "deny" if phase in FAIL_CLOSED_PHASES else "allow", "policy check failed"
             )
         return _decision(
-            getattr(verdict, "action", ""),
+            getattr(verdict, "action", "") or "",
             getattr(verdict, "reason", "") or "",
             getattr(verdict, "data", None),
         )
 
     async def permission(self, event: ToolCallEvent) -> PermissionDecision:
+        """Decide a permission request by policy, then the mode, then a person.
+
+        A failed evaluation raises, so the harness answers it with its own error path.
+        """
         call = self._policy_call(event)
-        if await self._approve(call.name, call.arguments):
-            return PermissionDecision("approve_once")
-        vocabulary = vocabulary_for(event.harness)
-        return PermissionDecision(
-            "reject",
-            feedback="Denied via Omnigent approval UI",
-            cancel_turn=vocabulary.decline_cancels_turn if vocabulary else True,
+        policy = await _evaluate_once(
+            self._evaluate, self.evaluated, event.call_id, call, event.cwd
         )
+        if policy.action == "deny":
+            return _refusal(f"Denied by Omnigent policy: {policy.reason}")
+        bypass = event.permission_mode == "bypassPermissions" and not event.managed_approval
+        if bypass and policy.action == "allow":
+            logger.info(
+                "%s permission allowed (bypassPermissions): tool=%s", event.harness, call.name
+            )
+            return PermissionDecision("approve_once")
+        reviewer: _Reviewer | None = getattr(self._executor, "_elicitation_handler", None)
+        if reviewer is not None:
+            if await reviewer(call.name, call.arguments):
+                return PermissionDecision("approve_once")
+            vocabulary = vocabulary_for(event.harness) or _PLAIN_NAMES
+            return PermissionDecision(
+                "reject",
+                feedback="Denied via Omnigent approval UI",
+                cancel_turn=vocabulary.decline_cancels_turn,
+                declined=True,
+            )
+        if event.managed_approval:
+            return _refusal("Managed approval required")
+        if policy.action == "ask" or event.needs_reviewer:
+            name = event.harness.capitalize()
+            return _refusal(f"{name} requested approval but no UI is available")
+        # No reviewer and no mode that promises one: approved, a pending or unknown verdict too.
+        return PermissionDecision("approve_once")
 
     async def ask_question(self, tool_input: Mapping[str, object]) -> Mapping[str, object] | str:
-        return await self._ask(tool_input)
+        if self.question_bridge is None:
+            return "The question card is not available in this session; ask in plain text."
+        return await self.question_bridge(dict(tool_input))
 
     async def form_elicitation(
         self, server: str, params: Mapping[str, object]
     ) -> Mapping[str, object]:
-        return await self._form(server, params)
+        form: _FormBridge | None = getattr(self._executor, "_form_elicitation_handler", None)
+        return {"action": "cancel"} if form is None else await form(server, params)
+
+
+def _refusal(feedback: str) -> PermissionDecision:
+    """A refusal no person made; the turn goes on without the call."""
+    return PermissionDecision("reject", feedback=feedback, cancel_turn=False)
+
+
+def tool_event_port(executor: object) -> BridgePort:
+    """The one port of *executor*, created on first use."""
+    port = getattr(executor, _PORT_ATTR, None)
+    if port is None:
+        port = BridgePort(executor)
+        setattr(executor, _PORT_ATTR, port)
+    return port
+
+
+def install_port(adapter: ExecutorAdapter, executor: object) -> None:
+    """Connect the port of a registered harness's *executor* to *adapter*'s bridges.
+
+    Runs before the adapter fills the executor's empty bridge attributes. A bridge that is
+    already set stays.
+    """
+    vocabulary = vocabulary_of(executor)
+    if vocabulary is None:
+        return
+    port = tool_event_port(executor)
+    if port.question_bridge is None:
+        port.question_bridge = adapter._stable_ask_question_handler
+    if vocabulary.decline_cancels_turn or getattr(executor, "_elicitation_handler", None):
+        return
+    # The runner reads this id prefix: declining such a card must not interrupt the turn.
+    prefix = f"elicit_{vocabulary.harness}_permission_"
+
+    async def review_one_call(tool_name: str, tool_input: dict[str, object]) -> bool:
+        card = adapter._permission_card(tool_name, tool_input)
+        result = await adapter._stable_form_elicitation_handler(
+            prefix + secrets.token_hex(16), card
+        )
+        return result.action == "accept"
+
+    executor._elicitation_handler = review_one_call  # type: ignore[attr-defined]
+
+
+def prepare_executor(adapter: ExecutorAdapter, executor: object, instructions: str) -> str:
+    """Install the port on *executor* and return its *instructions* for this turn."""
+    install_port(adapter, executor)
+    return with_question_tool_instruction(executor, instructions)

@@ -15,7 +15,7 @@ from omnigent.inner.executor import Executor, TurnComplete
 from omnigent.policies.types import FAIL_CLOSED_PHASES
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.harnesses._scaffold import TurnContext
-from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION
+from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION, install_port
 from omnigent.server.schemas import CreateResponseRequest, ElicitationResult
 
 
@@ -31,17 +31,24 @@ from omnigent.server.schemas import CreateResponseRequest, ElicitationResult
 async def test_a_declined_card_ends_the_turn_except_on_the_copilot_sdk(
     executor_type: type[Executor], cancels_turn: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def decline(*_args: Any) -> ElicitationResult:
+    card_ids: list[str] = []
+
+    async def decline(elicitation_id: str, _params: Any) -> ElicitationResult:
+        card_ids.append(elicitation_id)
         return ElicitationResult(action="decline")
 
-    adapter = ExecutorAdapter(executor_factory=lambda: executor_type.__new__(executor_type))
-    adapter._executor = executor_type.__new__(executor_type)
+    executor = executor_type.__new__(executor_type)
+    adapter = ExecutorAdapter(executor_factory=lambda: executor)
+    install_port(adapter, executor)
+    review = getattr(executor, "_elicitation_handler", adapter._stable_elicitation_handler)
     ctx = TurnContext("resp_decline", asyncio.Queue(), asyncio.Event())
     monkeypatch.setattr(ctx, "elicit", decline)
     adapter._current_ctx = ctx
 
-    assert await adapter._stable_elicitation_handler("shell", {"command": "ls"}) is False
+    assert await review("shell", {"command": "ls"}) is False
     assert ctx.cancelled.is_set() is cancels_turn
+    # The runner spares the turn for a declined card with this id prefix only.
+    assert card_ids[0].startswith("elicit_copilot_permission_") is not cancels_turn
 
 
 async def test_only_the_tool_call_and_request_phases_fail_closed() -> None:

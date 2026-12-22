@@ -82,9 +82,8 @@ _SEAMS: dict[str, Counter[str]] = {
     "inner/copilot_sdk_session.py": Counter(
         {
             "omnigent._fork.copilot_children": 1,
-            "omnigent._fork.copilot_modes": 1,
+            "omnigent._fork.copilot_modes": 2,
             "omnigent._fork.copilot_routes": 2,
-            "omnigent._fork.copilot_sdk": 1,
         }
     ),
     "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),

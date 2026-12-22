@@ -1,7 +1,8 @@
 """Tool names are public API: policies match them, so each harness keeps the name it sends today.
 
 Pins the policy input of the Copilot SDK pre-tool and permission paths, of ACP and of the Codex
-SDK gate, through the installed fork wrappers and the Windows shell names, on both platforms.
+SDK gate, through the installed fork wrappers and the Windows shell names, on both platforms,
+and the names of the four registered vocabularies.
 """
 
 from __future__ import annotations
@@ -13,11 +14,17 @@ import pytest
 
 from omnigent import _platform
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
+from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
-from omnigent.inner.copilot_executor import _permission_policy_input
+from omnigent.inner.copilot_executor import CopilotExecutor, _permission_policy_input
 from omnigent.inner.copilot_tool_hook import hook_policy_input
+from omnigent.inner.executor import Executor
 from omnigent.native import shell as native_shell
+from omnigent.runtime.tool_events import ToolCallEvent, vocabulary_for, vocabulary_of
 from tests.inner.test_copilot_executor import _perm_request
+
+_LS = {"command": "ls"}
 
 
 @pytest.mark.parametrize("is_windows", [True, False])
@@ -72,3 +79,65 @@ async def test_policy_names_of_the_codex_sdk(
         ("apply_patch", {"command": "ls"}),
         ("mcp__github__create_issue", {"command": "ls"}),
     ]
+
+
+@pytest.mark.parametrize(
+    "harness,source,vendor_name,arguments,windows,posix",
+    [
+        ("acp", "permission_request", "Reading a", {}, "Reading a", "Reading a"),
+        ("claude-sdk", "pre_tool_hook", "Bash", _LS, "Bash", "Bash"),
+        ("claude-sdk", "pre_tool_hook", "PowerShell", _LS, "PowerShell", "PowerShell"),
+        ("claude-sdk", "pre_tool_hook", "mcp__gh__x", {}, "mcp__gh__x", "mcp__gh__x"),
+        ("codex", "pre_tool_hook", "Bash", _LS, "PowerShell", "Bash"),
+        ("codex", "pre_tool_hook", "apply_patch", _LS, "apply_patch", "apply_patch"),
+        ("copilot", "pre_tool_hook", "bash", _LS, "PowerShell", "shell"),
+        ("copilot", "pre_tool_hook", "powershell", _LS, "PowerShell", "shell"),
+        ("copilot", "pre_tool_hook", "view", {}, "read", "read"),
+        ("copilot", "pre_tool_hook", "edit", {}, "write", "write"),
+        ("copilot", "pre_tool_hook", "create", {}, "write", "write"),
+        ("copilot", "pre_tool_hook", "web_fetch", {}, "url", "url"),
+        ("copilot", "pre_tool_hook", "custom", {}, "custom", "custom"),
+        # The executor has already mapped a permission request: an MCP tool named ``view``
+        # is not a file read.
+        ("copilot", "permission_request", "view", {}, "view", "view"),
+    ],
+)
+def test_vocabulary_names(
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+    source: Any,
+    vendor_name: str,
+    arguments: dict[str, object],
+    windows: str,
+    posix: str,
+) -> None:
+    vocabulary = vocabulary_for(harness)
+    assert vocabulary is not None
+    event = ToolCallEvent(harness, "c", vendor_name, None, arguments, None, source)
+    for is_windows, expected in ((True, windows), (False, posix)):
+        monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
+        monkeypatch.setattr(native_shell, "IS_WINDOWS", is_windows)
+        call = vocabulary.policy_call(event)
+        assert call.name == expected
+        assert call.arguments.items() >= arguments.items()
+
+
+@pytest.mark.parametrize(
+    "executor_type,harness,cancels_turn",
+    [
+        (AcpExecutor, "acp", True),
+        (ClaudeSDKExecutor, "claude-sdk", True),
+        (CodexExecutor, "codex", True),
+        (CopilotExecutor, "copilot", False),
+    ],
+)
+def test_each_executor_has_its_vocabulary(
+    executor_type: type[Executor], harness: str, cancels_turn: bool
+) -> None:
+    class Derived(executor_type):  # type: ignore[misc, valid-type]
+        pass
+
+    for cls in (executor_type, Derived):
+        vocabulary = vocabulary_of(cls.__new__(cls))
+        assert vocabulary is not None
+        assert (vocabulary.harness, vocabulary.decline_cancels_turn) == (harness, cancels_turn)

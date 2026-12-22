@@ -52,7 +52,6 @@ _TOPICS = (
     "omnigent._fork.acp_copilot_policy",
     "omnigent._fork.copilot_cli",
     "omnigent._fork.copilot_acp_effort",
-    "omnigent._fork.copilot_approval",
     "omnigent._fork.copilot_sdk",
     "omnigent._fork.unattended",
     "omnigent._fork.windows_atomic_writes",
