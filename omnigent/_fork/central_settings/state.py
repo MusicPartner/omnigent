@@ -8,6 +8,7 @@ server stamped into its environment at launch.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -174,8 +175,11 @@ class CentralSettings:
         """Whether at least one central setting is live on this server."""
         return any(self.setting_enabled(setting) for setting in registry.settings())
 
-    def enforced_value(self, name: str) -> Any | None:
-        """The enforced value of *name*, or ``None`` when hosts decide or the feature is off."""
+    def enforced_value(self, name: str, *, cached: bool = False) -> Any | None:
+        """The enforced value of *name*, or ``None`` when hosts decide or the feature is off.
+
+        :param cached: Answer from the rows already read, for a caller on the event loop.
+        """
         setting = registry.setting_named(name)
         if setting is None or not self.setting_enabled(setting):
             return None
@@ -184,10 +188,29 @@ class CentralSettings:
             return pin.value if pin.mode == ENFORCED else None
         if self._store is None:
             return None
-        stored = self._store.read_all().get(name)
+        rows = (self._store.cached() or {}) if cached else self._store.read_all()
+        stored = rows.get(name)
         if stored is None or stored.mode != ENFORCED:
             return None
         return stored.value
+
+    async def load_for_launch(self) -> None:
+        """Read the rows a launch frame needs, off the event loop, before it is encoded.
+
+        Nothing is read while nothing is enforced: a change saved by this process replaces
+        the rows at once. Rows that enforce a value are read again once the cache time passed.
+        """
+        if self._store is None:
+            return
+        rows = self._store.cached()
+        if rows is None or any(
+            row.mode == ENFORCED
+            and name not in self._pins
+            and (setting := registry.setting_named(name)) is not None
+            and self.setting_enabled(setting)
+            for name, row in rows.items()
+        ):
+            await asyncio.to_thread(self._store.read_all)
 
     def host_values(self) -> dict[str, Any]:
         """The enforced values hosts apply, keyed by name (the host frame's payload)."""
@@ -291,14 +314,16 @@ def server_view() -> CentralSettings | None:
     return _server
 
 
-def central_value(name: str, environ: Mapping[str, str] | None = None) -> Any | None:
+def central_value(
+    name: str, environ: Mapping[str, str] | None = None, *, cached: bool = False
+) -> Any | None:
     """The enforced value of *name* this process applies, or ``None`` when hosts decide.
 
-    The server reads its own view. Elsewhere the launch stamp in the environment wins, then
-    the values a host kept from the server.
+    The server reads its own view, with *cached* without reading the database. Elsewhere the
+    launch stamp in the environment wins, then the values a host kept from the server.
     """
     if _server is not None:
-        return _server.enforced_value(name)
+        return _server.enforced_value(name, cached=cached)
     setting = registry.setting_named(name)
     if setting is None:
         return None

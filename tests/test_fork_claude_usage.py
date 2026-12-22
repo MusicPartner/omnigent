@@ -133,7 +133,7 @@ def _run_as_a_runner_of(
     state.build_central_settings(
         config={},
         environ={},
-        store=SimpleNamespace(read_all=lambda: rows),  # type: ignore[arg-type]
+        store=SimpleNamespace(cached=lambda: rows),  # type: ignore[arg-type]
         feature_enabled=lambda feature: False,
     )
     payload = {"kind": "host.launch_runner", "binding_token": "tok-1"}

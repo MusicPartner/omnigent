@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from omnigent._fork import patches
+from omnigent._fork import patches, server_app
 from omnigent._fork import server_runner_settings as settings
-from omnigent._fork.central_settings import state
+from omnigent._fork.central_settings import registry, state
 from omnigent.git_providers import azure_devops_server_config as ado_config
 from omnigent.host.connect import _build_runner_env
 from omnigent.host.frames import (
@@ -24,6 +25,9 @@ from omnigent.host.frames import (
 from omnigent.inner import acp_policy_server_setting as acp_setting
 from omnigent.server import fork_acp_policy_host_gate as host_gate
 from omnigent.server.host_registry import HostRegistry
+from omnigent.stores import central_settings_store
+from omnigent.stores.central_settings_store import CentralSettingsStore
+from tests._helpers.statements import recorded_statements
 
 ADO_ENV = ado_config.STAMP_ENV_VAR
 ACP_ENV = acp_setting.STAMP_ENV_VAR
@@ -221,3 +225,110 @@ def test_frame_round_trip_is_unchanged() -> None:
         superseded_runner_ids=("runner_old",),
     )
     assert decode_host_frame(encode_host_frame(frame)) == frame
+
+
+WINDOW = "claude_auto_compact_window"
+
+
+@pytest.fixture
+def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A database whose central settings rows are stale as soon as they are read."""
+    monkeypatch.setattr(central_settings_store, "CACHE_SECONDS", 0.0)
+    return f"sqlite:///{tmp_path / 'central.db'}"
+
+
+def _server(database: str, *, flags: bool = True) -> state.CentralSettings:
+    """This server's central settings as app start builds them."""
+    return server_app.prepare(
+        {},
+        SimpleNamespace(enabled=lambda feature: flags),  # type: ignore[arg-type]
+        SimpleNamespace(storage_location=database),  # type: ignore[arg-type]
+        {},
+    ).central_settings
+
+
+def _write(store: CentralSettingsStore, name: str, mode: str, value: object) -> None:
+    store.write(name, mode=mode, value=value, actor=None, require_admin=False)
+
+
+async def _launch() -> dict[str, object]:
+    """One launch as each server launch path runs it: admit, then encode on the event loop."""
+    await HostRegistry().admit_launch(SimpleNamespace(), "conv_1")  # type: ignore[arg-type]
+    return json.loads(encode_host_frame(_frame()))
+
+
+@pytest.mark.parametrize(
+    ("stored", "flags"),
+    [
+        ((), True),
+        ((WINDOW, registry.HOST_DECIDES, 250000), True),
+        (("outbound_privacy", registry.ENFORCED, True), False),
+    ],
+    ids=["no-rows", "host-decides", "enforced-but-its-flag-off"],
+)
+async def test_a_launch_with_nothing_enforced_runs_no_query(
+    stored: tuple[object, ...], flags: bool, database: str
+) -> None:
+    if stored:
+        _write(CentralSettingsStore(database), *stored)  # type: ignore[arg-type]
+    _server(database, flags=flags)
+    with recorded_statements(database) as statements:
+        payload = await _launch()
+    assert statements == []
+    assert WINDOW not in payload and "outbound_privacy" not in payload
+
+
+async def test_a_launch_never_reads_the_database_on_the_event_loop(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(CentralSettingsStore(database), "acp_policy_all_tools", registry.ENFORCED, True)
+    _server(database)
+    on_loop: list[bool] = []
+    load = CentralSettingsStore._load
+
+    def recording_load(store: CentralSettingsStore) -> object:
+        on_loop.append(asyncio._get_running_loop() is not None)
+        return load(store)
+
+    monkeypatch.setattr(CentralSettingsStore, "_load", recording_load)
+    payload = await _launch()
+    host_gate.wrap_send_text(lambda *_: None)(
+        None,
+        SimpleNamespace(host_id="h", hello=SimpleNamespace(capabilities=[])),
+        json.dumps(payload),
+    )
+    assert payload["acp_policy_all_tools"] is True
+    assert on_loop == [False]
+
+
+async def test_enforcement_reaches_and_leaves_launches_without_a_restart(database: str) -> None:
+    central = _server(database)
+    assert WINDOW not in await _launch()
+    for mode, value, sent in (
+        (registry.ENFORCED, 250000, 250000),
+        (registry.HOST_DECIDES, 250000, None),
+        (registry.ENFORCED, 300000, 300000),
+    ):
+        central.set_value(WINDOW, mode=mode, value=value, actor=None, require_admin=False)
+        assert (await _launch()).get(WINDOW) == sent
+    # Another replica's change to an enforced value is read once the cached rows are stale.
+    _write(CentralSettingsStore(database), WINDOW, registry.HOST_DECIDES, 300000)
+    assert WINDOW not in await _launch()
+
+
+def test_a_read_overtaken_by_a_write_does_not_bring_back_the_old_rows(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = CentralSettingsStore(database)
+    load = store._load
+
+    def overtaken_load() -> object:
+        rows = load()
+        monkeypatch.setattr(store, "_load", load)
+        _write(store, WINDOW, registry.ENFORCED, 250000)
+        store.read_all()
+        return rows
+
+    monkeypatch.setattr(store, "_load", overtaken_load)
+    store.read_all()
+    assert WINDOW in (store.cached() or {})
