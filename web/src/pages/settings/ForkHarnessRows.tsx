@@ -5,42 +5,49 @@ import { cn } from "@/lib/utils";
 import type { Host } from "@/hooks/useHosts";
 
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
-import { harnessRowEntries, type HarnessRowEntries } from "./search/catalog/forkHarnessPages";
+import type { harnessStatus } from "@/lib/harnessFix";
+import type { HarnessRowEntries } from "./search/catalog/forkHarnessPages";
+import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
-import { buildAcpHarnessRows, type HarnessRow } from "@/lib/harnessRows";
+import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
 import { FORK_ACP_ALWAYS_IDS, FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
-import {
-  copilotSignInStatus,
-  copilotCardLabel,
-  isCopilotAccountHarness,
-} from "@/lib/forkCopilotAccount";
+import { copilotSignInStatus, type SignInStatus } from "@/lib/forkCopilotAccount";
 
-export function accountLabel(host: Host | null, harness: string, kind: HarnessRow["kind"]) {
-  const account = host?.harness_accounts?.[harnessAccountKey(harness)];
-  if (!account) return undefined;
-  if (account.kind === "providers") {
-    if (kind !== "native" && isCopilotAccountHarness(harness)) {
-      return copilotCardLabel(account.providers ?? []);
-    }
-    const labels = (account.providers ?? []).map((provider) => provider.label);
-    return labels.length > 0 ? labels.join(", ") : undefined;
+/** A row on the selected host, as the status text reads it. */
+export interface StatusRow {
+  entry: HarnessRow;
+  host: Host | null;
+  /** The details page's sign-in status; a card derives its own. */
+  signIn?: SignInStatus | null;
+}
+
+/** What a fork row says instead of the native status text; null keeps the native text. */
+export function forkStatusText(
+  { entry, host, signIn }: StatusRow,
+  status: ReturnType<typeof harnessStatus>,
+  enhanced: boolean,
+  credential?: string,
+) {
+  if (rowUnreported(entry, host)) {
+    return <span className="text-xs text-muted-foreground">Not reported by this machine</span>;
   }
-  return [account.email, account.plan].filter(Boolean).join(" · ") || undefined;
-}
-
-export function useHarnessEntries(row: HarnessRow): HarnessRowEntries {
-  const { harness, name, description } = row;
-  return useMemo(
-    () => harnessRowEntries({ harness, name, description }),
-    [harness, name, description],
-  );
-}
-
-export function hostSignInStatus(host: Host | null, harness: string) {
-  return copilotSignInStatus(harness, host?.harness_accounts?.[harnessAccountKey(harness)]);
+  if (entry.kind === "acp" && status.reason === "needs-auth") {
+    return <span className="text-xs text-amber-600 dark:text-amber-500">Not signed in</span>;
+  }
+  if (status.ready && entry.kind !== "native") {
+    const account = host?.harness_accounts?.[harnessAccountKey(entry.harness)];
+    const ownSignIn = enhanced ? copilotSignInStatus(entry.harness, account) : null;
+    return (
+      <ForkHarnessReadyStatus
+        signIn={signIn === undefined ? ownSignIn : signIn}
+        credential={credential}
+      />
+    );
+  }
+  return null;
 }
 
 export function useHarnessRows(
@@ -98,9 +105,9 @@ export function HarnessGrid({
 
 export function HarnessCardFrame({
   entry,
+  host,
   card,
   version,
-  unreported,
   opensDetail,
   ready,
   statusId,
@@ -108,9 +115,9 @@ export function HarnessCardFrame({
   children: body,
 }: {
   entry: HarnessRow;
+  host: Host | null;
   card: HarnessRowEntries["card"];
   version: HarnessVersionView | null;
-  unreported: boolean;
   opensDetail: boolean;
   ready: boolean;
   statusId: string;
@@ -118,7 +125,8 @@ export function HarnessCardFrame({
   children: ReactNode;
 }) {
   // A row the host doesn't report has no installed version to show.
-  const footer = version && !unreported ? <HarnessVersionFooter version={version} /> : null;
+  const footer =
+    version && !rowUnreported(entry, host) ? <HarnessVersionFooter version={version} /> : null;
   const className =
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
   // The grid cell wraps the card so search can reveal it; the card still fills the cell's height.

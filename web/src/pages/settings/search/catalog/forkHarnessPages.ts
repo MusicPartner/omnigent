@@ -84,6 +84,10 @@ export interface HarnessRowEntries {
   };
 }
 
+// A fork row's entries stay the same objects across renders: revealing a searched row
+// runs again for a new entry.
+const forkRowEntries = new Map<string, HarnessRowEntries>();
+
 /** The entries a harness row renders with: a native row's own, or the fork row's renamed ones. */
 export function harnessRowEntries(row: {
   harness: string;
@@ -98,6 +102,17 @@ export function harnessRowEntries(row: {
       credential: HARNESS_CREDENTIAL_ENTRIES.entry(native),
     };
   }
+  const key = JSON.stringify([row.harness, row.name, row.description]);
+  let entries = forkRowEntries.get(key);
+  if (!entries) forkRowEntries.set(key, (entries = renamedRowEntries(row)));
+  return entries;
+}
+
+function renamedRowEntries(row: {
+  harness: string;
+  name: string;
+  description: string;
+}): HarnessRowEntries {
   // The template's page lists an inventory exactly when the row's does.
   const template = isForkPageHarness(row.harness)
     ? "claude-native"
