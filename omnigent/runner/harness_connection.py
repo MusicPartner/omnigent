@@ -33,7 +33,7 @@ from dataclasses import dataclass, replace
 from omnigent.gateway_models import models_for_family
 from omnigent.harness_plugins import model_env_keys
 from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
-from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
+from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env, route_family
 from omnigent.inner.sdk_connection_handoff import handoff_env
 from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
@@ -194,23 +194,24 @@ async def prepare_route(
     return connection_route(family, connection_id, delivered, refusal, enforced=enforced)
 
 
-def _copilot_handoff(route: PreparedRoute, delivered: DeliveredConnection) -> dict[str, str]:
-    """The Copilot handoff; a passthrough key's provider takes this host's GitHub sign-in."""
+def _copilot_handoff(
+    route: PreparedRoute, delivered: DeliveredConnection, requested: str | None
+) -> tuple[dict[str, str], str | None]:
+    """The Copilot handoff and model; a passthrough key's provider takes this host's GitHub
+    sign-in. The harness itself gives a requested model the connection's name."""
     if delivered.subscription:
         adapter = sign_in_adapter("copilot")
         token = adapter.token() if adapter is not None else None
         route = copilot_route(
             *copilot_passthrough_provider(delivered, token.token if token else None)
         )
-    return provider_handoff_env(route)
+    return provider_handoff_env(route), requested or route_family(route).default_model
 
 
 def _sdk_handoff(
-    family: str, delivered: DeliveredConnection, harness: str, spawn_env: Mapping[str, str] | None
-) -> dict[str, str]:
-    """The Claude SDK or Codex SDK handoff, with the model the connection serves."""
-    model_env = model_env_keys()[harness]
-    requested = (spawn_env or {}).get(model_env)
+    family: str, delivered: DeliveredConnection, requested: str | None
+) -> tuple[dict[str, str], str | None]:
+    """The Claude SDK or Codex SDK handoff, and the connection's name for the model."""
     if family == "claude":
         model = claude_model_for(delivered, requested)
         # The key stays out of the argv-visible settings. A virtual-key connection pins its
@@ -227,7 +228,7 @@ def _sdk_handoff(
             codex_env(delivered),
             config_overrides=tuple(codex_config_overrides(delivered, model_pick=requested)),
         )
-    return {**handoff, **({model_env: model} if model else {})}
+    return handoff, model
 
 
 def _explicit_choice(request: LaunchRequest) -> str | None:
@@ -302,14 +303,24 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         raise ProjectConnectionError(route.refusal or _NOT_FETCHED)
     if explicit is not None:
         raise _conflict(explicit, enforced=True)
+    # Upstream's builder falls back to the default model of the host's own provider, which this
+    # session does not use: only a model somebody chose is asked of the connection.
+    model_env = model_env_keys()[request.harness]
     if family == "copilot":
-        handoff = _copilot_handoff(route, managed.delivered)
+        # Not from the environment: the host provider's alias has already replaced the name there.
+        handoff, model = _copilot_handoff(route, managed.delivered, request.chosen_model)
     else:
-        handoff = _sdk_handoff(family, managed.delivered, request.harness, request.env)
+        requested = (request.env or {}).get(model_env) if request.chosen_model else None
+        handoff, model = _sdk_handoff(family, managed.delivered, requested)
     env = {
         **{name: value for name, value in host_network_env().items() if value},
         # Empty rather than removed: a worker also inherits the runner's environment.
         **dict.fromkeys(_SETUP_TRANSPORT_ENVS[family], ""),
         **handoff,
     }
-    return LaunchContribution(env=env, env_unset=frozenset((*NETWORK_REDIRECT_ENV, *env)))
+    unset = {*NETWORK_REDIRECT_ENV, *env}
+    if request.harness != "acp":  # an ACP agent's model never comes from a default provider
+        unset.add(model_env)
+        if model:
+            env[model_env] = model
+    return LaunchContribution(env=env, env_unset=frozenset(unset))
