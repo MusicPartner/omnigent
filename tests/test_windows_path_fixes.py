@@ -15,6 +15,7 @@ import pytest
 
 from omnigent import windows_path_fixes as fixes
 from omnigent._fork import patches
+from omnigent.windows_exec import path_only_cmd_argv
 
 patches.install()
 
@@ -178,12 +179,8 @@ def test_bridge_relay_tmpdir(
 
 def test_shell_argv_rewrite(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fixes, "IS_WINDOWS", True)
-    monkeypatch.setattr(fixes, "default_shell_argv", lambda command: ["cmd.exe", "/c", command])
-    assert fixes._windows_shell_argv(["/bin/sh", "-c", "mint-token"]) == [
-        "cmd.exe",
-        "/c",
-        "mint-token",
-    ]
+    shell_argv = fixes._windows_shell_argv(["/bin/sh", "-c", "mint-token"])
+    assert shell_argv == path_only_cmd_argv("mint-token")
     assert fixes._windows_shell_argv(["git", "status"]) == ["git", "status"]
     monkeypatch.setattr(fixes, "IS_WINDOWS", False)
     assert fixes._windows_shell_argv(["/bin/sh", "-c", "x"]) == ["/bin/sh", "-c", "x"]
@@ -199,12 +196,11 @@ def test_bedrock_auth_command_uses_windows_shell(monkeypatch: pytest.MonkeyPatch
         return SimpleNamespace(stdout="", returncode=0)
 
     monkeypatch.setattr(fixes, "IS_WINDOWS", True)
-    monkeypatch.setattr(fixes, "default_shell_argv", lambda command: ["cmd.exe", "/c", command])
     monkeypatch.setattr(subprocess, "run", fake_run)
     family = SimpleNamespace(api_key=None, auth_command="mint-token")
     entry = SimpleNamespace(name="bedrock", family=lambda _name: family)
     claude_main._bedrock_config_for_native_claude(entry)  # type: ignore[arg-type]
-    assert seen == [["cmd.exe", "/c", "mint-token"]]
+    assert seen == [path_only_cmd_argv("mint-token")]
 
 
 def test_git_fixed_configuration_uses_null_device() -> None:

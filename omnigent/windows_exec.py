@@ -10,6 +10,14 @@ NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
 _ENV_LOCK = threading.Lock()
 
 
+def path_only_cmd_argv(command: str) -> list[str]:
+    """Return the argv that runs *command* under cmd, finding bare program names on PATH only.
+
+    For a command started in the workspace: cmd would otherwise run a file of that name there.
+    """
+    return [os.environ.get("COMSPEC") or "cmd.exe", "/c", f"set {NO_CWD_SEARCH}=1&&{command}"]
+
+
 def resolve_on_path(name: str) -> str | None:
     """Resolve *name* on PATH only; Windows otherwise searches the current directory first."""
     found = shutil.which(name)

@@ -17,6 +17,7 @@ from omnigent.inner import copilot_executor, pi_windows_auth, windows_codex_auth
 from omnigent.inner import copilot_gateway_windows as guard
 from omnigent.inner.windows_static_key import env_var_name, static_key
 from omnigent.native.shell import shell_join
+from omnigent.windows_exec import path_only_cmd_argv
 
 
 def test_windows_refuses_a_session_that_requests_the_gateway(
@@ -115,9 +116,7 @@ def test_the_codex_helper_shares_the_static_key_rule(command: str, argv_tail: st
     "command", ["printf %s ~", "printf %s ~/key", "printf %s *", "printf %s a b"]
 )
 def test_the_codex_helper_leaves_other_printf_commands_to_the_shell(command: str) -> None:
-    argv = windows_codex_auth.auth_command_argv(command)
-
-    assert argv[1:] == ["/c", command]
+    assert windows_codex_auth.auth_command_argv(command) == path_only_cmd_argv(command)
 
 
 @pytest.fixture
