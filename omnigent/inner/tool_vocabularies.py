@@ -60,6 +60,9 @@ VOCABULARIES: tuple[ToolVocabulary, ...] = (
     ),
     # A Copilot refusal belongs to one call; cancelling would drop its parallel requests.
     _Copilot(
-        "copilot", "omnigent.inner.copilot_executor.CopilotExecutor", decline_cancels_turn=False
+        "copilot",
+        "omnigent.inner.copilot_executor.CopilotExecutor",
+        decline_cancels_turn=False,
+        without_evaluator=ToolDecision("allow", ""),  # Copilot's own permission request decides
     ),
 )
