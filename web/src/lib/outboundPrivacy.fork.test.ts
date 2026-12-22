@@ -1,10 +1,12 @@
-import { render, renderHook } from "@testing-library/react";
+import { render, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
+import { MessageResponse } from "@/components/ai-elements/message";
 import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
 import { CapabilitiesContext } from "@/lib/CapabilitiesContext";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
+import { GITHUB_MARKDOWN_REHYPE_PLUGINS } from "@/lib/githubMarkdownPlugins";
 import {
   outboundPrivacyOn,
   useAuthorAvatarSource,
@@ -58,6 +60,27 @@ describe("withOutboundPrivacy", () => {
     expect(received).toEqual(given);
     view.rerender(probe(true));
     expect(received).toEqual(restricted);
+  });
+
+  it("adds and removes the GitHub emoji picture of a message already on screen", async () => {
+    const message = (outboundPrivacy: boolean) =>
+      createElement(
+        CapabilitiesContext.Provider,
+        { value: withFeature(outboundPrivacy) },
+        createElement(
+          MessageResponse,
+          { rehypePluginsAfterSanitizing: GITHUB_MARKDOWN_REHYPE_PLUGINS },
+          "Ready :shipit:",
+        ),
+      );
+
+    const view = render(message(false));
+    await waitFor(() => expect(view.container.querySelector("img")).not.toBeNull());
+    view.rerender(message(true));
+    await waitFor(() => expect(view.container.textContent).toContain(":shipit:"));
+    expect(view.container.querySelector("img")).toBeNull();
+    view.rerender(message(false));
+    await waitFor(() => expect(view.container.querySelector("img")).not.toBeNull());
   });
 });
 

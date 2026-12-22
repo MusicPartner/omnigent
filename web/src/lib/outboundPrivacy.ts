@@ -51,7 +51,8 @@ export function withOutboundPrivacy<Props extends GitHubImageProps>(
           : undefined,
       [outboundPrivacy, rehype, remark],
     );
-    return createElement(Markdown, { ...props, ...overrides });
+    // Streamdown ignores changed plugins, so a switch has to mount the message again.
+    return createElement(Markdown, { ...props, ...overrides, key: String(outboundPrivacy) });
   };
 }
 
