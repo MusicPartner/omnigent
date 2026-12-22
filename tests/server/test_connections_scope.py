@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import jwt
 import pytest
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route, WebSocketRoute
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocket
 
+from omnigent.server.accounts_config import AccountsConfig
+from omnigent.server.auth import AccountAuthenticationMiddleware, UnifiedAuthProvider
 from omnigent.server.routes.client_credentials import MachineClientConfig
 from omnigent.server.routes.device_auth import mint_delegated_token
 from omnigent.server.token_scopes import CONNECTIONS_SCOPE, connections_scope_allows
@@ -17,7 +25,6 @@ from tests.server.test_client_credentials import (
     _client,
     _configure,
     _make_oidc_provider,
-    _req,
 )
 
 ALLOWED = [
@@ -44,9 +51,15 @@ DENIED = [
     ("GET", "/auth/users"),
     ("POST", "/v1/projects"),
     ("PUT", "/v1/projects/p1"),
+    ("PATCH", "/v1/projects"),
+    ("DELETE", "/v1/projects"),
+    ("POST", "/v1/projects/p1"),
+    ("PATCH", "/v1/projects/p1"),
     ("DELETE", "/v1/projects/p1"),
     ("POST", "/v1/projects/p1/connections/claude"),
+    ("PATCH", "/v1/projects/p1/connections/claude"),
     ("GET", "/v1/managed-connections/abc/extra"),
+    ("GET", "/v1/managed-connections/abc/session-credential"),
     ("GET", "/v1/managed-connectionsX"),
     ("GET", "/v1/projects/p1/connections"),
     ("GET", "/v1/hosts/h1/credentials/managed_connections"),
@@ -76,10 +89,75 @@ def _token(scope: str) -> str:
     )
 
 
-def _request(method: str, path: str, token: str):
-    request = _req(path, bearer=token)
-    request.method = method
-    return request
+def _request(method: str, path: str, token: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": method,
+            "path": path,
+            "query_string": b"",
+            "headers": [(b"authorization", f"Bearer {token}".encode())],
+        }
+    )
+
+
+@pytest.fixture(scope="module")
+def accounts_client() -> TestClient:
+    """An accounts-mode app whose every route reports the caller, behind the real middleware."""
+    provider = UnifiedAuthProvider(
+        source="accounts",
+        accounts_config=AccountsConfig(_COOKIE_SECRET, 8, "http://testserver", None, 3600, 600),
+    )
+    # A machine principal has no account, so no generation of it is ever current.
+    provider.set_account_check(lambda user_id, generation: False)
+
+    async def caller(request: Request) -> JSONResponse:
+        return JSONResponse(provider.get_user_id(request))
+
+    async def socket_caller(websocket: WebSocket) -> None:
+        await websocket.accept()
+        await websocket.send_json(provider.get_user_id(websocket))
+        await websocket.close()
+
+    methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    app = Starlette(
+        routes=[
+            Route("/{path:path}", caller, methods=methods),
+            WebSocketRoute("/{path:path}", socket_caller),
+        ]
+    )
+    app.add_middleware(AccountAuthenticationMiddleware, auth_provider=provider)
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "caller"),
+    [(*request, _MACHINE_SUB) for request in ALLOWED] + [(*request, None) for request in DENIED],
+)
+def test_the_accounts_middleware_judges_the_real_method(
+    accounts_client: TestClient, method: str, path: str, caller: str | None
+) -> None:
+    headers = {"Authorization": f"Bearer {_token(CONNECTIONS_SCOPE)}"}
+    response = accounts_client.request(method, path, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == caller
+
+
+@pytest.mark.parametrize(
+    ("scope", "path", "caller"),
+    [
+        (CONNECTIONS_SCOPE, "/v1/managed-connections", None),
+        (CONNECTIONS_SCOPE, "/v1/projects/p1", None),
+        (CONNECTIONS_SCOPE, "/v1/sessions/updates", None),
+        ("sessions", "/v1/sessions/updates", _MACHINE_SUB),
+    ],
+)
+def test_a_connections_token_opens_no_websocket(
+    accounts_client: TestClient, scope: str, path: str, caller: str | None
+) -> None:
+    headers = {"Authorization": f"Bearer {_token(scope)}"}
+    with accounts_client.websocket_connect(path, headers=headers) as websocket:
+        assert websocket.receive_json() == caller
 
 
 @pytest.mark.parametrize(("method", "path"), ALLOWED[:-1])
@@ -99,13 +177,11 @@ def test_the_auth_layer_refuses_a_connections_token_everywhere_else(
     assert provider._check_cookie(_request(method, path, _token(CONNECTIONS_SCOPE))) is None
 
 
-def test_a_websocket_handshake_is_judged_as_a_read() -> None:
+def test_a_connections_token_is_checked_again_after_an_allowed_request() -> None:
     provider = _make_oidc_provider()
     token = _token(CONNECTIONS_SCOPE)
-    for path, user in (("/v1/projects/p1", _MACHINE_SUB), ("/v1/sessions/s1/stream", None)):
-        request = _req(path, bearer=token)
-        del request.method
-        assert provider._check_cookie(request) == user
+    assert provider._check_cookie(_request("GET", "/v1/projects/p1", token)) == _MACHINE_SUB
+    assert provider._check_cookie(_request("DELETE", "/v1/projects/p1", token)) is None
 
 
 def test_a_sessions_token_keeps_its_wider_allowlist() -> None:

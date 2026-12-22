@@ -47,12 +47,15 @@ def scope_allows(
     """Whether a token restricted to *scope* may make *request*.
 
     :param scope: The token's ``scope`` claim; anything but ``connections`` is delegated.
-    :param request: The HTTP request, or a WebSocket handshake, which has no method.
+    :param request: The HTTP request or WebSocket handshake. The accounts middleware passes
+        a plain ``HTTPConnection``, so the method is only in the ASGI scope.
     :param delegated_path_allowed: The delegated allowlist, for every other scope.
     """
     path = request.url.path
     if scope == CONNECTIONS_SCOPE:
-        return connections_scope_allows(getattr(request, "method", "GET"), path)
+        # A WebSocket handshake has no method, and no connection route is a WebSocket.
+        method = request.scope.get("method")
+        return method is not None and connections_scope_allows(method, path)
     return delegated_path_allowed(path)
 
 
