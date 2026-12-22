@@ -84,6 +84,8 @@ class LaunchContribution:
     """Native argv additions, appended in order."""
     model: str | None = None
     """Native launch model; the last contributor to name one wins."""
+    drops_route: bool = False
+    """This launch does not use the session's route; later contributors see none."""
 
 
 @dataclass(frozen=True)
@@ -239,6 +241,8 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
         args += contribution.args
         overrides += contribution.config_overrides
         model = contribution.model or model
+        if contribution.drops_route:
+            request = dataclasses.replace(request, route=None)
     return NativeLaunchPlan(env, frozenset(unset), tuple(args), tuple(overrides), model)
 
 
