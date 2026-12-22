@@ -212,9 +212,12 @@ def test_config_scope_defaults_to_sessions_and_accepts_connections(
     assert config is not None and config.scope == CONNECTIONS_SCOPE
 
 
-def test_config_refuses_an_unknown_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("scope", ["admin", "", "  "])
+def test_config_refuses_an_unknown_or_blank_scope(
+    monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
     _configure(monkeypatch)
-    monkeypatch.setenv("OMNIGENT_MACHINE_SCOPE", "admin")
+    monkeypatch.setenv("OMNIGENT_MACHINE_SCOPE", scope)
     with pytest.raises(RuntimeError, match="OMNIGENT_MACHINE_SCOPE"):
         MachineClientConfig.from_env()
     # With no machine client the grant is off and the scope is not read.

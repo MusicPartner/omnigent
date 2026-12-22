@@ -30,13 +30,14 @@ def machine_scope_from_env(default_scope: str) -> str:
 
     :param default_scope: The delegated scope, used when the variable is unset.
     :returns: ``default_scope`` when unset, else the configured scope.
-    :raises RuntimeError: If the value is neither ``default_scope`` nor ``connections``.
+    :raises RuntimeError: If it is set to anything else. A blank value is refused too, because
+        ``default_scope`` is the wider authority.
     """
-    scope = os.environ.get(MACHINE_SCOPE_ENV, "").strip().lower() or default_scope
+    scope = os.environ.get(MACHINE_SCOPE_ENV, default_scope).strip().lower()
     if scope not in (default_scope, CONNECTIONS_SCOPE):
         raise RuntimeError(
             f"client-credentials: {MACHINE_SCOPE_ENV}={scope!r} must be {default_scope!r} or "
-            f"{CONNECTIONS_SCOPE!r}"
+            f"{CONNECTIONS_SCOPE!r}; unset it to use {default_scope!r}"
         )
     return scope
 
