@@ -12,7 +12,6 @@ launch contributor for the harness spawn; the Copilot CLI agent's environment is
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -26,11 +25,10 @@ from omnigent.runtime.launch_contributions import (
 )
 
 
-@dataclass(frozen=True)
-class _ManagedConnectionRoutes:
+class ManagedConnectionRoutes:
     """The managed connection as a route source; the runner module loads on first use."""
 
-    id: str = "managed-connection"
+    id = "managed-connection"
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:
         from omnigent.runner import harness_connection
@@ -38,7 +36,7 @@ class _ManagedConnectionRoutes:
         return await harness_connection.prepare_route(request)
 
 
-register_route_source(_ManagedConnectionRoutes())
+register_route_source(ManagedConnectionRoutes())
 
 
 def _spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:

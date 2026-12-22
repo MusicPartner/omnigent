@@ -3,13 +3,16 @@
 A Copilot SDK, Copilot CLI, Claude SDK or Codex SDK session whose project binds a
 managed connection carries the routing labels the server sets at create
 (``omnigent.project_connection`` and ``omnigent.managed_connection``). At session
-init the connection's route source (:class:`ManagedConnectionRoutes`) fetches the
-connection's key from the credential broker (as the native Claude and Codex launches do);
-the runtime keeps the result with the session. Every harness spawn for the session,
-including a respawn after a model change, then adds the handoff to the harness
-environment: the provider handoff for Copilot (``omnigent.inner.copilot_provider``), the
-connection's Claude or Codex environment for the SDK harnesses
-(``omnigent.inner.sdk_connection_handoff``).
+init the connection's route source (:func:`prepare_route`) fetches the connection's key
+from the credential broker (as the native Claude and Codex launches do); the runtime keeps
+the route with the session. Every harness spawn for the session, including a respawn after
+a model change, then adds the handoff to the harness environment: the route itself for
+Copilot (``omnigent.inner.copilot_provider``), the connection's Claude or Codex environment
+for the SDK harnesses (``omnigent.inner.sdk_connection_handoff``).
+
+Upstream's provider variables cannot carry the Claude and Codex handoff: they turn a
+literal key into a shell command on the CLI's arguments, and hold neither the reporting
+headers nor "keep the person's own login".
 
 When the key cannot be fetched the session refuses to start instead of running
 on the user's own login.
@@ -19,7 +22,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from omnigent.gateway_models import models_for_family
 from omnigent.harness_plugins import model_env_keys
@@ -89,6 +92,35 @@ def _runs_family(family: str, harness: str | None, *, unknown: bool = False) -> 
     return (canonicalize_harness(harness) or harness) in _FAMILY_HARNESSES[family]
 
 
+def connection_route(
+    family: str,
+    connection_id: str,
+    delivered: DeliveredConnection | None,
+    refusal: str | None = None,
+) -> PreparedRoute:
+    """The session's route over a fetched connection, or its refusal.
+
+    Copilot on a passthrough key has no provider here: its key is the person's GitHub
+    token, which is read at each spawn and never kept with the session.
+
+    :param delivered: The fetched connection; ``None`` when it could not be fetched.
+    :param refusal: Why it could not be fetched.
+    """
+    managed = _Managed(connection_id, delivered)
+    if delivered is None or delivered.subscription or family != "copilot":
+        own_login = delivered is not None and delivered.subscription
+        return PreparedRoute(
+            SOURCE_ID, family, refusal=refusal, own_login=own_login, detail=managed
+        )
+    route = copilot_route(
+        delivered.base_url,
+        delivered.api_key,
+        models_for_family(delivered.models, family),
+        delivered.headers,
+    )
+    return replace(route, detail=managed)
+
+
 async def prepare_route(
     request: RouteRequest,
     *,
@@ -120,37 +152,24 @@ async def prepare_route(
         _logger.warning(
             "managed connection for session %s unavailable: %s", request.session_id, exc
         )
-    return PreparedRoute(
-        SOURCE_ID,
-        family,
-        refusal=refusal,
-        own_login=delivered is not None and delivered.subscription,
-        detail=_Managed(connection_id, delivered),
-    )
+    return connection_route(family, connection_id, delivered, refusal)
 
 
-def _handoff(
+def _copilot_handoff(route: PreparedRoute, delivered: DeliveredConnection) -> dict[str, str]:
+    """The Copilot handoff; a passthrough key's provider takes this host's GitHub sign-in."""
+    if delivered.subscription:
+        adapter = sign_in_adapter("copilot")
+        token = adapter.token() if adapter is not None else None
+        route = copilot_route(
+            *copilot_passthrough_provider(delivered, token.token if token else None)
+        )
+    return provider_handoff_env(route)
+
+
+def _sdk_handoff(
     family: str, delivered: DeliveredConnection, harness: str, spawn_env: Mapping[str, str] | None
 ) -> dict[str, str]:
-    """The connection handoff for *harness*, which runs *family*."""
-    if family == "copilot":
-        if delivered.subscription:
-            # Read at each spawn and kept only in the harness environment.
-            adapter = sign_in_adapter("copilot")
-            token = adapter.token() if adapter is not None else None
-            return provider_handoff_env(
-                copilot_route(
-                    *copilot_passthrough_provider(delivered, token.token if token else None)
-                )
-            )
-        return provider_handoff_env(
-            copilot_route(
-                delivered.base_url,
-                delivered.api_key,
-                models_for_family(delivered.models, family),
-                delivered.headers,
-            )
-        )
+    """The Claude SDK or Codex SDK handoff, with the model the connection serves."""
     model_env = model_env_keys()[harness]
     requested = (spawn_env or {}).get(model_env)
     if family == "claude":
@@ -184,12 +203,19 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         return None
     family, connection_id = routed
     route = request.route
-    managed = route.detail if route is not None and route.source == SOURCE_ID else None
-    if not isinstance(managed, _Managed) or managed.connection_id != connection_id:
+    managed = route.detail if route is not None else None
+    if (
+        route is None
+        or not isinstance(managed, _Managed)
+        or managed.connection_id != connection_id
+    ):
         raise ProjectConnectionError(_NOT_FETCHED)
     if managed.delivered is None:
-        raise ProjectConnectionError((route.refusal if route else None) or _NOT_FETCHED)
-    handoff = _handoff(family, managed.delivered, request.harness, request.env)
+        raise ProjectConnectionError(route.refusal or _NOT_FETCHED)
+    if family == "copilot":
+        handoff = _copilot_handoff(route, managed.delivered)
+    else:
+        handoff = _sdk_handoff(family, managed.delivered, request.harness, request.env)
     return LaunchContribution(
         env={**{name: value for name, value in host_network_env().items() if value}, **handoff},
         env_unset=frozenset((*NETWORK_REDIRECT_ENV, *handoff)),

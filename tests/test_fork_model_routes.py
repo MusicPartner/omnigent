@@ -190,13 +190,13 @@ def test_a_connection_is_a_gateway_provider_with_one_openai_family() -> None:
         BASE_URL,
         KEY,
         ({"id": "small"}, {"id": "large", "default": True, "vision": True}, {"id": "small"}),
-        (("X-Session", "s1"),),
+        (("X-Session", "s1"), ("X-Passthrough", "passthrough-fixture")),
     )
     assert route.provider is not None and route.provider.kind == "gateway"
     (family,) = route.provider.families.values()
     assert (family.base_url, family.api_key, family.default_model) == (BASE_URL, KEY, "large")
     assert list(route.models) == ["small", "large"] and route.models["large"].vision
-    assert KEY not in repr(route)
+    assert KEY not in repr(route) and "passthrough-fixture" not in repr(route)
 
 
 # A route outranks every other way the harness could pick its provider or sign-in.

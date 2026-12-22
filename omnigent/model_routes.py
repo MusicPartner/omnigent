@@ -73,8 +73,8 @@ class PreparedRoute:
     """Resolved secret inside; never logged."""
     models: Mapping[str, RoutedModelInfo] = field(default_factory=dict)
     """Offered models in order, keyed by model id."""
-    headers: tuple[tuple[str, str], ...] = ()
-    """Reporting headers every call carries, e.g. a session id; ``FamilyConfig`` has none."""
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    """Headers every call carries, e.g. a session id; a passthrough key can be one of them."""
     refusal: str | None = None
     own_login: bool = False
     """The harness keeps the person's own vendor login; the route only moves the address."""

@@ -5,13 +5,12 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
+from omnigent.model_routes import RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
 )
 from omnigent.runner import harness_connection
-from omnigent.runner.harness_connection import SOURCE_ID, _Managed
 from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV, DeliveredConnection
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
@@ -38,8 +37,8 @@ def route_session(
     :param refusal: Why the key was refused.
     """
     launch_contributions.note_session_labels(session_id, routed_labels(family, connection_id))
-    launch_contributions._sessions[session_id].route = PreparedRoute(
-        SOURCE_ID, family, refusal=refusal, detail=_Managed(connection_id, delivered)
+    launch_contributions._sessions[session_id].route = harness_connection.connection_route(
+        family, connection_id, delivered, refusal
     )
 
 
