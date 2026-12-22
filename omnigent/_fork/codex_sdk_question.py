@@ -31,34 +31,3 @@ register(
         "reply to the app-server's user-input and unknown requests",
     )
 )
-
-
-def _ask_question_handler(original: Any, module: Any) -> Any:
-    # The runtime adapter installs its question bridge on executors with this attribute.
-    return None
-
-
-def _exposes_question_tool(original: Any, module: Any) -> Any:
-    return True
-
-
-register(
-    Patch(
-        _EXECUTOR,
-        "CodexExecutor._ask_question_handler",
-        _ask_question_handler,
-        None,
-        "receive the adapter's question-card bridge",
-        create=True,
-    )
-)
-register(
-    Patch(
-        _EXECUTOR,
-        "CodexExecutor.exposes_question_tool",
-        _exposes_question_tool,
-        None,
-        "append the question-tool instruction: every thread enables request_user_input",
-        create=True,
-    )
-)

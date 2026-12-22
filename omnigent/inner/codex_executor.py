@@ -5406,6 +5406,8 @@ def _default_app_session_factory(
 
 
 class CodexExecutor(Executor):
+    exposes_question_tool = True
+
     def __init__(
         self,
         *,
@@ -5704,6 +5706,7 @@ class CodexExecutor(Executor):
             # key accepts "live", "cached", or "disabled".
             self._codex_config_overrides.append('web_search="disabled"')
         self._tool_executor: CodexToolExecutor | None = None
+        self._ask_question_handler: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
         self._session_states: dict[str, _CodexSessionState] = {}
         self._app_session_factory: _AppSessionFactory
         if app_session_factory is not None:

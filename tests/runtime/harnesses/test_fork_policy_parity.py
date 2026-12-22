@@ -69,12 +69,11 @@ async def test_a_codex_turn_gets_the_question_card_and_its_instruction(
         yield TurnComplete(response="ok")
 
     monkeypatch.setattr(CodexExecutor, "run_turn", run_turn)
-    executor = CodexExecutor.__new__(CodexExecutor)
+    executor = CodexExecutor(codex_path="codex")
     adapter = ExecutorAdapter(executor_factory=lambda: executor)
     ctx = TurnContext("resp_question", asyncio.Queue(), asyncio.Event())
     request = CreateResponseRequest(model="agent", input="hi", instructions="Be brief.")
     await adapter.run_turn(request, ctx)
 
     assert executor._ask_question_handler == adapter._stable_ask_question_handler
-    assert CodexExecutor._ask_question_handler is None
     assert prompts == [f"Be brief.\n\n{QUESTION_TOOL_INSTRUCTION}"]

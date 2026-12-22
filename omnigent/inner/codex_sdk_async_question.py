@@ -20,6 +20,7 @@ from omnigent.inner.codex_sdk_question import build_question_input, build_user_i
 
 if TYPE_CHECKING:
     from omnigent.harnesses.codex_native.async_question import CodexAsyncQuestion
+    from omnigent.inner.codex_executor import _CodexAppServerSession
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class AsyncQuestions:
         replies = await asyncio.gather(*tasks)
         return [reply for reply in replies if reply]
 
-    async def next_turn(self, session: Any, turn: object = None) -> str | None:
+    async def next_turn(self, session: _CodexAppServerSession, turn: object = None) -> str | None:
         """Send the answers to Codex as a follow-up turn of *session*'s thread.
 
         :param session: The app-server session whose turn is done.
