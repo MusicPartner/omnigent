@@ -818,8 +818,29 @@ async def test_a_plan_exit_that_offers_only_autopilot_may_move_there(
     await ex._respond_to_agent_request(
         {"method": "session/request_permission", "id": 8, "params": params}
     )
+    ex._note_config_options([{"id": "mode", "currentValue": f"{MODE_URL}autopilot"}])
+    # Later turns go on in autopilot, also after one in which the CLI reported nothing.
+    for text in ("go on", "switch to autopilot"):
+        assert type((await turn(ex, text))[-1]).__name__ == "TurnComplete"
+
+
+@pytest.mark.parametrize("reported", [(), ("autopilot", "agent")])
+async def test_the_next_prompt_bars_autopilot_again_unless_the_session_is_in_it(
+    copilot, monkeypatch: pytest.MonkeyPatch, reported: tuple[str, ...]
+) -> None:
+    """The person rejected the exit, so nothing was reported, or the CLI left autopilot again."""
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    ex, _ = copilot("allow-all")
+    await turn(ex, "hello")
+    params = {"options": plan_exit_params()["options"][:1]}
+    await ex._respond_to_agent_request(
+        {"method": "session/request_permission", "id": 8, "params": params}
+    )
+    for mode in reported:
+        ex._note_config_options([{"id": "mode", "currentValue": f"{MODE_URL}{mode}"}])
     events = await turn(ex, "switch to autopilot")
-    assert type(events[-1]).__name__ == "TurnComplete"
+    assert [type(e).__name__ for e in events] == ["ExecutorError"]
+    assert "changed the modes" in events[0].message
 
 
 async def test_a_slash_turn_without_a_report_asks_the_mode_once(

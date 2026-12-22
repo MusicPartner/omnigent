@@ -203,6 +203,7 @@ def wrap_rpc(original: Callable) -> Callable:
     async def rpc(self: Any, method: str, params: dict, *args: Any, **kwargs: Any) -> dict:
         if method == "session/new":
             self._copilot_bars_autopilot = False
+            self._copilot_last_mode = None
         reply = await original(self, method, params, *args, **kwargs)
         if method != "session/new" or "error" in reply or not (mode := applied(self)):
             return reply
@@ -230,6 +231,17 @@ class ModeCommandRefused(Exception):
 
 class AutopilotReported(HookUnavailableError):
     """The CLI reported autopilot in a session that was not given it."""
+
+
+def _bar_autopilot(executor: Any) -> None:
+    """Bar autopilot again at a prompt, unless the session moved on to it.
+
+    A plan exit that offers nothing else lifts the bar, also when the person rejects it.
+    """
+    if execution_mode() not in (None, "autopilot") and (
+        getattr(executor, "_copilot_last_mode", None) != f"{_ACP_MODE_PREFIX}autopilot"
+    ):
+        executor._copilot_bars_autopilot = True
 
 
 def _refuse_autopilot(executor: Any) -> None:
@@ -261,6 +273,7 @@ def wrap_send(original: Callable) -> Callable:
                 raise ModeCommandRefused
             # A report between turns can be noted where its refusal is only logged.
             _refuse_autopilot(self)
+            _bar_autopilot(self)
             self._copilot_slash_turn = starts_with_slash(text)
             # Only a report made after this command shows where the CLI is now.
             self._copilot_mode_value = None
@@ -278,6 +291,8 @@ def note_mode(executor: Any, options: list) -> None:
     for option in options:
         if isinstance(option, dict) and option.get("id") == "mode":
             executor._copilot_mode_value = option.get("currentValue")
+            # Kept over prompts, unlike the value above.
+            executor._copilot_last_mode = option.get("currentValue")
     _refuse_autopilot(executor)
 
 
