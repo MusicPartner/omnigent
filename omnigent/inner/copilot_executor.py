@@ -763,6 +763,7 @@ class CopilotExecutor(Executor):
         reasoning_effort = _resolve_reasoning_effort(config)
         tools_fp = _tools_fingerprint(tools)
         state = self._session_states.setdefault(session_key, _CopilotSessionState())
+        self._sdk.start_turn(state)
 
         # System prompt, model, reasoning effort, and tool set are all fixed at
         # session creation, so a change to any of them means a fresh session

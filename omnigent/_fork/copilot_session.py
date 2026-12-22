@@ -63,7 +63,7 @@ class CopilotSdk:
         self._executor = executor
         self.permission_mode = os.environ.get("HARNESS_COPILOT_PERMISSION_MODE", "").strip()
         # The permission callback carries no session key, so a refusal is tracked per
-        # executor and reset when a prompt is sent.
+        # executor and reset at the start of each turn.
         self.approval_refused = False
         # Built-in calls already policy-checked by the hook or the permission request.
         self.evaluated_tool_calls = EvaluatedToolCalls()
@@ -73,6 +73,11 @@ class CopilotSdk:
             lambda: self._bridged_tool_names,
             self.evaluated_tool_calls,
         )
+
+    def start_turn(self, state: _CopilotSessionState) -> None:
+        """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
+        state.user_stopped = False
+        self.approval_refused = False
 
     def session_model(self, requested: str | None) -> str | None:
         """The model id the session's route takes for *requested*."""
@@ -243,7 +248,6 @@ class CopilotSdk:
         attachments: list[Attachment],
     ) -> Awaitable[object]:
         """Send *prompt*, bounded only by the runtime's absolute turn ceiling."""
-        self.approval_refused = False
         ceiling_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S
         timeout_s = (ceiling_s if ceiling_s > 0 else _NO_CEILING_S) + _SEND_TIMEOUT_MARGIN_S
         if attachments:

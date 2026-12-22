@@ -182,6 +182,7 @@ async def _run_aborted_turn(
         state.session.send_and_wait = send_and_wait
 
     monkeypatch.setattr(ex, "_ensure_session", ensure)
+    ex._sdk.approval_refused = before_abort == "refuse-earlier-turn"
     with caplog.at_level(logging.INFO, logger="omnigent.inner.copilot_executor"):
         _ = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
     return [r for r in caplog.records if "copilot-sdk turn" in r.getMessage()]
@@ -196,10 +197,11 @@ async def test_user_abort_is_logged_at_info_without_traceback(
     assert record.exc_info is None
 
 
+@pytest.mark.parametrize("before_abort", [None, "refuse-earlier-turn"])
 async def test_unexplained_abort_is_still_logged_as_an_error(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, before_abort: str | None
 ) -> None:
-    (record,) = await _run_aborted_turn(monkeypatch, caplog, None)
+    (record,) = await _run_aborted_turn(monkeypatch, caplog, before_abort)
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None
 
