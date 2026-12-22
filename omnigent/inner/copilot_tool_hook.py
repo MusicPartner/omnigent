@@ -64,21 +64,18 @@ def build_pre_tool_use_hook(
     """
 
     async def on_pre_tool_use(hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
-        evaluator = get_evaluator()
         tool_name = hook_input.get("toolName") if isinstance(hook_input, dict) else None
-        if evaluator is None or not isinstance(tool_name, str):
+        if not isinstance(tool_name, str) or tool_name in get_bridged_names():
             return None
         call_id = hook_input.get("toolCallId")
-        if tool_name in get_bridged_names():
-            return None
         first_sight = not evaluated.seen(call_id)
-        name, arguments = hook_policy_input(tool_name, hook_input.get("toolArgs"))
         decision = await evaluate_tool_call(
-            evaluator,
+            get_evaluator(),
             evaluated,
             call_id,
-            PolicyToolCall(name, arguments),
+            PolicyToolCall(*hook_policy_input(tool_name, hook_input.get("toolArgs"))),
             hook_input.get("workingDirectory"),
+            "copilot",
         )
         if first_sight and decision.action == "ask":
             # Copilot then sends a permission request, which shows the approval card;
