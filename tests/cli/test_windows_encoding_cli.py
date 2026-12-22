@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import sys
 import threading
@@ -218,3 +219,51 @@ def test_secret_files_are_owner_only_and_fail_closed(
         accounts_secret.load_or_generate_cookie_secret(tmp_path / "other")
     with pytest.raises(OSError, match="owner-only"):
         accounts_secret.load_or_generate_cookie_secret(data_dir)
+
+
+@windows_only
+@pytest.mark.parametrize("obstacle", [None, "read-only", "held open", "no access lists"])
+def test_restricting_a_shared_cookie_secret_warns_once_or_fails_clearly(
+    obstacle: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from omnigent import windows_auth_tokens, windows_file_locks
+    from omnigent.server import accounts_secret
+
+    monkeypatch.delenv("OMNIGENT_ACCOUNTS_COOKIE_SECRET", raising=False)
+    monkeypatch.setattr(windows_file_locks, "_REPLACE_ATTEMPTS", 1)
+    cookie = "0123456789abcdef" * 4
+    cookie_file = tmp_path / "accounts-cookie-secret"
+    cookie_file.write_text(f"{cookie}\n", encoding="utf-8")
+    caplog.set_level("WARNING")
+
+    if obstacle is None:
+        for _ in range(2):
+            assert accounts_secret.load_or_generate_cookie_secret(tmp_path) == cookie
+        [warning] = caplog.messages
+        assert str(cookie_file) in warning
+        assert "replace" in warning
+        assert cookie not in caplog.text
+        return
+
+    class NoAccessLists:
+        def write_file(self, path: Path, data: bytes) -> None:
+            raise OSError("access lists are not supported")
+
+    if obstacle == "read-only":
+        cookie_file.chmod(0o444)
+    if obstacle == "no access lists":
+        monkeypatch.setattr(windows_auth_tokens, "_owner_acl", NoAccessLists)
+    with (
+        cookie_file.open("rb") if obstacle == "held open" else contextlib.nullcontext(),
+        pytest.raises(OSError, match="owner-only") as failure,
+    ):
+        accounts_secret.load_or_generate_cookie_secret(tmp_path)
+    cookie_file.chmod(0o644)
+    assert str(cookie_file) in str(failure.value)
+    assert "OMNIGENT_ACCOUNTS_COOKIE_SECRET" in str(failure.value)
+    assert cookie not in str(failure.value) + caplog.text
+    assert [path.name for path in tmp_path.iterdir()] == [cookie_file.name]
+    assert cookie_file.read_text(encoding="utf-8").strip() == cookie

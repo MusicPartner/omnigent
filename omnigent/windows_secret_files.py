@@ -34,6 +34,18 @@ def wrap_write_secrets_file(
     return write_secrets_file
 
 
+def _restrict_cookie_secret(path: Path, secret: str) -> None:
+    """Rewrite the same secret owner-only, or raise an error that names the way out."""
+    try:
+        write_private_bytes_file(path, secret.encode("utf-8") + b"\n", what="the cookie secret")
+    except OSError as exc:
+        raise OSError(
+            f"Could not store the cookie secret with owner-only access: {path}. Other accounts "
+            "may be able to read it. Make the file writable, close programs that hold it open, "
+            "or set OMNIGENT_ACCOUNTS_COOKIE_SECRET instead."
+        ) from exc
+
+
 def wrap_cookie_secret(module: Any, original: Callable[..., str]) -> Callable[..., str]:
     """Keep the cookie secret in an owner-only file on Windows, including one already there."""
 
@@ -51,8 +63,13 @@ def wrap_cookie_secret(module: Any, original: Callable[..., str]) -> Callable[..
                 try:
                     _owner_acl().verify(path, directory=False)
                 except OSError:
-                    payload = existing.encode("utf-8") + b"\n"
-                    write_private_bytes_file(path, payload, what="the cookie secret")
+                    _restrict_cookie_secret(path, existing)
+                    module.logger.warning(
+                        "accounts: other accounts may have been able to read the cookie secret "
+                        "in %s; it is now owner-only. If that folder was shared, replace the "
+                        "secret: delete the file and restart (everyone signs in again).",
+                        path,
+                    )
                 return existing
         fresh = secrets.token_hex(32)
         write_private_bytes_file(path, fresh.encode("ascii") + b"\n", what="the cookie secret")
