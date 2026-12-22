@@ -191,6 +191,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_fork_no_public_docs.py',
     'tests/test_fork_patch_concurrency.py',
     'tests/test_fork_loop_guard_polling.py',
+    'tests/test_fork_claude_usage.py',
     'tests/test_fork_harness_startup_copilot.py',
     'tests/test_fork_harness_startup_p80.py',
     'tests/test_fork_copilot_inventory.py',

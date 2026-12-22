@@ -77,6 +77,7 @@ _TOPICS = (
     "omnigent._fork.mux_proxies",
     "omnigent._fork.credentials_fail_closed",
     "omnigent._fork.outbound_privacy",
+    "omnigent._fork.claude_usage",
     "omnigent._fork.pii_categories",
     "omnigent._fork.windows_copilot_gateway",
     "omnigent._fork.acp_launch_settings",
