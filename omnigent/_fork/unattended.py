@@ -256,13 +256,29 @@ def _modes_off() -> bool:
         return True
 
 
+def _labels_with_flag_off(labels: Mapping[str, str]) -> dict[str, str]:
+    """*labels* without allow-all and autopilot, the modes the flag has to be on for.
+
+    Manual, assisted and plan stay: the agent's own mode can be looser than the one chosen.
+    """
+    kept = {key: value for key, value in labels.items() if key not in (MODE, EXECUTION)}
+    plan = labels.get(EXECUTION) == "plan"
+    if labels.get(MODE) in REVIEW_MODES:
+        kept[MODE] = labels[MODE]
+    elif plan:
+        kept[MODE] = REVIEW_MODES[0]
+    if plan:
+        kept[EXECUTION] = "plan"
+    return kept
+
+
 def wrap_session_init_payload(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Start a runner session in the default modes once the flag is off."""
+    """Start a runner session without the loose modes once the flag is off."""
 
     @functools.wraps(original)
     def build(conversation: Conversation, **kwargs: Any) -> Any:
         if {MODE, EXECUTION} & conversation.labels.keys() and _modes_off():
-            labels = {k: v for k, v in conversation.labels.items() if k not in (MODE, EXECUTION)}
+            labels = _labels_with_flag_off(conversation.labels)
             conversation = dataclasses.replace(conversation, labels=labels)
         return original(conversation, **kwargs)
 
@@ -324,12 +340,13 @@ def gate_wait(labels: Mapping[str, str]) -> float | None:
     """
     from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS
 
+    if labels.get(LABEL) not in COPILOT:
+        return None
+    if _modes_off():
+        labels = _labels_with_flag_off(labels)
     mode = labels.get(MODE)
-    if (
-        labels.get(LABEL) not in COPILOT
-        or mode not in PERMISSION_MODES
-        or (mode == "manual" and labels.get(EXECUTION) not in ("plan", "autopilot"))
-        or _modes_off()
+    if mode not in PERMISSION_MODES or (
+        mode == "manual" and labels.get(EXECUTION) not in ("plan", "autopilot")
     ):
         return None
     return GATE_REVIEW_SECONDS - 60

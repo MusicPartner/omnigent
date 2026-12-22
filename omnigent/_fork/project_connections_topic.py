@@ -78,7 +78,7 @@ register(
 def _session_init_payload(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_launch, unattended
 
-    # Also drops the Copilot mode labels while that feature is off.
+    # Also drops the loose Copilot modes while that feature is off.
     return unattended.wrap_session_init_payload(
         project_connection_launch.wrap_session_init_payload(original, module)
     )

@@ -485,9 +485,25 @@ async def test_execution_mode_is_refused_outside_copilot(
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize(
+    "chosen,kept",
+    [
+        (("allow-all", None), (None, None)),
+        (("allow-all", "autopilot"), (None, None)),
+        # A plan still holds the agent back, so it stays, without the blanket approval.
+        (("allow-all", "plan"), ("manual", "plan")),
+        (("manual", None), ("manual", None)),
+        (("manual", "autopilot"), ("manual", None)),
+        (("assisted", "agent"), ("assisted", None)),
+        (("assisted", "plan"), ("assisted", "plan")),
+    ],
+)
 @pytest.mark.parametrize("enabled", [True, False])
-def test_runner_start_drops_the_modes_once_the_flag_is_off(
-    monkeypatch: pytest.MonkeyPatch, enabled: bool
+def test_runner_start_keeps_only_the_strict_modes_once_the_flag_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    chosen: tuple[str, str | None],
+    kept: tuple[str | None, str | None],
 ) -> None:
     """Through the installed patch chain and the real init-payload builder."""
     from omnigent._fork import patches
@@ -501,7 +517,12 @@ def test_runner_start_drops_the_modes_once_the_flag_is_off(
 
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
     monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
-    labels = {LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan", "keep": "me"}
+
+    def labelled(mode: str | None, execution: str | None) -> dict[str, str]:
+        modes = {LABEL: "copilot", MODE: mode, EXECUTION: execution, "keep": "me"}
+        return {key: value for key, value in modes.items() if value}
+
+    labels = labelled(*chosen)
     session = Conversation(
         id="conv_1",
         created_at=1,
@@ -512,8 +533,8 @@ def test_runner_start_drops_the_modes_once_the_flag_is_off(
     )
     payload = build_runner_session_init_payload(session, server_version="1.0")
     sent = payload[SESSION_INIT_PAYLOAD_KEY]["snapshot"]["labels"]
-    assert sent == (labels if enabled else {LABEL: "copilot", "keep": "me"})
-    assert session.labels == labels
+    assert sent == labelled(*(chosen if enabled else kept))
+    assert session.labels == labelled(*chosen)
 
 
 def test_a_failing_flag_provider_reads_as_off(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -640,7 +661,11 @@ async def test_only_a_stream_of_a_person_counts_as_a_person_watching(
         ({LABEL: "claude-sdk", MODE: "assisted"}, True, None),
         ({LABEL: "claude-native"}, True, None),
         ({}, True, None),
-        ({LABEL: "copilot", MODE: "assisted"}, False, None),
+        # With the flag off a session keeps its strict modes, and so the gate they need.
+        ({LABEL: "copilot", MODE: "assisted"}, False, 780),
+        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan"}, False, 780),
+        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "agent"}, False, None),
+        ({LABEL: "copilot", MODE: "manual", EXECUTION: "autopilot"}, False, None),
     ],
 )
 def test_a_card_is_bounded_by_the_gate_that_guards_the_session(
