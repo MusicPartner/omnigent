@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import subprocess
-from types import SimpleNamespace
+from collections.abc import Callable
+from types import ModuleType, SimpleNamespace
 from typing import Any, NamedTuple
 
 import pytest
@@ -128,3 +129,32 @@ def test_bridge_dir_in_short_form_is_under_its_long_form_root(
     target = bridge._absolute_syntactic_path(bridge.Path(short_root) / "session")
 
     assert bridge._trusted_parent_for_bridge_dir(target) == root.parent
+
+
+@pytest.mark.parametrize(("windows", "program"), [(True, "psmux"), (False, "tmux")])
+@pytest.mark.parametrize(
+    "drive",
+    [
+        lambda bridge: bridge._run_tmux("sock", "send-keys", "-t", "main", "Enter"),
+        lambda bridge: bridge._capture_pane("sock", "main"),
+        lambda bridge: bridge._claude_pane_state("sock", "main"),
+        lambda bridge: bridge._usable_composer_height("sock", "main").__enter__(),
+    ],
+    ids=["send", "capture", "pane-state", "composer-height"],
+)
+def test_bridge_spawns_the_host_multiplexer(
+    monkeypatch: pytest.MonkeyPatch,
+    drive: Callable[[ModuleType], object],
+    windows: bool,
+    program: str,
+) -> None:
+    import omnigent.cli  # noqa: F401  (installs the fork patches)
+    from omnigent.harnesses.claude_native import bridge
+
+    calls = _capture_run(monkeypatch)
+    monkeypatch.setattr(native_mux, "psmux_on_path", lambda: None)
+    monkeypatch.setattr(bridge, "IS_WINDOWS", windows)
+
+    drive(bridge)
+
+    assert [cmd[:3] for cmd, _ in calls] == [[program, "-S", "sock"]]
