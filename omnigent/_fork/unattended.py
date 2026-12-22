@@ -448,8 +448,8 @@ class _UnattendedDisposition:
             return None
         from omnigent.server.routes._sessions.helpers import session_stream
 
-        # A Copilot session with a person watching shows the card; only an unwatched one rejects.
-        if harness in COPILOT and _person_streams.get(session.id):
+        # A person who is watching gets the card; only an unwatched session rejects.
+        if _person_streams.get(session.id):
             return None
 
         reason = ask.reason or "Approval required"

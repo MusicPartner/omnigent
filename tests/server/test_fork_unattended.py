@@ -552,13 +552,24 @@ def test_outside_a_server_the_modes_are_kept(monkeypatch: pytest.MonkeyPatch) ->
     assert wrapped(dataclasses.make_dataclass("S", ["labels"])(labels)).labels == labels
 
 
-@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli", "claude-sdk"])
+@pytest.mark.parametrize(
+    "harness,mode",
+    [
+        ("claude-native", "auto"),
+        ("codex-native", "approve-for-me"),
+        ("claude-sdk", "assisted"),
+        ("codex", "assisted"),
+        ("copilot", "assisted"),
+        ("acp:copilot-cli", "assisted"),
+    ],
+)
 @pytest.mark.parametrize("watched", [True, False])
-async def test_only_copilot_asks_a_person_who_is_watching(
+async def test_a_person_who_is_watching_gets_the_card(
     policy_client: httpx.AsyncClient,
     policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     harness: str,
+    mode: str,
     watched: bool,
 ) -> None:
     client = policy_client
@@ -569,7 +580,7 @@ async def test_only_copilot_asks_a_person_who_is_watching(
         client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
     created = await client.post(
-        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "assisted"}
+        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": mode}
     )
     session_id = created.raise_for_status().json()["id"]
     path = f"/v1/sessions/{session_id}/policies"
@@ -591,7 +602,7 @@ async def test_only_copilot_asks_a_person_who_is_watching(
     await client.post(
         f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
     )
-    assert bool(gate.await_count) is (watched and harness in COPILOT)
+    assert bool(gate.await_count) is watched
 
 
 class _Stream:
@@ -889,7 +900,7 @@ def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.Monkey
         (
             {LABEL: "acp:example", MODE: "assisted"},
             True,
-            True,
+            False,
             "unanalysable",
             (
                 "Approval required Please rewrite the command in a checkable form.",
