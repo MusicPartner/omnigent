@@ -110,7 +110,6 @@ from omnigent.server.routes._oauth import (
     oauth_error,
 )
 from omnigent.server.routes.device_auth import DELEGATED_SCOPE, mint_delegated_token
-from omnigent.server.token_scopes import machine_scope_from_env
 from omnigent.stores.permission_store import PermissionStore
 
 _logger = logging.getLogger(__name__)
@@ -192,9 +191,6 @@ class MachineClientConfig:
         stored form, never the raw secret.
     :param sub: The machine principal the minted token acts as (``sub``).
     :param token_ttl_seconds: Minted access-token lifetime in seconds.
-    :param scope: Authority of the minted tokens: ``sessions`` (the delegated
-        allowlist) or ``connections`` (manage connections and project bindings
-        only; cannot run sessions).
     """
 
     client_id: str
@@ -252,7 +248,6 @@ class MachineClientConfig:
             secret_hash=secret_hash.lower(),
             sub=sub,
             token_ttl_seconds=_token_ttl_from_env(),
-            scope=machine_scope_from_env(DELEGATED_SCOPE),
         )
 
 
@@ -567,7 +562,7 @@ def create_client_credentials_handler(
                 "expires_in": config.token_ttl_seconds,
                 # RFC 6749 §5.1: REQUIRED when the granted scope differs from
                 # any the client asked for. A client-sent ``scope`` is ignored
-                # — this grant always issues its configured scope — so it always
+                # — this grant always issues DELEGATED_SCOPE — so it always
                 # differs and is always sent.
                 "scope": config.scope,
             },

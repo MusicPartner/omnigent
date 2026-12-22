@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 
 from starlette.requests import HTTPConnection
 
-from omnigent.server.token_scopes import CONNECTIONS_SCOPE, connections_scope_allows
+from omnigent.server.token_scopes import scope_allows
 
 logger = logging.getLogger(__name__)
 
@@ -225,8 +225,6 @@ def workspace_sharing_blocked(workspace: str | None) -> bool:
     """
     if not workspace:
         return False
-    # POSIX rules on every host: the runner's path shape is what matters, and
-    # Windows normpath would turn "/home/alice" into "\home\alice".
     path = posixpath.normpath(workspace)
     if path in _BLOCKED_WORKSPACE_ROOTS:
         return True
@@ -752,13 +750,7 @@ class UnifiedAuthProvider(AuthProvider):
             # first-party login grant carries no scope: its bearer is the
             # user's own CLI/host and the token renews the session JWT it
             # replaced, so it keeps that authority (revocable via ``grant_id``).
-            if scope == CONNECTIONS_SCOPE:
-                # Connection management only: no sessions, agents or hosts.
-                if not connections_scope_allows(
-                    getattr(request, "method", "GET"), request.url.path
-                ):
-                    return None
-            elif scope is not None and not delegated_path_allowed(request.url.path):
+            if scope is not None and not scope_allows(scope, request, delegated_path_allowed):
                 return None
             return user_id
 

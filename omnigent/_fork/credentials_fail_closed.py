@@ -1,7 +1,7 @@
 """Fail closed on credentials that are configured but empty or unreadable (all platforms).
 
-The checks live in :mod:`omnigent.runtime.strict_secrets`; the Windows spelling
-rules for child environments live in :mod:`omnigent.inner.secret_env`.
+The checks live in :mod:`omnigent.runtime.strict_secrets`. Each wraps one upstream
+callable and reads credentials only through upstream's resolvers.
 """
 
 # ruff: noqa: ARG001
@@ -43,18 +43,6 @@ def _spawn_env(harness: str) -> Any:
 
     factory.__qualname__ = f"_spawn_env_{harness}"
     return factory
-
-
-def _terminal_pane_environment(original: Any, module: Any) -> Any:
-    from omnigent.inner import secret_env
-
-    return secret_env.wrap_terminal_pane_environment(original)
-
-
-def _stdio_client(original: Any, module: Any) -> Any:
-    from omnigent.inner import secret_env
-
-    return secret_env.wrap_stdio_client(original)
 
 
 register(
@@ -99,24 +87,6 @@ for _harness, _builder, _fingerprint in (
             f"block a {_harness} spawn whose configured key is empty or cannot be read",
         )
     )
-register(
-    Patch(
-        "omnigent.inner.terminal",
-        "terminal_pane_environment",
-        _terminal_pane_environment,
-        "ad281d62296d6905",
-        "on Windows, unset and override every spelling of a pane's credential names",
-    )
-)
-register(
-    Patch(
-        "omnigent.tools.mcp",
-        "stdio_client",
-        _stdio_client,
-        "f7a05f63ab657fb3",
-        "on Windows, start a stdio MCP server with the spec's spelling of each env name",
-    )
-)
 registry.register(
     registry.CentralSetting(
         name="credentials_fail_closed",

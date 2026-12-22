@@ -205,6 +205,11 @@ def test_policy_parity_imports_nothing_of_the_copilot_harness() -> None:
     assert ("policy_parity", "copilot") not in _undeclared_edges()
 
 
+def test_secret_handling_imports_only_its_declared_dependencies() -> None:
+    """The fail-closed checks compose no other feature's wrapper."""
+    assert [target for source, target in _undeclared_edges() if source == "secrets"] == []
+
+
 def test_report_undeclared_cross_feature_imports() -> None:
     """Report only; each feature's edges become blocking once its dependencies are declared."""
     edges = _undeclared_edges()

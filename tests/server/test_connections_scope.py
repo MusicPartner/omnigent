@@ -13,6 +13,7 @@ from tests.server.test_client_credentials import (
     _CLIENT_SECRET,
     _COOKIE_SECRET,
     _MACHINE_SUB,
+    _clear,
     _client,
     _configure,
     _make_oidc_provider,
@@ -98,6 +99,15 @@ def test_the_auth_layer_refuses_a_connections_token_everywhere_else(
     assert provider._check_cookie(_request(method, path, _token(CONNECTIONS_SCOPE))) is None
 
 
+def test_a_websocket_handshake_is_judged_as_a_read() -> None:
+    provider = _make_oidc_provider()
+    token = _token(CONNECTIONS_SCOPE)
+    for path, user in (("/v1/projects/p1", _MACHINE_SUB), ("/v1/sessions/s1/stream", None)):
+        request = _req(path, bearer=token)
+        del request.method
+        assert provider._check_cookie(request) == user
+
+
 def test_a_sessions_token_keeps_its_wider_allowlist() -> None:
     provider = _make_oidc_provider()
     token = _token("sessions")
@@ -122,6 +132,9 @@ def test_config_refuses_an_unknown_scope(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("OMNIGENT_MACHINE_SCOPE", "admin")
     with pytest.raises(RuntimeError, match="OMNIGENT_MACHINE_SCOPE"):
         MachineClientConfig.from_env()
+    # With no machine client the grant is off and the scope is not read.
+    _clear(monkeypatch)
+    assert MachineClientConfig.from_env() is None
 
 
 def test_the_token_endpoint_mints_the_configured_scope(monkeypatch: pytest.MonkeyPatch) -> None:
