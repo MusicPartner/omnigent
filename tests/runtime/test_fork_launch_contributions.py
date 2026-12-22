@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from omnigent._fork import copilot_routes, outbound_privacy
+from omnigent._fork import copilot_modes, copilot_routes, outbound_privacy
 from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import EXECUTION, LABEL, MODE
 from omnigent.errors import OmnigentError
@@ -26,6 +26,7 @@ from omnigent.project_connections import (
 )
 from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV, DeliveredConnection
 from omnigent.runtime import launch_contributions as lc
+from omnigent.runtime.harnesses.process_manager import _build_harness_spawn_env
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -67,6 +68,8 @@ UPSTREAM_KEYS = {
     "HARNESS_COPILOT_PROVIDER_WIRE_API": "completions",
 }
 BUILT = {**UPSTREAM_KEYS, "PATH": "/bin", "HTTPS_PROXY": "http://repository.example.com"}
+# A Copilot worker the server did not enrol: blank, so the host's own value cannot enrol it.
+NOT_ENROLLED = {**BUILT, EXECUTION_ENV: ""}
 DELIVERED = DeliveredConnection(
     CID,
     "https://gateway.example.com/v1",
@@ -258,7 +261,7 @@ def test_a_routed_session_without_a_key_refuses_the_spawn_but_not_the_worker_sta
     )
     with pytest.raises(OmnigentError, match="declined"):
         _spawn("copilot")
-    assert worker_start_env("s1", "copilot", BUILT, {}) == BUILT
+    assert worker_start_env("s1", "copilot", BUILT, {}) == NOT_ENROLLED
 
 
 @pytest.mark.usefixtures("host_without_proxy")
@@ -266,7 +269,7 @@ def test_a_routed_session_whose_route_was_never_prepared_refuses_the_spawn() -> 
     lc.note_session_labels("s1", routed_labels("copilot", CID))
     with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
         _spawn("copilot")
-    assert worker_start_env("s1", "copilot", BUILT, {}) == BUILT
+    assert worker_start_env("s1", "copilot", BUILT, {}) == NOT_ENROLLED
 
 
 @pytest.mark.parametrize("harness", ["copilot", "acp"])
@@ -283,7 +286,7 @@ def test_the_review_label_sets_the_picker_mode_over_the_spawn_env(harness: str) 
         mode_key: "assisted",
         EXECUTION_ENV: "plan",
     }
-    assert worker_start_env("s1", harness, built, {}) == built
+    assert worker_start_env("s1", harness, built, {}) == {**built, EXECUTION_ENV: ""}
     assert worker_start_env("s1", "claude-sdk", built, labels) == built
     assert worker_start_env("s1", harness, None, labels) == {
         mode_key: "assisted",
@@ -294,7 +297,19 @@ def test_the_review_label_sets_the_picker_mode_over_the_spawn_env(harness: str) 
 
 def test_a_routed_label_set_alone_changes_no_worker_start_env() -> None:
     labels = {PROJECT_CONNECTION_LABEL_KEY: "copilot", MANAGED_CONNECTION_LABEL_KEY: CID}
-    assert worker_start_env("s1", "copilot", BUILT, labels) == BUILT
+    assert worker_start_env("s1", "copilot", BUILT, labels) == NOT_ENROLLED
+
+
+@pytest.mark.parametrize("harness", ["copilot", "acp"])
+@pytest.mark.parametrize("labels", [None, {}, {LABEL: "claude-sdk", MODE: "assisted"}])
+def test_the_hosts_environment_cannot_enrol_a_session_in_the_modes(
+    harness: str, labels: dict[str, str] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(EXECUTION_ENV, "autopilot")
+    worker = _build_harness_spawn_env(worker_start_env("s1", harness, None, labels))
+    monkeypatch.setenv(EXECUTION_ENV, worker[EXECUTION_ENV])
+    assert not copilot_modes.enrolled()
+    assert copilot_modes.applicable_permission("allow-all") is None
 
 
 # Agent-process and native stages. The expectations below are what the wrappers composed

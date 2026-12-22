@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 PERMISSION_MODES = ("manual", "assisted", "allow-all")
 EXECUTION_MODES = ("agent", "plan", "autopilot")
-# Set at spawn for a session enrolled in the modes; absent for every other session.
+# Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
 # Slash commands that change what a session may do; a turn must not start with one.
 MODE_COMMANDS = ("/permissions", "/allow-all", "/yolo", "/autopilot", "/add-dir", "/fleet")
