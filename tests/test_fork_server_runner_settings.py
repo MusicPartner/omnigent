@@ -257,25 +257,15 @@ async def _launch() -> dict[str, object]:
     return json.loads(encode_host_frame(_frame()))
 
 
-@pytest.mark.parametrize(
-    ("stored", "flags"),
-    [
-        ((), True),
-        ((WINDOW, registry.HOST_DECIDES, 250000), True),
-        (("outbound_privacy", registry.ENFORCED, True), False),
-    ],
-    ids=["no-rows", "host-decides", "enforced-but-its-flag-off"],
-)
-async def test_a_launch_with_nothing_enforced_runs_no_query(
-    stored: tuple[object, ...], flags: bool, database: str
+async def test_launches_share_one_query_until_the_cache_time_has_passed(
+    database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if stored:
-        _write(CentralSettingsStore(database), *stored)  # type: ignore[arg-type]
-    _server(database, flags=flags)
+    _server(database)
+    monkeypatch.setattr(central_settings_store, "CACHE_SECONDS", 30.0)
     with recorded_statements(database) as statements:
-        payload = await _launch()
-    assert statements == []
-    assert WINDOW not in payload and "outbound_privacy" not in payload
+        for _ in range(3):
+            assert WINDOW not in await _launch()
+    assert sum("SELECT" in statement for statement in statements) == 1
 
 
 async def test_a_launch_never_reads_the_database_on_the_event_loop(
@@ -311,9 +301,50 @@ async def test_enforcement_reaches_and_leaves_launches_without_a_restart(databas
     ):
         central.set_value(WINDOW, mode=mode, value=value, actor=None, require_admin=False)
         assert (await _launch()).get(WINDOW) == sent
-    # Another replica's change to an enforced value is read once the cached rows are stale.
-    _write(CentralSettingsStore(database), WINDOW, registry.HOST_DECIDES, 300000)
+    # Another server process's change is read once the cache time has passed.
+    other = CentralSettingsStore(database)
+    _write(other, WINDOW, registry.HOST_DECIDES, 300000)
     assert WINDOW not in await _launch()
+    _write(other, WINDOW, registry.ENFORCED, 350000)
+    assert (await _launch())[WINDOW] == 350000
+
+
+async def test_a_save_whose_read_back_failed_still_reaches_the_next_launch(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    central = _server(database)
+    monkeypatch.setattr(central_settings_store, "CACHE_SECONDS", 30.0)
+    assert WINDOW not in await _launch()
+
+    def locked(store: CentralSettingsStore) -> object:
+        raise OSError("database is locked")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(CentralSettingsStore, "_load", locked)
+        with pytest.raises(OSError, match="locked"):
+            central.set_value(
+                WINDOW, mode=registry.ENFORCED, value=250000, actor=None, require_admin=False
+            )
+    assert (await _launch())[WINDOW] == 250000
+
+
+async def test_a_first_read_overtaken_by_a_save_still_reaches_the_launch(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = CentralSettingsStore(database)
+    _write(store, WINDOW, registry.ENFORCED, 250000)
+    load = store._load
+
+    def overtaken_load() -> object:
+        rows = load()
+        monkeypatch.setattr(store, "_load", load)
+        _write(store, "acp_policy_all_tools", registry.ENFORCED, True)
+        return rows
+
+    monkeypatch.setattr(store, "_load", overtaken_load)
+    store.read_all()
+    assert WINDOW in (store.cached() or {})
+    assert "acp_policy_all_tools" in store.read_all()
 
 
 def test_a_read_overtaken_by_a_write_does_not_bring_back_the_old_rows(

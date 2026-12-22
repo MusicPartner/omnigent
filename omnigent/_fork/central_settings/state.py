@@ -195,21 +195,11 @@ class CentralSettings:
         return stored.value
 
     async def load_for_launch(self) -> None:
-        """Read the rows a launch frame needs, off the event loop, before it is encoded.
+        """Refresh the rows a launch frame needs, off the event loop, before it is encoded.
 
-        Nothing is read while nothing is enforced: a change saved by this process replaces
-        the rows at once. Rows that enforce a value are read again once the cache time passed.
+        The store queries only when its cache time has passed or a setting was saved.
         """
-        if self._store is None:
-            return
-        rows = self._store.cached()
-        if rows is None or any(
-            row.mode == ENFORCED
-            and name not in self._pins
-            and (setting := registry.setting_named(name)) is not None
-            and self.setting_enabled(setting)
-            for name, row in rows.items()
-        ):
+        if self._store is not None:
             await asyncio.to_thread(self._store.read_all)
 
     def host_values(self) -> dict[str, Any]:

@@ -113,6 +113,8 @@ class CentralSettingsStore:
             # A read overtaken by a write must not bring back the rows from before it.
             if writes == self._writes:
                 self._cached[workspace_id] = (self._clock(), loaded)
+            elif workspace_id not in self._cached:
+                self._cached[workspace_id] = (-math.inf, loaded)
         return loaded
 
     def cached(self) -> dict[str, StoredSetting] | None:

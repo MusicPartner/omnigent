@@ -8,8 +8,7 @@ Settings whose release feature is off are neither listed nor changeable. A chang
 once to connected hosts that advertise the capability; runners pick it up at their next launch.
 Central settings assume one server replica: only hosts connected to the replica that saved a
 change get it at once. Other replicas read it within the store's 30 s cache, and their hosts
-get it when they next connect. Their launches re-read only rows that enforce a value, so a
-replica that had none sees a first enforcement after another read there or a restart.
+get it when they next connect.
 """
 
 from __future__ import annotations
