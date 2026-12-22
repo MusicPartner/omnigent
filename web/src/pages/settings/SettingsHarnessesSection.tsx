@@ -59,12 +59,14 @@ import {
   HARNESS_DESCRIPTIONS,
   type HarnessCredentialActionName,
   type HarnessFixActionName,
-  harnessInventoryPage,
   HARNESSES_GRID_ENTRY,
-  harnessRowEntries,
   type FixOpener,
-  type HarnessRowEntries,
 } from "./search/catalog/harnesses";
+import {
+  harnessRowEntries,
+  type HarnessRowEntries,
+  rowInventoryPage,
+} from "./search/catalog/forkHarnessPages";
 import { SettingsItem } from "./search/SettingsItem";
 import {
   SettingsOverlayOwner,
@@ -780,11 +782,11 @@ function HarnessDetail({
       : null;
   const credential = expiredCredential ?? forkCopy ?? presentedCredential;
   const { detail, credential: credentialEntry } = Rows.useHarnessEntries(entry);
-  const credentialAction = (name?: HarnessCredentialActionName) => ({
+  const credentialAction = (name?: HarnessCredentialActionName | "signInSteps") => ({
     label:
       name === undefined
         ? credentialEntry.parts.credentialAction
-        : credentialEntry.nameAlternatives.credentialAction[name],
+        : credentialEntry.nameAlternatives.credentialAction[name]!,
     control: settingsControlProps(
       credentialEntry,
       "credentialAction",
@@ -879,7 +881,7 @@ function HarnessDetail({
     </div>
   ) : null;
   // The host inventory only covers these families' MCP servers, skills, and plugins.
-  const inventoryPage = harnessInventoryPage(entry.harness, detail);
+  const inventoryPage = rowInventoryPage(entry.harness, detail);
   if (host && inventoryPage && (status.ready || canFix)) {
     return (
       <SettingsItem entry={detail}>

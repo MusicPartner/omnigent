@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import type { Host } from "@/hooks/useHosts";
 
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
-import { harnessRowEntries, type HarnessRowEntries } from "./search/catalog/harnesses";
+import { harnessRowEntries, type HarnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
 import type { HarnessVersionView } from "@/lib/harnessReport";

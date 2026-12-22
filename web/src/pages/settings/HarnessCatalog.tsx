@@ -17,11 +17,11 @@ import {
   type HarnessSkillEntry,
   INVENTORY_COUNT_SEPARATOR,
   INVENTORY_KIND_LABELS,
-  hasMcpServerSwitch,
   isSkillPageHarness,
   SKILL_PAGE_FAMILIES,
   type SkillPageHarnessId,
 } from "./search/catalog/harnesses";
+import { hasMcpServerSwitch } from "./search/catalog/forkHarnessPages";
 import { settingsEntryById } from "./search/catalog";
 import { type SettingsEntry, settingsRevealer } from "./search/catalog/types";
 import { parseSettingsHash, settingsControlProps } from "./search/settingsControl";
