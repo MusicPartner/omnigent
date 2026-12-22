@@ -1,7 +1,5 @@
 """Registers the project connection patches: session creation and launch (leaves import lazily)."""
 
-# ruff: noqa: ARG001
-
 from __future__ import annotations
 
 from typing import Any
@@ -70,23 +68,6 @@ register(
         _run_copy_dropped_label_keys,
         "8b405896e9210c16",
         "a run copied from a source session drops the source's routing labels",
-    )
-)
-
-
-def _machine_client_config(original: Any, module: Any) -> Any:
-    from omnigent.server import token_scopes
-
-    return token_scopes.wrap_machine_config_from_env(original)
-
-
-register(
-    Patch(
-        "omnigent.server.routes.client_credentials",
-        "MachineClientConfig.from_env",
-        _machine_client_config,
-        "c506e788c2ce860b",
-        "a machine client may be limited to managing connections",
     )
 )
 

@@ -9,8 +9,6 @@ and the auth layer applies this check instead of the wider delegated allowlist.
 
 from __future__ import annotations
 
-import dataclasses
-import functools
 import os
 import re
 from collections.abc import Callable
@@ -18,8 +16,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from starlette.requests import HTTPConnection
-
-    from omnigent.server.routes.client_credentials import MachineClientConfig
 
 CONNECTIONS_SCOPE = "connections"
 MACHINE_SCOPE_ENV = "OMNIGENT_MACHINE_SCOPE"
@@ -43,24 +39,6 @@ def machine_scope_from_env(default_scope: str) -> str:
             f"{CONNECTIONS_SCOPE!r}"
         )
     return scope
-
-
-def wrap_machine_config_from_env(
-    original: Callable[[], MachineClientConfig | None],
-) -> Callable[[], MachineClientConfig | None]:
-    """Give the machine client the scope :data:`MACHINE_SCOPE_ENV` names.
-
-    Checked last and only for a configured client, so an unset grant never reads the variable.
-    """
-
-    @functools.wraps(original)
-    def from_env() -> MachineClientConfig | None:
-        config = original()
-        if config is None:
-            return None
-        return dataclasses.replace(config, scope=machine_scope_from_env(config.scope))
-
-    return from_env
 
 
 def scope_allows(
