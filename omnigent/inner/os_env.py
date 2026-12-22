@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO, TypeAlias, TypedDict, cast
 from urllib.parse import urlparse, urlunparse
 
-from omnigent._fork import confined_fs
+from omnigent._fork import confined_fs, patches
 from omnigent._platform import IS_WINDOWS, WINDOWS_ENV_PASSTHROUGH
 from omnigent.runner.identity import (
     EXECUTION_SOURCE_ENV_VAR,
@@ -1720,10 +1720,7 @@ def _handle_helper_request(
             if not max_bytes or max_bytes < 0:
                 return {"error": "A bounded regular-file read is unavailable"}
             try:
-                # O_NONBLOCK keeps a POSIX FIFO open from blocking; Windows has no such open.
-                descriptor = confined_fs.open_read(
-                    path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-                )
+                descriptor = confined_fs.open_read(path)
                 with os.fdopen(descriptor, "rb") as source:
                     if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                         return {"error": "Original content requires a regular file"}
@@ -1788,19 +1785,10 @@ def _handle_helper_request(
             return {"error": "recursive must be a boolean", "code": "invalid_path"}
         return _delete_impl(cwd, sandbox, raw_path, recursive=recursive)
 
-    if op in ("shell", "launch"):
+    if op == "shell":
         command = request.get("command")
-        argv = request.get("argv")
-        if op == "shell":
-            if not isinstance(command, str) or not command.strip():
-                return {"error": "command must be a non-empty string"}
-        elif (
-            not isinstance(argv, list)
-            or not argv
-            or not all(isinstance(arg, str) for arg in argv)
-            or not argv[0]
-        ):
-            return {"error": "argv must contain an executable and string arguments"}
+        if not isinstance(command, str) or not command.strip():
+            return {"error": "command must be a non-empty string"}
         timeout_raw = request.get("timeout", 120)
         timeout = timeout_raw if isinstance(timeout_raw, int) else 120
         if timeout < 1:
@@ -1814,15 +1802,8 @@ def _handle_helper_request(
             max_output_raw if isinstance(max_output_raw, int) else _MAX_TOOL_OUTPUT_CHARS,
             5_000_000,
         )
-        if op == "launch":
-            return _run_argv_impl(
-                argv=cast(list[str], argv),
-                timeout=timeout,
-                cwd=cwd,
-                max_output=max_output,
-            )
         return _shell_impl(
-            command=cast(str, command),
+            command=command,
             timeout=timeout,
             shell_path=shell_path,
             cwd=cwd,
@@ -2399,32 +2380,7 @@ def _shell_impl(
         ``stdout`` and ``stderr`` are each truncated to ``max_output``
         characters.
     """
-    return _run_argv_impl(
-        argv=_shell_argv(shell_path, command),
-        timeout=timeout,
-        cwd=cwd,
-        max_output=max_output,
-        shell_path=shell_path,
-    )
-
-
-def _run_argv_impl(
-    *,
-    argv: Sequence[str],
-    timeout: int,
-    cwd: Path,
-    max_output: int = _MAX_TOOL_OUTPUT_CHARS,
-    shell_path: str | None = None,
-) -> OpResult:
-    """Execute argv with the helper's cwd, environment, and output limits.
-
-    :param argv: Executable and arguments.
-    :param timeout: Maximum seconds before terminating the command.
-    :param cwd: Working directory for the command.
-    :param max_output: Maximum characters per output field.
-    :param shell_path: Shell identity for shell-command results.
-    :returns: The command result.
-    """
+    argv = _shell_argv(shell_path, command)
     try:
         completed = run_isolated(
             argv,
@@ -2453,8 +2409,7 @@ def _run_argv_impl(
             max_output=max_output,
         )
     except OSError as exc:
-        kind = "shell command" if shell_path is not None else "command"
-        return {"error": f"Failed to run {kind}: {exc}"}
+        return {"error": f"Failed to run shell command: {exc}"}
 
     return _shell_result(
         stdout=completed.stdout,
@@ -2515,7 +2470,7 @@ def _shell_result(
     exit_code: int | None,
     timed_out: bool,
     timeout: int,
-    shell_path: str | None,
+    shell_path: str,
     cwd: Path,
     max_output: int,
     stdout_omitted: int = 0,
@@ -2799,10 +2754,7 @@ def main(argv: list[str] | None = None) -> int:
     raise SystemExit(f"unknown os_env subcommand: {command}")
 
 
-from omnigent._fork import patches as _fork_patches  # noqa: E402
-
-_fork_patches.apply_main(sys.modules[__name__], "omnigent.inner.os_env")
-
+patches.apply_main(sys.modules[__name__], "omnigent.inner.os_env")
 
 if __name__ == "__main__":
     raise SystemExit(main())

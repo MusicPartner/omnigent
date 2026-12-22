@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from omnigent.inner.sandbox import ReachableRoot
 
 _IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+# O_NONBLOCK keeps opening a POSIX FIFO from blocking; Windows has no such flag.
+_NONBLOCKING_READ = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
 
 
 def stat(path: Path) -> os.stat_result:
@@ -69,7 +71,7 @@ def walk(start: str) -> Iterator[tuple[str, list[str], list[str]]]:
     return os.walk(start)
 
 
-def open_read(path: Path, posix_flags: int) -> int:
+def open_read(path: Path, posix_flags: int = _NONBLOCKING_READ) -> int:
     if IS_WINDOWS:
         from omnigent.windows_reparse import GENERIC_READ, open_resolved
 

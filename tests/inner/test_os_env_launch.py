@@ -70,6 +70,27 @@ def test_launch_helper_rejects_invalid_argv(tmp_path: Path, argv: object) -> Non
     assert "error" in result
 
 
+@pytest.mark.parametrize(
+    ("request_fields", "error"),
+    [
+        ({"op": "launch", "argv": ["no-such-program"]}, "Failed to run command: "),
+        ({"op": "launch", "argv": ["probe"], "timeout": 0}, "timeout must be >= 1"),
+        ({"op": "launch", "argv": ["probe"], "max_output": 0}, "max_output must be >= 1"),
+        ({"op": "shell", "command": "probe"}, "Failed to run shell command: "),
+    ],
+)
+def test_launch_shares_the_shell_limits_and_names_its_own_failure(
+    tmp_path: Path, request_fields: dict[str, object], error: str
+) -> None:
+    with patch("omnigent.inner.os_env.run_isolated", side_effect=FileNotFoundError("missing")):
+        result = _handle_helper_request(
+            request=request_fields, cwd=tmp_path, shell_path="cmd.exe", sandbox=_inactive_policy()
+        )
+
+    assert set(result) == {"error"}
+    assert result["error"].startswith(error)
+
+
 async def test_launch_command_routes_through_environment_helper(tmp_path: Path) -> None:
     os_env = create_os_environment(
         OSEnvSpec(type="caller_process", cwd=str(tmp_path), sandbox=OSEnvSandboxSpec(type="none"))
