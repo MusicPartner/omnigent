@@ -119,6 +119,11 @@ def test_an_empty_spec_api_key_is_refused(harness: str) -> None:
         build(_spec(harness, ApiKeyAuth(api_key=" ")))
 
 
+def test_an_empty_openai_agents_spec_api_key_is_refused() -> None:
+    with pytest.raises(OmnigentError, match=r"executor\.auth\.api_key"):
+        _build_openai_agents_sdk_spawn_env(_spec("openai-agents-sdk", ApiKeyAuth(api_key=" ")))
+
+
 @pytest.mark.parametrize("contents", [None, "invalid-secret-data", "[]", '{"stored-key": 42}'])
 @pytest.mark.parametrize(
     ("harness", "ref_field"), [("cursor", "api_key_ref"), ("copilot", "github_token_ref")]

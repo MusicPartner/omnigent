@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from mcp import StdioServerParameters
+from mcp.client import stdio as mcp_stdio
 
 from omnigent.inner import secret_env
 from omnigent.inner.secret_env import (
@@ -14,6 +15,7 @@ from omnigent.inner.secret_env import (
     set_env_values,
 )
 from omnigent.inner.terminal import terminal_pane_environment
+from omnigent.tools import mcp as mcp_tools
 
 
 def test_removal_takes_every_spelling_on_windows_and_only_the_exact_name_elsewhere() -> None:
@@ -88,3 +90,28 @@ def test_a_stdio_mcp_server_gets_the_spec_spelling_on_windows(
 
     assert seen[0].env == {"GITHUB_TOKEN": "ambient", "github_token": "spec"}
     assert seen[1].env == {"github_token": "spec"}
+
+
+async def test_the_mcp_client_starts_its_stdio_server_with_one_spelling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[dict[str, str]] = []
+
+    async def spawn(*, env: dict[str, str], **_: object) -> None:
+        started.append(env)
+        raise OSError("not started in this test")
+
+    monkeypatch.setattr(secret_env, "IS_WINDOWS", True)
+    monkeypatch.setattr(mcp_stdio, "_create_platform_compatible_process", spawn)
+    params = StdioServerParameters(
+        command="server", env={"EXAMPLE_TOKEN": "ambient", "example_token": "spec"}
+    )
+
+    with pytest.raises(OSError, match="not started"):
+        async with mcp_tools.stdio_client(params):
+            pass
+
+    [env] = started
+    assert {name: env[name] for name in env if name.upper() == "EXAMPLE_TOKEN"} == {
+        "example_token": "spec"
+    }

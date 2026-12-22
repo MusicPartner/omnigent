@@ -115,6 +115,15 @@ def test_a_sessions_token_keeps_its_wider_allowlist() -> None:
     assert provider._check_cookie(_request("GET", "/v1/managed-connections", token)) is None
 
 
+@pytest.mark.parametrize("scope", ["", "admin", "Connections"])
+def test_an_unknown_scope_gets_the_delegated_allowlist_and_no_more(scope: str) -> None:
+    provider = _make_oidc_provider()
+    token = _token(scope)
+    assert provider._check_cookie(_request("GET", "/v1/sessions", token)) == _MACHINE_SUB
+    for path in ("/v1/managed-connections", "/v1/projects", "/auth/users"):
+        assert provider._check_cookie(_request("GET", path, token)) is None
+
+
 def test_config_scope_defaults_to_sessions_and_accepts_connections(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
