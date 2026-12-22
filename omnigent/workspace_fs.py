@@ -213,11 +213,9 @@ def single_child_chain(directory: Path) -> list[str]:
         try:
             with os.scandir(current) as entries:
                 first = next(entries, None)
-                if first is None or next(entries, None) is not None:
+                if first is None or next(entries, None) is not None or first.is_junction():
                     break
                 if not is_utf8_encodable(first.name) or not first.is_dir(follow_symlinks=False):
-                    break
-                if first.is_junction():  # a link on Windows, as a symlink is
                     break
         except OSError:
             break
@@ -267,8 +265,8 @@ def read_repository_branches(root: Path, repositories: list[dict[str, str]]) -> 
 def _describe_entry(full: Path, name: str, rel: str) -> ListedEntry | None:
     """Describe one directory entry as the runner's ``list_dir`` does.
 
-    Lists broken symlinks as files with no size, rather than dropping them.
-    Windows junctions retain their directory type without following them.
+    Classifies it by its target's type (following a symlink) and lists a
+    broken symlink as a file with no size, rather than dropping it.
 
     :returns: The entry, or ``None`` when even ``lstat`` fails.
     """
@@ -545,7 +543,6 @@ class WorkspaceReader:
                 # A non-UTF-8 name comes back surrogate-escaped; no JSON or protobuf
                 # answer can carry it, so skip it rather than fail the listing.
                 continue
-            # Workspace paths use "/" on every host, as the leaf paths below do.
             child_rel = f"{validated}/{name}" if validated else name
             if after and child_rel <= after:
                 continue
