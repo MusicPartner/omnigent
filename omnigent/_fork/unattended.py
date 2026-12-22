@@ -220,6 +220,16 @@ register(
 )
 
 
+def reported_mode_labels() -> frozenset[str]:
+    """Labels a native harness reports its mode in; a policy writing one switches ASK answers.
+
+    Clients that mirror a terminal write them too, so only policy writes may refuse them.
+    """
+    from omnigent.server.scheduled.harness_settings import _REPORTED_PERMISSION_MODE_LABEL_KEYS
+
+    return frozenset(_REPORTED_PERMISSION_MODE_LABEL_KEYS.values())
+
+
 def _modes_off() -> bool:
     """Whether this server is running and has the Copilot modes turned off, read live."""
     from omnigent.server import feature_flags

@@ -177,6 +177,81 @@ async def test_clear_successor_drops_copied_review_labels(
     assert labels[CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY] == "b1"
 
 
+@pytest.mark.parametrize("key", [LABEL, MODE, EXECUTION])
+async def test_a_policy_cannot_write_a_review_label(db_uri: str, key: str) -> None:
+    """Neither a verdict's label write nor a label the agent's spec declares reaches the store."""
+    from omnigent._fork import patches
+    from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+
+    patches.install()
+    from omnigent.errors import OmnigentError
+    from omnigent.runtime.policies.builder import _seed_and_load_labels
+    from omnigent.runtime.policies.engine import PolicyEngine
+    from omnigent.spec.types import LabelDef
+
+    store = SqlAlchemyConversationStore(db_uri)
+    session = store.create_conversation()
+    engine = PolicyEngine(
+        policies=[],
+        label_defs={},
+        ask_timeout=30,
+        conversation_id=session.id,
+        initial_labels={},
+        conversation_store=store,
+    )
+    with pytest.raises(OmnigentError):
+        engine.apply_label_writes({key: "allow-all", "other": "1"})
+    with pytest.raises(OmnigentError):
+        _seed_and_load_labels(
+            conversation_id=session.id,
+            label_defs={key: LabelDef(initial="allow-all")},
+            conversation_store=store,
+        )
+    # The exemption for a /clear successor drops the label too; it never writes it.
+    engine.apply_label_writes({key: "allow-all", CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "b1"})
+    assert not {key, "other"} & store.get_conversation(session.id).labels.keys()
+
+
+@pytest.mark.parametrize(
+    "harness,key,automatic,manual",
+    [
+        ("claude-native", "omnigent.claude_native.permission_mode", "auto", "default"),
+        (
+            "codex-native",
+            "omnigent.codex_native.approval_mode",
+            "approve-for-me",
+            "ask-for-approval",
+        ),
+    ],
+)
+def test_the_reported_mode_labels_are_the_ones_that_switch_the_answer(
+    monkeypatch: pytest.MonkeyPatch, harness: str, key: str, automatic: str, manual: str
+) -> None:
+    from types import SimpleNamespace
+
+    from omnigent.runtime.tool_events import PolicyAsk
+
+    monkeypatch.setattr(helpers, "session_stream", Mock())
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    answers = [
+        unattended._UnattendedDisposition().disposition(
+            PolicyAsk(
+                SimpleNamespace(  # type: ignore[arg-type]
+                    id="conv_1", labels={LABEL: harness, key: mode}, terminal_launch_args=None
+                ),
+                flags,
+                "PowerShell",
+                "tool_call",
+                None,
+                None,
+            )
+        )
+        for mode in (automatic, manual)
+    ]
+    assert answers[0] is not None and answers[1] is None
+    assert key in unattended.reported_mode_labels()
+
+
 @pytest.mark.parametrize("harness", ["copilot", "claude-sdk", "codex", "acp:example"])
 async def test_refuse_unrestricted_modes(
     policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
