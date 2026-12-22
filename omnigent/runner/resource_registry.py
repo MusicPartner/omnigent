@@ -1065,20 +1065,9 @@ class SessionResourceRegistry:
         """
         self._set_session_status_memo(session_id, "running")
         self._note_terminal_status(session_id, "running", "runner_turn_start")
-        # A cold-started TUI reports idle before the message is pasted.
-        with contextlib.suppress(Exception):
-            from omnigent._fork import claude_native_turn_end as turn_end
-            from omnigent.harnesses.claude_native.bridge import (
-                bridge_dir_for_conversation_id,
-                read_transcript_path,
-            )
+        from omnigent._fork.windows_claude_bridge import note_turn_started
 
-            bridge_dir = bridge_dir_for_conversation_id(session_id)
-            turn_end.note_prompt_submitted(
-                str(bridge_dir),
-                read_transcript_path(bridge_dir),
-                cap=turn_end.ACCEPTED_PENDING_SECONDS,
-            )
+        note_turn_started(session_id)
 
     def note_external_session_status(self, session_id: str, status: str) -> None:
         """Record a terminal-observed external status for exit classification.
@@ -2004,59 +1993,6 @@ class SessionResourceRegistry:
                         extra={"session_id": session_id},
                     )
 
-        # An ``idle`` report between a tool result and the model's next request
-        # is held until the transcript shows the turn ended.
-        idle_hold: dict[str, float | int | None] = {"token": 0, "since": None}
-
-        def _hold_idle(
-            blocked_on: str | None,
-            observation: tuple[object, ...] | None,
-            *,
-            submit_only: bool = False,
-        ) -> bool:
-            from omnigent._fork.claude_native_turn_end import (
-                MAX_HOLD_SECONDS,
-                prompt_submit_pending,
-                should_hold_idle,
-            )
-            from omnigent.harnesses.claude_native.bridge import (
-                bridge_dir_for_conversation_id,
-                read_transcript_path,
-            )
-
-            now = time.monotonic()
-            since = idle_hold["since"]
-            if not self.session_turn_is_active(session_id) or (
-                since is not None and now - since >= MAX_HOLD_SECONDS
-            ):
-                idle_hold["since"] = None
-                return False
-            try:
-                bridge_dir = bridge_dir_for_conversation_id(session_id)
-                transcript = read_transcript_path(bridge_dir)
-                holding = (
-                    prompt_submit_pending(str(bridge_dir), transcript)
-                    if submit_only
-                    else should_hold_idle(transcript, submit_key=str(bridge_dir))
-                )
-            except Exception:  # noqa: BLE001 - unreadable evidence never holds the status
-                holding = False
-            if not holding:
-                idle_hold["since"] = None
-                return False
-            if since is None:
-                idle_hold["since"] = now
-            token = idle_hold["token"]
-
-            def recheck() -> None:
-                if idle_hold["token"] == token:
-                    _publish_status(
-                        "idle", blocked_on, record_activity=True, observation=observation
-                    )
-
-            loop.call_soon_threadsafe(loop.call_later, 0.5, recheck)
-            return True
-
         def _publish_status(
             status: str,
             blocked_on: str | None = None,
@@ -2069,14 +2005,8 @@ class SessionResourceRegistry:
         ) -> None:
             if status_publisher is None:
                 return
-            if status != "idle":
-                idle_hold["token"] = int(idle_hold["token"] or 0) + 1
-                idle_hold["since"] = None
-            elif (
-                replay_activity_epoch is None
-                and resource_role == CLAUDE_NATIVE_TERMINAL_ROLE
-                # A quiet pane before the first message is pasted is not an end of turn.
-                and _hold_idle(blocked_on, observation, submit_only=not record_activity)
+            if idle_hold.holds(
+                status, blocked_on, observation, record_activity, replay_activity_epoch
             ):
                 return
             if record_activity and observation is None:
@@ -2130,6 +2060,10 @@ class SessionResourceRegistry:
                 loop.call_soon_threadsafe(
                     _publish_status_if_current, status, blocked_on, None, observation
                 )
+
+        from omnigent._fork.windows_claude_bridge import ClaudeIdleHold
+
+        idle_hold = ClaudeIdleHold(self, session_id, loop, resource_role, _publish_status)
 
         def _publish_replayed_status(status: str, blocked_on: str | None) -> None:
             if status_poller is None:
