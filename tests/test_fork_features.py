@@ -210,6 +210,12 @@ def test_secret_handling_imports_only_its_declared_dependencies() -> None:
     assert [target for source, target in _undeclared_edges() if source == "secrets"] == []
 
 
+def test_claude_usage_is_its_own_feature_with_declared_dependencies() -> None:
+    """Its two settings register with the central settings framework."""
+    assert _owners("omnigent/_fork/claude_usage.py") == ("claude_usage",)
+    assert [target for source, target in _undeclared_edges() if source == "claude_usage"] == []
+
+
 def test_report_undeclared_cross_feature_imports() -> None:
     """Report only; each feature's edges become blocking once its dependencies are declared."""
     edges = _undeclared_edges()
