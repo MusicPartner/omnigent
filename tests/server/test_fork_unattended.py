@@ -177,18 +177,34 @@ async def test_clear_successor_drops_copied_review_labels(
     assert labels[CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY] == "b1"
 
 
+# What a copy that no person started keeps of each choice.
+UNATTENDED_COPIES = [
+    ("allow-all", "plan", set()),
+    ("assisted", "agent", set()),
+    ("manual", "plan", {LABEL, MODE, EXECUTION}),
+    ("manual", "autopilot", {LABEL, MODE}),
+]
+
+
+@pytest.mark.parametrize("mode,execution,kept", UNATTENDED_COPIES)
 @pytest.mark.parametrize("header", [None, RUNNER_TUNNEL_TOKEN_HEADER, ORCHESTRATION_SOURCE_HEADER])
 @pytest.mark.parametrize(
     "features", ["unattended_sessions", "unattended_sessions,project_connections"]
 )
-async def test_only_a_persons_copy_of_a_session_keeps_its_review_labels(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, header: str | None, features: str
+async def test_an_agents_copy_of_a_session_keeps_only_a_manual_choice(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    header: str | None,
+    features: str,
+    mode: str,
+    execution: str,
+    kept: set[str],
 ) -> None:
     policy_app.state.feature_flags = resolve_feature_flags({"OMNIGENT_FEATURES": features})
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": "copilot"}}
     )
-    body = {"agent_id": agent["id"], "permission_mode": "allow-all", "execution_mode": "plan"}
+    body = {"agent_id": agent["id"], "permission_mode": mode, "execution_mode": execution}
     source = (await policy_client.post("/v1/sessions", json=body)).raise_for_status().json()
     copy = await policy_client.post(
         f"/v1/sessions/{source['id']}/fork",
@@ -196,19 +212,24 @@ async def test_only_a_persons_copy_of_a_session_keeps_its_review_labels(
         headers={header: source["id"]} if header else {},
     )
     labels = copy.raise_for_status().json()["labels"]
-    chosen = {LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan"}
-    kept = {key: value for key, value in labels.items() if key in chosen}
-    assert kept == ({} if header else chosen)
+    chosen = {LABEL: "copilot", MODE: mode, EXECUTION: execution}
+    assert {key: value for key, value in labels.items() if key in chosen} == {
+        key: value for key, value in chosen.items() if key in kept or header is None
+    }
 
 
-def test_a_scheduled_run_does_not_copy_the_review_labels() -> None:
+@pytest.mark.parametrize("mode,execution,kept", UNATTENDED_COPIES)
+def test_a_scheduled_run_keeps_only_a_manual_choice(
+    mode: str, execution: str, kept: set[str]
+) -> None:
     from omnigent._fork import patches
 
     patches.install()
     from omnigent.server.scheduled import fire
 
-    labels = {LABEL: "copilot", MODE: "allow-all", EXECUTION: "autopilot"}
-    assert labels.keys() <= fire.run_copy_dropped_label_keys(labels, agent_changed=False)
+    labels = {LABEL: "copilot", MODE: mode, EXECUTION: execution}
+    dropped = fire.run_copy_dropped_label_keys(labels, agent_changed=False)
+    assert labels.keys() - dropped == kept
 
 
 @pytest.mark.parametrize("key", [LABEL, MODE, EXECUTION])
