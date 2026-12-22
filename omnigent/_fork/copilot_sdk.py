@@ -1,6 +1,6 @@
 """Copilot SDK 2 registrations: launch settings, permission decisions and child accounting.
 
-The session itself lives in :mod:`omnigent._fork.copilot_session`.
+The session itself lives in :mod:`omnigent.inner.copilot_sdk_session`.
 """
 
 from __future__ import annotations
@@ -202,7 +202,7 @@ register(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor.run_turn",
         _refuse_mode_commands,
-        "22c957eb37f49685",
+        "9e79809bafe6ee2d",
         "a turn cannot change the session's permission or execution mode",
     )
 )

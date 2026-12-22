@@ -80,10 +80,14 @@ _SEAMS: dict[str, Counter[str]] = {
     "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
-    # One typed collaborator holds the Copilot SDK 2 session; the turn loop translates events
-    # in one method, so the sub-agent events (W-478) leave it there.
-    "inner/copilot_executor.py": Counter(
-        {"omnigent._fork.copilot_children": 1, "omnigent._fork.copilot_session": 2}
+    # The Copilot SDK 2 session, a fork-owned collaborator of the executor; not an upstream file.
+    "inner/copilot_sdk_session.py": Counter(
+        {
+            "omnigent._fork.copilot_children": 1,
+            "omnigent._fork.copilot_modes": 1,
+            "omnigent._fork.copilot_routes": 2,
+            "omnigent._fork.copilot_sdk": 1,
+        }
     ),
     "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),
     # One seam for everything the fork adds to the app: state, routes and host events.

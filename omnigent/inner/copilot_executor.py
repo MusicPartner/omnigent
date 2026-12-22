@@ -76,13 +76,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
-from omnigent._fork import copilot_children, copilot_session
-from omnigent._fork.copilot_session import _with_byok_provider
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.model_routes import PreparedRoute
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
 
+from . import copilot_sdk_session
+from .copilot_sdk_session import _with_byok_provider
 from .datamodel import OSEnvSpec
 from .executor import (
     CompactionComplete,
@@ -559,9 +559,9 @@ class CopilotExecutor(Executor):
             None
         )
         # Installed by the runtime adapter; ``None`` leaves questions and forms off.
-        self._ask_question_handler: copilot_session.QuestionHandler | None = None
-        self._form_elicitation_handler: copilot_session.FormHandler | None = None
-        self._sdk = copilot_session.CopilotSdk(self)
+        self._ask_question_handler: copilot_sdk_session.AskQuestionHandler | None = None
+        self._form_elicitation_handler: copilot_sdk_session.FormElicitationHandler | None = None
+        self._sdk = copilot_sdk_session.CopilotSdk(self)
 
     def supports_streaming(self) -> bool:
         return True
@@ -797,7 +797,7 @@ class CopilotExecutor(Executor):
             return
 
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
-        attachments = copilot_session.image_attachments(messages, cold=is_first_turn)
+        attachments = copilot_sdk_session.image_attachments(messages, cold=is_first_turn)
         if not prompt and not attachments:
             yield TurnComplete(response=None)
             return
@@ -841,7 +841,7 @@ class CopilotExecutor(Executor):
         response_text = ""
         tool_calls = 0
         usage_acc: dict[str, int] = {}
-        children = copilot_children.ChildEvents()
+        children = self._sdk.child_events()
         usage_model: str | None = None
         turn_error: str | None = None
         # A tool call between two assistant text blocks means they are distinct

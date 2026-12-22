@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias
 
+from omnigent._fork.copilot_children import ChildEvents
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
@@ -38,9 +39,11 @@ logger = logging.getLogger("omnigent.inner.copilot_executor")
 
 # Shows an ``ask_user`` question as a web form; returns the input with ``answers``, or the
 # reason the question went unanswered.
-QuestionHandler: TypeAlias = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | str]]  # type: ignore[explicit-any]
+AskQuestionHandler: TypeAlias = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | str]]  # type: ignore[explicit-any]
 # Shows an MCP server's form elicitation as the web form.
-FormHandler: TypeAlias = "Callable[[str, ElicitationRequestParams], Awaitable[ElicitationResult]]"
+FormElicitationHandler: TypeAlias = (
+    "Callable[[str, ElicitationRequestParams], Awaitable[ElicitationResult]]"
+)
 
 # The runtime's per-turn watchdog ends a wedged turn and lets an active one run, so the SDK's
 # own bound is the runtime's absolute turn ceiling plus this margin.
@@ -253,6 +256,10 @@ class CopilotSdk:
         if attachments:
             return session.send_and_wait(prompt, attachments=attachments, timeout=timeout_s)
         return session.send_and_wait(prompt, timeout=timeout_s)
+
+    def child_events(self) -> ChildEvents:
+        """A tracker for the sub-agents of one turn."""
+        return ChildEvents()
 
     def stopped_by_user(self, state: _CopilotSessionState, exc: Exception) -> bool:
         """Whether *exc* is the abort a stop or a refused approval causes; logs it as such."""

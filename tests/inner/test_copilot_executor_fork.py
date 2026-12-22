@@ -9,8 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from omnigent._fork import copilot_session
-from omnigent.inner import copilot_executor
+from omnigent.inner import copilot_executor, copilot_sdk_session
 from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
 from omnigent.inner.copilot_provider import wrap_build_copilot_executor
 from omnigent.inner.executor import ExecutorConfig, ExecutorError, Message
@@ -237,7 +236,7 @@ async def test_send_bound_outlasts_an_overridden_turn_ceiling(
     finally:
         await executor.close()
 
-    assert timeouts == [expected_base + copilot_session._SEND_TIMEOUT_MARGIN_S]
+    assert timeouts == [expected_base + copilot_sdk_session._SEND_TIMEOUT_MARGIN_S]
 
 
 @pytest.mark.parametrize(
