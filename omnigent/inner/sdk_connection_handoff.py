@@ -20,10 +20,11 @@ import dataclasses
 import functools
 import json
 import os
-from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
+from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from omnigent.gateway_models import match_offered_model, offered_claude_name
 from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.secret_env import remove_env_names, set_env_values
 from omnigent.project_connections import ambient_credentials_to_strip
@@ -43,12 +44,22 @@ class SdkConnectionHandoff:
     :param env: Environment variables to set, e.g. ``{"ANTHROPIC_BASE_URL": "..."}``.
     :param settings_env: Claude's non-secret endpoint values to pin in ``--settings``.
     :param config_overrides: Codex ``-c`` overrides selecting the generated provider.
+    :param models: The connection's entries for the family; a Codex entry's ``id`` is the
+        name Codex sends.
     """
 
     family: str
     env: dict[str, str] = field(repr=False)
     settings_env: dict[str, str] = field(default_factory=dict)
     config_overrides: tuple[str, ...] = ()
+    models: tuple[dict[str, Any], ...] = ()
+
+    def model_name(self, requested: str) -> str | None:
+        """The connection's name for *requested*; ``None`` when it does not list the model."""
+        if self.family == "claude":
+            return offered_claude_name(self.models, requested)
+        entry = match_offered_model(self.models, requested)
+        return str(entry["id"]) if entry else None
 
 
 def handoff_env(
@@ -57,6 +68,7 @@ def handoff_env(
     *,
     settings_env: Mapping[str, str] | None = None,
     config_overrides: tuple[str, ...] = (),
+    models: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, str]:
     """The environment the runner gives an SDK harness for a managed connection.
 
@@ -64,12 +76,14 @@ def handoff_env(
     :param env: The variables the harness sets, including the key.
     :param settings_env: Claude's non-secret endpoint values to pin in ``--settings``.
     :param config_overrides: Codex ``-c`` overrides.
+    :param models: The connection's entries for the family, named as the harness sends them.
     """
     payload = {
         "family": family,
         "env": dict(env),
         "settings_env": dict(settings_env or {}),
         "config_overrides": list(config_overrides),
+        "models": [dict(model) for model in models],
     }
     return {HANDOFF_ENV: json.dumps(payload)}
 
@@ -96,6 +110,7 @@ def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | No
             env,
             dict(data.get("settings_env") or {}),
             tuple(str(o) for o in data.get("config_overrides") or ()),
+            tuple(dict(m) for m in data.get("models") or ()),
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         raise SdkConnectionError(
@@ -130,7 +145,7 @@ def wrap_build_claude_sdk_executor(original: Callable[[], Any]) -> Callable[[], 
             _pinned_settings_env.update(handoff.settings_env)
         executor = original()
         if handoff is not None:
-            executor.run_turn = _on_worker_model(executor.run_turn)
+            executor.run_turn = _on_connection_model(executor.run_turn, handoff)
         return executor
 
     return build
@@ -151,19 +166,21 @@ def wrap_claude_settings_payload(original: Callable[..., str | None]) -> Callabl
     return payload
 
 
-def _on_worker_model(run_turn: Callable[..., AsyncIterator[Any]]) -> Callable[..., Any]:
-    """Run every turn on the model the worker was started with.
+def _on_connection_model(
+    run_turn: Callable[..., AsyncIterator[Any]], handoff: SdkConnectionHandoff
+) -> Callable[..., Any]:
+    """Run every turn on the connection's name for its model.
 
-    That one has the connection's name. A turn repeats the session's pick as it was typed,
-    and the runner starts a new worker when a pick means another model.
+    A turn repeats the session's pick as it was typed, or names a model of its own, like a
+    background title. One the connection does not list runs on the worker's model.
     """
 
     @functools.wraps(run_turn)
     def run(
         messages: Any, tools: Any, system_prompt: str, config: ExecutorConfig | None = None
     ) -> AsyncIterator[Any]:
-        if config is not None:
-            config = dataclasses.replace(config, model=None)
+        if config is not None and config.model:
+            config = dataclasses.replace(config, model=handoff.model_name(config.model))
         return run_turn(messages, tools, system_prompt, config)
 
     return run
@@ -179,7 +196,7 @@ def wrap_build_codex_executor(original: Callable[[], Any]) -> Callable[[], Any]:
         if handoff is not None:
             _apply(executor._env, handoff)
             executor._codex_config_overrides.extend(handoff.config_overrides)
-            executor.run_turn = _on_worker_model(executor.run_turn)
+            executor.run_turn = _on_connection_model(executor.run_turn, handoff)
         return executor
 
     return build

@@ -71,7 +71,7 @@ _FAMILY_HARNESSES: dict[str, frozenset[str]] = {
     "codex": frozenset({"codex"}),
 }
 # What a setup default provider sets for each SDK harness. ``HARNESS_CODEX_MODEL_PROVIDER``
-# stays: it holds no credential and the handoff's own provider pin comes after it.
+# holds no credential, but the Codex executor ignores a turn's model while it is set.
 _SETUP_TRANSPORT_ENVS: dict[str, tuple[str, ...]] = {
     "copilot": (),  # the harness clears its own when it takes the route
     "claude": (
@@ -90,6 +90,7 @@ _SETUP_TRANSPORT_ENVS: dict[str, tuple[str, ...]] = {
         "HARNESS_CODEX_GATEWAY_AUTH_COMMAND",
         "HARNESS_CODEX_GATEWAY_AUTH_REFRESH_INTERVAL_MS",
         "HARNESS_CODEX_DATABRICKS_PROFILE",
+        "HARNESS_CODEX_MODEL_PROVIDER",
         "HARNESS_CODEX_SIGNER_PROVIDER",
         "HARNESS_CODEX_SIGNER_ENDPOINT",
         "HARNESS_CODEX_MODEL_EGRESS",
@@ -212,6 +213,7 @@ def _sdk_handoff(
     family: str, delivered: DeliveredConnection, requested: str | None
 ) -> tuple[dict[str, str], str | None]:
     """The Claude SDK or Codex SDK handoff, and the connection's name for the model."""
+    offered = models_for_family(delivered.models, family)
     if family == "claude":
         model = claude_model_for(delivered, requested)
         # The key stays out of the argv-visible settings. A virtual-key connection pins its
@@ -219,7 +221,7 @@ def _sdk_handoff(
         pinned = claude_settings_env(delivered)
         if delivered.subscription:
             pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
-        handoff = handoff_env("claude", claude_env(delivered), settings_env=pinned)
+        handoff = handoff_env("claude", claude_env(delivered), settings_env=pinned, models=offered)
     else:
         entry = codex_model_entry(delivered, requested)
         model = codex_model_name(delivered, entry) if entry else None
@@ -227,6 +229,7 @@ def _sdk_handoff(
             "codex",
             codex_env(delivered),
             config_overrides=tuple(codex_config_overrides(delivered, model_pick=requested)),
+            models=[{**m, "id": codex_model_name(delivered, m)} for m in offered],
         )
     return handoff, model
 
