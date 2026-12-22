@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import shutil
 import threading
+from collections.abc import Callable
+from typing import Any
 
 NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
 _ENV_LOCK = threading.Lock()
@@ -16,6 +19,18 @@ def path_only_cmd_argv(command: str) -> list[str]:
     For a command started in the workspace: cmd would otherwise run a file of that name there.
     """
     return [os.environ.get("COMSPEC") or "cmd.exe", "/c", f"set {NO_CWD_SEARCH}=1&&{command}"]
+
+
+def wrap_default_shell_argv(
+    original: Callable[[str], list[str]], module: Any
+) -> Callable[[str], list[str]]:
+    """Use :func:`path_only_cmd_argv` on Windows; every caller runs an auth command."""
+
+    @functools.wraps(original)
+    def default_shell_argv(command: str) -> list[str]:
+        return path_only_cmd_argv(command) if module.IS_WINDOWS else original(command)
+
+    return default_shell_argv
 
 
 def resolve_on_path(name: str) -> str | None:

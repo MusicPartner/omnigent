@@ -95,6 +95,12 @@ def _installed_shells(original: Any, module: Any) -> Any:
     return windows_shells.wrap_installed_interactive_shells(original)
 
 
+def _default_shell_argv(original: Any, module: Any) -> Any:
+    from omnigent import windows_exec
+
+    return windows_exec.wrap_default_shell_argv(original, module)
+
+
 def _provider_overrides(original: Any, module: Any) -> Any:
     from omnigent.inner import windows_codex_auth
 
@@ -165,6 +171,13 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _installed_shells,
         "f1ee2bb43e6b2f9f",
         "offer native Windows shells, not WSL bash",
+    ),
+    (
+        _PLATFORM,
+        "default_shell_argv",
+        _default_shell_argv,
+        "86f9adf1110c66ab",
+        "keep cmd from running a workspace program in place of an auth command",
     ),
     (
         _CODEX_EXECUTOR,
