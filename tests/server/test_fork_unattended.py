@@ -305,6 +305,81 @@ def test_only_a_persons_own_top_level_session_gets_review_labels(
     assert labels == ({LABEL: "copilot", MODE: "allow-all"} if enrolled else {})
 
 
+@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
+@pytest.mark.parametrize(
+    "spec_mode,chosen,accepted",
+    [
+        ("manual", "manual", True),
+        ("manual", "assisted", False),
+        ("manual", "allow-all", False),
+        ("auto", "assisted", False),
+        ("assisted", "manual", True),
+        ("assisted", "assisted", True),
+        ("assisted", "allow-all", False),
+        ("bypassPermissions", "manual", True),
+        ("bypassPermissions", "allow-all", True),
+    ],
+)
+async def test_a_choice_cannot_loosen_the_mode_the_copilot_agent_sets(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    harness: str,
+    spec_mode: str,
+    chosen: str,
+    accepted: bool,
+) -> None:
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    config = {"harness": harness, "permission_mode": spec_mode}
+    agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
+    response = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": chosen}
+    )
+    if accepted:
+        assert response.raise_for_status().json()["labels"][MODE] == chosen
+    else:
+        assert response.status_code == 400
+        assert f"This agent sets permission_mode '{spec_mode}'" in response.text
+
+
+@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
+async def test_naming_the_agents_own_harness_does_not_lift_its_mode(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
+) -> None:
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    config = {"harness": harness, "permission_mode": "manual"}
+    agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
+    response = await policy_client.post(
+        "/v1/sessions",
+        json={
+            "agent_id": agent["id"],
+            "harness_override": harness,
+            "permission_mode": "allow-all",
+        },
+    )
+    assert response.status_code == 400
+    assert "This agent sets permission_mode" in response.text
+
+
+async def test_the_agents_own_mode_limits_only_copilot(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI
+) -> None:
+    """Claude SDK keeps launching in its spec's mode; the choice only rejects policy asks."""
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    config = {"harness": "claude-sdk", "permission_mode": "default"}
+    agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
+    created = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "assisted"}
+    )
+    labels = created.raise_for_status().json()["labels"]
+    assert labels[MODE] == "assisted" and review_env(labels, "claude-sdk") == {}
+
+
 async def test_a_runner_request_still_cannot_skip_permission_checks(
     policy_client: httpx.AsyncClient, policy_app: FastAPI
 ) -> None:

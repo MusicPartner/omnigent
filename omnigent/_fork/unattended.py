@@ -35,6 +35,8 @@ MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
 # Manual and assisted review for every picker; allow-all and execution modes are Copilot only.
 REVIEW_MODES = ("manual", "assisted")
+# How much a Copilot mode runs without a person; any other spec value asks, like manual.
+_FREEDOM = {"assisted": 1, "allow-all": 2, "bypassPermissions": 2}
 
 
 def _has_review_picker(harness: str) -> bool:
@@ -119,6 +121,23 @@ def review_labels(
     return {}
 
 
+def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
+    """Refuse a mode that asks a person less than the Copilot agent's own ``permission_mode``."""
+    from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.server.routes._sessions.helpers import _spec_harness
+
+    own = spec.executor.config.get("permission_mode")
+    # A mode written for another harness says nothing about this one.
+    if not own or COPILOT.get(labels.get(LABEL, "")) != _spec_harness(spec):
+        return
+    if _FREEDOM.get(labels[MODE], 0) > _FREEDOM.get(str(own), 0):
+        raise OmnigentError(
+            f"This agent sets permission_mode {str(own)!r}; "
+            f"a session cannot loosen it to {labels[MODE]!r}",
+            code=ErrorCode.INVALID_INPUT,
+        )
+
+
 def create_labels(
     request: Request,
     body: SessionCreateInput,
@@ -156,6 +175,8 @@ def create_labels(
         # The refusals above hold for an agent's request too, but the choice is a person's.
         if request_from_agent(request):
             labels = {}
+        if spec is not None:
+            _keep_spec_mode(spec, labels)
     if body.execution_mode is not None and EXECUTION not in labels:
         raise OmnigentError(
             "execution_mode is not available for this session", code=ErrorCode.INVALID_INPUT
