@@ -276,8 +276,9 @@ registry.register(
         title="Claude client label",
         description=(
             "The app name Claude SDK sessions report to Anthropic. It is sent only when the "
-            "session runs on a Claude subscription login. Anthropic has not said whether "
-            "subscribers may set it, so test it on one host first."
+            "session runs on a Claude subscription login, and a label in Claude Code's own "
+            "settings wins over it. Anthropic has not said whether subscribers may set it, so "
+            "test it on one host first."
         ),
         value_type=LABEL,
         default_value="omnigent",

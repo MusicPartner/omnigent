@@ -373,7 +373,9 @@ describe("ForkCentralSettings", () => {
   it("words the timing note so it does not repeat the hosts line, and notes a stricter host", () => {
     mockSettings([listSetting, boolSetting({ stricter_locally: true })]);
     render(<ForkCentralSettings />);
-    expect(row("azure_devops_hosts").getByText("Takes effect in new sessions.")).toBeVisible();
+    expect(
+      row("azure_devops_hosts").getByText("Takes effect when a session starts or is resumed."),
+    ).toBeVisible();
     expect(row("outbound_privacy").getByText("Takes effect immediately.")).toBeVisible();
     expect(row("azure_devops_hosts").queryByText(/^Applies to/)).toBeNull();
     expect(
