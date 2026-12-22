@@ -215,6 +215,34 @@ async def test_route_authenticates_by_launch_token_and_names_the_session(world: 
             f"/v1/hosts/{H2}/credentials/managed_connections", params=params, headers=good
         )
         assert other_host.json() == {"connected": False}
+        # Another provider is no way to a managed key, and an oversized id is refused.
+        other = await c.get(f"/v1/hosts/{H1}/credentials/github", params=params, headers=good)
+        assert other.status_code == 404 and KEY not in other.text
+        for name, limit in (("connection", 64), ("session", 128)):
+            oversized = await c.get(path, params={**params, name: "a" * (limit + 1)}, headers=good)
+            assert oversized.status_code == 422 and KEY not in oversized.text
+
+
+async def test_a_failing_resolver_answers_not_connected_and_uncached(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(world.service, "session_binding", broken)
+    app = FastAPI()
+    app.state.managed_connections_store = world.service
+    app.state.feature_flags = resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"})
+    hosts = SimpleNamespace(resolve_launch_token=lambda *_: SimpleNamespace(user_id="alice"))
+    app.include_router(create_host_credentials_router(hosts), prefix="/v1")  # type: ignore[arg-type]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        answer = await c.get(
+            f"/v1/hosts/{H1}/credentials/managed_connections",
+            params={"connection": "0" * 32, "session": "1" * 32},
+            headers={"x-omnigent-host-token": "good"},
+        )
+    assert answer.status_code == 200 and answer.json() == {"connected": False}
+    assert answer.headers["cache-control"] == "no-store"
 
 
 async def test_a_slow_model_discovery_does_not_hold_back_the_credential_reply(

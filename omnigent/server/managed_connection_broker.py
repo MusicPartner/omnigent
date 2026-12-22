@@ -11,10 +11,15 @@ in another project, gets nothing.
 from __future__ import annotations
 
 import asyncio
+import functools
+from collections.abc import Awaitable, Callable
 from typing import Any
 
+from fastapi import Request
+
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
-from omnigent.managed_connections import ManagedConnections, attribution_headers
+from omnigent.managed_connections import STORE_PROVIDER, ManagedConnections, attribution_headers
+from omnigent.project_connections import connections_enabled
 
 #: Legacy timeout retained for callers that tune discovery. Delivery reads only stored data.
 _DISCOVERY_WAIT_S = 8.0
@@ -97,3 +102,28 @@ async def resolve_managed_connection(
         return payload
 
     return await asyncio.to_thread(read)
+
+
+def broker_only_resolver(
+    request: Request, connection_id: str | None, session_id: str | None
+) -> Callable[..., Awaitable[dict[str, Any] | None]] | None:
+    """The resolver of a provider only the credential broker serves, or ``None`` (a 404).
+
+    Managed connections are not in ``connection_providers()``: the app builder wires those
+    from an OAuth config and would replace the connections' store with ``None``.
+
+    :param request: The authenticated broker request; its path names the provider and the
+        host the launch token belongs to.
+    :param connection_id: The connection the host asks for.
+    :param session_id: The session it asks for.
+    :returns: The resolver bound to this host's request; ``None`` for another provider, or
+        while the ``project_connections`` feature is off.
+    """
+    if request.path_params["provider"] != STORE_PROVIDER or not connections_enabled(request):
+        return None
+    return functools.partial(
+        resolve_managed_connection,
+        connection_id=connection_id,
+        session_id=session_id,
+        host_id=request.path_params["host_id"],
+    )

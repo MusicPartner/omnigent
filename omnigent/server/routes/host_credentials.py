@@ -35,10 +35,8 @@ import logging
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
-from omnigent.managed_connections import STORE_PROVIDER as MANAGED_CONNECTIONS_PROVIDER
-from omnigent.project_connections import connections_enabled
 from omnigent.server.connections_registry import connection_providers
-from omnigent.server.managed_connection_broker import resolve_managed_connection
+from omnigent.server.managed_connection_broker import broker_only_resolver
 from omnigent.stores.host_store import HostStore
 
 _logger = logging.getLogger(__name__)
@@ -55,9 +53,6 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
         for provider in connection_providers()
         if provider.credential_resolver is not None
     }
-
-    # Server-managed gateway connections: the resolver reads ``?connection=<id>``.
-    resolvers.setdefault(MANAGED_CONNECTIONS_PROVIDER, resolve_managed_connection)
 
     router = APIRouter()
 
@@ -91,20 +86,13 @@ def create_host_credentials_router(host_store: HostStore) -> APIRouter:
         # Resolve provider only after auth so the endpoint reveals nothing to an
         # unauthenticated caller. A resolver with no configured store on this
         # server (or an unknown provider) is a 404 — nothing to vend.
-        resolver = resolvers.get(provider)
+        resolver = resolvers.get(provider) or broker_only_resolver(request, connection, session)
         store = getattr(request.app.state, f"{provider}_store", None)
         client = getattr(request.app.state, f"{provider}_client", None)
         if resolver is None or store is None:
             raise HTTPException(status_code=404, detail="unknown credential provider")
-        if provider == MANAGED_CONNECTIONS_PROVIDER and not connections_enabled(request):
-            raise HTTPException(status_code=404, detail="unknown credential provider")
         try:
-            extra = (
-                {"connection_id": connection, "session_id": session, "host_id": host_id}
-                if provider == MANAGED_CONNECTIONS_PROVIDER
-                else {}
-            )
-            payload = await resolver(managed.user_id, store=store, client=client, **extra)
+            payload = await resolver(managed.user_id, store=store, client=client)
         except Exception:  # a provider resolver fault must degrade, not 500
             _logger.warning("credential resolve failed for provider %r", provider, exc_info=True)
             return {"connected": False}
