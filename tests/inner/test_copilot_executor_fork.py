@@ -239,6 +239,27 @@ async def test_send_bound_outlasts_an_overridden_turn_ceiling(
     assert timeouts == [expected_base + copilot_sdk_session._SEND_TIMEOUT_MARGIN_S]
 
 
+async def test_the_cli_does_not_inherit_the_workers_own_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command that prints a static provider key contains the key."""
+    for name, value in {
+        "HARNESS_COPILOT_PROVIDER_BASE_URL": "https://llm.example.com",
+        "HARNESS_COPILOT_PROVIDER_AUTH_COMMAND": "printf %s fixture-key",
+        "HARNESS_COPILOT_GITHUB_TOKEN": "fixture-token",
+        "COPILOT_FIXTURE": "kept",
+    }.items():
+        monkeypatch.setenv(name, value)
+    state = _install_fake_copilot(monkeypatch, [[]])
+    executor = CopilotExecutor(github_token="fixture-token")
+    _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
+    await executor.close()
+    env = state["client_kwargs"][0]["runtime"]["env"]
+    assert not [name for name in env if name.upper().startswith("HARNESS_COPILOT_")]
+    assert not [name for name, value in env.items() if "fixture-key" in value]
+    assert env["COPILOT_FIXTURE"] == "kept"
+
+
 @pytest.mark.parametrize(
     ("model", "wire_model"),
     [("claude-sonnet-4-6", "claude-sonnet-4-6"), (None, None)],
