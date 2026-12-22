@@ -239,6 +239,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/inner/test_claude_windows.py',
     'tests/test_native_mux.py',
     'tests/test_mux_program_fork.py',
+    'tests/test_fork_confined_paths.py',
     'tests/test_fork_direct_imports.py',
     'tests/test_fork_features.py',
     'tests/test_fork_model_routes.py',
