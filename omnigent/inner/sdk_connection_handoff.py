@@ -30,6 +30,7 @@ from omnigent.inner.secret_env import remove_env_names, set_env_values
 from omnigent.project_connections import ambient_credentials_to_strip
 
 HANDOFF_ENV = "OMNIGENT_SDK_CONNECTION"
+_MODEL_ENV = {"claude": "HARNESS_CLAUDE_SDK_MODEL", "codex": "HARNESS_CODEX_MODEL"}
 
 
 class SdkConnectionError(RuntimeError):
@@ -91,6 +92,9 @@ def handoff_env(
 def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | None:
     """Read the handoff and remove it from *environ*; ``None`` when the session is not routed.
 
+    An empty model is removed too: the runner can only blank a variable the worker inherits,
+    and the Codex executor would send the empty name.
+
     :param environ: The harness process environment (``os.environ``).
     :raises SdkConnectionError: When the handoff is present but unreadable, so the
         session refuses to start rather than run on the host's own login.
@@ -105,6 +109,8 @@ def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | No
             isinstance(k, str) and isinstance(v, str) for k, v in env.items()
         ):
             raise ValueError(family)
+        if not environ.get(_MODEL_ENV[family]):
+            environ.pop(_MODEL_ENV[family], None)
         return SdkConnectionHandoff(
             family,
             env,
