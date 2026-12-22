@@ -188,7 +188,20 @@ def test_secret_files_are_owner_only_and_fail_closed(
     cookie = accounts_secret.load_or_generate_cookie_secret(data_dir)
     assert len(cookie) == 64
     assert accounts_secret.load_or_generate_cookie_secret(data_dir) == cookie
-    _WindowsOwnerAcl().verify(data_dir / "accounts-cookie-secret", directory=False)
+    cookie_file = data_dir / "accounts-cookie-secret"
+    _WindowsOwnerAcl().verify(cookie_file, directory=False)
+
+    def let_others_read() -> None:
+        """Replace the file with one every signed-in user can read and change."""
+        cookie_file.unlink()
+        cookie_file.write_text(f"{cookie}\n", encoding="utf-8")
+        grant = ["icacls", str(cookie_file), "/inheritance:r", "/grant", "*S-1-5-11:(M)"]
+        subprocess.run(grant, check=True, capture_output=True)
+
+    let_others_read()
+    assert accounts_secret.load_or_generate_cookie_secret(data_dir) == cookie
+    _WindowsOwnerAcl().verify(cookie_file, directory=False)
+    let_others_read()
 
     class FailingAcl:
         def create_directory(self, path: Path) -> None:
@@ -203,3 +216,5 @@ def test_secret_files_are_owner_only_and_fail_closed(
     assert onboarding_secrets._read_secrets_file() == {"anthropic": f"sk-{SWEDISH}"}
     with pytest.raises(OSError, match="owner-only"):
         accounts_secret.load_or_generate_cookie_secret(tmp_path / "other")
+    with pytest.raises(OSError, match="owner-only"):
+        accounts_secret.load_or_generate_cookie_secret(data_dir)
