@@ -6,6 +6,7 @@ import json
 import os
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +20,7 @@ from omnigent.errors import OmnigentError
 from omnigent.inner import sdk_connection_handoff
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.codex_executor import CodexExecutor
+from omnigent.inner.codex_harness import _codex_route
 from omnigent.inner.copilot_provider import KEY_ENV, PROVIDER_ENV, provider_from_env
 from omnigent.inner.executor import ExecutorConfig, TurnComplete
 from omnigent.inner.sdk_connection_handoff import (
@@ -33,6 +35,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
 )
 from omnigent.runner import app as runner_app
+from omnigent.runner.background_titles import background_title_model
 from omnigent.runner.identity import RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR
 from omnigent.runner.managed_connection_delivery import (
     DeliveredConnection,
@@ -246,6 +249,7 @@ async def _codex_turn_model(config: ExecutorConfig) -> str | None:
         lambda: CodexExecutor(
             codex_path="codex",
             model=os.environ["HARNESS_CODEX_MODEL"],
+            model_provider_override=_codex_route(os.environ).model_provider,
             app_session_factory=lambda **_kwargs: SimpleNamespace(run_turn=run_turn),
         )
     )
@@ -289,28 +293,62 @@ async def test_an_sdk_turn_asks_for_the_connections_name_of_the_picked_model(
     tmp_path: Path,
 ) -> None:
     isolate_claude_settings(monkeypatch, tmp_path)
-    monkeypatch.setattr(sdk_connection_handoff, "_pinned_settings_env", {})
-    delivered = replace(
+    route_session("s1", FAMILY_OF[harness], CID, _on_key(auth_mode))
+    turn = partial(_worker_turn_model, monkeypatch, harness)
+    # The first turn on a pick, then a switch: the runner starts a new worker for each model.
+    assert {pick: await turn(pick, pick) for pick in picks} == picks
+    # The last pick names the connection's default, so a worker without a pick is kept for it.
+    pick, served = list(picks.items())[-1]
+    assert await turn(None, pick) == served
+    assert await turn(None, None) == served
+    # A pick the connection does not list goes out as typed.
+    assert await turn("other", "other") == "other"
+
+
+def _on_key(auth_mode: str, *listed: dict[str, Any]) -> DeliveredConnection:
+    return replace(
         SDK_DELIVERED,
+        models=(*MODELS, *listed),
         auth_mode=auth_mode,
         openai_base_url="https://gateway.example.com/openai",
     )
-    route_session("s1", FAMILY_OF[harness], CID, delivered)
-    model_env = f"HARNESS_{harness.upper().replace('-', '_')}_MODEL"
+
+
+async def _worker_turn_model(
+    monkeypatch: pytest.MonkeyPatch, harness: str, pick: str | None, turn_pick: str | None
+) -> str | None:
+    """The model of a turn that names *turn_pick* in a worker that was started for *pick*."""
+    monkeypatch.setattr(sdk_connection_handoff, "_pinned_settings_env", {})
+    # A ChatGPT login as the host's Codex setup pins Codex's own provider.
+    built = {"HARNESS_CODEX_MODEL_PROVIDER": "openai"} if harness == "codex" else {}
+    if pick:
+        built[f"HARNESS_{harness.upper().replace('-', '_')}_MODEL"] = pick
+    environ = {**os.environ, **built, **harness_env("s1", harness, built)}
+    monkeypatch.setattr(os, "environ", environ)
     turn_model = _codex_turn_model if harness == "codex" else _claude_turn_model
+    return await turn_model(ExecutorConfig(model=turn_pick))
 
-    async def requested_model(pick: str | None, turn_pick: str | None) -> str | None:
-        """The model of a turn with *turn_pick* in a worker that was started for *pick*."""
-        environ = harness_env("s1", harness, {model_env: pick} if pick else {})
-        monkeypatch.setattr(os, "environ", {**os.environ, **environ})
-        return await turn_model(ExecutorConfig(model=turn_pick))
 
-    # The first turn on a pick, then a switch: the runner starts a new worker for each model.
-    assert {pick: await requested_model(pick, pick) for pick in picks} == picks
-    # The last pick names the connection's default, so a worker without a pick is kept for it.
-    pick, served = list(picks.items())[-1]
-    assert await requested_model(None, pick) == served
-    assert await requested_model(None, None) == served
+@pytest.mark.parametrize("auth_mode", ["virtual_key", "subscription_passthrough"])
+@pytest.mark.parametrize("harness", ["codex", "claude-sdk"])
+async def test_a_background_title_runs_on_its_own_cheap_model_when_the_connection_lists_it(
+    harness: str, auth_mode: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    isolate_claude_settings(monkeypatch, tmp_path)
+    title_model = background_title_model(harness)
+    assert title_model is not None
+    family = FAMILY_OF[harness]
+    listed = f"openai:{title_model}" if harness == "codex" else f"claude-{title_model}"
+    bare = harness == "codex" and auth_mode == "subscription_passthrough"
+    session_model = {"codex": "gpt-5", "claude-sdk": "claude-sonnet-gw"}[harness]
+
+    route_session("s1", family, CID, _on_key(auth_mode, {"id": listed, "harnesses": [family]}))
+    cheap = await _worker_turn_model(monkeypatch, harness, None, title_model)
+    assert cheap == (title_model if bare else listed)
+    # Not listed: the session's own model, which the connection serves.
+    unlisted = replace(_on_key(auth_mode), models=(MODELS[0], MODELS[2]))
+    route_session("s1", family, CID, unlisted)
+    assert await _worker_turn_model(monkeypatch, harness, None, title_model) == session_model
 
 
 async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None:
