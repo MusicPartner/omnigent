@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -181,15 +182,24 @@ async def test_the_key_reaches_only_the_app_servers_environment(
     built: list[tuple[dict[str, Any], Any]] = []
     session_id = "c3d5f7b9e1a2446dae8b6c4e2a3f5d7b"
     thread_id = "019e96aa-0be2-7343-8d3b-6f914d6093b3"
-    snapshot = {"external_session_id": thread_id, "labels": _MANAGED_LABELS}
+    snapshot = {
+        "external_session_id": thread_id,
+        "labels": _MANAGED_LABELS,
+        "model_override": "gpt-unlisted",
+    }
+    catalog = AsyncMock(return_value=None)
+    monkeypatch.setattr("omnigent.harnesses.codex_native.app_server.codex_launch_models", catalog)
 
     await _launch(session_id, snapshot, monkeypatch, built=built)
 
+    # The login's own model list has no say over the connection's models.
+    catalog.assert_not_awaited()
     ((arguments, server),) = built
     assert "lc-test-key" not in repr(arguments)
     overrides = arguments["extra_config_overrides"]
     pins = [entry for entry in overrides if entry.startswith("model_provider=")]
     # Codex keeps the last of a repeated override.
+    assert 'model="gpt-unlisted"' in overrides
     assert pins[-1] == f'model_provider="{CODEX_PROVIDER_ID}"'
     assert server.env[CODEX_KEY_ENV] == "lc-test-key"
     assert "OPENAI_API_KEY" not in server.env

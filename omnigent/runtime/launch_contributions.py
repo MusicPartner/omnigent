@@ -81,8 +81,6 @@ class LaunchContribution:
     """Native argv additions, appended in order."""
     model: str | None = None
     """Native launch model; the last contributor to name one wins."""
-    skip_catalog_validation: bool = False
-    """Transitional: the native launch does not check the model against a catalog."""
 
 
 @dataclass(frozen=True)
@@ -97,7 +95,6 @@ class NativeLaunchPlan:
     args: tuple[str, ...] = ()
     config_overrides: tuple[str, ...] = ()
     model: str | None = None
-    skip_catalog_validation: bool = False
 
 
 @dataclass(frozen=True)
@@ -226,7 +223,6 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
     args: list[str] = []
     overrides: list[str] = []
     model: str | None = None
-    skip_catalog_validation = False
     for contributor in launch_contributors():
         if request.stage not in contributor.stages:
             continue
@@ -240,10 +236,7 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
         args += contribution.args
         overrides += contribution.config_overrides
         model = contribution.model or model
-        skip_catalog_validation = skip_catalog_validation or contribution.skip_catalog_validation
-    return NativeLaunchPlan(
-        env, frozenset(unset), tuple(args), tuple(overrides), model, skip_catalog_validation
-    )
+    return NativeLaunchPlan(env, frozenset(unset), tuple(args), tuple(overrides), model)
 
 
 def compose_env(request: LaunchRequest) -> dict[str, str] | None:

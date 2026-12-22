@@ -215,8 +215,9 @@ async def test_route_authenticates_by_launch_token_and_names_the_session(world: 
             f"/v1/hosts/{H2}/credentials/managed_connections", params=params, headers=good
         )
         assert other_host.json() == {"connected": False}
-        # Another provider is no way to a managed key, and an oversized id is refused.
-        other = await c.get(f"/v1/hosts/{H1}/credentials/github", params=params, headers=good)
+        # Another provider with a store is no way to a managed key.
+        app.state.other_store = world.service
+        other = await c.get(f"/v1/hosts/{H1}/credentials/other", params=params, headers=good)
         assert other.status_code == 404 and KEY not in other.text
         for name, limit in (("connection", 64), ("session", 128)):
             oversized = await c.get(path, params={**params, name: "a" * (limit + 1)}, headers=good)

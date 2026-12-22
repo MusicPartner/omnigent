@@ -5817,6 +5817,7 @@ async def _auto_create_codex_terminal(
     from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
 
     codex_binding = binding_for_harness(load_runtime_inference_config(), "codex-native")
+    codex_binding = launch_config.plan.binding(codex_binding)
     from omnigent.inner.codex_executor import _find_codex_cli
 
     _codex_cli_path = _find_codex_cli()
@@ -5845,14 +5846,9 @@ async def _auto_create_codex_terminal(
     # Validate an explicit pick against the launch's model list. A Default launch on
     # codex's own login pins the account default, so a ``model =`` line copied from the
     # shared config never governs it. Profile shapes resolve their default when built.
-    # A managed connection's own models govern its pick, not Codex's login catalog.
-    if (
-        codex_binding is None
-        and not launch_config.plan.managed
-        and (
-            launch_config.model_override
-            or (_codex_launch.model is None and _codex_launch.profile is None)
-        )
+    if codex_binding is None and (
+        launch_config.model_override
+        or (_codex_launch.model is None and _codex_launch.profile is None)
     ):
         from omnigent.harnesses.codex_native.app_server import codex_launch_models
         from omnigent.models.codex_model_vocabulary import (
@@ -10426,8 +10422,7 @@ async def _auto_create_claude_terminal(
         launch_model = resolve_bound_model(
             inference_config, "claude-native", session_model_override or unpinned_launch_model
         )
-    requested_model = session_model_override or _claude_native_model_from_spec(agent_spec)
-    launch_model = await launch_metadata.plan.launch_model(launch_model, requested_model)
+    claude_binding = launch_metadata.plan.binding(claude_binding)
     timings.mark("launch_config")
     # A pick the provider cannot serve is dropped only once the fallback
     # terminal is actually up, so a failed launch never loses it.
@@ -10439,11 +10434,7 @@ async def _auto_create_claude_terminal(
     # Bound here so the vocabulary record below reads the same rows the
     # launch validated against, whether or not that validation ran.
     launch_catalog: list[dict[str, object]] | None = None
-    if (
-        claude_binding is None
-        and not launch_metadata.plan.managed
-        and (session_model_override or launch_model is None)
-    ):
+    if claude_binding is None and (session_model_override or launch_model is None):
         from omnigent.harnesses.claude_native.main import (
             claude_catalog_launch_spelling,
             claude_catalog_serves_model,
@@ -10583,12 +10574,13 @@ async def _auto_create_claude_terminal(
         and not claude_config.subscription_auth
         and not claude_config.env.get("CLAUDE_CODE_USE_BEDROCK")
         and not _serves_canonical_anthropic_ids(claude_config)
-        and not launch_metadata.plan.managed
         and launch_model
     ):
         from omnigent.models.claude_model_vocabulary import model_id_with_1m_marker
 
         launch_model = model_id_with_1m_marker(launch_model)
+    requested_model = session_model_override or _claude_native_model_from_spec(agent_spec)
+    launch_model = await launch_metadata.plan.launch_model(launch_model, requested_model)
     # Give an exact launch model (a Smart Routing pick is resolved before the
     # terminal exists) a spelling of its own in the picker, so a later
     # ``/model`` can return to it instead of stepping onto whatever the family

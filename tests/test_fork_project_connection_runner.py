@@ -135,6 +135,24 @@ async def test_claude_metadata_without_an_envelope_follows_the_server(
         assert metadata.terminal_launch_args == ["--verbose"]
 
 
+@pytest.mark.parametrize(("off", "routed"), [(True, False), (False, True)])
+async def test_the_runners_own_snapshot_read_plans_the_launch_from_its_labels(
+    off: bool, routed: bool
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/info":
+            return httpx.Response(200, json={"features": {"project_connections": not off}})
+        assert request.url.path == "/v1/sessions/s"
+        return httpx.Response(200, json={"labels": ROUTED})
+
+    async with httpx.AsyncClient(
+        base_url="https://x.example.com", transport=httpx.MockTransport(handler)
+    ) as client:
+        metadata = await orchestration._load_legacy_claude_launch_metadata(client, "s")
+    expected = {key: value for key, value in ROUTED.items() if key != "team"} if routed else {}
+    assert metadata.plan.routing == expected
+
+
 def test_the_runner_snapshot_paths_are_patched() -> None:
     for name in ("_fetch_native_launch_snapshot", "_load_legacy_claude_launch_metadata"):
         assert hasattr(getattr(orchestration, name), "__wrapped__"), name

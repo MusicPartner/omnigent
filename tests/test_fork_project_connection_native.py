@@ -20,6 +20,7 @@ from omnigent.harnesses.codex_native.app_server import (
     codex_session_meta_model_provider,
     native_codex_launch_pins_model_provider,
 )
+from omnigent.inference_config import HarnessInferenceBinding
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -194,15 +195,21 @@ async def test_a_routed_launch_without_the_pin_gets_no_terminal_env(fetched: lis
 async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settings(
     tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real auto-create path launches the managed key with its endpoint pinned."""
+    """The real auto-create path launches the managed key with its endpoint pinned.
+
+    The host's own gateway neither checks the picked model nor marks its context window.
+    """
     from unittest.mock import AsyncMock, Mock
 
     import httpx
 
     from omnigent.harnesses.claude_native import diagnostics
-    from omnigent.project_connections import (
-        MANAGED_CONNECTION_LABEL_KEY,
-        PROJECT_CONNECTION_LABEL_KEY,
+    from omnigent.harnesses.claude_native import main as claude_main
+    from omnigent.onboarding.provider_config import (
+        ANTHROPIC_FAMILY,
+        GATEWAY_KIND,
+        FamilyConfig,
+        ProviderEntry,
     )
     from omnigent.runner.native import orchestration
     from omnigent.runner.resource_registry import SessionResourceRegistry
@@ -216,6 +223,15 @@ async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settin
         return DeliveredConnection(connection_id, _GATEWAY, "key-1", _MODELS)
 
     monkeypatch.setattr(project_connection_native, "fetch_managed_connection", fetch)
+    catalog = AsyncMock(return_value=[{"id": "another-model"}])
+    monkeypatch.setattr(claude_main, "claude_launch_catalog", catalog)
+    host_gateway = claude_main._provider_config_for_native_claude(
+        ProviderEntry(
+            "host",
+            GATEWAY_KIND,
+            {ANTHROPIC_FAMILY: FamilyConfig("https://host.example.com", auth_command="mint")},
+        )
+    )
     monkeypatch.setattr("omnigent.inference_config.load_runtime_inference_config", dict)
     monkeypatch.setattr("omnigent.config.load_effective_config", dict)
     monkeypatch.setattr(orchestration, "resolve_cli_binary", lambda _: None)
@@ -227,6 +243,7 @@ async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settin
         created_at=0,
         updated_at=0,
         workspace=str(tmp_path),
+        model_override="claude-opus-4-8",
         labels={PROJECT_CONNECTION_LABEL_KEY: "claude", MANAGED_CONNECTION_LABEL_KEY: "conn-1"},
         terminal_launch_args=["--settings", str(_project_settings(tmp_path))],
     )
@@ -245,11 +262,14 @@ async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settin
                 snapshot=snapshot,
             ),
             auth_token_factory=lambda: None,
-            resolve_launch_config=AsyncMock(return_value=None),
+            resolve_launch_config=AsyncMock(return_value=host_gateway),
         )
 
     spec = registry.launch_required_terminal.await_args.kwargs["spec"]
     assert spec.env["ANTHROPIC_AUTH_TOKEN"] == "key-1"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in spec.env_unset
+    assert spec.args[spec.args.index("--model") + 1] == "claude-opus-4-8"
+    catalog.assert_not_awaited()
     (settings_path,) = _settings_values(list(spec.args))
     settings = json.loads(Path(settings_path).read_text(encoding="utf-8"))
     assert settings["env"]["ANTHROPIC_BASE_URL"] == _GATEWAY
@@ -325,6 +345,21 @@ def test_a_managed_codex_launch_records_and_resumes_on_the_managed_provider(
     # The rest of what upstream resolved stays.
     assert routed.config_overrides[1:] == resolved.config_overrides
     assert (routed.model, routed.profile) == (resolved.model, resolved.profile)
+
+
+@pytest.mark.parametrize("plan", [ClaudeLaunchPlan, CodexLaunchPlan])
+def test_a_managed_launch_is_bound_to_its_connection_without_an_allowlist(
+    plan: type[ClaudeLaunchPlan] | type[CodexLaunchPlan],
+) -> None:
+    host = HarnessInferenceBinding("host-provider", model_allowlist=("m",))
+
+    bound = plan("conv_1", _labels("claude", "conn-1")).binding(host)
+    assert bound is not None and bound is not host
+    assert bound.model_allowlist is None and bound.default_model is None
+    # A launch on the project's own login profile keeps the host's binding, if any.
+    for labels in (_labels("claude"), {}):
+        assert plan("conv_1", labels).binding(host) is host
+        assert plan("conv_1", labels).binding(None) is None
 
 
 async def test_a_launch_plan_never_prints_the_key(fetched: list[str]) -> None:

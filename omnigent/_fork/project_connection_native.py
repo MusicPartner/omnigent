@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent.inference_config import HarnessInferenceBinding
 from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -34,6 +35,7 @@ from omnigent.project_connections import (
     split_settings_args,
 )
 from omnigent.runner.managed_connection_delivery import (
+    BROKER_PROVIDER,
     CODEX_PROVIDER_ID,
     DeliveredConnection,
     claude_env,
@@ -76,6 +78,17 @@ class _ConnectionLaunchPlan:
         """Whether a managed connection serves this launch."""
         return MANAGED_CONNECTION_LABEL_KEY in self.routing
 
+    def binding(self, host: HarnessInferenceBinding | None) -> HarnessInferenceBinding | None:
+        """The model binding of this launch: the managed connection's, else *host*.
+
+        The connection's own list resolves the pick, so the catalog of the host's login
+        neither checks it nor supplies a default. There is no allowlist: an id the list
+        does not name reaches the gateway as it is.
+
+        :param host: The host's inference binding for the harness.
+        """
+        return HarnessInferenceBinding(BROKER_PROVIDER) if self.managed else host
+
     @property
     def _project_connection(self) -> str | None:
         return self.routing.get(PROJECT_CONNECTION_LABEL_KEY)
@@ -105,8 +118,6 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
 
     async def launch_model(self, upstream_model: str | None, requested: str | None) -> str | None:
         """Fetch a managed connection's key and return the model the launch runs.
-
-        A managed connection's own models govern the pick, not the host's catalog.
 
         :param upstream_model: The model upstream resolved, returned when unmanaged.
         :param requested: The session's pick, else the agent spec's model, or ``None``.

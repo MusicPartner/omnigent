@@ -519,7 +519,6 @@ def test_a_native_plan_folds_every_field_in_order() -> None:
                 config_overrides=("b=2",),
                 args=("--second",),
                 model="model-2",
-                skip_catalog_validation=True,
             ),
             native,
         )
@@ -535,7 +534,6 @@ def test_a_native_plan_folds_every_field_in_order() -> None:
         ("--first", "--second"),
         ("a=1", "b=2"),
         "model-2",
-        True,
     )
     assert built == {"GONE": "x", "KEEP": "y"}
 
