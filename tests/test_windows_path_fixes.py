@@ -15,7 +15,7 @@ import pytest
 
 from omnigent import windows_path_fixes as fixes
 from omnigent._fork import patches
-from omnigent.windows_exec import path_only_cmd_argv
+from omnigent.windows_exec import NO_CWD_SEARCH, path_only_cmd_argv
 
 patches.install()
 
@@ -177,10 +177,12 @@ def test_bridge_relay_tmpdir(
         assert _collect_tmpdirs(config) == [expected]
 
 
+_MINT_TOKEN_LINE = '"{0}" /s /c "{2}"'.format(*path_only_cmd_argv("mint-token"))
+
+
 def test_shell_argv_rewrite(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fixes, "IS_WINDOWS", True)
-    shell_argv = fixes._windows_shell_argv(["/bin/sh", "-c", "mint-token"])
-    assert shell_argv == path_only_cmd_argv("mint-token")
+    assert fixes._windows_shell_argv(["/bin/sh", "-c", "mint-token"]) == _MINT_TOKEN_LINE
     assert fixes._windows_shell_argv(["git", "status"]) == ["git", "status"]
     monkeypatch.setattr(fixes, "IS_WINDOWS", False)
     assert fixes._windows_shell_argv(["/bin/sh", "-c", "x"]) == ["/bin/sh", "-c", "x"]
@@ -200,7 +202,30 @@ def test_bedrock_auth_command_uses_windows_shell(monkeypatch: pytest.MonkeyPatch
     family = SimpleNamespace(api_key=None, auth_command="mint-token")
     entry = SimpleNamespace(name="bedrock", family=lambda _name: family)
     claude_main._bedrock_config_for_native_claude(entry)  # type: ignore[arg-type]
-    assert seen == [path_only_cmd_argv("mint-token")]
+    assert seen == [_MINT_TOKEN_LINE]
+
+
+@WINDOWS_ONLY
+def test_a_bedrock_auth_command_keeps_its_double_quotes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.harnesses.claude_native import main as claude_main
+
+    tool = tmp_path / "Program Files" / "get token.cmd"
+    tool.parent.mkdir()
+    tool.write_text("@echo minted-%~1\n", encoding="utf-8")
+    monkeypatch.delenv(NO_CWD_SEARCH, raising=False)
+    for command in (f'"{tool}" a', f'"{tool}" "a"', f'"{tool}" a | findstr "minted"'):
+        family = SimpleNamespace(
+            api_key=None,
+            auth_command=command,
+            base_url="https://api.example.test",
+            default_model="test-model",
+        )
+        entry = SimpleNamespace(name="bedrock", family=lambda _name, family=family: family)
+        config = claude_main._bedrock_config_for_native_claude(entry)  # type: ignore[arg-type]
+        assert config is not None, command
+        assert config.env["AWS_BEARER_TOKEN_BEDROCK"] == "minted-a"
 
 
 def test_git_fixed_configuration_uses_null_device() -> None:
