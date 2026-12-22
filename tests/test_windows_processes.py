@@ -18,8 +18,11 @@ from omnigent import _platform, windows_path_fixes
 from omnigent import windows_interactive_shells as windows_shells
 from omnigent.harnesses.codex_native import windows_bridge_lock
 from omnigent.harnesses.pi_native import auth_command as pi_auth_command
+from omnigent.harnesses.pi_native import credentials as pi_credentials
 from omnigent.harnesses.pi_native import windows_auth_command
 from omnigent.inner import codex_executor, pi_windows_auth, windows_codex_auth
+from omnigent.inner.qwen_executor import QwenExecutor
+from omnigent.models import model_catalog
 from omnigent.windows_exec import NO_CWD_SEARCH
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="runs Windows shells")
@@ -142,8 +145,36 @@ def _mint_for_bedrock(command: str) -> str:
     return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
 
 
+def _mint_for_model_listing(command: str) -> str:
+    provider = model_catalog.ResolvedModelProvider(kind="gateway", auth_command=command)
+    return model_catalog._resolve_bearer_token(provider)
+
+
+def _mint_for_pi_catalog(command: str) -> str:
+    return pi_credentials._run_auth_command(command) or ""
+
+
+def _mint_for_qwen(command: str) -> str:
+    executor = QwenExecutor(
+        qwen_path="qwen",
+        gateway_base_url="https://api.example.test/v1",
+        gateway_auth_command=command,
+    )
+    return asyncio.run(executor._resolve_gateway_env())["OPENAI_API_KEY"]
+
+
 @windows_only
-@pytest.mark.parametrize("mint", [_mint_in_runner, _mint_as_codex, _mint_for_bedrock])
+@pytest.mark.parametrize(
+    "mint",
+    [
+        _mint_in_runner,
+        _mint_as_codex,
+        _mint_for_bedrock,
+        _mint_for_model_listing,
+        _mint_for_pi_catalog,
+        _mint_for_qwen,
+    ],
+)
 def test_an_auth_command_ignores_a_program_in_the_workspace(
     mint: Callable[[str], str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -157,6 +188,12 @@ def test_an_auth_command_ignores_a_program_in_the_workspace(
     assert mint("get-token a").strip() == "installed-a"
     # An explicit relative path still names the workspace.
     assert mint(r".\get-token b").strip() == "workspace-b"
+
+
+def test_the_default_shell_argv_is_upstreams_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_platform, "IS_WINDOWS", False)
+    argv = _platform.default_shell_argv("mint-token")
+    assert argv[-2:] == ["-c", "mint-token"]
 
 
 @windows_only
