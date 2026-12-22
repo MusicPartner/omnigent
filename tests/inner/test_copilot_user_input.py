@@ -47,7 +47,7 @@ def _executor(
 async def test_choice_question_is_shown_as_a_single_select_form() -> None:
     executor, seen = _executor({"answers": {"Which fix?": "B"}})
 
-    response = await executor._on_user_input_request(_REQUEST, _INVOCATION)
+    response = await executor._sdk.on_user_input_request(_REQUEST, _INVOCATION)
 
     assert response == {"answer": "B", "wasFreeform": False}
     assert seen == [
@@ -66,7 +66,7 @@ async def test_choice_question_is_shown_as_a_single_select_form() -> None:
 async def test_an_answer_outside_the_choices_is_freeform() -> None:
     executor, _ = _executor({"answers": {"Which fix?": "neither"}})
 
-    response = await executor._on_user_input_request(_REQUEST, _INVOCATION)
+    response = await executor._sdk.on_user_input_request(_REQUEST, _INVOCATION)
 
     assert response == {"answer": "neither", "wasFreeform": True}
 
@@ -74,7 +74,7 @@ async def test_an_answer_outside_the_choices_is_freeform() -> None:
 async def test_a_dismissed_question_returns_the_reason_to_the_model() -> None:
     executor, _ = _executor("The user dismissed the question without answering.")
 
-    response = await executor._on_user_input_request(_REQUEST, _INVOCATION)
+    response = await executor._sdk.on_user_input_request(_REQUEST, _INVOCATION)
 
     assert response["answer"] == "The user dismissed the question without answering."
 
@@ -91,7 +91,7 @@ async def test_a_question_the_form_cannot_show_tells_the_model_to_ask_in_chat(
 ) -> None:
     executor, seen = _executor({"answers": {}})
 
-    response = await executor._on_user_input_request(request_, _INVOCATION)
+    response = await executor._sdk.on_user_input_request(request_, _INVOCATION)
 
     assert "normal chat message" in str(response["answer"])
     assert seen == []
@@ -100,7 +100,7 @@ async def test_a_question_the_form_cannot_show_tells_the_model_to_ask_in_chat(
 async def test_without_a_bridge_the_model_is_told_to_ask_in_chat() -> None:
     executor, _ = _executor(None)
 
-    response = await executor._on_user_input_request(_REQUEST, _INVOCATION)
+    response = await executor._sdk.on_user_input_request(_REQUEST, _INVOCATION)
 
     assert "normal chat message" in str(response["answer"])
 
@@ -150,7 +150,7 @@ async def test_an_mcp_form_elicitation_is_shown_as_the_form() -> None:
     executor = CopilotExecutor()
     executor._form_elicitation_handler = handler
 
-    response = await executor._on_elicitation_request(_ELICITATION_CONTEXT)
+    response = await executor._sdk.on_elicitation_request(_ELICITATION_CONTEXT)
 
     assert response == {"action": "accept", "content": {"choice": "Blue"}}
     ((elicitation_id, params),) = seen
@@ -166,7 +166,7 @@ async def test_a_url_elicitation_is_declined_without_showing_a_form() -> None:
     executor = CopilotExecutor()
     executor._form_elicitation_handler = _form_handler({"action": "accept"})
 
-    response = await executor._on_elicitation_request({**_ELICITATION_CONTEXT, "mode": "url"})
+    response = await executor._sdk.on_elicitation_request({**_ELICITATION_CONTEXT, "mode": "url"})
 
     assert response == {"action": "decline"}
 
@@ -179,8 +179,12 @@ async def test_an_elicitation_with_no_form_bridge_or_a_failing_form_is_cancelled
     failing_form = CopilotExecutor()
     failing_form._form_elicitation_handler = failing
 
-    assert await unbridged._on_elicitation_request(_ELICITATION_CONTEXT) == {"action": "cancel"}
-    assert await failing_form._on_elicitation_request(_ELICITATION_CONTEXT) == {"action": "cancel"}
+    assert await unbridged._sdk.on_elicitation_request(_ELICITATION_CONTEXT) == {
+        "action": "cancel"
+    }
+    assert await failing_form._sdk.on_elicitation_request(_ELICITATION_CONTEXT) == {
+        "action": "cancel"
+    }
 
 
 def _form_handler(result: dict[str, Any]) -> Callable[..., Awaitable[ElicitationResult]]:

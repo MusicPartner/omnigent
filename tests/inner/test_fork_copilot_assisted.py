@@ -65,7 +65,7 @@ async def test_denial_stops_both_paths(monkeypatch: pytest.MonkeyPatch, mode: st
     result = await executor._on_permission_request(request, {})
     assert result.kind == "reject"
     assert "review required" in result.feedback
-    output = await executor._pre_tool_use_hook(_hook_input("bash", {"command": "pwd"}), {})
+    output = await executor._sdk.pre_tool_use_hook(_hook_input("bash", {"command": "pwd"}), {})
     assert output == {"permissionDecision": "deny", "permissionDecisionReason": result.feedback}
     card.assert_not_awaited()
     assert len(evaluator.seen) == 1

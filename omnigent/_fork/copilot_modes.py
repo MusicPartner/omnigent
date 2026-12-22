@@ -173,7 +173,7 @@ def apply_session_options(
     cwd: str,
 ) -> None:
     """Add the permission mode and, when enrolled, plan exit and shared agent profiles."""
-    mode = applicable_permission(executor._permission_mode)
+    mode = applicable_permission(executor._sdk.permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
     execution = execution_mode()
@@ -208,7 +208,7 @@ async def verify_session_modes(executor: CopilotExecutor, session: Any) -> None:
     execution = execution_mode()
     if execution is None:
         return
-    requested = applicable_permission(executor._permission_mode)
+    requested = applicable_permission(executor._sdk.permission_mode)
     if requested:
         await _require_applied(session, requested)
     from copilot.rpc import ModeSetRequest

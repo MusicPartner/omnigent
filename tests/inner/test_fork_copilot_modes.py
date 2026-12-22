@@ -50,7 +50,7 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
 
 
 def holder(permission: str) -> SimpleNamespace:
-    return SimpleNamespace(_permission_mode=permission)
+    return SimpleNamespace(_sdk=SimpleNamespace(permission_mode=permission))
 
 
 @pytest.fixture

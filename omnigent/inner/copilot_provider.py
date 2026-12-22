@@ -3,9 +3,9 @@
 The runner hands a Copilot harness process its route in two environment variables:
 :data:`PROVIDER_ENV` (gateway URL, models and headers, JSON) and :data:`KEY_ENV` (the key).
 Upstream's ``HARNESS_COPILOT_PROVIDER_*`` transport carries neither the headers, the
-per-model facts nor a literal key, so this codec stays until the Copilot SDK 2 adapter
-decides what upstream's transport needs. :mod:`omnigent._fork.copilot_routes` turns the
-decoded route into the Copilot SDK provider and the Copilot CLI environment.
+per-model facts nor a literal key, so a managed route needs this codec.
+:mod:`omnigent._fork.copilot_routes` turns the decoded route into the Copilot SDK provider
+and the Copilot CLI environment.
 
 The key leaves the harness process environment as soon as it is read, so the Copilot CLI the
 SDK starts, and the commands its agent runs, do not inherit it.

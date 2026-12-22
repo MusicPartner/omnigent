@@ -42,7 +42,7 @@ async def test_session_registers_pre_tool_use_hook(monkeypatch: pytest.MonkeyPat
     executor = CopilotExecutor(github_token="fixture-token")
     _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
     hooks = state["create_kwargs"][0]["hooks"]
-    assert hooks == {"handlers": {"on_pre_tool_use": executor._pre_tool_use_hook}}
+    assert hooks == {"handlers": {"on_pre_tool_use": executor._sdk.pre_tool_use_hook}}
     await executor.close()
 
 
@@ -55,7 +55,9 @@ async def test_read_only_shell_call_reaches_policy_without_permission_request(
     evaluator = _recording_evaluator()
     executor._policy_evaluator = evaluator
 
-    output = await executor._pre_tool_use_hook(_hook_input("bash", {"command": "echo one"}), {})
+    output = await executor._sdk.pre_tool_use_hook(
+        _hook_input("bash", {"command": "echo one"}), {}
+    )
 
     assert output is None
     ((phase, ctx),) = evaluator.seen
@@ -71,7 +73,9 @@ async def test_policy_deny_blocks_call_with_reason(monkeypatch: pytest.MonkeyPat
     executor = CopilotExecutor(github_token="fixture-token")
     executor._policy_evaluator = _recording_evaluator("POLICY_ACTION_DENY", "limit reached")
 
-    output = await executor._pre_tool_use_hook(_hook_input("bash", {"command": "echo two"}), {})
+    output = await executor._sdk.pre_tool_use_hook(
+        _hook_input("bash", {"command": "echo two"}), {}
+    )
 
     assert output == {
         "permissionDecision": "deny",
@@ -95,7 +99,7 @@ async def test_call_seen_by_hook_then_permission_is_evaluated_once(
         return True
 
     executor._elicitation_handler = approve
-    await executor._pre_tool_use_hook(_hook_input("bash", {"command": "rm x"}, "call-7"), {})
+    await executor._sdk.pre_tool_use_hook(_hook_input("bash", {"command": "rm x"}, "call-7"), {})
     decision = await executor._on_permission_request(_shell_permission("rm x", "call-7"), {})
 
     assert decision.kind == "approve-once"
@@ -140,7 +144,7 @@ async def test_permission_mode_preserves_policy_decisions(
 
     executor._elicitation_handler = decline
     if hook_first:
-        await executor._pre_tool_use_hook(_hook_input("bash", {"command": "echo example"}), {})
+        await executor._sdk.pre_tool_use_hook(_hook_input("bash", {"command": "echo example"}), {})
     decision = await executor._on_permission_request(
         _shell_permission("echo example", "call-1"), {"managed_settings_enabled": managed}
     )
@@ -163,7 +167,7 @@ async def test_permission_first_then_hook_is_evaluated_once(
     executor._policy_evaluator = evaluator
 
     await executor._on_permission_request(_shell_permission("ls", "call-8"), {})
-    await executor._pre_tool_use_hook(_hook_input("bash", {"command": "ls"}, "call-8"), {})
+    await executor._sdk.pre_tool_use_hook(_hook_input("bash", {"command": "ls"}, "call-8"), {})
 
     assert len(evaluator.seen) == 1
     await executor.close()
@@ -177,7 +181,7 @@ async def test_distinct_calls_are_each_evaluated(monkeypatch: pytest.MonkeyPatch
     executor._policy_evaluator = evaluator
 
     for index in range(3):
-        await executor._pre_tool_use_hook(
+        await executor._sdk.pre_tool_use_hook(
             _hook_input("bash", {"command": "echo"}, f"call-{index}"), {}
         )
 
@@ -196,7 +200,7 @@ async def test_bridged_tools_are_left_to_the_tool_executor(
     tools: Any = [{"name": "sys_echo", "description": "d", "parameters": {"type": "object"}}]
     _ = [event async for event in executor.run_turn([_user("hi")], tools, "")]
 
-    assert await executor._pre_tool_use_hook(_hook_input("sys_echo", {}), {}) is None
+    assert await executor._sdk.pre_tool_use_hook(_hook_input("sys_echo", {}), {}) is None
     assert [phase for phase, _ in evaluator.seen if phase == "PHASE_TOOL_CALL"] == []
     await executor.close()
 
@@ -211,7 +215,7 @@ async def test_windows_shell_call_is_named_powershell(monkeypatch: pytest.Monkey
     evaluator = _recording_evaluator()
     executor._policy_evaluator = evaluator
 
-    await executor._pre_tool_use_hook(_hook_input("powershell", {"command": "Get-Date"}), {})
+    await executor._sdk.pre_tool_use_hook(_hook_input("powershell", {"command": "Get-Date"}), {})
 
     assert evaluator.seen[0][1]["name"] == "PowerShell"
     assert evaluator.seen[0][1]["arguments"]["command"] == "Get-Date"
@@ -227,7 +231,7 @@ async def test_policy_check_failure_blocks_the_call(monkeypatch: pytest.MonkeyPa
         raise RuntimeError("boom")
 
     executor._policy_evaluator = broken
-    output = await executor._pre_tool_use_hook(_hook_input("bash", {"command": "ls"}), {})
+    output = await executor._sdk.pre_tool_use_hook(_hook_input("bash", {"command": "ls"}), {})
     assert output is not None and output["permissionDecision"] == "deny"
     await executor.close()
 
@@ -241,7 +245,9 @@ async def test_policy_ask_hands_the_call_to_copilots_permission_request(
     executor = CopilotExecutor(github_token="fixture-token")
     executor._policy_evaluator = _recording_evaluator("POLICY_ACTION_ASK", "approve shell")
 
-    output = await executor._pre_tool_use_hook(_hook_input("bash", {"command": "echo one"}), {})
+    output = await executor._sdk.pre_tool_use_hook(
+        _hook_input("bash", {"command": "echo one"}), {}
+    )
 
     assert output == {"permissionDecision": "ask", "permissionDecisionReason": "approve shell"}
     await executor.close()

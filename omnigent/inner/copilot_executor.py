@@ -1,6 +1,6 @@
-"""CopilotExecutor: run agents through the GitHub Copilot SDK (``microsoft-copilot-sdk``).
+"""CopilotExecutor: run agents through the GitHub Copilot SDK (``github-copilot-sdk``).
 
-Drives GitHub Copilot via :mod:`copilot` (the ``microsoft-copilot-sdk`` package) —
+Drives GitHub Copilot via :mod:`copilot` (the ``github-copilot-sdk`` package) —
 one persistent :class:`copilot.CopilotClient` + :class:`copilot.CopilotSession`
 per Omnigent conversation, created once and reused turn to turn. Each
 ``run_turn`` issues one ``session.send_and_wait`` and translates the session's
@@ -15,15 +15,15 @@ bridged into Copilot **in-process** via the SDK's ``tools``: each
 :class:`~omnigent.inner.executor.ToolSpec` becomes a :class:`copilot.Tool`
 whose async ``handler`` routes back to the executor's ``_tool_executor`` — the
 same pattern the claude-sdk / cursor harnesses use. So a Copilot agent can call
-``sys_*`` and orchestrate sub-agents through Omnigent's policy checks.
-Unlike cursor's daemon-thread bridge, the Copilot SDK awaits tool
+``sys_*``, orchestrate sub-agents, and respect policies, i.e. full first-party
+parity. Unlike cursor's daemon-thread bridge, the Copilot SDK awaits tool
 handlers *in its own event loop* (``CopilotSession._execute_tool_and_respond``),
 so the bridged handler is a plain coroutine that ``await``\\s ``_tool_executor``
 directly — no ``run_coroutine_threadsafe`` hop.
 
 Native tools — Copilot's built-in ``create`` / ``view`` / ``edit`` / ``bash`` run
-*inside* the SDK rather than through Omnigent's bridged-tool dispatch. Permission
-requests surfaced by the runtime pass through ``permissions.on_request``
+*inside* the SDK rather than through Omnigent's bridged-tool dispatch. They are
+gated through a two-stage check inside the SDK ``on_permission_request`` handler
 (:meth:`CopilotExecutor._on_permission_request`, parity with the cursor harness):
 
 1. **Policy hard-deny**: if the policy evaluator returns ``POLICY_ACTION_DENY``
@@ -37,8 +37,7 @@ requests surfaced by the runtime pass through ``permissions.on_request``
 Native tool calls still leave no ``function_call`` item in the persisted
 transcript — only the streamed narration is recorded — so an ``on:[tool_call]``
 guardrail won't *see* them as items, but the policy IS evaluated for them at
-permission time. Runtime-auto-approved calls do not reach this handler.
-Bridged ``sys_*`` tools are gated + recorded server-side via
+permission time. Bridged ``sys_*`` tools are gated + recorded server-side via
 ``_tool_executor`` (and registered ``skip_permission=True``, so they never reach
 the permission handler).
 
@@ -46,7 +45,7 @@ Auth: a **GitHub token** that carries Copilot access — a fine-grained PAT with
 the "Copilot Requests" permission, or an OAuth token from the GitHub CLI (``gh``)
 / Copilot CLI app. Resolved from a spec ``api_key`` or the ambient
 ``COPILOT_GITHUB_TOKEN`` / ``GH_TOKEN`` / ``GITHUB_TOKEN`` (the same precedence
-the Copilot CLI uses). Classic ``ghp_`` tokens are not accepted by Copilot.
+the bundled CLI uses). Classic ``ghp_`` tokens are not accepted by Copilot.
 
 With a :class:`CopilotGatewayConfig`, the session instead uses the SDK's
 bring-your-own-provider mode against the Databricks Unity Gateway: each model is
@@ -56,10 +55,10 @@ A :class:`CopilotProviderConfig` does the same for any Anthropic- or
 OpenAI-compatible endpoint (a LiteLLM proxy, OpenRouter, a local server).
 
 Requirements:
-    The ``microsoft-copilot-sdk`` package must be installed. It provides (or
-    downloads on first use) the Copilot CLI runtime, spawned here over stdio.
-    Installed via the ``copilot`` extra; imported lazily so a missing install
-    surfaces as a request-time error, not an app-boot crash.
+    The ``github-copilot-sdk`` package must be installed (it bundles the
+    Copilot CLI binary it drives as a backing server). Installed via the
+    ``copilot`` extra; imported lazily so a missing install surfaces as a
+    request-time error, not an app-boot crash.
 """
 
 from __future__ import annotations
@@ -72,18 +71,18 @@ import os
 import re
 import signal
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
+from typing import Any, Protocol, TypeAlias
 
+from omnigent._fork import copilot_children, copilot_session
+from omnigent._fork.copilot_session import _with_byok_provider
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
-from omnigent.runtime.harnesses import _scaffold
-from omnigent.runtime.launch_contributions import agent_process_env
+from omnigent.model_routes import PreparedRoute
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.util.reasoning_effort import COPILOT_EFFORTS, validate_effort
 
-from .copilot_tool_hook import EvaluatedToolCalls, build_pre_tool_use_hook
 from .datamodel import OSEnvSpec
 from .executor import (
     CompactionComplete,
@@ -103,25 +102,6 @@ from .executor import (
 )
 from .sandbox import reject_unsupported_harness_sandbox
 
-if TYPE_CHECKING:
-    from copilot import (
-        ClientGitHubOptions,
-        PermissionRequest,
-        PermissionRequestResult,
-        SessionEvent,
-        SystemMessageConfig,
-    )
-    from copilot.session import Attachment, PermissionInvocation
-
-    from omnigent.model_routes import PreparedRoute
-    from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
-
-    def _with_byok_provider(
-        session_options: Mapping[str, Any], provider: Mapping[str, object], model: str | None
-    ) -> dict[str, Any]: ...
-    def _image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment]: ...
-
-
 logger = logging.getLogger(__name__)
 
 # Omnigent's bridged-tool callback: (tool_name, args) -> awaitable result.
@@ -140,16 +120,8 @@ GITHUB_TOKEN_ENV_VARS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 # pins the two spellings equal.
 COPILOT_HOST_ENV_VAR = "COPILOT_GH_HOST"
 
-# The user's ambient host, captured at module import.
+# The user's ambient host, captured before we ever write the var ourselves.
 _AMBIENT_HOST = os.environ.get(COPILOT_HOST_ENV_VAR) or None
-
-# Upper bound (seconds) on one ``send_and_wait``. The SDK default is 60s, far
-# too short for an agentic turn (sub-agent dispatches, long tool calls). The
-# runtime's per-turn idle watchdog ends wedged turns and lets active ones run
-# (``runtime/harnesses/_scaffold.py``), so this bound is the runtime's absolute
-# turn ceiling plus a margin and never cuts an active turn.
-_SEND_TIMEOUT_MARGIN_S = 600.0
-
 
 # Bound on one run of the gateway's bearer-token command.
 _GATEWAY_AUTH_TIMEOUT_S = 60.0
@@ -233,7 +205,7 @@ def gateway_provider_config(
     :param gateway: The gateway transport.
     :param model: Gateway model id, e.g. ``"databricks-claude-sonnet-4-6"``.
     :param bearer_token: A freshly minted workspace bearer token.
-    :returns: A provider mapping for ``inference.providers``.
+    :returns: A ``ProviderConfig`` mapping for ``create_session(provider=...)``.
     """
     from omnigent.databricks_ai_gateway import (
         COPILOT_AGENT,
@@ -340,7 +312,7 @@ def _resolve_reasoning_effort(config: ExecutorConfig | None) -> str | None:
     The runtime adapter threads a web ``/reasoning`` pick into
     ``config.extra["reasoning_effort"]`` (see
     :class:`~omnigent.runtime.harnesses._executor_adapter.ExecutorAdapter`).
-    The Copilot SDK takes it in ``create_session(inference={"reasoning_effort": ...})``,
+    The Copilot SDK exposes it only as ``create_session(reasoning_effort=...)``,
     so like the model it is fixed at session creation (a change recreates the
     session in :meth:`run_turn`). ``None`` lets the model use its default.
 
@@ -401,13 +373,12 @@ def _extract_text(msg: Message) -> str:
     return str(content)
 
 
-def _latest_user_message(messages: list[Message]) -> Message:
-    return next((msg for msg in reversed(messages) if msg.get("role") == "user"), {})
-
-
 def _latest_user_text(messages: list[Message]) -> str:
     """Return the text of the latest user message (multimodal parts joined)."""
-    return _extract_text(_latest_user_message(messages))
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            return _extract_text(msg)
+    return ""
 
 
 def _build_copilot_prompt(messages: list[Message], *, is_first_turn: bool) -> str:
@@ -476,12 +447,10 @@ class _CopilotSession(Protocol):
 
     session_id: str
 
-    def on(self, handler: Callable[[SessionEvent], None]) -> Callable[[], None]:
+    def on(self, callback: Callable[[object], None]) -> Callable[[], None]:
         pass
 
-    async def send_and_wait(
-        self, prompt: str, *, attachments: list[Attachment] | None = None, timeout: float
-    ) -> object:
+    async def send_and_wait(self, prompt: str, *, timeout: float) -> object:
         pass
 
     async def abort(self) -> object:
@@ -503,16 +472,15 @@ class _CopilotSessionState:
     # resumes with, and when the current bearer was minted (monotonic seconds).
     session_options: dict[str, Any] = field(default_factory=dict)  # type: ignore[explicit-any]
     token_minted_at: float | None = None
-    # Set once torn down, so a startup still in flight discards what it builds.
+    # Torn down, so a startup still in flight discards what it builds.
     closed: bool = False
+    # Torn down by the user, so the abort that follows is not a failure.
+    user_stopped: bool = False
     # The provider config the session was created or last resumed with.
     provider_config: dict[str, object] | None = None
     # call_id -> tool name, populated on TOOL_EXECUTION_START so the matching
     # TOOL_EXECUTION_COMPLETE (which carries only the id) can name its tool.
     call_names: dict[str, str] = field(default_factory=dict)
-    # Set when the user interrupted the turn, so the SDK's "Session aborted"
-    # error that follows is not logged as a failure.
-    user_stopped: bool = False
 
 
 class CopilotExecutor(Executor):
@@ -561,7 +529,6 @@ class CopilotExecutor(Executor):
             raise ValueError("CopilotExecutor takes a gateway or a provider, not both")
         reject_unsupported_harness_sandbox(os_env, "Copilot")
         self._cwd = cwd or (os_env.cwd if os_env is not None else None)
-        self._permission_mode = os.environ.get("HARNESS_COPILOT_PERMISSION_MODE", "").strip()
         self._os_env_spec = os_env
         self._model_override = model
         self._gateway = gateway
@@ -578,9 +545,6 @@ class CopilotExecutor(Executor):
         self._agent_name = agent_name
         self._skills_filter = skills_filter
         self._session_states: dict[str, _CopilotSessionState] = {}
-        # The permission callback carries no session key, so a refusal is tracked
-        # per executor and reset at the start of each turn.
-        self._approval_refused = False
         # Installed by the runtime adapter; routes a bridged-tool call back into
         # Omnigent's session (policy gating, sub-agent dispatch, logging).
         self._tool_executor: ToolExecutor | None = None
@@ -594,26 +558,10 @@ class CopilotExecutor(Executor):
         self._elicitation_handler: Callable[[str, dict[str, object]], Awaitable[bool]] | None = (
             None
         )
-        # Installed by the runtime adapter; shows Copilot's ``ask_user`` question as
-        # a web question form and returns the tool input with ``answers``, or the
-        # reason the question went unanswered. ``None`` leaves ``ask_user`` off.
-        self._ask_question_handler: (
-            Callable[[dict[str, Any]], Awaitable[dict[str, Any] | str]] | None
-        ) = None
-        # Installed by the runtime adapter; shows an MCP server's form elicitation (e.g. a
-        # user-configured ask_user tool) as the web form. ``None`` declines those requests.
-        self._form_elicitation_handler: (
-            Callable[[str, ElicitationRequestParams], Awaitable[ElicitationResult]] | None
-        ) = None
-        # Built-in tool calls already policy-checked by the pre-tool hook or the
-        # permission request, so a call seen by both is counted once.
-        self._evaluated_tool_calls = EvaluatedToolCalls()
-        self._bridged_tool_names: frozenset[str] = frozenset()
-        self._pre_tool_use_hook = build_pre_tool_use_hook(
-            lambda: self._policy_evaluator,
-            lambda: self._bridged_tool_names,
-            self._evaluated_tool_calls,
-        )
+        # Installed by the runtime adapter; ``None`` leaves questions and forms off.
+        self._ask_question_handler: copilot_session.QuestionHandler | None = None
+        self._form_elicitation_handler: copilot_session.FormHandler | None = None
+        self._sdk = copilot_session.CopilotSdk(self)
 
     def supports_streaming(self) -> bool:
         return True
@@ -711,49 +659,42 @@ class CopilotExecutor(Executor):
 
     # -- session lifecycle --------------------------------------------------
 
-    if TYPE_CHECKING:
-
-        def _session_model(self, requested: str | None) -> str | None: ...
-        async def _session_provider(
-            self, state: _CopilotSessionState, model: str | None
-        ) -> tuple[dict[str, object] | None, ClientGitHubOptions]: ...
-        async def _decide_permission(
-            self,
-            request: PermissionRequest,
-            invocation: PermissionInvocation,
-            name: str,
-            args: dict[str, object],
-        ) -> PermissionRequestResult: ...
-        async def _on_user_input_request(
-            self, request: Mapping[str, Any], invocation: dict[str, str]
-        ) -> dict[str, object]: ...
-        async def _on_elicitation_request(
-            self, context: Mapping[str, Any]
-        ) -> dict[str, object]: ...
-
     async def _on_permission_request(
         self,
-        request: PermissionRequest,
-        _invocation: PermissionInvocation,
-    ) -> PermissionRequestResult:
+        request: object,
+        _invocation: dict[str, str],
+    ) -> object:
         """Gate a Copilot NATIVE-tool permission request through policy + elicitation.
 
-        Installed as ``create_session(permissions={"on_request": ...})``. The SDK awaits
+        Installed as ``create_session(on_permission_request=...)``. The SDK awaits
         this in its own event loop, so it ``await``\\s ``_policy_evaluator`` and
         ``_elicitation_handler`` directly (no thread hop). Only Copilot's built-in
         tools (``bash`` / ``edit`` / ``view`` / ``create`` / ``url``) reach here;
         bridged ``sys_*`` tools are registered ``skip_permission=True`` and are
         gated + recorded server-side via ``_tool_executor`` instead.
 
+        Two-stage gate (parity with the cursor harness):
+
+        1. **Policy hard-deny**: if the policy evaluator returns
+           ``POLICY_ACTION_DENY``, reject immediately without prompting the user.
+           The model sees the denial and continues (individual call blocked, not
+           the whole turn).
+        2. **User elicitation**: for any other outcome (ALLOW, ASK, or no
+           evaluator wired), invoke ``_elicitation_handler`` so the user can
+           approve or reject from the web-UI card. When no handler is wired
+           (single-process / pre-turn paths) the call is approved by default,
+           preserving prior behavior.
         """
-        from copilot.rpc import PermissionDecisionReject
+        from copilot.rpc import (  # lazy: optional dependency
+            PermissionDecisionReject,
+        )
 
         try:
             name, args = _permission_policy_input(request, cwd=self._cwd)
         except _PermissionPolicyInputError as exc:
             return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {exc}")
 
-        return await self._decide_permission(request, _invocation, name, args)
+        return await self._sdk.decide_permission(request, _invocation, name, args)
 
     async def _ensure_session(
         self,
@@ -766,103 +707,12 @@ class CopilotExecutor(Executor):
         """Start the SDK client and create the session if not already live.
 
         On any bring-up failure the partially-started client is stopped before
-        propagating, so a bad token / launch error can't orphan the Copilot
+        propagating, so a bad token / launch error can't orphan the bundled
         CLI subprocess.
         """
         if state.session is not None:
             return
-        try:
-            from copilot import CopilotClient, RuntimeConnection
-        except ImportError as exc:
-            from omnigent.onboarding.copilot_auth import COPILOT_EXTRA
-            from omnigent.onboarding.extra_install import extra_install_display
-
-            raise ImportError(
-                "CopilotExecutor requires the 'microsoft-copilot-sdk' package. "
-                f"Install it with: {extra_install_display(COPILOT_EXTRA)}"
-            ) from exc
-
-        # The Copilot SDK rejects a relative working_directory ("Directory path
-        # must be absolute"), and a spec / os_env can hand us a relative cwd
-        # (e.g. ``.``), so always resolve to an absolute path.
-        cwd = os.path.abspath(self._cwd or os.getcwd())
-        # The SDK uses this complete environment for its spawned CLI and tools.
-        env = agent_process_env("copilot", os.environ)
-        if self._github_host:
-            env[COPILOT_HOST_ENV_VAR] = self._github_host
-        else:
-            env.pop(COPILOT_HOST_ENV_VAR, None)
-        provider, github_options = await self._session_provider(state, model)
-        # SDK 2 defaults to in-process hosting, but this harness needs a child env
-        # and cwd. Construction may download the runtime, so keep it off the loop.
-        client = await asyncio.to_thread(
-            CopilotClient,
-            mode="coding-agent",
-            runtime=RuntimeConnection.for_spawned_stdio(working_directory=cwd, env=env),
-            github=github_options,
-            observability={"log_level": "error"},
-        )
-        if state.closed:
-            return
-        try:
-            # ``start()`` is inside the try: it spawns the Copilot CLI
-            # subprocess *before* connecting/verifying, and the SDK's own error
-            # path re-raises without terminating that subprocess — only
-            # ``client.stop()`` reaps it. So a start failure (bad token, version
-            # skew) must still hit ``_safe_stop`` below, or it orphans the CLI.
-            await client.start()
-            if state.closed:
-                await _safe_stop(client)
-                return
-            # ``append`` keeps Copilot's own operating instructions (how to use
-            # its built-in tools) and layers the Omnigent agent's system prompt
-            # on top — a ``replace`` would strip the tool-use guidance the model
-            # relies on. ``None`` when the spec carries no system prompt.
-            system_message: SystemMessageConfig | None = (
-                {"mode": "append", "content": system_prompt} if system_prompt else None
-            )
-            self._bridged_tool_names = frozenset(
-                spec["name"] for spec in tools if isinstance(spec.get("name"), str)
-            )
-            session_options: dict[str, Any] = {  # type: ignore[explicit-any]
-                "model": model,
-                "system_message": system_message,
-                "working_directory": cwd,
-                "permissions": {"on_request": self._on_permission_request},
-                "events": {"streaming": True},
-                "tools": {"definitions": self._make_tools(tools) or None},
-                "interaction": {
-                    "on_user_input_request": (
-                        self._on_user_input_request if self._ask_question_handler else None
-                    ),
-                    # Pin the legacy {question, choices} ask_user the question bridge answers;
-                    # the runtime's default shape is not fixed by this client.
-                    "ask_user_variant": "legacy",
-                    "on_elicitation_request": (
-                        self._on_elicitation_request if self._form_elicitation_handler else None
-                    ),
-                },
-                "hooks": {"handlers": {"on_pre_tool_use": self._pre_tool_use_hook}},
-                "inference": {"reasoning_effort": reasoning_effort or None},
-            }
-            from omnigent._fork.copilot_modes import apply_session_options, verify_session_modes
-
-            # Assisted runs before on_request. Keep that handler for runtime escalations.
-            apply_session_options(self, session_options, cwd)
-            if provider is not None:
-                session_options = _with_byok_provider(session_options, provider, model)
-            session = await client.create_session(**session_options)
-            await verify_session_modes(self, session)
-            if state.closed:
-                await _safe_stop(session)
-                await _safe_stop(client)
-                return
-        except BaseException:
-            await _safe_stop(client)
-            raise
-        state.client = client
-        state.session = session
-        state.session_options = session_options
+        await self._sdk.open_session(state, model, tools, system_prompt, reasoning_effort)
 
     async def _byok_provider_config(self, model: str) -> dict[str, object]:
         """Mint a bearer and build the SDK ``ProviderConfig`` for *model*."""
@@ -909,12 +759,10 @@ class CopilotExecutor(Executor):
     ) -> AsyncIterator[ExecutorEvent]:
         session_key = self._session_key(messages)
         requested_model = (config.model if config else None) or self._model_override
-        model = self._session_model(requested_model)
+        model = self._sdk.session_model(requested_model)
         reasoning_effort = _resolve_reasoning_effort(config)
         tools_fp = _tools_fingerprint(tools)
         state = self._session_states.setdefault(session_key, _CopilotSessionState())
-        state.user_stopped = False
-        self._approval_refused = False
 
         # System prompt, model, reasoning effort, and tool set are all fixed at
         # session creation, so a change to any of them means a fresh session
@@ -940,19 +788,15 @@ class CopilotExecutor(Executor):
             if model is not None:
                 await self._refresh_gateway_token(state, model)
         except Exception as exc:  # noqa: BLE001 — surfaced as ExecutorError (CancelledError propagates)
-            if state.closed:
+            if await self._sdk.discard_startup(session_key, state):
                 return
-            # Drop only this turn's state; an interrupt may have installed a replacement.
-            if self._session_states.get(session_key) is state:
-                del self._session_states[session_key]
-            await self._close_state(state)
             yield ExecutorError(message=f"Failed to start copilot-sdk session: {exc}")
             return
         if state.closed or state.session is None:
             return
 
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
-        attachments = _image_attachments(messages, cold=is_first_turn)
+        attachments = copilot_session.image_attachments(messages, cold=is_first_turn)
         if not prompt and not attachments:
             yield TurnComplete(response=None)
             return
@@ -989,21 +833,14 @@ class CopilotExecutor(Executor):
             queue.put_nowait(event)
 
         unsubscribe = session.on(_on_event)
-        # A ceiling <= 0 disables the runtime bound; the SDK needs a finite one, so use a week.
-        ceiling_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S
-        send_timeout_s = (ceiling_s if ceiling_s > 0 else 7 * 24 * 3600.0) + _SEND_TIMEOUT_MARGIN_S
         send_task: asyncio.Task[Any] = asyncio.ensure_future(  # type: ignore[explicit-any]
-            session.send_and_wait(prompt, attachments=attachments, timeout=send_timeout_s)
-            if attachments
-            else session.send_and_wait(prompt, timeout=send_timeout_s)
+            self._sdk.send(session, prompt, attachments)
         )
 
         response_text = ""
         tool_calls = 0
         usage_acc: dict[str, int] = {}
-        from omnigent._fork.copilot_children import Child, child_event
-
-        children: dict[str, Child] = {}
+        children = copilot_children.ChildEvents()
         usage_model: str | None = None
         turn_error: str | None = None
         # A tool call between two assistant text blocks means they are distinct
@@ -1016,11 +853,8 @@ class CopilotExecutor(Executor):
             nonlocal response_text, tool_calls, separate_next_text, usage_model, turn_error
             etype = str(getattr(event, "type", ""))
             data = _event_data(event)
-            agent_id = getattr(event, "agent_id", None)
-            if agent_id in children or etype.endswith(
-                ("SUBAGENT_STARTED", "SUBAGENT_COMPLETED", "SUBAGENT_FAILED")
-            ):
-                if child := child_event(children, agent_id, etype, data):
+            if children.owns(event, etype):
+                if child := children.translate(event, etype, data):
                     yield child
                 return
             if etype.endswith("ASSISTANT_MESSAGE_DELTA"):
@@ -1125,13 +959,7 @@ class CopilotExecutor(Executor):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if (
-                isinstance(exc, RuntimeError)
-                and "aborted" in str(exc).lower()
-                and (state.user_stopped or self._approval_refused)
-            ):
-                logger.info("copilot-sdk turn stopped by the user: %s", exc)
-            else:
+            if not self._sdk.stopped_by_user(state, exc):
                 logger.exception("copilot-sdk turn failed mid-stream")
             await self.close_session(session_key)
             yield ExecutorError(message=f"copilot-sdk turn failed: {exc}", retryable=True)
@@ -1191,8 +1019,6 @@ class CopilotExecutor(Executor):
     async def close_session(self, session_key: str) -> None:
         state = self._session_states.pop(session_key, None)
         if state is not None:
-            # Tearing the session down (e.g. the session was deleted) aborts any
-            # in-flight turn; that abort is expected, not a failure.
             state.user_stopped = True
             await self._close_state(state)
 
@@ -1202,7 +1028,7 @@ class CopilotExecutor(Executor):
             return False
         state.user_stopped = True
         # Best-effort SDK abort first, to cleanly cancel the in-flight turn on
-        # the Copilot CLI *before* teardown. ``session.abort()`` is the SDK's
+        # the bundled CLI *before* teardown. ``session.abort()`` is the SDK's
         # blessed cancel (it keeps the session valid), so it stops the next
         # ``stop()`` from racing a live generation — which can orphan the CLI's
         # tool subprocesses or dump a post-cancel stream. Mirrors pi / claude-sdk.
@@ -1258,8 +1084,10 @@ def _ambient_github_token(host: str | None = None) -> str | None:
 def _configured_github_host() -> str | None:
     """Return the configured GHE hostname: env var first, then the config block.
 
-    Reads the *ambient* env var captured at import, so a later change to the
-    process env cannot leak into a hostless executor.
+    Reads the *ambient* env var captured at import, not the live one — the
+    executor writes ``COPILOT_HOST_ENV_VAR`` to hand the host to the bundled CLI,
+    and reading that back would let one executor's host leak into a later
+    hostless one.
     """
     from omnigent.onboarding.copilot_auth import copilot_github_host
 
@@ -1474,7 +1302,7 @@ def _finalize_usage(acc: dict[str, int]) -> dict[str, Any] | None:  # type: igno
 async def _safe_stop(obj: Any) -> None:  # type: ignore[explicit-any]
     """Best-effort async teardown of a ``copilot`` client / session.
 
-    :class:`copilot.CopilotClient` exposes ``stop()`` (terminates the spawned
+    :class:`copilot.CopilotClient` exposes ``stop()`` (terminates the bundled
     CLI subprocess it launched); :class:`copilot.CopilotSession` exposes
     ``disconnect()``. Prefer ``stop`` then ``disconnect``; a teardown failure
     must not mask the original error or leave the closer raising.

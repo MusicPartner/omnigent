@@ -1,0 +1,427 @@
+"""The Copilot SDK 2 session of a ``CopilotExecutor``, as one typed collaborator.
+
+The executor keeps the turn loop and the event translation. :class:`CopilotSdk` holds what
+SDK 2 (``microsoft-copilot-sdk``) needs: the grouped client and session options, the spawned
+CLI's environment, the route's provider, image attachments, question forms and the pre-tool
+policy hook. The runtime approves some calls itself, so those reach the hook only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Any, TypeAlias
+
+from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
+from omnigent.runtime.harnesses import _scaffold
+from omnigent.runtime.launch_contributions import agent_process_env
+from omnigent.runtime.tool_events import EvaluatedToolCalls
+
+if TYPE_CHECKING:
+    from copilot import (
+        ClientGitHubOptions,
+        PermissionRequest,
+        PermissionRequestResult,
+        SystemMessageConfig,
+    )
+    from copilot.session import Attachment, PermissionInvocation
+
+    from omnigent.inner.copilot_executor import CopilotExecutor, _CopilotSessionState
+    from omnigent.inner.executor import Message, ToolSpec
+    from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
+
+logger = logging.getLogger("omnigent.inner.copilot_executor")
+
+# Shows an ``ask_user`` question as a web form; returns the input with ``answers``, or the
+# reason the question went unanswered.
+QuestionHandler: TypeAlias = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | str]]  # type: ignore[explicit-any]
+# Shows an MCP server's form elicitation as the web form.
+FormHandler: TypeAlias = "Callable[[str, ElicitationRequestParams], Awaitable[ElicitationResult]]"
+
+# The runtime's per-turn watchdog ends a wedged turn and lets an active one run, so the SDK's
+# own bound is the runtime's absolute turn ceiling plus this margin.
+_SEND_TIMEOUT_MARGIN_S = 600.0
+# Stands in for a disabled ceiling: the SDK needs a finite bound.
+_NO_CEILING_S = 7 * 24 * 3600.0
+
+_BYOK_PROVIDER_NAME = "omnigent"
+
+_ASK_USER_UNAVAILABLE = (
+    "The user could not be asked this question in the web UI. "
+    "Ask it, with its options, in a normal chat message instead."
+)
+
+
+class CopilotSdk:
+    """SDK 2 session handling for one executor."""
+
+    def __init__(self, executor: CopilotExecutor) -> None:
+        self._executor = executor
+        self.permission_mode = os.environ.get("HARNESS_COPILOT_PERMISSION_MODE", "").strip()
+        # The permission callback carries no session key, so a refusal is tracked per
+        # executor and reset when a prompt is sent.
+        self.approval_refused = False
+        # Built-in calls already policy-checked by the hook or the permission request.
+        self.evaluated_tool_calls = EvaluatedToolCalls()
+        self._bridged_tool_names: frozenset[str] = frozenset()
+        self.pre_tool_use_hook = build_pre_tool_use_hook(
+            lambda: executor._policy_evaluator,
+            lambda: self._bridged_tool_names,
+            self.evaluated_tool_calls,
+        )
+
+    def session_model(self, requested: str | None) -> str | None:
+        """The model id the session's route takes for *requested*."""
+        from omnigent._fork.copilot_routes import route_model
+        from omnigent.inner.copilot_executor import _gateway_wire_model, _resolve_model
+
+        executor = self._executor
+        if executor._managed_provider is not None:
+            return route_model(executor._managed_provider, requested)
+        if executor._gateway is not None and requested:
+            return _gateway_wire_model(requested)
+        if executor._provider is not None:
+            return requested  # the provider's own model id, not a Copilot catalog id
+        return _resolve_model(requested)
+
+    async def _session_provider(
+        self, state: _CopilotSessionState, model: str | None
+    ) -> tuple[dict[str, object] | None, ClientGitHubOptions]:
+        from omnigent._fork.copilot_routes import sdk_provider_config
+
+        executor = self._executor
+        github: ClientGitHubOptions = {"token": executor._github_token}
+        if executor._managed_provider is not None:
+            return sdk_provider_config(executor._managed_provider, model), github
+        if executor._gateway is None and executor._provider is None:
+            return None, github
+        if model is None:
+            raise ValueError(
+                "the Databricks gateway needs a model; set executor.model to a "
+                "Databricks serving endpoint id (databricks-*)"
+                if executor._gateway is not None
+                else "the Copilot model provider needs a model; set executor.model "
+                "or the provider's models.default"
+            )
+        provider = await executor._byok_provider_config(model)
+        state.provider_config = provider
+        state.token_minted_at = time.monotonic()
+        return provider, {"use_logged_in_user": False}
+
+    async def open_session(
+        self,
+        state: _CopilotSessionState,
+        model: str | None,
+        tools: list[ToolSpec],
+        system_prompt: str,
+        reasoning_effort: str | None,
+    ) -> None:
+        """Start the client and create the session, or stop both if *state* closes meanwhile.
+
+        ``client.start()`` spawns the CLI before it verifies anything and does not reap it on
+        failure, so every failure from there on stops the client.
+        """
+        from omnigent._fork.copilot_modes import apply_session_options, verify_session_modes
+        from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
+
+        try:
+            from copilot import CopilotClient, RuntimeConnection
+        except ImportError as exc:
+            from omnigent.onboarding.copilot_auth import COPILOT_EXTRA
+            from omnigent.onboarding.extra_install import extra_install_display
+
+            raise ImportError(
+                "CopilotExecutor requires the 'microsoft-copilot-sdk' package. "
+                f"Install it with: {extra_install_display(COPILOT_EXTRA)}"
+            ) from exc
+
+        executor = self._executor
+        # The SDK rejects a relative working directory, and a spec can hand us one.
+        cwd = os.path.abspath(executor._cwd or os.getcwd())
+        # The SDK uses this complete environment for its spawned CLI and tools.
+        env = agent_process_env("copilot", os.environ)
+        if executor._github_host:
+            env[COPILOT_HOST_ENV_VAR] = executor._github_host
+        else:
+            env.pop(COPILOT_HOST_ENV_VAR, None)
+        provider, github_options = await self._session_provider(state, model)
+        # SDK 2 defaults to in-process hosting, but this harness needs a child env
+        # and cwd. Construction may download the runtime, so keep it off the loop.
+        client = await asyncio.to_thread(
+            CopilotClient,
+            mode="coding-agent",
+            runtime=RuntimeConnection.for_spawned_stdio(working_directory=cwd, env=env),
+            github=github_options,
+            observability={"log_level": "error"},
+        )
+        if state.closed:
+            return
+        try:
+            await client.start()
+            if state.closed:
+                await _safe_stop(client)
+                return
+            session_options = self._session_options(
+                model, tools, system_prompt, reasoning_effort, cwd
+            )
+            # Assisted runs before on_request. Keep that handler for runtime escalations.
+            apply_session_options(executor, session_options, cwd)
+            if provider is not None:
+                session_options = _with_byok_provider(session_options, provider, model)
+            session = await client.create_session(**session_options)
+            await verify_session_modes(executor, session)
+            if state.closed:
+                await _safe_stop(session)
+                await _safe_stop(client)
+                return
+        except BaseException:
+            await _safe_stop(client)
+            raise
+        state.client = client
+        state.session = session
+        state.session_options = session_options
+
+    def _session_options(
+        self,
+        model: str | None,
+        tools: list[ToolSpec],
+        system_prompt: str,
+        reasoning_effort: str | None,
+        cwd: str,
+    ) -> dict[str, Any]:  # type: ignore[explicit-any]
+        executor = self._executor
+        self._bridged_tool_names = frozenset(
+            spec["name"] for spec in tools if isinstance(spec.get("name"), str)
+        )
+        # ``append`` keeps Copilot's own tool-use instructions; ``replace`` would drop them.
+        system_message: SystemMessageConfig | None = (
+            {"mode": "append", "content": system_prompt} if system_prompt else None
+        )
+        return {
+            "model": model,
+            "system_message": system_message,
+            "working_directory": cwd,
+            "permissions": {"on_request": executor._on_permission_request},
+            "events": {"streaming": True},
+            "tools": {"definitions": executor._make_tools(tools) or None},
+            "interaction": {
+                "on_user_input_request": (
+                    self.on_user_input_request if executor._ask_question_handler else None
+                ),
+                # Pin the legacy {question, choices} ask_user the question bridge answers;
+                # the runtime's default shape is not fixed by this client.
+                "ask_user_variant": "legacy",
+                "on_elicitation_request": (
+                    self.on_elicitation_request if executor._form_elicitation_handler else None
+                ),
+            },
+            "hooks": {"handlers": {"on_pre_tool_use": self.pre_tool_use_hook}},
+            "inference": {"reasoning_effort": reasoning_effort or None},
+        }
+
+    async def discard_startup(self, session_key: str, state: _CopilotSessionState) -> bool:
+        """Tear down a failed startup; ``True`` when the session was already closed.
+
+        Only this turn's *state* is dropped: an interrupt may have installed a replacement.
+        """
+        if state.closed:
+            return True
+        states = self._executor._session_states
+        if states.get(session_key) is state:
+            del states[session_key]
+        await self._executor._close_state(state)
+        return False
+
+    def send(
+        self,
+        session: Any,  # type: ignore[explicit-any]
+        prompt: str,
+        attachments: list[Attachment],
+    ) -> Awaitable[object]:
+        """Send *prompt*, bounded only by the runtime's absolute turn ceiling."""
+        self.approval_refused = False
+        ceiling_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S
+        timeout_s = (ceiling_s if ceiling_s > 0 else _NO_CEILING_S) + _SEND_TIMEOUT_MARGIN_S
+        if attachments:
+            return session.send_and_wait(prompt, attachments=attachments, timeout=timeout_s)
+        return session.send_and_wait(prompt, timeout=timeout_s)
+
+    def stopped_by_user(self, state: _CopilotSessionState, exc: Exception) -> bool:
+        """Whether *exc* is the abort a stop or a refused approval causes; logs it as such."""
+        stopped = (
+            isinstance(exc, RuntimeError)
+            and "aborted" in str(exc).lower()
+            and (state.user_stopped or self.approval_refused)
+        )
+        if stopped:
+            logger.info("copilot-sdk turn stopped by the user: %s", exc)
+        return stopped
+
+    async def decide_permission(
+        self,
+        request: PermissionRequest,
+        invocation: PermissionInvocation,
+        name: str,
+        args: dict[str, object],
+    ) -> PermissionRequestResult:
+        """Decide a native-tool permission request by policy, mode and approval card."""
+        from omnigent._fork.copilot_sdk import _decide_permission
+
+        return await _decide_permission(self._executor, request, invocation, name, args)
+
+    async def on_user_input_request(
+        self,
+        request: Mapping[str, Any],  # type: ignore[explicit-any]
+        _invocation: dict[str, str],
+    ) -> dict[str, object]:
+        """Answer Copilot's ``ask_user`` tool through the web question form.
+
+        Installed as ``interaction.on_user_input_request`` of ``create_session``; the SDK awaits
+        it in its own loop. A question with choices becomes one single-select
+        question; one without cannot be shown as a form, so the model is told to
+        ask in chat text.
+
+        :param request: SDK ``UserInputRequest``, e.g. ``{"question": "Which fix?",
+            "choices": ["A", "B"], "allowFreeform": True}``.
+        :returns: SDK ``UserInputResponse``: the chosen label, or the reason the
+            question went unanswered.
+        """
+        question = str(request.get("question") or "")
+        choices = [str(choice) for choice in request.get("choices") or []]
+        handler = self._executor._ask_question_handler
+        if handler is None or not question or not choices:
+            return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+        outcome = await handler(
+            {
+                "questions": [
+                    {
+                        "question": question,
+                        "options": [{"label": choice} for choice in choices],
+                        "multiSelect": False,
+                    }
+                ]
+            }
+        )
+        answers = outcome.get("answers") if isinstance(outcome, dict) else None
+        answer = answers.get(question) if isinstance(answers, dict) else None
+        if isinstance(answer, str) and answer:
+            return _user_input_answer(answer, freeform=answer not in choices)
+        return _user_input_answer(
+            outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE, freeform=True
+        )
+
+    async def on_elicitation_request(
+        self,
+        context: Mapping[str, Any],  # type: ignore[explicit-any]
+    ) -> dict[str, object]:
+        """Answer an MCP server's form elicitation through the web form.
+
+        Installed as ``interaction.on_elicitation_request``. The SDK only sends it when a
+        handler is set, so a server's ``ask_user`` tool stops failing with "declined".
+        A ``url`` elicitation (OAuth and similar) cannot be shown here, so it is declined.
+
+        :param context: SDK ``ElicitationContext``, e.g. ``{"message": "Which colour?",
+            "requestedSchema": {...}, "mode": "form", "elicitationSource": "gateway"}``.
+        :returns: SDK ``ElicitationResult``: ``{"action": "accept", "content": {...}}`` on
+            submit, otherwise the action the user took.
+        """
+        from omnigent.server.schemas import ElicitationRequestParams
+
+        handler = self._executor._form_elicitation_handler
+        if handler is None:
+            return {"action": "cancel"}
+        if context.get("mode", "form") != "form":
+            return {"action": "decline"}
+        # ``elicitationSource`` names the MCP server asking, so the form can say who asks.
+        source = context.get("elicitationSource")
+        params = ElicitationRequestParams(
+            mode="form",
+            message=str(context.get("message") or ""),
+            requestedSchema=context.get("requestedSchema"),
+            **({"elicitationSource": source} if isinstance(source, str) and source else {}),
+        )
+        try:
+            result = await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
+        except Exception:  # a failed form must not abort the SDK session
+            logger.exception("Copilot elicitation failed; cancelling the request")
+            return {"action": "cancel"}
+        return result.model_dump(exclude_none=True)
+
+
+def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
+    """Build the SDK ``UserInputResponse`` for *answer*."""
+    return {"answer": answer, "wasFreeform": freeform}
+
+
+def _with_byok_provider(
+    session_options: Mapping[str, Any],  # type: ignore[explicit-any]
+    provider: Mapping[str, object],
+    model: str | None,
+) -> dict[str, Any]:  # type: ignore[explicit-any]
+    """Return *session_options* routed through a BYOK *provider*, with GitHub's Copilot API off."""
+    options: dict[str, Any] = {  # type: ignore[explicit-any]
+        **session_options,
+        "github": {"capi": {"enabled": False}},
+        "inference": {**session_options.get("inference", {}), **_byok_inference(provider, model)},
+    }
+    if model is not None:
+        # The SDK selects a BYOK model by its provider-qualified id, ``provider/id``.
+        options["model"] = f"{_BYOK_PROVIDER_NAME}/{model}"
+    return options
+
+
+def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[str, object]:
+    """Return SDK 2 ``inference`` options that send *model* through one BYOK *provider*.
+
+    SDK 2 takes the connection as a named provider and keeps token limits and
+    vision capabilities on the model entry instead of the connection.
+    """
+    named = {
+        key: value for key, value in provider.items() if key not in ("max_prompt_tokens", "vision")
+    }
+    named["name"] = _BYOK_PROVIDER_NAME
+    models: list[dict[str, object]] = []
+    if model is not None:
+        entry: dict[str, object] = {
+            "id": model,
+            "provider": _BYOK_PROVIDER_NAME,
+            "wire_model": model,
+        }
+        if "max_prompt_tokens" in provider:
+            entry["max_prompt_tokens"] = provider["max_prompt_tokens"]
+        if provider.get("vision") is True:  # text-only models keep the SDK's default capabilities
+            from copilot import ModelCapabilitiesOverride
+
+            entry["capabilities"] = ModelCapabilitiesOverride.from_dict(
+                {"supports": {"vision": provider["vision"]}}
+            )
+        models.append(entry)
+    return {"providers": [named], "models": models, "default_provider": _BYOK_PROVIDER_NAME}
+
+
+def image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment]:
+    """Attach user images from the same turns the prompt is replaying."""
+    from omnigent.llms.adapters._content import parse_data_uri
+
+    user_messages = [message for message in messages if message.get("role") == "user"]
+    if not cold:
+        user_messages = user_messages[-1:]
+    attachments: list[Attachment] = []
+    for message in user_messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "input_image":
+                continue
+            url = part.get("image_url")
+            image = parse_data_uri(url) if isinstance(url, str) else None
+            if image and image.data and image.media_type.startswith("image/"):
+                attachments.append(
+                    {"type": "blob", "data": image.data, "mimeType": image.media_type}
+                )
+    return attachments
