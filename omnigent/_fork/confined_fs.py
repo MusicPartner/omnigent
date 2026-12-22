@@ -98,3 +98,28 @@ def unconfined_root(absolute_path: str) -> ReachableRoot:
         origin="unconfined",
         kind="tree",
     )
+
+
+def resolve(path: Path) -> Path:
+    """``path.resolve()`` in one spelling.
+
+    Windows sometimes keeps the ``\\\\?\\`` prefix while a concurrent write creates a
+    component, which made a path inside a scope look like an escape.
+    """
+    from omnigent.windows_resolve import resolve_plain
+
+    return resolve_plain(path)
+
+
+def replace_directory(source: Path, target: Path) -> None:
+    """Move a directory, waiting out a file a concurrent write holds open on Windows.
+
+    Windows refuses to rename a directory while any file under it is open, so a delete
+    racing a write into it briefly gets ``PermissionError``; POSIX renames at once.
+    """
+    if IS_WINDOWS:
+        from omnigent.windows_file_locks import replace_with_retry
+
+        replace_with_retry(str(source), target)
+    else:
+        os.replace(source, target)

@@ -45,6 +45,7 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
+from omnigent._fork import confined_fs
 from omnigent.stores.space_store import (
     _METADATA_FILE,
     _OWNER_SEGMENT,
@@ -110,31 +111,6 @@ def _replace_file(tmp_dir: Path, target: Path, value: dict) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
-
-
-def _resolved(path: Path) -> Path:
-    """``path.resolve()`` in one spelling.
-
-    Windows sometimes keeps the ``\\\\?\\`` prefix while a concurrent write creates a
-    component, which made a path inside the scope look like an escape.
-    """
-    from omnigent.windows_resolve import resolve_plain
-
-    return resolve_plain(path)
-
-
-def _move_space_dir(source: Path, target: Path) -> None:
-    """Move a space directory, waiting out a file a concurrent write holds open on Windows.
-
-    Windows refuses to rename a directory while any file under it is open, so a delete
-    racing a write into the space briefly gets ``PermissionError``; POSIX renames at once.
-    """
-    if os.name == "nt":
-        from omnigent import windows_file_locks
-
-        windows_file_locks.replace_with_retry(str(source), target)
-    else:
-        os.replace(source, target)
 
 
 def _drain_trash(trash: Path, budget: int | None = None) -> int:
@@ -250,7 +226,7 @@ class LocalSpaceFiles(SpaceFiles):
     def _resolve(self, path: str) -> Path:
         target = self._root.joinpath(*validate_relative_path(path))
         # A symlink inside the scope must not lead out of it.
-        if not _resolved(target).is_relative_to(_resolved(self._root)):
+        if not confined_fs.resolve(target).is_relative_to(confined_fs.resolve(self._root)):
             raise InvalidInput("Space file path escapes its scope")
         return target
 
@@ -663,7 +639,7 @@ class LocalSpaceStore(SpaceStore):
             space, segment = found
             trash.parent.mkdir(parents=True, exist_ok=True)
             try:
-                _move_space_dir(self._space_dir(space_id), trash)
+                confined_fs.replace_directory(self._space_dir(space_id), trash)
             except FileNotFoundError:
                 return False
         owner_dir = self._owner_dir(space.owner_id, space.owner_registration)
