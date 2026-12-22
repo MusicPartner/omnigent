@@ -808,6 +808,26 @@ def test_typographic_quotes_and_dashes_are_read_like_powershell_does(
 @pytest.mark.parametrize(
     ("tool", "powershell_host"), [("PowerShell", False), ("sys_os_shell", True)]
 )
-def test_the_function_drive_asks(tool: str, powershell_host: bool) -> None:
-    event = _shell_call(tool, "Get-Item 'function:cd..'", powershell_host=powershell_host)
-    assert _result(_BLAST_ASK(event, {})) == "ASK"
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("Get-Item 'function:cd..'", "ASK"),
+        (r"Get-Item 'function:\cd..'", "ASK"),
+        ("Get-Item Function:/cd..", "ASK"),
+        (r"Get-Item 'function:.\cd..'", "ASK"),
+        (r"Get-Item Microsoft.PowerShell.Core\Function::cd..", "ASK"),
+        ("Get-Item function:*d..", "ASK"),
+        ("Get-Item function:?d..", "ASK"),
+        ("Get-Item function:[c]d..", "ASK"),
+        ("Get-Item function:'cd..'", "ASK"),
+        ("Get-Item function:`cd..", "ASK"),
+        ("Get-Item function:$name", "ASK"),
+        ("git commit -m 'fix function: keep the name'", "ALLOW"),
+        ('rg "function:" src', "ALLOW"),
+    ],
+)
+def test_the_function_drive_asks(
+    tool: str, powershell_host: bool, command: str, expected: str
+) -> None:
+    event = _shell_call(tool, command, powershell_host=powershell_host)
+    assert _result(_BLAST_ASK(event, {})) == expected

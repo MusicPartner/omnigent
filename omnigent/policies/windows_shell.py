@@ -99,7 +99,9 @@ _TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (re.compile(r"-workingdirectory\b", re.I), "-WorkingDirectory changes the working directory"),
     (
-        re.compile(r"(?<!\w)function:\w", re.I),
+        # A path on the drive, e.g. ``function:\cd``, ``Function::cd`` or ``function:[c]d``, but
+        # not the word in a commit message or a search pattern.
+        re.compile(r"""(?<!\w)function:['"]?[\w\\/:.*?\[$`]""", re.I),
         "the function: drive hands out script blocks (such as cd) that cannot be checked",
     ),
     (
