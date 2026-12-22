@@ -115,9 +115,9 @@ _pinned_settings_env: dict[str, str] = {}
 
 
 def wrap_build_claude_sdk_executor(original: Callable[[], Any]) -> Callable[[], Any]:
-    """Point a routed Claude SDK session's CLI at its connection, before the executor builds.
+    """Point a routed Claude SDK session at its connection and the connection's model name.
 
-    The values go into the process environment (not the executor's own env) so a
+    The values go into the process environment before the executor builds (not its own env) so a
     sandboxed CLI's environment allowlist, which is built from it, keeps them.
     """
 
@@ -128,7 +128,10 @@ def wrap_build_claude_sdk_executor(original: Callable[[], Any]) -> Callable[[], 
             _apply(os.environ, handoff)
             _pinned_settings_env.clear()
             _pinned_settings_env.update(handoff.settings_env)
-        return original()
+        executor = original()
+        if handoff is not None:
+            executor.run_turn = _on_worker_model(executor.run_turn)
+        return executor
 
     return build
 

@@ -16,12 +16,15 @@ import yaml
 
 from omnigent._fork.copilot_routes import route_model
 from omnigent.errors import OmnigentError
+from omnigent.inner import sdk_connection_handoff
+from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.inner.copilot_provider import KEY_ENV, PROVIDER_ENV, provider_from_env
 from omnigent.inner.executor import ExecutorConfig, TurnComplete
 from omnigent.inner.sdk_connection_handoff import (
     HANDOFF_ENV,
     take_handoff,
+    wrap_build_claude_sdk_executor,
     wrap_build_codex_executor,
 )
 from omnigent.project_connections import (
@@ -45,7 +48,9 @@ from tests._helpers.managed_route import (
     route_session,
     routed_labels,
 )
+from tests._helpers.mcp_disabled_servers import isolate_claude_settings
 from tests._helpers.providers import isolate_provider_resolution
+from tests.inner.test_claude_sdk_executor import _turn_options
 
 CID = "0123456789abcdef0123456789abcdef"
 KEY = "sk-fixture-1234567890"
@@ -229,50 +234,79 @@ async def test_a_codex_sdk_session_gets_the_provider_block_and_a_served_model() 
         assert any('wire_api="responses"' in override for override in taken.config_overrides)
 
 
+async def _codex_turn_model(config: ExecutorConfig) -> str | None:
+    """The model a Codex SDK worker asks its app-server for in one turn."""
+    asked: list[str | None] = []
+
+    async def run_turn(*, model: str | None, **_kwargs: Any) -> AsyncIterator[Any]:
+        asked.append(model)
+        yield TurnComplete(response="done")
+
+    build = wrap_build_codex_executor(
+        lambda: CodexExecutor(
+            codex_path="codex",
+            model=os.environ["HARNESS_CODEX_MODEL"],
+            app_session_factory=lambda **_kwargs: SimpleNamespace(run_turn=run_turn),
+        )
+    )
+    messages = [{"role": "user", "content": "hi", "session_id": "s1"}]
+    async for _event in build().run_turn(messages, [], "", config):
+        pass
+    return asked[0]
+
+
+async def _claude_turn_model(config: ExecutorConfig) -> str | None:
+    """The model a Claude SDK worker starts the CLI with in one turn."""
+    build = wrap_build_claude_sdk_executor(
+        lambda: ClaudeSDKExecutor(model=os.environ["HARNESS_CLAUDE_SDK_MODEL"])
+    )
+    return (await _turn_options(build(), config)).model
+
+
+CODEX_PICKS = {"gpt-5-mini": "openai:gpt-5-mini", "openai:gpt-5": "gpt-5"}
+OWN_LOGIN_CODEX_PICKS = {"openai:gpt-5-mini": "gpt-5-mini", "openai:gpt-5": "gpt-5"}
+CLAUDE_PICKS = {"haiku": "claude-haiku", "claude-sonnet": "claude-sonnet-gw"}
+
+
 @pytest.mark.parametrize(
-    ("auth_mode", "served"),
-    [("virtual_key", "openai:gpt-5-mini"), ("subscription_passthrough", "gpt-5-mini")],
+    ("harness", "auth_mode", "picks"),
+    [
+        ("codex", "virtual_key", CODEX_PICKS),
+        ("codex", "subscription_passthrough", OWN_LOGIN_CODEX_PICKS),
+        ("claude-sdk", "virtual_key", CLAUDE_PICKS),
+        ("claude-sdk", "subscription_passthrough", CLAUDE_PICKS),
+    ],
 )
-async def test_a_codex_sdk_turn_asks_for_the_connections_name_of_the_picked_model(
-    auth_mode: str, served: str, monkeypatch: pytest.MonkeyPatch
+async def test_an_sdk_turn_asks_for_the_connections_name_of_the_picked_model(
+    harness: str,
+    auth_mode: str,
+    picks: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    isolate_claude_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(sdk_connection_handoff, "_pinned_settings_env", {})
     delivered = replace(
         SDK_DELIVERED,
         auth_mode=auth_mode,
         openai_base_url="https://gateway.example.com/openai",
     )
-    route_session("s1", "codex", CID, delivered)
+    route_session("s1", FAMILY_OF[harness], CID, delivered)
+    model_env = f"HARNESS_{harness.upper().replace('-', '_')}_MODEL"
+    turn_model = _codex_turn_model if harness == "codex" else _claude_turn_model
 
     async def requested_model(pick: str | None, turn_pick: str | None) -> str | None:
         """The model of a turn with *turn_pick* in a worker that was started for *pick*."""
-        spawn_env = {"HARNESS_CODEX_MODEL": pick} if pick else {}
-        environ = harness_env("s1", "codex", spawn_env)
+        environ = harness_env("s1", harness, {model_env: pick} if pick else {})
         monkeypatch.setattr(os, "environ", {**os.environ, **environ})
-        asked: list[str | None] = []
-
-        async def run_turn(*, model: str | None, **_kwargs: Any) -> AsyncIterator[Any]:
-            asked.append(model)
-            yield TurnComplete(response="done")
-
-        build = wrap_build_codex_executor(
-            lambda: CodexExecutor(
-                codex_path="codex",
-                model=os.environ["HARNESS_CODEX_MODEL"],
-                app_session_factory=lambda **_kwargs: SimpleNamespace(run_turn=run_turn),
-            )
-        )
-        messages = [{"role": "user", "content": "hi", "session_id": "s1"}]
-        config = ExecutorConfig(model=turn_pick)
-        async for _event in build().run_turn(messages, [], "", config):
-            pass
-        return asked[0]
+        return await turn_model(ExecutorConfig(model=turn_pick))
 
     # The first turn on a pick, then a switch: the runner starts a new worker for each model.
-    for pick in ("gpt-5-mini", "openai:gpt-5-mini"):
-        assert await requested_model(pick, pick) == served
-    # The pick names the model the worker already runs, so the runner keeps the worker.
-    assert await requested_model(None, "openai:gpt-5") == "gpt-5"
-    assert await requested_model(None, None) == "gpt-5"
+    assert {pick: await requested_model(pick, pick) for pick in picks} == picks
+    # The last pick names the connection's default, so a worker without a pick is kept for it.
+    pick, served = list(picks.items())[-1]
+    assert await requested_model(None, pick) == served
+    assert await requested_model(None, None) == served
 
 
 async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None:

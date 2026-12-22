@@ -60,11 +60,13 @@ def test_the_claude_wrapper_replaces_ambient_credentials_and_pins_the_endpoint(
     monkeypatch.setattr(os, "environ", environ)
     seen: dict[str, str] = {}
 
-    def original() -> str:
-        seen.update(environ)
-        return "executor"
+    executor = SimpleNamespace(run_turn=lambda *args: args)
 
-    assert handoff.wrap_build_claude_sdk_executor(original)() == "executor"
+    def original() -> SimpleNamespace:
+        seen.update(environ)
+        return executor
+
+    assert handoff.wrap_build_claude_sdk_executor(original)() is executor
     assert seen == {**CLAUDE_ENV, "UNRELATED": "kept"}
     assert handoff._pinned_settings_env == pinned
 
