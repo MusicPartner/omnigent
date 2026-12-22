@@ -5406,8 +5406,6 @@ def _default_app_session_factory(
 
 
 class CodexExecutor(Executor):
-    exposes_question_tool = True
-
     def __init__(
         self,
         *,

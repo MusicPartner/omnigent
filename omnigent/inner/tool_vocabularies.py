@@ -35,6 +35,10 @@ class _Codex(ToolVocabulary):
             dict(arguments) if isinstance(arguments, Mapping) else arguments,
         )
 
+    def exposes_question_tool(self, executor: object) -> bool:  # noqa: ARG002
+        """Codex has ``request_user_input``; its threads start with it enabled."""
+        return True
+
 
 class _Copilot(ToolVocabulary):
     def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
