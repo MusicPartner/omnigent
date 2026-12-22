@@ -75,6 +75,18 @@ def test_probe_argv_runs_the_interpreter_in_isolated_mode() -> None:
     assert argv[-2:] == ["-c", "print(1)"]
 
 
+def test_a_probe_whose_walk_was_not_replaced_is_refused() -> None:
+    from omnigent.runner import windows_filesystem
+
+    walk = "import os\nfor entry in os.walk({}):  # os.walk(followlinks=False)\n    print(entry)"
+    assert (
+        "wr.resolved_walk(walk_root)"
+        in windows_filesystem._probe_argv(walk.format("walk_root"))[-1]
+    )
+    with pytest.raises(RuntimeError, match="junctions"):
+        windows_filesystem._probe_argv(walk.format("start"))
+
+
 @pytest.mark.asyncio
 async def test_marked_probe_without_a_launcher_reaches_the_environment_unchanged(
     monkeypatch: pytest.MonkeyPatch,

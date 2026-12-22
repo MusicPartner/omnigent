@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -31,6 +32,10 @@ def is_confined_link_directory(path: Path, root: Path) -> bool:
         return target.is_relative_to(root) and stat.S_ISDIR(resolved_stat(target).st_mode)
     except OSError:
         return False
+
+
+# A directory walk outside a comment; upstream's own follows a Windows junction.
+_PLAIN_WALK = re.compile(r"^[^#\n]*\bos\.(?:walk|scandir)\(", re.MULTILINE)
 
 
 def _probe_argv(script: str) -> list[str]:
@@ -67,6 +72,8 @@ def _probe_argv(script: str) -> list[str]:
                 "open(p, 'rb')", "os.fdopen(wr.open_resolved(Path(p), wr.GENERIC_READ), 'rb')"
             )
         )
+    if _PLAIN_WALK.search(script):
+        raise RuntimeError("A filesystem probe would walk through junctions out of the workspace")
     argv = windows_python_argv(sys.executable, script)
     # Isolated mode keeps workspace files from shadowing stdlib modules.
     argv[1:1] = ["-I", "-X", "utf8"]
