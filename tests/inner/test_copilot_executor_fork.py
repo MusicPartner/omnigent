@@ -157,6 +157,62 @@ async def test_close_reaps_only_owned_copilot_sessions_once(
     assert ex._session_states == {}
 
 
+async def test_a_stop_during_the_request_policy_check_ends_the_turn_quietly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[]])
+    ex = CopilotExecutor(github_token="fixture-token")
+
+    async def stopped_while_checking(phase: str, _data: dict) -> SimpleNamespace:
+        assert phase == "PHASE_LLM_REQUEST"
+        await ex.interrupt_session("conv1")
+        return SimpleNamespace(action="POLICY_ACTION_ALLOW")
+
+    ex._policy_evaluator = stopped_while_checking
+    assert [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")] == []
+    assert state["sent"] == [] and state["client_closed"] == 1
+    # The next turn starts a new session.
+    ex._policy_evaluator = None
+    _ = [event async for event in ex.run_turn([_user("again", "conv1")], [], "")]
+    assert len(state["sent"]) == 1
+    await ex.close()
+
+
+@pytest.mark.parametrize("stopped_in", ["start", "create_session", "resume_session"])
+async def test_a_stop_while_the_session_opens_reaches_no_policy_check(
+    monkeypatch: pytest.MonkeyPatch, stopped_in: str
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[], []])
+    keys = iter(["fixture-key-1", "fixture-key-2"])
+
+    async def mint(_command: str, **_kwargs: str) -> str:
+        return next(keys)
+
+    monkeypatch.setattr(copilot_executor, "_mint_gateway_token", mint)
+    provider = CopilotProviderConfig(
+        type="openai", base_url="https://llm.example.com", auth_command="unused"
+    )
+    ex = CopilotExecutor(model="fixture-model", provider=provider)
+    if stopped_in == "resume_session":
+        _ = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
+        ex._session_states["conv1"].token_minted_at -= 3600
+    client = sys.modules["copilot"].CopilotClient
+    original = getattr(client, stopped_in)
+
+    async def stopped(*args: object, **kwargs: object) -> object:
+        result = await original(*args, **kwargs)
+        await ex.interrupt_session("conv1")
+        return result
+
+    monkeypatch.setattr(client, stopped_in, stopped)
+    ex._policy_evaluator = _recording_evaluator()
+    before = len(state["sent"])
+    assert [event async for event in ex.run_turn([_user("go", "conv1")], [], "")] == []
+    assert len(state["sent"]) == before
+    assert ex._policy_evaluator.seen == []
+    await ex.close()
+
+
 async def _run_aborted_turn(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, before_abort: str | None
 ) -> list[logging.LogRecord]:

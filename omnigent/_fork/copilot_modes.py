@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from copilot.session import ExitPlanModeRequest, ExitPlanModeResult
 
-    from omnigent.inner.copilot_executor import CopilotExecutor
+    from omnigent.inner.copilot_executor import CopilotExecutor, _CopilotSessionState
     from omnigent.inner.executor import ExecutorEvent
 
 logger = logging.getLogger(__name__)
@@ -199,15 +199,21 @@ async def _require_applied(session: Any, requested: str) -> None:  # type: ignor
         )
 
 
-async def verify_session_modes(executor: CopilotExecutor, session: Any) -> None:  # type: ignore[explicit-any]
-    """Stop a new enrolled session whose runtime did not apply the requested modes.
+async def verify_session_modes(  # type: ignore[explicit-any]
+    executor: CopilotExecutor, session: Any, *, plan_left: bool = False
+) -> None:
+    """Stop an enrolled session whose runtime did not apply the requested modes.
 
     The execution mode can lift the permission mode, so the permission mode is read again
     after it. A session the server did not enrol is left alone.
+
+    :param plan_left: An approved plan already goes on in agent mode, so do not plan again.
     """
     execution = execution_mode()
     if execution is None:
         return
+    if plan_left:
+        execution = "agent"
     requested = applicable_permission(executor._sdk.permission_mode)
     if requested:
         await _require_applied(session, requested)
@@ -225,3 +231,37 @@ async def verify_session_modes(executor: CopilotExecutor, session: Any) -> None:
         requested or "default",
         execution,
     )
+
+
+def wrap_token_refresh(original: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """Give an enrolled session its modes again when a new token made it resume.
+
+    A resume restores the permission mode from the session's history, which can be looser
+    than the one chosen; the runtime clears that before the chosen mode is set.
+    """
+
+    @functools.wraps(original)
+    async def refresh(self: CopilotExecutor, state: _CopilotSessionState, model: str) -> None:
+        from omnigent.inner.copilot_sdk_session import SessionStopped
+
+        before: Any = state.session  # type: ignore[explicit-any]
+        plan_left = False
+        if execution_mode() == "plan" and state.token_minted_at is not None:
+            plan_left = (await before.rpc.mode.get()).value == _SDK_EXECUTION["agent"]
+        await original(self, state, model)
+        if state.closed:
+            raise SessionStopped
+        resumed: Any = state.session  # type: ignore[explicit-any]
+        if resumed is before or not enrolled():
+            return
+        await resumed.rpc.permissions.clear_resume_escalation()
+        if requested := applicable_permission(self._sdk.permission_mode):
+            from copilot.rpc import PermissionsSetModeRequest
+            from copilot.session_events import PermissionMode
+
+            await resumed.rpc.permissions.set_mode(
+                PermissionsSetModeRequest(mode=PermissionMode(requested))
+            )
+        await verify_session_modes(self, resumed, plan_left=plan_left)
+
+    return refresh

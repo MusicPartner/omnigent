@@ -135,12 +135,29 @@ def _refuse_mode_commands(original: Callable, _module: Any) -> Callable:
     return wrap_run_turn(original)
 
 
+def _keep_modes_on_resume(original: Callable, _module: Any) -> Callable:
+    from omnigent._fork.copilot_modes import wrap_token_refresh
+
+    return wrap_token_refresh(original)
+
+
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "CopilotExecutor._refresh_gateway_token",
+        _keep_modes_on_resume,
+        "f38c97f964c8b885",
+        "a session resumed with a new token gets its chosen modes again",
+    )
+)
+
+
 register(
     Patch(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor.run_turn",
         _refuse_mode_commands,
-        "9e79809bafe6ee2d",
+        "742a6a82f35307de",
         "a turn cannot change the session's permission or execution mode",
     )
 )
