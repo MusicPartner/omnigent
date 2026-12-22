@@ -34,7 +34,7 @@ def launch_refusal(
     :param data: The encoded frame about to be sent.
     """
     if (
-        state.central_value(acp_policy_server_setting.SETTING_NAME) is not True
+        state.central_value(acp_policy_server_setting.SETTING_NAME, cached=True) is not True
         or acp_policy_server_setting.CAP_HOST_SETTING in capabilities
         or _LAUNCH_RUNNER_KIND not in data
     ):

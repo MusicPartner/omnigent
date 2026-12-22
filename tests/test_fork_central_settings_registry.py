@@ -40,6 +40,8 @@ class _FakeStore:
     def read_all(self) -> dict[str, Any]:
         return dict(self.rows)
 
+    cached = read_all
+
     def write(
         self, name: str, *, mode: str, value: object, actor: str | None, require_admin: bool
     ) -> Any:

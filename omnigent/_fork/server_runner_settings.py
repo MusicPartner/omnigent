@@ -46,7 +46,8 @@ class Setting:
 
 def _server_wire_value(setting: registry.CentralSetting) -> Callable[[], object | None]:
     def server_value() -> object | None:
-        value = state.central_value(setting.name)
+        # The frame is encoded on the event loop; admit_launch read the rows before it.
+        value = state.central_value(setting.name, cached=True)
         return None if value is None else setting.value_type.to_wire(value)
 
     return server_value
@@ -159,6 +160,29 @@ def advertise_capability(capabilities: list[str]) -> list[str]:
     return capabilities
 
 
+def _admit_launch(original: Any, module: Any) -> Any:
+    """Every server launch path awaits this before it encodes its launch-runner frame."""
+
+    @functools.wraps(original)
+    async def admit_launch(*args: Any, **kwargs: Any) -> None:
+        central = state.server_view()
+        if central is not None:
+            await central.load_for_launch()
+        # Authorization stays last: it runs immediately before the runner binding.
+        await original(*args, **kwargs)
+
+    return admit_launch
+
+
+register(
+    Patch(
+        "omnigent.server.host_registry",
+        "HostRegistry.admit_launch",
+        _admit_launch,
+        "8d487f4648abce17",
+        "read the central settings a launch carries off the event loop",
+    )
+)
 register(
     Patch(
         "omnigent.host.frames",

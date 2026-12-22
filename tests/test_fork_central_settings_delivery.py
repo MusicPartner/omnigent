@@ -55,6 +55,9 @@ class _Store:
         self.reads += 1
         return dict(self.rows)
 
+    def cached(self) -> dict[str, Any]:
+        return dict(self.rows)
+
     def write(self, *args: Any, **kwargs: Any) -> None:
         raise AssertionError("delivery tests never write")
 

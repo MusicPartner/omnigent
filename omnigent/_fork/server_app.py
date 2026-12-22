@@ -208,4 +208,6 @@ def prepare(
     central_settings = build_central_settings(
         config=config, environ=os.environ, store=store, feature_enabled=feature_flags.enabled
     )
+    if store is not None:
+        store.read_all()  # not even the first launch queries when nothing is enforced
     return ForkServer(config, feature_flags, permission_store, central_settings)

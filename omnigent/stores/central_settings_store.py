@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -97,6 +98,7 @@ class CentralSettingsStore:
         self._lock = threading.Lock()
         # Workspace id -> (load time, settings); one server process serves many workspaces.
         self._cached: dict[int, tuple[float, dict[str, StoredSetting]]] = {}
+        self._writes = 0
 
     def read_all(self) -> dict[str, StoredSetting]:
         """The current workspace's stored settings by name, from the cache when it is fresh."""
@@ -105,10 +107,22 @@ class CentralSettingsStore:
             cached = self._cached.get(workspace_id)
             if cached is not None and self._clock() - cached[0] < CACHE_SECONDS:
                 return cached[1]
+            writes = self._writes
         loaded = self._load()
         with self._lock:
-            self._cached[workspace_id] = (self._clock(), loaded)
+            # A read overtaken by a write must not bring back the rows from before it.
+            if writes == self._writes:
+                self._cached[workspace_id] = (self._clock(), loaded)
         return loaded
+
+    def cached(self) -> dict[str, StoredSetting] | None:
+        """The current workspace's settings as last read, however old; ``None`` if never read.
+
+        Never reads the database, so it is safe on the event loop.
+        """
+        with self._lock:
+            cached = self._cached.get(current_workspace_id())
+        return None if cached is None else cached[1]
 
     def _load(self) -> dict[str, StoredSetting]:
         stmt = select(SqlPreference.key, type_coerce(SqlPreference.value, LargeBinary)).where(
@@ -167,5 +181,9 @@ class CentralSettingsStore:
 
         run_write_transaction(self._session_immediate, "write_central_setting", write)
         with self._lock:
-            self._cached.pop(current_workspace_id(), None)
+            self._writes += 1
+            # Stale, not dropped: a launch encoded before the next read keeps the previous rows.
+            cached = self._cached.get(current_workspace_id())
+            if cached is not None:
+                self._cached[current_workspace_id()] = (-math.inf, cached[1])
         return previous[0] if previous else None
