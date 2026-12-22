@@ -793,8 +793,6 @@ class CopilotExecutor(Executor):
                 return
             yield ExecutorError(message=f"Failed to start copilot-sdk session: {exc}")
             return
-        if state.closed or state.session is None:
-            return
 
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
         attachments = copilot_sdk_session.image_attachments(messages, cold=is_first_turn)
@@ -823,7 +821,8 @@ class CopilotExecutor(Executor):
 
         state.has_sent_prompt = True
         session = state.session
-        assert session is not None
+        if state.closed or session is None:
+            return
 
         # Stream the session's events into a queue from the SDK's ``on`` callback
         # (invoked in the SDK loop), then drain-and-translate them here while the

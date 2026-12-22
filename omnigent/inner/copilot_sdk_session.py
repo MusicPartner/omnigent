@@ -60,6 +60,10 @@ _ASK_USER_UNAVAILABLE = (
 )
 
 
+class SessionStopped(Exception):
+    """The session was closed while it was starting or resuming."""
+
+
 class CopilotSdk:
     """SDK 2 session handling for one executor."""
 
@@ -128,7 +132,7 @@ class CopilotSdk:
         system_prompt: str,
         reasoning_effort: str | None,
     ) -> None:
-        """Start the client and create the session, or stop both if *state* closes meanwhile.
+        """Start the client and create the session; stop both and raise if *state* closes.
 
         ``client.start()`` spawns the CLI before it verifies anything and does not reap it on
         failure, so every failure from there on stops the client.
@@ -170,12 +174,11 @@ class CopilotSdk:
             observability={"log_level": "error"},
         )
         if state.closed:
-            return
+            raise SessionStopped
         try:
             await client.start()
             if state.closed:
-                await _safe_stop(client)
-                return
+                raise SessionStopped
             session_options = self._session_options(
                 model, tools, system_prompt, reasoning_effort, cwd
             )
@@ -187,8 +190,7 @@ class CopilotSdk:
             await verify_session_modes(executor, session)
             if state.closed:
                 await _safe_stop(session)
-                await _safe_stop(client)
-                return
+                raise SessionStopped
         except BaseException:
             await _safe_stop(client)
             raise

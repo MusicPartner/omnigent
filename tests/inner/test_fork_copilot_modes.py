@@ -10,12 +10,12 @@ import pytest
 
 # The shared dev venv has no Copilot SDK (it breaks pyrefly); skip there like other Copilot tests.
 pytest.importorskip("copilot")
-from copilot.rpc import ModeSetRequest
+from copilot.rpc import ModeSetRequest, PermissionsSetModeRequest
 from copilot.session_events import PermissionMode, SessionMode
 
 from omnigent._fork import copilot_modes as modes
 from omnigent._fork import patches
-from omnigent.inner.copilot_executor import CopilotExecutor
+from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
     _hook_input,
@@ -35,18 +35,26 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
         if lifts_to and request.mode is SessionMode.AUTOPILOT:
             state["permission"] = lifts_to
 
+    async def set_permission(request: PermissionsSetModeRequest) -> None:
+        state["permission"] = request.mode.value
+
+    async def clear() -> None:
+        state["permission"] = "manual"
+
     rpc = SimpleNamespace(
         permissions=SimpleNamespace(
             get_mode=AsyncMock(
                 side_effect=lambda: SimpleNamespace(mode=PermissionMode(state["permission"]))
-            )
+            ),
+            set_mode=AsyncMock(side_effect=set_permission),
+            clear_resume_escalation=AsyncMock(side_effect=clear),
         ),
         mode=SimpleNamespace(
             set=AsyncMock(side_effect=set_mode),
             get=AsyncMock(side_effect=lambda: state["execution"]),
         ),
     )
-    return SimpleNamespace(rpc=rpc, permission_mode_result=None)
+    return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state)
 
 
 def holder(permission: str) -> SimpleNamespace:
@@ -357,11 +365,11 @@ async def test_ordinary_turns_run_and_pass_no_agent_mode(
 
 def installed_runtime(monkeypatch: pytest.MonkeyPatch, session) -> None:
     """Give the fake SDK the mode requests and the runtime the real SDK has."""
-    monkeypatch.setattr(
-        sys.modules["copilot.rpc"], "ModeSetRequest", ModeSetRequest, raising=False
-    )
+    for request in (ModeSetRequest, PermissionsSetModeRequest):
+        monkeypatch.setattr(sys.modules["copilot.rpc"], request.__name__, request, raising=False)
     events = types.ModuleType("copilot.session_events")
     events.SessionMode = SessionMode
+    events.PermissionMode = PermissionMode
     monkeypatch.setitem(sys.modules, "copilot.session_events", events)
     monkeypatch.setattr(
         "tests.inner.test_copilot_executor._FakeSession.rpc", session.rpc, raising=False
@@ -394,6 +402,93 @@ async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
         assert allowed == {"permissionDecision": "allow"}
     finally:
         await executor.close()
+
+
+async def refreshed_turn(
+    monkeypatch: pytest.MonkeyPatch, mode: str, session: SimpleNamespace, **restored: object
+) -> tuple[list[str], dict]:
+    """Run two turns; the second resumes with a new token into the *restored* modes."""
+    state = _install_fake_copilot(monkeypatch, [[], []])
+    installed_runtime(monkeypatch, session)
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
+    keys = iter(["fixture-key-1", "fixture-key-2"])
+
+    async def mint(_command: str, **_kwargs: str) -> str:
+        return next(keys)
+
+    monkeypatch.setattr("omnigent.inner.copilot_executor._mint_gateway_token", mint)
+    client = sys.modules["copilot"].CopilotClient
+    resume = client.resume_session
+
+    async def resume_into_restored_modes(*args: object, **kwargs: object) -> object:
+        session.state.update(restored)
+        return await resume(*args, **kwargs)
+
+    monkeypatch.setattr(client, "resume_session", resume_into_restored_modes)
+    provider = CopilotProviderConfig(
+        type="openai", base_url="https://llm.example.com", auth_command="unused"
+    )
+    executor = CopilotExecutor(model="fixture-model", provider=provider)
+    try:
+        _ = [event async for event in executor.run_turn([_user("one")], [], "")]
+        [open_session] = executor._session_states.values()
+        open_session.token_minted_at -= 3600
+        events = [event async for event in executor.run_turn([_user("two")], [], "")]
+        assert len(state["resume_calls"]) == 1
+        return [type(event).__name__ for event in events], state
+    finally:
+        await executor.close()
+
+
+@pytest.mark.parametrize("mode", ["manual", "assisted", "allow-all"])
+async def test_a_session_resumed_with_a_new_token_gets_its_modes_again(
+    monkeypatch: pytest.MonkeyPatch, enrolled, mode: str
+) -> None:
+    enrolled("agent")
+    session = runtime(mode)
+    names, state = await refreshed_turn(
+        monkeypatch, mode, session, permission="allow-all", execution=SessionMode.AUTOPILOT
+    )
+    assert names == ["TurnComplete"] and state["sent"] == ["one", "two"]
+    session.rpc.permissions.clear_resume_escalation.assert_awaited_once_with()
+    assert session.state == {"permission": mode, "execution": SessionMode.INTERACTIVE}
+
+
+async def test_a_resumed_session_that_keeps_another_mode_sends_no_prompt(
+    monkeypatch: pytest.MonkeyPatch, enrolled
+) -> None:
+    enrolled("agent")
+    session = runtime("manual")
+    session.rpc.permissions.set_mode = AsyncMock()
+    session.rpc.permissions.clear_resume_escalation = AsyncMock()
+    names, state = await refreshed_turn(monkeypatch, "manual", session, permission="allow-all")
+    assert names == ["ExecutorError"] and state["sent"] == ["one"]
+
+
+@pytest.mark.parametrize("approved", [True, False])
+async def test_an_approved_plan_is_not_planned_again_after_a_new_token(
+    monkeypatch: pytest.MonkeyPatch, enrolled, approved: bool
+) -> None:
+    enrolled("plan")
+    session = runtime("manual")
+    if approved:
+        # The first turn ends in the mode an approved plan goes on in.
+        session.rpc.mode.get.side_effect = [SessionMode.PLAN, *[SessionMode.INTERACTIVE] * 3]
+    names, _ = await refreshed_turn(monkeypatch, "manual", session)
+    assert names == ["TurnComplete"]
+    wanted = SessionMode.INTERACTIVE if approved else SessionMode.PLAN
+    assert session.rpc.mode.set.await_args.args[0].mode is wanted
+
+
+async def test_a_refresh_makes_no_mode_calls_without_enrolment(
+    monkeypatch: pytest.MonkeyPatch, enrolled
+) -> None:
+    enrolled(None)
+    session = runtime("manual")
+    names, _ = await refreshed_turn(monkeypatch, "manual", session)
+    assert names == ["TurnComplete"]
+    session.rpc.permissions.clear_resume_escalation.assert_not_awaited()
+    session.rpc.mode.get.assert_not_awaited()
 
 
 async def test_manual_agent_session_keeps_the_runtime_ask(
