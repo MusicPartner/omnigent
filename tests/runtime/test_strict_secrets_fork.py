@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from omnigent.errors import OmnigentError
 from omnigent.onboarding.provider_config import resolve_secret
+from omnigent.runtime import strict_secrets
 from omnigent.runtime.strict_secrets import empty_references, require_secret_value
 from omnigent.runtime.workflow import (
     _build_antigravity_spawn_env,
@@ -179,6 +181,44 @@ def test_a_readable_stored_key_or_none_at_all_still_spawns(
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(_STORED_BLOCK[harness]))
     monkeypatch.setenv("STORED_KEY_SOURCE", "stored-key")
     assert build(_spec(harness))[variable] == "stored-key"
+
+
+@pytest.mark.parametrize(
+    ("harness", "model"),
+    [
+        ("antigravity", "model-a"),
+        ("copilot", "model-a"),
+        # Without a stored token this model would move the session to the Databricks gateway.
+        ("copilot", "databricks-test-model"),
+        ("cursor", "model-a"),
+    ],
+)
+def test_a_stored_key_deleted_after_the_check_is_still_the_one_used(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str, model: str
+) -> None:
+    build, variable = _BUILDERS[harness]
+    ((ref_field, _),) = _STORED_BLOCK[harness][harness].items()
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump({harness: {ref_field: "keychain:stored-key"}})
+    )
+    monkeypatch.setenv(_AMBIENT[harness], "inherited-key")
+    secrets_file = tmp_path / "secrets.json"
+    secrets_file.write_text('{"stored-key": "checked-key"}')
+    check = strict_secrets.require_harness_key
+
+    def check_then_delete(*args: Any) -> Any:
+        checked = check(*args)
+        secrets_file.unlink()
+        return checked
+
+    monkeypatch.setattr(strict_secrets, "require_harness_key", check_then_delete)
+    spec = _spec(harness)
+    spec.executor.model = spec.llm.model = model
+    env = build(spec)
+    assert env[variable] == "checked-key"
+    assert not env.get("HARNESS_COPILOT_GATEWAY")
+    # The key stays out of the spec, which later spawns share.
+    assert spec.executor.auth is None
 
 
 @pytest.mark.parametrize("backend", ["github", "databricks"])

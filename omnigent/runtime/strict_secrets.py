@@ -11,6 +11,7 @@ never appears in a message. Setup keys are always checked; the runner flag
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 import re
@@ -128,8 +129,8 @@ def stored_keys_fail_closed() -> bool:
     return bool(registry.effective_value("credentials_fail_closed", local, central))
 
 
-def require_harness_key(spec: Any, harness: str) -> None:
-    """Raise when the key a harness spawn would use is configured but unusable.
+def require_harness_key(spec: Any, harness: str) -> str | None:
+    """Return the stored key a harness spawn would use; raise when its key is unusable.
 
     An explicit ``api_key`` auth must not be empty. With no auth on the spec,
     a key stored through ``omnigent setup`` must
@@ -138,6 +139,7 @@ def require_harness_key(spec: Any, harness: str) -> None:
     :param spec: The agent spec being spawned.
     :param harness: ``"antigravity"``, ``"copilot"``, ``"cursor"`` or
         ``"openai_agents"`` (which has no stored key).
+    :returns: The stored key that was checked, or ``None`` when the spawn does not depend on one.
     :raises OmnigentError: Naming the auth field or the stored reference.
     """
     from omnigent.onboarding.provider_config import resolve_secret
@@ -147,20 +149,20 @@ def require_harness_key(spec: Any, harness: str) -> None:
     if isinstance(auth, ApiKeyAuth):
         if not auth.api_key.strip():
             raise _empty_error("executor.auth.api_key")
-        return
+        return None
     stored_ref = _stored_key_refs().get(harness)
     if auth is not None or stored_ref is None:
-        return
+        return None
     ref = stored_ref()
     if ref is None or (not ref.startswith("keychain:") and not stored_keys_fail_closed()):
-        return
+        return None
     try:
         if harness == "copilot":
             from omnigent.runtime.workflow import _copilot_provider
 
             if _copilot_provider(spec) is not None:
-                return
-        resolve_secret(ref)
+                return None
+        return resolve_secret(ref)
     except (OmnigentError, OSError, ValueError, AttributeError) as exc:
         detail = "Check the OS keyring or secrets.json and run setup again."
         if ref.startswith("env:") and isinstance(exc, OmnigentError):
@@ -176,11 +178,19 @@ def wrap_harness_spawn_env(harness: str) -> Callable[[Callable[..., Any]], Calla
 
     :param harness: A harness :func:`require_harness_key` knows, e.g. ``"cursor"``.
     """
+    from omnigent.spec.types import ApiKeyAuth
 
     def wrap(original: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(original)
         def build(spec: Any, *args: Any, **kwargs: Any) -> Any:
-            require_harness_key(spec, harness)
+            checked_key = require_harness_key(spec, harness)
+            if checked_key is not None:
+                # The builder would read the store again, and a key deleted meanwhile would send it
+                # to an inherited key, or Copilot to another provider.
+                auth = ApiKeyAuth(api_key=checked_key)
+                spec = dataclasses.replace(
+                    spec, executor=dataclasses.replace(spec.executor, auth=auth)
+                )
             return original(spec, *args, **kwargs)
 
         return build
