@@ -1,4 +1,4 @@
-"""How each primary harness names its tool calls for policies.
+"""How each primary harness names its tool calls for policies, and answers an unsettled one.
 
 Policies match these names, so they are public API: a harness keeps the names it sends today.
 Registered by :mod:`omnigent._fork.tool_events`.
@@ -6,7 +6,14 @@ Registered by :mod:`omnigent._fork.tool_events`.
 
 from __future__ import annotations
 
-from omnigent.runtime.tool_events import PolicyToolCall, ToolCallEvent, ToolVocabulary
+from collections.abc import Mapping
+
+from omnigent.runtime.tool_events import (
+    PolicyToolCall,
+    ToolCallEvent,
+    ToolDecision,
+    ToolVocabulary,
+)
 
 
 class _Acp(ToolVocabulary):
@@ -22,7 +29,11 @@ class _Codex(ToolVocabulary):
         from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
 
         named = as_powershell_calls({"event": {"data": {"name": event.vendor_name}}})
-        return PolicyToolCall(named["event"]["data"]["name"], dict(event.arguments))
+        arguments = event.arguments  # a freeform tool sends text instead of an object
+        return PolicyToolCall(
+            named["event"]["data"]["name"],
+            dict(arguments) if isinstance(arguments, Mapping) else arguments,
+        )
 
 
 class _Copilot(ToolVocabulary):
@@ -38,7 +49,15 @@ class _Copilot(ToolVocabulary):
 VOCABULARIES: tuple[ToolVocabulary, ...] = (
     _Acp("acp", "omnigent.inner.acp_executor.AcpExecutor"),
     ToolVocabulary("claude-sdk", "omnigent.inner.claude_sdk_executor.ClaudeSDKExecutor"),
-    _Codex("codex", "omnigent.inner.codex_executor.CodexExecutor"),
+    # Codex runs its tools without asking, so only a verdict that allows lets a call through.
+    _Codex(
+        "codex",
+        "omnigent.inner.codex_executor.CodexExecutor",
+        on_error=ToolDecision("deny", "the policy evaluation failed"),
+        on_unknown="deny",
+        on_empty="deny",
+        default_reason="",
+    ),
     # A Copilot refusal belongs to one call; cancelling would drop its parallel requests.
     _Copilot(
         "copilot", "omnigent.inner.copilot_executor.CopilotExecutor", decline_cancels_turn=False

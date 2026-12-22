@@ -17,7 +17,7 @@ import logging
 import secrets
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -54,7 +54,7 @@ def with_question_tool_instruction(executor: object, system_prompt: str) -> str:
 
 
 _ACTIONS: dict[str, PolicyAction] = {
-    "": "allow",
+    "pending": "pending",  # the marker of a call whose first evaluation still runs
     "POLICY_ACTION_UNSPECIFIED": "allow",  # the server's answer when no policy applies
     "POLICY_ACTION_ALLOW": "allow",
     "POLICY_ACTION_ASK": "ask",
@@ -92,6 +92,7 @@ class ToolDecision:
     action: PolicyAction
     reason: str
     data: Mapping[str, object] | None = None  # ALLOW with a substituted payload
+    verdict: str = field(default="", compare=False)  # the action policies named, if any
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,12 @@ class ToolVocabulary:
     executor: str  # dotted path of the executor class that reports the events
     # ``False``: a declined card refuses its own call and the turn goes on.
     decline_cancels_turn: bool = True
+    # The answer to a call that policies did not settle.
+    on_error: ToolDecision = ToolDecision("deny", "policy check failed")
+    without_evaluator: ToolDecision = ToolDecision("deny", "no policy evaluator is wired")
+    on_unknown: PolicyAction = "pending"  # an action this version does not know
+    on_empty: PolicyAction = "allow"  # a verdict that names no action
+    default_reason: str = "blocked by policy"
 
     def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
         return PolicyToolCall(event.vendor_name, dict(event.arguments))
@@ -230,6 +237,10 @@ def vocabulary_for(harness: str) -> ToolVocabulary | None:
     return next((v for v in _vocabularies.items() if v.harness == harness), None)
 
 
+def _vocabulary(harness: str) -> ToolVocabulary:
+    return vocabulary_for(harness) or _PLAIN_NAMES
+
+
 def vocabulary_of(executor: object) -> ToolVocabulary | None:
     """The vocabulary registered for *executor*'s class or a base of it."""
     classes = {f"{cls.__module__}.{cls.__qualname__}" for cls in type(executor).__mro__}
@@ -282,10 +293,11 @@ _QuestionBridge = Callable[[dict[str, object]], Awaitable[Mapping[str, object] |
 _FormBridge = Callable[[str, Mapping[str, object]], Awaitable[Mapping[str, object]]]
 
 
-def _decision(action: str, reason: str, data: object = None) -> ToolDecision:
-    return ToolDecision(
-        _ACTIONS.get(action, "pending"), reason, data if isinstance(data, Mapping) else None
-    )
+def _decision(
+    vocabulary: ToolVocabulary, action: str, reason: str, data: object = None
+) -> ToolDecision:
+    settled = _ACTIONS.get(action, vocabulary.on_unknown) if action else vocabulary.on_empty
+    return ToolDecision(settled, reason, data if isinstance(data, Mapping) else None, action)
 
 
 async def _evaluate_once(
@@ -294,36 +306,47 @@ async def _evaluate_once(
     call_id: object,
     call: PolicyToolCall,
     cwd: str | None,
+    vocabulary: ToolVocabulary,
 ) -> ToolDecision:
     """One evaluation per call id; without an evaluator no policy applies."""
     previous = evaluated.claim(call_id)
     if previous is not None:
-        return _decision(*previous)
+        return _decision(vocabulary, *previous)
     if evaluate is None:
-        return _decision("", "")
+        return ToolDecision("allow", "")
     data: dict[str, object] = {"name": call.name, "arguments": call.arguments}
     if cwd:
         data["_hook_cwd"] = cwd
     verdict = await evaluate("PHASE_TOOL_CALL", data)
     action = getattr(verdict, "action", "") or ""
-    reason = getattr(verdict, "reason", "") or "blocked by policy"
+    reason = getattr(verdict, "reason", "") or vocabulary.default_reason
     evaluated.record(call_id, action, reason)
-    return _decision(action, reason)
+    return _decision(vocabulary, action, reason)
 
 
 async def evaluate_tool_call(
-    evaluate: _Evaluator,
+    evaluate: _Evaluator | None,
     evaluated: EvaluatedToolCalls,
     call_id: object,
     call: PolicyToolCall,
     cwd: str | None,
+    harness: str = "",
 ) -> ToolDecision:
-    """Evaluate one tool call once per id; an unevaluable call is denied, not run unchecked."""
+    """Evaluate one tool call once per id.
+
+    The vocabulary of *harness* answers a call that policies did not settle; the default
+    denies one that cannot be evaluated.
+    """
+    vocabulary = _vocabulary(harness)
+    if evaluate is None:
+        return vocabulary.without_evaluator
     try:
-        return await _evaluate_once(evaluate, evaluated, call_id, call, cwd)
+        return await _evaluate_once(evaluate, evaluated, call_id, call, cwd, vocabulary)
     except Exception:
-        evaluated.record(call_id, "POLICY_ACTION_DENY", "policy check failed")
-        return _decision("POLICY_ACTION_DENY", "policy check failed")
+        logger.exception("%s policy evaluation failed: tool=%s", harness, call.name)
+        failed = vocabulary.on_error
+        evaluated.record(call_id, f"POLICY_ACTION_{failed.action.upper()}", failed.reason)
+        return failed
 
 
 class BridgePort:
@@ -331,7 +354,8 @@ class BridgePort:
 
     The executor's bridge attributes are read at each call; ``None`` means no evaluator or no
     reviewer. The adapter's bridges fail closed with no turn (TOOL_CALL denies, advisory phases
-    allow), as ``FAIL_CLOSED_PHASES`` says; the port adds no fail mode of its own.
+    allow), as ``FAIL_CLOSED_PHASES`` says; the harness's vocabulary declares every other answer
+    to a call that policies did not settle.
     """
 
     def __init__(self, executor: object) -> None:
@@ -343,15 +367,18 @@ class BridgePort:
     def _evaluate(self) -> _Evaluator | None:
         return getattr(self._executor, "_policy_evaluator", None)
 
-    def _policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
-        vocabulary = vocabulary_for(event.harness) or _PLAIN_NAMES
-        return apply_dialects(event, vocabulary.policy_call(event))
+    def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
+        """*event* as policies and the approval card see it."""
+        return apply_dialects(event, _vocabulary(event.harness).policy_call(event))
 
     async def pre_tool(self, event: ToolCallEvent) -> ToolDecision:
-        if self._evaluate is None:
-            return ToolDecision("deny", "no policy evaluator is wired")
         return await evaluate_tool_call(
-            self._evaluate, self.evaluated, event.call_id, self._policy_call(event), event.cwd
+            self._evaluate,
+            self.evaluated,
+            event.call_id,
+            self.policy_call(event),
+            event.cwd,
+            event.harness,
         )
 
     async def tool_result(self, event: ToolResultEvent) -> ToolDecision:
@@ -367,6 +394,7 @@ class BridgePort:
                 "deny" if phase in FAIL_CLOSED_PHASES else "allow", "policy check failed"
             )
         return _decision(
+            _PLAIN_NAMES,
             getattr(verdict, "action", "") or "",
             getattr(verdict, "reason", "") or "",
             getattr(verdict, "data", None),
@@ -377,9 +405,10 @@ class BridgePort:
 
         A failed evaluation raises, so the harness answers it with its own error path.
         """
-        call = self._policy_call(event)
+        vocabulary = _vocabulary(event.harness)
+        call = self.policy_call(event)
         policy = await _evaluate_once(
-            self._evaluate, self.evaluated, event.call_id, call, event.cwd
+            self._evaluate, self.evaluated, event.call_id, call, event.cwd, vocabulary
         )
         if policy.action == "deny":
             return _refusal(f"Denied by Omnigent policy: {policy.reason}")
@@ -393,7 +422,6 @@ class BridgePort:
         if reviewer is not None:
             if await reviewer(call.name, call.arguments):
                 return PermissionDecision("approve_once")
-            vocabulary = vocabulary_for(event.harness) or _PLAIN_NAMES
             return PermissionDecision(
                 "reject",
                 feedback="Denied via Omnigent approval UI",

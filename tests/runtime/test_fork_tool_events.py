@@ -17,6 +17,7 @@ from omnigent.runtime.tool_events import (
     EvaluatedToolCalls,
     PolicyToolCall,
     ToolCallEvent,
+    ToolDecision,
     ToolResultEvent,
     ToolVocabulary,
     apply_dialects,
@@ -163,6 +164,36 @@ async def test_an_unevaluable_call_is_denied_not_run_unchecked(
         evaluator, EvaluatedToolCalls(), "call_1", PolicyToolCall("shell", {}), None
     )
     assert (decision.action, decision.reason) == expected
+
+
+@pytest.mark.parametrize(
+    "evaluator,default,declared",
+    [
+        (_Evaluator(fail=True), "deny", "ask"),
+        (None, "deny", "allow"),
+        (_Evaluator("POLICY_ACTION_NEW"), "pending", "deny"),
+        (_Evaluator(""), "allow", "deny"),
+        (_Evaluator("POLICY_ACTION_DENY"), "deny", "deny"),
+    ],
+)
+async def test_a_vocabulary_declares_the_answer_to_a_call_policies_did_not_settle(
+    evaluator: _Evaluator | None, default: str, declared: str
+) -> None:
+    tool_events.register_vocabulary(
+        ToolVocabulary(
+            "strict",
+            "module.Executor",
+            on_error=ToolDecision("ask", "check failed"),
+            without_evaluator=ToolDecision("allow", ""),
+            on_unknown="deny",
+            on_empty="deny",
+        )
+    )
+    for harness, expected in (("copilot", default), ("strict", declared)):
+        port = _port(evaluator)
+        # The second sighting of the call id repeats the first answer.
+        answers = [(await port.pre_tool(_event(harness=harness))).action for _ in range(2)]
+        assert answers == [expected, expected]
 
 
 def test_the_bounded_cache_forgets_the_oldest_call(monkeypatch: pytest.MonkeyPatch) -> None:

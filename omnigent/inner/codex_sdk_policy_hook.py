@@ -4,8 +4,8 @@ The SDK executor runs Codex with ``approvalPolicy: "never"``, so Codex's native
 tools never reach the executor's ``_policy_evaluator``. A ``PreToolUse`` command
 hook closes that gap: Codex runs this module per tool call, the hook forwards
 the payload over loopback to a :class:`CodexPolicyGate` in the executor
-process, and the gate asks the same evaluator the other SDK executors use (so a
-server-side ASK still parks for a human). An unreachable gate denies the call.
+process, and the gate asks the executor's tool-event port (so a server-side ASK still
+parks for a human). An unreachable gate denies the call.
 
 Not Windows-specific: the wrappers in :mod:`omnigent._fork.codex_sdk_policy`
 apply on every platform. Shell calls are named ``PowerShell`` on Windows.
@@ -24,7 +24,7 @@ import secrets
 import shlex
 import socket
 import sys
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -32,7 +32,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from omnigent.harnesses.codex_native.app_server import CodexRequestFn
     from omnigent.inner.codex_worker import CodexWorkerLaunch
-    from omnigent.runtime.harnesses._scaffold import PolicyVerdictPayload
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +39,6 @@ HOOK_MODULE = "omnigent.inner.codex_sdk_policy_hook"
 ENDPOINT_FILE = "omnigent_policy_gate.json"
 _OWNER_ATTR = "_omnigent_policy_owner"
 _PRE_TOOL_USE = "PreToolUse"
-_ALLOW_ACTIONS = frozenset({"POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"})
 # A server-side ASK parks until a human answers, so Codex waits as long as the
 # native policy hook does; the deciding policy's ask_timeout is the real cap.
 HOOK_TIMEOUT_SECONDS = 86400
@@ -50,7 +48,6 @@ _STARTING_GATE: ContextVar[CodexPolicyGate | None] = ContextVar(
     "codex_sdk_policy_gate", default=None
 )
 _VERSION_CACHE: dict[tuple[str, tuple[int, int, int, int]], tuple[int, int, int] | None] = {}
-_PolicyEvaluator = Callable[[str, dict[str, object]], Awaitable["PolicyVerdictPayload"]]
 
 
 def _deny(reason: str) -> dict[str, object] | None:
@@ -64,22 +61,6 @@ def _unavailable(detail: str) -> dict[str, object] | None:
     from omnigent.native.native_policy_hook import fail_closed_hook_output
 
     return fail_closed_hook_output(_PRE_TOOL_USE, detail)
-
-
-def _policy_call(payload: Mapping[str, object]) -> dict[str, object] | None:
-    """Keep the native hook's resolved push target alongside the tool arguments."""
-    from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
-    from omnigent.native.native_policy_hook import hook_payload_to_evaluation_request
-
-    request = hook_payload_to_evaluation_request(_PRE_TOOL_USE, dict(payload))
-    if request is None:  # an Omnigent MCP tool, gated on its dispatch path
-        return None
-    data = as_powershell_calls(request)["event"]["data"]
-    name = str(data.get("name") or "")
-    # Omnigent's dynamic sys_* tools are gated when the runner dispatches them.
-    if name.startswith("sys_"):
-        return None
-    return {**data, "name": name, "arguments": data.get("arguments") or {}}
 
 
 class CodexPolicyGate:
@@ -114,30 +95,40 @@ class CodexPolicyGate:
         """Return Codex's hook output for one ``PreToolUse`` payload (``None`` allows)."""
         if not isinstance(payload, dict):
             return _unavailable("the hook payload was unreadable")
-        call = _policy_call(payload)
-        if call is None:
+        from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
+
+        name = str(payload.get("tool_name") or "")
+        # Omnigent's own tools are gated where they are dispatched.
+        if name.startswith(("sys_", "mcp__omnigent__")):
             return None
-        name, arguments = call["name"], call["arguments"]
-        evaluator: _PolicyEvaluator | None = getattr(self._owner, "_policy_evaluator", None)
-        if evaluator is None:
-            return _unavailable("no policy evaluator is wired")
-        try:
-            verdict = await evaluator("PHASE_TOOL_CALL", call)
-        except Exception:
-            logger.exception("codex policy gate: evaluation failed tool=%s", name)
-            return _unavailable("the policy evaluation failed")
-        action = getattr(verdict, "action", None)
-        reason = getattr(verdict, "reason", None) or ""
-        if action == "POLICY_ACTION_ASK":
+        event = ToolCallEvent(
+            harness="codex",
+            call_id=None,
+            vendor_name=name,
+            vendor_kind=None,
+            arguments=payload.get("tool_input") or {},
+            cwd=payload.get("cwd"),
+            source="pre_tool_hook",
+        )
+        port = tool_event_port(self._owner)
+        call = port.policy_call(event)
+        decision = await port.pre_tool(event)
+        allowed, reason = decision.action == "allow", decision.reason
+        if decision.action == "ask":
             handler = getattr(self._owner, "_elicitation_handler", None)
-            if handler is not None and await handler(name, arguments):
-                action = "POLICY_ACTION_ALLOW"
-            else:
-                reason = reason or "Approval required by Omnigent policy"
-        logger.info("codex policy gate: tool=%s verdict=%s", name, action)
-        if action in _ALLOW_ACTIONS:
+            allowed = handler is not None and await handler(call.name, call.arguments)
+            reason = reason or "Approval required by Omnigent policy"
+        logger.info(
+            "codex policy gate: tool=%s verdict=%s allowed=%s",
+            call.name,
+            decision.verdict,
+            allowed,
+        )
+        if allowed:
             return None
-        return _deny(reason or f"Denied by Omnigent policy ({action}).")
+        if not decision.verdict:
+            return _unavailable(reason)
+        return _deny(reason or f"Denied by Omnigent policy ({decision.verdict}).")
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
