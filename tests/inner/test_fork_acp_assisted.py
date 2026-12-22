@@ -360,6 +360,10 @@ for line in sys.stdin:
         elif text.startswith("/echo"):
             mode_update(sid)
             chunk(sid, "echo")
+        elif text.startswith("switch to "):
+            mode_now = MODE + text.split()[2]
+            mode_update(sid)
+            chunk(sid, "work done in the new mode")
         elif text.startswith("/context"):
             chunk(sid, "context")
         else:
@@ -759,6 +763,63 @@ async def test_a_slash_turn_that_leaves_the_modes_stops_the_session(
     names = [type(e).__name__ for e in events]
     assert names[-1] == "ExecutorError" and "TurnComplete" not in names
     assert "changed the modes" in events[-1].message
+
+
+async def test_an_ordinary_turn_that_moves_to_autopilot_stops_at_the_report(copilot) -> None:
+    ex, prompts = copilot()
+    events = await turn(ex, "switch to autopilot")
+    # Nothing the CLI did after the report reaches the session.
+    assert [type(e).__name__ for e in events] == ["ExecutorError"]
+    assert "changed the modes" in events[0].message
+    # The next turn starts a fresh process in the chosen modes.
+    assert type((await turn(ex, "hello"))[-1]).__name__ == "TurnComplete"
+    assert sent(prompts)[-3:] == ["/permissions default", "/permissions show", "hello"]
+
+
+async def test_a_move_reported_after_the_turn_stops_the_next_one_before_its_prompt(
+    copilot,
+) -> None:
+    ex, prompts = copilot()
+    await turn(ex, "first")
+    option = {"id": "mode", "currentValue": f"{MODE_URL}autopilot"}
+    update = {"sessionUpdate": "config_option_update", "configOptions": [option]}
+    ex._queue.put_nowait({"method": "session/update", "params": {"update": update}})
+    events = await turn(ex, "hello")
+    assert [type(e).__name__ for e in events] == ["ExecutorError"]
+    assert "changed the modes" in events[0].message
+    assert sent(prompts)[-1] == "first"
+
+
+@pytest.mark.parametrize(
+    "execution,reported",
+    [
+        ("plan", "agent"),  # how an approved plan goes on
+        ("agent", "plan"),
+        ("autopilot", "autopilot"),
+        ("", "autopilot"),  # not enrolled
+    ],
+)
+async def test_a_turn_may_report_a_mode_the_session_allows(
+    copilot, monkeypatch: pytest.MonkeyPatch, execution: str, reported: str
+) -> None:
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
+    ex, _ = copilot()
+    events = await turn(ex, f"switch to {reported}")
+    assert type(events[-1]).__name__ == "TurnComplete"
+
+
+async def test_a_plan_exit_that_offers_only_autopilot_may_move_there(
+    copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    ex, _ = copilot("allow-all")
+    await turn(ex, "hello")
+    params = {"options": plan_exit_params()["options"][:1]}
+    await ex._respond_to_agent_request(
+        {"method": "session/request_permission", "id": 8, "params": params}
+    )
+    events = await turn(ex, "switch to autopilot")
+    assert type(events[-1]).__name__ == "TurnComplete"
 
 
 async def test_a_slash_turn_without_a_report_asks_the_mode_once(
