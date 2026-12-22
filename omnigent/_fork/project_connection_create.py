@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import logging
+from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -239,15 +240,41 @@ def wrap_run_copy_dropped_label_keys(original: Any, _module: Any) -> Any:
     return dropped
 
 
+def _refuse_routing_labels(labels: Mapping[str, Any] | None) -> None:
+    if labels and ROUTING_LABEL_KEYS & labels.keys():
+        raise OmnigentError(
+            "Project connection labels are server-owned", code=ErrorCode.INVALID_INPUT
+        )
+
+
 def wrap_reject_server_reserved_label_seed(original: Any, _module: Any) -> Any:
     """Clients cannot set the routing labels: the server writes them at creation."""
 
     @functools.wraps(original)
     def reject(labels: dict[str, str] | None, *args: Any, **kwargs: Any) -> None:
         original(labels, *args, **kwargs)
-        if labels and ROUTING_LABEL_KEYS & labels.keys():
-            raise OmnigentError(
-                "Project connection labels are server-owned", code=ErrorCode.INVALID_INPUT
-            )
+        _refuse_routing_labels(labels)
 
     return reject
+
+
+def wrap_apply_label_writes(original: Any, _module: Any) -> Any:
+    """A policy cannot rewrite the routing labels and so take a session off its connection."""
+
+    @functools.wraps(original)
+    def apply_label_writes(self: Any, set_labels: dict[str, str]) -> None:
+        _refuse_routing_labels(set_labels)
+        original(self, set_labels)
+
+    return apply_label_writes
+
+
+def wrap_seed_and_load_labels(original: Any, _module: Any) -> Any:
+    """An agent's label definitions cannot seed the routing labels."""
+
+    @functools.wraps(original)
+    def seed_and_load(*, label_defs: Mapping[str, Any], **kwargs: Any) -> dict[str, str]:
+        _refuse_routing_labels(label_defs)
+        return original(label_defs=label_defs, **kwargs)
+
+    return seed_and_load

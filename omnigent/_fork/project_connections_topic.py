@@ -111,6 +111,38 @@ register(
 )
 
 
+def _policy_label_writes(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_create
+
+    return project_connection_create.wrap_apply_label_writes(original, module)
+
+
+def _agent_label_seeds(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_create
+
+    return project_connection_create.wrap_seed_and_load_labels(original, module)
+
+
+register(
+    Patch(
+        "omnigent.runtime.policies.engine",
+        "PolicyEngine.apply_label_writes",
+        _policy_label_writes,
+        "8ec76c39702f2879",
+        "a policy cannot take a session off its project's connection",
+    )
+)
+register(
+    Patch(
+        "omnigent.runtime.policies.builder",
+        "_seed_and_load_labels",
+        _agent_label_seeds,
+        "ded194a92525d6f1",
+        "an agent's label definitions cannot seed the project connection labels",
+    )
+)
+
+
 def _fetch_native_launch_snapshot(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_runner
 
