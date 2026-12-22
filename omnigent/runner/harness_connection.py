@@ -16,6 +16,10 @@ headers nor "keep the person's own login".
 
 When the key cannot be fetched the session refuses to start instead of running
 on the user's own login.
+
+The connection ranks after model access the agent names itself (``executor.auth``, a
+Databricks profile, a brokered gateway) and after an inference binding of the harness, and
+before the provider the host's setup makes the default.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from dataclasses import dataclass, replace
 
 from omnigent.gateway_models import models_for_family
 from omnigent.harness_plugins import model_env_keys
+from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
 from omnigent.inner.sdk_connection_handoff import handoff_env
 from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
@@ -61,6 +66,31 @@ _FAMILY_HARNESSES: dict[str, frozenset[str]] = {
     "copilot": frozenset({"copilot", "acp"}),
     "claude": frozenset({"claude-sdk"}),
     "codex": frozenset({"codex"}),
+}
+# What a setup default provider sets for each SDK harness. ``HARNESS_CODEX_MODEL_PROVIDER``
+# stays: it holds no credential and the handoff's own provider pin comes after it.
+_SETUP_TRANSPORT_ENVS: dict[str, tuple[str, ...]] = {
+    "copilot": (),  # the harness clears its own when it takes the route
+    "claude": (
+        "HARNESS_CLAUDE_SDK_GATEWAY",
+        "HARNESS_CLAUDE_SDK_GATEWAY_HOST",
+        "HARNESS_CLAUDE_SDK_GATEWAY_BASE_URL",
+        "HARNESS_CLAUDE_SDK_GATEWAY_AUTH_COMMAND",
+        "HARNESS_CLAUDE_SDK_GATEWAY_AUTH_REFRESH_INTERVAL_MS",
+        "HARNESS_CLAUDE_SDK_DATABRICKS_PROFILE",
+        "HARNESS_CLAUDE_SDK_API_KEY_HELPER",
+    ),
+    "codex": (
+        "HARNESS_CODEX_GATEWAY",
+        "HARNESS_CODEX_GATEWAY_HOST",
+        "HARNESS_CODEX_GATEWAY_BASE_URL",
+        "HARNESS_CODEX_GATEWAY_AUTH_COMMAND",
+        "HARNESS_CODEX_GATEWAY_AUTH_REFRESH_INTERVAL_MS",
+        "HARNESS_CODEX_DATABRICKS_PROFILE",
+        "HARNESS_CODEX_SIGNER_PROVIDER",
+        "HARNESS_CODEX_SIGNER_ENDPOINT",
+        "HARNESS_CODEX_MODEL_EGRESS",
+    ),
 }
 _NOT_FETCHED = "The project's managed connection was not fetched for this session; start it again."
 
@@ -191,15 +221,52 @@ def _sdk_handoff(
     return {**handoff, **({model_env: model} if model else {})}
 
 
+def _explicit_choice(request: LaunchRequest) -> str | None:
+    """The model access that outranks the connection, or ``None``; a setup default is none."""
+    executor = getattr(request.spec, "executor", None)
+    if executor is None:
+        return None
+    config = getattr(executor, "config", None) or {}
+    if getattr(executor, "auth", None) is not None:
+        return "executor.auth"
+    if getattr(executor, "profile", None) or config.get("profile"):
+        return "a Databricks profile"
+    if request.harness == "codex" and config.get("broker_gateway") is True:
+        return "a brokered gateway"
+    # An ACP agent's binding only limits its models; it configures no sign-in.
+    if request.harness != "acp" and binding_for_harness(
+        load_runtime_inference_config(), request.harness
+    ):
+        return "an inference binding"
+    return None
+
+
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
-    """The connection handoff for a routed session's harness spawn; ``None`` when unrouted.
+    """The connection handoff for a routed session's harness spawn; ``None`` when unrouted
+    or when the agent or an inference binding names other model access.
 
     Only the host operator's proxy and CA settings may reach a managed session.
 
-    :raises ProjectConnectionError: When the session is routed but has no key.
+    :raises ProjectConnectionError: When the session is routed but has no key, or its agent
+        names model access that its harness cannot apply.
     """
     routed = _routing(request.labels)
     if routed is None or not _runs_family(routed[0], request.harness):
+        return None
+    explicit = _explicit_choice(request)
+    if explicit is not None:
+        if request.harness == "acp":
+            # The agent program signs in by itself, so neither choice would hold.
+            raise ProjectConnectionError(
+                f"The agent names {explicit}, which conflicts with the project's managed "
+                "connection, and this harness cannot apply it. Remove it from the agent, or "
+                "run the agent in a project without a connection. The session was not started."
+            )
+        _logger.info(
+            "session %s uses %s instead of its project's managed connection",
+            request.session_id,
+            explicit,
+        )
         return None
     family, connection_id = routed
     route = request.route
@@ -216,7 +283,10 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         handoff = _copilot_handoff(route, managed.delivered)
     else:
         handoff = _sdk_handoff(family, managed.delivered, request.harness, request.env)
-    return LaunchContribution(
-        env={**{name: value for name, value in host_network_env().items() if value}, **handoff},
-        env_unset=frozenset((*NETWORK_REDIRECT_ENV, *handoff)),
-    )
+    env = {
+        **{name: value for name, value in host_network_env().items() if value},
+        # Empty rather than removed: a worker also inherits the runner's environment.
+        **dict.fromkeys(_SETUP_TRANSPORT_ENVS[family], ""),
+        **handoff,
+    }
+    return LaunchContribution(env=env, env_unset=frozenset((*NETWORK_REDIRECT_ENV, *env)))

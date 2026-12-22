@@ -10,7 +10,8 @@ the Copilot SDK and the Copilot CLI agent (``acp:copilot-cli``) take it as a
 BYOK provider, and a session without one uses the user's GitHub Copilot sign-in.
 
 Precedence at session start, highest first: the agent's explicit
-``executor.auth``, the project's connection, the host default. Under
+``executor.auth``, an SDK harness's inference binding, the project's
+connection, the host default. Under
 ``enforce`` a session whose harness cannot apply the connection refuses to
 start instead of running on another credential.
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from omnigent.project_connections import (
@@ -428,14 +430,16 @@ def test_a_claude_session_pins_proxy_and_ca_variables_to_the_host_values(
 
 
 def test_the_spawn_env_of_a_routed_session_keeps_only_the_proxy_the_host_operator_set(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from types import SimpleNamespace
 
     from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV
     from omnigent.runtime.launch_contributions import wrap_build_spawn_env
     from tests._helpers.managed_route import forget_sessions, route_session
+    from tests._helpers.providers import isolate_provider_resolution
 
+    isolate_provider_resolution(monkeypatch, tmp_path)
     for name in NETWORK_REDIRECT_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/operator.pem")

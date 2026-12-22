@@ -199,7 +199,7 @@ def test_a_connection_is_a_gateway_provider_with_one_openai_family() -> None:
     assert KEY not in repr(route) and "passthrough-fixture" not in repr(route)
 
 
-# A route outranks every other way the harness could pick its provider or sign-in.
+# A route the runner hands over outranks what the host's setup chose for the harness.
 @pytest.mark.parametrize(
     "competing",
     [
@@ -210,7 +210,7 @@ def test_a_connection_is_a_gateway_provider_with_one_openai_family() -> None:
                 "HARNESS_COPILOT_PROVIDER_TYPE": "openai",
                 "HARNESS_COPILOT_PROVIDER_AUTH_COMMAND": "printf fixture-key",
             },
-            id="explicit-executor-auth",
+            id="setup-default-provider",
         ),
         pytest.param({"HARNESS_COPILOT_GITHUB_TOKEN": "gho_stored"}, id="stored-token"),
     ],

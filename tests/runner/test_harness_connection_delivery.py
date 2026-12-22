@@ -4,23 +4,35 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 from omnigent._fork.copilot_routes import route_model
-from omnigent.inner.copilot_provider import KEY_ENV, provider_from_env
-from omnigent.inner.sdk_connection_handoff import take_handoff
+from omnigent.errors import OmnigentError
+from omnigent.inner.copilot_provider import KEY_ENV, PROVIDER_ENV, provider_from_env
+from omnigent.inner.sdk_connection_handoff import HANDOFF_ENV, take_handoff
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
 )
+from omnigent.runner import app as runner_app
 from omnigent.runner.managed_connection_delivery import DeliveredConnection
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.launch_contributions import note_session_labels, wrap_build_spawn_env
-from tests._helpers.managed_route import forget_sessions, harness_env, prepare, routed_labels
+from omnigent.spec.types import AgentSpec, ApiKeyAuth, ExecutorSpec, ProviderAuth
+from tests._helpers.managed_route import (
+    forget_sessions,
+    harness_env,
+    prepare,
+    route_session,
+    routed_labels,
+)
+from tests._helpers.providers import isolate_provider_resolution
 
 CID = "0123456789abcdef0123456789abcdef"
 KEY = "sk-fixture-1234567890"
@@ -90,6 +102,7 @@ async def test_an_unrouted_session_is_unchanged(labels: dict[str, str] | None) -
     assert harness_env("s1", "copilot") == {}
 
 
+@pytest.mark.usefixtures("host_config")
 async def test_the_spawn_env_wrapper_adds_the_handoff_and_forget_drops_it() -> None:
     note_session_labels("s1", ROUTED)
     await prepare("s1", fetch=_fetch_ok)
@@ -211,3 +224,172 @@ async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None
     # A routed Claude session never gets Copilot's or Codex's handoff.
     assert harness_env("s1", "codex", {}) == {}
     assert harness_env("s1", "copilot", {}) == {}
+
+
+TEAM_KEY = "sk-team-1234567890"
+_TEAM_FAMILY = {"base_url": "https://team.example.com/v1", "api_key": TEAM_KEY}
+TEAM_PROVIDER = {
+    "kind": "gateway",
+    "anthropic": {**_TEAM_FAMILY, "models": {"default": "team-claude"}},
+    "openai": {**_TEAM_FAMILY, "models": {"default": "team-gpt"}},
+}
+FAMILY_OF = {"claude-sdk": "claude", "codex": "codex", "copilot": "copilot"}
+
+
+@pytest.fixture
+def host_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    return isolate_provider_resolution(monkeypatch, tmp_path / "config") / "config.yaml"
+
+
+def _spawn(harness: str, executor: dict[str, Any] | None = None) -> dict[str, str]:
+    """The environment the runner starts session ``s1``'s *harness* with."""
+    executor = executor or {}
+    config = {"harness": harness, **executor.pop("config", {})}
+    spec = AgentSpec(
+        spec_version=1,
+        name="agent",
+        instructions="Help.",
+        executor=ExecutorSpec(type="omnigent", config=config, **executor),
+    )
+    env = runner_app._build_spawn_env_from_spec(spec, harness, session_id="s1")
+    assert env is not None
+    return env
+
+
+def _handed_over(env: dict[str, str]) -> bool:
+    return HANDOFF_ENV in env or PROVIDER_ENV in env or KEY_ENV in env
+
+
+@pytest.mark.parametrize("fetched", [True, False])
+@pytest.mark.parametrize(
+    ("harness", "executor", "applied"),
+    [
+        (
+            "claude-sdk",
+            {"auth": ProviderAuth("team")},
+            ("HARNESS_CLAUDE_SDK_GATEWAY_BASE_URL", "https://team.example.com/v1"),
+        ),
+        (
+            "codex",
+            {"auth": ProviderAuth("team")},
+            ("HARNESS_CODEX_GATEWAY_BASE_URL", "https://team.example.com/v1"),
+        ),
+        (
+            "copilot",
+            {"auth": ProviderAuth("team")},
+            ("HARNESS_COPILOT_PROVIDER_BASE_URL", "https://team.example.com/v1"),
+        ),
+        (
+            "claude-sdk",
+            {"auth": ApiKeyAuth(api_key="sk-agent")},
+            ("HARNESS_CLAUDE_SDK_API_KEY_HELPER", "printf %s sk-agent"),
+        ),
+        (
+            "copilot",
+            {"auth": ApiKeyAuth(api_key="gho_agent")},
+            ("HARNESS_COPILOT_GITHUB_TOKEN", "gho_agent"),
+        ),
+    ],
+)
+def test_model_access_the_agent_names_outranks_the_connection(
+    harness: str,
+    executor: dict[str, Any],
+    applied: tuple[str, str],
+    fetched: bool,
+    host_config: Path,
+) -> None:
+    host_config.write_text(yaml.safe_dump({"providers": {"team": TEAM_PROVIDER}}))
+    delivered = SDK_DELIVERED if fetched else None
+    route_session("s1", FAMILY_OF[harness], CID, delivered, refusal="declined")
+    env = _spawn(harness, dict(executor))
+    assert (applied[0], env.get(applied[0])) == applied
+    assert not _handed_over(env)
+
+
+@pytest.mark.parametrize("harness", ["claude-sdk", "copilot"])
+def test_the_databricks_gateway_the_agent_names_outranks_the_connection(
+    harness: str, host_config: Path
+) -> None:
+    route_session("s1", FAMILY_OF[harness], CID, SDK_DELIVERED)
+    env = _spawn(harness, {"config": {"profile": "team"}, "model": "databricks-model"})
+    gateway = {"claude-sdk": "HARNESS_CLAUDE_SDK_GATEWAY", "copilot": "HARNESS_COPILOT_GATEWAY"}
+    assert env[gateway[harness]] == "true"
+    assert not _handed_over(env)
+
+
+@pytest.mark.usefixtures("host_config")
+def test_a_codex_agent_locked_to_a_brokered_gateway_keeps_it() -> None:
+    route_session("s1", "codex", CID, SDK_DELIVERED)
+    built = {"HARNESS_CODEX_BROKERED_GATEWAY": "true", "HARNESS_CODEX_GATEWAY": "true"}
+    build = wrap_build_spawn_env(lambda spec, harness, **kwargs: built)
+    locked = SimpleNamespace(executor=SimpleNamespace(config={"broker_gateway": True}))
+    assert build(locked, "codex", session_id="s1") == built
+    unlocked = SimpleNamespace(executor=SimpleNamespace(config={}))
+    assert HANDOFF_ENV in build(unlocked, "codex", session_id="s1")
+
+
+@pytest.mark.parametrize("harness", ["claude-sdk", "codex"])
+def test_an_inference_binding_outranks_the_connection(harness: str, host_config: Path) -> None:
+    bindings = {harness: {"provider": "team"}}
+    host_config.write_text(
+        yaml.safe_dump(
+            {"providers": {"team": TEAM_PROVIDER}, "inference": {"harnesses": bindings}}
+        )
+    )
+    route_session("s1", FAMILY_OF[harness], CID, SDK_DELIVERED)
+    env = _spawn(harness)
+    prefix = "HARNESS_CLAUDE_SDK" if harness == "claude-sdk" else "HARNESS_CODEX"
+    assert env[f"{prefix}_GATEWAY_BASE_URL"] == "https://team.example.com/v1"
+    assert not _handed_over(env)
+    # Agent authentication against the binding is refused before the connection is considered.
+    with pytest.raises(OmnigentError, match="conflicts with that binding"):
+        _spawn(harness, {"auth": ApiKeyAuth(api_key="sk-agent")})
+
+
+@pytest.mark.parametrize("harness", ["claude-sdk", "codex", "copilot"])
+def test_the_connection_outranks_the_default_provider_of_the_hosts_setup(
+    harness: str, host_config: Path
+) -> None:
+    host_config.write_text(
+        yaml.safe_dump(
+            {
+                "providers": {"team": {**TEAM_PROVIDER, "default": True}},
+                "copilot": {"backend": "provider", "provider": "team"},
+            }
+        )
+    )
+    family = FAMILY_OF[harness]
+    route_session("s1", family, CID, None, refusal="The key was declined")
+    with pytest.raises(ProjectConnectionError, match="declined"):
+        _spawn(harness)
+    # Unrouted, the default provider carries the session.
+    forget_sessions()
+    assert "https://team.example.com/v1" in _spawn(harness).values()
+
+    route_session("s1", family, CID, SDK_DELIVERED)
+    env = _spawn(harness)
+    assert _handed_over(env)
+    if harness != "copilot":  # Copilot's harness clears these itself when it takes the route.
+        assert not any(TEAM_KEY in value or "team.example.com" in value for value in env.values())
+
+
+def test_an_agent_program_that_cannot_apply_the_agents_authentication_is_refused(
+    host_config: Path,
+) -> None:
+    config = {
+        "acp": {"agents": [{"name": "Copilot CLI", "command": "copilot --acp"}]},
+        "providers": {"team": TEAM_PROVIDER},
+    }
+    binding = {"inference": {"harnesses": {"acp": {"provider": "team"}}}}
+    route_session("s1", "copilot", CID, SDK_DELIVERED)
+    # A binding limits this harness's models and configures no sign-in, so the connection holds.
+    host_config.write_text(yaml.safe_dump({**config, **binding}))
+    assert _handed_over(_spawn("acp:copilot-cli"))
+    host_config.write_text(yaml.safe_dump(config))
+    with pytest.raises(
+        ProjectConnectionError, match=r"executor\.auth, which conflicts"
+    ) as refused:
+        _spawn("acp:copilot-cli", {"auth": ApiKeyAuth(api_key="sk-agent")})
+    assert "sk-agent" not in refused.value.message and KEY not in refused.value.message

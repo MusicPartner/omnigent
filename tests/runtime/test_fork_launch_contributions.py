@@ -48,6 +48,7 @@ from tests._helpers.managed_route import (
     route_session,
     routed_labels,
 )
+from tests._helpers.providers import isolate_provider_resolution
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.test_outbound_privacy_fork import _set_flag
 
@@ -180,7 +181,8 @@ def _spawn(harness: str, *, session_id: str = "s1", permission_mode: str | None 
 
 
 @pytest.fixture
-def host_without_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def host_without_proxy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    isolate_provider_resolution(monkeypatch, tmp_path / "config")
     for name in NETWORK_REDIRECT_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/operator.pem")
