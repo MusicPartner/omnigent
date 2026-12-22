@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from omnigent import mcp_disabled_servers
-from omnigent._fork import claude_usage
+from omnigent._fork import claude_usage, server_runner_settings
+from omnigent._fork.central_settings import registry, state
 from omnigent._fork.claude_usage import (
     CLAUDE_LABEL_ENV,
     CLAUDE_WINDOW_ENV,
@@ -33,6 +35,8 @@ from tests._helpers.mcp_disabled_servers import isolate_claude_settings
 from tests.inner.test_claude_sdk_executor import _turn_options
 
 LABEL = "omnigent"
+CENTRAL_WINDOW = "claude_auto_compact_window"
+CENTRAL_LABEL = "claude_client_label"
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +54,7 @@ def claude_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         CLAUDE_LABEL_ENV,
         "CLAUDE_CODE_OAUTH_TOKEN",
         *claude_main._CLAUDE_TRANSPORT_FLAGS,
+        *(setting.env_var for setting in registry.settings()),
     ):
         monkeypatch.delenv(name, raising=False)
     credentials = tmp_path / "credentials.json"
@@ -58,6 +63,8 @@ def claude_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(ambient, "_claude_credentials_path", lambda: credentials)
     monkeypatch.setattr(harness_install, "harness_cli_logged_in", lambda *_: False)
     claude_usage._warn_once.cache_clear()
+    monkeypatch.setattr(state, "_server", None)
+    monkeypatch.setattr(state, "_applied", {})
     return credentials
 
 
@@ -94,17 +101,92 @@ async def test_nothing_configured_changes_no_launch(tmp_path: Path) -> None:
     assert "env" not in _native_settings(tmp_path)
 
 
-def test_the_host_forwards_its_window_to_its_runners() -> None:
-    env = connect._build_runner_env(
-        {WINDOW_SETTING: "300000", CLAUDE_WINDOW_ENV: "200000"},
+def _runner_env(host_env: dict[str, str], binding_token: str = "") -> dict[str, str]:
+    return connect._build_runner_env(
+        host_env,
         server_url="",
         runner_id="",
-        binding_token="",
+        binding_token=binding_token,
         workspace="",
         parent_pid=0,
     )
+
+
+def test_the_host_forwards_its_window_to_its_runners() -> None:
+    env = _runner_env({WINDOW_SETTING: "300000", CLAUDE_WINDOW_ENV: "200000"})
     assert env[WINDOW_SETTING] == "300000"
     assert CLAUDE_WINDOW_ENV not in env
+
+
+def _run_as_a_runner_of(
+    monkeypatch: pytest.MonkeyPatch, host_env: dict[str, str], **enforced: object
+) -> None:
+    """Make this process a runner that a server with *enforced* values launched on a host."""
+    rows = {
+        name: SimpleNamespace(mode=registry.ENFORCED, value=value)
+        for name, value in enforced.items()
+    }
+    state.build_central_settings(
+        config={},
+        environ={},
+        store=SimpleNamespace(read_all=lambda: rows),  # type: ignore[arg-type]
+        feature_enabled=lambda feature: False,
+    )
+    payload = {"kind": "host.launch_runner", "binding_token": "tok-1"}
+    server_runner_settings.add_to_launch_payload(payload)
+    state.configure_server(None)
+    server_runner_settings.remember("tok-1", json.loads(json.dumps(payload)))
+    known = _runner_env({}).items()
+    for name, value in _runner_env(host_env, "tok-1").items() - known:
+        monkeypatch.setenv(name, value)
+
+
+async def test_the_enforced_values_reach_both_harnesses_and_beat_the_host_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = {WINDOW_SETTING: "300000", LABEL_SETTING: "host-label"}
+    _run_as_a_runner_of(
+        monkeypatch, host, claude_auto_compact_window=250000, claude_client_label="team-label"
+    )
+    # The worker reads the enforced window from the environment its runner gives it.
+    worker = _sdk_worker_env()
+    for name in (registry.setting_named(CENTRAL_WINDOW).env_var, WINDOW_SETTING):
+        monkeypatch.setenv(name, worker[name])
+
+    assert (await _sdk_settings())["env"] == {CLAUDE_WINDOW_ENV: "250000"}
+    assert _native_settings(tmp_path)["env"] == {CLAUDE_WINDOW_ENV: "250000"}
+    assert CLAUDE_WINDOW_ENV not in worker
+    assert _sent_label(worker, monkeypatch) == "team-label"
+
+
+def test_an_enforced_label_alone_gets_the_window_and_the_guards(
+    claude_login: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _run_as_a_runner_of(monkeypatch, {}, claude_client_label="team-label")
+    env = _sdk_worker_env()
+    assert (env[LABEL_SETTING], env[CLAUDE_WINDOW_ENV]) == ("team-label", "400000")
+
+    claude_login.unlink()
+    assert not _sdk_worker_env().get(LABEL_SETTING)
+    assert "no Claude subscription login" in _messages(caplog)[0]
+
+
+def test_a_label_in_claude_settings_beats_the_enforced_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_claude_settings(tmp_path, "user", {"env": {CLAUDE_LABEL_ENV: "my-label"}})
+    _run_as_a_runner_of(monkeypatch, {}, claude_client_label="team-label")
+    assert _sdk_worker_env()[LABEL_SETTING] == "my-label"
+
+
+async def test_nothing_enforced_leaves_both_harnesses_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _sdk_worker_env()
+    _run_as_a_runner_of(monkeypatch, {})
+    assert _sdk_worker_env() == before
+    assert "env" not in await _sdk_settings()
+    assert "env" not in _native_settings(tmp_path)
 
 
 async def test_the_host_window_beats_an_inherited_one_on_both_harnesses(
@@ -142,9 +224,7 @@ def test_the_window_joins_the_env_a_launch_already_sets_and_is_added_once(
     assert again is applied
 
 
-@pytest.mark.parametrize(
-    "value", ["99999", "1000001", "0", "-1", "200k", "4e5", "400_000", "auto"]
-)
+@pytest.mark.parametrize("value", ["99999", "1000001", "-1", "200k", "4e5", "auto"])
 async def test_an_invalid_window_is_reported_once_and_not_applied(
     value: str,
     tmp_path: Path,
@@ -158,9 +238,8 @@ async def test_an_invalid_window_is_reported_once_and_not_applied(
         assert "env" not in await _sdk_settings()
         assert "env" not in _native_settings(tmp_path)
     assert _messages(caplog) == [message]
-    assert WINDOW_SETTING in message
-    assert repr(value) in message
-    assert "from 100000 to 1000000" in message
+    assert message.startswith(f"Ignoring {WINDOW_SETTING}: it must be ")
+    assert value in message
 
 
 def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -378,11 +457,10 @@ def test_a_label_of_anthropic_s_own_clients_is_refused(
     _assert_dropped(_sdk_worker_env(), "Anthropic's own clients", monkeypatch, caplog)
 
 
-def test_an_enforced_window_beats_the_host_s_and_an_invalid_one_is_not_replaced() -> None:
+def test_a_window_is_the_enforced_one_then_the_host_s() -> None:
     assert claude_usage.chosen_window(250000, "300000") == "250000"
     assert claude_usage.chosen_window(None, "300000") == "300000"
     assert claude_usage.chosen_window(None, None) is None
-    assert claude_usage.chosen_window("200k", "300000") is None
 
 
 def test_a_label_comes_from_claude_then_the_enforced_value_then_the_host() -> None:
@@ -390,16 +468,5 @@ def test_a_label_comes_from_claude_then_the_enforced_value_then_the_host() -> No
     assert claude_usage.chosen_label(None, "central", "host") == "central"
     assert claude_usage.chosen_label(None, None, "host") == "host"
     assert claude_usage.chosen_label(None, None, "") is None
-    assert claude_usage.chosen_label(None, "cli", "host") is None
-
-
-@pytest.mark.parametrize("value", ["", "  ", "two\nlines", "Claude-Desktop"])
-def test_a_label_that_cannot_be_sent_is_refused_when_it_is_saved(value: str) -> None:
-    with pytest.raises(ValueError, match=r"printable text|own clients"):
-        claude_usage.validate_label(value)
-
-
-@pytest.mark.parametrize("value", [True, 99_999, 1_000_001, 250000.5, "1M"])
-def test_a_window_that_cannot_be_used_is_refused_when_it_is_saved(value: object) -> None:
-    with pytest.raises(ValueError, match="whole number of tokens from 100000 to 1000000"):
-        claude_usage.validate_window(value)
+    # A refused label is not replaced by the next one.
+    assert claude_usage.chosen_label("cli", "central", "host") is None

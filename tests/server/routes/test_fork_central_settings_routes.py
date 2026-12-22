@@ -28,6 +28,7 @@ from tests._helpers.fork_central_settings import (
     TEXT,
     VALUE_CASES,
     ValueCase,
+    flagged_settings,
     register_only,
 )
 
@@ -153,7 +154,7 @@ def test_list_shows_only_the_settings_whose_feature_is_on() -> None:
 def test_a_setting_without_a_feature_is_listed_with_every_flag_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    register_only(monkeypatch, *registry._registered, NUMBER, TEXT, CHOICE)
+    register_only(monkeypatch, *flagged_settings(), NUMBER, TEXT, CHOICE)
     client, _ = _client(features=set(), config={"example": {"example_text": "cli"}})
     rows = client.get("/v1/central-settings", params=ALL_TYPES, headers={"X-User": ADMIN}).json()[
         "settings"
@@ -200,6 +201,39 @@ def test_put_saves_each_type_and_explains_a_refused_value(
     response = put(case.given)
     assert (response.status_code, response.json()["value"]) == (200, case.stored)
     assert store.rows[case.setting.name].value == case.stored
+
+
+@pytest.mark.parametrize(
+    ("name", "refused", "accepted"),
+    [
+        (
+            "claude_auto_compact_window",
+            {99_999: "at least 100000", 1_000_001: "at most 1000000", "200k": "a whole number"},
+            300_000,
+        ),
+        (
+            "claude_client_label",
+            {" CLI ": "Anthropic's own clients", "": "not be empty", "a\nb": "one line"},
+            "my-label",
+        ),
+    ],
+)
+def test_the_claude_settings_need_no_flag_and_refuse_a_value_claude_code_would_not_take(
+    name: str, refused: dict[object, str], accepted: object
+) -> None:
+    store = _Store()
+    client, _ = _client(features=set(), store=store)
+    path = f"/v1/central-settings/{name}"
+    for value, message in refused.items():
+        body = {"mode": "enforced", "value": value}
+        response = client.put(path, json=body, headers={"X-User": ADMIN})
+        assert response.status_code == 422
+        assert response.json()["detail"].startswith(f"{name} must ")
+        assert message in response.json()["detail"]
+    assert store.rows == {}
+    body = {"mode": "enforced", "value": accepted}
+    assert client.put(path, json=body, headers={"X-User": ADMIN}).status_code == 200
+    assert store.rows[name].value == accepted
 
 
 def test_list_is_admin_only() -> None:

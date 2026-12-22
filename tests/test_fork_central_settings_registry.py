@@ -19,6 +19,7 @@ from tests._helpers.fork_central_settings import (
     TEXT,
     VALUE_CASES,
     ValueCase,
+    flagged_settings,
     register_only,
 )
 
@@ -165,13 +166,15 @@ def test_resolve_host_list_is_a_union_when_enforced(
     assert registry.effective_value("azure_devops_server", local, central) == expected
 
 
-def test_setting_names_are_the_five_known_settings() -> None:
+def test_setting_names_are_the_known_settings() -> None:
     assert [setting.name for setting in registry.settings()] == [
         "outbound_privacy",
         "acp_policy_all_tools",
         "azure_devops_server",
         "credentials_fail_closed",
         "request_secret",
+        "claude_auto_compact_window",
+        "claude_client_label",
     ]
     assert registry.setting_named("runner_pool") is None
 
@@ -404,7 +407,8 @@ def test_a_pin_beats_the_stored_value() -> None:
     assert central.enforced_value("acp_policy_all_tools") is True
 
 
-def test_nothing_is_enforced_while_the_feature_is_off() -> None:
+def test_nothing_is_enforced_while_the_feature_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    register_only(monkeypatch, *flagged_settings())
     store = _FakeStore({"acp_policy_all_tools": _FakeRow(ENFORCED, True)})
     central = _view(store=store, flags=lambda feature: False)
     assert central.enforced_value("acp_policy_all_tools") is None

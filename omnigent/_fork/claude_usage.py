@@ -1,16 +1,17 @@
 """Limit what Omnigent's Claude sessions use: the auto-compaction window and the client label.
 
-``OMNIGENT_CLAUDE_AUTO_COMPACT_WINDOW`` on the host (tokens, plain digits) is the window of
-claude-native and claude-sdk sessions. It goes into the ``env`` of the launch's ``--settings``,
-the one place that beats an inherited ``CLAUDE_CODE_AUTO_COMPACT_WINDOW`` and the user's
-settings files. Unset, Claude Code decides.
+The window of claude-native and claude-sdk sessions is the central setting
+``claude_auto_compact_window``, else ``OMNIGENT_CLAUDE_AUTO_COMPACT_WINDOW`` on the host. It
+goes into the ``env`` of the launch's ``--settings``, the one place that beats an inherited
+``CLAUDE_CODE_AUTO_COMPACT_WINDOW`` and the user's settings files. Unset, Claude Code decides.
 
 A claude-sdk session's client label comes from ``CLAUDE_CODE_ENTRYPOINT`` in Claude Code's user
-or managed settings, which Claude Code does not read there itself, else from
-``OMNIGENT_CLAUDE_CODE_ENTRYPOINT``. It is sent only on a Claude subscription login: with other
-credentials the API refuses an unknown label. A label alone raises the window to 1M tokens, so
-one is set with it. This is decided at ``WORKER_SPAWN``: a sandboxed CLI's launcher fixes its
-environment when the worker builds its executor, before the ``AGENT_PROCESS`` stage.
+or managed settings, which Claude Code does not read there itself, else from the central
+setting ``claude_client_label``, else from ``OMNIGENT_CLAUDE_CODE_ENTRYPOINT`` on the host. It is
+sent only on a Claude subscription login: with other credentials the API refuses an unknown
+label. A label alone raises the window to 1M tokens, so one is set with it. This is decided at
+``WORKER_SPAWN``: a sandboxed CLI's launcher fixes its environment when the worker builds its
+executor, before the ``AGENT_PROCESS`` stage.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from omnigent._fork.central_settings import registry, state
+from omnigent._fork.central_settings.value_types import Number, Text, ValueType
 from omnigent._fork.patches import Patch, register
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
@@ -37,10 +40,10 @@ WINDOW_SETTING = "OMNIGENT_CLAUDE_AUTO_COMPACT_WINDOW"
 LABEL_SETTING = "OMNIGENT_CLAUDE_CODE_ENTRYPOINT"
 CLAUDE_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 CLAUDE_LABEL_ENV = "CLAUDE_CODE_ENTRYPOINT"
-MIN_WINDOW_TOKENS = 100_000
-MAX_WINDOW_TOKENS = 1_000_000
 LABELED_WINDOW_TOKENS = 400_000
 ANTHROPIC_CLIENT_LABELS = frozenset({"cli", "claude-vscode", "claude-desktop"})
+# Host capability: this host's Claude launches apply both central settings.
+CAP_CLAUDE_USAGE = "claude_usage_settings"
 
 
 @functools.cache
@@ -49,64 +52,50 @@ def _warn_once(message: str) -> None:
     _logger.warning(message)
 
 
-def validate_window(value: object) -> str:
-    """The window *value* names, as Claude Code reads it on every version: plain digits.
+def validate_label(label: str) -> None:
+    """Refuse a client label that names one of Anthropic's own clients.
 
-    :raises ValueError: *value* is not a whole number in the accepted range.
+    :raises ValueError: with a message that reads after the setting's name.
     """
-    text = str(value).strip()
-    if text.isascii() and text.isdigit():
-        tokens = int(text)
-        if MIN_WINDOW_TOKENS <= tokens <= MAX_WINDOW_TOKENS:
-            return str(tokens)
-    raise ValueError(
-        f"set a whole number of tokens from {MIN_WINDOW_TOKENS} to {MAX_WINDOW_TOKENS}, "
-        "for example 400000"
-    )
+    if label.lower() in ANTHROPIC_CLIENT_LABELS:
+        raise ValueError(f"must not name one of Anthropic's own clients, like {label!r}")
 
 
-def validate_label(value: object) -> str:
-    """The client label *value* names.
-
-    :raises ValueError: *value* is not printable text, or names one of Anthropic's own clients.
-    """
-    text = str(value).strip()
-    if not text or not text.isprintable():
-        raise ValueError("a client label must be printable text")
-    if text.lower() in ANTHROPIC_CLIENT_LABELS:
-        raise ValueError("it names one of Anthropic's own clients")
-    return text
+WINDOW = Number(minimum=100_000, maximum=1_000_000, unit="tokens")
+LABEL = Text(max_length=64, validator=validate_label)
 
 
-def _first_valid(
-    what: str, values: tuple[object | None, ...], validate: Callable[[object], str]
-) -> str | None:
-    """The first value that is set. An invalid one is reported and nothing takes its place."""
-    value = next((value for value in values if value is not None and value != ""), None)
-    if value is None:
+def _parsed(source: str, value_type: ValueType, text: str | None) -> str | None:
+    """The value of *text* from *source*; an invalid one is reported and not used."""
+    if not text:
         return None
     try:
-        return validate(value)
+        return str(value_type.parse(text))
     except ValueError as error:
-        _warn_once(f"Ignoring the {what} {value!r}: {error}")
+        _warn_once(f"Ignoring {source}: it {error}")
         return None
 
 
-def chosen_window(central: object | None, local: str | None) -> str | None:
+def chosen_window(central: int | None, local: str | None) -> str | None:
     """Omnigent's auto-compaction window: the enforced value, else the host's, else ``None``."""
-    return _first_valid(f"Claude window ({WINDOW_SETTING})", (central, local), validate_window)
+    return str(central) if central is not None else _parsed(WINDOW_SETTING, WINDOW, local)
 
 
-def chosen_label(claude: str | None, central: object | None, local: str | None) -> str | None:
+def chosen_label(claude: str | None, central: str | None, local: str | None) -> str | None:
     """The client label asked for; the launch's sign-in decides whether it is sent.
 
     :param claude: The label in Claude Code's own settings, which wins.
     :param central: The enforced value.
     :param local: The host's value.
     """
-    return _first_valid(
-        f"Claude client label ({LABEL_SETTING})", (claude, central, local), validate_label
-    )
+    if claude:
+        return _parsed(f"{CLAUDE_LABEL_ENV} in Claude Code's settings", LABEL, claude)
+    return central if central is not None else _parsed(LABEL_SETTING, LABEL, local)
+
+
+def _launch_window(environ: Mapping[str, str]) -> str | None:
+    central = state.central_value("claude_auto_compact_window", environ)
+    return chosen_window(central, environ.get(WINDOW_SETTING))
 
 
 def _claude_settings() -> tuple[dict[str, Any], ...]:
@@ -174,9 +163,13 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
     environ = {**os.environ, **(request.env or {})}
     claude_settings = _claude_settings()
     # Chosen here too: an invalid value is reported in the runner's log, not only the worker's.
-    window = chosen_window(None, environ.get(WINDOW_SETTING))
+    window = _launch_window(environ)
     own = (_settings_env(settings, CLAUDE_LABEL_ENV) for settings in claude_settings)
-    label = chosen_label(next(filter(None, own), None), None, environ.get(LABEL_SETTING))
+    label = chosen_label(
+        next(filter(None, own), None),
+        state.central_value("claude_client_label", environ),
+        environ.get(LABEL_SETTING),
+    )
     if label is not None:
         refusal = _not_on_subscription_login(request, environ, claude_settings)
         if refusal is not None:
@@ -199,7 +192,7 @@ def _apply_claude_settings(original: Callable[..., Any], _module: Any) -> Callab
     @functools.wraps(original)
     def apply(settings: Any, **kwargs: Any) -> Any:
         applied = original(settings, **kwargs)
-        window = chosen_window(None, os.environ.get(WINDOW_SETTING))
+        window = _launch_window(os.environ)
         if window is None:
             return applied
         merged = json.loads(applied) if isinstance(applied, str) else dict(applied or {})
@@ -253,5 +246,41 @@ register(
         _user_settings_env,
         "9333baa755ad1480",
         "send a client label from Claude's settings only through the label guards",
+    )
+)
+registry.register(
+    registry.CentralSetting(
+        name="claude_auto_compact_window",
+        title="Claude auto-compact after",
+        description=(
+            "Claude native and Claude SDK conversations are summarized once they reach this many "
+            "tokens. A lower number uses fewer tokens in long conversations. While this is not "
+            "enforced, each host decides, or Claude's own default applies."
+        ),
+        value_type=WINDOW,
+        default_value=400_000,
+        applies=registry.APPLIES_NEW_SESSIONS,
+        capability=CAP_CLAUDE_USAGE,
+        env_var="OMNIGENT_SERVER_CLAUDE_AUTO_COMPACT_WINDOW",
+        resolve=registry.resolve_enforced_or_local,
+        order=60,
+    )
+)
+registry.register(
+    registry.CentralSetting(
+        name="claude_client_label",
+        title="Claude client label",
+        description=(
+            "The app name Claude SDK sessions report to Anthropic. It is sent only when the "
+            "session runs on a Claude subscription login. Anthropic has not said whether "
+            "subscribers may set it, so test it on one host first."
+        ),
+        value_type=LABEL,
+        default_value="omnigent",
+        applies=registry.APPLIES_NEW_SESSIONS,
+        capability=CAP_CLAUDE_USAGE,
+        env_var="OMNIGENT_SERVER_CLAUDE_CLIENT_LABEL",
+        resolve=registry.resolve_enforced_or_local,
+        order=70,
     )
 )

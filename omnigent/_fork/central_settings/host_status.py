@@ -24,11 +24,19 @@ MAX_PAGE_SIZE = 100
 
 # Central settings reached hosts in this release; an older host cannot apply any of them.
 MINIMUM_HOST_VERSION = "0.25"
+# What a host of that release advertises; a setting with another capability came later.
+_FIRST_CAPABILITIES = (
+    registry.CAP_CENTRAL_SETTINGS,
+    "azure_devops_server_config",
+    "acp_policy_all_tools_setting",
+)
 
 
-def older_host_reason(version: str) -> str:
-    """Why a host without the capability cannot apply a setting, naming what it runs and needs."""
+def older_host_reason(version: str, capability: str = registry.CAP_CENTRAL_SETTINGS) -> str:
+    """Why a host without *capability* cannot apply a setting, naming what it runs and needs."""
     runs = f"Runs Omnigent {version}" if version else "Runs an older Omnigent"
+    if capability not in _FIRST_CAPABILITIES:
+        return f"{runs}; needs a newer Omnigent client"
     return f"{runs}; needs {MINIMUM_HOST_VERSION} or newer"
 
 
@@ -71,13 +79,15 @@ def host_status(
 ) -> HostStatus:
     """Whether a host that advertised *capabilities* applies *setting*, and why not.
 
-    Both capabilities first shipped in :data:`MINIMUM_HOST_VERSION`, so a host without either one
-    runs an older Omnigent; *version* is what the host reported, or empty when unknown.
+    A host without a capability it needs runs an older Omnigent; *version* is what the host
+    reported, or empty when unknown.
     """
     caps = list(capabilities)
     host_delivery_missing = setting.host_delivered and registry.CAP_CENTRAL_SETTINGS not in caps
     if host_delivery_missing or setting.capability not in caps:
-        return HostStatus(host_id, name, UNSUPPORTED, older_host_reason(version))
+        return HostStatus(
+            host_id, name, UNSUPPORTED, older_host_reason(version, setting.capability)
+        )
     return HostStatus(host_id, name, APPLIES, None)
 
 

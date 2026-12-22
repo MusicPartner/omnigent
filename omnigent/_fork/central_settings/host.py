@@ -62,10 +62,12 @@ def decode_frame_object(msg: dict[str, Any]) -> HostCentralSettingsFrame:
 def push_to_host(central: state.CentralSettings, conn: Any) -> None:
     """Send *conn* the current values when its host advertises the capability.
 
-    Sends nothing while every central setting's feature is off, so a deployment that never
+    Sends nothing while no setting that hosts take is available, so a deployment that never
     turned one on adds no frames.
     """
-    if not central.any_enabled():
+    if not any(
+        each.host_delivered and central.setting_enabled(each) for each in registry.settings()
+    ):
         return
     if registry.CAP_CENTRAL_SETTINGS not in conn.hello.capabilities:
         return

@@ -109,6 +109,11 @@ VALUE_CASES = [
 ]
 
 
+def flagged_settings() -> tuple[CentralSetting, ...]:
+    """The fork's settings that a release feature unlocks."""
+    return tuple(setting for setting in registry.settings() if setting.feature is not None)
+
+
 def register_only(monkeypatch: pytest.MonkeyPatch, *settings: CentralSetting) -> None:
     """Replace the registry with *settings* for one test."""
     monkeypatch.setattr(registry, "_registered", list(settings))

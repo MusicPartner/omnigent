@@ -25,8 +25,10 @@ from omnigent._fork.central_settings.host_status import (
 
 _HOST_DELIVERED = registry.setting_named("azure_devops_server")
 _LOCAL_ONLY = registry.setting_named("credentials_fail_closed")
+_LATER = registry.setting_named("claude_client_label")
 assert _HOST_DELIVERED is not None and _HOST_DELIVERED.host_delivered
 assert _LOCAL_ONLY is not None and not _LOCAL_ONLY.host_delivered
+assert _LATER is not None
 
 
 def _row(host_id: str, name: str, status: str = APPLIES) -> HostStatus:
@@ -87,6 +89,18 @@ class TestHostStatus:
 
     def test_an_unreported_version_says_an_older_omnigent(self) -> None:
         assert older_host_reason("") == "Runs an older Omnigent; needs 0.25 or newer"
+
+    def test_a_setting_from_a_later_release_asks_for_a_newer_client(self) -> None:
+        first = [
+            setting.capability for setting in registry.settings() if setting.feature is not None
+        ]
+        row = host_status(_LATER, "h1", "Alpha", first, "0.25.0")
+        assert row.status == UNSUPPORTED
+        assert row.reason == "Runs Omnigent 0.25.0; needs a newer Omnigent client"
+        for capability in first:
+            assert older_host_reason("0.24.0", capability).endswith("needs 0.25 or newer")
+        row = host_status(_LATER, "h1", "Alpha", [_LATER.capability], "0.26.0")
+        assert row.status == APPLIES
 
     def test_a_local_only_setting_applies_with_its_capability_alone(self) -> None:
         row = host_status(_LOCAL_ONLY, "h1", "Alpha", [_LOCAL_ONLY.capability])

@@ -136,7 +136,7 @@ async def test_info_returns_expected_fields(client: httpx.AsyncClient) -> None:
         # Fork release flags; off by default.
         "acp_policy_all_tools": False,
         "azure_devops_server": False,
-        "central_settings": False,
+        "central_settings": True,
         "outbound_privacy": False,
     }
     assert data["sibling_sessions"] is True

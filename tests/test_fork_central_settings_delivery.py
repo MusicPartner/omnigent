@@ -22,6 +22,7 @@ from omnigent._fork import server_runner_settings as runner_settings
 from omnigent._fork.azure_devops_settings import CAP_AZURE_DEVOPS_SERVER
 from omnigent._fork.central_settings import host, registry, state
 from omnigent._fork.central_settings.registry import ENFORCED, HOST_DECIDES
+from omnigent._fork.claude_usage import CAP_CLAUDE_USAGE
 from omnigent.git_providers import azure_devops_server_config as ado_config
 from omnigent.host import frames
 from omnigent.inner import acp_policy_server_setting as acp_setting
@@ -33,6 +34,7 @@ from tests._helpers.fork_central_settings import (
     TEXT,
     VALUE_CASES,
     ValueCase,
+    flagged_settings,
     register_only,
 )
 
@@ -104,7 +106,10 @@ def _launch_payload() -> dict[str, Any]:
 # launch stamp
 
 
-def test_a_launch_frame_carries_nothing_while_every_feature_is_off() -> None:
+def test_a_launch_frame_carries_nothing_while_every_feature_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    register_only(monkeypatch, *flagged_settings())
     store = _Store({"outbound_privacy": _row(ENFORCED, True)})
     state.build_central_settings(
         config={"acp_policy": {"all_tools": True}},
@@ -225,6 +230,7 @@ def test_the_host_advertises_the_central_capability_with_the_old_ones() -> None:
         registry.CAP_CENTRAL_SETTINGS,
         CAP_AZURE_DEVOPS_SERVER,
         acp_setting.CAP_HOST_SETTING,
+        CAP_CLAUDE_USAGE,
     }
 
 
