@@ -1,4 +1,4 @@
-"""Every multiplexer argv starts from one helper, never a literal ``tmux``."""
+"""A literal ``tmux`` argv head is rewritten for the host, or does not reach Windows."""
 
 from __future__ import annotations
 
@@ -93,10 +93,21 @@ def test_proxied_module_tmux_argv_uses_a_supported_shape(
     )
 
 
+# The Claude bridge keeps upstream's heads: ``run_mux`` replaces the program in four of
+# them, and the fifth (the repaint signal) returns before spawning on Windows.
+_CLAUDE_BRIDGE_PATH = _module_path("omnigent.harnesses.claude_native.bridge")
+
+
+def test_claude_bridge_tmux_argv_runs_through_run_mux() -> None:
+    text = _CLAUDE_BRIDGE_PATH.read_text(encoding="utf-8")
+    heads = len(_LITERAL_ARGV.findall(text))
+    assert (heads, text.count("windows_bridge.run_mux(")) == (5, 4)
+
+
 def test_no_literal_tmux_argv_outside_the_helper() -> None:
     offenders = []
     for path in sorted(_SOURCE_ROOT.rglob("*.py")):
-        if path == _HELPER_FILE or path in _PROXIED_PATHS:
+        if path in {_HELPER_FILE, _CLAUDE_BRIDGE_PATH} or path in _PROXIED_PATHS:
             continue
         text = path.read_text(encoding="utf-8")
         for match in _LITERAL_ARGV.finditer(text):
