@@ -47,7 +47,14 @@ class _Copilot(ToolVocabulary):
 
 
 VOCABULARIES: tuple[ToolVocabulary, ...] = (
-    _Acp("acp", "omnigent.inner.acp_executor.AcpExecutor"),
+    # Without a verdict a person decides; an action this version does not know is no objection.
+    _Acp(
+        "acp",
+        "omnigent.inner.acp_executor.AcpExecutor",
+        on_error=ToolDecision("ask", "policy check failed"),
+        on_unknown="allow",
+        on_empty="ask",
+    ),
     ToolVocabulary("claude-sdk", "omnigent.inner.claude_sdk_executor.ClaudeSDKExecutor"),
     # Codex runs its tools without asking, so only a verdict that allows lets a call through.
     _Codex(

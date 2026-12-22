@@ -54,6 +54,7 @@ from omnigent.runtime.launch_contributions import (
     LaunchRequest,
     env_replacement,
 )
+from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
 from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 logger = logging.getLogger(__name__)
@@ -394,28 +395,26 @@ def wrap_decide_permission(
         if not from_hook or getattr(self, _HOOK_PATH_ATTR, None) is None:
             return await original(self, params)
         request = plain["toolCall"]
-        evaluator = getattr(self, "_policy_evaluator", None)
         if (
             request.get("kind") not in _READ_ONLY_KINDS
             or request.get("title") not in _BUILTIN_READ_ONLY_TOOLS
-            or evaluator is None
+            or getattr(self, "_policy_evaluator", None) is None
         ):
             return await original(self, plain)
         name, arguments = self._extract_tool_call(plain)
-        try:
-            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
-            action = getattr(verdict, "action", None)
-        except Exception as exc:  # noqa: BLE001 - a failed evaluation falls back to a card
-            logger.warning("copilot policy hook: evaluation failed for %s: %s", name, exc)
-            action = None
-        if action == "POLICY_ACTION_DENY":
-            return False, None
-        if action in ("POLICY_ACTION_ASK", None):
-            can_ask = (
-                self._elicitation_handler is not None
-                or self._elicitation_choice_handler is not None
+        decision = await tool_event_port(self).pre_tool(
+            ToolCallEvent(
+                harness="acp",
+                call_id=None,
+                vendor_name=name,
+                vendor_kind=request["kind"],
+                arguments=arguments,
+                cwd=None,
+                source="permission_request",
             )
-            return await self._ask_user(name, arguments, plain) if can_ask else (False, None)
-        return True, None
+        )
+        if decision.action == "ask":
+            return await self._ask_user(name, arguments, plain)
+        return decision.action == "allow", None
 
     return _decide_permission
