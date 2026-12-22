@@ -40,13 +40,12 @@ import {
   threadSpan,
 } from "./pullRequestCommentsModel";
 import { GITHUB_MARKDOWN_REHYPE_PLUGINS } from "@/lib/githubMarkdownPlugins";
-import { useServerInfo } from "@/lib/CapabilitiesContext";
-import { authorAvatarSource } from "@/lib/outboundPrivacy";
+import { useAuthorAvatarSource } from "@/lib/outboundPrivacy";
 
 /** Who wrote a comment: their GitHub picture for github.com, otherwise their initials. */
 function CommentAvatar({ login, host }: { login: string | null; host: string | undefined }) {
   const name = login ?? "ghost";
-  const source = authorAvatarSource(login, host, useServerInfo());
+  const source = useAuthorAvatarSource(login, host);
   return (
     <Avatar className="review-avatar" aria-hidden>
       {source && (

@@ -64,11 +64,7 @@ import {
   STREAMDOWN_PLUGINS,
   WORKSPACE_IMAGE_STREAMDOWN_REHYPE_PLUGINS,
 } from "./streamdown-security";
-import {
-  outboundPrivacyOn,
-  rehypePluginsForOutboundPrivacy,
-  useRemarkPluginsForOutboundPrivacy,
-} from "@/lib/outboundPrivacy";
+import { withOutboundPrivacy } from "@/lib/outboundPrivacy";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -797,7 +793,7 @@ export function ChatCodeBlockPre({
   );
 }
 
-export const MessageResponse = memo(
+const MessageResponseBase = memo(
   ({
     className,
     components,
@@ -815,7 +811,6 @@ export const MessageResponse = memo(
     const themeMode = useResolvedThemeMode();
     const serverInfo = useServerInfo();
     const renderCharts = allowCharts && isFeatureEnabled(serverInfo, "vega_lite_charts");
-    const outboundPrivacy = outboundPrivacyOn(serverInfo);
     const shellCommands = useContext(ShellCommandContext);
     const shellAction = useMemo(
       () =>
@@ -838,27 +833,19 @@ export const MessageResponse = memo(
       let secured = SECURE_STREAMDOWN_REHYPE_PLUGINS;
       if (allowWorkspaceImages) secured = WORKSPACE_IMAGE_STREAMDOWN_REHYPE_PLUGINS;
       else if (markFileLinks) secured = FILE_LINK_STREAMDOWN_REHYPE_PLUGINS;
-      else if (allowGitHubAttachmentImages && !outboundPrivacy)
-        secured = GITHUB_ATTACHMENT_STREAMDOWN_REHYPE_PLUGINS;
-      const afterSanitizing = rehypePluginsForOutboundPrivacy(
-        rehypePluginsAfterSanitizing ?? [],
-        outboundPrivacy,
-      );
-      const plugins = afterSanitizing.length ? [...secured, ...afterSanitizing] : secured;
+      else if (allowGitHubAttachmentImages) secured = GITHUB_ATTACHMENT_STREAMDOWN_REHYPE_PLUGINS;
+      const plugins = rehypePluginsAfterSanitizing?.length
+        ? [...secured, ...rehypePluginsAfterSanitizing]
+        : secured;
       return renderCharts ? [...plugins, rehypeMarkUnclosedFences] : plugins;
     }, [
       renderCharts,
       allowWorkspaceImages,
       markFileLinks,
       allowGitHubAttachmentImages,
-      outboundPrivacy,
       rehypePluginsAfterSanitizing,
     ]);
-    const requestedRemarkPlugins = useRemarkPluginsForOutboundPrivacy(
-      props.remarkPlugins,
-      rehypePluginsAfterSanitizing,
-      outboundPrivacy,
-    );
+    const requestedRemarkPlugins = props.remarkPlugins;
     const remarkPlugins = useMemo(
       () =>
         renderCharts
@@ -907,6 +894,7 @@ export const MessageResponse = memo(
   },
 );
 
+export const MessageResponse = withOutboundPrivacy(MessageResponseBase);
 MessageResponse.displayName = "MessageResponse";
 
 export type MessageToolbarProps = ComponentProps<"div">;

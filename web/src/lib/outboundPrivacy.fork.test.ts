@@ -1,12 +1,14 @@
+import { render, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
 import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
+import { CapabilitiesContext } from "@/lib/CapabilitiesContext";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
 import {
-  authorAvatarSource,
   outboundPrivacyOn,
-  rehypePluginsForOutboundPrivacy,
-  remarkPluginsForOutboundPrivacy,
+  useAuthorAvatarSource,
+  withOutboundPrivacy,
 } from "@/lib/outboundPrivacy";
 
 const withFeature = (value: boolean | undefined): ServerInfo => ({
@@ -26,39 +28,59 @@ describe("outboundPrivacyOn", () => {
   });
 });
 
-describe("rehypePluginsForOutboundPrivacy", () => {
-  const otherPlugin = () => undefined;
-  const plugins = [otherPlugin, rehypeGitHubEmoji];
+describe("withOutboundPrivacy", () => {
+  it("follows the server list on, off and on again in one mounted renderer", () => {
+    const otherPlugin = () => undefined;
+    const given = {
+      allowGitHubAttachmentImages: true,
+      rehypePluginsAfterSanitizing: [otherPlugin, rehypeGitHubEmoji],
+    };
+    let received: object = {};
+    const Probed = withOutboundPrivacy((props: typeof given) => {
+      received = props;
+      return null;
+    });
+    const probe = (outboundPrivacy: boolean) =>
+      createElement(
+        CapabilitiesContext.Provider,
+        { value: withFeature(outboundPrivacy) },
+        createElement(Probed, given),
+      );
+    const restricted = {
+      allowGitHubAttachmentImages: false,
+      rehypePluginsAfterSanitizing: [otherPlugin],
+      remarkPlugins: expect.arrayContaining([remarkGitHubEmoji]),
+    };
 
-  it("returns the same array when privacy is off", () => {
-    expect(rehypePluginsForOutboundPrivacy(plugins, false)).toBe(plugins);
-  });
-
-  it("drops only the GitHub emoji plugin when privacy is on", () => {
-    expect(rehypePluginsForOutboundPrivacy(plugins, true)).toEqual([otherPlugin]);
+    const view = render(probe(true));
+    expect(received).toEqual(restricted);
+    view.rerender(probe(false));
+    expect(received).toEqual(given);
+    view.rerender(probe(true));
+    expect(received).toEqual(restricted);
   });
 });
 
-describe("remarkPluginsForOutboundPrivacy", () => {
-  it("adds the glyph-only emoji pass after the requested plugins", () => {
-    const requested = () => undefined;
-    expect(remarkPluginsForOutboundPrivacy([requested])).toEqual([requested, remarkGitHubEmoji]);
-  });
-});
+function avatarSource(login: string | null, host: string, outboundPrivacy: boolean) {
+  const info = withFeature(outboundPrivacy);
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(CapabilitiesContext.Provider, { value: info }, children);
+  return renderHook(() => useAuthorAvatarSource(login, host), { wrapper }).result.current;
+}
 
-describe("authorAvatarSource", () => {
+describe("useAuthorAvatarSource", () => {
   it("returns GitHub's picture for a github.com login when privacy is off", () => {
-    expect(authorAvatarSource("ada-lovelace", "github.com", withFeature(false))).toBe(
+    expect(avatarSource("ada-lovelace", "github.com", false)).toBe(
       "https://avatars.githubusercontent.com/ada-lovelace?s=64",
     );
   });
 
   it("returns no picture when privacy is on, so the initials show", () => {
-    expect(authorAvatarSource("ada-lovelace", "github.com", withFeature(true))).toBeUndefined();
+    expect(avatarSource("ada-lovelace", "github.com", true)).toBeUndefined();
   });
 
   it("returns no picture for a missing login or a non-github.com host", () => {
-    expect(authorAvatarSource(null, "github.com", withFeature(false))).toBeUndefined();
-    expect(authorAvatarSource("ada", "github.example.com", withFeature(false))).toBeUndefined();
+    expect(avatarSource(null, "github.com", false)).toBeUndefined();
+    expect(avatarSource("ada", "github.example.com", false)).toBeUndefined();
   });
 });

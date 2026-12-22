@@ -3,11 +3,12 @@
  * requests to GitHub's emoji and avatar hosts, and GitHub attachments stay links.
  */
 
-import { useMemo } from "react";
+import { type ComponentType, createElement, type FunctionComponent, useMemo } from "react";
 import { defaultRemarkPlugins } from "streamdown";
 import type { PluggableList } from "unified";
 
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
 import { githubAvatarUrl } from "@/pullRequestList/pullRequestListPageModel";
 
@@ -16,51 +17,50 @@ export function outboundPrivacyOn(info: ServerInfo | "loading"): boolean {
   return isFeatureEnabled(info, "outbound_privacy");
 }
 
-/**
- * The rehype plugins to run after sanitizing. With privacy on, the GitHub emoji plugin is dropped,
- * so every `:shortcode:` stays as typed text. Off, the same array comes back.
- */
-export function rehypePluginsForOutboundPrivacy<Plugin>(
-  plugins: readonly Plugin[],
-  outboundPrivacy: boolean,
-): readonly Plugin[] {
-  return outboundPrivacy ? plugins.filter((plugin) => plugin !== rehypeGitHubEmoji) : plugins;
+/** The markdown props through which a renderer requests GitHub images. */
+interface GitHubImageProps {
+  allowGitHubAttachmentImages?: boolean;
+  rehypePluginsAfterSanitizing?: PluggableList;
+  remarkPlugins?: PluggableList;
 }
 
 /**
- * The remark plugins to run with privacy on: the glyph-only emoji pass, which turns `:tada:` into
- * its glyph and leaves picture emoji such as `:shipit:` as typed. Raw HTML is not rewritten.
+ * `Markdown` without GitHub image requests while privacy is on: attachments stay links, and the
+ * GitHub emoji plugin gives way to the glyph-only pass, which turns `:tada:` into its glyph and
+ * leaves picture emoji such as `:shipit:` and raw HTML as typed. Off, the props pass unchanged.
  */
-export function remarkPluginsForOutboundPrivacy(plugins: PluggableList): PluggableList {
-  return [...plugins, remarkGitHubEmoji];
-}
-
-/**
- * The renderer's requested remark plugins. While privacy is on, a renderer that runs the GitHub
- * emoji plugin gets the glyph-only pass in its place; other renderers keep shortcodes as typed.
- */
-export function useRemarkPluginsForOutboundPrivacy(
-  requested: PluggableList | undefined,
-  rehypePluginsAfterSanitizing: readonly unknown[] | undefined,
-  outboundPrivacy: boolean,
-): PluggableList | undefined {
-  const replacesGitHubEmoji =
-    outboundPrivacy && (rehypePluginsAfterSanitizing?.includes(rehypeGitHubEmoji) ?? false);
-  return useMemo(
-    () =>
-      replacesGitHubEmoji
-        ? remarkPluginsForOutboundPrivacy(requested ?? Object.values(defaultRemarkPlugins))
-        : requested,
-    [requested, replacesGitHubEmoji],
-  );
+export function withOutboundPrivacy<Props extends GitHubImageProps>(
+  Markdown: ComponentType<Props>,
+): FunctionComponent<Props> {
+  return function OutboundPrivacyMarkdown(props: Props) {
+    const outboundPrivacy = outboundPrivacyOn(useServerInfo());
+    const { rehypePluginsAfterSanitizing: rehype, remarkPlugins: remark } = props;
+    // Memoized so an unchanged message is not rendered again.
+    const overrides = useMemo(
+      () =>
+        outboundPrivacy
+          ? {
+              allowGitHubAttachmentImages: false,
+              rehypePluginsAfterSanitizing: rehype?.filter(
+                (plugin) => plugin !== rehypeGitHubEmoji,
+              ),
+              remarkPlugins: rehype?.includes(rehypeGitHubEmoji)
+                ? [...(remark ?? Object.values(defaultRemarkPlugins)), remarkGitHubEmoji]
+                : remark,
+            }
+          : undefined,
+      [outboundPrivacy, rehype, remark],
+    );
+    return createElement(Markdown, { ...props, ...overrides });
+  };
 }
 
 /** An author's GitHub picture, or undefined with privacy on so the initials show instead. */
-export function authorAvatarSource(
+export function useAuthorAvatarSource(
   login: string | null,
   host: string | null | undefined,
-  info: ServerInfo | "loading",
 ): string | undefined {
-  if (login === null || outboundPrivacyOn(info)) return undefined;
+  const outboundPrivacy = outboundPrivacyOn(useServerInfo());
+  if (login === null || outboundPrivacy) return undefined;
   return githubAvatarUrl(login, host);
 }
