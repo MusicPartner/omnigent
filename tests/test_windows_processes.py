@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shlex
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from omnigent import _platform
+from omnigent import _platform, windows_path_fixes
 from omnigent import windows_interactive_shells as windows_shells
 from omnigent.harnesses.codex_native import windows_bridge_lock
 from omnigent.harnesses.pi_native import auth_command as pi_auth_command
 from omnigent.harnesses.pi_native import windows_auth_command
-from omnigent.inner import codex_executor, windows_codex_auth
+from omnigent.inner import codex_executor, pi_windows_auth, windows_codex_auth
+from omnigent.windows_exec import NO_CWD_SEARCH
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="runs Windows shells")
 
@@ -123,6 +126,37 @@ def test_env_reference_auth_command_reads_the_child_environment() -> None:
     assert result.stdout == "env-token"
     literal = windows_codex_auth.auth_command_argv("printf %s '$HOME'")
     assert subprocess.run(literal, capture_output=True, text=True, check=True).stdout == "$HOME"
+
+
+def _mint_in_runner(command: str) -> str:
+    return asyncio.run(pi_windows_auth.run_auth_command_windows(command, timeout_s=30))[1]
+
+
+def _mint_as_codex(command: str) -> str:
+    argv = windows_codex_auth.auth_command_argv(command)
+    return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+
+
+def _mint_for_bedrock(command: str) -> str:
+    argv = windows_path_fixes._windows_shell_argv(["/bin/sh", "-c", command])
+    return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+
+
+@windows_only
+@pytest.mark.parametrize("mint", [_mint_in_runner, _mint_as_codex, _mint_for_bedrock])
+def test_an_auth_command_ignores_a_program_in_the_workspace(
+    mint: Callable[[str], str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed, workspace = tmp_path / "installed", tmp_path / "workspace"
+    for folder in (installed, workspace):
+        folder.mkdir()
+        (folder / "get-token.cmd").write_text(f"@echo {folder.name}-%1\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", f"{installed}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv(NO_CWD_SEARCH, raising=False)
+    monkeypatch.chdir(workspace)
+    assert mint("get-token a").strip() == "installed-a"
+    # An explicit relative path still names the workspace.
+    assert mint(r".\get-token b").strip() == "workspace-b"
 
 
 @windows_only

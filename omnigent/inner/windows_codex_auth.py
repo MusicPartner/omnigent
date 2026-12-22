@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import sys
 from collections.abc import Callable
 from typing import Any
 
 from omnigent import _platform
+from omnigent.windows_exec import path_only_cmd_argv
 
 from .windows_static_key import env_var_name, static_key
 
@@ -32,7 +32,7 @@ def auth_command_argv(auth_command: str) -> list[str]:
     key = static_key(auth_command)
     if key is not None:
         return [sys.executable, "-I", "-c", f"import sys; sys.stdout.write({key!r})"]
-    return [os.environ.get("COMSPEC") or "cmd.exe", "/c", auth_command]
+    return path_only_cmd_argv(auth_command)
 
 
 def wrap_provider_codex_config_overrides(

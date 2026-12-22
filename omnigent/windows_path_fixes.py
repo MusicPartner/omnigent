@@ -12,8 +12,9 @@ import tempfile
 from collections.abc import Callable
 from typing import Any
 
-from omnigent._platform import IS_WINDOWS, default_shell_argv
+from omnigent._platform import IS_WINDOWS
 from omnigent.inner import windows_links
+from omnigent.windows_exec import path_only_cmd_argv
 from omnigent.windows_paths import is_dos_device_name
 
 # Longest directory CreateProcess accepts as a child's cwd (measured: 258 works, 259 fails).
@@ -144,7 +145,7 @@ class _ArgvRewritingSubprocess:
 
 def _windows_shell_argv(argv: list[str]) -> list[str]:
     if IS_WINDOWS and len(argv) == 3 and argv[:2] == ["/bin/sh", "-c"]:
-        return default_shell_argv(argv[2])
+        return path_only_cmd_argv(argv[2])
     return argv
 
 

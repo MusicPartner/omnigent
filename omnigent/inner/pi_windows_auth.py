@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
+
+from omnigent.windows_exec import NO_CWD_SEARCH
 
 from ._proc import kill_tree, spawn_kwargs
 from .async_utils import run_sync_on_thread
@@ -31,6 +34,8 @@ async def run_auth_command_windows(command: str, *, timeout_s: float) -> tuple[i
         command,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
+        # cmd would otherwise run a program of that name from the workspace first.
+        env={**os.environ, NO_CWD_SEARCH: "1"},
         creationflags=isolation.get("creationflags", 0) | _CREATE_NO_WINDOW,
         start_new_session=isolation.get("start_new_session", False),
     )
