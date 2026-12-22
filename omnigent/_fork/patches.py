@@ -347,6 +347,9 @@ def install() -> None:
     from omnigent.windows_paths import normalize_temp_environment
 
     normalize_temp_environment()
+    from omnigent.windows_exec import ignore_current_directory
+
+    ignore_current_directory()
     _load_topics()
     targets = _finder.refresh()
     sys.meta_path.insert(0, _finder)

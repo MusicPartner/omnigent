@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -10,36 +13,38 @@ import pytest
 from omnigent import windows_exec
 
 
-def test_planted_executable_in_cwd_is_not_resolved(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    planted = tmp_path / "tool.exe"
-    planted.write_bytes(b"")
+@pytest.fixture
+def planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A working program in the current folder, in a process Windows lets search there."""
+    name = "omnigent-planted-tool"
+    shutil.copy(
+        Path(os.environ["SYSTEMROOT"]) / "System32" / "whoami.exe", tmp_path / f"{name}.exe"
+    )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda name: str(planted))
-    monkeypatch.setenv("PATH", str(tmp_path / "elsewhere"))
+    monkeypatch.setenv(windows_exec.NO_CWD_SEARCH, "")
+    monkeypatch.delenv(windows_exec.NO_CWD_SEARCH)
+    yield name
+    windows_exec.ignore_current_directory()
 
-    assert windows_exec.resolve_on_path("tool") is None
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows searches the current directory")
+def test_a_program_planted_in_the_current_folder_is_not_run(planted: str) -> None:
+    assert subprocess.run([planted], capture_output=True, check=True).stdout
+    windows_exec.ignore_current_directory()
+    with pytest.raises(FileNotFoundError):
+        subprocess.run([planted], capture_output=True, check=False)
+    assert shutil.which(planted) is None
+    assert windows_exec.resolve_on_path(planted) is None
 
 
-def test_env_override_is_serialized_and_restored(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import os
-    import threading
-
-    planted = tmp_path / "tool.exe"
-    planted.write_bytes(b"")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PATH", str(tmp_path / "elsewhere"))
-    monkeypatch.delenv(windows_exec.NO_CWD_SEARCH, raising=False)
-    monkeypatch.setattr(shutil, "which", lambda name: str(planted))
-
-    threads = [
-        threading.Thread(target=windows_exec.resolve_on_path, args=("tool",)) for _ in range(8)
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+@pytest.mark.skipif(os.name != "nt", reason="only Windows searches the current directory")
+def test_an_agents_shell_still_finds_a_script_in_its_own_folder(planted: str) -> None:
+    windows_exec.ignore_current_directory()
     assert windows_exec.NO_CWD_SEARCH not in os.environ
+    command = f'cmd /d /c "{planted}"'
+    assert subprocess.run(command, env=dict(os.environ), capture_output=True, check=True).stdout
+
+
+def test_a_relative_path_entry_is_not_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: f".\\{name}.exe")
+    assert windows_exec.resolve_on_path("tool") is None

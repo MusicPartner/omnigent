@@ -224,13 +224,13 @@ def test_host_start_notice_logged_once(
     assert "psmux 3.3.8 < 3.4.0" in caplog.text
 
 
+@pytest.mark.windows_only
 def test_resolver_ignores_an_executable_planted_in_the_cwd(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     planted = tmp_path / "winget.exe"
     planted.write_bytes(b"")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda name: str(planted))
     monkeypatch.setenv("PATH", r"C:\elsewhere")
 
     assert prereq._which("winget") is None

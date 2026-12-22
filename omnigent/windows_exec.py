@@ -5,12 +5,12 @@ from __future__ import annotations
 import functools
 import os
 import shutil
-import threading
 from collections.abc import Callable
 from typing import Any
 
+from omnigent._platform import IS_WINDOWS
+
 NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
-_ENV_LOCK = threading.Lock()
 
 
 def path_only_cmd_argv(command: str) -> list[str]:
@@ -33,31 +33,24 @@ def wrap_default_shell_argv(
     return default_shell_argv
 
 
+def ignore_current_directory() -> None:
+    """Make this process find bare program names on PATH only.
+
+    A runner starts in the workspace, where a cloned ``git.exe`` would otherwise run in place
+    of the installed one. The variable is set below ``os.environ``, so an agent's shell, which
+    gets a copy of that, still finds a build script in its own folder.
+    """
+    if not IS_WINDOWS:
+        return
+    import ctypes
+
+    # Windows-only in ctypes, so not in the type stubs other platforms use.
+    kernel32: Any = vars(ctypes)["WinDLL"]("kernel32", use_last_error=True)
+    kernel32.SetEnvironmentVariableW(NO_CWD_SEARCH, "1")
+
+
 def resolve_on_path(name: str) -> str | None:
     """Resolve *name* on PATH only; Windows otherwise searches the current directory first."""
+    ignore_current_directory()
     found = shutil.which(name)
-    if found is None:
-        return None
-    cwd = os.path.normcase(os.path.realpath(os.getcwd()))
-    if os.path.normcase(os.path.realpath(os.path.dirname(found) or ".")) != cwd:
-        return found
-    on_path = any(
-        entry and os.path.normcase(os.path.realpath(entry)) == cwd
-        for entry in os.environ.get("PATH", "").split(os.pathsep)
-    )
-    if on_path:
-        return found
-    # Search PATH again without the current directory, so a real install is still found.
-    with _ENV_LOCK:
-        previous = os.environ.get(NO_CWD_SEARCH)
-        os.environ[NO_CWD_SEARCH] = "1"
-        try:
-            found = shutil.which(name)
-        finally:
-            if previous is None:
-                os.environ.pop(NO_CWD_SEARCH, None)
-            else:
-                os.environ[NO_CWD_SEARCH] = previous
-    if found and os.path.normcase(os.path.realpath(os.path.dirname(found))) == cwd:
-        return None
-    return found
+    return found if found and os.path.isabs(found) else None
