@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,41 @@ def test_refreshing_keeps_the_state_claude_wrote_in_the_private_dir(
     prepare_claude_config_dir(target, source)
 
     assert json.loads((target / ".claude.json").read_text(encoding="utf-8")) == state
+
+
+def test_a_second_launch_replaces_read_only_files(tmp_path: Path) -> None:
+    source = _user_claude_dir(tmp_path)
+    git_object = source / "skills" / ".git" / "objects" / "af75"
+    git_object.parent.mkdir(parents=True)
+    git_object.write_text("object", encoding="utf-8")
+    git_object.chmod(0o444)
+    target = prepare_claude_config_dir(tmp_path / "private", source)
+    git_object.chmod(0o644)
+    git_object.write_text("changed", encoding="utf-8")
+    git_object.chmod(0o444)
+
+    prepare_claude_config_dir(target, source)
+
+    copied = target / "skills" / ".git" / "objects" / "af75"
+    assert copied.read_text(encoding="utf-8") == "changed"
+
+
+def test_a_file_that_disappears_during_the_copy_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _user_claude_dir(tmp_path)
+    leftover = source / "plugins" / "installed.json.tmp"
+    leftover.write_text("{}", encoding="utf-8")
+    copy2 = shutil.copy2
+
+    def another_session_finishes(src: str, dst: str) -> str:
+        leftover.unlink(missing_ok=True)
+        return copy2(src, dst)
+
+    monkeypatch.setattr("omnigent.project_config_isolation.shutil.copy2", another_session_finishes)
+    target = prepare_claude_config_dir(tmp_path / "private", source)
+
+    assert sorted(p.name for p in (target / "plugins").iterdir()) == ["installed.json"]
 
 
 def test_missing_user_config_gives_an_empty_private_dir(tmp_path: Path) -> None:

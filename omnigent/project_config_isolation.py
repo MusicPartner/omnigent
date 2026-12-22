@@ -10,9 +10,11 @@ The directories are owner-only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -91,6 +93,20 @@ def default_claude_config_source() -> Path:
     return Path(configured).expanduser() if configured else Path.home() / ".claude"
 
 
+def _copy_carried(source: str, target: str) -> str:
+    """Copy one file into a config directory that a launch may already have filled."""
+    # A read-only file from an earlier launch, like a Git object, cannot be overwritten on Windows.
+    with contextlib.suppress(FileNotFoundError):
+        os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
+    try:
+        return shutil.copy2(source, target)
+    except FileNotFoundError:
+        # Another Claude session's temporary file can be gone before its turn comes.
+        if os.path.exists(source):
+            raise
+        return target
+
+
 def prepare_claude_config_dir(target: Path, source: Path) -> Path:
     """Create or refresh a private Claude config directory from the user's own.
 
@@ -113,9 +129,10 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
                 target / name,
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns(*_CLAUDE_CREDENTIAL_FILES),
+                copy_function=_copy_carried,
             )
         elif entry.is_file():
-            shutil.copy2(entry, target / name)
+            _copy_carried(str(entry), str(target / name))
     settings = _read_json_object(source / "settings.json")
     if settings:
         _write_private_json(target / "settings.json", _without_credentials(settings))
