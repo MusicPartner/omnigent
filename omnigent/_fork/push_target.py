@@ -1,4 +1,7 @@
-"""Resolve a single literal push at the host's pre-tool gate, never on the server."""
+"""Resolve one literal push, alone or beside harmless statements, at the host's pre-tool gate.
+
+Never on the server, which has neither the folder nor its Git configuration.
+"""
 
 from __future__ import annotations
 
@@ -11,11 +14,34 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register
 
-# No wrappers, shell expansion, command separators, Git global options or option values.
+# What may stand beside the push. Nothing here can change the remote or the folder: only
+# variables that do not affect either, literal values, and Git reads that write no file.
+# PowerShell would run an unquoted value as a command, so there it is quoted or a number.
+_VARIABLE = r"(?:PYTHON\w*|LANG|LC_\w+|TERM|NO_COLOR|FORCE_COLOR|CI|GIT_TERMINAL_PROMPT)"
+_QUOTED = r"""(?:'[ -&(-~]*'|"[ !#%-\[\]-_a-~]*")"""
+_POSIX_ASSIGNMENT = rf"{_VARIABLE}=(?:{_QUOTED}|[\w.,:/+-]+)"
+_ASSIGNMENT = (
+    rf"(?:\$(?i:env):{_VARIABLE}[ \t]*=[ \t]*(?:{_QUOTED}|\d+)"
+    rf"|(?:export[ \t]+)?{_POSIX_ASSIGNMENT})"
+)
+_TO_NOWHERE = r"[ \t]+(?:2>&1|1>&2|[12*&]?>>?[ \t]*(?:\$null|/dev/null))"
+_TO_LOG = r"[ \t]+[12*&]?>>?[ \t]*[\w./:\\-]+\.(?:log|txt|out|err)"
+_READ_ONLY_GIT = (
+    r"git(?:\.exe)?[ \t]+(?:branch[ \t]+--show-current|remote[ \t]+-v"
+    # No ``--output``, in any abbreviation: it writes a file.
+    r"|(?:status|log|diff|show|rev-parse)(?:[ \t]+(?!--o(?!neline\b))[\w./:^~=+-]+)*)"
+    rf"(?:{_TO_NOWHERE})*"
+)
+_HARMLESS = rf"(?:{_ASSIGNMENT}|{_READ_ONLY_GIT})"
+_THEN = r"[ \t]*(?:;|&&|\r?\n)[ \t\r\n]*"
+# No wrappers, shell expansion, Git global options or option values in the one push.
 _PUSH = re.compile(
-    r"[ \t]*git(?:\.exe)?[ \t]+push[ \t]+"
+    rf"[ \t]*(?:{_HARMLESS}{_THEN})*(?:{_POSIX_ASSIGNMENT}[ \t]+)*"
+    r"(?P<push>git(?:\.exe)?[ \t]+push[ \t]+"
     r"(?:(?:-[uvqfn]+|--(?:set-upstream|force|force-with-lease|dry-run|tags|delete))[ \t]+)*"
-    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./:+-]+)*[ \t]*"
+    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./:+-]+)*)"
+    rf"(?:{_TO_NOWHERE}|{_TO_LOG})*(?:{_THEN}{_HARMLESS})*[ \t]*",
+    re.ASCII,
 )
 _TARGET = "_host_git_push"
 
@@ -99,8 +125,13 @@ def github_gate(gate: Any, _options: dict[str, Any]) -> Any:
             and (match := _literal_push(data))
             and target.get("command") == match.string
         ):
+            # Judge the push alone: the policy would read a redirect as part of the refspec.
             start, end = match.span("alias")
-            command = match.string[:start] + target["url"] + match.string[end:]
+            command = (
+                match.string[match.start("push") : start]
+                + target["url"]
+                + match.string[end : match.end("push")]
+            )
             event = _derived_event(event, data["name"], {**data["arguments"], "command": command})
         return gate(event)
 
