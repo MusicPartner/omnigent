@@ -9,9 +9,10 @@ A claude-sdk session's client label comes from ``CLAUDE_CODE_ENTRYPOINT`` in Cla
 or managed settings, which Claude Code does not read there itself, else from the central
 setting ``claude_client_label``, else from ``OMNIGENT_CLAUDE_CODE_ENTRYPOINT`` on the host. It is
 sent only on a Claude subscription login: with other credentials the API refuses an unknown
-label. A label alone raises the window to 1M tokens, so one is set with it. This is decided at
-``WORKER_SPAWN``: a sandboxed CLI's launcher fixes its environment when the worker builds its
-executor, before the ``AGENT_PROCESS`` stage.
+label. A credential in the project's settings files withholds it too. A label alone raises the
+window to 1M tokens, so one is set with it. This is decided at ``WORKER_SPAWN``: a sandboxed
+CLI's launcher fixes its environment when the worker builds its executor, before the
+``AGENT_PROCESS`` stage.
 """
 
 from __future__ import annotations
@@ -107,6 +108,31 @@ def _claude_settings() -> tuple[dict[str, Any], ...]:
     return tuple(settings for settings in found if settings is not None)
 
 
+def _project_settings(
+    request: LaunchRequest, environ: Mapping[str, str]
+) -> tuple[dict[str, Any], ...]:
+    """The project and local settings of the folder the session's Claude CLI works in.
+
+    They guard the label and its window; the label itself is never taken from them.
+    """
+    from omnigent import mcp_disabled_servers
+    from omnigent.inner.claude_sdk_executor import _resolve_sandbox_cwd
+    from omnigent.onboarding import ambient
+
+    os_env = getattr(request.spec, "os_env", None)
+    cwd = _resolve_sandbox_cwd(
+        os_env.cwd if os_env else None,
+        selected_cwd=environ.get("HARNESS_CLAUDE_SDK_CWD")
+        or environ.get("OMNIGENT_RUNNER_WORKSPACE"),
+    )
+    found = (
+        ambient.read_claude_managed_settings((directory / ".claude" / name,))
+        for directory in mcp_disabled_servers._claude_project_directories(cwd)
+        for name in ("settings.json", "settings.local.json")
+    )
+    return tuple(settings for settings in found if settings is not None)
+
+
 def _settings_env(settings: Mapping[str, Any], name: str) -> str | None:
     env = settings.get("env")
     value = env.get(name) if isinstance(env, dict) else None
@@ -174,8 +200,10 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
         state.central_value("claude_client_label", environ),
         environ.get(LABEL_SETTING),
     )
+    every_settings = claude_settings
     if label is not None:
-        refusal = _not_on_subscription_login(request, environ, claude_settings)
+        every_settings += _project_settings(request, environ)
+        refusal = _not_on_subscription_login(request, environ, every_settings)
         if refusal is not None:
             _warn_once(f"Not sending the Claude client label {label!r}: {refusal}")
             label = None
@@ -185,7 +213,7 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
         env[LABEL_SETTING] = label or ""
     if label is not None and window is None and not environ.get(CLAUDE_WINDOW_ENV):
         model = environ.get("HARNESS_CLAUDE_SDK_MODEL", "").removesuffix("[1m]")
-        if not any(_window_in_settings(settings, model) for settings in claude_settings):
+        if not any(_window_in_settings(settings, model) for settings in every_settings):
             env[CLAUDE_WINDOW_ENV] = str(LABELED_WINDOW_TOKENS)
     return LaunchContribution(env=env) if env else None
 

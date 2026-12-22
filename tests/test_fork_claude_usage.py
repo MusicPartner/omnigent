@@ -69,6 +69,8 @@ def claude_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     claude_usage._warn_once.cache_clear()
     monkeypatch.setattr(state, "_server", None)
     monkeypatch.setattr(state, "_applied", {})
+    # The launches under test work here, not in this checkout with its own project settings.
+    monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(tmp_path / "project"))
     return credentials
 
 
@@ -424,6 +426,76 @@ def test_the_label_is_dropped_for_credentials_in_claude_settings(
     _write_claude_settings(tmp_path, source, settings)
     monkeypatch.setenv(LABEL_SETTING, LABEL)
     _assert_dropped(_sdk_worker_env(), reason, monkeypatch, caplog)
+
+
+def _write_project_settings(directory: Path, name: str, settings: dict[str, Any]) -> None:
+    path = directory / ".claude" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+@pytest.mark.parametrize(
+    ("settings", "reason"),
+    [
+        ({"apiKeyHelper": "print-secret"}, "apiKeyHelper"),
+        ({"env": {"ANTHROPIC_API_KEY": "secret"}}, "an API credential"),
+        ({"env": {"ANTHROPIC_AUTH_TOKEN": "secret"}}, "an API credential"),
+    ],
+    ids=["key-helper", "api-key", "auth-token"],
+)
+def test_the_label_is_dropped_for_credentials_in_project_settings(
+    settings: dict[str, Any],
+    reason: str,
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _write_project_settings(tmp_path / "project", name, settings)
+    monkeypatch.setenv(LABEL_SETTING, LABEL)
+    _assert_dropped(_sdk_worker_env(), reason, monkeypatch, caplog)
+
+
+@pytest.mark.parametrize(
+    ("built", "spec_cwd", "settings_at"),
+    [
+        ({"HARNESS_CLAUDE_SDK_CWD": "other"}, None, "other"),
+        ({}, "nested", "project/nested"),
+        ({"HARNESS_CLAUDE_SDK_CWD": "repository/below"}, None, "repository"),
+    ],
+    ids=["session-folder", "agent-folder", "git-root"],
+)
+def test_project_settings_are_those_of_the_folder_claude_works_in(
+    built: dict[str, str], spec_cwd: str | None, settings_at: str, tmp_path: Path
+) -> None:
+    (tmp_path / "repository" / ".git").mkdir(parents=True)
+    _write_project_settings(tmp_path / settings_at, "settings.json", {"apiKeyHelper": "print"})
+    env = {name: str(tmp_path / value) for name, value in built.items()}
+    spec = SimpleNamespace(os_env=SimpleNamespace(cwd=spec_cwd)) if spec_cwd else None
+    request = LaunchRequest(
+        LaunchStage.WORKER_SPAWN,
+        "claude-sdk",
+        "claude-sdk",
+        "s1",
+        {**env, LABEL_SETTING: LABEL},
+        spec=spec,
+    )
+    contribution = claude_usage.launch_contribution(request)
+    assert contribution is not None
+    assert contribution.env == {LABEL_SETTING: ""}
+
+
+def test_a_project_s_window_is_left_alone_and_its_label_is_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = {"autoCompactWindow": 200000, "env": {CLAUDE_LABEL_ENV: "their-label"}}
+    _write_project_settings(tmp_path / "project", "settings.json", project)
+    assert not _sdk_worker_env().get(LABEL_SETTING)
+    monkeypatch.setenv(LABEL_SETTING, LABEL)
+    env = _sdk_worker_env()
+    assert env[LABEL_SETTING] == LABEL
+    assert CLAUDE_WINDOW_ENV not in env
 
 
 @pytest.mark.parametrize("source", ["environment", "settings"])
