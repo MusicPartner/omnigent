@@ -56,7 +56,12 @@ class SdkConnectionHandoff:
     models: tuple[dict[str, Any], ...] = ()
 
     def model_name(self, requested: str) -> str | None:
-        """The connection's name for *requested*; ``None`` when it does not list the model."""
+        """The connection's name for *requested*; ``None`` when it lists only others.
+
+        A connection that lists no models, like one on the person's own login, takes any name.
+        """
+        if not self.models:
+            return requested
         if self.family == "claude":
             return offered_claude_name(self.models, requested)
         entry = match_offered_model(self.models, requested)
@@ -178,7 +183,7 @@ def _on_connection_model(
     """Run every turn on the connection's name for its model.
 
     A turn repeats the session's pick as it was typed, or names a model of its own, like a
-    background title. One the connection does not list runs on the worker's model.
+    background title. A model missing from the connection's list runs on the worker's model.
     """
 
     @functools.wraps(run_turn)

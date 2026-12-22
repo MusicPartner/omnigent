@@ -353,6 +353,9 @@ async def test_a_background_title_runs_on_its_own_cheap_model_when_the_connectio
     unlisted = replace(_on_key(auth_mode), models=(MODELS[0], MODELS[2]))
     route_session("s1", family, CID, unlisted)
     assert await _worker_turn_model(monkeypatch, harness, None, title_model) == session_model
+    # A connection without a list, like one on the person's own login, takes the name as it is.
+    route_session("s1", family, CID, replace(_on_key(auth_mode), models=()))
+    assert await _worker_turn_model(monkeypatch, harness, "picked", title_model) == title_model
 
 
 async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None:
