@@ -131,7 +131,7 @@ def wrap_windows_tmpdir(original: Callable[..., Any]) -> Callable[..., Any]:
 class _ArgvRewritingSubprocess:
     """A module-level ``subprocess`` stand-in whose ``run`` rewrites the argv first."""
 
-    def __init__(self, rewrite: Callable[[list[str]], list[str]]) -> None:
+    def __init__(self, rewrite: Callable[[list[str]], list[str] | str]) -> None:
         self._rewrite = rewrite
 
     def __getattr__(self, name: str) -> Any:
@@ -143,9 +143,11 @@ class _ArgvRewritingSubprocess:
         return subprocess.run(args, *popenargs, **kwargs)
 
 
-def _windows_shell_argv(argv: list[str]) -> list[str]:
+def _windows_shell_argv(argv: list[str]) -> list[str] | str:
     if IS_WINDOWS and len(argv) == 3 and argv[:2] == ["/bin/sh", "-c"]:
-        return path_only_cmd_argv(argv[2])
+        # One string: in a list, the command's double quotes become ``\"``, which cmd cannot read.
+        [cmd, _, command] = path_only_cmd_argv(argv[2])
+        return f'"{cmd}" /s /c "{command}"'
     return argv
 
 
@@ -158,7 +160,7 @@ def _windows_hooks_path_setting(setting: str) -> str:
 
 
 def _proxy_module_subprocess(
-    original: Callable[..., Any], module: Any, rewrite: Callable[[list[str]], list[str]]
+    original: Callable[..., Any], module: Any, rewrite: Callable[[list[str]], list[str] | str]
 ) -> Callable[..., Any]:
     module.subprocess = _ArgvRewritingSubprocess(rewrite)
     return functools.wraps(original)(lambda *args, **kwargs: original(*args, **kwargs))
