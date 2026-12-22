@@ -23,7 +23,7 @@ async def test_same_agent_managed_route(
     spec = SimpleNamespace(executor=SimpleNamespace(auth=auth, type="codex"))
     result = await fork_connection(
         request=SimpleNamespace(
-            app=SimpleNamespace(state=SimpleNamespace(feature_flags=_Flags()))
+            headers={}, app=SimpleNamespace(state=SimpleNamespace(feature_flags=_Flags()))
         ),
         project_store=_Projects(_config("codex") if bound else {}),
         project_id="project",

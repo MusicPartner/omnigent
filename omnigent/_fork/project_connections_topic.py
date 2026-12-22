@@ -26,9 +26,12 @@ def _scheduled_launch_options(original: Any, module: Any) -> Any:
 
 
 def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_create
+    from omnigent._fork import project_connection_create, unattended
 
-    return project_connection_create.wrap_run_copy_dropped_label_keys(original, module)
+    # Also drops the review labels, which only a person's own session carries.
+    return unattended.wrap_run_copy_dropped_label_keys(
+        project_connection_create.wrap_run_copy_dropped_label_keys(original, module)
+    )
 
 
 _ORCHESTRATION = "omnigent.server.routes._sessions.orchestration"

@@ -33,6 +33,8 @@ COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
 # Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
+# A person's choice: a session that something else starts never takes these over.
+REVIEW_LABEL_KEYS = (LABEL, MODE, EXECUTION)
 # Manual and assisted review for every picker; allow-all and execution modes are Copilot only.
 REVIEW_MODES = ("manual", "assisted")
 # How much a Copilot mode runs without a person; any other spec value asks, like manual.
@@ -201,11 +203,10 @@ def _reserve(
         if isinstance(keys, dict) and (
             CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY in keys or CODEX_NATIVE_BRIDGE_ID_LABEL_KEY in keys
         ):
-            keys.pop(LABEL, None)
-            keys.pop(MODE, None)
-            keys.pop(EXECUTION, None)
+            for key in REVIEW_LABEL_KEYS:
+                keys.pop(key, None)
         present = set(keys)
-        if {LABEL, MODE, EXECUTION} & present:
+        if present.intersection(REVIEW_LABEL_KEYS):
             raise OmnigentError("Unattended review is server-owned", code=ErrorCode.INVALID_INPUT)
         original(present)
 
@@ -221,6 +222,25 @@ register(
         "clients and policies cannot opt in through labels",
     )
 )
+
+
+def fork_dropped_label_keys(request: Request) -> frozenset[str]:
+    """The review labels a copy leaves behind: all of them when an agent asked for it."""
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+
+    return frozenset(REVIEW_LABEL_KEYS if request_from_agent(request) else ())
+
+
+def wrap_run_copy_dropped_label_keys(
+    original: Callable[..., frozenset[str]],
+) -> Callable[..., frozenset[str]]:
+    """A scheduled run copied from a session drops its review labels: nobody starts it."""
+
+    @functools.wraps(original)
+    def dropped(*args: Any, **kwargs: Any) -> frozenset[str]:
+        return original(*args, **kwargs).union(REVIEW_LABEL_KEYS)
+
+    return dropped
 
 
 def _modes_off() -> bool:
@@ -317,7 +337,6 @@ def gate_wait(labels: Mapping[str, str]) -> float | None:
 
 # Loop time at which this request's ASK reached the gate lock; the gate's own wait began then.
 _gate_started: contextvars.ContextVar[float] = contextvars.ContextVar("unattended_gate_started")
-_GATE_KEYS = (LABEL, MODE, EXECUTION)
 
 
 def _start_gate_clock(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
@@ -347,7 +366,7 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
 
         labels = (
             await asyncio.to_thread(
-                kwargs["conversation_store"].get_labels, session_id, _GATE_KEYS
+                kwargs["conversation_store"].get_labels, session_id, REVIEW_LABEL_KEYS
             )
             if phase == Phase.TOOL_CALL
             else {}

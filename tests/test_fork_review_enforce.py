@@ -186,7 +186,7 @@ async def _fork(
 
     return await fork_connection(
         request=SimpleNamespace(
-            app=SimpleNamespace(state=SimpleNamespace(feature_flags=_Flags()))
+            headers={}, app=SimpleNamespace(state=SimpleNamespace(feature_flags=_Flags()))
         ),
         project_store=_Projects(config),
         project_id="p1",

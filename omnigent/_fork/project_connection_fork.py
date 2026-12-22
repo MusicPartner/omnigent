@@ -22,7 +22,7 @@ from omnigent.project_connections import (
 
 @dataclass(frozen=True)
 class ForkConnection:
-    """What a fork changes about its source's connection.
+    """What a fork changes about its source's connection and labels.
 
     :param dropped_label_keys: Source labels the fork must not copy.
     :param labels: Routing labels to stamp on the fork.
@@ -80,14 +80,18 @@ async def fork_connection(
     :param logger: Logger for an unreadable spec.
     :raises ProjectConnectionError: When enforce cannot be satisfied for the fork.
     """
+    from omnigent._fork.unattended import fork_dropped_label_keys
+
+    # The fork route's only label seam, so it also decides on the review labels.
+    review_keys = fork_dropped_label_keys(request)
     if not connections_enabled(request):
-        return ForkConnection()
+        return ForkConnection(review_keys)
     if (
         not switching_agent
         and PROJECT_CONNECTION_LABEL_KEY in source_labels
         and MANAGED_CONNECTION_LABEL_KEY not in source_labels
     ):
-        return ForkConnection()
+        return ForkConnection(review_keys)
     if agent_cache is None:
         from omnigent.runtime import get_agent_cache
 
@@ -115,7 +119,7 @@ async def fork_connection(
         logger=logger or logging.getLogger(__name__),
     )
     return ForkConnection(
-        dropped_label_keys=ROUTING_LABEL_KEYS,
+        dropped_label_keys=ROUTING_LABEL_KEYS | review_keys,
         labels=labels,
         launch_args=routed_args if routed_args != launch_args else None,
     )
