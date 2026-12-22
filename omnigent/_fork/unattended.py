@@ -69,8 +69,11 @@ def review_env(labels: Mapping[str, str] | None, harness: str | None) -> dict[st
 
 
 def _review_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    if request.harness not in COPILOT.values():
+        return None
+    # The worker inherits the host's environment, so a session that is not enrolled says so.
     env = review_env(request.labels, request.harness)
-    return LaunchContribution(env=env) if env else None
+    return LaunchContribution(env=env or {EXECUTION_ENV: ""})
 
 
 register_launch_contributor(
