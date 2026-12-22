@@ -237,21 +237,33 @@ def _dropped_without_a_person(labels: Mapping[str, str]) -> frozenset[str]:
     return frozenset(() if labels.get(EXECUTION) == "plan" else (EXECUTION,))
 
 
-def fork_dropped_label_keys(request: Request, source_labels: Mapping[str, str]) -> frozenset[str]:
-    """The review labels a fork leaves behind; a person's fork keeps them."""
+def fork_dropped_label_keys(
+    request: Request, source_labels: Mapping[str, str], *, agent_changed: bool
+) -> frozenset[str]:
+    """The review labels a fork leaves behind; a person's fork of the same agent keeps them.
+
+    A mode is checked against the agent's own only at creation, so another agent takes none.
+    """
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
+    if agent_changed:
+        return frozenset(REVIEW_LABEL_KEYS)
     return _dropped_without_a_person(source_labels) if request_from_agent(request) else frozenset()
 
 
 def wrap_run_copy_dropped_label_keys(
     original: Callable[..., frozenset[str]],
 ) -> Callable[..., frozenset[str]]:
-    """A scheduled run copied from a session keeps only its manual review: nobody starts it."""
+    """A scheduled run copied from a session keeps only its manual review: nobody starts it.
+
+    A run on another agent than the session's keeps none, as a fork does.
+    """
 
     @functools.wraps(original)
     def dropped(source_labels: dict[str, str], *, agent_changed: bool) -> frozenset[str]:
         keys = original(source_labels, agent_changed=agent_changed)
+        if agent_changed:
+            return keys.union(REVIEW_LABEL_KEYS)
         return keys | _dropped_without_a_person(source_labels)
 
     return dropped

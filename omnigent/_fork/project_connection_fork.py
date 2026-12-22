@@ -83,7 +83,7 @@ async def fork_connection(
     from omnigent._fork.unattended import fork_dropped_label_keys
 
     # The fork route's only label seam, so it also decides on the review labels.
-    review_keys = fork_dropped_label_keys(request, source_labels)
+    review_keys = fork_dropped_label_keys(request, source_labels, agent_changed=switching_agent)
     if not connections_enabled(request):
         return ForkConnection(review_keys)
     if (

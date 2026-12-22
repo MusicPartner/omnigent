@@ -232,6 +232,37 @@ def test_a_scheduled_run_keeps_only_a_manual_choice(
     assert labels.keys() - dropped == kept
 
 
+@pytest.mark.parametrize("header", [None, RUNNER_TUNNEL_TOKEN_HEADER])
+@pytest.mark.parametrize("mode", ["allow-all", "manual"])
+async def test_a_copy_on_another_agent_runs_in_that_agents_mode(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, header: str | None, mode: str
+) -> None:
+    from omnigent.server.scheduled import fire
+
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent, other = [
+        await create_test_agent(
+            policy_client, name=name, executor={"type": "omnigent", "config": config}
+        )
+        for name, config in (
+            ("open-agent", {"harness": "copilot"}),
+            ("strict-agent", {"harness": "copilot", "permission_mode": "manual"}),
+        )
+    ]
+    body = {"agent_id": agent["id"], "permission_mode": mode, "execution_mode": "plan"}
+    source = (await policy_client.post("/v1/sessions", json=body)).raise_for_status().json()
+    copy = await policy_client.post(
+        f"/v1/sessions/{source['id']}/fork",
+        json={"agent_id": other["id"]},
+        headers={header: source["id"]} if header else {},
+    )
+    review_keys = {LABEL, MODE, EXECUTION}
+    assert not review_keys & copy.raise_for_status().json()["labels"].keys()
+    assert review_keys <= fire.run_copy_dropped_label_keys(source["labels"], agent_changed=True)
+
+
 @pytest.mark.parametrize("key", [LABEL, MODE, EXECUTION])
 async def test_a_policy_cannot_write_a_review_label(db_uri: str, key: str) -> None:
     """Neither a verdict's label write nor a label the agent's spec declares reaches the store."""
