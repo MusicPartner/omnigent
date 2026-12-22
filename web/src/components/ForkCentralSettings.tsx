@@ -39,6 +39,8 @@ export function ForkCentralSettings() {
     <SettingsGroup
       title="Central settings"
       testId="settings-group-central-settings"
+      // The Admin page stacks its groups without a gap.
+      className="mt-6"
       contentClassName="flex flex-col gap-4"
     >
       <p className="text-sm text-muted-foreground">

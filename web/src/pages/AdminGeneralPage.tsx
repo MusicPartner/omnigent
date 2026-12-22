@@ -53,7 +53,7 @@ export function AdminGeneralPage() {
   const isAdmin = useIsAdmin();
   const canManage = isSingleUserMode(info) || isAdmin;
   const nestedAgentsEnabled = info !== "loading" && info.sibling_sessions === true;
-  const centralSettingsOn = useCentralSettingsOn();
+  const centralSettings = useCentralSettingsOn() && <ForkCentralSettings />;
   const { available: advisorAvailable, settings: advisorSettings } = useProactiveAgentSettings();
   const {
     data: sharing,
@@ -79,7 +79,7 @@ export function AdminGeneralPage() {
     );
   }
 
-  if (!nestedAgentsEnabled && !advisorAvailable && !centralSettingsOn) return null;
+  if (!nestedAgentsEnabled && !advisorAvailable && !centralSettings) return null;
   return (
     <PageScroll maxWidthClassName="max-w-4xl" contentClassName="px-4 md:px-8" extraBottom="2.5rem">
       <h1 className="text-2xl font-medium">Admin settings</h1>
@@ -89,7 +89,7 @@ export function AdminGeneralPage() {
           You don't have permission to manage server settings.
         </p>
       ) : (
-        <div className="flex flex-col gap-6">
+        <>
           {isLoading && <p className="text-ui text-muted-foreground">Loading...</p>}
           {advisorAvailable && advisorSettings?.can_manage_workspace !== false && (
             <SettingsGroup
@@ -155,7 +155,7 @@ export function AdminGeneralPage() {
               </SettingsItem>
             </SettingsGroup>
           )}
-          {centralSettingsOn && <ForkCentralSettings />}
+          {centralSettings}
           {(destinationError || sharingError) && (
             <div
               role="alert"
@@ -164,7 +164,7 @@ export function AdminGeneralPage() {
               {destinationError ?? sharingError?.message}
             </div>
           )}
-        </div>
+        </>
       )}
     </PageScroll>
   );
