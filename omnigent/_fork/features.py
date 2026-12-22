@@ -322,9 +322,11 @@ FEATURES: tuple[ForkFeature, ...] = (
             "process_logging_quiet_http",
             "pii_categories",
             "loop_guard_polling",
+            "claude_resume_transcript",
         ),
         paths=(
             "omnigent/_fork/claude_native_turn_end.py",
+            "omnigent/_fork/claude_resume_transcript.py",
             "omnigent/_fork/loop_guard_polling.py",
             "omnigent/_fork/pii_categories.py",
             "omnigent/_fork/process_logging_quiet_http.py",

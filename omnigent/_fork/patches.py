@@ -89,6 +89,7 @@ _TOPICS = (
     "omnigent._fork.azure_devops_mcp",
     "omnigent._fork.azure_devops_cli_login",
     "omnigent._fork.loop_guard_polling",
+    "omnigent._fork.claude_resume_transcript",
 )
 _ORIGINAL_ATTR = "__fork_original__"
 
