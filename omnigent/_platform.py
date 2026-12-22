@@ -183,7 +183,6 @@ WINDOWS_ENV_PASSTHROUGH: tuple[str, ...] = (
     "HOMEPATH",
     "APPDATA",
     "LOCALAPPDATA",
-    *(("TEMP", "TMP") if IS_WINDOWS else ()),
 )
 
 

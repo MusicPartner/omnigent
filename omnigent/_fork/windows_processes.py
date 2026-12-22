@@ -95,6 +95,21 @@ def _installed_shells(original: Any, module: Any) -> Any:
     return windows_shells.wrap_installed_interactive_shells(original)
 
 
+# Temp folders, and where build tools, OpenSSH and Git Bash are looked up. Paths, no secrets.
+_SESSION_FOLDERS = (
+    "TEMP",
+    "TMP",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+)
+
+
+def _windows_env_passthrough(original: tuple[str, ...], module: Any) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*original, *_SESSION_FOLDERS))) if module.IS_WINDOWS else original
+
+
 def _default_shell_argv(original: Any, module: Any) -> Any:
     from omnigent import windows_exec
 
@@ -171,6 +186,13 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _installed_shells,
         "f1ee2bb43e6b2f9f",
         "offer native Windows shells, not WSL bash",
+    ),
+    (
+        _PLATFORM,
+        "WINDOWS_ENV_PASSTHROUGH",
+        _windows_env_passthrough,
+        None,
+        "keep the temp and program folders in a session's environment",
     ),
     (
         _PLATFORM,
