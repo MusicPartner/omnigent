@@ -1,4 +1,4 @@
-"""Whether a tool call runs: every harness gate, by policy verdict and reviewer.
+"""Whether a tool call runs: every harness gate, by policy verdict, permission mode and reviewer.
 
 Each gate runs inside a real adapter turn, so the bridges are the ones production installs.
 The table pins today's behaviour, including the cells that allow a call nobody reviewed;
@@ -9,26 +9,29 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from omnigent.inner import acp_copilot_policy_hook as acp_hook
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.acp_question_tool import ask_user_question
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 from omnigent.inner.copilot_executor import CopilotExecutor
+from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
 from omnigent.inner.executor import TurnComplete
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.harnesses._scaffold import TurnContext
-from omnigent.runtime.tool_events import tool_event_port
+from omnigent.runtime.tool_events import EvaluatedToolCalls, tool_event_port
 from omnigent.server.schemas import CreateResponseRequest, ElicitationResult
 from tests.inner.test_copilot_executor import _install_fake_copilot, _perm_request
 
 _ARGS = {"command": "ls"}
-_Gate = Callable[[Any], Awaitable[bool]]
+_Gate = Callable[[Any], Awaitable[bool | str]]
 
 
 async def _copilot(executor: CopilotExecutor) -> bool:
@@ -36,10 +39,23 @@ async def _copilot(executor: CopilotExecutor) -> bool:
     return "approve" in (await executor._on_permission_request(request, {})).kind
 
 
+async def _copilot_hook(executor: CopilotExecutor) -> bool | str:
+    call = {"toolName": "bash", "toolArgs": _ARGS, "toolCallId": "c"}
+    output = await executor._sdk.pre_tool_use_hook(call, {})
+    return {None: True, "deny": False}.get(output and output["permissionDecision"], "C")
+
+
 async def _acp(executor: AcpExecutor) -> bool:
     call = {"toolCallId": "c", "title": "ls", "kind": "execute", "rawInput": _ARGS}
     options = [{"optionId": "one", "name": "Allow", "kind": "allow_once"}]
     return (await executor._decide_permission({"toolCall": call, "options": options}))[0]
+
+
+async def _acp_read_only(executor: AcpExecutor) -> bool:
+    """A read the CLI asks about only because the policy hook made it ask."""
+    setattr(executor, acp_hook._HOOK_PATH_ATTR, Path("hook.json"))
+    call = {"title": f"view: {acp_hook.HOOK_REASON}", "kind": "read", "rawInput": {"path": "a"}}
+    return (await executor._decide_permission({"toolCall": call}))[0]
 
 
 async def _acp_question(executor: AcpExecutor) -> bool:
@@ -57,30 +73,60 @@ async def _claude(executor: ClaudeSDKExecutor) -> bool:
     return type(result).__name__ == "PermissionResultAllow"
 
 
-def _acp_executor() -> AcpExecutor:
-    return AcpExecutor(AcpAgentConfig(command="agent --acp"))
+def _acp_executor(permission_mode: str = "auto") -> AcpExecutor:
+    return AcpExecutor(AcpAgentConfig(command="agent --acp", permission_mode=permission_mode))
 
 
-_VERDICTS = ("ALLOW", "DENY", "ASK", "UNKNOWN", "error", "absent")
+def _acp_bypass() -> AcpExecutor:
+    return _acp_executor("bypassPermissions")
+
+
+# ``EMPTY`` and ``NONE`` are verdicts that name no action.
+_VERDICTS = (
+    *("ALLOW", "DENY", "ASK", "UNKNOWN", "error", "absent"),
+    *("UNSPECIFIED", "EMPTY", "NONE"),
+)
+_NAMELESS = {"EMPTY": "", "NONE": None}
 _REVIEWERS = ("accept", "decline", "missing")
 # Per verdict, one letter per reviewer. Without a card: A allowed, D refused, R raised. On a
-# card: a allowed, d refused and the turn goes on, x refused and the turn ends.
+# card: a allowed, d refused and the turn goes on, x refused and the turn ends. C: the hook
+# makes Copilot send the permission request of the "copilot" rows.
 _TABLE: dict[str, tuple[Callable[[], Any], _Gate, str]] = {
-    "copilot": (lambda: CopilotExecutor(github_token="t"), _copilot, "adA DDD adD adA RRR adA"),
+    "copilot": (
+        lambda: CopilotExecutor(github_token="t"),
+        _copilot,
+        "adA DDD adD adA RRR adA adA adA adA",
+    ),
     "copilot bypassPermissions": (
         lambda: CopilotExecutor(github_token="t"),
         _copilot,
-        "AAA DDD adD adA RRR AAA",
+        "AAA DDD adD adA RRR AAA AAA AAA AAA",
     ),
     "copilot manual": (
         lambda: CopilotExecutor(github_token="t"),
         _copilot,
-        "adD DDD adD adD RRR adD",
+        "adD DDD adD adD RRR adD adD adD adD",
     ),
-    "acp": (_acp_executor, _acp, "axA DDD axD axA axA axA"),
-    "acp question": (_acp_executor, _acp_question, "adD DDD adD adD adD adD"),
-    "codex": (lambda: CodexExecutor(codex_path="codex"), _codex, "AAA DDD axD DDD DDD DDD"),
-    "claude-sdk": (ClaudeSDKExecutor, _claude, "axA DDD axD DDD RRR axA"),
+    "copilot-hook": (
+        lambda: CopilotExecutor(github_token="t"),
+        _copilot_hook,
+        "AAA DDD CCC AAA DDD AAA AAA AAA AAA",
+    ),
+    "acp": (_acp_executor, _acp, "axA DDD axD axA axA axA axA axA axA"),
+    "acp bypassPermissions": (_acp_bypass, _acp, "AAA DDD axD AAA AAA AAA AAA AAA AAA"),
+    "acp read-only": (_acp_executor, _acp_read_only, "AAA DDD axD AAA axD axA AAA AAA axD"),
+    "acp read-only bypassPermissions": (
+        _acp_bypass,
+        _acp_read_only,
+        "AAA DDD axD AAA axD AAA AAA AAA axD",
+    ),
+    "acp question": (_acp_executor, _acp_question, "adD DDD adD adD adD adD adD adD adD"),
+    "codex": (
+        lambda: CodexExecutor(codex_path="codex"),
+        _codex,
+        "AAA DDD axD DDD DDD DDD AAA DDD DDD",
+    ),
+    "claude-sdk": (ClaudeSDKExecutor, _claude, "axA DDD axD DDD RRR axA axA DDD DDD"),
 }
 
 
@@ -99,7 +145,8 @@ async def _decide(executor: Any, gate: _Gate, verdict: str, reviewer: str) -> st
     async def evaluate_policy(*_args: Any) -> Any:
         if verdict == "error":
             raise RuntimeError("policy down")
-        return SimpleNamespace(action=f"POLICY_ACTION_{verdict}", reason="why", data=None)
+        action = _NAMELESS.get(verdict, f"POLICY_ACTION_{verdict}")
+        return SimpleNamespace(action=action, reason="why", data=None)
 
     async def run_turn(*_args: Any, **_kwargs: Any) -> Any:
         nonlocal outcome
@@ -109,7 +156,8 @@ async def _decide(executor: Any, gate: _Gate, verdict: str, reviewer: str) -> st
             executor._elicitation_handler = executor._elicitation_choice_handler = None
             tool_event_port(executor).question_bridge = None
         try:
-            outcome = "A" if await gate(executor) else "D"
+            answer = await gate(executor)
+            outcome = answer if isinstance(answer, str) else "A" if answer else "D"
         except RuntimeError:
             outcome = "R"
         yield TurnComplete(response="ok")
@@ -129,6 +177,7 @@ async def _decide(executor: Any, gate: _Gate, verdict: str, reviewer: str) -> st
 @pytest.mark.parametrize("harness", _TABLE)
 async def test_tool_decisions(harness: str, monkeypatch: pytest.MonkeyPatch) -> None:
     _install_fake_copilot(monkeypatch)
+    monkeypatch.setattr(acp_hook, "hook_tampering", lambda *_args, **_kwargs: None)
     monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", harness.partition(" ")[2])
     create, gate, expected = _TABLE[harness]
     decided = [
@@ -138,3 +187,43 @@ async def test_tool_decisions(harness: str, monkeypatch: pytest.MonkeyPatch) -> 
     assert dict(zip(_VERDICTS, decided, strict=True)) == dict(
         zip(_VERDICTS, expected.split(), strict=True)
     )
+
+
+@pytest.mark.parametrize(
+    "verdict,reason,codex,copilot",
+    [
+        ("DENY", "why", "why", "Denied by Omnigent policy: why"),
+        (
+            "DENY",
+            None,
+            "Denied by Omnigent policy (POLICY_ACTION_DENY).",
+            "Denied by Omnigent policy: blocked by policy",
+        ),
+        ("ASK", "why", "why", "why"),
+        ("ASK", None, "Approval required by Omnigent policy", "blocked by policy"),
+        ("UNKNOWN", None, "Denied by Omnigent policy (POLICY_ACTION_UNKNOWN).", None),
+        (
+            "error",
+            None,
+            "Detail: the policy evaluation failed",
+            "Denied by Omnigent policy: policy check failed",
+        ),
+        ("absent", None, "Detail: no policy evaluator is wired", None),
+    ],
+)
+async def test_the_reason_a_refused_call_gives_the_model(
+    verdict: str, reason: str | None, codex: str, copilot: str | None
+) -> None:
+    async def evaluate(_phase: str, _data: dict[str, object]) -> object:
+        if verdict == "error":
+            raise RuntimeError("policy down")
+        return SimpleNamespace(action=f"POLICY_ACTION_{verdict}", reason=reason)
+
+    evaluator = None if verdict == "absent" else evaluate
+    gate = CodexPolicyGate(SimpleNamespace(_policy_evaluator=evaluator))
+    refused: Any = await gate.decide({"tool_name": "Bash", "tool_input": _ARGS})
+    assert refused["hookSpecificOutput"]["permissionDecisionReason"].endswith(codex)
+
+    hook = build_pre_tool_use_hook(lambda: evaluator, frozenset, EvaluatedToolCalls())
+    output = await hook({"toolName": "bash", "toolArgs": _ARGS}, {})
+    assert (output and output["permissionDecisionReason"]) == copilot
