@@ -13,10 +13,6 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS, release_executor_lease
-
-# ``acp_executor`` reaches these two names through this module.
-from omnigent.inner.acp_policy_feedback import permission_action as permission_action
-from omnigent.inner.acp_policy_feedback import permission_result as permission_result
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 
 if TYPE_CHECKING:

@@ -72,7 +72,7 @@ register(
         _EXECUTOR,
         "AcpExecutor._decide_permission",
         _decide_permission,
-        "87da481aea95c6d6",
+        "d1d8831810aa6424",
         "name a hook-forced Copilot request plainly and let policy settle read-only calls",
     )
 )

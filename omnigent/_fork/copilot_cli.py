@@ -72,7 +72,7 @@ for _attr, _factory, _fingerprint, _why in (
     (
         "AcpExecutor._respond_to_agent_request",
         _modes("wrap_response"),
-        "9c8b798807a71527",
+        "787880878ce4915a",
         "reject residual assisted permission requests once",
     ),
     (

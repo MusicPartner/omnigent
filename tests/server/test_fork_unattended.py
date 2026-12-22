@@ -212,46 +212,6 @@ async def test_a_policy_cannot_write_a_review_label(db_uri: str, key: str) -> No
     assert not {key, "other"} & store.get_conversation(session.id).labels.keys()
 
 
-@pytest.mark.parametrize(
-    "harness,key,automatic,manual",
-    [
-        ("claude-native", "omnigent.claude_native.permission_mode", "auto", "default"),
-        (
-            "codex-native",
-            "omnigent.codex_native.approval_mode",
-            "approve-for-me",
-            "ask-for-approval",
-        ),
-    ],
-)
-def test_the_reported_mode_labels_are_the_ones_that_switch_the_answer(
-    monkeypatch: pytest.MonkeyPatch, harness: str, key: str, automatic: str, manual: str
-) -> None:
-    from types import SimpleNamespace
-
-    from omnigent.runtime.tool_events import PolicyAsk
-
-    monkeypatch.setattr(helpers, "session_stream", Mock())
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    answers = [
-        unattended._UnattendedDisposition().disposition(
-            PolicyAsk(
-                SimpleNamespace(  # type: ignore[arg-type]
-                    id="conv_1", labels={LABEL: harness, key: mode}, terminal_launch_args=None
-                ),
-                flags,
-                "PowerShell",
-                "tool_call",
-                None,
-                None,
-            )
-        )
-        for mode in (automatic, manual)
-    ]
-    assert answers[0] is not None and answers[1] is None
-    assert key in unattended.reported_mode_labels()
-
-
 @pytest.mark.parametrize("harness", ["copilot", "claude-sdk", "codex", "acp:example"])
 async def test_refuse_unrestricted_modes(
     policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
@@ -387,7 +347,8 @@ def test_only_a_persons_own_top_level_session_gets_review_labels(
         ("manual", "manual", True),
         ("manual", "assisted", False),
         ("manual", "allow-all", False),
-        ("auto", "assisted", False),
+        ("auto", "assisted", True),
+        (None, "allow-all", True),
         ("assisted", "manual", True),
         ("assisted", "assisted", True),
         ("assisted", "allow-all", False),
@@ -399,7 +360,7 @@ async def test_a_choice_cannot_loosen_the_mode_the_copilot_agent_sets(
     policy_client: httpx.AsyncClient,
     policy_app: FastAPI,
     harness: str,
-    spec_mode: str,
+    spec_mode: str | None,
     chosen: str,
     accepted: bool,
 ) -> None:
@@ -419,8 +380,9 @@ async def test_a_choice_cannot_loosen_the_mode_the_copilot_agent_sets(
 
 
 @pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
-async def test_naming_the_agents_own_harness_does_not_lift_its_mode(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
+@pytest.mark.parametrize("override", ["copilot", "acp:copilot-cli"])
+async def test_naming_a_copilot_harness_does_not_lift_the_agents_mode(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str, override: str
 ) -> None:
     policy_app.state.feature_flags = resolve_feature_flags(
         {"OMNIGENT_FEATURES": "unattended_sessions"}
@@ -431,7 +393,7 @@ async def test_naming_the_agents_own_harness_does_not_lift_its_mode(
         "/v1/sessions",
         json={
             "agent_id": agent["id"],
-            "harness_override": harness,
+            "harness_override": override,
             "permission_mode": "allow-all",
         },
     )

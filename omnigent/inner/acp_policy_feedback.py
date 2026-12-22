@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextvars
 from typing import TYPE_CHECKING
 
+from omnigent.inner.acp_assisted import reject_once
+
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
     from omnigent.runtime.harnesses._scaffold import PolicyVerdictPayload
@@ -30,7 +32,5 @@ def permission_result(
     feedback = _FEEDBACK.get()
     _FEEDBACK.set(None)
     if feedback:
-        from omnigent.inner.acp_assisted import reject_once
-
         return {**reject_once(executor, params), "_meta": {"ai.omnigent/policyFeedback": feedback}}
     return executor._permission_outcome(params, allow=allow, option_id=option_id)

@@ -37,6 +37,8 @@ EXECUTION = "omnigent.copilot_execution_mode"
 REVIEW_MODES = ("manual", "assisted")
 # How much a Copilot mode runs without a person; any other spec value asks, like manual.
 _FREEDOM = {"assisted": 1, "allow-all": 2, "bypassPermissions": 2}
+# Spec values that choose no mode: unset, YAML ``null`` (parsed to text), the ACP default.
+_NO_SPEC_MODE = (None, "", "None", "auto")
 
 
 def _has_review_picker(harness: str) -> bool:
@@ -124,11 +126,12 @@ def review_labels(
 def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
     """Refuse a mode that asks a person less than the Copilot agent's own ``permission_mode``."""
     from omnigent.errors import ErrorCode, OmnigentError
-    from omnigent.server.routes._sessions.helpers import _spec_harness
 
     own = spec.executor.config.get("permission_mode")
-    # A mode written for another harness says nothing about this one.
-    if not own or COPILOT.get(labels.get(LABEL, "")) != _spec_harness(spec):
+    # Both Copilot harnesses read this key; a mode for another harness says nothing here.
+    if labels.get(LABEL) not in COPILOT or spec.executor.config.get("harness") not in COPILOT:
+        return
+    if own in _NO_SPEC_MODE:
         return
     if _FREEDOM.get(labels[MODE], 0) > _FREEDOM.get(str(own), 0):
         raise OmnigentError(
@@ -218,16 +221,6 @@ register(
         "clients and policies cannot opt in through labels",
     )
 )
-
-
-def reported_mode_labels() -> frozenset[str]:
-    """Labels a native harness reports its mode in; a policy writing one switches ASK answers.
-
-    Clients that mirror a terminal write them too, so only policy writes may refuse them.
-    """
-    from omnigent.server.scheduled.harness_settings import _REPORTED_PERMISSION_MODE_LABEL_KEYS
-
-    return frozenset(_REPORTED_PERMISSION_MODE_LABEL_KEYS.values())
 
 
 def _modes_off() -> bool:
