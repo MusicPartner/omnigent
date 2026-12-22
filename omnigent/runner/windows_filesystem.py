@@ -58,6 +58,11 @@ def _probe_argv(script: str) -> list[str]:
             )
             .replace("'t': 'f'", "'t': 'd' if junction else 'f'")
             .replace("os.path.isdir(p)", "stat.S_ISDIR(st.st_mode)")
+            # Entry ids use '/', like the host reader; a native cursor is accepted too.
+            .replace(
+                "        start = prefix + os.sep",
+                "        cursor = cursor.replace(os.sep, '/')\n        start = prefix + '/'",
+            )
             .replace(
                 "open(p, 'rb')", "os.fdopen(wr.open_resolved(Path(p), wr.GENERIC_READ), 'rb')"
             )

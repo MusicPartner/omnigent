@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from omnigent._fork import confined_fs
 from omnigent.entities import DEFAULT_ENVIRONMENT_ID
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from tests.runner.test_environment_filesystem import (  # noqa: F401
@@ -104,3 +105,20 @@ async def test_read_text_byte_cap_truncates_on_utf8_boundary_with_explicit_encod
 
     assert content.truncated is True
     assert content.data.decode("utf-8") == "a"
+
+
+@pytest.mark.parametrize(
+    ("path", "windows_root", "posix_root"),
+    [
+        ("/etc/hosts", "\\", "/"),
+        ("C:/repo/a.py", "C:\\", "/"),
+        ("//server/share/a.txt", "\\\\server\\share\\", "//"),
+    ],
+)
+def test_an_unconfined_environment_reaches_the_paths_own_drive_or_share(
+    path: str, windows_root: str, posix_root: str
+) -> None:
+    root = confined_fs.unconfined_root(path)
+
+    assert root.path == Path(windows_root if sys.platform == "win32" else posix_root)
+    assert (root.access, root.origin, root.kind) == ("write", "unconfined", "tree")

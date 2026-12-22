@@ -644,20 +644,7 @@ def resolve_browse_target(
     # An unconfined environment's reach IS the filesystem root — stating it as
     # a root keeps every return below a containment check, rather than having
     # one branch hand back an unchecked path.
-    allowed = (
-        [
-            *roots,
-            # The anchor is the drive or share on Windows, so a drive-letter path stays contained.
-            ReachableRoot(
-                path=Path(Path(absolute_path).anchor or os.sep),
-                access="write",
-                origin="unconfined",
-                kind="tree",
-            ),
-        ]
-        if unconfined
-        else roots
-    )
+    allowed = [*roots, confined_fs.unconfined_root(absolute_path)] if unconfined else roots
     for root in allowed:
         if need_write and root.access != "write":
             continue
@@ -944,9 +931,7 @@ class CallerProcessFilesystem:
                 "def cursor_index(cursor):",
                 "    if cursor is None: return None",
                 "    if prefix:",
-                # Entry ids use '/', like the host reader; accept a native one too.
-                "        if os.sep != '/': cursor = cursor.replace(os.sep, '/')",
-                "        start = prefix + '/'",
+                "        start = prefix + os.sep",
                 "        if not cursor.startswith(start): return None",
                 "        cursor = cursor[len(start):]",
                 "    try: return names.index(cursor)",
@@ -1000,7 +985,6 @@ class CallerProcessFilesystem:
             raise RuntimeError(f"Invalid directory listing for {path!r}") from exc
         for item in raw["es"]:
             name = item["n"]
-            # '/' on every platform, as the host reader and search name entries.
             rel = f"{prefix}/{name}" if prefix else name
             entry_type: Literal["file", "directory"] = "directory" if item["t"] == "d" else "file"
             entries.append(
@@ -1118,13 +1102,6 @@ stop = False
 root = os.path.abspath(start)
 # A bare root ('/', 'C:\') already ends in the separator the slice skips.
 cut = len(root.rstrip(os.sep)) + 1
-# os.walk(followlinks=False) skips symlinked dirs but walks into a Windows
-# junction, which islink() does not report; isjunction() is Python 3.12+.
-isjunction = getattr(os.path, 'isjunction', lambda p: False)
-
-
-def is_link(path):
-    return os.path.islink(path) or isjunction(path)
 
 
 def rel(dirpath, name):
@@ -1177,13 +1154,10 @@ def scan(walk_root, defer):
                 # workspace. os.walk(followlinks=False) never crosses symlinks
                 # mid-tree; deferring only real dirs keeps that boundary intact.
                 full = os.path.join(dirpath, d)
-                if not is_link(full):
+                if not os.path.islink(full):
                     deferred.append(full)
             kept.append(d)
-        dirnames[:] = [
-            d for d in kept
-            if not (defer and d in depri) and not isjunction(os.path.join(dirpath, d))
-        ]
+        dirnames[:] = [d for d in kept if not (defer and d in depri)]
         for dname in kept:
             # Count then check `> budget`, not `>= budget`: a tree of exactly
             # `budget` entries is fully enumerable and must not report truncated.
@@ -1519,9 +1493,7 @@ print(json.dumps({'r': results, 't': truncated}))
             if not stat.S_ISREG(st.st_mode):
                 raise FilesystemPathNotFound(f"Path {path!r} not found")
             if not self._absolute(path):
-                target: str | None = confined_fs.download_target(
-                    path, resolved, self._root, _validate_path
-                )
+                target: str | None = confined_fs.download_target(path, resolved, self._root)
             elif self._within_grants(resolved):
                 target = str(resolved)
             else:
