@@ -14949,31 +14949,12 @@ async def _create_session_from_existing_agent(
     )
     # Checked before a worktree exists, so a refused mode leaves nothing behind.
     permission_launch_args: list[str] | None = None
-    review_labels: dict[str, str] = {}
-    if request.app.state.feature_flags.enabled(Feature.UNATTENDED_SESSIONS) and (
-        body.parent_session_id is None
-        and created_by is None
-        and created_by_scheduled_task_id is None
-        and continuation is None
-        and role_session is None
-        and not approval_required
-        and not body.sub_agent_name
-        and CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
-        and CODEX_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
-    ):
-        review_labels = unattended.review_labels(
-            selected_harness,
-            harness_override
-            or (selection_spec.executor.config.get("harness") if selection_spec else None),
-            body.permission_mode,
-            body.terminal_launch_args,
-            body.labels,
-            body.execution_mode,
-        )
-    if body.execution_mode is not None and unattended.EXECUTION not in review_labels:
-        raise OmnigentError(
-            "execution_mode is not available for this session", code=ErrorCode.INVALID_INPUT
-        )
+    started_for_another = approval_required or any(
+        (created_by, created_by_scheduled_task_id, continuation, role_session)
+    )
+    review_labels = unattended.create_labels(
+        request, body, selected_harness, harness_override, selection_spec, started_for_another
+    )
     if body.permission_mode is not None and unattended.MODE not in review_labels:
         from omnigent.native.permission_modes import created_session_launch_args
 
@@ -16445,16 +16426,11 @@ async def _handle_mcp_tools_call(
             )
 
         if call_result.action == PolicyAction.ASK:
-            if request is not None and (
-                disposition := ask_disposition(
-                    request.app.state.feature_flags,
-                    conv,
-                    namespaced_name,
-                    call_result,
-                    Phase.TOOL_CALL.value,
-                )
-            ):
-                return _mcp_error_response(rpc_id, -32000, disposition.feedback)
+            if request is not None:
+                flags = request.app.state.feature_flags
+                settled = ask_disposition(flags, conv, namespaced_name, call_result, "tool_call")
+                if settled is not None:
+                    return _mcp_error_response(rpc_id, -32000, settled.feedback)
             # Emit elicitation SSE event (for REPL approval UI) and return
             # InputRequiredResult per the MCP MRTR spec so the runner can
             # park on the approval Future and retry when the user decides.

@@ -45,6 +45,7 @@ from omnigent.runtime.policies.builder import (
     policy_specs_cache_age,
 )
 from omnigent.runtime.policies.engine import PolicyEngine
+from omnigent.runtime.tool_events import ask_disposition
 from omnigent.server._elicitation_registry import (
     _harness_elicitation_owners,
     _harness_elicitation_registry,
@@ -1255,19 +1256,13 @@ def register_hooks_routes(
                         Phase.LLM_REQUEST,
                         Phase.REQUEST,
                     ):
-                        from omnigent.runtime.tool_events import ask_disposition
-
-                        if disposition := ask_disposition(
-                            request.app.state.feature_flags,
-                            conv,
-                            (data.get("name") if isinstance(data, dict) else None) or phase.value,
-                            result,
-                            phase.value,
+                        flags = request.app.state.feature_flags
+                        tool = data.get("name") if isinstance(data, dict) else None
+                        if settled := ask_disposition(
+                            flags, conv, tool or phase.value, result, phase.value
                         ):
-                            return Response(
-                                content=json.dumps(disposition.native_hook_body()),
-                                media_type="application/json",
-                            )
+                            denied = json.dumps(settled.native_hook_body())
+                            return Response(content=denied, media_type="application/json")
                         try:
                             approved = await _hold_native_ask_gate(
                                 request,

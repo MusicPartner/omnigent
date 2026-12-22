@@ -285,8 +285,11 @@ FEATURES: tuple[ForkFeature, ...] = (
         upstream_pr=True,
         flags=("unattended_sessions",),
         topics=_topics("unattended"),
-        paths=("omnigent/_fork/unattended.py",),
-        depends=("policy_parity",),
+        paths=(
+            "omnigent/_fork/unattended.py",
+            "omnigent/inner/acp_policy_feedback.py",
+        ),
+        depends=("policy_parity", "copilot"),
     ),
     ForkFeature(
         id="connections",

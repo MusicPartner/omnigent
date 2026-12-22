@@ -22,7 +22,11 @@ from omnigent.runtime.launch_contributions import (
 from omnigent.runtime.tool_events import AskDisposition, PolicyAsk, register_ask_disposition
 
 if TYPE_CHECKING:
+    from fastapi import Request
+
     from omnigent.entities import Conversation
+    from omnigent.server.schemas import SessionCreateInput
+    from omnigent.spec.types import AgentSpec
 
 LABEL = "omnigent.unattended_harness"
 COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
@@ -113,6 +117,46 @@ def review_labels(
             **({EXECUTION: execution_mode} if execution_mode else {}),
         }
     return {}
+
+
+def create_labels(
+    request: Request,
+    body: SessionCreateInput,
+    harness: str | None,
+    harness_override: str | None,
+    spec: AgentSpec | None,
+    started_for_another: bool,
+) -> dict[str, str]:
+    """The review labels of a new session; only a top-level session a person starts gets any."""
+    from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.native.bridge_labels import (
+        CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
+        CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
+    )
+    from omnigent.server.feature_flags import Feature
+
+    labels: dict[str, str] = {}
+    if (
+        request.app.state.feature_flags.enabled(Feature.UNATTENDED_SESSIONS)
+        and not started_for_another
+        and body.parent_session_id is None
+        and not body.sub_agent_name
+        and CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
+        and CODEX_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
+    ):
+        labels = review_labels(
+            harness,
+            harness_override or (spec.executor.config.get("harness") if spec else None),
+            body.permission_mode,
+            body.terminal_launch_args,
+            body.labels,
+            body.execution_mode,
+        )
+    if body.execution_mode is not None and EXECUTION not in labels:
+        raise OmnigentError(
+            "execution_mode is not available for this session", code=ErrorCode.INVALID_INPUT
+        )
+    return labels
 
 
 def _reserve(
@@ -325,14 +369,15 @@ class _UnattendedDisposition:
         harness = session.labels.get(LABEL)
         if not harness:
             return None
+        from omnigent.native.permission_modes import AUTOMATIC_REVIEW_PERMISSION_MODES
         from omnigent.server.scheduled.harness_settings import session_permission_mode
 
-        permission_mode = (
-            session.labels.get(MODE)
-            if _has_review_picker(harness)
-            else session_permission_mode(session, harness)
-        )
-        if permission_mode not in ("auto", "assisted", "approve-for-me"):
+        if _has_review_picker(harness):
+            permission_mode, automatic = session.labels.get(MODE), REVIEW_MODES[1]
+        else:
+            permission_mode = session_permission_mode(session, harness)
+            automatic = AUTOMATIC_REVIEW_PERMISSION_MODES.get(harness)
+        if permission_mode is None or permission_mode != automatic:
             return None
         from omnigent.server.routes._sessions.helpers import session_stream
 

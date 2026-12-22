@@ -14,7 +14,7 @@ from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_en
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.server.feature_flags import resolve_feature_flags
-from omnigent.server.routes._sessions import helpers
+from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.server.routes.sessions import routes_hooks
 from omnigent.spec.types import Phase
 from tests.server.helpers import create_test_agent, policy_tool_call_request
@@ -126,6 +126,7 @@ async def test_unattended_review(
         else:
             assert "irreversible" in verdict["reason"]
     stream.reset_mock()
+    monkeypatch.setattr(orchestration, "_pending_policy_ask_writes", {})
     mcp = await client.post(
         f"/v1/sessions/{session['id']}/mcp",
         json={
@@ -139,6 +140,8 @@ async def test_unattended_review(
     assert "rewrite the command" in error["message"]
     assert stream.publish.call_args.args[1]["type"] == "response.policy_denied"
     assert error["message"] in stream.publish.call_args.args[1]["reason"]
+    # A rejected ASK leaves nothing behind that a later answer could apply.
+    assert not orchestration._pending_policy_ask_writes
     app.state.feature_flags = resolve_feature_flags({})
     await client.post(
         f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
@@ -478,7 +481,6 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
     """The real hold: no person answers, the card ends with the gate, the call is denied."""
     from omnigent._fork import patches
     from omnigent.inner import acp_copilot_policy_hook
-    from omnigent.server.routes._sessions import orchestration
 
     patches.install()
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
@@ -540,8 +542,6 @@ async def test_a_sibling_ask_that_waited_for_the_gate_lock_is_not_carded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The gate's limit began when the call arrived, not when the lock came free."""
-    from omnigent.server.routes._sessions import orchestration
-
     assert routes_hooks._native_ask_gate_lock is helpers._native_ask_gate_lock
     store, engine, result = _gated_ask(monkeypatch, bound=0.1)
     card = AsyncMock(return_value=Mock(action="accept"))
@@ -573,7 +573,6 @@ async def test_an_accept_after_the_bound_applies_nothing_and_the_card_clears(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from omnigent.server.routes import sessions as sessions_facade
-    from omnigent.server.routes._sessions import orchestration
 
     store, engine, result = _gated_ask(monkeypatch, bound=0.2)
     monkeypatch.setattr(sessions_facade, "_HARNESS_ELICITATION_REPARK_GRACE_S", 0.01)
@@ -675,3 +674,24 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
 
     assert result == (AskDisposition(*expected) if expected else None)
     assert stream.publish.called is bool(expected)
+
+
+def test_a_disposition_can_only_reject() -> None:
+    from omnigent.runtime.tool_events import AskDisposition
+
+    assert {field.name for field in dataclasses.fields(AskDisposition)} == {
+        "feedback",
+        "response_data",
+    }
+    body = AskDisposition("no", {"result": "POLICY_ACTION_ALLOW"}).native_hook_body()
+    assert body["result"] == "POLICY_ACTION_DENY"
+
+
+def test_the_review_environment_covers_only_harnesses_without_upstream_launch_args() -> None:
+    from omnigent.native.permission_modes import PERMISSION_LAUNCH_ARGS
+
+    assert COPILOT.keys().isdisjoint(PERMISSION_LAUNCH_ARGS)
+    for harness in [*PERMISSION_LAUNCH_ARGS, "claude-sdk", "codex", "acp:example"]:
+        labels = {LABEL: harness, MODE: "assisted", EXECUTION: "plan"}
+        assert review_env(labels, harness) == {}
+        assert review_env(labels, "acp") == {}

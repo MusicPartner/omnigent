@@ -1,27 +1,26 @@
-"""The policy gate of a Copilot CLI (ACP) session, and the answers an unattended one gets.
+"""The policy gate of a Copilot CLI (ACP) session.
 
-Part 1 is the gate: the CLI's hook sends every tool call to it before Copilot's own review.
-Which sessions need it is decided by :mod:`omnigent.inner.copilot_cli_modes`. Part 2 returns
-a policy's reason to an ACP agent whose session nobody watches.
+The CLI's hook sends every tool call to it before Copilot's own review. Which sessions need
+it is decided by :mod:`omnigent.inner.copilot_cli_modes`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import functools
 import sys
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS, release_executor_lease
+
+# ``acp_executor`` reaches these two names through this module.
+from omnigent.inner.acp_policy_feedback import permission_action as permission_action
+from omnigent.inner.acp_policy_feedback import permission_result as permission_result
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
-    from omnigent.runtime.harnesses._scaffold import PolicyVerdictPayload
-
-# --- 1. The policy gate ---
 
 
 class AssistedGate(CodexPolicyGate):
@@ -126,30 +125,3 @@ async def reject_residual(executor: AcpExecutor, request: dict) -> None:
     """Answer a request the CLI's judge deferred to a human; never turn it into an approval."""
     result = reject_once(executor, request.get("params") or {})
     await executor._send({"jsonrpc": "2.0", "id": request["id"], "result": result})
-
-
-# --- 2. Unattended sessions ---
-
-# The policy feedback of the permission request being decided in this task.
-_FEEDBACK: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "copilot_policy_feedback", default=None
-)
-
-
-def permission_action(_params: dict, verdict: PolicyVerdictPayload) -> str | None:
-    action = getattr(verdict, "action", None)
-    rejected = action == "POLICY_ACTION_DENY" and getattr(verdict, "data", None) == {
-        "unattended_rejection": True
-    }
-    _FEEDBACK.set(verdict.reason if rejected else None)
-    return action
-
-
-def permission_result(
-    executor: AcpExecutor, params: dict, allow: bool, option_id: str | None
-) -> dict:
-    feedback = _FEEDBACK.get()
-    _FEEDBACK.set(None)
-    if feedback:
-        return {**reject_once(executor, params), "_meta": {"ai.omnigent/policyFeedback": feedback}}
-    return executor._permission_outcome(params, allow=allow, option_id=option_id)
