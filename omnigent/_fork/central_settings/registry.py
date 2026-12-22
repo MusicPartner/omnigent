@@ -1,9 +1,10 @@
 """The central settings framework: what a setting declares and its one precedence rule.
 
 A feature registers its settings with :func:`register` while its topic module imports. The
-first lookup freezes the registry, so a later ``register`` raises. A setting is live only
-while its release feature is on. ``resolve(central, local)`` returns the effective value:
-``central`` is the enforced value, or ``None`` under ``host_decides``.
+first lookup freezes the registry, so a later ``register`` raises. A setting that names a
+release feature is live only while that feature is on. ``resolve(central, local)`` returns the
+effective value: ``central`` is the enforced value, or ``None`` under ``host_decides``.
+Values are not secret: admins, hosts and runners read them. Never register a secret.
 Standard library and the feature-flag module only, so runners and hosts import it cheaply.
 """
 
@@ -13,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from omnigent._fork.central_settings.value_types import BOOL, ValueType
 from omnigent.server.feature_flags import Feature
 
 HOST_DECIDES = "host_decides"
@@ -44,10 +46,12 @@ class CentralSetting:
 
     :ivar name: Key in the store, config pins and launch frame, e.g. ``"outbound_privacy"``.
     :ivar feature: The release feature that unlocks the setting; off hides it entirely.
-    :ivar value_type: ``"bool"`` or ``"string_list"``.
+        ``None`` means always available.
+    :ivar value_type: The type and its limits, e.g. ``Number(minimum=1, unit="tokens")``.
     :ivar modes: The modes an operator may choose.
-    :ivar default_value: The value shown while nothing is enforced.
-    :ivar allowed_values: The values an operator may enforce, or ``None`` for any value.
+    :ivar default_value: The value shown while nothing is enforced; must itself be allowed.
+    :ivar allowed_values: The values an operator may enforce, or ``None`` for any value. On a
+        text setting the Admin page offers them as a choice.
     :ivar stricter_locally: Whether a host may keep a stricter local value than the enforced one.
     :ivar applies: ``"now"`` when hosts apply the change at once, else ``"new_sessions"``.
     :ivar capability: Host capability a host advertises when it applies the setting.
@@ -62,14 +66,14 @@ class CentralSetting:
     name: str
     title: str
     description: str
-    feature: Feature
     default_value: Any
-    allowed_values: tuple[Any, ...] | None
     applies: str
     env_var: str
     resolve: Resolver
     order: int
-    value_type: str = "bool"
+    feature: Feature | None = None
+    value_type: ValueType = BOOL
+    allowed_values: tuple[Any, ...] | None = None
     modes: tuple[str, ...] = MODES
     stricter_locally: bool = False
     capability: str = CAP_CENTRAL_SETTINGS
@@ -79,27 +83,20 @@ class CentralSetting:
 
     def normalize(self, value: object) -> Any:
         """Return *value* in its stored form, or raise ``ValueError`` when it is not allowed."""
-        if not isinstance(value, bool):
-            raise ValueError(f"{self.name} must be true or false, not {value!r}")
-        if self.allowed_values is not None and value not in self.allowed_values:
+        return self._checked(self.value_type.normalize, value)
+
+    def parse(self, text: str) -> Any:
+        """The value of a pin environment variable, or raise ``ValueError``."""
+        return self._checked(self.value_type.parse, text)
+
+    def _checked(self, convert: Callable[[Any], Any], value: object) -> Any:
+        try:
+            converted = convert(value)
+        except ValueError as error:
+            raise ValueError(f"{self.name} {error}") from error
+        if self.allowed_values is not None and converted not in self.allowed_values:
             raise ValueError(f"{self.name} must be one of {list(self.allowed_values)!r}")
-        return value
-
-    def to_wire(self, value: Any) -> Any:
-        """The launch-frame value."""
-        return value
-
-    def from_wire(self, raw: object) -> Any:
-        """The stored value of a launch-frame value, or ``None`` when it is malformed."""
-        return raw if isinstance(raw, bool) else None
-
-    def env_text(self, value: Any) -> str:
-        """The runner environment form of an enforced value."""
-        return "1" if value else "0"
-
-    def from_env(self, text: str) -> Any:
-        """The value of a runner environment entry, or ``None`` when it is not a valid form."""
-        return {"1": True, "0": False}.get(text)
+        return converted
 
 
 _registered: list[CentralSetting] = []

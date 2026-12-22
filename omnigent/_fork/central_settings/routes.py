@@ -4,7 +4,7 @@
 the hosts that cannot apply it). ``GET /v1/central-settings/{name}/hosts`` pages through every
 host for one setting. ``PUT .../{name}`` changes a setting.
 
-Only settings whose release feature is on are listed or changeable. A change is pushed at
+Settings whose release feature is off are neither listed nor changeable. A change is pushed at
 once to connected hosts that advertise the capability; runners pick it up at their next launch.
 Central settings assume one server replica: only hosts connected to the replica that saved a
 change get it at once. Other replicas read it within the store's 30 s cache, and their hosts
@@ -14,7 +14,7 @@ get it when they next connect.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -43,6 +43,10 @@ from omnigent.server.routes._auth_helpers import get_user_id
 from omnigent.server.routes.sharing import _require_admin
 from omnigent.stores.permission_store import PermissionStore
 
+# An older web page fails on a type it does not know, so a page names the types it shows and
+# one that names none gets these.
+_FIRST_VALUE_TYPES = ("bool", "string_list")
+
 
 class CentralSettingUpdate(BaseModel):
     """Body of ``PUT /v1/central-settings/{name}``; ``value`` is typed by the setting."""
@@ -60,7 +64,7 @@ def setting_payload(
         "name": setting.name,
         "title": setting.title,
         "description": setting.description,
-        "value_type": setting.value_type,
+        "value_type": setting.value_type.name,
         "modes": list(setting.modes),
         "mode": mode,
         "value": list(value) if isinstance(value, tuple) else value,
@@ -72,6 +76,7 @@ def setting_payload(
         "allowed_values": list(setting.allowed_values)
         if setting.allowed_values is not None
         else None,
+        **setting.value_type.admin_fields(),
         "host_summary": summarize_hosts(live_host_statuses(setting, host_registry)),
     }
 
@@ -85,11 +90,17 @@ def create_central_settings_router(
     router = APIRouter()
 
     @router.get("/central-settings")
-    async def list_central_settings(request: Request) -> dict[str, list[dict[str, Any]]]:
-        """Every central setting whose release feature is on, each with its host summary."""
+    async def list_central_settings(
+        request: Request, value_type: Annotated[tuple[str, ...], Query()] = _FIRST_VALUE_TYPES
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Every available central setting of the asked types, each with its host summary."""
         await _require_admin(request, auth_provider, permission_store)
         host_registry = request.app.state.host_registry
-        enabled = [setting for setting in registry.settings() if central.setting_enabled(setting)]
+        enabled = [
+            setting
+            for setting in registry.settings()
+            if central.setting_enabled(setting) and setting.value_type.name in value_type
+        ]
         # A cache miss reads the database; keep it off the event loop.
         currents = await asyncio.to_thread(lambda: [central.current(each) for each in enabled])
         return {

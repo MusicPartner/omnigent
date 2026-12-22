@@ -43,7 +43,7 @@ class StoredSetting:
     """One setting's stored mode and value.
 
     :ivar mode: ``"host_decides"`` or ``"enforced"``.
-    :ivar value: The JSON form of the value (a bool, or a list of host entries).
+    :ivar value: The JSON form of the value (a bool, number, text or list of text).
     :ivar updated_by: The admin account that last changed it, or ``None`` without accounts.
     :ivar updated_at: UTC timestamp, ``YYYY-MM-DDTHH:MM:SSZ``.
     """

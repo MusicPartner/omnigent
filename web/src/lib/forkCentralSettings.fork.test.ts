@@ -13,10 +13,12 @@ import {
   centralSettingHostsPath,
   centralSettingHostSummaryText,
   centralSettingInlineHostsText,
+  centralSettingNumberHint,
   centralSettingReasonText,
   groupCentralSettingHostsByReason,
   centralSettingStateKey,
   centralSettingUpdate,
+  centralSettingValueText,
   parseCentralSettingListText,
   withSavedCentralSetting,
   type CentralSetting,
@@ -261,7 +263,7 @@ describe("centralSettingUpdate", () => {
 
   it("sends the parsed entries for a string-list setting", () => {
     const setting = listSetting();
-    const draft = { ...centralSettingDraft(setting), listText: " x.example.com \n\ny.example.com" };
+    const draft = { ...centralSettingDraft(setting), text: " x.example.com \n\ny.example.com" };
     expect(centralSettingUpdate(setting, draft)).toEqual({
       mode: "enforced",
       value: ["x.example.com", "y.example.com"],
@@ -275,20 +277,83 @@ describe("centralSettingDirty", () => {
     const draft = centralSettingDraft(setting);
     expect(centralSettingDirty(setting, draft)).toBe(false);
     expect(centralSettingDirty(setting, { ...draft, mode: "host_decides" })).toBe(true);
-    expect(centralSettingDirty(setting, { ...draft, listText: "" })).toBe(true);
+    expect(centralSettingDirty(setting, { ...draft, text: "" })).toBe(true);
   });
 
   it("ignores blank lines and spaces that save to the same list", () => {
     const setting = listSetting();
     const draft = centralSettingDraft(setting);
-    const padded = `\n  ${draft.listText.split("\n").join("\n\n")}  \n`;
-    expect(centralSettingDirty(setting, { ...draft, listText: padded })).toBe(false);
+    const padded = `\n  ${draft.text.split("\n").join("\n\n")}  \n`;
+    expect(centralSettingDirty(setting, { ...draft, text: padded })).toBe(false);
   });
 
   it("tracks the switch of a bool setting", () => {
     const setting = boolSetting({ value: true });
     const draft = centralSettingDraft(setting);
     expect(centralSettingDirty(setting, { ...draft, boolValue: false })).toBe(true);
+  });
+});
+
+type NumberSetting = Extract<CentralSetting, { value_type: "number" }>;
+type TextSetting = Extract<CentralSetting, { value_type: "text" }>;
+
+function numberSetting(overrides: Partial<NumberSetting> = {}): NumberSetting {
+  const limits = { minimum: 100_000, maximum: null, unit: "tokens" };
+  return {
+    ...boolSetting(),
+    value_type: "number",
+    value: 200_000,
+    ...limits,
+    ...overrides,
+  } as NumberSetting;
+}
+
+function textSetting(overrides: Partial<TextSetting> = {}): TextSetting {
+  return {
+    ...boolSetting(),
+    value_type: "text",
+    value: "cli",
+    max_length: 40,
+    ...overrides,
+  } as TextSetting;
+}
+
+describe("number and text settings", () => {
+  it.each([
+    [numberSetting(), "enforced", " 150000 ", 150_000],
+    [numberSetting(), "enforced", "0200000", 200_000],
+    // The server explains why text is not a number.
+    [numberSetting(), "enforced", "1e5", "1e5"],
+    [numberSetting(), "enforced", "", ""],
+    [numberSetting(), "host_decides", "abc", 200_000],
+    [textSetting(), "enforced", " sdk ", "sdk"],
+    [textSetting(), "enforced", "", ""],
+    [textSetting(), "host_decides", "", "cli"],
+  ] as const)("saves a draft of %o in %s with %j as %j", (setting, mode, text, value) => {
+    const draft = { ...centralSettingDraft(setting), mode, text };
+    expect(centralSettingUpdate(setting, draft)).toEqual({ mode, value });
+  });
+
+  it("is clean until the typed value differs", () => {
+    const setting = numberSetting({ mode: "enforced" });
+    const draft = centralSettingDraft(setting);
+    expect(draft.text).toBe("200000");
+    expect(centralSettingDirty(setting, { ...draft, text: " 0200000 " })).toBe(false);
+    expect(centralSettingDirty(setting, { ...draft, text: "200001" })).toBe(true);
+    expect(centralSettingDirty(textSetting(), centralSettingDraft(textSetting()))).toBe(false);
+  });
+
+  it("shows the value with its unit, and the limits", () => {
+    const mode = "enforced";
+    expect(centralSettingValueText(numberSetting({ mode }))).toBe("200,000 tokens");
+    expect(centralSettingValueText(numberSetting({ mode, unit: null, value: 0 }))).toBe("0");
+    expect(centralSettingValueText(textSetting({ mode }))).toBe("cli");
+    expect(centralSettingValueText(textSetting())).toMatch(/^Nothing is enforced/);
+    expect(centralSettingNumberHint(numberSetting())).toBe("tokens, at least 100,000");
+    expect(
+      centralSettingNumberHint(numberSetting({ unit: null, minimum: 0, maximum: 5_000 })),
+    ).toBe("at least 0, at most 5,000");
+    expect(centralSettingNumberHint(numberSetting({ unit: null, minimum: null }))).toBe("");
   });
 });
 

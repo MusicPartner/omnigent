@@ -47,14 +47,14 @@ class Setting:
 def _server_wire_value(setting: registry.CentralSetting) -> Callable[[], object | None]:
     def server_value() -> object | None:
         value = state.central_value(setting.name)
-        return None if value is None else setting.to_wire(value)
+        return None if value is None else setting.value_type.to_wire(value)
 
     return server_value
 
 
 def _runner_env(setting: registry.CentralSetting) -> Callable[[object], dict[str, str]]:
     def runner_env(value: object) -> dict[str, str]:
-        return {setting.env_var: setting.env_text(value)}
+        return {setting.env_var: setting.value_type.env_text(value)}
 
     return runner_env
 
@@ -66,7 +66,7 @@ def launch_settings() -> tuple[Setting, ...]:
         Setting(
             key=setting.name,
             server_value=_server_wire_value(setting),
-            accept=setting.from_wire,
+            accept=setting.value_type.from_wire,
             runner_env=_runner_env(setting),
         )
         for setting in registry.settings()

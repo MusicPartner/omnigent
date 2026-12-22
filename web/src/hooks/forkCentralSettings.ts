@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  CENTRAL_SETTINGS_PATH,
   centralSettingErrorMessage,
   centralSettingHostsPath,
   withSavedCentralSetting,
@@ -19,13 +20,13 @@ export function useCentralSettingsOn() {
 const CENTRAL_SETTINGS_QUERY_KEY = ["central-settings"];
 
 async function fetchCentralSettings(): Promise<CentralSetting[]> {
-  const res = await authenticatedFetch("/v1/central-settings");
+  const res = await authenticatedFetch(CENTRAL_SETTINGS_PATH);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const body = (await res.json()) as { settings: CentralSetting[] };
   return body.settings;
 }
 
-/** The central settings whose release flag is on (admin only). */
+/** The central settings this server offers (admin only). */
 export function useCentralSettings({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: CENTRAL_SETTINGS_QUERY_KEY,

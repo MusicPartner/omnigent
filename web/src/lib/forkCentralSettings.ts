@@ -102,20 +102,40 @@ export type CentralSetting = CentralSettingFields &
   (
     | { value_type: "bool"; value: boolean; allowed_values: boolean[] | null }
     | { value_type: "string_list"; value: string[]; allowed_values: string[] | null }
+    | {
+        value_type: "number";
+        value: number;
+        allowed_values: number[] | null;
+        minimum: number | null;
+        maximum: number | null;
+        unit: string | null;
+      }
+    | { value_type: "text"; value: string; allowed_values: string[] | null; max_length: number }
   );
+
+const VALUE_TYPES: CentralSetting["value_type"][] = ["bool", "string_list", "number", "text"];
+
+/** The list request. It names the types this page shows, so the server leaves out newer ones. */
+export const CENTRAL_SETTINGS_PATH = `/v1/central-settings?${new URLSearchParams(
+  VALUE_TYPES.map((type) => ["value_type", type]),
+).toString()}`;
 
 /** Body of `PUT /v1/central-settings/{name}`. */
 export interface CentralSettingUpdate {
   mode: CentralSettingMode;
-  value: boolean | string[];
+  value: CentralSetting["value"];
 }
 
-/** Unsaved edits to one row. `listText` holds string-list entries, one per line. */
+/** Unsaved edits to one row. `text` holds a number, a text or list entries, one per line. */
 export interface CentralSettingDraft {
   mode: CentralSettingMode;
   boolValue: boolean;
-  listText: string;
+  text: string;
 }
+
+/** Shown in place of a number or text while hosts decide; the value is then only a suggestion. */
+export const CENTRAL_SETTING_NOT_ENFORCED_TEXT =
+  "Nothing is enforced. Each host uses its own value.";
 
 export const CENTRAL_SETTING_MODE_LABELS: Record<CentralSettingMode, string> = {
   host_decides: "Host decides",
@@ -133,7 +153,7 @@ export function centralSettingDraft(setting: CentralSetting): CentralSettingDraf
   return {
     mode: setting.mode,
     boolValue: setting.value_type === "bool" ? setting.value : false,
-    listText: setting.value_type === "string_list" ? setting.value.join("\n") : "",
+    text: setting.value_type === "string_list" ? setting.value.join("\n") : String(setting.value),
   };
 }
 
@@ -157,25 +177,74 @@ export function centralSettingForcesOn(setting: CentralSetting, mode: CentralSet
   );
 }
 
+/** The value a draft saves. Text that is not a whole number goes as typed; the server says why not. */
+function draftValue(setting: CentralSetting, draft: CentralSettingDraft): CentralSetting["value"] {
+  if (setting.value_type === "bool") {
+    return centralSettingForcesOn(setting, draft.mode) || draft.boolValue;
+  }
+  if (setting.value_type === "string_list") return parseCentralSettingListText(draft.text);
+  // The field is hidden while hosts decide, so its text is not saved.
+  if (draft.mode === "host_decides") return setting.value;
+  const text = draft.text.trim();
+  return setting.value_type === "number" && /^-?\d+$/.test(text) ? Number(text) : text;
+}
+
 export function centralSettingUpdate(
   setting: CentralSetting,
   draft: CentralSettingDraft,
 ): CentralSettingUpdate {
-  if (setting.value_type === "string_list") {
-    return { mode: draft.mode, value: parseCentralSettingListText(draft.listText) };
-  }
-  const forcedOn = centralSettingForcesOn(setting, draft.mode);
-  return { mode: draft.mode, value: forcedOn ? true : draft.boolValue };
+  return { mode: draft.mode, value: draftValue(setting, draft) };
 }
 
-/** Whether saving the draft would change the setting; list text compares by its parsed entries. */
+/** Whether saving the draft would change the setting; compares the values, not the typed text. */
 export function centralSettingDirty(setting: CentralSetting, draft: CentralSettingDraft): boolean {
-  if (draft.mode !== setting.mode) return true;
-  if (setting.value_type === "string_list") {
-    const entries = parseCentralSettingListText(draft.listText);
-    return JSON.stringify(entries) !== JSON.stringify(setting.value);
+  return (
+    draft.mode !== setting.mode ||
+    JSON.stringify(draftValue(setting, draft)) !== JSON.stringify(setting.value)
+  );
+}
+
+/** Whether a number or text setting has no value in force, so the page shows none. */
+export function centralSettingValueHidden(
+  setting: CentralSetting,
+  mode: CentralSettingMode,
+): boolean {
+  return (
+    mode === "host_decides" && (setting.value_type === "number" || setting.value_type === "text")
+  );
+}
+
+/** The saved value for display: "On", "a, b" or "200,000 tokens". */
+export function centralSettingValueText(setting: CentralSetting): string {
+  if (centralSettingValueHidden(setting, setting.mode)) return CENTRAL_SETTING_NOT_ENFORCED_TEXT;
+  switch (setting.value_type) {
+    case "bool":
+      return setting.value ? "On" : "Off";
+    case "string_list":
+      return setting.value.length > 0 ? setting.value.join(", ") : "None";
+    case "number":
+      return [formatNumber(setting.value), setting.unit].filter(Boolean).join(" ");
+    case "text":
+      return setting.value;
   }
-  return draft.boolValue !== setting.value;
+}
+
+/** The unit and limits beside a number field: "tokens, at least 100,000". */
+export function centralSettingNumberHint(
+  setting: Extract<CentralSetting, { value_type: "number" }>,
+): string {
+  const { unit, minimum, maximum } = setting;
+  return [
+    unit,
+    minimum !== null && `at least ${formatNumber(minimum)}`,
+    maximum !== null && `at most ${formatNumber(maximum)}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function formatNumber(value: number): string {
+  return value.toLocaleString("en-US");
 }
 
 /** Identifies a row's server state. A change remounts the row so its draft follows the server. */

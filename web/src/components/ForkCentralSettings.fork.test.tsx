@@ -72,6 +72,30 @@ const listSetting = {
   host_summary: NO_HOSTS,
 } as CentralSetting;
 
+const numberSetting = {
+  ...boolSetting({ name: "example_number", title: "Example number" }),
+  value_type: "number",
+  value: 200000,
+  minimum: 100000,
+  maximum: null,
+  unit: "tokens",
+} as CentralSetting;
+
+const textSetting = {
+  ...boolSetting({ name: "example_text", title: "Example text" }),
+  value_type: "text",
+  value: "cli",
+  max_length: 40,
+} as CentralSetting;
+
+const choiceSetting = {
+  ...textSetting,
+  name: "example_choice",
+  title: "Example choice",
+  value: "low",
+  allowed_values: ["low", "high"],
+} as CentralSetting;
+
 function mockSettings(settings: CentralSetting[]) {
   vi.mocked(useCentralSettings).mockReturnValue({
     data: settings,
@@ -162,6 +186,65 @@ describe("ForkCentralSettings", () => {
       name: "azure_devops_hosts",
       update: { mode: "host_decides", value: ["a.example.com", "b.example.com"] },
     });
+  });
+
+  it.each([
+    [numberSetting, "150000", 150000],
+    [textSetting, "sdk", "sdk"],
+  ])("prefills and saves the field of $name once Enforced is chosen", (setting, typed, value) => {
+    mockSettings([setting]);
+    render(<ForkCentralSettings />);
+    expect(row(setting.name).queryByRole("textbox")).toBeNull();
+    expect(row(setting.name).getByText(/^Nothing is enforced/)).toBeVisible();
+    fireEvent.click(row(setting.name).getByRole("radio", { name: "Enforced" }));
+    const field = row(setting.name).getByRole("textbox", { name: setting.title });
+    expect(field).toHaveValue(String(setting.value));
+    fireEvent.change(field, { target: { value: typed } });
+    fireEvent.click(row(setting.name).getByRole("button", { name: "Save" }));
+    expect(mutate).toHaveBeenCalledWith({
+      name: setting.name,
+      update: { mode: "enforced", value },
+    });
+  });
+
+  it("shows a number's unit and limits beside its field", () => {
+    mockSettings([{ ...numberSetting, mode: "enforced" }]);
+    render(<ForkCentralSettings />);
+    expect(row("example_number").getByText("tokens, at least 100,000")).toBeVisible();
+  });
+
+  it("offers a text setting's allowed values as a choice", () => {
+    mockSettings([{ ...choiceSetting, mode: "enforced" }]);
+    render(<ForkCentralSettings />);
+    const choice = row("example_choice").getByRole("combobox", { name: "Example choice" });
+    expect(choice).toHaveTextContent("low");
+    fireEvent.click(choice);
+    fireEvent.click(screen.getByRole("option", { name: "high" }));
+    fireEvent.click(row("example_choice").getByRole("button", { name: "Save" }));
+    expect(mutate).toHaveBeenCalledWith({
+      name: "example_choice",
+      update: { mode: "enforced", value: "high" },
+    });
+  });
+
+  it.each([
+    [numberSetting, "Enforced · 200,000 tokens"],
+    [textSetting, "Enforced · cli"],
+  ])("shows a pinned $name read-only", (setting, text) => {
+    mockSettings([{ ...setting, pinned: true, mode: "enforced" }]);
+    render(<ForkCentralSettings />);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(
+      row(setting.name).getByText((_, element) => element?.textContent === text),
+    ).toBeVisible();
+  });
+
+  it("shows no value for a number the server configuration leaves to hosts", () => {
+    mockSettings([{ ...numberSetting, pinned: true }]);
+    render(<ForkCentralSettings />);
+    expect(row("example_number").getByText(/Nothing is enforced/)).toBeVisible();
+    expect(row("example_number").queryByText(/200,000/)).toBeNull();
   });
 
   it("shows a pinned setting read-only with the reason", () => {

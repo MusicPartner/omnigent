@@ -55,13 +55,15 @@ beforeEach(() => {
 });
 
 describe("useCentralSettings", () => {
-  it("reads the settings list from GET /v1/central-settings", async () => {
+  it("asks for the settings of the types this page shows", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { settings: [setting] }));
     const { result } = renderHook(() => useCentralSettings(), {
       wrapper: wrapperWith(newClient()),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetchMock).toHaveBeenCalledWith("/v1/central-settings");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/v1/central-settings?value_type=bool&value_type=string_list&value_type=number&value_type=text",
+    );
     expect(result.current.data).toEqual([setting]);
   });
 

@@ -3,24 +3,36 @@ import { useState } from "react";
 import { CentralSettingHostSummary } from "@/components/CentralSettingHosts";
 import { SettingsGroup } from "@/components/SettingsGroup";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { RadioGroupSegment, RadioGroupSegmented } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useCentralSettings, useSaveCentralSetting } from "@/hooks/forkCentralSettings";
 import {
   CENTRAL_SETTING_MODE_LABELS,
+  CENTRAL_SETTING_NOT_ENFORCED_TEXT,
   centralSettingDirty,
   centralSettingDraft,
   centralSettingForcesOn,
+  centralSettingNumberHint,
   centralSettingStateKey,
   centralSettingUpdate,
+  centralSettingValueHidden,
+  centralSettingValueText,
   type CentralSetting,
   type CentralSettingDraft,
 } from "@/lib/forkCentralSettings";
 
 export { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 
-/** Admin section: one row per central setting whose release flag is on. */
+/** Admin section: one row per central setting this server offers. */
 export function ForkCentralSettings() {
   const { data: settings, error, isLoading } = useCentralSettings();
   return (
@@ -48,9 +60,87 @@ export function ForkCentralSettings() {
   );
 }
 
-function valueText(setting: CentralSetting): string {
-  if (setting.value_type === "bool") return setting.value ? "On" : "Off";
-  return setting.value.length > 0 ? setting.value.join(", ") : "None";
+/** The edit control for a setting's value type. */
+function CentralSettingField({
+  setting,
+  draft,
+  onChange,
+  disabled,
+}: {
+  setting: CentralSetting;
+  draft: CentralSettingDraft;
+  onChange: (draft: CentralSettingDraft) => void;
+  disabled: boolean;
+}) {
+  const setText = (text: string) => onChange({ ...draft, text });
+  if (centralSettingValueHidden(setting, draft.mode)) {
+    return <p className="text-sm text-muted-foreground">{CENTRAL_SETTING_NOT_ENFORCED_TEXT}</p>;
+  }
+  switch (setting.value_type) {
+    case "bool":
+      if (centralSettingForcesOn(setting, draft.mode)) {
+        return <p className="text-sm">On for every host</p>;
+      }
+      return (
+        <div className="flex items-center gap-3 text-sm">
+          <Switch
+            aria-label={setting.title}
+            checked={draft.boolValue}
+            onCheckedChange={(boolValue) => onChange({ ...draft, boolValue })}
+            disabled={disabled}
+          />
+          <span>{draft.boolValue ? "On" : "Off"}</span>
+        </div>
+      );
+    case "string_list":
+      return (
+        <Textarea
+          aria-label={`${setting.title} entries`}
+          placeholder="One entry per line"
+          rows={4}
+          value={draft.text}
+          onChange={(event) => setText(event.target.value)}
+          disabled={disabled}
+        />
+      );
+    case "number":
+      return (
+        <div className="flex items-center gap-3 text-sm">
+          <Input
+            aria-label={setting.title}
+            inputMode="numeric"
+            className="w-40"
+            value={draft.text}
+            onChange={(event) => setText(event.target.value)}
+            disabled={disabled}
+          />
+          <span className="text-muted-foreground">{centralSettingNumberHint(setting)}</span>
+        </div>
+      );
+    case "text":
+      return setting.allowed_values === null ? (
+        <Input
+          aria-label={setting.title}
+          maxLength={setting.max_length}
+          value={draft.text}
+          onChange={(event) => setText(event.target.value)}
+          disabled={disabled}
+        />
+      ) : (
+        <Select value={draft.text} onValueChange={setText} disabled={disabled}>
+          <SelectTrigger aria-label={setting.title} className="w-full md:w-64">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {setting.allowed_values.map((choice) => (
+              <SelectItem key={choice} value={choice}>
+                {choice}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+  }
 }
 
 function CentralSettingRow({ setting }: { setting: CentralSetting }) {
@@ -77,7 +167,7 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
           <p>
             <span className="font-medium">{CENTRAL_SETTING_MODE_LABELS[setting.mode]}</span>
             {" · "}
-            {valueText(setting)}
+            {centralSettingValueText(setting)}
           </p>
           <p className="text-muted-foreground">
             {setting.pinned_source ?? "Set by the server configuration"}
@@ -104,28 +194,12 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
               </RadioGroupSegment>
             ))}
           </RadioGroupSegmented>
-          {setting.value_type === "bool" && centralSettingForcesOn(setting, draft.mode) ? (
-            <p className="text-sm">On for every host</p>
-          ) : setting.value_type === "bool" ? (
-            <div className="flex items-center gap-3 text-sm">
-              <Switch
-                aria-label={setting.title}
-                checked={draft.boolValue}
-                onCheckedChange={(boolValue) => setDraft({ ...draft, boolValue })}
-                disabled={save.isPending}
-              />
-              <span>{draft.boolValue ? "On" : "Off"}</span>
-            </div>
-          ) : (
-            <Textarea
-              aria-label={`${setting.title} entries`}
-              placeholder="One entry per line"
-              rows={4}
-              value={draft.listText}
-              onChange={(event) => setDraft({ ...draft, listText: event.target.value })}
-              disabled={save.isPending}
-            />
-          )}
+          <CentralSettingField
+            setting={setting}
+            draft={draft}
+            onChange={setDraft}
+            disabled={save.isPending}
+          />
           <div className="flex items-center gap-3">
             <Button
               size="sm"

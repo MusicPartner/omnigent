@@ -13,6 +13,14 @@ import pytest
 from omnigent._fork.central_settings import registry, state
 from omnigent._fork.central_settings.registry import ENFORCED, HOST_DECIDES
 from omnigent.server.feature_flags import Feature
+from tests._helpers.fork_central_settings import (
+    LIST,
+    NUMBER,
+    TEXT,
+    VALUE_CASES,
+    ValueCase,
+    register_only,
+)
 
 
 @dataclass(frozen=True)
@@ -176,6 +184,61 @@ def test_only_outbound_privacy_and_the_host_list_reach_hosts() -> None:
 # normalize, wire and environment forms
 
 
+def test_every_registered_default_is_itself_an_allowed_value() -> None:
+    for setting in registry.settings():
+        assert setting.normalize(setting.default_value) == setting.default_value
+
+
+@pytest.mark.parametrize("case", VALUE_CASES)
+def test_each_type_accepts_and_refuses_values(case: ValueCase) -> None:
+    value = case.setting.normalize(case.given)
+    assert (list(value) if isinstance(value, tuple) else value) == case.stored
+    for refused, message in case.refused:
+        with pytest.raises(ValueError, match=f"^{case.setting.name} .*{message}"):
+            case.setting.normalize(refused)
+
+
+@pytest.mark.parametrize("case", VALUE_CASES)
+def test_each_type_pins_from_the_config_and_the_environment(
+    case: ValueCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setting = case.setting
+    register_only(monkeypatch, setting)
+    value = setting.normalize(case.given)
+    legacy: dict[str, object] = {"example": {setting.name: case.given}}
+    named: dict[str, object] = {
+        "central_settings": {setting.name: {"mode": ENFORCED, "value": case.given}}
+    }
+    for config in (legacy, named):
+        assert state.load_pins(config, {})[setting.name].value == value
+    pin_env_var = f"OMNIGENT_PIN_{setting.name.upper()}"
+    pin = state.load_pins({}, {pin_env_var: case.pin_text})[setting.name]
+    assert (pin.mode, pin.value, pin.key) == (ENFORCED, value, pin_env_var)
+    with pytest.raises(ValueError, match=setting.name):
+        state.load_pins({"central_settings": {setting.name: case.refused[0][0]}}, {})
+
+
+def test_an_on_off_setting_pins_from_the_environment_as_1_or_0(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = registry.setting_named("request_secret")
+    assert secret is not None
+    register_only(monkeypatch, dataclasses.replace(secret, pin_env_var="OMNIGENT_PIN_EXAMPLE"))
+    for text, value in (("1", True), ("0", False)):
+        assert state.load_pins({}, {"OMNIGENT_PIN_EXAMPLE": text})["request_secret"].value is value
+    with pytest.raises(ValueError, match="request_secret must be 1 or 0"):
+        state.load_pins({}, {"OMNIGENT_PIN_EXAMPLE": "yes"})
+
+
+@pytest.mark.parametrize("text", ["many", "501", "1.5"])
+def test_an_invalid_number_pin_stops_the_server(
+    text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_only(monkeypatch, NUMBER)
+    with pytest.raises(ValueError, match="example_number must be"):
+        state.load_pins({}, {"OMNIGENT_PIN_EXAMPLE_NUMBER": text})
+
+
 @pytest.mark.parametrize("value", [1, "true", None])
 def test_bool_setting_rejects_non_booleans(value: object) -> None:
     with pytest.raises(ValueError):
@@ -206,28 +269,28 @@ def test_host_list_accepts_a_list_or_a_comma_string() -> None:
 def test_bool_wire_and_environment_round_trip(name: str) -> None:
     setting = registry.setting_named(name)
     assert setting is not None
-    assert setting.to_wire(True) is True
-    assert setting.from_wire(False) is False
-    assert setting.from_wire("yes") is None
-    assert setting.env_text(True) == "1"
-    assert setting.env_text(False) == "0"
-    assert setting.from_env("1") is True
-    assert setting.from_env("0") is False
-    assert setting.from_env("maybe") is None
+    assert setting.value_type.to_wire(True) is True
+    assert setting.value_type.from_wire(False) is False
+    assert setting.value_type.from_wire("yes") is None
+    assert setting.value_type.env_text(True) == "1"
+    assert setting.value_type.env_text(False) == "0"
+    assert setting.value_type.from_env("1") is True
+    assert setting.value_type.from_env("0") is False
+    assert setting.value_type.from_env("maybe") is None
 
 
 def test_host_list_wire_is_the_server_stamp_object() -> None:
     hosts = registry.setting_named("azure_devops_server")
     assert hosts is not None
-    wire = hosts.to_wire(("devops.example.com/tfs",))
+    wire = hosts.value_type.to_wire(("devops.example.com/tfs",))
     assert wire == {"enabled": True, "hosts": ["devops.example.com/tfs"]}
-    assert hosts.from_wire(wire) == ("devops.example.com/tfs",)
-    assert hosts.from_wire({"enabled": False, "hosts": ["a.example.com"]}) is None
-    assert hosts.from_wire("not an object") is None
-    assert hosts.env_text(("devops.example.com/tfs",)) == (
+    assert hosts.value_type.from_wire(wire) == ("devops.example.com/tfs",)
+    assert hosts.value_type.from_wire({"enabled": False, "hosts": ["a.example.com"]}) is None
+    assert hosts.value_type.from_wire("not an object") is None
+    assert hosts.value_type.env_text(("devops.example.com/tfs",)) == (
         '{"enabled": true, "hosts": ["devops.example.com/tfs"]}'
     )
-    assert hosts.from_env("garbage") is None
+    assert hosts.value_type.from_env("garbage") is None
 
 
 # pins: config and environment
@@ -347,6 +410,20 @@ def test_nothing_is_enforced_while_the_feature_is_off() -> None:
     assert central.enforced_value("acp_policy_all_tools") is None
     assert central.any_enabled() is False
     assert central.host_values() == {}
+
+
+def test_a_setting_without_a_feature_is_live_with_every_flag_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    register_only(monkeypatch, NUMBER, TEXT, LIST)
+    central = _view(
+        store=_FakeStore({"example_number": _FakeRow(ENFORCED, 0)}),
+        flags=lambda feature: False,
+        config={"example": {"example_text": "cli"}},
+    )
+    assert central.any_enabled() is True
+    assert central.host_values() == {"example_number": 0, "example_text": "cli"}
+    assert central.current(LIST) == (HOST_DECIDES, (), None)
 
 
 def test_host_values_hold_only_the_enforced_host_delivered_settings() -> None:

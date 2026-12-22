@@ -21,7 +21,17 @@ from omnigent._fork.central_settings.routes import create_central_settings_route
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.inner import acp_policy_server_setting as acp_setting
 from omnigent.server.feature_flags import Feature
+from tests._helpers.fork_central_settings import (
+    CHOICE,
+    LIST,
+    NUMBER,
+    TEXT,
+    VALUE_CASES,
+    ValueCase,
+    register_only,
+)
 
+ALL_TYPES = {"value_type": ["bool", "string_list", "number", "text"]}
 ADMIN = "admin-1"
 MEMBER = "member-1"
 
@@ -138,6 +148,58 @@ def test_list_shows_only_the_settings_whose_feature_is_on() -> None:
         "outbound_privacy",
         "request_secret",
     ]
+
+
+def test_a_setting_without_a_feature_is_listed_with_every_flag_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    register_only(monkeypatch, *registry._registered, NUMBER, TEXT, CHOICE)
+    client, _ = _client(features=set(), config={"example": {"example_text": "cli"}})
+    rows = client.get("/v1/central-settings", params=ALL_TYPES, headers={"X-User": ADMIN}).json()[
+        "settings"
+    ]
+    assert [(row["name"], row["value_type"], row["value"], row["pinned"]) for row in rows] == [
+        ("example_number", "number", 200, False),
+        ("example_text", "text", "cli", True),
+        ("example_choice", "text", "low", False),
+    ]
+    number, text, choice = rows
+    assert (number["minimum"], number["maximum"], number["unit"]) == (0, 500, "tokens")
+    assert text["max_length"] == 8
+    assert choice["allowed_values"] == ["low", "high"]
+
+
+def test_an_older_page_that_names_no_types_gets_only_the_types_it_knows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    register_only(monkeypatch, *registry._registered, NUMBER, TEXT, LIST)
+    client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
+    rows = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"]
+    assert [row["name"] for row in rows] == ["example_list", "outbound_privacy"]
+    assert "minimum" not in rows[1] and "max_length" not in rows[1]
+
+
+@pytest.mark.parametrize("case", VALUE_CASES)
+def test_put_saves_each_type_and_explains_a_refused_value(
+    case: ValueCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_only(monkeypatch, case.setting)
+    store = _Store()
+    client, _ = _client(features=set(), store=store)
+    path = f"/v1/central-settings/{case.setting.name}"
+
+    def put(value: object) -> Any:
+        body = {"mode": "enforced", "value": value}
+        return client.put(path, json=body, headers={"X-User": ADMIN})
+
+    for refused, message in case.refused:
+        response = put(refused)
+        assert response.status_code == 422
+        assert message in response.json()["detail"]
+    assert store.rows == {}
+    response = put(case.given)
+    assert (response.status_code, response.json()["value"]) == (200, case.stored)
+    assert store.rows[case.setting.name].value == case.stored
 
 
 def test_list_is_admin_only() -> None:

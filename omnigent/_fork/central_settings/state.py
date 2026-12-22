@@ -98,7 +98,7 @@ def _pin_from_config(setting: CentralSetting, config: Mapping[str, object]) -> P
     if named is None and legacy is None:
         return None
     if legacy is not None:
-        if setting.value_type == "string_list" and not legacy:
+        if setting.value_type.pins_nothing(legacy):
             return None
         return Pin(ENFORCED, setting.normalize(legacy), SOURCE_SERVER_CONFIG, legacy_key_path)
     key_path = f"{CONFIG_SECTION}.{setting.name}"
@@ -128,8 +128,8 @@ def load_pins(config: Mapping[str, object], environ: Mapping[str, str]) -> dict[
     pins: dict[str, Pin] = {}
     for setting in registry.settings():
         if setting.pin_env_var is not None and environ.get(setting.pin_env_var, "").strip():
-            value = setting.normalize(environ[setting.pin_env_var])
-            if value:
+            value = setting.parse(environ[setting.pin_env_var])
+            if not setting.value_type.pins_nothing(value):
                 pins[setting.name] = Pin(
                     ENFORCED,
                     value,
@@ -158,16 +158,17 @@ class CentralSettings:
         self._pins = dict(pins)
         for name in self._pins:
             setting = registry.setting_named(name)
-            if setting is not None and not feature_enabled(setting.feature):
+            feature = setting.feature if setting is not None else None
+            if feature is not None and not feature_enabled(feature):
                 _LOGGER.warning(
                     "central setting %s is pinned but its feature %s is off; it has no effect",
                     name,
-                    setting.feature.value,
+                    feature.value,
                 )
 
     def setting_enabled(self, setting: CentralSetting) -> bool:
-        """Whether the setting's release feature is on for this server."""
-        return self._feature_enabled(setting.feature)
+        """Whether the setting has no release feature, or that feature is on for this server."""
+        return setting.feature is None or self._feature_enabled(setting.feature)
 
     def any_enabled(self) -> bool:
         """Whether at least one central setting is live on this server."""
@@ -304,7 +305,7 @@ def central_value(name: str, environ: Mapping[str, str] | None = None) -> Any | 
     env = os.environ if environ is None else environ
     raw = env.get(setting.env_var)
     if raw is not None:
-        return setting.from_env(raw)
+        return setting.value_type.from_env(raw)
     return applied_values().get(name)
 
 

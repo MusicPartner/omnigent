@@ -27,6 +27,14 @@ from omnigent.host import frames
 from omnigent.inner import acp_policy_server_setting as acp_setting
 from omnigent.runtime import strict_secrets
 from omnigent.server.feature_flags import Feature
+from tests._helpers.fork_central_settings import (
+    CHOICE,
+    NUMBER,
+    TEXT,
+    VALUE_CASES,
+    ValueCase,
+    register_only,
+)
 
 PRIVACY_ENV = "OMNIGENT_SERVER_OUTBOUND_PRIVACY"
 HOSTS_ENV = "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER"
@@ -173,6 +181,44 @@ def test_malformed_values_and_other_tokens_get_nothing() -> None:
     assert runner_settings.take(None) == {}
 
 
+@pytest.mark.parametrize("case", VALUE_CASES)
+def test_each_type_reaches_a_runner_through_the_launch_frame(
+    case: ValueCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setting = case.setting
+    register_only(monkeypatch, setting)
+    _serve({setting.name: _row(ENFORCED, case.stored)})
+    payload = _launch_payload()
+    runner_settings.add_to_launch_payload(payload)
+    runner_settings.remember("tok-1", json.loads(json.dumps(payload)))
+    env = runner_settings.take("tok-1")
+    assert env == {setting.env_var: case.env_text}
+
+    state.configure_server(None)  # a runner process has no server view
+    central = state.central_value(setting.name, env)
+    assert central == setting.normalize(case.given)
+    assert registry.effective_value(setting.name, "local", central) == central
+
+
+def test_a_runner_ignores_malformed_values_of_each_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    register_only(monkeypatch, NUMBER, TEXT)
+    frame = {**_launch_payload(), "example_number": "9", "example_text": "a\nb"}
+    runner_settings.remember("tok-1", frame)
+    assert runner_settings.take("tok-1") == {}
+    env = {NUMBER.env_var: "501", TEXT.env_var: ""}
+    assert state.central_value("example_number", env) is None
+    assert state.central_value("example_text", env) is None
+
+
+def test_an_older_host_ignores_settings_it_does_not_know() -> None:
+    """The real registry has none of the example settings, as an older host has not."""
+    launch = {**_launch_payload(), "example_number": 5, "request_secret": True}
+    runner_settings.remember("tok-1", launch)
+    assert runner_settings.take("tok-1") == {SECRET_ENV: "1"}
+    host.apply_frame_text(_settings_frame({"example_text": "cli", "outbound_privacy": True}))
+    assert state.applied_values() == {"outbound_privacy": True}
+
+
 def test_the_host_advertises_the_central_capability_with_the_old_ones() -> None:
     capabilities = runner_settings.advertise_capability([])
     assert set(capabilities) == {
@@ -198,6 +244,35 @@ def test_the_host_frame_round_trips_and_skips_settings_hosts_do_not_take() -> No
     frame = host.wrap_decode_host_frame(frames.decode_host_frame)(text)
     assert isinstance(frame, host.HostCentralSettingsFrame)
     assert frame.settings == {"outbound_privacy": True, "azure_devops_server": ("a.example.com",)}
+
+
+@pytest.mark.parametrize("case", VALUE_CASES)
+def test_each_type_reaches_the_host_process_and_its_next_start(
+    case: ValueCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_only(monkeypatch, case.setting)
+    central = _serve({case.setting.name: _row(ENFORCED, case.stored)})
+    sent: list[str] = []
+    conn = SimpleNamespace(
+        hello=SimpleNamespace(capabilities=[registry.CAP_CENTRAL_SETTINGS]),
+        enqueue=sent.append,
+    )
+    host.push_to_host(central, conn)
+    state.configure_server(None)
+    host.apply_frame_text(sent[0])
+    assert state.central_value(case.setting.name, {}) == case.setting.normalize(case.given)
+    state._applied = None  # a fresh process reads the state file
+    assert state.central_value(case.setting.name, {}) == case.setting.normalize(case.given)
+
+
+@pytest.mark.parametrize("value", ["9", 501])
+def test_a_host_ignores_a_frame_with_a_malformed_number(
+    value: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_only(monkeypatch, NUMBER, CHOICE)
+    state.apply_host_values({"example_choice": "low"})
+    host.apply_frame_text(_settings_frame({"example_number": value, "example_choice": "high"}))
+    assert state.applied_values() == {"example_choice": "low"}
 
 
 def test_other_frames_take_the_original_decode_path() -> None:
