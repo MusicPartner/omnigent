@@ -822,8 +822,34 @@ def test_typographic_quotes_and_dashes_are_read_like_powershell_does(
         ("Get-Item function:'cd..'", "ASK"),
         ("Get-Item function:`cd..", "ASK"),
         ("Get-Item function:$name", "ASK"),
+        # Quotes and backticks inside the path are not part of it.
+        ("Copy-Item function:''cd.. function:''up; up", "ASK"),
+        ('Copy-Item function:""cd.. function:""up; up', "ASK"),
+        ("Copy-Item fun`ction:cd.. fun`ction:up; up", "ASK"),
+        ("cpi -Path:function:cd.. -Destination x", "ASK"),
+        ("$c = 'Copy-Item'; & $c function:cd.. function:up; up", "ASK"),
+        ("Join-Path function: cd..", "ASK"),
+        ("Copy-Item (Join-Path function: cd..) (Join-Path function: up); up", "ASK"),
+        # The drive as a variable, and a path that reaches the item command another way.
+        ("${function:up} = ${function:cd..}; up", "ASK"),
+        ("${fun`ction:up} = ${fun`ction:cd..}; up", "ASK"),
+        ("$a='function:cd..'; $b='function:up'; Copy-Item $a $b; up", "ASK"),
+        ("$a, $b = 'function:cd..', 'function:up'; Copy-Item $a $b; up", "ASK"),
+        ("$a = @('x', 'function:cd..'); Copy-Item $a[1] $b; up", "ASK"),
+        ("foreach ($p in 'function:cd..') { Rename-Item $p up }; up", "ASK"),
+        ("$h=@{Path='function:cd..'; NewName='up'}; Rename-Item @h; up", "ASK"),
+        ("$h=@{Path = 'function:cd..'; NewName = 'up'}; Rename-Item @h; up", "ASK"),
+        ("'function:cd..' | Rename-Item -NewName up; up", "ASK"),
+        ("Write-Output 'function:cd..' | Rename-Item -NewName up; up", "ASK"),
+        ("$ExecutionContext.InvokeProvider.Item.Get('function:cd..')", "ASK"),
         ("git commit -m 'fix function: keep the name'", "ALLOW"),
+        ("git commit -m 'function:cd is checked'", "ALLOW"),
         ('rg "function:" src', "ALLOW"),
+        (r"rg 'function:\s' src", "ALLOW"),
+        ('rg "function:[a-z]" src', "ALLOW"),
+        ("$hits = rg 'function:cd' src", "ALLOW"),
+        ("Select-String -Pattern 'function:.*' x.py", "ALLOW"),
+        ("Get-ChildItem src | Select-String 'function:.*'", "ALLOW"),
     ],
 )
 def test_the_function_drive_asks(
@@ -831,3 +857,26 @@ def test_the_function_drive_asks(
 ) -> None:
     event = _shell_call(tool, command, powershell_host=powershell_host)
     assert _result(_BLAST_ASK(event, {})) == expected
+    # The folder policy may already deny a spelling that it reads as ``cd``.
+    assert (_result(_CD(event)) == "ALLOW") is (expected == "ALLOW")
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("Set-Alias up cd..; up", "DENY"),
+        ("sal up Set-Location; up D:\\", "DENY"),
+        ("New-Alias -Name up -Value 'cd..'; up", "DENY"),
+        ("nal -Value:popd -Name:up; up", "DENY"),
+        ("Set-Alias -Force -Name up Push-Location; up D:\\", "DENY"),
+        ("Set-Alias up D:; up", "DENY"),
+        ("$t = 'cd..'; Set-Alias up $t; up", "ASK"),
+        ("Set-Alias cd z", "ALLOW"),
+        ("Set-Alias -Name cd -Value z -Option AllScope", "ALLOW"),
+        ("Set-Alias ll Get-ChildItem", "ALLOW"),
+    ],
+)
+def test_an_alias_to_a_directory_command_is_judged_like_the_command(
+    command: str, expected: str
+) -> None:
+    assert _result(_CD(_event("PowerShell", command=command))) == expected
