@@ -88,9 +88,7 @@ def walk_search(
                 own = confined_fs.lstat(os.path.join(dirpath, name))
             except OSError:
                 own = None
-            if own is not None and (
-                stat.S_ISLNK(own.st_mode) or os.path.isjunction(os.path.join(dirpath, name))
-            ):
+            if own is not None and stat.S_ISLNK(own.st_mode):
                 results.append(describe_link(p, own))
                 return
         try:
@@ -137,16 +135,10 @@ def walk_search(
                     # pass 2 escape the workspace. os.walk(followlinks=False)
                     # never crosses symlinks mid-tree; deferring only real
                     # dirs keeps that boundary intact.
-                    if not os.path.islink(full) and not os.path.isjunction(full):
+                    if not os.path.islink(full):
                         deferred.append(full)
                 kept.append(d)
-            # os.walk(followlinks=False) still enters a Windows junction; a link is never entered.
-            dirnames[:] = [
-                d
-                for d in kept
-                if not (defer and d in _DEFAULT_DEPRIORITIZED_DIRS)
-                and not os.path.isjunction(os.path.join(dirpath, d))
-            ]
+            dirnames[:] = [d for d in kept if not (defer and d in _DEFAULT_DEPRIORITIZED_DIRS)]
             for dname in kept:
                 # Count then check `> budget`, not `>= budget`: a tree of
                 # exactly `budget` entries is fully enumerable and must not
