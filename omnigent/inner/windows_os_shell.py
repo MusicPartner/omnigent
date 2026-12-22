@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent import _platform
+from omnigent.inner.windows_os_launch import LaunchCommand
 
 _CMD_NAMES = frozenset({"cmd.exe", "cmd"})
 _PWSH_NAMES = frozenset({"pwsh.exe", "pwsh"})
@@ -64,10 +65,15 @@ def wrap_post_init(original: Callable[[Any], None]) -> Callable[[Any], None]:
 
 
 def wrap_shell_argv(original: Callable[[str, str], list[str]]) -> Callable[[str, str], list[str]]:
-    """Run PowerShell without a profile, banner or prompts; keep errors plain and exit codes."""
+    """Run PowerShell without a profile, banner or prompts; keep errors plain and exit codes.
+
+    A launch command is an argv already and takes no shell, on any platform.
+    """
 
     @functools.wraps(original)
     def _shell_argv(shell_path: str, command: str) -> list[str]:
+        if isinstance(command, LaunchCommand):
+            return command.argv
         name = Path(shell_path).name.lower()
         if name in _PWSH_NAMES:
             return [shell_path, *_PWSH_FLAGS, _PLAIN_ERRORS + command + _EXIT_CODE]

@@ -67,6 +67,12 @@ def _caller_launch(original: Any, module: Any) -> Any:
     return windows_os_launch.caller_process_launch_command(module)
 
 
+def _launch_operation(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_launch
+
+    return windows_os_launch.wrap_helper_request(original)
+
+
 def _python_probe(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_filesystem
 
@@ -164,6 +170,15 @@ register(
         None,
         "run argv through the sandboxed helper",
         create=True,
+    )
+)
+register(
+    Patch(
+        _OS_ENV,
+        "_handle_helper_request",
+        _launch_operation,
+        "75203a5d1e64b185",
+        "run a launch request's argv with the shell operation's limits, without the shell",
     )
 )
 register(
