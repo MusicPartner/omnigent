@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from omnigent.harnesses.claude_native import windows_status
+
 _CONTEXT_FILE = "context.json"
 # Raw statusLine stdin captured by the shell shim the settings now install
 # (no Python spawn on Claude's blocking statusLine path). The forwarder
@@ -160,8 +162,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     # set we exec it with the same stdin so claude-hud / their custom
     # status bar still renders for omnigent-launched sessions.
     parser.add_argument("--chain", default=None)
-    from omnigent.harnesses.claude_native import windows_status
-
     return windows_status.parse_args(parser, argv)
 
 
@@ -218,8 +218,6 @@ def _chain(command: str, stdin_payload: str) -> None:
         what Claude Code sent.
     """
     try:
-        from omnigent.harnesses.claude_native import windows_status
-
         proc = windows_status.run_chain(
             command,
             input=stdin_payload,
