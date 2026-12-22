@@ -204,6 +204,11 @@ def default_model_for(models: Sequence[Mapping[str, Any]], family: str) -> dict[
 _CLAUDE_ALIASES = frozenset({"opus", "sonnet", "haiku", "fable"})
 
 
+def claude_name(entry: Mapping[str, Any]) -> str:
+    """The name Claude Code sends for a connection's model entry."""
+    return str(entry.get("anthropic_id") or entry["id"])
+
+
 def _spellings(entry: Mapping[str, Any]) -> list[str]:
     return [str(entry[key]) for key in ("id", "anthropic_id") if entry.get(key)]
 
@@ -251,3 +256,33 @@ def match_offered_model(
         return None
     default = next((entry for entry in family if entry.get("default")), None)
     return dict(default or max(family, key=_version_key))
+
+
+# Claude Code's marker for a larger context window, e.g. "opus[1m]". It reads the marker from
+# the model it is given and strips it from the name it sends.
+_CONTEXT_MARKER = re.compile(r"\[[^\[\]]*\]$")
+
+
+def offered_claude_name(offered: Sequence[Mapping[str, Any]], requested: str | None) -> str | None:
+    """The connection's name for *requested* as Claude Code is given it, or ``None``.
+
+    A context marker is put back on the name; an entry listed with that marker wins.
+
+    :param offered: The entries offered to Claude Code.
+    :param requested: The session's model, e.g. ``"opus[1m]"``.
+    """
+    wanted = (requested or "").strip()
+    found = _CONTEXT_MARKER.search(wanted)
+    marker = found[0] if found else ""
+    marked = [
+        entry
+        for entry in offered
+        if marker and any(s.lower().endswith(marker.lower()) for s in _spellings(entry))
+    ]
+    picked = match_offered_model(marked, wanted) or match_offered_model(
+        offered, wanted.removesuffix(marker)
+    )
+    if picked is None:
+        return None
+    name = claude_name(picked)
+    return name if _CONTEXT_MARKER.search(name) else name + marker

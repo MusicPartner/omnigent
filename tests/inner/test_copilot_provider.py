@@ -448,6 +448,7 @@ def test_the_model_matches_the_connection_under_another_spelling() -> None:
     )
     assert route_model(route, "claude-sonnet-5-5") == "github-copilot:claude-sonnet-5-5"
     assert route_model(route, "sonnet") == "github-copilot:claude-sonnet-5-5"
+    assert route_model(route, "sonnet[1m]") == "github-copilot:claude-sonnet-5-5"
     assert (
         route_model(route, "github-copilot:claude-sonnet-5-5")
         == "github-copilot:claude-sonnet-5-5"

@@ -125,10 +125,11 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
     for requested, expected in (
         ("anthropic:claude-opus-5", "anthropic:claude-opus-5"),
         ("sonnet", "claude-sonnet-team"),
+        ("sonnet[1m]", "claude-sonnet-team[1m]"),
         (None, "claude-sonnet-team"),
     ):
         assert await launch.launch_model("opus", requested) == expected
-    assert fetched == ["conn-1"] * 3
+    assert fetched == ["conn-1"] * 4
     launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
     env = await launch.terminal_env(tmp_path)
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "config")

@@ -265,7 +265,11 @@ async def _claude_turn_model(config: ExecutorConfig) -> str | None:
 
 CODEX_PICKS = {"gpt-5-mini": "openai:gpt-5-mini", "openai:gpt-5": "gpt-5"}
 OWN_LOGIN_CODEX_PICKS = {"openai:gpt-5-mini": "gpt-5-mini", "openai:gpt-5": "gpt-5"}
-CLAUDE_PICKS = {"haiku": "claude-haiku", "claude-sonnet": "claude-sonnet-gw"}
+CLAUDE_PICKS = {
+    "haiku": "claude-haiku",
+    "sonnet[1m]": "claude-sonnet-gw[1m]",
+    "claude-sonnet": "claude-sonnet-gw",
+}
 
 
 @pytest.mark.parametrize(
