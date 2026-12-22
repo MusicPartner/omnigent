@@ -419,10 +419,11 @@ def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
 
 
 def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) -> None:
-    """Add *env* to the ``env`` of the settings file the launch passes with ``--settings``.
+    """Pin a managed connection's *env* in the settings file the launch passes with ``--settings``.
 
     Settings given on the command line take precedence over the user's and the
-    repository's settings files. Does nothing when *env* is empty.
+    repository's settings files. The file's ``apiKeyHelper`` belongs to the host's own
+    provider and outranks a login, so it is removed. Does nothing when *env* is empty.
 
     :param claude_args: The augmented Claude launch args, which end with Omnigent's ``--settings``.
     :param env: The variables to pin, e.g. from :func:`claude_settings_env`.
@@ -438,6 +439,7 @@ def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) 
     path = Path(values[-1])
     settings = json.loads(path.read_text(encoding="utf-8"))
     settings["env"] = {**(settings.get("env") or {}), **env}
+    settings.pop("apiKeyHelper", None)
     # Rewrite in place so the file keeps its owner-only permissions.
     path.write_text(json.dumps(settings, separators=(",", ":")), encoding="utf-8")
 

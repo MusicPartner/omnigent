@@ -136,7 +136,8 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         Claude Code keeps only the last ``--settings``, Omnigent's own, so a routed
         launch's earlier ``--settings`` values are merged into that file and dropped
         from the args. A managed connection's endpoint and model are pinned in its
-        ``env``, so no user or repository settings file can redirect the managed key.
+        ``env``, so no user or repository settings file can redirect the managed key, and
+        the host provider's key helper goes, so its key never reaches that endpoint.
 
         :param claude_args: What ``augment_claude_args`` returned for this launch.
         :raises ProjectConnectionError: When a routed settings file cannot be read as JSON.
@@ -160,19 +161,17 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
     def env_unset(self, upstream: list[str]) -> list[str]:
         """*upstream* plus the family's ambient credentials the connection replaces.
 
+        The connection's own variables stay: a removal wins over the value the launch sets.
         A subscription connection keeps its login token variable.
 
         :param upstream: The names upstream strips from the terminal's environment.
         """
-        return [
-            *upstream,
-            *(
-                name
-                for name in ambient_credentials_to_strip(self._project_connection)
-                if name not in self._env
-                and not (self._subscription and name == "CLAUDE_CODE_OAUTH_TOKEN")
-            ),
+        ambient = [
+            name
+            for name in ambient_credentials_to_strip(self._project_connection)
+            if not (self._subscription and name == "CLAUDE_CODE_OAUTH_TOKEN")
         ]
+        return [name for name in (*upstream, *ambient) if name not in self._env]
 
     async def terminal_env(self, bridge_dir: Path) -> dict[str, str]:
         """The environment the connection adds to the Claude terminal.

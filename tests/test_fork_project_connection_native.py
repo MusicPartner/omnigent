@@ -15,6 +15,7 @@ from omnigent._fork import project_connection_native
 from omnigent._fork.project_connection_native import ClaudeLaunchPlan, CodexLaunchPlan
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.harnesses.claude_native import bridge
+from omnigent.harnesses.claude_native.main import native_claude_auth_env_unset
 from omnigent.harnesses.codex_native.app_server import (
     NativeCodexLaunch,
     codex_session_meta_model_provider,
@@ -138,6 +139,32 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
     # Ambient credentials go; the variables the connection sets itself stay.
     assert "CLAUDE_CODE_OAUTH_TOKEN" in unset
     assert "ANTHROPIC_AUTH_TOKEN" not in unset and "ANTHROPIC_API_KEY" not in unset
+
+
+@pytest.mark.parametrize("connection,token", [("conn-1", "key-1"), ("own-login", None)])
+async def test_the_hosts_own_provider_supplies_no_credential_to_a_managed_launch(
+    fetched: list[str], bridge_dir: Path, connection: str, token: str | None
+) -> None:
+    """A key helper outranks the login, and removing a variable outranks setting it."""
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude", connection))
+    await launch.launch_model(None, None)
+    augmented = bridge.augment_claude_args(
+        (), bridge_dir=bridge_dir, api_key_helper="printf %s host-key"
+    )
+    (settings,) = _settings_values(augmented)
+    assert "host-key" in Path(settings).read_text(encoding="utf-8")
+
+    launch.pin_settings(augmented)
+    provider = SimpleNamespace(api_key_helper="printf %s host-key", subscription_auth=False)
+    host_unset = list(native_claude_auth_env_unset(provider))  # type: ignore[arg-type]
+    env = await launch.terminal_env(bridge_dir)
+
+    assert "host-key" not in Path(settings).read_text(encoding="utf-8")
+    assert "ANTHROPIC_AUTH_TOKEN" in host_unset
+    unset = launch.env_unset(host_unset)
+    assert env.get("ANTHROPIC_AUTH_TOKEN") == token
+    assert ("ANTHROPIC_AUTH_TOKEN" in unset) is (token is None)
+    assert not set(unset) & env.keys()
 
 
 async def test_a_routed_launch_folds_its_settings_into_omnigents_and_pins_the_endpoint(
