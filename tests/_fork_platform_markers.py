@@ -5558,3 +5558,53 @@ def _copilot_sdk_readiness_follows_stubbed_cli(
 
     monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", cli_installed)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", cli_installed)
+
+
+# Upstream tests that compare the whole flag map the web reads with the flags they list.
+_UPSTREAM_FLAG_MAP_TESTS = frozenset(
+    {
+        "tests/server/test_feature_flags.py::test_unset_or_empty_uses_feature_defaults",
+        "tests/server/integration/test_utility_endpoints.py::test_info_returns_expected_fields",
+    }
+)
+# Fork release flags, off by default, that those tests do not list.
+_UNLISTED_FORK_FLAGS = ("unattended_sessions",)
+
+
+def drop_unlisted_fork_flags(features: dict[str, bool]) -> None:
+    """Take the fork flags the upstream flag maps do not list out of *features* while off.
+
+    One that is on stays in, so a changed default still fails those tests, as does any
+    change to upstream's own flags.
+    """
+    for name in _UNLISTED_FORK_FLAGS:
+        if features.get(name) is False:
+            del features[name]
+
+
+@pytest.fixture(autouse=True)
+def _upstream_flag_maps_without_unlisted_fork_flags(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Apply :func:`drop_unlisted_fork_flags` to both places that fill the web's flag map."""
+    if _base_nodeid(request) not in _UPSTREAM_FLAG_MAP_TESTS:
+        return
+    from omnigent._fork.server_app import ForkServer
+    from omnigent.server.feature_flags import FeatureFlags
+
+    read = FeatureFlags.frontend_dict
+    add = ForkServer.add_frontend_features
+
+    def frontend_dict(flags: FeatureFlags) -> dict[str, bool]:
+        features = read(flags)
+        drop_unlisted_fork_flags(features)
+        return features
+
+    def add_frontend_features(
+        server: ForkServer, features: dict[str, bool], flags: FeatureFlags
+    ) -> None:
+        add(server, features, flags)
+        drop_unlisted_fork_flags(features)
+
+    monkeypatch.setattr(FeatureFlags, "frontend_dict", frontend_dict)
+    monkeypatch.setattr(ForkServer, "add_frontend_features", add_frontend_features)

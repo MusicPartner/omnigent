@@ -66,6 +66,23 @@ def test_ambient_runner_env_is_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None
     assert all(name not in os.environ for name in markers._AMBIENT_RUNNER_ENV)
 
 
+@pytest.mark.parametrize(
+    ("features", "kept"),
+    [
+        ({"unattended_sessions": False, "spaces": False}, {"spaces": False}),
+        ({"unattended_sessions": True}, {"unattended_sessions": True}),
+        ({"a_new_upstream_flag": False}, {"a_new_upstream_flag": False}),
+    ],
+    ids=["off", "on", "another-flag"],
+)
+def test_only_an_unlisted_fork_flag_that_is_off_leaves_a_flag_map(
+    features: dict[str, bool], kept: dict[str, bool]
+) -> None:
+    markers.drop_unlisted_fork_flags(features)
+
+    assert features == kept
+
+
 def test_gate_toolchain_probe_is_missing_without_jq(monkeypatch: pytest.MonkeyPatch) -> None:
     markers.posix_shell_gate_toolchain_missing.cache_clear()
     monkeypatch.setattr(markers.shutil, "which", lambda _name: None)
