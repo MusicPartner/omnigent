@@ -74,6 +74,29 @@ class AsyncQuestions:
         replies = await asyncio.gather(*tasks)
         return [reply for reply in replies if reply]
 
+    async def next_turn(self, session: Any, turn: object = None) -> str | None:
+        """Send the answers to Codex as a follow-up turn of *session*'s thread.
+
+        :param session: The app-server session whose turn is done.
+        :param turn: The completed turn. An interrupted one ends now and drops the open cards.
+        :returns: The new turn's id, or ``None`` when there is nothing to send.
+        """
+        # Deferred: codex_executor imports this module.
+        from omnigent.inner.codex_executor import _codex_turn_status
+
+        if _codex_turn_status(turn) == "interrupted":
+            self.cancel()
+            return None
+        replies = await self.collect()
+        if not replies or session.thread_id is None:
+            return None
+        text = {"type": "text", "text": "\n".join(replies)}
+        response = await session._request(
+            "turn/start", {"threadId": session.thread_id, "input": [text]}
+        )
+        turn_id = response.get("result", {}).get("turn", {}).get("id")
+        return turn_id if isinstance(turn_id, str) and turn_id else None
+
     def cancel(self) -> None:
         """Drop every open question, e.g. when the turn ends another way."""
         tasks, self._tasks = list(self._tasks.values()), {}

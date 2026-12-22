@@ -34,6 +34,16 @@ QUESTION_TOOL_INSTRUCTION = (
     "questions are only for when no such tool is available."
 )
 
+
+def with_question_tool_instruction(executor: object, system_prompt: str) -> str:
+    """Append the question-tool instruction when *executor* exposes a question tool."""
+    from omnigent.runtime.prompt import append_framework_instructions
+
+    if not getattr(executor, "exposes_question_tool", False):
+        return system_prompt
+    return append_framework_instructions(system_prompt, (QUESTION_TOOL_INSTRUCTION,)) or ""
+
+
 _ACTIONS: dict[str, PolicyAction] = {
     "POLICY_ACTION_ALLOW": "allow",
     "POLICY_ACTION_ASK": "ask",

@@ -4396,17 +4396,18 @@ class _CodexAppServerSession:
                 params["developerInstructions"] = system_prompt
             if tools:
                 params["dynamicTools"] = _dynamic_tool_specs(tools)
-            # Default-mode threads do not expose request_user_input unless the
-            # feature is on; without it the model prints questions as text.
-            tool_config: CodexParams = {"features.default_mode_request_user_input": True}
             if tools or self._disable_native_tools:
-                tool_config["features.unified_exec"] = False
+                tool_config: CodexParams = {
+                    "features.unified_exec": False,
+                }
                 if self._supports_direct_tool_namespaces:
                     # Code Mode flattens dynamic image results into strings.
                     tool_config["features.code_mode.direct_only_tool_namespaces"] = ["functions"]
                 if self._disable_native_tools:
                     tool_config["features.shell_tool"] = False
-            params["config"] = tool_config
+                params["config"] = tool_config
+            # Without this feature a default-mode thread prints its questions as text.
+            params.setdefault("config", {})["features.default_mode_request_user_input"] = True
             response = await self._request("thread/start", params)
             thread = response.get("result", {}).get("thread", {})
             raw_thread_id = thread.get("id")
@@ -4619,33 +4620,6 @@ class _CodexAppServerSession:
             return False
 
         async_questions = AsyncQuestions.for_session(self)
-
-        async def _start_answer_turn(*, interrupted: bool = False) -> bool:
-            # request_user_input_async returns to the model at once: once the
-            # turn is done, the user's answers go to Codex as a follow-up turn.
-            nonlocal active_turn_id, observed_turn_id, final_response
-            if interrupted:
-                # A stopped turn must end now, not wait for open cards to be answered.
-                async_questions.cancel()
-                return False
-            replies = await async_questions.collect()
-            if not replies or self.thread_id is None:
-                return False
-            answer_response = await self._request(
-                "turn/start",
-                {
-                    "threadId": self.thread_id,
-                    "input": [{"type": "text", "text": "\n".join(replies)}],
-                },
-            )
-            raw_answer_turn_id = answer_response.get("result", {}).get("turn", {}).get("id")
-            if not isinstance(raw_answer_turn_id, str) or not raw_answer_turn_id:
-                return False
-            active_turn_id = observed_turn_id = raw_answer_turn_id
-            self.active_turn_id = raw_answer_turn_id
-            message_buffers.clear()
-            final_response = ""
-            return True
 
         try:
             while True:
@@ -4887,7 +4861,9 @@ class _CodexAppServerSession:
                                 model=model,
                                 after_final_answer=True,
                             )
-                            if await _start_answer_turn():
+                            if answer_id := await async_questions.next_turn(self):
+                                active_turn_id = observed_turn_id = self.active_turn_id = answer_id
+                                message_buffers, final_response = {}, ""
                                 continue
                             # Diagnostic: log response head + turn id so
                             # ghost-events surface in CI logs.
@@ -4942,9 +4918,9 @@ class _CodexAppServerSession:
                             final_response=final_response,
                             model=model,
                         )
-                    if await _start_answer_turn(
-                        interrupted=_codex_turn_status(turn) == "interrupted"
-                    ):
+                    if answer_id := await async_questions.next_turn(self, turn):
+                        active_turn_id = observed_turn_id = self.active_turn_id = answer_id
+                        message_buffers, final_response = {}, ""
                         continue
                     turn_usage = self._consume_turn_usage()
                     _notify_usage_from_dict(model=model, usage=turn_usage)
@@ -5430,10 +5406,6 @@ def _default_app_session_factory(
 
 
 class CodexExecutor(Executor):
-    # Threads enable request_user_input (see thread/start); the adapter adds the
-    # instruction to use it.
-    exposes_question_tool = True
-
     def __init__(
         self,
         *,
@@ -5732,8 +5704,6 @@ class CodexExecutor(Executor):
             # key accepts "live", "cached", or "disabled".
             self._codex_config_overrides.append('web_search="disabled"')
         self._tool_executor: CodexToolExecutor | None = None
-        # Wired by the runtime adapter; answers ``item/tool/requestUserInput``.
-        self._ask_question_handler: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
         self._session_states: dict[str, _CodexSessionState] = {}
         self._app_session_factory: _AppSessionFactory
         if app_session_factory is not None:

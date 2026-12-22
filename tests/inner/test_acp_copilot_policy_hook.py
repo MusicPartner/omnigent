@@ -182,6 +182,22 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
     assert (env.get("COPILOT_HOME") == str(tmp_path)) is hook.is_copilot_command(command)
 
 
+def test_the_setting_applies_to_the_next_launch_when_it_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    ex = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
+    ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    asked = []
+    for features in ("acp_policy_all_tools", "", "acp_policy_all_tools"):
+        monkeypatch.setenv("OMNIGENT_FEATURES", features)
+        env = ex._build_spawn_env()
+        asked.append(
+            (env.get(hook.ASK_ALL_ENV), (tmp_path / "hooks" / hook.HOOK_FILE_NAME).exists())
+        )
+    assert asked == [("1", True), (None, False), ("1", True)]
+
+
 def test_missing_evaluator_refuses_an_opted_in_copilot_launch(tmp_path: Path) -> None:
     with pytest.raises(hook.HookUnavailableError, match="policy evaluator"):
         hook.prepare_spawn_env(

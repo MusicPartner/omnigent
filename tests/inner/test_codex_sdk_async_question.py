@@ -216,6 +216,36 @@ async def test_turn_without_a_reply_completes_normally() -> None:
     assert request.await_count == 1
 
 
+@pytest.mark.asyncio
+async def test_a_completed_turn_sends_the_answer_and_drops_its_own_text() -> None:
+    owner = _Owner(outcome={"answers": {"Pick one": "Beta"}})
+    request = AsyncMock(
+        side_effect=[
+            {"result": {"turn": {"id": "turn-1"}}},
+            {"result": {"turn": {"id": "turn-2"}}},
+        ]
+    )
+    session = _session(owner, request)
+    delta = {"turnId": "turn-1", "itemId": "msg-1", "delta": "asked"}
+    for message in (
+        {"method": "item/agentMessage/delta", "params": delta},
+        {"method": "item/completed", "params": ASYNC_FRAME},
+        {"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}},
+        {
+            "method": "turn/completed",
+            "params": {"turn": {"id": "turn-2", "status": "interrupted"}},
+        },
+    ):
+        session._events.put_nowait(message)
+
+    events = await _run_turn(session)
+
+    assert request.await_count == 2
+    # The answer turn said nothing; the first turn's text is not its response.
+    assert events[-1].response == ""
+    assert session.active_turn_id is None
+
+
 class _UnansweredOwner:
     async def _ask_question_handler(self, tool_input: dict[str, Any]) -> Any:
         await asyncio.Event().wait()
