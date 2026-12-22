@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
+from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
 from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
@@ -151,6 +152,9 @@ class CopilotSdk:
         cwd = os.path.abspath(executor._cwd or os.getcwd())
         # The SDK uses this complete environment for its spawned CLI and tools.
         env = agent_process_env("copilot", os.environ)
+        # The worker's own settings hold credentials (the command that prints a static
+        # provider key contains it); the CLI gets its sign-in through the SDK instead.
+        remove_env_prefix(env, "HARNESS_COPILOT_")
         if executor._github_host:
             env[COPILOT_HOST_ENV_VAR] = executor._github_host
         else:

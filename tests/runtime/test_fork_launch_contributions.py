@@ -493,10 +493,13 @@ async def test_the_copilot_sdk_runtime_env_gets_the_windows_shell_and_privacy(
     _seed_upstream_env(monkeypatch)
     _flags(monkeypatch, *(["outbound_privacy"] if privacy else []))
     _host_shell(monkeypatch, tmp_path, windows=windows)
-    base = dict(os.environ)
-    expected = windows_powershell.prepare_native_powershell_env(
-        os.environ, installation_env=os.environ
-    )
+    # The worker's own settings, a provider's key command among them, stop at the worker.
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("HARNESS_COPILOT_")
+    }
+    expected = windows_powershell.prepare_native_powershell_env(base, installation_env=os.environ)
     expected |= {"COPILOT_TELEMETRY_DISABLED": "true"} if privacy else {}
     executor = CopilotExecutor()
 
