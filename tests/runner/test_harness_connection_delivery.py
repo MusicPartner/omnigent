@@ -252,7 +252,9 @@ def host_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return isolate_provider_resolution(monkeypatch, tmp_path / "config") / "config.yaml"
 
 
-def _spawn(harness: str, executor: dict[str, Any] | None = None) -> dict[str, str]:
+def _spawn(
+    harness: str, executor: dict[str, Any] | None = None, *, model_override: str | None = None
+) -> dict[str, str]:
     """The environment the runner starts session ``s1``'s *harness* with."""
     executor = executor or {}
     config = {"harness": harness, **executor.pop("config", {})}
@@ -262,7 +264,9 @@ def _spawn(harness: str, executor: dict[str, Any] | None = None) -> dict[str, st
         instructions="Help.",
         executor=ExecutorSpec(type="omnigent", config=config, **executor),
     )
-    env = runner_app._build_spawn_env_from_spec(spec, harness, session_id="s1")
+    env = runner_app._build_spawn_env_from_spec(
+        spec, harness, session_id="s1", model_override=model_override
+    )
     assert env is not None
     return env
 
@@ -384,6 +388,43 @@ def test_the_connection_outranks_the_default_provider_of_the_hosts_setup(
     assert _handed_over(env)
     if harness != "copilot":  # Copilot's harness clears these itself when it takes the route.
         assert not any(TEAM_KEY in value or "team.example.com" in value for value in env.values())
+
+
+@pytest.mark.parametrize(
+    ("harness", "default", "pick", "served"),
+    [
+        ("claude-sdk", "claude-sonnet-gw", "haiku", "claude-haiku"),
+        ("codex", "gpt-5", "gpt-5-mini", "openai:gpt-5-mini"),
+        # The Copilot harness gives a pick the connection's name itself.
+        ("copilot", "gpt-5", "gpt-5-mini", "gpt-5-mini"),
+    ],
+)
+def test_the_default_provider_of_the_hosts_setup_never_chooses_the_connections_model(
+    harness: str, default: str, pick: str, served: str, host_config: Path
+) -> None:
+    # The setup also has its own model behind the name the agent picks.
+    team = {
+        name: {**family, "models": {**family["models"], pick: f"team-{pick}"}}
+        for name, family in TEAM_PROVIDER.items()
+        if name != "kind"
+    }
+    setup = {
+        "providers": {"team": {"kind": "gateway", **team, "default": True}},
+        "copilot": {"backend": "provider", "provider": "team"},
+    }
+    host_config.write_text(yaml.safe_dump(setup))
+    model_env = f"HARNESS_{harness.upper().replace('-', '_')}_MODEL"
+    assert _spawn(harness)[model_env].startswith("team-")
+
+    family = FAMILY_OF[harness]
+    route_session("s1", family, CID, SDK_DELIVERED)
+    assert _spawn(harness)[model_env] == default
+    # The agent's own model, and the session's pick over it.
+    assert _spawn(harness, {"model": pick})[model_env] == served
+    assert _spawn(harness, {"model": "other"}, model_override=pick)[model_env] == served
+    # A connection that lists no model leaves the choice to the harness.
+    route_session("s1", family, CID, replace(SDK_DELIVERED, models=()))
+    assert not _spawn(harness).get(model_env)
 
 
 def test_an_agent_program_that_cannot_apply_the_agents_authentication_is_refused(

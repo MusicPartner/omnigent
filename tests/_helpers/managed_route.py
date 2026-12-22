@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from omnigent.harness_plugins import model_env_keys
 from omnigent.model_routes import RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -62,6 +63,8 @@ def harness_env(
 ) -> dict[str, Any]:
     """The connection handoff a spawn of *harness* adds; empty when unrouted.
 
+    A model in *spawn_env* is one the session or its agent chose.
+
     :raises ProjectConnectionError: When the session is routed but has no key.
     """
     state = launch_contributions._sessions.get(session_id)
@@ -71,6 +74,7 @@ def harness_env(
         harness,
         session_id,
         spawn_env,
+        chosen_model=(spawn_env or {}).get(model_env_keys().get(harness, "")),
         labels=state.labels if state else None,
         route=state.route if state else None,
     )

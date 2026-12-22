@@ -58,6 +58,9 @@ class LaunchRequest:
     """The environment composed so far (read-only); ``None`` when the harness has none."""
     spec: AgentSpec | None = None
     """``WORKER_SPAWN`` only."""
+    chosen_model: str | None = None
+    """``WORKER_SPAWN`` only: the session's pick, else the agent's own model; ``None`` when
+    neither names one and ``env`` holds at most a default."""
     labels: Mapping[str, str] | None = None
     """The session's labels: the caller's at ``WORKER_START``, else the init envelope's."""
     route: PreparedRoute | None = None
@@ -321,6 +324,7 @@ def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
         env = original(spec, harness, *args, **kwargs)
         if env is None:
             return None
+        executor = getattr(spec, "executor", None)
         return compose_env(
             LaunchRequest(
                 LaunchStage.WORKER_SPAWN,
@@ -329,6 +333,7 @@ def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
                 kwargs.get("session_id"),
                 env,
                 spec=spec,
+                chosen_model=kwargs.get("model_override") or getattr(executor, "model", None),
             )
         )
 
