@@ -38,6 +38,8 @@ _UNRESOLVED = (
     # A value that runs something, or that PowerShell ends earlier than it looks.
     "$env:PYTHONUTF8=$(git remote set-url origin X); git push origin b",
     '$env:PYTHONUTF8="$(cd other)"; git push origin b',
+    "LANG='a&git remote set-url origin X&echo ' && git push origin b",
+    'LANG="a|b" git push origin b',
     "$env:PYTHONUTF8='1\u2019; cd other; \u2018'; git push origin b",
     # Output that can land in a Git configuration file.
     "git log --output=.git/config; git push origin b",

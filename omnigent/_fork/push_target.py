@@ -18,7 +18,8 @@ from omnigent._fork.patches import Patch, register
 # variables that do not affect either, literal values, and Git reads that write no file.
 # PowerShell would run an unquoted value as a command, so there it is quoted or a number.
 _VARIABLE = r"(?:PYTHON\w*|LANG|LC_\w+|TERM|NO_COLOR|FORCE_COLOR|CI|GIT_TERMINAL_PROMPT)"
-_QUOTED = r"""(?:'[ -&(-~]*'|"[ !#%-\[\]-_a-~]*")"""
+# Quotes of either shell are no quotes to cmd, so its operators stay out of the value.
+_QUOTED = r"""(?:'[\w .,:;/+=@(){}\\-]*'|"[\w .,:;/+=@(){}-]*")"""
 _POSIX_ASSIGNMENT = rf"{_VARIABLE}=(?:{_QUOTED}|[\w.,:/+-]+)"
 _ASSIGNMENT = (
     rf"(?:\$(?i:env):{_VARIABLE}[ \t]*=[ \t]*(?:{_QUOTED}|\d+)"
