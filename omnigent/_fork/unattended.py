@@ -134,6 +134,7 @@ def create_labels(
         CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
     )
     from omnigent.server.feature_flags import Feature
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
     labels: dict[str, str] = {}
     if (
@@ -152,6 +153,9 @@ def create_labels(
             body.labels,
             body.execution_mode,
         )
+        # The refusals above hold for an agent's request too, but the choice is a person's.
+        if request_from_agent(request):
+            labels = {}
     if body.execution_mode is not None and EXECUTION not in labels:
         raise OmnigentError(
             "execution_mode is not available for this session", code=ErrorCode.INVALID_INPUT

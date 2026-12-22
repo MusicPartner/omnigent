@@ -6,16 +6,18 @@ from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from omnigent._fork import unattended
 from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_env
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.policies.types import PolicyAction, PolicyResult
+from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER, RUNNER_TUNNEL_TOKEN_HEADER
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.server.routes.sessions import routes_hooks
+from omnigent.server.schemas import SessionCreateRequest
 from omnigent.spec.types import Phase
 from tests.server.helpers import create_test_agent, policy_tool_call_request
 
@@ -246,6 +248,80 @@ async def test_copilot_modes_are_server_owned_and_flag_gated(
     ):
         response = await client.post("/v1/sessions", json={"agent_id": agent["id"], **refused})
         assert response.status_code == 400, refused
+
+
+@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli", "claude-sdk", "claude-native"])
+async def test_a_runners_request_cannot_choose_the_review_mode(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
+) -> None:
+    client = policy_client
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+
+    async def create(**fields: object) -> httpx.Response:
+        return await client.post(
+            "/v1/sessions",
+            json={"agent_id": agent["id"], **fields},
+            headers={RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"},
+        )
+
+    plain = await create()
+    assert not {LABEL, MODE, EXECUTION} & plain.raise_for_status().json()["labels"].keys()
+    for refused in (
+        {"permission_mode": "assisted"},
+        {"permission_mode": "allow-all"},
+        {"execution_mode": "autopilot"},
+        {"labels": {LABEL: harness, MODE: "allow-all"}},
+    ):
+        response = await create(**refused)
+        assert response.status_code == 400, refused
+
+
+@pytest.mark.parametrize(
+    "headers,sub_agent,for_another,enrolled",
+    [
+        ({}, None, False, True),
+        ({ORCHESTRATION_SOURCE_HEADER: "conv_1"}, None, False, False),
+        ({}, "worker", False, False),
+        ({}, None, True, False),
+    ],
+)
+def test_only_a_persons_own_top_level_session_gets_review_labels(
+    headers: dict[str, str], sub_agent: str | None, for_another: bool, enrolled: bool
+) -> None:
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    app = FastAPI()
+    app.state.feature_flags = flags
+    raw = [(name.lower().encode(), value.encode()) for name, value in headers.items()]
+    request = Request({"type": "http", "app": app, "headers": raw})
+    body = SessionCreateRequest(
+        agent_id="agent_1", permission_mode="allow-all", sub_agent_name=sub_agent
+    )
+    labels = unattended.create_labels(request, body, "copilot", "copilot", None, for_another)
+    assert labels == ({LABEL: "copilot", MODE: "allow-all"} if enrolled else {})
+
+
+async def test_a_runner_request_still_cannot_skip_permission_checks(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI
+) -> None:
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    for argument in ("--permission-mode=bypassPermissions", "--yolo", "--allow-all"):
+        response = await policy_client.post(
+            "/v1/sessions",
+            json={"agent_id": agent["id"], "terminal_launch_args": [argument]},
+            headers={RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"},
+        )
+        assert response.status_code == 400, argument
+        assert "cannot skip permission checks" in response.text
 
 
 async def test_execution_mode_is_refused_outside_copilot(
