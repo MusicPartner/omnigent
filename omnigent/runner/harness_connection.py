@@ -322,9 +322,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         **dict.fromkeys(_SETUP_TRANSPORT_ENVS[family], ""),
         **handoff,
     }
-    unset = {*NETWORK_REDIRECT_ENV, *env}
     if request.harness != "acp":  # an ACP agent's model never comes from a default provider
-        unset.add(model_env)
-        if model:
-            env[model_env] = model
-    return LaunchContribution(env=env, env_unset=frozenset(unset))
+        # Also empty: only a value that is present counts as a changed model and starts a worker.
+        env[model_env] = model or ""
+    return LaunchContribution(env=env, env_unset=frozenset({*NETWORK_REDIRECT_ENV, *env}))

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import tempfile
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from functools import partial
@@ -42,6 +44,8 @@ from omnigent.runner.managed_connection_delivery import (
     fetch_managed_connection,
 )
 from omnigent.runtime import launch_contributions
+from omnigent.runtime.harnesses import _HARNESS_MODULES
+from omnigent.runtime.harnesses.process_manager import HarnessProcessManager
 from omnigent.runtime.launch_contributions import note_session_labels, wrap_build_spawn_env
 from omnigent.spec.types import AgentSpec, ApiKeyAuth, ExecutorSpec, ProviderAuth
 from tests._helpers.managed_route import (
@@ -248,7 +252,7 @@ async def _codex_turn_model(config: ExecutorConfig) -> str | None:
     build = wrap_build_codex_executor(
         lambda: CodexExecutor(
             codex_path="codex",
-            model=os.environ["HARNESS_CODEX_MODEL"],
+            model=os.environ.get("HARNESS_CODEX_MODEL"),
             model_provider_override=_codex_route(os.environ).model_provider,
             app_session_factory=lambda **_kwargs: SimpleNamespace(run_turn=run_turn),
         )
@@ -262,7 +266,7 @@ async def _codex_turn_model(config: ExecutorConfig) -> str | None:
 async def _claude_turn_model(config: ExecutorConfig) -> str | None:
     """The model a Claude SDK worker starts the CLI with in one turn."""
     build = wrap_build_claude_sdk_executor(
-        lambda: ClaudeSDKExecutor(model=os.environ["HARNESS_CLAUDE_SDK_MODEL"])
+        lambda: ClaudeSDKExecutor(model=os.environ.get("HARNESS_CLAUDE_SDK_MODEL"))
     )
     return (await _turn_options(build(), config)).model
 
@@ -554,6 +558,44 @@ def test_the_default_provider_of_the_hosts_setup_never_chooses_the_connections_m
     # A connection that lists no model leaves the choice to the harness.
     route_session("s1", family, CID, replace(SDK_DELIVERED, models=()))
     assert not _spawn(harness).get(model_env)
+
+
+@pytest.mark.parametrize("harness", ["claude-sdk", "codex", "copilot"])
+@pytest.mark.usefixtures("host_config")
+async def test_clearing_a_pick_starts_a_worker_without_the_runners_own_model(
+    harness: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model_env = f"HARNESS_{harness.upper().replace('-', '_')}_MODEL"
+    monkeypatch.setenv(model_env, "inherited")
+    monkeypatch.setitem(_HARNESS_MODULES, harness, "tests.runtime.harnesses._test_harness")
+    route_session("s1", FAMILY_OF[harness], CID, replace(SDK_DELIVERED, models=()))
+    seen = []
+    with tempfile.TemporaryDirectory(
+        prefix="conn-pm-", dir="/tmp" if sys.platform != "win32" else None
+    ) as socket_root:
+        manager = HarnessProcessManager(tmp_parent=Path(socket_root))
+        await manager.start(sweep_orphans=False)
+        try:
+            for pick in ("picked", None, None):
+                env = _spawn(harness, model_override=pick)
+                client = await manager.get_client("s1", harness, env)
+                value = (await client.get(f"/env/{model_env}")).json()["value"]
+                seen.append((value, (await client.get("/pid")).json()["pid"]))
+        finally:
+            await manager.shutdown()
+    assert [value for value, _pid in seen] == ["picked", "", ""]
+    # The cleared pick starts a new worker, which the next turn keeps.
+    assert seen[0][1] != seen[1][1] == seen[2][1]
+
+
+@pytest.mark.parametrize("harness", ["claude-sdk", "codex"])
+async def test_a_worker_without_a_model_names_none(
+    harness: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    isolate_claude_settings(monkeypatch, tmp_path)
+    monkeypatch.setenv(f"HARNESS_{harness.upper().replace('-', '_')}_MODEL", "inherited")
+    route_session("s1", FAMILY_OF[harness], CID, replace(_on_key("virtual_key"), models=()))
+    assert await _worker_turn_model(monkeypatch, harness, None, None) is None
 
 
 def test_an_agent_program_that_cannot_apply_the_agents_authentication_is_refused(
