@@ -13,6 +13,48 @@ from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 
 _ALLOWED = "https://github.com/example/allowed"
 _BLOCKED = "https://github.com/example/blocked"
+# Nothing beside the push can change its remote or its folder.
+_HARMLESS_COMPANY = (
+    "$env:PYTHONUTF8='1'; git push -u origin b",
+    '$env:PYTHONUTF8 = "1"\ngit push -u origin b',
+    "PYTHONUTF8=1 git push -u origin b",
+    "export PYTHONUTF8=1 && git push -u origin b",
+    "git push -u origin b 2>&1",
+    "git push origin b > push.log 2>&1",
+    "git push origin b *> C:/logs/push.log",
+    "git push origin b 2>$null",
+    "$env:PYTHONUTF8='1'; git push -u origin b 2>&1",
+    "git status --short; git push origin b; git log -1 --oneline",
+    "git remote -v && git push origin b 2>/dev/null",
+)
+_UNRESOLVED = (
+    # Variables that Git reads, or that choose which Git runs.
+    "$env:GIT_DIR='../other/.git'; git push origin b",
+    "$env:GIT_CONFIG_GLOBAL='x'; git push origin b",
+    "GIT_CONFIG_COUNT=1 git push origin b",
+    "$env:USERPROFILE='x'; git push origin b",
+    "HOME=x git push origin b",
+    "$env:PATH='x'; git push origin b",
+    # A value that runs something, or that PowerShell ends earlier than it looks.
+    "$env:PYTHONUTF8=$(git remote set-url origin X); git push origin b",
+    '$env:PYTHONUTF8="$(cd other)"; git push origin b',
+    "$env:PYTHONUTF8='1\u2019; cd other; \u2018'; git push origin b",
+    # Output that can land in a Git configuration file.
+    "git log --output=.git/config; git push origin b",
+    "git log --outpu=.git/config; git push origin b",
+    "git log {--output=.git/config,-1}; git push origin b",
+    "git diff > .git/config; git push origin b",
+    "git push origin b > .git/config",
+    # Anything else beside the push.
+    "git status; cd other; git push origin b",
+    "git remote add x X; git push origin b",
+    "git config remote.origin.url X; git push origin b",
+    "git fetch; git push origin b",
+    "git branch b; git push origin b",
+    "git push origin b; git push origin main",
+    "git push origin b | tee push.log",
+    "git status & git push origin b",
+)
 
 
 @pytest.mark.parametrize(
@@ -107,8 +149,14 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
         "cd other; git push origin b",
     ):
         assert await check(command) == "ASK"
+    for command in _HARMLESS_COMPANY:
+        assert await check(command) == "ALLOW", command
+    for command in _UNRESOLVED:
+        assert await check(command) != "ALLOW", command
     git("remote", "set-url", "origin", _BLOCKED)
     assert await check(push) == await check(f"git push {_BLOCKED} b") == "DENY"
+    for command in _HARMLESS_COMPANY:
+        assert await check(command) == "DENY", command
     git("config", "remote.origin.pushurl", _ALLOWED)
     assert await check(push) == "ALLOW"
     git("config", "--add", "remote.origin.pushurl", _BLOCKED)
