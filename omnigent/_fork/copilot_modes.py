@@ -36,7 +36,7 @@ def execution_mode() -> str | None:
 
 
 def enrolled() -> bool:
-    """Whether the server enrolled this session in the modes; false with the flag off."""
+    """Whether the server enrolled this session in the modes."""
     return execution_mode() is not None
 
 
