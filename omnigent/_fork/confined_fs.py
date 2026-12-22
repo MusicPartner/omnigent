@@ -1,12 +1,20 @@
-"""Filesystem calls for validated paths, using no-follow handles on Windows."""
+"""Filesystem calls for validated paths, using no-follow handles on Windows.
+
+The one adapter behind the upstream files that read, list, search or move inside a
+workspace: each calls the function here in place of its ``os`` or ``Path`` call.
+"""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from omnigent._platform import IS_WINDOWS
+
+if TYPE_CHECKING:
+    from omnigent.inner.sandbox import ReachableRoot
 
 _IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
 
@@ -53,6 +61,7 @@ def listdir(path: Path) -> list[str]:
 
 
 def walk(start: str) -> Iterator[tuple[str, list[str], list[str]]]:
+    """``os.walk`` that never enters a link; on Windows a junction is listed as a file."""
     if IS_WINDOWS:
         from omnigent.windows_reparse import resolved_walk
 
@@ -68,7 +77,22 @@ def open_read(path: Path, posix_flags: int) -> int:
     return os.open(path, posix_flags)
 
 
-def download_target(path: str, resolved: Path, root: Path, validate: Callable[[str], str]) -> str:
+def download_target(path: str, resolved: Path, root: Path) -> str:
+    """Return the name the OS helper opens for a relative download, never through a link."""
     if IS_WINDOWS:
         return str(resolved.relative_to(root)) if resolved.is_relative_to(root) else str(resolved)
-    return validate(path) or "."
+    from omnigent.runner.environment_filesystem import _validate_path
+
+    return _validate_path(path) or "."
+
+
+def unconfined_root(absolute_path: str) -> ReachableRoot:
+    """Return the root an unconfined environment has: the drive or share on Windows."""
+    from omnigent.inner.sandbox import ReachableRoot
+
+    return ReachableRoot(
+        path=Path(Path(absolute_path).anchor or os.sep),
+        access="write",
+        origin="unconfined",
+        kind="tree",
+    )
