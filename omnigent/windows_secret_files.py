@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
-from omnigent.windows_auth_tokens import write_private_bytes_file
+from omnigent.windows_auth_tokens import _owner_acl, write_private_bytes_file
 
 
 def wrap_write_secrets_file(
@@ -35,7 +35,7 @@ def wrap_write_secrets_file(
 
 
 def wrap_cookie_secret(module: Any, original: Callable[..., str]) -> Callable[..., str]:
-    """Persist the generated cookie secret with an owner-only DACL on Windows."""
+    """Keep the cookie secret in an owner-only file on Windows, including one already there."""
 
     @functools.wraps(original)
     def load_or_generate_cookie_secret(data_dir: str | os.PathLike[str]) -> str:
@@ -48,6 +48,11 @@ def wrap_cookie_secret(module: Any, original: Callable[..., str]) -> Callable[..
         if path.exists():
             existing = path.read_text(encoding="utf-8").strip()
             if existing:
+                try:
+                    _owner_acl().verify(path, directory=False)
+                except OSError:
+                    payload = existing.encode("utf-8") + b"\n"
+                    write_private_bytes_file(path, payload, what="the cookie secret")
                 return existing
         fresh = secrets.token_hex(32)
         write_private_bytes_file(path, fresh.encode("ascii") + b"\n", what="the cookie secret")
