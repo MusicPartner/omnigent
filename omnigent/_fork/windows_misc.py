@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -172,6 +173,32 @@ register(
         _copilot_model_options,
         "b35c480cb74c3a90",
         "list the Copilot account's models in the launch picker instead of failing as unsupported",
+    )
+)
+
+
+def _runner_required_is_offline(original: Any, module: Any) -> Any:
+    """Repository git runs only in the session's runner: answer as when it is offline (503)."""
+
+    @functools.wraps(original)
+    async def read_workspace_from_host(**kwargs: Any) -> Any:
+        try:
+            return await original(**kwargs)
+        except module.HostFsError as exc:
+            if exc.code == "runner_required":
+                raise module.HostFsUnavailableError(exc.message) from exc
+            raise
+
+    return read_workspace_from_host
+
+
+register(
+    Patch(
+        "omnigent.server.routes._host_filesystem",
+        "read_workspace_from_host",
+        _runner_required_is_offline,
+        "5dc3bbad68c130c6",
+        "treat a host read that needs the session's runner as a runner that is offline",
     )
 )
 

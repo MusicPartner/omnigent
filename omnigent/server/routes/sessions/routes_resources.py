@@ -32,10 +32,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from omnigent._fork.windows_browse_path import (
-    normalize_windows_browse_path,
-    runner_segment_prefix,
-)
+from omnigent._fork.windows_browse_path import normalize_windows_browse_path, runner_segment_prefix
 from omnigent.debug_logging import StageTimings, debug_event
 from omnigent.entities import (
     Conversation,
@@ -1218,11 +1215,9 @@ def register_resources_routes(
                 "Parent path segments are not permitted",
                 code=ErrorCode.INVALID_INPUT,
             )
-        windows_prefix = runner_segment_prefix(relative_path) if absolute else None
-        if windows_prefix is not None:
-            return windows_prefix + urllib.parse.quote(relative_path.lstrip("/"))
         quoted = urllib.parse.quote(relative_path.lstrip("/"))
-        return "%2F" + quoted if absolute else quoted
+        root = runner_segment_prefix(relative_path)
+        return ("%2F" if root is None else root) + quoted if absolute else quoted
 
     def _mutating_runner_path(
         session_id: str,
@@ -1433,7 +1428,6 @@ def register_resources_routes(
         """
         absolute = request.query_params.get("base") == "host" or client_path.startswith("/")
         if absolute:
-            # A Windows drive or UNC path keeps its own root instead of gaining a slash.
             windows_path = normalize_windows_browse_path(client_path)
             return True, windows_path or "/" + client_path.lstrip("/")
         return False, client_path
@@ -1588,9 +1582,6 @@ def register_resources_routes(
         except HostFsUnavailableError:
             return None
         except HostFsError as exc:
-            # Repository git runs only in the session's runner: treat it as offline (503 hint).
-            if exc.code == "runner_required":
-                return None
             # An older host rejects an op it lacks with a 400; report it as a missing route.
             is_unknown_op = exc.status == 400 and exc.message.startswith("unknown fs op")
             if exc.status == 404 or is_unknown_op:
@@ -5517,7 +5508,6 @@ def register_resources_routes(
             path = resp.json().get("path")
         except (ValueError, AttributeError):
             path = None
-        # A Windows runner answers a drive or UNC path.
         if not isinstance(path, str) or not (path.startswith("/") or ntpath.isabs(path)):
             raise refused(502, "failed")
         return {"path": path}
