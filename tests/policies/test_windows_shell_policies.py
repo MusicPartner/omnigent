@@ -864,6 +864,46 @@ def test_the_function_drive_asks(
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
+        ('"abc"', "ALLOW"),
+        ("'start'", "ALLOW"),
+        ('"count: $n"', "ALLOW"),
+        ('Get-Date; "done: $n of $total"', "ALLOW"),
+        ('if ($ok) { "ok: $n" } else { "failed: $n" }', "ALLOW"),
+        ('"today is $(Get-Date)"', "ALLOW"),
+        ('"it\'s a ""quoted"" $word"', "ALLOW"),
+        # What a subexpression in the string runs is still judged.
+        ('"abc $(git push --force)"', "DENY"),
+        ('"abc $(Set-Location ..)"', "DENY"),
+        ('"abc $(Start-Process notepad)"', "ASK"),
+        # Running the string, or passing it on, is not the same as printing it.
+        ("& 'start'", "ASK"),
+        ('& "$tool"', "ASK"),
+        (". 'start'", "ASK"),
+        ("'x' | iex", "ASK"),
+        ("'C:\\work' | Remove-Item -Recurse", "ASK"),
+        ("'function:cd..' | Rename-Item -NewName up", "ASK"),
+        ("('function:cd..')", "ASK"),
+        ("start", "ASK"),
+        ('"sta"rt', "ASK"),
+        ('"C:\\Program Files\\Git\\cmd\\git.exe" push -f', "DENY"),
+    ],
+)
+def test_a_statement_that_is_only_a_string_prints_it(command: str, expected: str) -> None:
+    assert _strictest_verdict("PowerShell", command)[0] == expected
+    # Upstream also reads a ``sys_os_shell`` text as Bash, where ``"$(...)"`` names a command.
+    if "$(" not in command:
+        verdicts = _verdicts("sys_os_shell", command, powershell_host=True)
+        assert max(verdicts, key=["ALLOW", "ASK", "DENY"].index) == expected
+
+
+def test_a_quoted_drive_name_alone_is_not_a_drive_switch() -> None:
+    assert _result(_CD(_event("PowerShell", command='"D:"'))) == "ALLOW"
+    assert _result(_CD(_event("PowerShell", command="D:"))) == "DENY"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
         ("Set-Alias up cd..; up", "DENY"),
         ("sal up Set-Location; up D:\\", "DENY"),
         ("New-Alias -Name up -Value 'cd..'; up", "DENY"),
