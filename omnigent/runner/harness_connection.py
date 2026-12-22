@@ -121,7 +121,11 @@ async def prepare_route(
             "managed connection for session %s unavailable: %s", request.session_id, exc
         )
     return PreparedRoute(
-        SOURCE_ID, family, refusal=refusal, detail=_Managed(connection_id, delivered)
+        SOURCE_ID,
+        family,
+        refusal=refusal,
+        own_login=delivered is not None and delivered.subscription,
+        detail=_Managed(connection_id, delivered),
     )
 
 

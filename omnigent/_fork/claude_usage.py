@@ -16,6 +16,7 @@ executor, before the ``AGENT_PROCESS`` stage.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import logging
@@ -129,15 +130,16 @@ def _not_on_subscription_login(
 ) -> str | None:
     """Why a claude-sdk launch does not use the subscription login, or ``None`` when it does.
 
-    An ``ANTHROPIC_API_KEY`` in the environment does not count: the executor removes it.
+    A gateway address alone does not count: Claude Code still sends the login through it.
+    Nor does an ``ANTHROPIC_API_KEY`` in the environment: the executor removes it.
     """
     from omnigent.harnesses.claude_native.main import claude_ambient_transport
     from omnigent.onboarding import ambient
 
-    if request.route is not None:
-        return "the session uses a managed connection"
+    if request.route is not None and not request.route.own_login:
+        return "the session uses a managed connection's key"
     if environ.get("HARNESS_CLAUDE_SDK_GATEWAY", "").strip().lower() in ("1", "true", "yes"):
-        return "the session uses a gateway or a custom base URL"
+        return "the session uses a gateway's own credential"
     if environ.get("HARNESS_CLAUDE_SDK_API_KEY_HELPER"):
         return "the session uses an API key"
     if environ.get("ANTHROPIC_AUTH_TOKEN"):
@@ -149,8 +151,10 @@ def _not_on_subscription_login(
             settings, "ANTHROPIC_AUTH_TOKEN"
         ):
             return "Claude Code's settings carry an API credential"
-    if claude_ambient_transport().leaves_login():
-        return "Claude Code is set up for a gateway, a cloud provider or a custom base URL"
+    transport = claude_ambient_transport()
+    flags = tuple(pair for pair in transport.env if pair[0] != "ANTHROPIC_BASE_URL")
+    if dataclasses.replace(transport, env=flags).leaves_login():
+        return "Claude Code is set up for a cloud provider or a gateway sign-in"
     if not environ.get("CLAUDE_CODE_OAUTH_TOKEN") and not ambient._claude_login_detected():
         return "no Claude subscription login was found"
     return None

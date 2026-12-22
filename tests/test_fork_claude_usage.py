@@ -404,9 +404,10 @@ def test_the_label_is_dropped_for_the_launch_s_own_credentials(
         ({"apiKeyHelper": "print-secret"}, "apiKeyHelper"),
         ({"env": {"ANTHROPIC_API_KEY": "secret"}}, "an API credential"),
         ({"env": {"ANTHROPIC_AUTH_TOKEN": "secret"}}, "an API credential"),
-        ({"env": {"ANTHROPIC_BASE_URL": "https://gateway.example.com"}}, "custom base URL"),
+        ({"env": {"CLAUDE_CODE_USE_GATEWAY": "1"}}, "a gateway sign-in"),
+        ({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}, "a cloud provider"),
     ],
-    ids=["key-helper", "api-key", "auth-token", "base-url"],
+    ids=["key-helper", "api-key", "auth-token", "gateway-sign-in", "cloud"],
 )
 def test_the_label_is_dropped_for_credentials_in_claude_settings(
     settings: dict[str, Any],
@@ -421,12 +422,17 @@ def test_the_label_is_dropped_for_credentials_in_claude_settings(
     _assert_dropped(_sdk_worker_env(), reason, monkeypatch, caplog)
 
 
-def test_the_label_is_dropped_for_a_base_url_in_the_environment(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("source", ["environment", "settings"])
+def test_the_label_is_kept_when_a_gateway_address_carries_the_login(
+    source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com")
+    address = {"ANTHROPIC_BASE_URL": "https://gateway.example.com"}
+    if source == "settings":
+        _write_claude_settings(tmp_path, "user", {"env": address})
+    else:
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", address["ANTHROPIC_BASE_URL"])
     monkeypatch.setenv(LABEL_SETTING, LABEL)
-    _assert_dropped(_sdk_worker_env(), "custom base URL", monkeypatch, caplog)
+    assert _sdk_worker_env()[CLAUDE_WINDOW_ENV] == "400000"
 
 
 def test_the_label_is_dropped_without_a_subscription_login(
@@ -438,15 +444,22 @@ def test_the_label_is_dropped_without_a_subscription_login(
     _assert_dropped(_sdk_worker_env(), "no Claude subscription login", monkeypatch, caplog)
 
 
-def test_the_label_is_dropped_on_a_managed_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("own_login", "expected"),
+    [(False, {LABEL_SETTING: ""}), (True, {CLAUDE_WINDOW_ENV: "400000"})],
+    ids=["connection-key", "own-login"],
+)
+def test_the_label_on_a_managed_connection_needs_the_person_s_own_login(
+    own_login: bool, expected: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv(LABEL_SETTING, LABEL)
-    route = PreparedRoute("managed-connection", "claude")
+    route = PreparedRoute("managed-connection", "claude", own_login=own_login)
     request = LaunchRequest(
         LaunchStage.WORKER_SPAWN, "claude-sdk", "claude-sdk", "s1", {}, route=route
     )
     contribution = claude_usage.launch_contribution(request)
     assert contribution is not None
-    assert contribution.env == {LABEL_SETTING: ""}
+    assert contribution.env == expected
 
 
 @pytest.mark.parametrize("label", ["cli", "claude-vscode", "claude-desktop", " CLI "])

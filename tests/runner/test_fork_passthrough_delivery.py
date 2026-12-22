@@ -224,6 +224,8 @@ def test_claude_native_on_the_inference_key_gets_the_key_as_its_token() -> None:
 
 async def test_claude_sdk_on_passthrough_keeps_its_login() -> None:
     await _routed("claude", "claude-sdk", _delivered(passthrough=True))
+    route = launch_contributions._sessions["s1"].route
+    assert route is not None and route.own_login is True
     taken = take_handoff(dict(harness_env("s1", "claude-sdk", {})))
     assert taken is not None and taken.family == "claude"
     assert "ANTHROPIC_AUTH_TOKEN" not in taken.env and "ANTHROPIC_API_KEY" not in taken.env
@@ -234,6 +236,8 @@ async def test_claude_sdk_on_passthrough_keeps_its_login() -> None:
 
 async def test_claude_sdk_on_the_inference_key_gets_the_key_as_its_token() -> None:
     await _routed("claude", "claude-sdk", _delivered(passthrough=False))
+    route = launch_contributions._sessions["s1"].route
+    assert route is not None and route.own_login is False
     taken = take_handoff(dict(harness_env("s1", "claude-sdk", {})))
     assert taken is not None and taken.env["ANTHROPIC_AUTH_TOKEN"] == INFERENCE
     assert INFERENCE not in json.dumps(taken.settings_env)

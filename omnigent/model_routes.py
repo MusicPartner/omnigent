@@ -76,6 +76,8 @@ class PreparedRoute:
     headers: tuple[tuple[str, str], ...] = ()
     """Reporting headers every call carries, e.g. a session id; ``FamilyConfig`` has none."""
     refusal: str | None = None
+    own_login: bool = False
+    """The harness keeps the person's own vendor login; the route only moves the address."""
     detail: object | None = field(default=None, repr=False)
     """The source's own handoff data, opaque to the runtime."""
 
