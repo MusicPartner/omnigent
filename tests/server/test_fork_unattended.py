@@ -179,8 +179,10 @@ async def test_clear_successor_drops_copied_review_labels(
 
 # What a copy that no person started keeps of each choice.
 UNATTENDED_COPIES = [
-    ("allow-all", "plan", set()),
-    ("assisted", "agent", set()),
+    ("allow-all", "agent", set()),
+    ("allow-all", "plan", {LABEL, MODE, EXECUTION}),
+    ("assisted", "agent", {LABEL, MODE}),
+    ("assisted", "plan", {LABEL, MODE, EXECUTION}),
     ("manual", "plan", {LABEL, MODE, EXECUTION}),
     ("manual", "autopilot", {LABEL, MODE}),
 ]
@@ -191,7 +193,7 @@ UNATTENDED_COPIES = [
 @pytest.mark.parametrize(
     "features", ["unattended_sessions", "unattended_sessions,project_connections"]
 )
-async def test_an_agents_copy_of_a_session_keeps_only_a_manual_choice(
+async def test_an_agents_copy_of_a_session_is_never_looser_than_the_choice(
     policy_client: httpx.AsyncClient,
     policy_app: FastAPI,
     header: str | None,
@@ -219,7 +221,7 @@ async def test_an_agents_copy_of_a_session_keeps_only_a_manual_choice(
 
 
 @pytest.mark.parametrize("mode,execution,kept", UNATTENDED_COPIES)
-def test_a_scheduled_run_keeps_only_a_manual_choice(
+def test_a_scheduled_run_is_never_looser_than_the_choice(
     mode: str, execution: str, kept: set[str]
 ) -> None:
     from omnigent._fork import patches
@@ -230,6 +232,9 @@ def test_a_scheduled_run_keeps_only_a_manual_choice(
     labels = {LABEL: "copilot", MODE: mode, EXECUTION: execution}
     dropped = fire.run_copy_dropped_label_keys(labels, agent_changed=False)
     assert labels.keys() - dropped == kept
+    # Assisted review of another harness is no mode an agent sets: its run waits on a card.
+    other = {LABEL: "claude-sdk", MODE: "assisted"}
+    assert other.keys() <= fire.run_copy_dropped_label_keys(other, agent_changed=False)
 
 
 @pytest.mark.parametrize("header", [None, RUNNER_TUNNEL_TOKEN_HEADER])
@@ -823,6 +828,56 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
         ),
         timeout=20,
     )
+    assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
+    assert not orchestration._harness_parked_elicitations
+
+
+@pytest.mark.parametrize("stays", [True, False])
+async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    stays: bool,
+) -> None:
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.2)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    created = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "auto"}
+    )
+    session_id = created.raise_for_status().json()["id"]
+    path = f"/v1/sessions/{session_id}/policies"
+    policy = await policy_client.post(
+        path,
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
+            "factory_params": {"gate_pushes": True},
+        },
+    )
+    policy.raise_for_status()
+    watching = {session_id: 1}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    evaluation = asyncio.create_task(
+        policy_client.post(
+            f"{path}/evaluate",
+            json=policy_tool_call_request("PowerShell", {"command": "Remove-Item -Recurse x"}),
+        )
+    )
+    async with asyncio.timeout(20):
+        while not orchestration._harness_parked_elicitations:
+            await asyncio.sleep(0.02)
+    if stays:
+        await asyncio.sleep(0.6)
+        assert not evaluation.done()
+    watching.clear()
+    response = await asyncio.wait_for(evaluation, timeout=20)
     assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
     assert not orchestration._harness_parked_elicitations
 

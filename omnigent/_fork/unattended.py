@@ -234,11 +234,16 @@ register(
 def _dropped_without_a_person(labels: Mapping[str, str]) -> frozenset[str]:
     """The review labels of a session with *labels* that a copy no person started leaves behind.
 
-    Manual review and a plan stay: the agent's own mode can be looser than the one chosen.
+    What the person chose stays where the agent's own mode can be looser: manual review, and on
+    Copilot also assisted review and a plan. Only Copilot agents set such a mode.
     """
-    if labels.get(MODE) != "manual":
+    planned = labels.get(EXECUTION) == "plan"
+    kept = labels.get(MODE) == "manual" or (
+        labels.get(LABEL) in COPILOT and (labels.get(MODE) == "assisted" or planned)
+    )
+    if not kept:
         return frozenset(REVIEW_LABEL_KEYS)
-    return frozenset(() if labels.get(EXECUTION) == "plan" else (EXECUTION,))
+    return frozenset(() if planned else (EXECUTION,))
 
 
 def fork_dropped_label_keys(
@@ -406,6 +411,25 @@ register(
 )
 
 
+# How long the card of an automatic session stays once the last person closed the session.
+UNWATCHED_CARD_SECONDS = 300
+_WATCH_INTERVAL_SECONDS = 5
+# Set when an automatic session's question became a card only because a person was watching.
+_shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "unattended_shown_to_watcher", default=False
+)
+
+
+async def _expire_when_unwatched(session_id: str, limit: asyncio.Timeout) -> None:
+    now = asyncio.get_running_loop().time
+    last_seen = now()
+    while now() - last_seen < UNWATCHED_CARD_SECONDS:
+        await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
+        if _person_streams.get(session_id):
+            last_seen = now()
+    limit.reschedule(now())
+
+
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
@@ -419,22 +443,29 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
             else {}
         )
         bound = gate_wait(labels)
-        if bound is None:
+        watched = bound is None and _shown_to_watcher.get()
+        if bound is None and not watched:
             return await original(request, session_id=session_id, phase=phase, **kwargs)
         now = asyncio.get_running_loop().time()
-        deadline = _gate_started.get(now) + bound
+        deadline = None if bound is None else _gate_started.get(now) + bound
         # The gate already denied: show no card at all.
-        if deadline <= now:
+        if deadline is not None and deadline <= now:
             return False
         limit = asyncio.timeout_at(deadline)
+        watcher = None
         try:
             async with limit:
+                if watched:
+                    watcher = asyncio.create_task(_expire_when_unwatched(session_id, limit))
                 return await original(request, session_id=session_id, phase=phase, **kwargs)
         except TimeoutError:
             if not limit.expired():
                 raise
             # The card is cleared as an unanswered one; approving it later applies nothing.
             return False
+        finally:
+            if watcher is not None:
+                watcher.cancel()
 
     return hold
 
@@ -445,7 +476,7 @@ register(
         "_hold_native_ask_gate_impl",
         _bound_ask_hold,
         "c915c17aa83ddd5d",
-        "a card the Copilot gate gave up on expires with it, so a late accept applies nothing",
+        "a card nobody can answer any more expires, so a late accept applies nothing",
     )
 )
 
@@ -477,6 +508,7 @@ class _UnattendedDisposition:
 
         # A person who is watching gets the card; only an unwatched session rejects.
         if _person_streams.get(session.id):
+            _shown_to_watcher.set(True)
             return None
 
         reason = ask.reason or "Approval required"
