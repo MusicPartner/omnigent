@@ -201,6 +201,8 @@ async def _set_execution(
 def wrap_rpc(original: Callable) -> Callable:
     @functools.wraps(original)
     async def rpc(self: Any, method: str, params: dict, *args: Any, **kwargs: Any) -> dict:
+        if method == "session/new":
+            self._copilot_bars_autopilot = False
         reply = await original(self, method, params, *args, **kwargs)
         if method != "session/new" or "error" in reply or not (mode := applied(self)):
             return reply
@@ -210,6 +212,7 @@ def wrap_rpc(original: Callable) -> Callable:
         )
         if execution := execution_mode():
             await _set_execution(self, original, result, mode, execution)
+            self._copilot_bars_autopilot = execution != "autopilot"
         logger.info(
             "copilot acp session %s runs with %s permissions and %s mode",
             result["sessionId"],
@@ -223,6 +226,21 @@ def wrap_rpc(original: Callable) -> Callable:
 
 class ModeCommandRefused(Exception):
     """The outgoing prompt starts with a command that changes the session's modes."""
+
+
+class AutopilotReported(HookUnavailableError):
+    """The CLI reported autopilot in a session that was not given it."""
+
+
+def _refuse_autopilot(executor: Any) -> None:
+    """Stop when the CLI last reported autopilot and nobody chose it.
+
+    Leaving plan mode for agent mode passes: that is how an approved plan goes on.
+    """
+    if getattr(executor, "_copilot_bars_autopilot", False) and (
+        getattr(executor, "_copilot_mode_value", None) == f"{_ACP_MODE_PREFIX}autopilot"
+    ):
+        raise AutopilotReported("Copilot ACP reported the autopilot mode.")
 
 
 def wrap_send(original: Callable) -> Callable:
@@ -241,6 +259,8 @@ def wrap_send(original: Callable) -> Callable:
             text = first.get("text") or ""
             if starts_with_mode_command(text):
                 raise ModeCommandRefused
+            # A report between turns can be noted where its refusal is only logged.
+            _refuse_autopilot(self)
             self._copilot_slash_turn = starts_with_slash(text)
             # Only a report made after this command shows where the CLI is now.
             self._copilot_mode_value = None
@@ -254,10 +274,11 @@ async def _call_rpc(executor: Any, method: str, params: dict) -> dict:
 
 
 def note_mode(executor: Any, options: list) -> None:
-    """Keep the execution mode the CLI last reported, whichever path brought the report."""
+    """Keep the execution mode the CLI last reported, and stop at one nobody chose."""
     for option in options:
         if isinstance(option, dict) and option.get("id") == "mode":
             executor._copilot_mode_value = option.get("currentValue")
+    _refuse_autopilot(executor)
 
 
 async def _require_execution(executor: Any, execution: str) -> None:
@@ -286,7 +307,7 @@ async def _require_unchanged(executor: Any) -> None:
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncGenerator[ExecutorEvent, None]]:
-    """Refuse a Copilot turn that changes the modes, and check the modes after a slash command."""
+    """Refuse or stop a Copilot turn that changes the modes; check them after a slash command."""
 
     @functools.wraps(original)
     async def run_turn(
@@ -306,6 +327,10 @@ def wrap_run_turn(
                         yield ExecutorError(message=f"A slash command changed the modes: {exc}")
                         return
                 yield event
+        except AutopilotReported as exc:
+            # Closing ends the CLI's work; the next turn starts in the requested modes.
+            await self.close()
+            yield ExecutorError(message=f"Copilot changed the modes: {exc}")
         except ModeCommandRefused:
             self._system_prompt_sent = sent_before
             self._pending.pop(self._active_prompt_request_id, None)
@@ -330,6 +355,9 @@ def _drop_autopilot(executor: Any, params: dict) -> None:
 
     other_way = any("allow" in str(o.get("kind")) and not autopilot(o) for o in options)
     keep = gated(executor) and not other_way
+    if keep and any(map(autopilot, options)):
+        # Autopilot is the only way on from here, so the answer may choose it.
+        executor._copilot_bars_autopilot = False
     if "options" in params:
         params["options"] = [o for o in options if keep or not autopilot(o)]
 
