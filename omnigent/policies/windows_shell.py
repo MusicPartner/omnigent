@@ -99,12 +99,6 @@ _TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (re.compile(r"-workingdirectory\b", re.I), "-WorkingDirectory changes the working directory"),
     (
-        # A path on the drive, e.g. ``function:\cd``, ``Function::cd`` or ``function:[c]d``, but
-        # not the word in a commit message or a search pattern.
-        re.compile(r"""(?<!\w)function:['"]?[\w\\/:.*?\[$`]""", re.I),
-        "the function: drive hands out script blocks (such as cd) that cannot be checked",
-    ),
-    (
         re.compile(r"\[\s*(?:system\.)?io\.(?:directory|file)\s*\]\s*::\s*delete", re.I),
         "a direct .NET delete cannot be analysed",
     ),
@@ -123,6 +117,19 @@ _RISKY_METHOD = re.compile(
     r"^(?:delete\w*|moveto|kill|start|invoke\w*|setaccesscontrol|encrypt|decrypt)$", re.I
 )
 _FOREACH_VERBS = frozenset({"%", "foreach-object", "foreach"})
+_ALIAS_VERBS = frozenset({"set-alias", "sal", "new-alias", "nal"})
+_ALIAS_SWITCHES = ("force", "passthru", "whatif", "confirm")
+# A path on PowerShell's ``function:`` drive, alone, in a comma list, bound to a parameter
+# (``-Path:function:cd``) or provider-qualified (``...\Function::cd``).
+_FUNCTION_PATH = re.compile(r"(?:^|[,:=\\])function:", re.I)
+# The same drive as a variable: ``$function:cd`` or ``${function:cd..}``.
+_FUNCTION_VARIABLE = re.compile(r"\$\{?(?:[\w.]*\\)?function:", re.I)
+# Commands besides deletes and directory changes that use the item at a path, or build a path.
+_ITEM_VERB = re.compile(
+    r"(?:get|copy|move|rename|new|set|clear|invoke)-item|get-childitem|get-itemproperty"
+    r"|(?:get|set|add|clear)-content|(?:resolve|convert|join)-path|gi|gci|ls|dir|copy|cp|cpi"
+    r"|move|mv|mi|ren|rni|ni|si|cli|ii|gp|gc|cat|type|sc|ac|clc|rvpa"
+)
 # Commands whose arguments the policies read; a splatted or computed argument hides them.
 _ARGUMENT_GATED = frozenset({"git", "gh", "glab"}) | _REMOVE_VERBS
 # PowerShell reads these as quotes: ‘ ’ ‚ ‛ as ``'`` and “ ” „ as ``"``, and the en dash,
@@ -610,8 +617,9 @@ def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
                     )
                 else:
                     literals.pop(name, None)
-                masked.extend((text[end : assignment.start("value")], "$null"))
-                end = assignment.end()
+                if not any(map(_FUNCTION_PATH.search, elements)):  # else judged as it stands
+                    masked.extend((text[end : assignment.start("value")], "$null"))
+                    end = assignment.end()
             elif (
                 scope
                 or _PS_OTHER_WRITE.match(text, token.end())
@@ -655,6 +663,8 @@ def _analyze_text(
                 tokens = ["cd", tokens[0]]  # ``D:`` switches to that drive
         source = sources.get(statement.level)
         if statement.piped and source is not None:
+            if literals is not None:  # an item command also takes its path from the pipe
+                _check_function_drive([*tokens, *source], analysis, literals)
             tokens = _with_pipeline_targets(tokens, source, analysis)
         if statement.called and powershell:
             tokens = ["&", *tokens]  # the call operator runs what follows
@@ -707,6 +717,8 @@ def _with_literal_head(
 
 def _powershell_assigned_value(tokens: list[str]) -> list[str] | None:
     """Return the value tokens of a PowerShell ``$x = ...`` statement, or ``None``."""
+    while len(tokens) > 1 and tokens[0].endswith(","):  # ``$a, $b = ...``
+        tokens = tokens[1:]
     head = tokens[0]
     if "=" in head:
         value = head.split("=", 1)[1]
@@ -715,6 +727,66 @@ def _powershell_assigned_value(tokens: list[str]) -> list[str] | None:
         value = tokens[1][operator.end() :]
         return ([value] if value else []) + tokens[2:]
     return None
+
+
+def _leading_list(tokens: list[str]) -> list[str]:
+    """Return the tokens of the comma list a statement starts with, e.g. of ``'a', 'b'``."""
+    end = 1
+    while end < len(tokens) and (tokens[end - 1].endswith(",") or tokens[end].startswith(",")):
+        end += 1
+    return tokens[:end]
+
+
+def _check_function_drive(
+    tokens: list[str], analysis: ShellAnalysis, literals: _PowerShellLiterals
+) -> None:
+    """Report a ``function:`` path that an item command gets, or that is kept as a value.
+
+    The drive hands out script blocks such as ``cd..`` under any other name. A path in another
+    command's arguments, e.g. a search pattern, is only text.
+    A path computed from strings (``'function:'+'cd..'``) is not recognised.
+    """
+    if tokens[0] in (".", "&") and len(tokens) > 1:
+        tokens = tokens[1:]
+    tokens = _with_literal_head(tokens, analysis, literals)
+    name = _command_name(tokens[0]).lstrip(".")
+    value = _powershell_assigned_value(tokens)
+    if name in _REMOVE_VERBS | _CD_VERBS or _ITEM_VERB.fullmatch(name):
+        paths = tokens[1:]
+    elif value is not None:
+        paths = _leading_list(value)
+    elif len(tokens) > 1 and tokens[1].lower() == "in":  # ``foreach ($path in ...)``
+        paths = _leading_list(tokens[2:])
+    else:
+        paths = _leading_list(tokens)
+    if any(map(_FUNCTION_PATH.search, paths)) or any(map(_FUNCTION_VARIABLE.search, tokens)):
+        analysis.unanalysable.append(
+            "the function: drive hands out script blocks (such as cd) that cannot be checked"
+        )
+
+
+def _alias_target(arguments: list[str]) -> str | None:
+    """Return the command that ``Set-Alias`` / ``New-Alias`` arguments give a new name."""
+    positional: list[str] = []
+    name_bound = False
+    index = 0
+    while index < len(arguments):
+        token = arguments[index]
+        index += 1
+        if not token.startswith("-"):
+            positional.append(token)
+            continue
+        parameter, colon, value = token[1:].lower().partition(":")
+        if any(switch.startswith(parameter) for switch in _ALIAS_SWITCHES):
+            continue
+        if not colon:
+            value = arguments[index] if index < len(arguments) else ""
+            index += 1
+        if "value".startswith(parameter):
+            return value
+        name_bound = name_bound or "name".startswith(parameter)
+    remaining = positional if name_bound else positional[1:]
+    return remaining[0] if remaining else None
 
 
 def _with_pipeline_targets(
@@ -796,6 +868,8 @@ def _map_statement(
     literals: _PowerShellLiterals | None = None,
 ) -> None:
     powershell = literals is not None
+    if literals is not None:
+        _check_function_drive(tokens, analysis, literals)
     split_argv = _env_split_argv(tokens) if analysis.strip_prefixes else None
     if split_argv is not None:
         if split_argv and depth < _MAX_NESTING:
@@ -840,6 +914,13 @@ def _map_statement(
     has_path_head = re.search(r"[\\/]", tokens[0]) is not None
     if literals is not None and name in _ARGUMENT_GATED:
         arguments = _expand_splats(name, arguments, literals, analysis)
+    if powershell and name in _ALIAS_VERBS and (alias_of := _alias_target(arguments)):
+        if "$" in alias_of:
+            analysis.unanalysable.append(f"{name} names a command that cannot be checked")
+        elif _DRIVE_SWITCH.match(alias_of):
+            _map_statement(["cd", alias_of], analysis, depth, emit_all, literals=literals)
+        elif _CD_GLUED.match(alias_of) or _command_name(alias_of) in _CD_VERBS | _POP_VERBS:
+            _map_statement([alias_of], analysis, depth, emit_all, literals=literals)
     if name in _OPAQUE_VERBS and not has_path_head:  # ``./start`` is a script, not the alias
         analysis.unanalysable.append(f"{name} runs code that cannot be analysed")
     elif powershell and name in _FOREACH_VERBS and any(map(_RISKY_METHOD.match, arguments)):
