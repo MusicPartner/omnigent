@@ -11,7 +11,9 @@ the host's shell, which is PowerShell for the agents on Windows.
 from __future__ import annotations
 
 from omnigent import _platform
-from omnigent.runtime.tool_events import PolicyToolCall, ToolCallEvent, register_dialect
+from omnigent.runtime.tool_events import PolicyToolCall, ToolCallEvent
+
+__all__ = ["WindowsShellDialect"]
 
 _COPILOT_SHELL_NAME = "shell"
 _ACP_EXECUTE_KIND = "execute"
@@ -33,7 +35,3 @@ class WindowsShellDialect:
         if copilot_shell or acp_command:
             return PolicyToolCall(_WINDOWS_SHELL_TOOL, call.arguments)
         return call
-
-
-def register() -> None:
-    register_dialect(WindowsShellDialect())

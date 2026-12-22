@@ -16,6 +16,8 @@ from omnigent.runtime.launch_contributions import (
     env_replacement,
 )
 
+__all__ = ["launch_contribution", "prepare_native_powershell_env"]
+
 logger = logging.getLogger(__name__)
 
 

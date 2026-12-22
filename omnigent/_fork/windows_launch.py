@@ -1,4 +1,9 @@
-"""Windows launcher wrappers for the sandbox and the Claude SDK executor."""
+"""Windows harness launch and shell dialect: the one place that registers them.
+
+Public API: ``prepare_native_powershell_env`` and ``launch_contribution`` in
+:mod:`omnigent.inner.windows_powershell`, and ``WindowsShellDialect`` in
+:mod:`omnigent.inner.windows_tool_dialect`. The wrappers registered here are internal.
+"""
 
 # ruff: noqa: ARG001
 
@@ -7,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.inner.windows_tool_dialect import WindowsShellDialect
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -14,6 +20,7 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
+from omnigent.runtime.tool_events import register_dialect
 
 
 def _exec_launcher(original: Any, module: Any) -> Any:
@@ -40,6 +47,46 @@ def _powershell_contribution(request: LaunchRequest) -> LaunchContribution | Non
     return windows_powershell.launch_contribution(request)
 
 
+def _copilot_write_path(original: Any, module: Any) -> Any:
+    from omnigent.inner.windows_copilot_policy import wrap_normalize_write_path
+
+    return wrap_normalize_write_path(original, module._PermissionPolicyInputError)
+
+
+def _acp_windows_path_split(original: Any, module: Any) -> Any:
+    from omnigent.native.windows_mux_shim import _ModuleProxy
+
+    def split(command: str, *args: Any, **kwargs: Any) -> list[str]:
+        from omnigent import _platform
+        from omnigent.native.shell import split_command
+
+        # POSIX-mode splitting would eat the backslashes of a Windows path.
+        if _platform.IS_WINDOWS and not args and not kwargs:
+            return split_command(command, windows=True)
+        return list(original.split(command, *args, **kwargs))
+
+    return _ModuleProxy(original, {"split": split})
+
+
+register_dialect(WindowsShellDialect())
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "_normalize_copilot_write_path",
+        _copilot_write_path,
+        "c7aa5df15076cd40",
+        "read backslashes in a Copilot write path as Windows separators",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.acp_executor",
+        "shlex",
+        _acp_windows_path_split,
+        None,
+        "split an ACP agent command without eating a Windows path's backslashes",
+    )
+)
 register_launch_contributor(
     LaunchContributor(
         "windows",
