@@ -21,9 +21,14 @@ from omnigent.harnesses.codex_native import bridge as codex_native_bridge
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    ProjectConnectionError,
 )
 from omnigent.runner import app as runner_app_mod
-from omnigent.runner.managed_connection_delivery import CODEX_PROVIDER_ID, DeliveredConnection
+from omnigent.runner.managed_connection_delivery import (
+    CODEX_KEY_ENV,
+    CODEX_PROVIDER_ID,
+    DeliveredConnection,
+)
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.spec.types import AgentSpec, ExecutorSpec
 from omnigent.stores.conversation_store import (
@@ -51,9 +56,18 @@ def codex_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 async def _launch(
-    session_id: str, snapshot: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    session_id: str,
+    snapshot: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    refusal: Exception | None = None,
+    built: list[tuple[dict[str, Any], Any]] | None = None,
 ) -> list[str | None]:
-    """Run ``_auto_create_codex_terminal`` with fakes; returns the providers sent to resume."""
+    """Run ``_auto_create_codex_terminal`` with fakes; returns the providers sent to resume.
+
+    :param refusal: Raised in place of the fetched connection.
+    :param built: Receives each app-server build: its arguments and the server.
+    """
     import omnigent.harnesses.codex_native.app_server as codex_app_mod
     import omnigent.runner.native.orchestration as orchestration_mod
 
@@ -76,15 +90,17 @@ async def _launch(
 
     async def _fetch(connection_id: str, **kwargs: Any) -> DeliveredConnection:
         del kwargs
+        if refusal is not None:
+            raise refusal
         return DeliveredConnection(
             connection_id, "https://gateway.example.com/v1/model-router", "lc-test-key"
         )
 
     def _build_server(**kwargs: Any) -> Any:
-        return SimpleNamespace(
+        server = SimpleNamespace(
             codex_path="/opt/codex/bin/codex",
             codex_cli_version=None,
-            env={},
+            env={"OPENAI_API_KEY": "host-key"},
             codex_home=kwargs["codex_home"],
             listen_url=None,
             config_overrides=[],
@@ -92,6 +108,9 @@ async def _launch(
             start=_noop,
             close=_noop,
         )
+        if built is not None:
+            built.append((kwargs, server))
+        return server
 
     providers: list[str | None] = []
 
@@ -153,6 +172,49 @@ async def test_restarted_managed_session_resumes_on_managed_provider(
 
     assert providers == [CODEX_PROVIDER_ID]
     assert _rollout_provider(session_id, thread_id) == CODEX_PROVIDER_ID
+
+
+async def test_the_key_reaches_only_the_app_servers_environment(
+    codex_runner: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del codex_runner
+    built: list[tuple[dict[str, Any], Any]] = []
+    session_id = "c3d5f7b9e1a2446dae8b6c4e2a3f5d7b"
+    thread_id = "019e96aa-0be2-7343-8d3b-6f914d6093b3"
+    snapshot = {"external_session_id": thread_id, "labels": _MANAGED_LABELS}
+
+    await _launch(session_id, snapshot, monkeypatch, built=built)
+
+    ((arguments, server),) = built
+    assert "lc-test-key" not in repr(arguments)
+    overrides = arguments["extra_config_overrides"]
+    pins = [entry for entry in overrides if entry.startswith("model_provider=")]
+    # Codex keeps the last of a repeated override.
+    assert pins[-1] == f'model_provider="{CODEX_PROVIDER_ID}"'
+    assert server.env[CODEX_KEY_ENV] == "lc-test-key"
+    assert "OPENAI_API_KEY" not in server.env
+    assert server.drop_credential_files is True
+
+
+async def test_a_launch_without_its_key_is_refused_before_an_app_server_exists(
+    codex_runner: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del codex_runner
+    built: list[tuple[dict[str, Any], Any]] = []
+    session_id = "d4e6a8c0f2b3557ebf9c7d5f3b4a6e8c"
+    thread_id = "019e96aa-0be2-7343-8d3b-6f914d6093b4"
+    snapshot = {"external_session_id": thread_id, "labels": _MANAGED_LABELS}
+
+    with pytest.raises(ProjectConnectionError, match="unreachable"):
+        await _launch(
+            session_id,
+            snapshot,
+            monkeypatch,
+            refusal=ProjectConnectionError("the server is unreachable"),
+            built=built,
+        )
+
+    assert built == []
 
 
 async def test_managed_fork_clone_is_restamped_to_managed_provider(

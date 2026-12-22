@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
+from omnigent._fork.project_connection_native import ClaudeLaunchPlan
 from omnigent._fork.project_connection_runner import (
     server_says_connections_off,
     wrap_fetch_native_launch_snapshot,
@@ -109,8 +110,7 @@ async def test_an_unrouted_snapshot_never_asks_the_server() -> None:
 @dataclasses.dataclass(frozen=True)
 class _Metadata:
     terminal_launch_args: list[str] | None
-    project_connection: str | None
-    managed_connection: str | None
+    plan: ClaudeLaunchPlan
 
 
 @pytest.mark.parametrize(("off", "routed"), [(True, False), (False, True)])
@@ -118,16 +118,20 @@ async def test_claude_metadata_without_an_envelope_follows_the_server(
     off: bool, routed: bool
 ) -> None:
     async def legacy(server_client: Any, session_id: str) -> _Metadata:
-        return _Metadata(["--settings", "/p/settings.json", "--verbose"], "claude", "c" * 32)
+        labels = {**ROUTED, "omnigent.project_connection": "claude"}
+        return _Metadata(
+            ["--settings", "/p/settings.json", "--verbose"], ClaudeLaunchPlan(session_id, labels)
+        )
 
     load = wrap_load_legacy_claude_launch_metadata(legacy, None)
     async with _client({"features": {"project_connections": not off}}) as client:
         metadata = await load(client, "s")
     if routed:
-        assert metadata.project_connection == "claude"
+        assert metadata.plan.routing["omnigent.project_connection"] == "claude"
+        assert metadata.plan.managed
         assert metadata.terminal_launch_args == ["--settings", "/p/settings.json", "--verbose"]
     else:
-        assert metadata.project_connection is None and metadata.managed_connection is None
+        assert metadata.plan.routing == {} and not metadata.plan.managed
         assert metadata.terminal_launch_args == ["--verbose"]
 
 

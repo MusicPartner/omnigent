@@ -1,9 +1,9 @@
 """What a project connection adds to a native Claude or Codex terminal launch.
 
-The runner's launch functions create one object per launch and ask it for the
-pieces a routed session needs: the model, the environment to add and to strip,
-the Codex provider and config overrides. An unrouted session gets upstream's
-values back unchanged.
+The runner's launch config (Codex) and launch metadata (Claude) each carry one plan,
+built from the session's routing labels. The launch asks it for the pieces a routed
+session needs: the model, the environment to add and to strip, the Codex provider and
+config overrides. An unrouted session gets upstream's values back unchanged.
 
 A managed connection's key is fetched once per launch and reaches only the
 harness process environment. When it cannot be fetched the launch is refused
@@ -14,12 +14,18 @@ on another credential.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import json
 import logging
+import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     _load_settings_value,
     ambient_credentials_to_strip,
@@ -39,34 +45,60 @@ from omnigent.runner.managed_connection_delivery import (
     pin_claude_settings_env,
 )
 
+if TYPE_CHECKING:
+    from omnigent.harnesses.codex_native.app_server import NativeCodexLaunch
+
 # Log calls that report a failed native terminal start with a stack.
 _START_FAILURE_LOGGERS = frozenset({"_launch_native_terminal", "_ensure_native_terminal"})
 
 
-class _RoutedLaunch(Protocol):
-    """The routing fields the runner's launch config and metadata both carry."""
+class _ConnectionLaunchPlan:
+    """The routing one native launch carries, and the connection fetched for it."""
 
-    @property
-    def project_connection(self) -> str | None: ...
-
-    @property
-    def managed_connection(self) -> str | None: ...
-
-
-class ClaudeConnectionLaunch:
-    """A native Claude launch's project connection.
-
-    :param launch_metadata: The session's launch metadata with its routing labels.
-    :param session_id: The session starting, e.g. ``"conv_abc123"``.
-    :param server_url: The Omnigent server the runner fetches the key from.
-    """
-
-    def __init__(self, launch_metadata: _RoutedLaunch, session_id: str, server_url: str) -> None:
-        self._project_connection = launch_metadata.project_connection
-        self._managed_connection = launch_metadata.managed_connection
+    def __init__(self, session_id: str = "", labels: object = None) -> None:
+        """
+        :param session_id: The session starting, e.g. ``"conv_abc123"``.
+        :param labels: The session's labels as the launch read them; without routing
+            labels the plan changes nothing.
+        """
+        stored = labels if isinstance(labels, Mapping) else {}
+        #: The session's routing labels, empty for an unrouted session.
+        self.routing: dict[str, str] = {
+            key: stored[key]
+            for key in (PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY)
+            if stored.get(key)
+        }
         self._session_id = session_id
-        self._server_url = server_url
         self._delivered: DeliveredConnection | None = None
+
+    @property
+    def managed(self) -> bool:
+        """Whether a managed connection serves this launch."""
+        return MANAGED_CONNECTION_LABEL_KEY in self.routing
+
+    @property
+    def _project_connection(self) -> str | None:
+        return self.routing.get(PROJECT_CONNECTION_LABEL_KEY)
+
+    @property
+    def _subscription(self) -> bool:
+        # A subscription connection runs on the host's own login.
+        return self._delivered is not None and self._delivered.subscription
+
+    async def _fetch(self) -> DeliveredConnection:
+        self._delivered = await fetch_managed_connection(
+            self.routing[MANAGED_CONNECTION_LABEL_KEY],
+            session_id=self._session_id,
+            server_url=os.environ.get("RUNNER_SERVER_URL", "http://localhost:6767"),
+        )
+        return self._delivered
+
+
+class ClaudeLaunchPlan(_ConnectionLaunchPlan):
+    """A native Claude launch's project connection."""
+
+    def __init__(self, session_id: str = "", labels: object = None) -> None:
+        super().__init__(session_id, labels)
         self._env: dict[str, str] = {}
         self._settings_env: dict[str, str] = {}
         self._settings_pinned = False
@@ -80,14 +112,12 @@ class ClaudeConnectionLaunch:
         :param requested: The session's pick, else the agent spec's model, or ``None``.
         :raises ProjectConnectionError: When the managed connection's key is unavailable.
         """
-        if self._managed_connection:
-            self._delivered = await fetch_managed_connection(
-                self._managed_connection, session_id=self._session_id, server_url=self._server_url
-            )
-            self._env = claude_env(self._delivered)
-            self._settings_env = claude_settings_env(self._delivered)
-            upstream_model = claude_model_for(self._delivered, requested)
-        return upstream_model
+        if not self.managed:
+            return upstream_model
+        delivered = await self._fetch()
+        self._env = claude_env(delivered)
+        self._settings_env = claude_settings_env(delivered)
+        return claude_model_for(delivered, requested)
 
     def pin_settings(self, claude_args: list[str]) -> list[str]:
         """The augmented launch args, with a routed launch's settings in Omnigent's file.
@@ -116,11 +146,6 @@ class ClaudeConnectionLaunch:
         pin_claude_settings_env(claude_args, self._settings_env)
         return claude_args
 
-    @property
-    def _subscription(self) -> bool:
-        # A subscription connection runs on the host's own Claude login.
-        return self._delivered is not None and self._delivered.subscription
-
     def env_unset(self, upstream: list[str]) -> list[str]:
         """*upstream* plus the family's ambient credentials the connection replaces.
 
@@ -148,7 +173,7 @@ class ClaudeConnectionLaunch:
         :param bridge_dir: The session's bridge directory.
         :raises RuntimeError: When a routed launch skipped :meth:`pin_settings`.
         """
-        if (self._project_connection or self._managed_connection) and not self._settings_pinned:
+        if self.routing and not self._settings_pinned:
             # Fail closed: without the pin a settings file could redirect the managed key.
             raise RuntimeError("A routed Claude launch must call pin_settings on its args.")
         isolated = split_routing_label(self._project_connection) == ("claude", True)
@@ -174,30 +199,21 @@ def _keep_last_settings(claude_args: list[str]) -> list[str]:
     return [arg for position, arg in enumerate(claude_args) if position not in dropped]
 
 
-class CodexConnectionLaunch:
-    """A native Codex launch's project connection.
+class CodexLaunchPlan(_ConnectionLaunchPlan):
+    """A native Codex launch's project connection."""
 
-    :param launch_config: The session's launch config with its routing labels.
-    :param session_id: The session starting, e.g. ``"conv_abc123"``.
-    :param server_url: The Omnigent server the runner fetches the key from.
-    """
+    def routed(self, launch: NativeCodexLaunch) -> NativeCodexLaunch:
+        """*launch* naming the managed provider first, so rollouts and resumes use it.
 
-    def __init__(self, launch_config: _RoutedLaunch, session_id: str, server_url: str) -> None:
-        self._project_connection = launch_config.project_connection
-        self._managed_connection = launch_config.managed_connection
-        self._session_id = session_id
-        self._server_url = server_url
-        self._delivered: DeliveredConnection | None = None
+        Codex refuses a provider change on resume, and the managed provider's overrides
+        replace the login's own pin, so a managed session always names the managed one.
 
-    @property
-    def provider(self) -> str | None:
-        """The provider id a managed session's rollouts and resumes name, else ``None``.
-
-        A managed connection's provider override follows the login's pin, and Codex
-        refuses a provider change on resume, so a managed session always names the
-        managed provider. ``None`` leaves the choice to the resolved launch.
+        :param launch: The launch upstream resolved, returned when unmanaged.
         """
-        return CODEX_PROVIDER_ID if self._managed_connection else None
+        if not self.managed:
+            return launch
+        pin = f"model_provider={json.dumps(CODEX_PROVIDER_ID)}"
+        return dataclasses.replace(launch, config_overrides=[pin, *launch.config_overrides])
 
     async def restamp_clone(self, rollout: Path | None) -> None:
         """Name the managed provider in a rollout cloned from the fork's source.
@@ -206,7 +222,7 @@ class CodexConnectionLaunch:
 
         :param rollout: The cloned rollout, or ``None`` when nothing was cloned.
         """
-        if rollout is None or not self._managed_connection:
+        if rollout is None or not self.managed:
             return
         from omnigent.harnesses.codex_native.app_server import (
             _restamp_codex_rollout_model_provider,
@@ -223,12 +239,9 @@ class CodexConnectionLaunch:
         :param model_pick: The session's chosen model, or ``None``.
         :raises ProjectConnectionError: When the managed connection's key is unavailable.
         """
-        if not self._managed_connection:
+        if not self.managed:
             return []
-        self._delivered = await fetch_managed_connection(
-            self._managed_connection, session_id=self._session_id, server_url=self._server_url
-        )
-        return codex_config_overrides(self._delivered, model_pick=model_pick)
+        return codex_config_overrides(await self._fetch(), model_pick=model_pick)
 
     def apply_env(self, app_server: Any) -> None:
         """Strip the family's ambient credentials from the app-server and add the key.
@@ -237,10 +250,10 @@ class CodexConnectionLaunch:
         """
         for name in ambient_credentials_to_strip(self._project_connection):
             app_server.env.pop(name, None)
-        subscription = self._delivered is not None and self._delivered.subscription
         # A connection on own login needs the Codex login the isolated home links to.
         app_server.drop_credential_files = (
-            split_routing_label(self._project_connection) == ("codex", True) and not subscription
+            split_routing_label(self._project_connection) == ("codex", True)
+            and not self._subscription
         )
         if self._delivered is not None:
             app_server.env.update(codex_env(self._delivered))

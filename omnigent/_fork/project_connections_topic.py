@@ -171,7 +171,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_load_legacy_claude_launch_metadata",
         _load_legacy_claude_launch_metadata,
-        "d30b010c81814fad",
+        "bec32e70f0af6549",
         "a snapshot read ignores routing the server reports off",
     )
 )

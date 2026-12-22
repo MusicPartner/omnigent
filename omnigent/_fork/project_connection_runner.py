@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 from omnigent._fork.project_connection_launch import is_routed, without_routing
-from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY, PROJECT_CONNECTION_LABEL_KEY
+from omnigent._fork.project_connection_native import ClaudeLaunchPlan
 from omnigent.util.http_retry import wait_out_rate_limits
 
 _logger = logging.getLogger(__name__)
@@ -72,23 +72,13 @@ def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     async def load(server_client: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
         metadata = await original(server_client, session_id, *args, **kwargs)
-        routing = {
-            key: value
-            for key, value in {
-                PROJECT_CONNECTION_LABEL_KEY: metadata.project_connection,
-                MANAGED_CONNECTION_LABEL_KEY: metadata.managed_connection,
-            }.items()
-            if value
-        }
+        routing = metadata.plan.routing
         if not routing or not await server_says_connections_off(server_client):
             return metadata
         _, stripped = without_routing(routing, metadata.terminal_launch_args)
         _logger.info("project connections are off on the server; launching without routing")
         return dataclasses.replace(
-            metadata,
-            project_connection=None,
-            managed_connection=None,
-            terminal_launch_args=stripped,
+            metadata, plan=ClaudeLaunchPlan(session_id), terminal_launch_args=stripped
         )
 
     return load

@@ -12,13 +12,19 @@ from typing import Any
 import pytest
 
 from omnigent._fork import project_connection_native
-from omnigent._fork.project_connection_native import (
-    ClaudeConnectionLaunch,
-    CodexConnectionLaunch,
-)
+from omnigent._fork.project_connection_native import ClaudeLaunchPlan, CodexLaunchPlan
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.harnesses.claude_native import bridge
-from omnigent.project_connections import ProjectConnectionError
+from omnigent.harnesses.codex_native.app_server import (
+    NativeCodexLaunch,
+    codex_session_meta_model_provider,
+    native_codex_launch_pins_model_provider,
+)
+from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
+    ProjectConnectionError,
+)
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     CODEX_PROVIDER_ID,
@@ -33,8 +39,9 @@ _MODELS = (
 )
 
 
-def _routing(project: str | None, managed: str | None) -> Any:
-    return SimpleNamespace(project_connection=project, managed_connection=managed)
+def _labels(project: str, managed: str | None = None) -> dict[str, str]:
+    labels = {PROJECT_CONNECTION_LABEL_KEY: project, "team": "a"}
+    return labels if managed is None else {**labels, MANAGED_CONNECTION_LABEL_KEY: managed}
 
 
 def _empty_settings(tmp_path: Path) -> Path:
@@ -62,6 +69,7 @@ def fetched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         )
 
     monkeypatch.setattr(project_connection_native, "fetch_managed_connection", fetch)
+    monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example")
     return calls
 
 
@@ -93,7 +101,7 @@ def _project_settings(tmp_path: Path) -> Path:
 
 
 async def test_an_unrouted_claude_launch_keeps_upstreams_values(fetched: list[str]) -> None:
-    launch = ClaudeConnectionLaunch(_routing(None, None), "conv_1", "http://server.example")
+    launch = ClaudeLaunchPlan("conv_1", {"team": "a"})
 
     assert await launch.launch_model("opus", "picked") == "opus"
     assert launch.env_unset(["CLAUDECODE"]) == ["CLAUDECODE"]
@@ -110,9 +118,7 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
         "claude_config_dir_env",
         lambda bridge_dir: {"CLAUDE_CONFIG_DIR": str(bridge_dir / "config")},
     )
-    launch = ClaudeConnectionLaunch(
-        _routing("claude+isolated", "conn-1"), "conv_1", "http://server.example"
-    )
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude+isolated", "conn-1"))
 
     for requested, expected in (
         ("anthropic:claude-opus-5", "anthropic:claude-opus-5"),
@@ -136,9 +142,7 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
 async def test_a_routed_launch_folds_its_settings_into_omnigents_and_pins_the_endpoint(
     fetched: list[str], tmp_path: Path, bridge_dir: Path
 ) -> None:
-    launch = ClaudeConnectionLaunch(
-        _routing("claude", "conn-1"), "conv_1", "http://server.example"
-    )
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
     await launch.launch_model(None, None)
     project = _project_settings(tmp_path)
     augmented = bridge.augment_claude_args(("--settings", str(project)), bridge_dir=bridge_dir)
@@ -165,7 +169,7 @@ def _fail_write(path: Path, payload: object) -> None:
 async def test_a_routed_launch_refuses_settings_it_cannot_merge(
     fault: str, tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    launch = ClaudeConnectionLaunch(_routing("claude", None), "conv_1", "http://server.example")
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude"))
     project = (
         tmp_path / "missing.json" if fault == "project-file-missing" else _empty_settings(tmp_path)
     )
@@ -180,9 +184,7 @@ async def test_a_routed_launch_refuses_settings_it_cannot_merge(
 
 
 async def test_a_routed_launch_without_the_pin_gets_no_terminal_env(fetched: list[str]) -> None:
-    launch = ClaudeConnectionLaunch(
-        _routing("claude", "conn-1"), "conv_1", "http://server.example"
-    )
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
     await launch.launch_model(None, None)
 
     with pytest.raises(RuntimeError, match="pin_settings"):
@@ -258,9 +260,7 @@ async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settin
 async def test_a_subscription_claude_launch_keeps_the_hosts_login(
     fetched: list[str], tmp_path: Path
 ) -> None:
-    launch = ClaudeConnectionLaunch(
-        _routing("claude+isolated", "own-login"), "conv_1", "http://server.example"
-    )
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude+isolated", "own-login"))
     await launch.launch_model(None, None)
     launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
 
@@ -271,10 +271,11 @@ async def test_a_subscription_claude_launch_keeps_the_hosts_login(
 
 
 async def test_an_unrouted_codex_launch_keeps_upstreams_values(fetched: list[str]) -> None:
-    launch = CodexConnectionLaunch(_routing(None, None), "conv_1", "http://server.example")
+    launch = CodexLaunchPlan("conv_1", {"team": "a"})
     server = SimpleNamespace(env={"OPENAI_API_KEY": "mine"}, drop_credential_files=False)
 
-    assert launch.provider is None
+    resolved = NativeCodexLaunch([], None, None, "login")
+    assert launch.routed(resolved) is resolved
     assert await launch.config_overrides("gpt-pick") == []
     launch.apply_env(server)
     assert server.env == {"OPENAI_API_KEY": "mine"} and server.drop_credential_files is False
@@ -285,12 +286,9 @@ async def test_an_unrouted_codex_launch_keeps_upstreams_values(fetched: list[str
 async def test_a_managed_codex_launch_gets_the_key_only_in_its_environment(
     fetched: list[str], connection: str, drops_login: bool
 ) -> None:
-    launch = CodexConnectionLaunch(
-        _routing("codex+isolated", connection), "conv_1", "http://server.example"
-    )
+    launch = CodexLaunchPlan("conv_1", _labels("codex+isolated", connection))
     server = SimpleNamespace(env={"OPENAI_API_KEY": "mine", "KEEP": "1"})
 
-    assert launch.provider == CODEX_PROVIDER_ID
     prefix = "" if not drops_login else "openai:"
     for requested, expected in (
         (None, f"{prefix}gpt-5"),
@@ -308,6 +306,34 @@ async def test_a_managed_codex_launch_gets_the_key_only_in_its_environment(
     assert fetched == [connection] * 3
 
 
+@pytest.mark.parametrize(
+    "resolved",
+    [
+        NativeCodexLaunch([], None, None, "login"),
+        NativeCodexLaunch(['model_provider="login"', "a=1"], "gpt-pick", None, "pinned"),
+        NativeCodexLaunch([], None, "team-profile", "profile"),
+    ],
+    ids=["own-login", "pinned-login", "profile"],
+)
+def test_a_managed_codex_launch_records_and_resumes_on_the_managed_provider(
+    resolved: NativeCodexLaunch,
+) -> None:
+    routed = CodexLaunchPlan("conv_1", _labels("codex", "conn-1")).routed(resolved)
+
+    assert codex_session_meta_model_provider(routed) == CODEX_PROVIDER_ID
+    assert native_codex_launch_pins_model_provider(routed)
+    # The rest of what upstream resolved stays.
+    assert routed.config_overrides[1:] == resolved.config_overrides
+    assert (routed.model, routed.profile) == (resolved.model, resolved.profile)
+
+
+async def test_a_launch_plan_never_prints_the_key(fetched: list[str]) -> None:
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
+    await launch.launch_model(None, None)
+
+    assert "key-1" not in f"{launch!r}{launch}"
+
+
 async def test_a_codex_clone_is_restamped_only_for_a_managed_connection(
     tmp_path: Path,
 ) -> None:
@@ -319,9 +345,9 @@ async def test_a_codex_clone_is_restamped_only_for_a_managed_connection(
         first = rollout.read_text(encoding="utf-8").splitlines()[0]
         return str(json.loads(first)["payload"]["model_provider"])
 
-    await CodexConnectionLaunch(_routing("codex", None), "conv_1", "u").restamp_clone(rollout)
+    await CodexLaunchPlan("conv_1", _labels("codex")).restamp_clone(rollout)
     assert provider() == "openai"
-    managed = CodexConnectionLaunch(_routing("codex", "conn-1"), "conv_1", "u")
+    managed = CodexLaunchPlan("conv_1", _labels("codex", "conn-1"))
     await managed.restamp_clone(None)
     await managed.restamp_clone(rollout)
     assert provider() == CODEX_PROVIDER_ID
