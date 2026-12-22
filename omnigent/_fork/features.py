@@ -324,6 +324,14 @@ FEATURES: tuple[ForkFeature, ...] = (
         ),
     ),
     ForkFeature(
+        id="claude_usage",
+        title="Claude usage settings",
+        upstream_pr=True,
+        topics=_topics("claude_usage"),
+        paths=("omnigent/_fork/claude_usage.py",),
+        depends=("central_settings",),
+    ),
+    ForkFeature(
         id="upstream_fixes",
         title="Small platform-neutral fixes",
         upstream_pr=True,
@@ -334,12 +342,10 @@ FEATURES: tuple[ForkFeature, ...] = (
             "pii_categories",
             "loop_guard_polling",
             "claude_resume_transcript",
-            "claude_usage",
         ),
         paths=(
             "omnigent/_fork/claude_native_turn_end.py",
             "omnigent/_fork/claude_resume_transcript.py",
-            "omnigent/_fork/claude_usage.py",
             "omnigent/_fork/loop_guard_polling.py",
             "omnigent/_fork/pii_categories.py",
             "omnigent/_fork/process_logging_quiet_http.py",
