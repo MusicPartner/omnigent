@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from omnigent import cli_config
-from omnigent.onboarding import copilot_auth
+from omnigent.onboarding import copilot_auth, copilot_sdk_distribution
 
 
 def _stub_installed_distributions(monkeypatch: pytest.MonkeyPatch, present: set[str]) -> None:
@@ -13,10 +13,10 @@ def _stub_installed_distributions(monkeypatch: pytest.MonkeyPatch, present: set[
 
     def _version(name: str) -> str:
         if name not in present:
-            raise copilot_auth.importlib.metadata.PackageNotFoundError(name)
+            raise copilot_sdk_distribution.importlib.metadata.PackageNotFoundError(name)
         return "2.0.0"
 
-    monkeypatch.setattr(copilot_auth.importlib.metadata, "version", _version)
+    monkeypatch.setattr(copilot_sdk_distribution.importlib.metadata, "version", _version)
 
 
 @pytest.mark.parametrize(
@@ -34,7 +34,7 @@ def test_copilot_legacy_sdk_installed_detects_the_legacy_distribution(
 ) -> None:
     """The legacy distribution is reported whether or not SDK 2 sits beside it."""
     _stub_installed_distributions(monkeypatch, present)
-    assert copilot_auth.copilot_legacy_sdk_installed() is expected
+    assert copilot_sdk_distribution.copilot_legacy_sdk_installed() is expected
 
 
 def test_setup_prompt_names_the_uninstall_and_offers_no_install(

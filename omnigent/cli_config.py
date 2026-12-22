@@ -4029,16 +4029,13 @@ def _run_configure_harnesses_interactive() -> None:
     from omnigent.onboarding.configure_models import family_label
     from omnigent.onboarding.copilot_auth import (
         COPILOT_EXTRA,
-        COPILOT_LEGACY_DISTRIBUTION,
         COPILOT_TOKEN_ENV_VARS,
         copilot_databricks_provider_for_default_model,
-        copilot_github_host,
         copilot_github_token_configured,
-        copilot_legacy_sdk_installed,
         copilot_sdk_installed,
         copilot_selected_provider,
     )
-    from omnigent.onboarding.copilot_cli_login import copilot_login_credential
+    from omnigent.onboarding.copilot_cli_login import copilot_setup_row
     from omnigent.onboarding.cursor_auth import cursor_api_key_configured
     from omnigent.onboarding.extra_install import extra_install_display
     from omnigent.onboarding.goose_auth import goose_config_summary
@@ -4549,16 +4546,18 @@ def _run_configure_harnesses_interactive() -> None:
             os.environ.get(v) for v in COPILOT_TOKEN_ENV_VARS
         ):
             rows.append((COPILOT_KEY, "Copilot", "GitHub token", "ready", ""))
+        elif copilot_row := copilot_setup_row(config):
+            rows.append(copilot_row)
         elif not copilot_sdk_installed():
-            # A leftover legacy package makes the extra install a no-op, so say what to remove.
-            hint = (
-                f"Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}`, then reinstall"
-                if copilot_legacy_sdk_installed()
-                else _install_hint(extra_install_display(COPILOT_EXTRA))
+            rows.append(
+                (
+                    COPILOT_KEY,
+                    "Copilot",
+                    "Not installed",
+                    "missing",
+                    _install_hint(extra_install_display(COPILOT_EXTRA)),
+                ),
             )
-            rows.append((COPILOT_KEY, "Copilot", "Not installed", "missing", hint))
-        elif login_credential := copilot_login_credential(copilot_github_host(config)):
-            rows.append((COPILOT_KEY, "Copilot", login_credential, "ready", ""))
         else:
             rows.append(
                 (

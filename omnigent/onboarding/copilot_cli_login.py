@@ -80,6 +80,31 @@ def copilot_login_credential(host: str | None = None) -> str | None:
     return None
 
 
+def copilot_setup_row(config: dict[str, object]) -> tuple[str, str, str, str, str] | None:
+    """The setup overview row for a leftover SDK 1.x or a CLI login; ``None`` for any other state.
+
+    :param config: The loaded global config.
+    :returns: ``(key, name, status, state, description)``.
+    """
+    from omnigent.onboarding.copilot_auth import copilot_github_host, copilot_sdk_installed
+    from omnigent.onboarding.copilot_sdk_distribution import (
+        COPILOT_LEGACY_DISTRIBUTION,
+        copilot_legacy_sdk_installed,
+    )
+    from omnigent.onboarding.harness_install import COPILOT_KEY
+
+    if not copilot_sdk_installed():
+        if not copilot_legacy_sdk_installed():
+            return None
+        # A leftover legacy package makes the extra install a no-op, so say what to remove.
+        hint = f"Run `pip uninstall {COPILOT_LEGACY_DISTRIBUTION}`, then reinstall"
+        return (COPILOT_KEY, "Copilot", "Not installed", "missing", hint)
+    login_credential = copilot_login_credential(copilot_github_host(config))
+    if login_credential is None:
+        return None
+    return (COPILOT_KEY, "Copilot", login_credential, "ready", "")
+
+
 def _configured_host() -> str | None:
     from omnigent.onboarding.copilot_auth import copilot_github_host
 

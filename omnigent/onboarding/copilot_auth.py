@@ -35,10 +35,6 @@ import importlib.util
 import subprocess
 
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.onboarding.copilot_sdk_distribution import (  # noqa: F401 - for the setup picker
-    COPILOT_LEGACY_DISTRIBUTION,
-    copilot_legacy_sdk_installed,
-)
 from omnigent.onboarding.extra_install import extra_install_command
 from omnigent.onboarding.provider_config import (
     ANTHROPIC_FAMILY,
