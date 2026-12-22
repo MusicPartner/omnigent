@@ -16,13 +16,15 @@ generated provider block in its ``-c`` overrides.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import os
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.secret_env import remove_env_names, set_env_values
 from omnigent.project_connections import ambient_credentials_to_strip
 
@@ -146,8 +148,26 @@ def wrap_claude_settings_payload(original: Callable[..., str | None]) -> Callabl
     return payload
 
 
+def _on_worker_model(run_turn: Callable[..., AsyncIterator[Any]]) -> Callable[..., Any]:
+    """Run every turn on the model the worker was started with.
+
+    That one has the connection's name. A turn repeats the session's pick as it was typed,
+    and the runner starts a new worker when a pick means another model.
+    """
+
+    @functools.wraps(run_turn)
+    def run(
+        messages: Any, tools: Any, system_prompt: str, config: ExecutorConfig | None = None
+    ) -> AsyncIterator[Any]:
+        if config is not None:
+            config = dataclasses.replace(config, model=None)
+        return run_turn(messages, tools, system_prompt, config)
+
+    return run
+
+
 def wrap_build_codex_executor(original: Callable[[], Any]) -> Callable[[], Any]:
-    """Give a routed Codex SDK session its connection's key and provider."""
+    """Give a routed Codex SDK session its connection's key, provider and model name."""
 
     @functools.wraps(original)
     def build() -> Any:
@@ -156,6 +176,7 @@ def wrap_build_codex_executor(original: Callable[[], Any]) -> Callable[[], Any]:
         if handoff is not None:
             _apply(executor._env, handoff)
             executor._codex_config_overrides.extend(handoff.config_overrides)
+            executor.run_turn = _on_worker_model(executor.run_turn)
         return executor
 
     return build

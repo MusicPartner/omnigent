@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import os
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,8 +16,14 @@ import yaml
 
 from omnigent._fork.copilot_routes import route_model
 from omnigent.errors import OmnigentError
+from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.inner.copilot_provider import KEY_ENV, PROVIDER_ENV, provider_from_env
-from omnigent.inner.sdk_connection_handoff import HANDOFF_ENV, take_handoff
+from omnigent.inner.executor import ExecutorConfig, TurnComplete
+from omnigent.inner.sdk_connection_handoff import (
+    HANDOFF_ENV,
+    take_handoff,
+    wrap_build_codex_executor,
+)
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -220,6 +227,52 @@ async def test_a_codex_sdk_session_gets_the_provider_block_and_a_served_model() 
         assert env["HARNESS_CODEX_MODEL"] == expected
         assert f'model="{expected}"' in taken.config_overrides
         assert any('wire_api="responses"' in override for override in taken.config_overrides)
+
+
+@pytest.mark.parametrize(
+    ("auth_mode", "served"),
+    [("virtual_key", "openai:gpt-5-mini"), ("subscription_passthrough", "gpt-5-mini")],
+)
+async def test_a_codex_sdk_turn_asks_for_the_connections_name_of_the_picked_model(
+    auth_mode: str, served: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivered = replace(
+        SDK_DELIVERED,
+        auth_mode=auth_mode,
+        openai_base_url="https://gateway.example.com/openai",
+    )
+    route_session("s1", "codex", CID, delivered)
+
+    async def requested_model(pick: str | None, turn_pick: str | None) -> str | None:
+        """The model of a turn with *turn_pick* in a worker that was started for *pick*."""
+        spawn_env = {"HARNESS_CODEX_MODEL": pick} if pick else {}
+        environ = harness_env("s1", "codex", spawn_env)
+        monkeypatch.setattr(os, "environ", {**os.environ, **environ})
+        asked: list[str | None] = []
+
+        async def run_turn(*, model: str | None, **_kwargs: Any) -> AsyncIterator[Any]:
+            asked.append(model)
+            yield TurnComplete(response="done")
+
+        build = wrap_build_codex_executor(
+            lambda: CodexExecutor(
+                codex_path="codex",
+                model=os.environ["HARNESS_CODEX_MODEL"],
+                app_session_factory=lambda **_kwargs: SimpleNamespace(run_turn=run_turn),
+            )
+        )
+        messages = [{"role": "user", "content": "hi", "session_id": "s1"}]
+        config = ExecutorConfig(model=turn_pick)
+        async for _event in build().run_turn(messages, [], "", config):
+            pass
+        return asked[0]
+
+    # The first turn on a pick, then a switch: the runner starts a new worker for each model.
+    for pick in ("gpt-5-mini", "openai:gpt-5-mini"):
+        assert await requested_model(pick, pick) == served
+    # The pick names the model the worker already runs, so the runner keeps the worker.
+    assert await requested_model(None, "openai:gpt-5") == "gpt-5"
+    assert await requested_model(None, None) == "gpt-5"
 
 
 async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None:

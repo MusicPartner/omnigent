@@ -94,6 +94,7 @@ def test_the_codex_wrapper_gives_the_executor_its_key_and_provider(
     executor = SimpleNamespace(
         _env={"OPENAI_BASE_URL": "https://other.example.com", "OPENAI_API_KEY": "ambient"},
         _codex_config_overrides=["features.x=false"],
+        run_turn=lambda *args: args,
     )
 
     assert handoff.wrap_build_codex_executor(lambda: executor)() is executor
