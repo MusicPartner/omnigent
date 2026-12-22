@@ -10,6 +10,7 @@ from omnigent.gateway_models import (
     match_offered_model,
     model_families,
     models_for_family,
+    offered_claude_name,
     suited_harnesses,
     vendor_family,
     wire_api_for,
@@ -129,6 +130,35 @@ def test_match_offered_model_finds_the_entry_a_session_names(
 ) -> None:
     picked = match_offered_model(_CLAUDE_OFFERED, requested)
     assert (picked["id"] if picked else None) == expected
+
+
+_CLAUDE_MARKED = [
+    *_CLAUDE_OFFERED,
+    {"id": "anthropic:claude-opus-4-1[1m]", "anthropic_id": "claude-opus-4-1[1m]"},
+]
+
+
+@pytest.mark.parametrize(
+    ("offered", "requested", "expected"),
+    [
+        (_CLAUDE_OFFERED, "opus[1m]", "claude-opus-5-5[1m]"),
+        (_CLAUDE_OFFERED, "claude-opus-5-5[1m]", "claude-opus-5-5[1m]"),
+        (_CLAUDE_OFFERED, "anthropic:claude-opus-5-5[1m]", "claude-opus-5-5[1m]"),
+        (_CLAUDE_OFFERED, "opus", "claude-opus-5-5"),
+        (_CLAUDE_OFFERED, "fable[1m]", None),
+        (_CLAUDE_OFFERED, None, None),
+        # An entry listed with the marker wins, and gets no second one.
+        (_CLAUDE_MARKED, "opus[1m]", "claude-opus-4-1[1m]"),
+        (_CLAUDE_MARKED, "claude-opus-4-1[1M]", "claude-opus-4-1[1m]"),
+        (_CLAUDE_MARKED, "claude-opus-5-5[1m]", "claude-opus-5-5[1m]"),
+        (_CLAUDE_MARKED, "claude-opus-4-1", "claude-opus-4-1"),
+        ([{"id": "team/claude-opus-5-5"}], "opus[1m]", "team/claude-opus-5-5[1m]"),
+    ],
+)
+def test_a_claude_name_keeps_the_context_marker_a_session_asks_for(
+    offered: list[dict[str, object]], requested: str | None, expected: str | None
+) -> None:
+    assert offered_claude_name(offered, requested) == expected
 
 
 def test_a_claude_alias_prefers_the_family_default_over_the_newest() -> None:

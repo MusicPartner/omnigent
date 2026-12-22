@@ -48,9 +48,11 @@ from omnigent.gateway_models import (
     PASSTHROUGH_KEY_HEADER,
     PASSTHROUGH_KEY_MISSING,
     backing_name,
+    claude_name,
     default_model_for,
     match_offered_model,
     models_for_family,
+    offered_claude_name,
     vendor_family,
     wire_api_for,
 )
@@ -300,21 +302,17 @@ def _header_pairs(raw: object) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _claude_name(model: Mapping[str, Any]) -> str:
-    return str(model.get("anthropic_id") or model["id"])
-
-
 def _model_id(connection: DeliveredConnection) -> str | None:
     model = connection.default_model("claude")
-    return _claude_name(model) if model else None
+    return claude_name(model) if model else None
 
 
 def claude_model_for(connection: DeliveredConnection, requested: str | None) -> str | None:
     """Resolve a listed Claude alias, pass through an unlisted id, or use the default."""
     if not requested or not requested.strip():
         return _model_id(connection)
-    picked = match_offered_model(models_for_family(connection.models, "claude"), requested)
-    return _claude_name(picked) if picked else requested
+    offered = models_for_family(connection.models, "claude")
+    return offered_claude_name(offered, requested) or requested
 
 
 def claude_custom_headers(connection: DeliveredConnection) -> str:

@@ -277,12 +277,18 @@ def test_a_claude_alias_runs_that_family_not_the_connection_default() -> None:
     )
     assert claude_model_for(connection, "opus") == "claude-opus-5-5"
     assert claude_model_for(connection, "fable") == "fable"
+    # Claude Code reads the context marker itself, so it stays on the connection's name.
+    for requested in ("opus[1m]", "claude-opus-5-5[1m]", "anthropic:claude-opus-5-5[1m]"):
+        assert claude_model_for(connection, requested) == "claude-opus-5-5[1m]"
+    assert claude_model_for(connection, "fable[1m]") == "fable[1m]"
 
 
 def test_a_bare_codex_model_name_picks_the_offered_entry() -> None:
     connection = _connection(({"id": "openai:gpt-6-luna"}, {"id": "openai:gpt-6-astra"}))
     assert codex_model_entry(connection, "gpt-6-astra") == {"id": "openai:gpt-6-astra"}
     assert codex_model_entry(connection, "gpt-9") == {"id": "gpt-9"}
+    # Only Claude Code has a context marker.
+    assert codex_model_entry(connection, "gpt-6-astra[1m]") == {"id": "gpt-6-astra[1m]"}
 
 
 def test_a_connection_without_models_for_the_family_keeps_the_requested_model() -> None:
