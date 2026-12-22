@@ -269,8 +269,9 @@ def _conflict(explicit: str, *, enforced: bool) -> ProjectConnectionError:
 
 
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
-    """The connection handoff for a routed session's harness spawn; ``None`` when unrouted,
-    or when other model access is named and the project does not enforce its connection.
+    """The connection handoff for a routed session's harness spawn; ``None`` when unrouted.
+
+    Other model access that is named drops the route of a connection the project does not enforce.
 
     Only the host operator's proxy and CA settings may reach a managed session.
 
@@ -298,7 +299,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             request.session_id,
             explicit,
         )
-        return None
+        return LaunchContribution(drops_route=True)
     if managed.delivered is None:
         raise ProjectConnectionError(route.refusal or _NOT_FETCHED)
     if explicit is not None:

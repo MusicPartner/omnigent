@@ -23,15 +23,19 @@ from omnigent.harnesses.claude_native import bridge
 from omnigent.harnesses.claude_native import main as claude_main
 from omnigent.host import connect
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
-from omnigent.model_routes import PreparedRoute
 from omnigent.onboarding import ambient, harness_install
+from omnigent.runner import app as runner_app
+from omnigent.runner.managed_connection_delivery import DeliveredConnection
 from omnigent.runtime.harnesses.process_manager import _build_harness_spawn_env
 from omnigent.runtime.launch_contributions import (
     LaunchRequest,
     LaunchStage,
     wrap_build_spawn_env,
 )
+from omnigent.spec.types import AgentSpec, ExecutorSpec, ProviderAuth
+from tests._helpers.managed_route import forget_sessions, route_session
 from tests._helpers.mcp_disabled_servers import isolate_claude_settings
+from tests._helpers.providers import isolate_provider_resolution
 from tests.inner.test_claude_sdk_executor import _turn_options
 
 LABEL = "omnigent"
@@ -445,21 +449,52 @@ def test_the_label_is_dropped_without_a_subscription_login(
 
 
 @pytest.mark.parametrize(
-    ("own_login", "expected"),
-    [(False, {LABEL_SETTING: ""}), (True, {CLAUDE_WINDOW_ENV: "400000"})],
-    ids=["connection-key", "own-login"],
+    ("auth_mode", "agent_provider", "refusal"),
+    [
+        ("virtual_key", None, "a managed connection\x27s key"),
+        ("subscription_passthrough", None, None),
+        # Model access the agent names replaces a connection the project does not enforce.
+        ("virtual_key", "own-login", None),
+        ("virtual_key", "team", "a gateway\x27s own credential"),
+        ("subscription_passthrough", "team", "a gateway\x27s own credential"),
+    ],
 )
-def test_the_label_on_a_managed_connection_needs_the_person_s_own_login(
-    own_login: bool, expected: dict[str, str], monkeypatch: pytest.MonkeyPatch
+def test_the_label_follows_the_login_a_session_of_a_managed_connection_runs_on(
+    auth_mode: str,
+    agent_provider: str | None,
+    refusal: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    team = {"base_url": "https://team.example.com/v1", "api_key": "secret"}
+    providers = {
+        "own-login": {"kind": "subscription", "cli": "claude"},
+        "team": {"kind": "gateway", "anthropic": {**team, "models": {"default": "team-claude"}}},
+    }
+    config_home = isolate_provider_resolution(monkeypatch, tmp_path / "config")
+    (config_home / "config.yaml").write_text(json.dumps({"providers": providers}))
     monkeypatch.setenv(LABEL_SETTING, LABEL)
-    route = PreparedRoute("managed-connection", "claude", own_login=own_login)
-    request = LaunchRequest(
-        LaunchStage.WORKER_SPAWN, "claude-sdk", "claude-sdk", "s1", {}, route=route
+    connection = DeliveredConnection(
+        "c1", "https://gateway.example.com/v1", "secret", (), auth_mode=auth_mode, enforced=False
     )
-    contribution = claude_usage.launch_contribution(request)
-    assert contribution is not None
-    assert contribution.env == expected
+    executor = ExecutorSpec(
+        type="omnigent",
+        config={"harness": "claude-sdk"},
+        auth=ProviderAuth(agent_provider) if agent_provider else None,
+    )
+    spec = AgentSpec(spec_version=1, name="agent", instructions="Help.", executor=executor)
+    route_session("s1", "claude", "c1", connection)
+    try:
+        built = runner_app._build_spawn_env_from_spec(spec, "claude-sdk", session_id="s1")
+    finally:
+        forget_sessions()
+    env = _build_harness_spawn_env(built)
+    if refusal is None:
+        assert env[CLAUDE_WINDOW_ENV] == "400000"
+        assert _sent_label(env, monkeypatch) == LABEL
+    else:
+        _assert_dropped(env, refusal, monkeypatch, caplog)
 
 
 @pytest.mark.parametrize("label", ["cli", "claude-vscode", "claude-desktop", " CLI "])
