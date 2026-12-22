@@ -36,7 +36,8 @@ async def resolve_managed_connection(
     harness keeps the person's own login); any other family gets the inference API
     key. When the family's key is not stored the reply is ``{"connected": False,
     "problem": "passthrough_key_missing" | "connection_key_missing", ...}`` and the
-    runner refuses the session: one key never stands in for the other.
+    runner refuses the session: one key never stands in for the other. Both replies say
+    whether the project enforces the connection.
 
     :param user_id: The session owner the launch token resolved to.
     :param store: The connection service.
@@ -47,13 +48,14 @@ async def resolve_managed_connection(
     if not connection_id or not session_id or not host_id:
         return None
 
-    if not await asyncio.to_thread(
-        store.session_binds,
+    binding = await asyncio.to_thread(
+        store.session_binding,
         connection_id,
         session_id=session_id,
         host_id=host_id,
         user_id=user_id,
-    ):
+    )
+    if binding is None:
         return None
 
     def read() -> dict[str, Any] | None:
@@ -64,7 +66,12 @@ async def resolve_managed_connection(
         family = store.session_family(session_id)
         found = secrets.family_key(family)
         if found.key is None:
-            return {"connected": False, "problem": found.problem, "family": family}
+            return {
+                "connected": False,
+                "problem": found.problem,
+                "family": family,
+                "enforced": binding.enforce,
+            }
         payload: dict[str, Any] = {
             "connection": connection.id,
             "base_url": connection.base_url,
@@ -78,6 +85,7 @@ async def resolve_managed_connection(
             "api_key": found.key,
             # Passthrough: the key only names the person; the harness keeps its own login.
             "auth_mode": AUTH_SUBSCRIPTION if found.passthrough else AUTH_VIRTUAL_KEY,
+            "enforced": binding.enforce,
         }
         if store.attribution_headers_enabled and store.session_store is not None:
             conversation = store.session_store.get_conversation(session_id)

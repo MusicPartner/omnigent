@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     import httpx
 
     from omnigent.gateway_discovery import GatewayPolicy, GatewayTarget, ModelTestApi
+    from omnigent.project_connections import ProjectConnection
 
 #: Credential-store provider key for these rows, and the broker provider segment.
 STORE_PROVIDER = "managed_connections"
@@ -872,19 +873,19 @@ class ManagedConnections:
         self._auto_lock = threading.Lock()
         self._auto_attempts: dict[str, float] = {}
 
-    def session_binds(
+    def session_binding(
         self, connection_id: str, *, session_id: str, host_id: str, user_id: str | None
-    ) -> bool:
-        """Whether *session_id*'s own project binds *connection_id*.
+    ) -> ProjectConnection | None:
+        """The binding of *connection_id* by *session_id*'s own project, or ``None``.
 
-        True only when the session runs on *host_id*, is owned by *user_id*, and
+        Found only when the session runs on *host_id*, is owned by *user_id*, and
         its project (not another project of the owner) binds the connection for
         the session's own harness family, the one its routing label names, and
         the connection, visible to the owner, still serves that family. An unfiled
         child inherits its direct parent's project only on the same host and owner.
         """
         if self.project_store is None or self.session_store is None:
-            return False
+            return None
         from omnigent.project_connections import (
             PROJECT_CONNECTION_LABEL_KEY,
             connections_from_config,
@@ -893,29 +894,29 @@ class ManagedConnections:
 
         conversation = self.session_store.get_conversation(session_id)
         if conversation is None or conversation.host_id != host_id:
-            return False
+            return None
         if self.session_store.get_session_owner(session_id, owner_only=True) != user_id:
-            return False
+            return None
         project_id = conversation.project_id
         if project_id is None and (parent_id := conversation.parent_conversation_id):
             parent = self.session_store.get_conversation(parent_id)
             if parent is None or parent.host_id != host_id:
-                return False
+                return None
             if self.session_store.get_session_owner(parent_id, owner_only=True) != user_id:
-                return False
+                return None
             project_id = parent.project_id
         if not project_id:
-            return False
+            return None
         project = self.project_store.get(project_id, user_id=user_id)
         if project is None:
-            return False
+            return None
         family, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
         binding = connections_from_config(project.config).get(family or "")
         if binding is None or binding.connection_id != connection_id:
-            return False
+            return None
         # The binding rules still hold: the owner sees the connection and it serves the family.
         visible = self.get(connection_id, user_id=user_id)
-        return visible is not None and family in visible.harnesses
+        return binding if visible is not None and family in visible.harnesses else None
 
     def session_family(self, session_id: str) -> str | None:
         """The harness family *session_id* is routed for, from its routing label."""

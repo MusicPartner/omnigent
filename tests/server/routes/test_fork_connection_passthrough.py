@@ -304,11 +304,21 @@ async def test_a_family_whose_key_is_not_stored_is_refused_without_the_other_key
 
     store({"api_key": KEY})
     refused = await _ask(service, created.id, sessions["codex"])
-    assert refused == {"connected": False, "problem": PASSTHROUGH_KEY_MISSING, "family": "codex"}
+    assert refused == {
+        "connected": False,
+        "problem": PASSTHROUGH_KEY_MISSING,
+        "family": "codex",
+        "enforced": True,
+    }
     assert (await _ask(service, created.id, sessions["copilot"]))["api_key"] == KEY
     store({"passthrough_key": PASS})
     refused = await _ask(service, created.id, sessions["copilot"])
-    assert refused == {"connected": False, "problem": CONNECTION_KEY_MISSING, "family": "copilot"}
+    assert refused == {
+        "connected": False,
+        "problem": CONNECTION_KEY_MISSING,
+        "family": "copilot",
+        "enforced": True,
+    }
     assert (await _ask(service, created.id, sessions["claude"]))["api_key"] == PASS
 
 

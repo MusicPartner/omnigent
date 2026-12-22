@@ -29,16 +29,18 @@ def route_session(
     delivered: DeliveredConnection | None = None,
     *,
     refusal: str | None = None,
+    enforced: bool = True,
 ) -> None:
     """Record the labels of a routed session and the route its init prepared.
 
     :param family: ``"copilot"``, ``"claude"`` or ``"codex"``.
     :param delivered: The fetched connection; ``None`` for a session whose key was refused.
     :param refusal: Why the key was refused.
+    :param enforced: For a refused key, whether the project enforces the connection.
     """
     launch_contributions.note_session_labels(session_id, routed_labels(family, connection_id))
     launch_contributions._sessions[session_id].route = harness_connection.connection_route(
-        family, connection_id, delivered, refusal
+        family, connection_id, delivered, refusal, enforced=enforced
     )
 
 

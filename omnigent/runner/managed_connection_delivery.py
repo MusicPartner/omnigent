@@ -88,6 +88,8 @@ class DeliveredConnection:
         OpenAI proxy); empty when the connection has none.
     :param copilot_base_url: The base URL Copilot calls on its own GitHub sign-in
         (Archestra's GitHub Copilot proxy); empty when the connection has none.
+    :param enforced: Whether the project allows no other model access; an older server
+        does not say, which counts as enforced.
     """
 
     connection_id: str
@@ -99,6 +101,7 @@ class DeliveredConnection:
     headers: tuple[tuple[str, str], ...] = ()
     openai_base_url: str = ""
     copilot_base_url: str = ""
+    enforced: bool = True
 
     @property
     def subscription(self) -> bool:
@@ -129,18 +132,31 @@ _MISSING_KEY = {
 }
 
 
-def _key_missing(problem: str, family: object) -> ProjectConnectionError:
+class ConnectionKeyMissingError(ProjectConnectionError):
+    """The connection stores no key of the kind the session's harness sends."""
+
+    def __init__(self, message: str, *, enforced: bool) -> None:
+        """
+        :param enforced: Whether the project allows no other model access.
+        """
+        super().__init__(message)
+        self.enforced = enforced
+
+
+def _key_missing(problem: str, family: object, *, enforced: bool) -> ConnectionKeyMissingError:
     """The refusal for a session whose connection stores no key of the kind its harness sends.
 
     :param problem: ``"passthrough_key_missing"`` or ``"connection_key_missing"``.
     :param family: The session's harness family from the reply, e.g. ``"codex"``.
+    :param enforced: Whether the project allows no other model access.
     """
     how, key = _MISSING_KEY[problem]
     harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "This harness")
-    return ProjectConnectionError(
+    return ConnectionKeyMissingError(
         f"{harness} on this project's connection {how}, and the connection has none. "
         f"Add the {key} key under Settings > Model connections, then start the session again. "
-        "The session was not started on another key or credential."
+        "The session was not started on another key or credential.",
+        enforced=enforced,
     )
 
 
@@ -232,7 +248,9 @@ async def fetch_managed_connection(
     except ValueError:
         raise _unavailable("the server returned an unreadable answer") from None
     if isinstance(data, dict) and data.get("problem") in _MISSING_KEY:
-        raise _key_missing(data["problem"], data.get("family"))
+        raise _key_missing(
+            data["problem"], data.get("family"), enforced=data.get("enforced") is not False
+        )
     if (
         not isinstance(data, dict)
         or not data.get("connected")
@@ -256,6 +274,7 @@ async def fetch_managed_connection(
         _header_pairs(data.get("headers")),
         openai_url if isinstance(openai_url, str) else "",
         copilot_url if isinstance(copilot_url, str) else "",
+        enforced=data.get("enforced") is not False,
     )
 
 

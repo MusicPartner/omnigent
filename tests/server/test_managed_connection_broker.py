@@ -141,6 +141,18 @@ async def test_refuses_a_connection_the_projects_does_not_bind_or_that_is_missin
     )
 
 
+@pytest.mark.parametrize(("stored", "enforced"), [({}, True), ({"enforce": False}, False)])
+async def test_the_reply_says_whether_the_project_enforces_the_connection(
+    world: World, stored: dict[str, bool], enforced: bool
+) -> None:
+    created = world.service.create(BODY, user_id="alice", allow_shared=False)
+    binding = _binding(created.id)
+    binding["connections"]["claude"].update(stored)  # type: ignore[index]
+    session = world.session("alice", H1, world.project("alice", binding))
+    payload = await world.ask("alice", created.id, session)
+    assert payload is not None and payload["enforced"] is enforced
+
+
 async def test_a_session_of_a_non_owner_grantee_gets_nothing(world: World) -> None:
     created = world.service.create(BODY, user_id="alice", allow_shared=False)
     project = world.project("alice", _binding(created.id))

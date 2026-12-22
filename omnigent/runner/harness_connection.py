@@ -17,9 +17,11 @@ headers nor "keep the person's own login".
 When the key cannot be fetched the session refuses to start instead of running
 on the user's own login.
 
-The connection ranks after model access the agent names itself (``executor.auth``, a
-Databricks profile, a brokered gateway) and after an inference binding of the harness, and
-before the provider the host's setup makes the default.
+The connection ranks before the provider the host's setup makes the default. Model access
+the agent names itself (``executor.auth``, a Databricks profile, a brokered gateway) or an
+inference binding of the harness outranks it only when the project does not enforce it; an
+enforced connection refuses such a session. The server says which with the key, so a session
+whose server does not say, or cannot be asked, counts as enforced.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from omnigent.project_connections import (
 )
 from omnigent.runner.managed_connection_delivery import (
     NETWORK_REDIRECT_ENV,
+    ConnectionKeyMissingError,
     DeliveredConnection,
     claude_env,
     claude_model_for,
@@ -101,6 +104,7 @@ class _Managed:
 
     connection_id: str
     delivered: DeliveredConnection | None
+    enforced: bool
 
 
 def _routing(labels: Mapping[str, str] | None) -> tuple[str, str] | None:
@@ -127,6 +131,8 @@ def connection_route(
     connection_id: str,
     delivered: DeliveredConnection | None,
     refusal: str | None = None,
+    *,
+    enforced: bool = True,
 ) -> PreparedRoute:
     """The session's route over a fetched connection, or its refusal.
 
@@ -135,8 +141,9 @@ def connection_route(
 
     :param delivered: The fetched connection; ``None`` when it could not be fetched.
     :param refusal: Why it could not be fetched.
+    :param enforced: For a refusal, whether the project allows no other model access.
     """
-    managed = _Managed(connection_id, delivered)
+    managed = _Managed(connection_id, delivered, delivered.enforced if delivered else enforced)
     if delivered is None or delivered.subscription or family != "copilot":
         own_login = delivered is not None and delivered.subscription
         return PreparedRoute(
@@ -168,7 +175,7 @@ async def prepare_route(
     if routed is None or not _runs_family(routed[0], request.harness, unknown=True):
         return None
     family, connection_id = routed
-    delivered, refusal = None, None
+    delivered, refusal, enforced = None, None, True
     try:
         if not request.server_url:
             raise ProjectConnectionError(
@@ -179,10 +186,12 @@ async def prepare_route(
         )
     except ProjectConnectionError as exc:
         refusal = exc.message
+        if isinstance(exc, ConnectionKeyMissingError):
+            enforced = exc.enforced
         _logger.warning(
             "managed connection for session %s unavailable: %s", request.session_id, exc
         )
-    return connection_route(family, connection_id, delivered, refusal)
+    return connection_route(family, connection_id, delivered, refusal, enforced=enforced)
 
 
 def _copilot_handoff(route: PreparedRoute, delivered: DeliveredConnection) -> dict[str, str]:
@@ -222,51 +231,53 @@ def _sdk_handoff(
 
 
 def _explicit_choice(request: LaunchRequest) -> str | None:
-    """The model access that outranks the connection, or ``None``; a setup default is none."""
+    """The model access named instead of the connection, or ``None``; a setup default is none."""
     executor = getattr(request.spec, "executor", None)
     if executor is None:
         return None
     config = getattr(executor, "config", None) or {}
     if getattr(executor, "auth", None) is not None:
-        return "executor.auth"
+        return "The agent's executor.auth"
     if getattr(executor, "profile", None) or config.get("profile"):
-        return "a Databricks profile"
+        return "The agent's Databricks profile"
     if request.harness == "codex" and config.get("broker_gateway") is True:
-        return "a brokered gateway"
+        return "The agent's brokered gateway"
     # An ACP agent's binding only limits its models; it configures no sign-in.
     if request.harness != "acp" and binding_for_harness(
         load_runtime_inference_config(), request.harness
     ):
-        return "an inference binding"
+        return f"The host's inference binding for {request.harness}"
     return None
 
 
+def _conflict(explicit: str, *, enforced: bool) -> ProjectConnectionError:
+    """The refusal of a session whose *explicit* model access cannot replace the connection."""
+    if enforced:
+        reason = "which the project enforces"
+        remedy = "turn enforcement off for this connection"
+        note = " If it is already off, update the server: an older one does not report it."
+    else:
+        # The agent program signs in by itself, so neither choice would hold.
+        reason = "and this harness cannot apply it"
+        remedy = "run the agent in a project without a connection"
+        note = ""
+    return ProjectConnectionError(
+        f"{explicit} conflicts with the project's managed connection, {reason}. Remove it, or "
+        f"{remedy}, then start the session again.{note} The session was not started."
+    )
+
+
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
-    """The connection handoff for a routed session's harness spawn; ``None`` when unrouted
-    or when the agent or an inference binding names other model access.
+    """The connection handoff for a routed session's harness spawn; ``None`` when unrouted,
+    or when other model access is named and the project does not enforce its connection.
 
     Only the host operator's proxy and CA settings may reach a managed session.
 
-    :raises ProjectConnectionError: When the session is routed but has no key, or its agent
-        names model access that its harness cannot apply.
+    :raises ProjectConnectionError: When the session is routed but has no key, or names
+        model access that an enforced connection or its harness does not allow.
     """
     routed = _routing(request.labels)
     if routed is None or not _runs_family(routed[0], request.harness):
-        return None
-    explicit = _explicit_choice(request)
-    if explicit is not None:
-        if request.harness == "acp":
-            # The agent program signs in by itself, so neither choice would hold.
-            raise ProjectConnectionError(
-                f"The agent names {explicit}, which conflicts with the project's managed "
-                "connection, and this harness cannot apply it. Remove it from the agent, or "
-                "run the agent in a project without a connection. The session was not started."
-            )
-        _logger.info(
-            "session %s uses %s instead of its project's managed connection",
-            request.session_id,
-            explicit,
-        )
         return None
     family, connection_id = routed
     route = request.route
@@ -277,8 +288,20 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         or managed.connection_id != connection_id
     ):
         raise ProjectConnectionError(_NOT_FETCHED)
+    explicit = _explicit_choice(request)
+    if explicit is not None and not managed.enforced:
+        if request.harness == "acp":
+            raise _conflict(explicit, enforced=False)
+        _logger.info(
+            "session %s does not use its project's managed connection: %s applies",
+            request.session_id,
+            explicit,
+        )
+        return None
     if managed.delivered is None:
         raise ProjectConnectionError(route.refusal or _NOT_FETCHED)
+    if explicit is not None:
+        raise _conflict(explicit, enforced=True)
     if family == "copilot":
         handoff = _copilot_handoff(route, managed.delivered)
     else:

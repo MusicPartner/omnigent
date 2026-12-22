@@ -22,6 +22,7 @@ from omnigent.managed_connections import (
     ManagedConnections,
     attribution_headers,
 )
+from omnigent.project_connections import ProjectConnection
 from omnigent.runner.managed_connection_delivery import (
     CODEX_PROVIDER_ID,
     DeliveredConnection,
@@ -200,7 +201,7 @@ def test_an_untagged_archestra_model_is_offered_to_claude_only_when_served_over_
 
 def _broker_service(service: ManagedConnections, *, flag: bool) -> ManagedConnections:
     service.attribution_headers_enabled = flag
-    service.session_binds = lambda *a, **k: True  # type: ignore[method-assign]
+    service.session_binding = lambda *a, **k: ProjectConnection("claude")  # type: ignore[method-assign]
     service.session_store = SimpleNamespace(
         get_conversation=lambda session_id: SimpleNamespace(project_id="p1", labels={})
     )

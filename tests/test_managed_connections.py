@@ -299,8 +299,8 @@ def test_single_user_mode_uses_the_local_owner(service: ManagedConnections) -> N
     assert created.owner == "local"
 
 
-def test_session_binds_needs_both_stores(service: ManagedConnections) -> None:
-    assert not service.session_binds("a" * 32, session_id="s", host_id="h", user_id="alice")
+def test_a_session_binding_needs_both_stores(service: ManagedConnections) -> None:
+    assert service.session_binding("a" * 32, session_id="s", host_id="h", user_id="alice") is None
 
 
 CID = "c" * 32

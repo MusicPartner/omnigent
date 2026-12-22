@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 
@@ -21,7 +23,11 @@ from omnigent.project_connections import (
     ProjectConnectionError,
 )
 from omnigent.runner import app as runner_app
-from omnigent.runner.managed_connection_delivery import DeliveredConnection
+from omnigent.runner.identity import RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR
+from omnigent.runner.managed_connection_delivery import (
+    DeliveredConnection,
+    fetch_managed_connection,
+)
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.launch_contributions import note_session_labels, wrap_build_spawn_env
 from omnigent.spec.types import AgentSpec, ApiKeyAuth, ExecutorSpec, ProviderAuth
@@ -137,6 +143,9 @@ MODELS = (
 SDK_DELIVERED = DeliveredConnection(
     CID, "https://gateway.example.com/v1", KEY, MODELS, "https://gateway.example.com/anthropic"
 )
+
+
+OPTIONAL = replace(SDK_DELIVERED, enforced=False)
 
 
 async def _fetch_sdk(connection_id: str, **kwargs: Any) -> DeliveredConnection:
@@ -293,7 +302,7 @@ def _handed_over(env: dict[str, str]) -> bool:
         ),
     ],
 )
-def test_model_access_the_agent_names_outranks_the_connection(
+def test_model_access_the_agent_names_outranks_an_optional_connection(
     harness: str,
     executor: dict[str, Any],
     applied: tuple[str, str],
@@ -301,18 +310,18 @@ def test_model_access_the_agent_names_outranks_the_connection(
     host_config: Path,
 ) -> None:
     host_config.write_text(yaml.safe_dump({"providers": {"team": TEAM_PROVIDER}}))
-    delivered = SDK_DELIVERED if fetched else None
-    route_session("s1", FAMILY_OF[harness], CID, delivered, refusal="declined")
+    delivered = OPTIONAL if fetched else None
+    route_session("s1", FAMILY_OF[harness], CID, delivered, refusal="declined", enforced=False)
     env = _spawn(harness, dict(executor))
     assert (applied[0], env.get(applied[0])) == applied
     assert not _handed_over(env)
 
 
 @pytest.mark.parametrize("harness", ["claude-sdk", "copilot"])
-def test_the_databricks_gateway_the_agent_names_outranks_the_connection(
+def test_the_databricks_gateway_the_agent_names_outranks_an_optional_connection(
     harness: str, host_config: Path
 ) -> None:
-    route_session("s1", FAMILY_OF[harness], CID, SDK_DELIVERED)
+    route_session("s1", FAMILY_OF[harness], CID, OPTIONAL)
     env = _spawn(harness, {"config": {"profile": "team"}, "model": "databricks-model"})
     gateway = {"claude-sdk": "HARNESS_CLAUDE_SDK_GATEWAY", "copilot": "HARNESS_COPILOT_GATEWAY"}
     assert env[gateway[harness]] == "true"
@@ -321,7 +330,7 @@ def test_the_databricks_gateway_the_agent_names_outranks_the_connection(
 
 @pytest.mark.usefixtures("host_config")
 def test_a_codex_agent_locked_to_a_brokered_gateway_keeps_it() -> None:
-    route_session("s1", "codex", CID, SDK_DELIVERED)
+    route_session("s1", "codex", CID, OPTIONAL)
     built = {"HARNESS_CODEX_BROKERED_GATEWAY": "true", "HARNESS_CODEX_GATEWAY": "true"}
     build = wrap_build_spawn_env(lambda spec, harness, **kwargs: built)
     locked = SimpleNamespace(executor=SimpleNamespace(config={"broker_gateway": True}))
@@ -331,14 +340,16 @@ def test_a_codex_agent_locked_to_a_brokered_gateway_keeps_it() -> None:
 
 
 @pytest.mark.parametrize("harness", ["claude-sdk", "codex"])
-def test_an_inference_binding_outranks_the_connection(harness: str, host_config: Path) -> None:
+def test_an_inference_binding_outranks_an_optional_connection(
+    harness: str, host_config: Path
+) -> None:
     bindings = {harness: {"provider": "team"}}
     host_config.write_text(
         yaml.safe_dump(
             {"providers": {"team": TEAM_PROVIDER}, "inference": {"harnesses": bindings}}
         )
     )
-    route_session("s1", FAMILY_OF[harness], CID, SDK_DELIVERED)
+    route_session("s1", FAMILY_OF[harness], CID, OPTIONAL)
     env = _spawn(harness)
     prefix = "HARNESS_CLAUDE_SDK" if harness == "claude-sdk" else "HARNESS_CODEX"
     assert env[f"{prefix}_GATEWAY_BASE_URL"] == "https://team.example.com/v1"
@@ -383,13 +394,125 @@ def test_an_agent_program_that_cannot_apply_the_agents_authentication_is_refused
         "providers": {"team": TEAM_PROVIDER},
     }
     binding = {"inference": {"harnesses": {"acp": {"provider": "team"}}}}
-    route_session("s1", "copilot", CID, SDK_DELIVERED)
     # A binding limits this harness's models and configures no sign-in, so the connection holds.
     host_config.write_text(yaml.safe_dump({**config, **binding}))
-    assert _handed_over(_spawn("acp:copilot-cli"))
+    for delivered in (SDK_DELIVERED, OPTIONAL):
+        route_session("s1", "copilot", CID, delivered)
+        assert _handed_over(_spawn("acp:copilot-cli"))
     host_config.write_text(yaml.safe_dump(config))
     with pytest.raises(
-        ProjectConnectionError, match=r"executor\.auth, which conflicts"
+        ProjectConnectionError, match=r"executor\.auth conflicts .* this harness cannot apply it"
     ) as refused:
         _spawn("acp:copilot-cli", {"auth": ApiKeyAuth(api_key="sk-agent")})
     assert "sk-agent" not in refused.value.message and KEY not in refused.value.message
+
+
+BUILT = {"BUILT": "by upstream"}
+AUTH = {"auth": ApiKeyAuth(api_key="sk-agent")}
+PROFILE = {"config": {"profile": "team"}}
+BROKERED = {"config": {"broker_gateway": True}}
+NAMED = [
+    *((harness, AUTH, "executor.auth") for harness in (*FAMILY_OF, "acp:copilot-cli")),
+    *((harness, PROFILE, "Databricks profile") for harness in (*FAMILY_OF, "acp:copilot-cli")),
+    ("codex", BROKERED, "brokered gateway"),
+    ("claude-sdk", {}, "inference binding for claude-sdk"),
+    ("codex", {}, "inference binding for codex"),
+]
+REPLY = {
+    "connected": True,
+    "api_key": KEY,
+    "base_url": "https://gateway.example.com/v1",
+    "models": [{"id": "gateway-model", "default": True}],
+}
+KEY_MISSING = {"connected": False, "problem": "connection_key_missing", "family": "claude"}
+
+
+async def _route_from_reply(harness: str, reply: dict[str, Any] | None) -> None:
+    """Prepare ``s1`` from the server's *reply*; ``None`` is a server that cannot be reached."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if reply is None:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json=reply)
+
+    async def signed_in(server_url: str) -> dict[str, str]:
+        return {}
+
+    async def fetch(connection_id: str, **kwargs: Any) -> DeliveredConnection:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await fetch_managed_connection(
+                connection_id,
+                client=client,
+                environ={RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR: "fixture-token"},
+                auth_headers=signed_in,
+                **kwargs,
+            )
+
+    note_session_labels("s1", routed_labels(FAMILY_OF.get(harness, "copilot"), CID))
+    await prepare("s1", harness.split(":")[0], fetch=fetch)
+
+
+def _compose(harness: str, named: dict[str, Any]) -> dict[str, str]:
+    """The spawn environment over a builder that applied the agent's choice."""
+    build = wrap_build_spawn_env(lambda spec, harness, **kwargs: dict(BUILT))
+    executor = SimpleNamespace(**{"config": {}, "auth": None, **named})
+    return build(SimpleNamespace(executor=executor), harness, session_id="s1")
+
+
+def _bind_sdk_harnesses(host_config: Path) -> None:
+    bindings = {harness: {"provider": "team"} for harness in ("claude-sdk", "codex")}
+    config = {"providers": {"team": TEAM_PROVIDER}, "inference": {"harnesses": bindings}}
+    host_config.write_text(yaml.safe_dump(config))
+
+
+@pytest.mark.parametrize("said", [{"enforced": True}, {}], ids=["enforced", "older-server"])
+@pytest.mark.parametrize(("harness", "named", "message"), NAMED)
+async def test_an_enforced_connection_refuses_other_model_access(
+    harness: str, named: dict[str, Any], message: str, said: dict[str, bool], host_config: Path
+) -> None:
+    if not named:
+        _bind_sdk_harnesses(host_config)
+    await _route_from_reply(harness, {**REPLY, **said})
+    with pytest.raises(ProjectConnectionError) as refused:
+        _compose(harness, named)
+    text = refused.value.message
+    assert message in text and "which the project enforces" in text
+    assert "turn enforcement off" in text
+    assert "sk-agent" not in text and KEY not in text
+
+
+@pytest.mark.parametrize("reply", [REPLY, KEY_MISSING], ids=["delivered", "key-missing"])
+@pytest.mark.parametrize(("harness", "named", "message"), NAMED)
+async def test_other_model_access_replaces_an_optional_connection(
+    harness: str,
+    named: dict[str, Any],
+    message: str,
+    reply: dict[str, Any],
+    host_config: Path,
+) -> None:
+    if not named:
+        _bind_sdk_harnesses(host_config)
+    await _route_from_reply(harness, {**reply, "enforced": False})
+    if harness.startswith("acp:"):
+        with pytest.raises(ProjectConnectionError, match="this harness cannot apply it"):
+            _compose(harness, named)
+    else:
+        assert _compose(harness, named) == BUILT
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (None, "server is unreachable"),
+        ({"connected": False}, "not bound"),
+        (KEY_MISSING, "needs an Inference API key"),
+    ],
+)
+@pytest.mark.usefixtures("host_config")
+async def test_a_connection_whose_enforcement_is_unknown_is_not_replaced(
+    reply: dict[str, Any] | None, reason: str
+) -> None:
+    await _route_from_reply("claude-sdk", reply)
+    for named in ({}, AUTH, PROFILE):
+        with pytest.raises(ProjectConnectionError, match=reason):
+            _compose("claude-sdk", named)
