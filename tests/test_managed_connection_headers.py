@@ -10,13 +10,12 @@ from typing import Any
 import httpx
 import pytest
 
+from omnigent._fork.copilot_routes import cli_provider_env, sdk_provider_config
 from omnigent.gateway_models import PASSTHROUGH_KEY_HEADER, served_over_messages
 from omnigent.inner.copilot_provider import (
-    CopilotProvider,
-    cli_provider_env,
+    copilot_route,
     provider_from_env,
     provider_handoff_env,
-    sdk_provider_config,
 )
 from omnigent.managed_connections import (
     ManagedConnectionError,
@@ -336,21 +335,17 @@ async def test_fetch_keeps_only_safe_headers_and_a_known_auth_mode() -> None:
 
 
 def test_copilot_provider_headers_reach_the_sdk_and_the_cli() -> None:
-    env = provider_handoff_env("https://gateway.example.com/v1", KEY, (), HEADERS)
-    provider = provider_from_env(env)
-    assert provider is not None and provider.headers == HEADERS
-    assert sdk_provider_config(provider, None)["headers"] == dict(HEADERS)
-    assert cli_provider_env(provider, None)["COPILOT_PROVIDER_HEADERS"].split("\n") == [
+    base_url = "https://gateway.example.com/v1"
+    route = provider_from_env(provider_handoff_env(copilot_route(base_url, KEY, (), HEADERS)))
+    assert route is not None and route.headers == HEADERS
+    assert sdk_provider_config(route, None)["headers"] == dict(HEADERS)
+    assert cli_provider_env(route, None)["COPILOT_PROVIDER_HEADERS"].split("\n") == [
         f"{name}: {value}" for name, value in HEADERS
     ]
-    bare = CopilotProvider("https://gateway.example.com/v1", KEY)
+    bare = copilot_route(base_url, KEY, ())
     assert "headers" not in sdk_provider_config(bare, None)
     assert "COPILOT_PROVIDER_HEADERS" not in cli_provider_env(bare, None)
-    assert "headers" not in json.loads(
-        provider_handoff_env("https://gateway.example.com/v1", KEY, ())[
-            "OMNIGENT_COPILOT_PROVIDER"
-        ]
-    )
+    assert "headers" not in json.loads(provider_handoff_env(bare)["OMNIGENT_COPILOT_PROVIDER"])
 
 
 @pytest.mark.parametrize("flag", [False, True])
