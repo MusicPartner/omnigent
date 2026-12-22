@@ -28,6 +28,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/environment_filesystem.py": Counter({"omnigent._fork.confined_fs": 1}),
     "workspace_file_search.py": Counter({"omnigent._fork.confined_fs": 1}),
     "workspace_fs.py": Counter({"omnigent._fork.confined_fs": 1}),
+    "stores/space_store/local.py": Counter({"omnigent._fork.confined_fs": 1}),
     # Copilot SDK sub-agent completion carries the child's usage (W-478).
     "runner/app.py": Counter(
         {
