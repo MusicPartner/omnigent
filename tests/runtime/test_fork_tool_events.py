@@ -196,6 +196,15 @@ async def test_a_vocabulary_declares_the_answer_to_a_call_policies_did_not_settl
         assert answers == [expected, expected]
 
 
+@pytest.mark.parametrize("verdict", ["", "POLICY_ACTION_NEW"])
+def test_a_harness_that_may_run_tools_unasked_refuses_an_unreadable_verdict(verdict: str) -> None:
+    from omnigent.inner.tool_vocabularies import VOCABULARIES
+
+    by_harness = {vocabulary.harness: vocabulary for vocabulary in VOCABULARIES}
+    for harness in ("codex", "copilot"):
+        assert tool_events._decision(by_harness[harness], verdict, "").action == "deny"
+
+
 def test_the_bounded_cache_forgets_the_oldest_call(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tool_events, "_MAX_REMEMBERED_CALLS", 2)
     evaluated = EvaluatedToolCalls()

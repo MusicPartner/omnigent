@@ -131,6 +131,15 @@ def is_copilot_command(command: str) -> bool:
     return name in ("copilot", "copilot.exe", "copilot.cmd", "copilot.bat")
 
 
+def drives_copilot_cli(executor: Any) -> bool:
+    """Whether an ACP *executor*'s agent is the Copilot CLI.
+
+    Read without a default: a renamed field must fail the launch, since a session taken for
+    another agent runs without its route, policy hook and privacy switch.
+    """
+    return is_copilot_command(executor._config.command)
+
+
 def opted_in(environ: Mapping[str, str] | None = None) -> bool:
     """Whether every tool call goes to policies: the server's value, else the host's flag."""
     host_flag_on = resolve_feature_flags(environ).enabled(Feature.ACP_POLICY_ALL_TOOLS)
@@ -314,9 +323,8 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     executor = request.executor
     before = request.env or {}
     env = dict(before)
-    command = getattr(getattr(executor, "_config", None), "command", "")
     hook_path = None
-    if is_copilot_command(command):
+    if drives_copilot_cli(executor):
         # A gated session's lease is taken before the file is written and the previous one
         # is dropped last.
         wait = getattr(executor, _HOOK_WAIT_ATTR, False)

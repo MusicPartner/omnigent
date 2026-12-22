@@ -89,6 +89,13 @@ def test_is_copilot_command(command: str, expected: bool) -> None:
     assert hook.is_copilot_command(command) is expected
 
 
+def test_the_agent_of_an_executor_is_known_or_the_launch_fails() -> None:
+    assert hook.drives_copilot_cli(AcpExecutor(AcpAgentConfig(command="copilot --acp")))
+    assert not hook.drives_copilot_cli(AcpExecutor(AcpAgentConfig(command="goose acp")))
+    with pytest.raises(AttributeError):
+        hook.drives_copilot_cli(SimpleNamespace(_agent=SimpleNamespace(command="copilot --acp")))
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [

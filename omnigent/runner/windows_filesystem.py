@@ -34,8 +34,13 @@ def is_confined_link_directory(path: Path, root: Path) -> bool:
         return False
 
 
-# A directory walk outside a comment; upstream's own follows a Windows junction.
-_PLAIN_WALK = re.compile(r"^[^#\n]*\bos\.(?:walk|scandir)\(", re.MULTILINE)
+# File calls outside a comment that follow a Windows junction. The rewrite replaces them all.
+_PLAIN_CALL = re.compile(
+    r"^[^#\n]*(?:\bos\.(?:walk|scandir|listdir|l?stat|open|path\.(?:isdir|isfile|getsize))|(?<![\w.])open)\(",
+    re.MULTILINE,
+)
+# Counts the entries of a folder the caller resolved already; nothing in it is opened.
+_ENTRY_COUNT = "print(len(os.listdir(p)))"
 
 
 def _probe_argv(script: str) -> list[str]:
@@ -72,8 +77,8 @@ def _probe_argv(script: str) -> list[str]:
                 "open(p, 'rb')", "os.fdopen(wr.open_resolved(Path(p), wr.GENERIC_READ), 'rb')"
             )
         )
-    if _PLAIN_WALK.search(script):
-        raise RuntimeError("A filesystem probe would walk through junctions out of the workspace")
+    if _PLAIN_CALL.search(script.replace(_ENTRY_COUNT, "")):
+        raise RuntimeError("A filesystem probe would follow junctions out of the workspace")
     argv = windows_python_argv(sys.executable, script)
     # Isolated mode keeps workspace files from shadowing stdlib modules.
     argv[1:1] = ["-I", "-X", "utf8"]

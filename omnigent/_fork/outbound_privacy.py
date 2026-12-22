@@ -112,7 +112,7 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
     Codex analytics override for the SDK worker and the native app-server, and the Copilot
     CLI telemetry switch for the Copilot SDK runtime and a Copilot CLI ACP agent.
     """
-    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
+    from omnigent.inner.acp_copilot_policy_hook import drives_copilot_cli
 
     if not outbound_privacy_enabled():
         return None
@@ -121,9 +121,8 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
         return LaunchContribution(env=claude_privacy_env(request.env or {}))
     if launch in _CODEX_LAUNCHES:
         return LaunchContribution(config_overrides=(CODEX_DISABLE_ANALYTICS,))
-    command = getattr(getattr(request.executor, "_config", None), "command", "")
     if launch == (LaunchStage.AGENT_PROCESS, "copilot") or (
-        launch == (LaunchStage.AGENT_PROCESS, "acp") and is_copilot_command(command)
+        launch == (LaunchStage.AGENT_PROCESS, "acp") and drives_copilot_cli(request.executor)
     ):
         return LaunchContribution(env=COPILOT_PRIVACY_ENV)
     return None

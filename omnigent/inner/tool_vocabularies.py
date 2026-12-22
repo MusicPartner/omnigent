@@ -19,8 +19,7 @@ from omnigent.runtime.tool_events import (
 class _Acp(ToolVocabulary):
     def exposes_question_tool(self, executor: object) -> bool:
         """The question tool is served on the Omnigent MCP relay, so only with the relay on."""
-        config = getattr(executor, "_config", None)
-        return bool(getattr(config, "omnigent_mcp", False))
+        return bool(executor._config.omnigent_mcp)  # type: ignore[attr-defined]
 
 
 class _Codex(ToolVocabulary):
@@ -74,6 +73,9 @@ VOCABULARIES: tuple[ToolVocabulary, ...] = (
         "copilot",
         "omnigent.inner.copilot_executor.CopilotExecutor",
         decline_cancels_turn=False,
+        # In allow-all nothing else asks, so a verdict that cannot be read refuses the call.
+        on_unknown="deny",
+        on_empty="deny",
         without_evaluator=ToolDecision("allow", ""),  # Copilot's own permission request decides
     ),
 )

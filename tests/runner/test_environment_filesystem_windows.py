@@ -75,6 +75,25 @@ def test_probe_argv_runs_the_interpreter_in_isolated_mode() -> None:
     assert argv[-2:] == ["-c", "print(1)"]
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        "os.listdir(folder)",
+        "os.scandir(d)",
+        "os.stat(path)",
+        "os.lstat(path)",
+        "os.path.isdir(path)",
+        'open(p, "rb")',
+    ],
+)
+def test_a_probe_whose_file_call_was_not_replaced_is_refused(call: str) -> None:
+    from omnigent.runner import windows_filesystem
+
+    windows_filesystem._probe_argv(f"import os\nprint('x')  # {call}")
+    with pytest.raises(RuntimeError, match="junctions"):
+        windows_filesystem._probe_argv(f"import os\nprint({call})")
+
+
 def test_a_probe_whose_walk_was_not_replaced_is_refused() -> None:
     from omnigent.runner import windows_filesystem
 
