@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from omnigent import _platform
 from omnigent.harnesses.codex_native import hook
+from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
 from omnigent.native import shell as native_shell
 from omnigent.policies.builtins.orchestration import blast_radius
 
@@ -26,17 +28,30 @@ def _request(hook_event: str, tool: str, command: str) -> dict[str, object]:
 def test_codex_shell_call_is_named_for_the_host_shell(
     monkeypatch: pytest.MonkeyPatch, is_windows: bool, expected: str
 ) -> None:
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", is_windows)
+    monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
 
     assert _request("PreToolUse", "Bash", "$n = 3")["data"]["name"] == expected
     assert _request("PostToolUse", "Bash", "$n = 3")["request_data"]["name"] == expected
     assert _request("PreToolUse", "apply_patch", "x")["data"]["name"] == "apply_patch"
 
 
+@pytest.mark.parametrize("request_body", [None, "text", {}, {"event": None}, {"event": {}}])
+def test_a_request_without_a_tool_call_is_unchanged(
+    monkeypatch: pytest.MonkeyPatch, request_body: object
+) -> None:
+    monkeypatch.setattr(_platform, "IS_WINDOWS", True)
+    assert as_powershell_calls(request_body) == request_body
+    # A call the hook could not name keeps its shape.
+    unnamed = {"event": {"data": {"name": None}, "request_data": "text"}}
+    assert as_powershell_calls(unnamed) == {
+        "event": {"data": {"name": None}, "request_data": "text"}
+    }
+
+
 def test_powershell_variables_pass_and_deletes_are_still_denied(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
+    monkeypatch.setattr(_platform, "IS_WINDOWS", True)
     evaluate = blast_radius()
 
     def verdict(command: str) -> dict[str, str] | None:
