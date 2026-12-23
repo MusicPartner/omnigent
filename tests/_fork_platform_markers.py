@@ -1715,6 +1715,13 @@ MARKER_ENTRIES = (
         )
         for name in names
     ),
+    MarkerEntry(
+        "tests/inner/test_terminal.py::"
+        "test_require_supported_tmux_treats_undecodable_version_as_unknown",
+        "posix_only",
+        "fakes tmux with a /bin/sh script, which Windows cannot run "
+        "(test_terminal_fork.py has the .cmd variant)",
+    ),
 )
 
 
@@ -2901,20 +2908,43 @@ def windows_geteuid_shim() -> Iterator[None]:
         del os.geteuid  # type: ignore[attr-defined]
 
 
+@contextlib.contextmanager
+def _posix_fsdecode_shim() -> Iterator[None]:
+    """Decode bytes like POSIX ``os.fsdecode``; Windows raises on bytes that are not UTF-8."""
+    real = os.fsdecode
+
+    def fsdecode(name: str | bytes) -> str:
+        return name.decode("utf-8", "surrogateescape") if isinstance(name, bytes) else real(name)
+
+    os.fsdecode = fsdecode  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        os.fsdecode = real
+
+
+# Parametrized with ``os.fsdecode`` of undecodable bytes at import; the fork file imports it.
+_FSDECODE_AT_IMPORT_MODULES = (
+    "tests/inner/test_terminal.py",
+    "tests/inner/test_terminal_fork.py",
+)
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, object, object]:
-    """Import the listed modules with the ``geteuid`` shim in place, so they collect on Windows."""
+    """Import the listed modules with their POSIX ``os`` shim, so they collect on Windows."""
     path = getattr(collector, "path", None)
-    listed = False
+    relative = ""
     if sys.platform == "win32" and isinstance(collector, pytest.Module) and path is not None:
-        try:
+        with contextlib.suppress(ValueError):
             relative = path.relative_to(collector.config.rootpath).as_posix()
-        except ValueError:
-            relative = ""
-        listed = relative in _GETEUID_AT_IMPORT_MODULES
-    if not listed:
+    if relative in _GETEUID_AT_IMPORT_MODULES:
+        shim = windows_geteuid_shim
+    elif relative in _FSDECODE_AT_IMPORT_MODULES:
+        shim = _posix_fsdecode_shim
+    else:
         return (yield)
-    with windows_geteuid_shim():
+    with shim():
         return (yield)
 
 
