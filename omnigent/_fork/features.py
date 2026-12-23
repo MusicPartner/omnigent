@@ -356,6 +356,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         paths=(
             "omnigent/_fork/claude_native_turn_end.py",
             "omnigent/_fork/claude_resume_transcript.py",
+            "omnigent/fork_session_denial.py",
             "omnigent/_fork/process_logging_quiet_http.py",
             "omnigent/_fork/question_answers.py",
             "omnigent/_fork/repl_terminal_log.py",
