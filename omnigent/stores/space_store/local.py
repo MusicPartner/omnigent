@@ -106,7 +106,7 @@ def _replace_file(tmp_dir: Path, target: Path, value: dict) -> None:
     """Write *target* atomically, replacing any previous content."""
     tmp = _staged(tmp_dir, _encode(value))
     try:
-        confined_fs.replace(tmp, target)
+        confined_fs.replace(Path(tmp), target, target_root=tmp_dir.parent)
     except OSError:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -233,7 +233,7 @@ class LocalSpaceFiles(SpaceFiles):
     def read_json(self, path: str) -> dict:
         target = self._resolve(path)
         try:
-            with target.open("rb") as handle:
+            with confined_fs.open_file(target, self._tmp_dir.parent) as handle:
                 raw = handle.read(MAX_FILE_BYTES + 1)
         except (FileNotFoundError, NotADirectoryError):
             raise NotFound("Space file not found") from None
@@ -250,7 +250,7 @@ class LocalSpaceFiles(SpaceFiles):
         tmp = _staged(self._tmp_dir, _encode(value))
         try:
             # A link into a directory a deletion moved away fails here.
-            os.link(tmp, target)
+            confined_fs.link(tmp, target, self._tmp_dir.parent)
         except FileExistsError:
             raise Conflict("Space file already exists", reason="already_exists") from None
         except (FileNotFoundError, NotADirectoryError):
@@ -269,7 +269,7 @@ class LocalSpaceFiles(SpaceFiles):
         trash.parent.mkdir(parents=True, exist_ok=True)
         # Moved out in one rename, so readers never see a partly removed directory.
         try:
-            confined_fs.replace(target, trash)
+            confined_fs.replace(target, trash, source_root=self._tmp_dir.parent)
         except (FileNotFoundError, NotADirectoryError):
             return
         _drain_trash(trash.parent)
@@ -277,7 +277,7 @@ class LocalSpaceFiles(SpaceFiles):
     def list_paths(self, path: str) -> list[str]:
         target = self._resolve(path)
         try:
-            with os.scandir(target) as entries:
+            with confined_fs.scandir(target, self._tmp_dir.parent) as entries:
                 return sorted(entry.name for entry in entries)
         except (FileNotFoundError, NotADirectoryError):
             raise NotFound("Space directory not found") from None
@@ -290,7 +290,7 @@ class LocalSpaceFiles(SpaceFiles):
         # read by number instead. A database store seeks with its index.
         target = self._resolve(path)
         try:
-            with os.scandir(target) as entries:
+            with confined_fs.scandir(target, self._tmp_dir.parent) as entries:
                 wanted = heapq.nsmallest(
                     limit + 1,
                     (entry.name for entry in entries if after is None or entry.name > after),
@@ -300,16 +300,16 @@ class LocalSpaceFiles(SpaceFiles):
         return wanted[:limit], len(wanted) > limit
 
     def mkdirs(self, path: str) -> None:
-        self._resolve(path)
+        target = self._resolve(path)
         if self._create_root:
             self._root.mkdir(parents=True, exist_ok=True)
         # One level at a time below the root, never with ``parents``: if a deletion moves
         # the scope away meanwhile, the next level fails instead of recreating it.
         current = self._root
-        for part in validate_relative_path(path):
+        for part in target.relative_to(self._root).parts:
             current = current / part
             try:
-                current.mkdir(exist_ok=True)
+                confined_fs.mkdir(current, self._tmp_dir.parent)
             except FileNotFoundError:
                 raise self._missing_scope() from None
             except (FileExistsError, NotADirectoryError):

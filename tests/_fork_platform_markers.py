@@ -6367,6 +6367,13 @@ MARKER_ENTRIES = (
             "test_a_deleted_spaces_folder_goes_the_next_time_its_user_asks_for_it[local]",
         )
     ),
+    MarkerEntry(
+        "tests/stores/test_space_store.py::"
+        "test_mkdirs_reports_a_directory_deleted_mid_call_as_not_found",
+        "posix_only",
+        "patches Path.mkdir; on Windows the space store makes folders by handle "
+        "(tests/stores/test_space_store_windows.py)",
+    ),
 )
 
 

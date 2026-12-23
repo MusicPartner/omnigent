@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import ntpath
 import os
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
 
-from omnigent import windows_paths
+from omnigent import windows_paths, windows_reparse
+from omnigent._fork import confined_fs
 from omnigent.spaces.documents import ImmutableDocumentStore
-from omnigent.stores.space_store import CorruptData, InvalidInput, NotFound
-from omnigent.stores.space_store.local import LocalSpaceStore
+from omnigent.stores.space_store import CorruptData, InvalidInput, NotFound, SpaceFiles
+from omnigent.stores.space_store.local import LocalSpaceFiles, LocalSpaceStore
+from tests._helpers.windows_reparse_points import convert_to_junction
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows path and rename rules")
 
@@ -193,6 +197,175 @@ def test_deleting_a_folder_removes_a_junction_in_it_and_keeps_its_target(
 
     assert [entry.name for entry in outside.iterdir()] == ["kept.txt"]
     assert list((tmp_path / "spaces" / ".trash").iterdir()) == []
+
+
+_CALLS: dict[str, Callable[[SpaceFiles], object]] = {
+    "read": lambda files: files.read_json("data/kept.json"),
+    "list": lambda files: files.list_paths("data"),
+    "page": lambda files: files.list_page("data", after=None, limit=9),
+    "create": lambda files: files.create_json("data/new.json", {"n": 1}),
+    "mkdirs": lambda files: files.mkdirs("data/new"),
+    "delete": lambda files: files.delete_tree("data/kept.json"),
+}
+
+
+@pytest.fixture
+def outside(tmp_path: Path) -> Iterator[Path]:
+    """A folder beside the store, which no call may read or change."""
+    folder = tmp_path / "outside"
+    folder.mkdir()
+    (folder / "kept.json").write_text('{"secret": 1}')
+    yield folder
+    assert [entry.name for entry in folder.iterdir()] == ["kept.json"]
+    assert (folder / "kept.json").read_text() == '{"secret": 1}'
+
+
+def _answer(call: Callable[[], object]) -> str:
+    """``served`` or the refusal; whatever is served never comes from outside."""
+    try:
+        result = call()
+    except (InvalidInput, NotFound) as exc:
+        return type(exc).__name__
+    assert "secret" not in repr(result) and "kept" not in repr(result)
+    return "served"
+
+
+def _replace_by_junction(folder: Path, target: Path) -> None:
+    import _winapi
+
+    folder.rename(folder.with_name("moved away"))
+    _winapi.CreateJunction(str(target), str(folder))
+
+
+@pytest.mark.parametrize("swap", [convert_to_junction, _replace_by_junction])
+@pytest.mark.parametrize("call", _CALLS)
+def test_a_folder_swapped_after_the_check_never_leads_out_of_the_store(
+    store: LocalSpaceStore,
+    outside: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    call: str,
+    swap: Callable[[Path, Path], None],
+) -> None:
+    files = store.space_files(store.create(ALICE, "Board").id)
+    files.mkdirs("data")
+    folder: Path = files._root / "data"  # type: ignore[attr-defined]
+    checked = LocalSpaceFiles._resolve
+
+    def resolve(self: LocalSpaceFiles, path: str) -> Path:
+        target = checked(self, path)
+        if not folder.is_junction():
+            swap(folder, outside)
+        return target
+
+    monkeypatch.setattr(LocalSpaceFiles, "_resolve", resolve)
+
+    # Deleting what is no longer there succeeds, as it does for a missing file.
+    assert _answer(lambda: _CALLS[call](files)) == ("served" if call == "delete" else "NotFound")
+    assert folder.is_junction()
+
+
+@pytest.mark.parametrize("call", _CALLS)
+def test_a_folder_converted_while_the_call_holds_it_never_leads_out(
+    store: LocalSpaceStore, outside: Path, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    """Windows lets a held folder be turned into a junction in place as long as it is empty."""
+    files = store.space_files(store.create(ALICE, "Board").id)
+    files.mkdirs("data")
+    folder: Path = files._root / "data"  # type: ignore[attr-defined]
+    held = windows_reparse.hold_beneath
+
+    @contextlib.contextmanager
+    def hold(base: Path, parts: Sequence[str]) -> Iterator[int]:
+        with held(base, parts) as fd:
+            if parts[-1:] == ("data",):
+                convert_to_junction(folder, outside)
+            yield fd
+
+    monkeypatch.setattr(windows_reparse, "hold_beneath", hold)
+
+    _answer(lambda: _CALLS[call](files))
+
+    assert folder.is_junction()
+
+
+@pytest.mark.parametrize("call", _CALLS)
+def test_a_space_whose_files_folder_is_a_junction_serves_nothing(
+    store: LocalSpaceStore, outside: Path, call: str
+) -> None:
+    files = store.space_files(store.create(ALICE, "Board").id)
+    (outside.parent / "elsewhere" / "data").mkdir(parents=True)
+    (outside.parent / "elsewhere" / "data" / "kept.json").write_text('{"secret": 1}')
+    _replace_by_junction(files._root, outside.parent / "elsewhere")  # type: ignore[attr-defined]
+
+    assert _answer(lambda: _CALLS[call](files)) == "InvalidInput"
+    assert os.listdir(outside.parent / "elsewhere" / "data") == ["kept.json"]
+
+
+def test_renaming_a_space_whose_folder_was_swapped_writes_nothing_outside(
+    store: LocalSpaceStore, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    space = store.create(ALICE, "Board")
+    read = store._read_record
+
+    def read_then_swap(space_id: str) -> object:
+        found = read(space_id)
+        _replace_by_junction(store._space_dir(space_id), outside)
+        return found
+
+    monkeypatch.setattr(store, "_read_record", read_then_swap)
+
+    assert store.rename(space.id, "Renamed") is None
+
+
+def test_making_folders_reports_one_deleted_meanwhile_as_not_found(
+    store: LocalSpaceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = store.space_files(store.create(ALICE, "Board").id)
+    make = confined_fs.mkdir
+
+    def make_then_delete(path: Path, root: Path) -> None:
+        make(path, root)
+        if path.name == "data":
+            path.rename(path.with_name("deleted"))
+
+    monkeypatch.setattr(confined_fs, "mkdir", make_then_delete)
+
+    with pytest.raises(NotFound):
+        files.mkdirs("data/sub")
+    assert os.listdir(files._root / "deleted") == []  # type: ignore[attr-defined]
+
+
+def test_a_file_in_the_way_of_a_folder_is_reported(store: LocalSpaceStore) -> None:
+    files = store.space_files(store.create(ALICE, "Board").id)
+    files.create_json("data", {"n": 1})
+
+    for path in ("data", "data/sub"):
+        with pytest.raises(InvalidInput, match="in the way"):
+            files.mkdirs(path)
+    with pytest.raises(NotFound):
+        files.list_paths("data")
+    with pytest.raises(NotFound):
+        files.create_json("data/new.json", {"n": 1})
+
+
+def test_a_store_reached_through_a_junction_is_served(tmp_path: Path) -> None:
+    """The store's own folder may be a link: only what is beneath it is held to be none."""
+    import _winapi
+
+    (tmp_path / "real").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "real"), str(tmp_path / "linked"))
+    store = LocalSpaceStore(str(tmp_path / "linked"))
+    space = store.create(ALICE, "Board")
+    files = store.space_files(space.id)
+
+    files.mkdirs("data/cards")
+    files.create_json("data/cards/1.json", {"n": 1})
+
+    assert files.read_json("data/cards/1.json") == {"n": 1}
+    assert files.list_paths("data/cards") == ["1.json"]
+    files.delete_tree("data/cards")
+    assert files.list_paths("data") == []
+    assert store.rename(space.id, "Renamed").name == "Renamed"  # type: ignore[union-attr]
 
 
 def test_a_trash_folder_that_is_a_junction_is_not_emptied(
