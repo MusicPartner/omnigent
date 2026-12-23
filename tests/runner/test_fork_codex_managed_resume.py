@@ -62,11 +62,13 @@ async def _launch(
     monkeypatch: pytest.MonkeyPatch,
     *,
     refusal: Exception | None = None,
+    fetch: Any = None,
     built: list[tuple[dict[str, Any], Any]] | None = None,
 ) -> list[str | None]:
     """Run ``_auto_create_codex_terminal`` with fakes; returns the providers sent to resume.
 
     :param refusal: Raised in place of the fetched connection.
+    :param fetch: Replaces the fake fetch.
     :param built: Receives each app-server build: its arguments and the server.
     """
     import omnigent.harnesses.codex_native.app_server as codex_app_mod
@@ -126,7 +128,7 @@ async def _launch(
                 id="terminal_codex_main", type="terminal", session_id=session_id, name="Codex"
             )
 
-    monkeypatch.setattr(project_connection_native, "fetch_managed_connection", _fetch)
+    monkeypatch.setattr(project_connection_native, "fetch_managed_connection", fetch or _fetch)
     monkeypatch.setattr(codex_app_mod, "build_codex_native_server", _build_server)
     monkeypatch.setattr(codex_app_mod, "preload_codex_thread_for_resume", _preload)
     monkeypatch.setattr(runner_app_mod, "_codex_forward_known_thread", _noop)
