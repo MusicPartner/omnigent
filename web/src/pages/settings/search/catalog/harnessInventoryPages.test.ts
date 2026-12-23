@@ -1,149 +1,102 @@
 import { describe, expect, it } from "vitest";
 
-import { harnessRowEntries, hasMcpServerSwitch, rowInventoryPage } from "./forkHarnessPages";
-import { HARNESS_CARD_ENTRIES, HARNESS_DETAIL_ENTRIES, HARNESS_SETTINGS } from "./harnesses";
+import { catalogHarness, harnessRowEntries } from "./forkHarnessPages";
+import {
+  HARNESS_CARD_ENTRIES,
+  HARNESS_CREDENTIAL_ENTRIES,
+  HARNESS_DETAIL_ENTRIES,
+  HARNESS_SETTINGS,
+  harnessInventoryPage,
+} from "./harnesses";
 
 type Row = Parameters<typeof harnessRowEntries>[0];
 
-const COPILOT_SDK: Row = {
-  harness: "copilot",
-  name: "GitHub Copilot SDK",
-  description: "SDK row.",
-  kind: "sdk",
-};
-const COPILOT_CLI: Row = {
-  harness: "acp:copilot-cli",
-  name: "GitHub Copilot CLI",
-  description: "",
-  kind: "acp",
-};
-const GROK: Row = { harness: "acp:grok", name: "Grok", description: "", kind: "acp" };
-
-function pageFor(row: Row) {
-  return rowInventoryPage(row.harness, harnessRowEntries(row).detail);
-}
+const GROK: Row = { harness: "acp:grok", name: "Grok", description: "" };
 
 describe("harnessRowEntries", () => {
-  it("gives a native row the entries that search lists", () => {
-    const row: Row = {
-      harness: "claude-native",
-      name: "Claude Code",
+  it.each(["claude-native", "copilot", "acp:copilot-cli"] as const)(
+    "gives the %s row the entries that search lists",
+    (harness) => {
+      const entries = harnessRowEntries({ harness, name: "Row name", description: "" });
+      expect(catalogHarness(harness)).toBe(harness);
+      expect(entries.card).toBe(HARNESS_CARD_ENTRIES.entry(harness));
+      expect(entries.detail).toBe(HARNESS_DETAIL_ENTRIES.entry(harness));
+      expect(entries.credential).toBe(HARNESS_CREDENTIAL_ENTRIES.entry(harness));
+      for (const entry of Object.values(entries)) expect(HARNESS_SETTINGS).toContain(entry);
+    },
+  );
+
+  it("names a custom ACP agent's entries after its row", () => {
+    const { card, detail, credential } = harnessRowEntries(GROK);
+    expect(card).toMatchObject({
+      id: "harness-acp-grok",
+      label: "Grok",
       description: "",
-      kind: "native",
-    };
-    const entries = harnessRowEntries(row);
-    expect(entries.card).toBe(HARNESS_CARD_ENTRIES.entry("claude-native"));
-    expect(entries.detail).toBe(HARNESS_DETAIL_ENTRIES.entry("claude-native"));
+      parts: { open: "Grok", settings: "Grok settings", setUp: "Set up Grok" },
+    });
+    const page = { harness: "acp:grok", page: "Grok" };
+    expect(detail).toMatchObject({ ...page, id: "harness-acp-grok-detail", label: "Grok" });
+    expect(credential).toMatchObject({
+      ...page,
+      id: "harness-acp-grok-credential",
+      label: "Credential",
+      description: "How Grok signs in on a machine, and changing it.",
+      parts: { credentialAction: "Show sign-in steps" },
+    });
+    // Nothing of the entry it was renamed from is left, and search doesn't list it.
+    expect(JSON.stringify([card, detail, credential])).not.toMatch(/copilot/i);
+    expect(HARNESS_SETTINGS).not.toContain(card);
   });
 
-  it.each([
-    { row: COPILOT_SDK, key: "copilot", inventory: true },
-    { row: COPILOT_CLI, key: "acp-copilot-cli", inventory: true },
-    { row: GROK, key: "acp-grok", inventory: false },
-  ])("names a $row.harness row's entries after the row", ({ row, key, inventory }) => {
-    const { card, detail, credential } = harnessRowEntries(row);
-    expect([card.id, card.label, card.description]).toEqual([
-      `harness-${key}`,
-      row.name,
-      row.description,
-    ]);
-    expect(card.parts).toMatchObject({
-      open: row.name,
-      settings: `${row.name} settings`,
-      setUp: `Set up ${row.name}`,
-    });
-    expect(detail).toMatchObject({
-      id: `harness-${key}-detail`,
-      harness: row.harness,
-      page: row.name,
-      label: row.name,
-      description: inventory
-        ? `${row.name} on a machine: its MCP servers, skills and plugins, and its setup.`
-        : `${row.name} on a machine, and how to set it up.`,
-    });
-    expect("tab" in detail.parts).toBe(inventory);
-    expect(credential).toMatchObject({
-      id: `harness-${key}-credential`,
-      harness: row.harness,
-      page: row.name,
-      label: "Credential",
-      description: `How ${row.name} signs in on a machine, and changing it.`,
-    });
-    expect(credential.parts.credentialAction).toBe(
-      row.kind === "acp" ? "Show sign-in steps" : "Reconfigure",
-    );
-    // Nothing of the native entry it was renamed from is left.
-    expect(JSON.stringify([card, detail, credential])).not.toMatch(
-      /claude-native|Claude Code|goose/i,
-    );
+  it("keeps a custom row's entries the same objects across renders", () => {
+    expect(harnessRowEntries({ ...GROK })).toBe(harnessRowEntries(GROK));
+    expect(harnessRowEntries({ ...GROK, name: "Grok 2" }).card.label).toBe("Grok 2");
   });
 });
 
-describe("rowInventoryPage for the Copilot harnesses", () => {
-  it.each([COPILOT_SDK, COPILOT_CLI])("lists the shared inventory for $harness", (row) => {
-    const page = pageFor(row);
-    expect(page?.family).toBe("copilot");
-    expect(page?.harness).toBe(row.harness);
-    expect(page?.skill).toBeUndefined();
-  });
+describe("Copilot harness entries", () => {
+  it.each([
+    { harness: "copilot", key: "copilot", name: "GitHub Copilot SDK", action: "Reconfigure" },
+    {
+      harness: "acp:copilot-cli",
+      key: "acp-copilot-cli",
+      name: "GitHub Copilot CLI",
+      action: "Show sign-in steps",
+    },
+  ] as const)("gives $harness its own pages", ({ harness, key, name, action }) => {
+    const { card, detail, credential } = harnessRowEntries({ harness, name, description: "" });
+    expect([card.id, card.label]).toEqual([`harness-${key}`, name]);
+    expect(detail).toMatchObject({ id: `harness-${key}-detail`, harness, page: name, label: name });
+    expect(credential.id).toBe(`harness-${key}-credential`);
+    expect(credential.parts.credentialAction).toBe(action);
 
-  it("keeps each Copilot page's entries apart from the other's", () => {
-    const sdk = pageFor(COPILOT_SDK);
-    const cli = pageFor(COPILOT_CLI);
-    const ids = (page: ReturnType<typeof pageFor>) => [
-      page?.detail.id,
-      page?.plugin.id,
-      page?.mcp.id,
-    ];
-    expect(ids(sdk)).toEqual([
-      "harness-copilot-detail",
-      "harness-copilot-plugin",
-      "mcp-servers-copilot",
-    ]);
-    expect(ids(cli)).toEqual([
-      "harness-acp-copilot-cli-detail",
-      "harness-acp-copilot-cli-plugin",
-      "mcp-servers-acp-copilot-cli",
-    ]);
-    expect(sdk?.mcp.label).toBe("MCP servers for GitHub Copilot SDK");
-    expect(cli?.plugin.description).toBe(
-      "A plugin's skills and MCP servers in GitHub Copilot CLI.",
-    );
-  });
-
-  it("gives the Copilot MCP list no switch, since Copilot rows are read-only", () => {
-    const page = pageFor(COPILOT_SDK);
-    expect(Object.keys(page?.mcp.parts ?? {})).not.toContain("enabled");
-    expect(hasMcpServerSwitch(page!.mcp)).toBe(false);
-  });
-
-  it("gives Claude and Codex MCP lists their per-server switch", () => {
-    for (const harness of ["claude-native", "codex-native"]) {
-      const row: Row = { harness, name: harness, description: "", kind: "native" };
-      expect(hasMcpServerSwitch(pageFor(row)!.mcp)).toBe(true);
-    }
-  });
-
-  it("uses the page's own detail entry, so its tabs and plugin link point at it", () => {
-    const { detail } = harnessRowEntries(COPILOT_CLI);
-    const page = rowInventoryPage(COPILOT_CLI.harness, detail);
-    expect(page?.detail).toBe(detail);
-    expect(page?.plugin.revealedBy).toEqual({
-      entry: detail.id,
-      part: "tab",
-      choice: "Plugins",
+    const page = harnessInventoryPage(harness);
+    expect(page).toMatchObject({
+      family: "copilot",
+      harness,
+      plugin: {
+        id: `harness-${key}-plugin`,
+        description: `A plugin's skills and MCP servers in ${name}.`,
+        revealedBy: { entry: detail.id, part: "tab", choice: "Plugins" },
+      },
+      mcp: { id: `mcp-servers-${key}`, label: `MCP servers for ${name}` },
     });
+    expect(page?.skill).toBeUndefined();
+    // Copilot's MCP rows are read-only.
+    expect(Object.keys(page?.mcp.parts ?? {})).not.toContain("enabled");
   });
 
   it("has no inventory for a harness the families don't cover", () => {
-    expect(pageFor(GROK)).toBeUndefined();
+    expect(harnessInventoryPage("acp:grok")).toBeUndefined();
+    expect(harnessInventoryPage("goose-native")).toBeUndefined();
   });
 });
 
 describe("registered harness entries", () => {
-  it("keeps every harness entry id unique", () => {
+  it("keeps every harness entry id unique and free of the hash separator", () => {
     const ids = HARNESS_SETTINGS.map((entry) => entry.id);
     expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.filter((id) => id.includes(":"))).toEqual([]);
   });
 
   it("names a native page's entries by its harness id", () => {

@@ -1,75 +1,42 @@
-import { COPILOT_SDK_ROW, FORK_ACP_DISPLAY_NAMES } from "@/lib/forkHarnessRows";
+// Settings entries for the harness rows only a host knows: the custom ACP agents it reports.
+
+import type { HarnessRow } from "@/lib/harnessRows";
+import { harnessEntryKey } from "./forkHarnessMembers";
 import {
   HARNESS_CARD_ENTRIES,
   HARNESS_CREDENTIAL_ENTRIES,
   HARNESS_DETAIL_ENTRIES,
-  HARNESS_PLUGIN_ENTRIES,
   type HarnessCredentialEntry,
   type HarnessDetailEntry,
-  harnessInventoryPage,
   harnessName,
-  type InventoryPageEntries,
-  isInventoryPageHarness,
-  MCP_SERVER_LIST_ENTRIES,
-  type McpServerListEntry,
   NATIVE_HARNESS_IDS,
   type NativeHarnessId,
 } from "./harnesses";
 import type { SettingsEntry } from "./types";
-import type { HarnessRow } from "@/lib/harnessRows";
+
+/** The catalog's ACP row, whose entries a custom ACP agent's are renamed from. */
+const ACP_TEMPLATE = "acp:copilot-cli" satisfies NativeHarnessId;
 
 /**
- * A harness's entry key: its id with `:` replaced, since a settings hash splits on `:`. Native ids
- * are unchanged, and `acp:grok` becomes `acp-grok`.
+ * The catalog harness whose entries own what *harness*'s row opens: itself, or for a custom ACP
+ * agent, which the catalog can't list, the ACP row it is modelled on.
  */
-export function harnessEntryKey(harness: string): string {
-  return harness.replaceAll(":", "-");
+export function catalogHarness(harness: string): NativeHarnessId {
+  return NATIVE_HARNESS_IDS.find((id) => id === harness) ?? ACP_TEMPLATE;
 }
 
-/** The Copilot harnesses, which read one configuration; the fork names their pages. */
-const FORK_PAGE_HARNESSES = ["copilot", "acp:copilot-cli"] as const;
-type ForkPageHarnessId = (typeof FORK_PAGE_HARNESSES)[number];
-
-const FORK_PAGE_NAMES: Readonly<Record<ForkPageHarnessId, string>> = {
-  copilot: COPILOT_SDK_ROW.name,
-  "acp:copilot-cli": FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"],
-};
-
-function isForkPageHarness(harness: string): harness is ForkPageHarnessId {
-  return (FORK_PAGE_HARNESSES as readonly string[]).includes(harness);
-}
-
-/** Whether an MCP list entry has its per-server switch part. */
-export function hasMcpServerSwitch(entry: SettingsEntry): entry is McpServerListEntry {
-  return entry.parts?.enabled !== undefined;
-}
-
-const nativeId = (harness: string): NativeHarnessId | undefined =>
-  NATIVE_HARNESS_IDS.find((id) => id === harness);
-
-/**
- * A native harness's entry renamed for a row the catalog has no family member for. Such a row's
- * page isn't listed in search, so it needs no family of its own.
- */
-function entryForRow<Entry extends SettingsEntry>(
-  template: Entry,
-  templateHarness: NativeHarnessId,
-  row: { harness: string; name: string },
-): Entry {
-  const rename = (text: string) => text.replaceAll(harnessName(templateHarness), row.name);
-  const rekey = (id: string) => id.replace(templateHarness, harnessEntryKey(row.harness));
-  const { description, harness, parts, revealedBy } = template;
+/** The template's entry renamed for a custom ACP agent, which search doesn't list. */
+function entryForRow<Entry extends SettingsEntry>(template: Entry, row: EntryRow): Entry {
+  const rename = (text: string) => text.replaceAll(harnessName(ACP_TEMPLATE), row.name);
+  const { description, harness, parts } = template;
   return {
     ...template,
-    id: rekey(template.id),
+    id: template.id.replace(harnessEntryKey(ACP_TEMPLATE), harnessEntryKey(row.harness)),
     label: rename(template.label),
     ...(harness !== undefined && { harness: row.harness, page: row.name }),
-    ...(description !== undefined && { description: rename(description) }),
+    description: rename(description),
     ...(parts && {
       parts: Object.fromEntries(Object.entries(parts).map(([part, name]) => [part, rename(name)])),
-    }),
-    ...(typeof revealedBy === "object" && {
-      revealedBy: { ...revealedBy, entry: rekey(revealedBy.entry) },
     }),
   };
 }
@@ -81,65 +48,30 @@ export interface HarnessRowEntries {
   credential: HarnessCredentialEntry;
 }
 
-type EntryRow = Pick<HarnessRow, "harness" | "name" | "description" | "kind">;
+type EntryRow = Pick<HarnessRow, "harness" | "name" | "description">;
 
-// A fork row's entries stay the same objects across renders: revealing a searched row
+// A custom row's entries stay the same objects across renders: revealing a searched row
 // runs again for a new entry.
-const forkRowEntries = new Map<string, HarnessRowEntries>();
+const customRowEntries = new Map<string, HarnessRowEntries>();
 
-/** The entries a harness row renders with: a native row's own, or the fork row's renamed ones. */
+/** The entries a harness row renders with: the catalog's own, or a custom row's renamed ones. */
 export function harnessRowEntries(row: EntryRow): HarnessRowEntries {
-  const native = nativeId(row.harness);
-  if (native) {
-    return {
-      card: HARNESS_CARD_ENTRIES.entry(native),
-      detail: HARNESS_DETAIL_ENTRIES.entry(native),
-      credential: HARNESS_CREDENTIAL_ENTRIES.entry(native),
-    };
-  }
+  const member = catalogHarness(row.harness);
+  const catalog = {
+    card: HARNESS_CARD_ENTRIES.entry(member),
+    detail: HARNESS_DETAIL_ENTRIES.entry(member),
+    credential: HARNESS_CREDENTIAL_ENTRIES.entry(member),
+  };
+  if (member === row.harness) return catalog;
   const key = JSON.stringify([row.harness, row.name, row.description]);
-  let entries = forkRowEntries.get(key);
-  if (!entries) forkRowEntries.set(key, (entries = renamedRowEntries(row)));
-  return entries;
-}
-
-function renamedRowEntries(row: EntryRow): HarnessRowEntries {
-  // The template's page lists an inventory exactly when the row's does.
-  const template = isForkPageHarness(row.harness)
-    ? "claude-native"
-    : NATIVE_HARNESS_IDS.find((id) => !isInventoryPageHarness(id))!;
-  const credential = entryForRow(HARNESS_CREDENTIAL_ENTRIES.entry(template), template, row);
-  return {
-    card: {
-      ...entryForRow(HARNESS_CARD_ENTRIES.entry(template), template, row),
-      description: row.description,
-    },
-    detail: entryForRow(HARNESS_DETAIL_ENTRIES.entry(template), template, row),
-    credential:
-      // An ACP row whose host has no sign-in flow shows the steps instead of reconfiguring.
-      row.kind === "acp"
-        ? { ...credential, parts: { ...credential.parts, credentialAction: "Show sign-in steps" } }
-        : credential,
-  };
-}
-
-/** `harnessInventoryPage` for any row; `detail` is the entry of the page that lists it. */
-export function rowInventoryPage(
-  harness: string,
-  detail: HarnessDetailEntry,
-): InventoryPageEntries | undefined {
-  if (!isForkPageHarness(harness)) {
-    const native = nativeId(harness);
-    return native && harnessInventoryPage(native);
+  let entries = customRowEntries.get(key);
+  if (!entries) {
+    entries = {
+      card: { ...entryForRow(catalog.card, row), description: row.description },
+      detail: entryForRow(catalog.detail, row),
+      credential: entryForRow(catalog.credential, row),
+    };
+    customRowEntries.set(key, entries);
   }
-  const row = { harness, name: FORK_PAGE_NAMES[harness] };
-  // A list without a switch: the Copilot rows are read-only.
-  const template = "cursor-native";
-  return {
-    family: "copilot",
-    harness,
-    detail,
-    plugin: entryForRow(HARNESS_PLUGIN_ENTRIES.entry(template), template, row),
-    mcp: entryForRow(MCP_SERVER_LIST_ENTRIES.entry(template), template, row),
-  };
+  return entries;
 }

@@ -25,7 +25,6 @@ import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled } from "@/lib/capabilities";
 import { ComposerAgentIcon } from "@/shell/NewChatDialog";
 import { useHarnessVersions } from "@/hooks/useHarnessReport";
-import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionCheck, HarnessVersionWarning } from "@/pages/settings/HarnessVersionInfo";
 import {
   useHarnessStartup,
@@ -44,7 +43,6 @@ import {
   missingHarnessCredentialCopy,
   type HarnessCredentialKind,
 } from "@/lib/harnessSetup";
-import { startupMissingExecutableText, startupSourceText } from "@/lib/harnessStartupSource";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import { BackButton, HarnessCatalog } from "./HarnessCatalog";
@@ -58,13 +56,17 @@ import {
 } from "@/lib/harnessFix";
 import { useSettingsRoute } from "../../shell/settingsNav";
 import {
+  HARNESS_CARD_ENTRIES,
+  HARNESS_CREDENTIAL_ENTRIES,
   HARNESS_DESCRIPTIONS,
+  HARNESS_DETAIL_ENTRIES,
   type HarnessCredentialActionName,
   type HarnessFixActionName,
+  harnessInventoryPage,
   HARNESSES_GRID_ENTRY,
   type FixOpener,
 } from "./search/catalog/harnesses";
-import { harnessRowEntries, rowInventoryPage } from "./search/catalog/forkHarnessPages";
+import { catalogHarness, harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { SettingsItem } from "./search/SettingsItem";
 import {
   SettingsOverlayOwner,
@@ -152,11 +154,12 @@ export const SettingsHarnessesSection = () => {
   );
   const selectedHost =
     onlineHosts.find((h) => h.host_id === selectedHostId) ?? onlineHosts[0] ?? null;
+  const harnessVersions = useHarnessVersions(selectedHost?.host_id ?? null, canSetup);
+  const offered = Rows.useHarnessRows(HARNESS_ENTRIES, sortedHosts, curatedOut);
   useRefreshHarnessAccounts(
     selectedHost?.host_id ?? null,
     canSetup && selectedHost?.harness_accounts_supported === true,
   );
-  const harnessVersions = useHarnessVersions(selectedHost?.host_id ?? null, canSetup);
 
   // Capture the selected host when the fix opens so a later host change cannot
   // redirect an in-progress install or credential write to another machine.
@@ -201,8 +204,6 @@ export const SettingsHarnessesSection = () => {
     opener: FixOpener,
   ) => setFixTarget({ entry, host: targetHost, mode, opener });
 
-  const offered = Rows.useHarnessRows(HARNESS_ENTRIES, sortedHosts, curatedOut);
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return offered.filter(
@@ -243,14 +244,12 @@ export const SettingsHarnessesSection = () => {
           <SettingsItem entry={HARNESSES_GRID_ENTRY}>
             <div className="flex flex-wrap items-center justify-between gap-4 pb-6">
               <h1 className="text-2xl font-medium">Harnesses</h1>
-              <div className="flex items-center gap-2">
-                <HostSelect
-                  hosts={sortedHosts}
-                  selected={selectedHost}
-                  onSelect={setSelectedHostId}
-                />
-                <HarnessVersionCheck versions={harnessVersions} />
-              </div>
+              <HostSelect
+                hosts={sortedHosts}
+                selected={selectedHost}
+                onSelect={setSelectedHostId}
+                after={<HarnessVersionCheck versions={harnessVersions} />}
+              />
             </div>
             <div className="mb-6 flex items-center gap-2">
               <div className="flex h-8 flex-1 items-center gap-2 rounded-lg border border-border px-2.5">
@@ -289,14 +288,13 @@ export const SettingsHarnessesSection = () => {
                   : "No installed harnesses."}
             </p>
           )}
-          <Rows.HarnessGrid rows={filtered} active={!!selectedHost}>
+          <Rows.HarnessGrid rows={filtered} active={!!selectedHost} versions={harnessVersions}>
             {(entry) => (
               <HarnessCard
                 key={entry.harness}
                 entry={entry}
                 host={selectedHost}
                 canSetup={canSetup}
-                version={harnessVersions.forHarness(entry.harness)}
                 credentialKind={
                   selectedHost
                     ? credentialKinds[hostHarnessKey(selectedHost.host_id, entry.harness)]
@@ -309,7 +307,10 @@ export const SettingsHarnessesSection = () => {
         </>
       )}
       {fixTarget?.opener === "setUp" && (
-        <SettingsOverlayOwner entry={harnessRowEntries(fixTarget.entry).card} opener="setUp">
+        <SettingsOverlayOwner
+          entry={HARNESS_CARD_ENTRIES.entry(catalogHarness(fixTarget.entry.harness))}
+          opener="setUp"
+        >
           <HarnessFixDialog
             open
             onOpenChange={(open) => !open && setFixTarget(null)}
@@ -322,7 +323,10 @@ export const SettingsHarnessesSection = () => {
         </SettingsOverlayOwner>
       )}
       {fixTarget?.opener === "fixAction" && (
-        <SettingsOverlayOwner entry={harnessRowEntries(fixTarget.entry).detail} opener="fixAction">
+        <SettingsOverlayOwner
+          entry={HARNESS_DETAIL_ENTRIES.entry(catalogHarness(fixTarget.entry.harness))}
+          opener="fixAction"
+        >
           <HarnessFixDialog
             open
             onOpenChange={(open) => !open && setFixTarget(null)}
@@ -336,7 +340,7 @@ export const SettingsHarnessesSection = () => {
       )}
       {fixTarget?.opener === "credentialAction" && (
         <SettingsOverlayOwner
-          entry={harnessRowEntries(fixTarget.entry).credential}
+          entry={HARNESS_CREDENTIAL_ENTRIES.entry(catalogHarness(fixTarget.entry.harness))}
           opener="credentialAction"
         >
           <HarnessFixDialog
@@ -385,8 +389,10 @@ function HostSelect({
   hosts,
   selected,
   onSelect,
+  after,
 }: {
   hosts: Host[];
+  after: React.ReactNode;
   selected: Host | null;
   onSelect: (hostId: string) => void;
 }) {
@@ -440,6 +446,7 @@ function HostSelect({
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+      {after}
     </div>
   );
 }
@@ -529,15 +536,14 @@ function HarnessStatusText({
   status,
   configuredCredential,
   enhanced,
-  fork,
+  row,
 }: {
   status: ReturnType<typeof harnessStatus>;
   configuredCredential?: string;
   enhanced: boolean;
-  /** The row on the selected host, for what a fork row says instead. */
-  fork: Rows.StatusRow;
+  row: Rows.StatusRow;
 }) {
-  const forkStatus = Rows.forkStatusText(fork, status, enhanced, configuredCredential);
+  const forkStatus = Rows.forkStatusText(row, status, enhanced, configuredCredential);
   if (forkStatus) return forkStatus;
   if (status.ready) {
     return (
@@ -628,14 +634,12 @@ function HarnessCard({
   entry,
   host,
   canSetup,
-  version,
   credentialKind,
   onFix,
 }: {
   entry: HarnessEntry;
   host: Host | null;
   canSetup: boolean;
-  version: HarnessVersionView | null;
   credentialKind?: HarnessCredentialKind;
   onFix: (mode: HarnessFixMode) => void;
 }) {
@@ -646,6 +650,7 @@ function HarnessCard({
   const opensDetail = status.ready || (needsAttention && canFix);
   const navigate = useNavigate();
   const { card } = harnessRowEntries(entry);
+  const version = Rows.useCardVersion(entry);
   // The link is named by the harness; its status and description are its description.
   const statusId = useId();
   const descriptionId = useId();
@@ -658,8 +663,8 @@ function HarnessCard({
             <span className="truncate text-ui font-medium text-foreground">{entry.name}</span>
             <div id={statusId}>
               <HarnessStatusText
+                row={{ entry, host }}
                 status={status}
-                fork={{ entry, host }}
                 enhanced={canSetup}
                 configuredCredential={
                   status.ready && canSetup
@@ -698,19 +703,8 @@ function HarnessCard({
     </>
   );
   if (version || entry.kind === "acp") {
-    return (
-      <Rows.HarnessCardFrame
-        entry={entry}
-        host={host}
-        version={version}
-        opensDetail={opensDetail}
-        ready={status.ready}
-        statusId={statusId}
-        descriptionId={descriptionId}
-      >
-        {body}
-      </Rows.HarnessCardFrame>
-    );
+    const frame = { entry, host, version, opensDetail, status, statusId, descriptionId };
+    return <Rows.HarnessCardFrame {...frame}>{body}</Rows.HarnessCardFrame>;
   }
   const className =
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
@@ -803,7 +797,10 @@ function HarnessDetail({
   });
   const header = (
     <>
-      <SettingsOwner entry={detail} part="back">
+      <SettingsOwner
+        entry={HARNESS_DETAIL_ENTRIES.entry(catalogHarness(entry.harness))}
+        part="back"
+      >
         <BackButton label="Harnesses" to="/settings/harnesses" />
       </SettingsOwner>
       <div className="flex items-start justify-between gap-4">
@@ -812,8 +809,8 @@ function HarnessDetail({
           <div className="flex min-w-0 flex-col">
             <h1 className="truncate text-2xl font-medium">{entry.name}</h1>
             <HarnessStatusText
+              row={{ entry, host, signIn: details.signIn }}
               status={status}
-              fork={{ entry, host, signIn: details.signIn }}
               enhanced={canSetup}
               configuredCredential={
                 status.ready && canSetup
@@ -831,11 +828,7 @@ function HarnessDetail({
   const credentialCard = (
     <SettingsItem entry={credentialEntry}>
       <CredentialCard
-        fork={
-          entry.kind === "native"
-            ? undefined
-            : { entry, host, status, canSetup, credentialProblem, credential, details }
-        }
+        details={details}
         label={
           account?.expired && credentialProblem
             ? "Sign-in expired"
@@ -900,7 +893,7 @@ function HarnessDetail({
     </div>
   ) : null;
   // The host inventory only covers these families' MCP servers, skills, and plugins.
-  const inventoryPage = rowInventoryPage(entry.harness, detail);
+  const inventoryPage = harnessInventoryPage(entry.harness);
   if (host && inventoryPage && (status.ready || canFix)) {
     return (
       <SettingsItem entry={detail}>
@@ -910,20 +903,12 @@ function HarnessDetail({
           host={host}
           entries={inventoryPage}
           defaultTab={status.ready ? "mcps" : "settings"}
-          passedMcps={
-            acp ? <Details.AcpMcpServers host={host} harness={entry.harness} /> : undefined
-          }
         />
       </SettingsItem>
     );
   }
   if (host && acp && (status.ready || canFix)) {
-    return (
-      <SettingsItem entry={detail}>
-        {header}
-        <Details.AcpDetailTabs host={host} entry={entry} status={status} settings={settings} />
-      </SettingsItem>
-    );
+    return <Details.AcpDetailPage {...{ host, entry, status, header, settings }} />;
   }
   return (
     <SettingsItem entry={detail}>
@@ -1076,19 +1061,18 @@ function ReadyNotice({
 
 function StartupSettings({ host, harness, acp }: { host: Host; harness: string; acp?: boolean }) {
   const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
-  const { update, missingClass, hiddenArgs } = Details.startupPresentation(host.name, acp, data);
+  const { source, ...text } = Details.startupText(harness, host.name, acp, data);
   if (error instanceof ApiError && error.status === 404) return null;
   if (isPending) return <p className="text-ui text-muted-foreground">Loading launch settings…</p>;
   if (error || !data) {
     return (
       <p className="text-ui text-muted-foreground">
         {error instanceof ApiError && error.status === 501
-          ? `${update} to see launch settings.`
+          ? `${text.update} to see launch settings.`
           : `Couldn't load launch settings from ${host.name}.`}
       </p>
     );
   }
-  const source = startupSourceText(harness, host.name, data);
   return (
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
@@ -1105,9 +1089,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
         <code className="rounded-xl border border-border p-3 text-ui break-all">
           {data.resolved_path ?? data.command}
         </code>
-        {!data.resolved_path && (
-          <p className={missingClass}>{startupMissingExecutableText(harness, data)}</p>
-        )}
+        {!data.resolved_path && <p className={text.missingClass}>{text.missing}</p>}
       </div>
       <div className="flex flex-col gap-2">
         <h3 className="text-ui font-medium">Environment</h3>
@@ -1141,7 +1123,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
         ) : (
           <p className="text-ui text-muted-foreground">
             {data.configured_args == null
-              ? `${update} to see environment settings.`
+              ? `${text.update} to see environment settings.`
               : "Cannot separate environment values for this env wrapper. Command and arguments are shown unchanged."}
           </p>
         )}
@@ -1152,7 +1134,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
           <p className="rounded-xl border border-border p-3 text-ui">
             {data.arg_count === 0
               ? "None configured"
-              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${hiddenArgs ? " (values not shown)" : `. ${update} to view values.`}`}
+              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${text.hiddenArgs}`}
           </p>
         ) : (
           <StartupArguments args={data.args} />
@@ -1186,8 +1168,9 @@ function CredentialCard({
   showStatus,
   statusLabel,
   action,
-  fork,
+  details,
 }: {
+  details: ReturnType<typeof Details.useDetails>;
   label: string;
   description: string;
   ready: boolean;
@@ -1195,10 +1178,9 @@ function CredentialCard({
   showStatus: boolean;
   statusLabel: string;
   action?: { label: string; onClick: () => void; control: SettingsControlProps };
-  /** A fork row's card, which words itself and keeps this one's status label and action. */
-  fork?: Omit<Parameters<typeof Details.CredentialPanel>[0], "statusLabel" | "action">;
 }) {
-  if (fork) return <Details.CredentialPanel {...fork} statusLabel={statusLabel} action={action} />;
+  const card = { label, description, ready, warning, showStatus, statusLabel, action };
+  if (details.entry.kind !== "native") return <Details.CredentialPanel {...card} {...details} />;
   const body = (
     <>
       <span

@@ -9,13 +9,7 @@ import { fetchSkills, skillsQueryKey, type SkillsTarget } from "@/hooks/useSkill
 import { authenticatedFetch } from "@/lib/identity";
 import { ApiError } from "@/lib/sessionsApi";
 import type { SkillSummary } from "@/lib/types";
-import {
-  familyReadiness,
-  pluginFamiliesQuery,
-  PLUGIN_METADATA_FAMILIES,
-} from "./forkHarnessInventory";
-
-export { PLUGIN_METADATA_FAMILIES };
+import { familyReadiness, hasPluginMetadata, inventoryQueries } from "./forkHarnessInventory";
 
 /**
  * Families the host inventory covers. Pi has no brand glyph, so onboarding import
@@ -23,11 +17,7 @@ export { PLUGIN_METADATA_FAMILIES };
  */
 export type InventoryHarness = BrandHarness | "pi" | "copilot";
 
-export const INVENTORY_HARNESSES: readonly InventoryHarness[] = [
-  ...BRAND_HARNESSES,
-  "pi",
-  "copilot",
-];
+export const INVENTORY_HARNESSES: readonly InventoryHarness[] = [...BRAND_HARNESSES, "pi"];
 
 /** The native spelling each family reports readiness and skills under. */
 export const INVENTORY_HARNESS_IDS: Record<InventoryHarness, string> = {
@@ -134,12 +124,12 @@ export function hostMcpServersQueryKey(hostId: string | null | undefined) {
 async function fetchMcpServers(
   hostId: string,
   signal: AbortSignal,
-  suffix = "",
+  query = "",
 ): Promise<HostMcpServer[]> {
-  const response = await authenticatedFetch(
-    `/v1/hosts/${encodeURIComponent(hostId)}/mcp-servers${suffix}`,
-    { signal },
-  );
+  const path = `/v1/hosts/${encodeURIComponent(hostId)}/mcp-servers${query}`;
+  const response = await authenticatedFetch(path, {
+    signal,
+  });
   if (!response.ok) {
     throw new ApiError(`${response.status} ${response.statusText}`, response.status, null);
   }
@@ -150,7 +140,7 @@ async function fetchMcpServers(
 
 type PluginWire = Omit<InventoryPlugin, "id"> & { id?: string | null; marketplace: string };
 
-async function fetchPlugins(hostId: string, signal: AbortSignal, q = ""): Promise<PluginWire[]> {
+async function fetchPlugins(hostId: string, signal: AbortSignal, q: string): Promise<PluginWire[]> {
   const response = await authenticatedFetch(`/v1/hosts/${encodeURIComponent(hostId)}/plugins${q}`, {
     signal,
   });
@@ -328,22 +318,20 @@ export function useHarnessInventory(
       failed: results.some((result) => result.isError),
     }),
   });
-  const mcpSuffix = families.includes("copilot") ? "?families=copilot" : "";
-  const mcpKey = hostMcpServersQueryKey(host?.host_id);
+  const query = inventoryQueries(families);
   const mcpQuery = useQuery({
-    queryKey: mcpSuffix ? [...mcpKey, mcpSuffix] : mcpKey,
-    queryFn: online ? ({ signal }) => fetchMcpServers(host.host_id, signal, mcpSuffix) : skipToken,
+    queryKey: [...hostMcpServersQueryKey(host?.host_id), ...query.mcpKey],
+    queryFn: online ? ({ signal }) => fetchMcpServers(host.host_id, signal, query.mcps) : skipToken,
     staleTime: 30_000,
     retry,
     retryDelay: CONNECTING_RETRY_MS,
   });
 
-  const pluginSuffix = pluginFamiliesQuery(families);
   const pluginsQuery = useQuery({
-    queryKey: ["host-plugins", host?.host_id, pluginSuffix],
+    queryKey: ["host-plugins", host?.host_id, query.plugins],
     queryFn:
       online && includePluginMetadata
-        ? ({ signal }) => fetchPlugins(host.host_id, signal, pluginSuffix)
+        ? ({ signal }) => fetchPlugins(host.host_id, signal, query.plugins)
         : skipToken,
     staleTime: 30_000,
     retry,
@@ -369,14 +357,11 @@ export function useHarnessInventory(
       (harnesses as readonly string[]).includes(server.harness),
     );
     const assembled = buildInventoryContext(host, harnesses, skillsByHarness, servers);
-    // The metadata endpoint covers its families; the others keep their existing inventory.
+    // The metadata endpoint covers Claude and Copilot; other families keep their existing inventory.
     if (!legacyPlugins) {
-      assembled.plugins = assembled.plugins.filter(
-        (plugin) => !PLUGIN_METADATA_FAMILIES.includes(plugin.harness),
-      );
+      assembled.plugins = assembled.plugins.filter((plugin) => !hasPluginMetadata(plugin.harness));
       for (const plugin of pluginData ?? []) {
-        if (!PLUGIN_METADATA_FAMILIES.includes(plugin.harness)) continue;
-        if (!harnesses.includes(plugin.harness)) continue;
+        if (!hasPluginMetadata(plugin.harness) || !harnesses.includes(plugin.harness)) continue;
         assembled.plugins.push({
           ...plugin,
           id: plugin.id ?? `${plugin.harness}:${plugin.name}@${plugin.marketplace}`,

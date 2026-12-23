@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { Link } from "@/lib/routing";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,7 @@ import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
+import type { HarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
@@ -74,19 +75,28 @@ export function useHarnessRows(
   );
 }
 
+const VersionsContext = createContext<HarnessVersions | null>(null);
+
+/** The version line for a card in the grid; null when the host does not report the harness. */
+export function useCardVersion(row: HarnessRow): HarnessVersionView | null {
+  return useContext(VersionsContext)?.forHarness(row.harness) ?? null;
+}
+
 export function HarnessGrid({
   rows,
   active,
+  versions,
   children,
 }: {
   rows: HarnessRow[];
   active: boolean;
+  versions: HarnessVersions;
   children: (row: HarnessRow) => ReactNode;
 }) {
   const className = cn("grid grid-cols-1 gap-3 @[520px]:grid-cols-2", !active && "opacity-50");
   const acp = rows.filter((row) => row.kind === "acp");
   return (
-    <>
+    <VersionsContext.Provider value={versions}>
       <div className={className}>{rows.filter((row) => row.kind !== "acp").map(children)}</div>
       {acp.length > 0 && (
         <section className="mt-6 flex flex-col gap-3" data-testid="harness-acp-rows">
@@ -99,7 +109,7 @@ export function HarnessGrid({
           <div className={className}>{acp.map(children)}</div>
         </section>
       )}
-    </>
+    </VersionsContext.Provider>
   );
 }
 
@@ -112,7 +122,7 @@ export function HarnessCardFrame({
   host,
   version,
   opensDetail,
-  ready,
+  status,
   statusId,
   descriptionId,
   children: body,
@@ -121,7 +131,7 @@ export function HarnessCardFrame({
   host: Host | null;
   version: HarnessVersionView | null;
   opensDetail: boolean;
-  ready: boolean;
+  status: ReturnType<typeof harnessStatus>;
   statusId: string;
   descriptionId: string;
   children: ReactNode;
@@ -147,7 +157,7 @@ export function HarnessCardFrame({
           <Link
             {...settingsControlProps(card, "open")}
             aria-describedby={`${statusId} ${descriptionId}`}
-            to={`/settings/harnesses/${entry.harness}${ready ? "" : "?tab=settings"}`}
+            to={`/settings/harnesses/${entry.harness}${status.ready ? "" : "?tab=settings"}`}
             className={cn(
               "flex flex-1 flex-col gap-2 rounded-xl p-4 focus-visible:outline-none",
               footer && "pb-2",

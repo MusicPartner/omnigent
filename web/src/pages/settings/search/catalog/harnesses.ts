@@ -1,12 +1,13 @@
-import {
-  type InventoryHarness,
-  INVENTORY_HARNESS_IDS,
-  INVENTORY_HARNESSES,
-} from "@/hooks/useHarnessInventory";
+import type { InventoryHarness } from "@/hooks/useHarnessInventory";
+import { harnessInventoryFamily as inventoryFamilyOf } from "@/hooks/forkHarnessInventory";
 import { HARNESS_CREDENTIAL_COPY } from "@/lib/harnessSetup";
-import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 
-import { type SettingsEntry, settingsEntry, settingsEntryFamily } from "./types";
+import {
+  CATALOG_HARNESSES as NATIVE_CODING_AGENTS,
+  FORK_HARNESS_DESCRIPTIONS,
+  harnessEntryFamily as settingsEntryFamily,
+} from "./forkHarnessMembers";
+import { type SettingsEntry, settingsEntry } from "./types";
 
 /** A harness the app knows, by its native id, such as `claude-native`. */
 export type NativeHarnessId = (typeof NATIVE_CODING_AGENTS)[number]["harness"];
@@ -34,6 +35,7 @@ export const HARNESS_DESCRIPTIONS: Readonly<Record<NativeHarnessId, string>> = {
   "goose-native": "An open-source local agent for coding and automation.",
   "kimi-native": "A terminal coding agent for editing code and running commands.",
   "hermes-native": "An agent that learns reusable skills from experience.",
+  ...FORK_HARNESS_DESCRIPTIONS,
 };
 
 /**
@@ -187,10 +189,6 @@ export type HarnessCredentialEntry = SettingsEntry & {
   };
 };
 
-function inventoryFamilyOf(harness: NativeHarnessId): InventoryHarness | undefined {
-  return INVENTORY_HARNESSES.find((family) => INVENTORY_HARNESS_IDS[family] === harness);
-}
-
 /** A harness's plugin page, reached from its Plugins tab: its own Skills and MCPs tabs. */
 export type HarnessPluginEntry = SettingsEntry & {
   readonly parts: Readonly<Record<"back" | "tab", string>>;
@@ -202,8 +200,7 @@ export type HarnessSkillEntry = SettingsEntry;
 /** The entries of one inventory harness's pages; only the families with skill contents have `skill`. */
 export interface InventoryPageEntries {
   readonly family: InventoryHarness;
-  readonly harness: string;
-  readonly detail: HarnessDetailEntry;
+  readonly harness: InventoryPageHarnessId;
   readonly plugin: HarnessPluginEntry;
   readonly skill?: HarnessSkillEntry;
   readonly mcp: SettingsEntry;
@@ -213,13 +210,12 @@ export interface InventoryPageEntries {
  * The inventory a harness's page lists, with its entries. A harness without an inventory has
  * none of these pages.
  */
-export function harnessInventoryPage(harness: NativeHarnessId): InventoryPageEntries | undefined {
+export function harnessInventoryPage(harness: string): InventoryPageEntries | undefined {
   const family = inventoryFamilyOf(harness);
   if (family === undefined || !isInventoryPageHarness(harness)) return undefined;
   return {
     family,
     harness,
-    detail: HARNESS_DETAIL_ENTRIES.entry(harness),
     plugin: HARNESS_PLUGIN_ENTRIES.entry(harness),
     skill: hasSkillPage(family) ? HARNESS_SKILL_ENTRIES.entry(harness) : undefined,
     mcp: MCP_SERVER_LIST_ENTRIES.entry(harness),
@@ -274,6 +270,8 @@ export const INVENTORY_PAGE_HARNESSES = [
   "codex-native",
   "cursor-native",
   "pi-native",
+  "copilot",
+  "acp:copilot-cli",
 ] as const satisfies readonly NativeHarnessId[];
 
 export type InventoryPageHarnessId = (typeof INVENTORY_PAGE_HARNESSES)[number];

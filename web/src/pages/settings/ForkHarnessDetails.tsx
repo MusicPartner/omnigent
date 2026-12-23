@@ -1,15 +1,17 @@
 import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { SettingsControlProps } from "./search/settingsControl";
 import type { SignInStatus } from "@/lib/forkCopilotAccount";
-import { missingHarnessCredentialCopy } from "@/lib/harnessSetup";
 import type { ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSearchParams } from "@/lib/routing";
 import { useHarnessStartup, type HarnessStartup, type Host } from "@/hooks/useHosts";
 import type { InventoryHarness } from "@/hooks/useHarnessInventory";
+import { startupMissingExecutableText, startupSourceText } from "@/lib/harnessStartupSource";
 import { ApiError } from "@/lib/sessionsApi";
+import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { INVENTORY_COUNT_SEPARATOR, INVENTORY_KIND_LABELS } from "./search/catalog/harnesses";
+import { settingsControlProps } from "./search/settingsControl";
+import { SettingsItem } from "./search/SettingsItem";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
@@ -17,12 +19,34 @@ import type { HarnessRow } from "@/lib/harnessRows";
 import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
 
 // Where a family's rows come from, shown above each of its lists.
-export const SOURCE_NOTES: Partial<Record<InventoryHarness, string>> = {
+const SOURCE_NOTES: Partial<Record<InventoryHarness, string>> = {
   copilot: "From your Copilot configuration",
 };
 
+/** One list of a family's own inventory, under where it comes from if the family says so. */
+export function FamilyList({
+  family,
+  children,
+}: {
+  family: InventoryHarness;
+  children: ReactNode;
+}) {
+  const source = SOURCE_NOTES[family];
+  return source ? <McpGroup title={source}>{children}</McpGroup> : children;
+}
+
+/** The MCP servers Omnigent passes an ACP harness, above its own; no other harness has any. */
+export function PassedMcpServers({ host, harness }: { host: Host; harness: string }) {
+  if (!harness.startsWith("acp:")) return null;
+  return (
+    <McpGroup title="Passed by Omnigent">
+      <AcpMcpServers host={host} harness={harness} />
+    </McpGroup>
+  );
+}
+
 /** A labelled group of MCP servers, such as those Omnigent passes a harness. */
-export function McpGroup({ title, children }: { title: string; children: ReactNode }) {
+function McpGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mb-6 flex flex-col gap-2">
       <h3 className="text-ui font-medium">{title}</h3>
@@ -31,44 +55,55 @@ export function McpGroup({ title, children }: { title: string; children: ReactNo
   );
 }
 
-export function AcpDetailTabs({
+/** A custom ACP agent's page: what Omnigent passes it, and its settings. */
+export function AcpDetailPage({
   host,
-  entry: { harness },
+  entry,
   status,
+  header,
   settings,
 }: {
   host: Host;
   entry: HarnessRow;
   status: ReturnType<typeof harnessStatus>;
+  header: ReactNode;
   settings: ReactNode;
 }) {
+  const { detail } = harnessRowEntries(entry);
   // `?tab=settings` (the grid card's gear) opens on Settings, as it does on an inventory page.
   const [searchParams] = useSearchParams();
-  const mcpCount = useHarnessStartup(host.host_id, harness).data?.session_mcp_servers?.length;
+  const mcpCount = useHarnessStartup(host.host_id, entry.harness).data?.session_mcp_servers?.length;
   const settingsTab = searchParams.get("tab") === "settings" || !status.ready;
   return (
-    <Tabs defaultValue={settingsTab ? "settings" : "mcps"} className="mt-8 gap-4">
-      <TabsList variant="line" className="w-full justify-start border-b border-border px-0">
-        <TabsTrigger value="mcps" className="flex-none">
-          {INVENTORY_KIND_LABELS.mcps}
-          {mcpCount === undefined ? null : `${INVENTORY_COUNT_SEPARATOR}${mcpCount}`}
-        </TabsTrigger>
-        <TabsTrigger value="settings" className="flex-none">
-          Settings
-        </TabsTrigger>
-      </TabsList>
-      <TabsContent value="mcps">
-        <McpGroup title="Passed by Omnigent">
-          <AcpMcpServers host={host} harness={harness} />
-        </McpGroup>
-      </TabsContent>
-      <TabsContent value="settings">{settings}</TabsContent>
-    </Tabs>
+    <SettingsItem entry={detail}>
+      {header}
+      <Tabs defaultValue={settingsTab ? "settings" : "mcps"} className="mt-8 gap-4">
+        <TabsList
+          variant="line"
+          className="w-full justify-start border-b border-border px-0"
+          {...settingsControlProps(detail, "tab")}
+        >
+          <TabsTrigger value="mcps" className="flex-none">
+            {INVENTORY_KIND_LABELS.mcps}
+            {mcpCount === undefined ? null : `${INVENTORY_COUNT_SEPARATOR}${mcpCount}`}
+          </TabsTrigger>
+          <TabsTrigger value="settings" className="flex-none">
+            Settings
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="mcps">
+          <McpGroup title="Passed by Omnigent">
+            <AcpMcpServers host={host} harness={entry.harness} />
+          </McpGroup>
+        </TabsContent>
+        <TabsContent value="settings">{settings}</TabsContent>
+      </Tabs>
+    </SettingsItem>
   );
 }
 
 /** The MCP servers Omnigent passes this agent in `session/new`, from the host's launch settings. */
-export function AcpMcpServers({ host, harness }: { host: Host; harness: string }) {
+function AcpMcpServers({ host, harness }: { host: Host; harness: string }) {
   const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
   if (error instanceof ApiError && error.status === 404) {
     return (
@@ -142,87 +177,54 @@ export function useDetails(
     : canSetup
       ? (forkCopy?.status ?? null)
       : null;
-  return { acp, signIn, missingExecutable, forkCopy, account };
+  return { entry, host, acp, signIn, missingExecutable, forkCopy, account };
 }
 
-export function CredentialPanel({
-  entry,
-  host,
-  status,
-  canSetup,
-  credentialProblem,
-  credential,
-  details,
-  statusLabel,
-  action,
-}: {
-  entry: HarnessRow;
-  host: Host | null;
-  status: ReturnType<typeof harnessStatus>;
-  canSetup: boolean;
-  credentialProblem: boolean;
-  credential: { label: string; description: string };
-  details: ReturnType<typeof useDetails>;
-  statusLabel: string;
-  action?: { label: string; onClick: () => void; control: SettingsControlProps };
-}) {
-  const { acp, account, forkCopy, missingExecutable } = details;
-  return (
-    <CredentialCard
-      label={
-        account?.expired && credentialProblem
-          ? "Sign-in expired"
-          : credentialProblem
-            ? "Not signed in"
-            : credential.label
-      }
-      description={
-        account?.expired && credentialProblem ? (
-          credential.description
-        ) : credentialProblem && host && !forkCopy ? (
-          missingHarnessCredentialCopy(entry.harness, entry.name, host.name)
-        ) : forkCopy?.command && host ? (
-          <>
-            {credential.description} <code>{forkCopy.command}</code> on {host.name}.
-          </>
-        ) : (
-          credential.description
-        )
-      }
-      details={forkCopy?.details}
-      ready={status.ready && !missingExecutable}
-      signIn={status.ready ? forkCopy?.status : undefined}
-      warning={credentialProblem || (status.ready && forkCopy?.status?.tone === "warning")}
-      showStatus={canSetup && !missingExecutable && !(acp && credentialProblem)}
-      statusLabel={statusLabel}
-      action={action}
-    />
-  );
-}
-/** Where the harness's login comes from. */
-function CredentialCard({
-  label,
-  description,
-  details,
-  ready,
-  signIn,
-  warning,
-  showStatus,
-  statusLabel,
-  action,
-}: {
+/** What the page's native Credential card would show, for the fork rows' card to start from. */
+interface NativeCredential {
   label: string;
-  description: ReactNode;
-  /** Further plain lines under the description, such as a Copilot model list. */
-  details?: string[];
+  description: string;
   ready: boolean;
-  /** Shown in place of "Configured" when the machine has no sign-in to report. */
-  signIn?: SignInStatus;
+  /** The harness needs a credential. */
   warning: boolean;
   showStatus: boolean;
   statusLabel: string;
-  action?: { label: string; onClick: () => void; control: SettingsControlProps };
-}) {
+  action?: { label: string; onClick: () => void };
+}
+
+/** Where a fork row's login comes from, in the words its account reports. */
+export function CredentialPanel({
+  label,
+  description: nativeDescription,
+  ready: harnessReady,
+  warning: credentialProblem,
+  showStatus: statusOffered,
+  statusLabel,
+  action,
+  entry,
+  host,
+  acp,
+  account,
+  forkCopy,
+  missingExecutable,
+}: NativeCredential & ReturnType<typeof useDetails>) {
+  const { credential } = harnessRowEntries(entry);
+  const expired = credentialProblem && account?.expired === true;
+  const description =
+    expired || !forkCopy ? (
+      nativeDescription
+    ) : forkCopy.command && host ? (
+      <>
+        {forkCopy.description} <code>{forkCopy.command}</code> on {host.name}.
+      </>
+    ) : (
+      forkCopy.description
+    );
+  const ready = harnessReady && !missingExecutable;
+  // Shown in place of "Configured" when the machine has no sign-in to report.
+  const signIn = harnessReady ? forkCopy?.status : undefined;
+  const warning = credentialProblem || signIn?.tone === "warning";
+  const showStatus = statusOffered && !missingExecutable && !(acp && credentialProblem);
   const body = (
     <>
       <span
@@ -246,7 +248,7 @@ function CredentialCard({
           {label}
         </span>
         <span className="text-xs text-muted-foreground">{description}</span>
-        {details?.map((line) => (
+        {forkCopy?.details?.map((line) => (
           <span key={line} className="text-xs text-muted-foreground">
             {line}
           </span>
@@ -280,7 +282,11 @@ function CredentialCard({
       {action ? (
         <button
           type="button"
-          {...action.control}
+          {...settingsControlProps(
+            credential,
+            "credentialAction",
+            expired ? { alternative: "signInAgain" } : undefined,
+          )}
           className={cn(
             "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
             warning
@@ -305,16 +311,24 @@ function CredentialCard({
   );
 }
 
-export function startupPresentation(
+/** The launch settings' wording for one harness; its host's report fills in the last two. */
+export function startupText(
+  harness: string,
   machine: string,
   acp: boolean | undefined,
   data: HarnessStartup | undefined,
 ) {
+  const update = acp ? `Update Omnigent on ${machine}` : `Update ${machine}`;
   return {
-    update: acp ? `Update Omnigent on ${machine}` : `Update ${machine}`,
+    update,
     missingClass: acp
       ? "text-xs text-amber-700 dark:text-amber-300"
       : "text-xs text-muted-foreground",
-    hiddenArgs: acp && data?.session_mcp_servers != null,
+    hiddenArgs:
+      acp && data?.session_mcp_servers != null
+        ? " (values not shown)"
+        : `. ${update} to view values.`,
+    source: data && startupSourceText(harness, machine, data),
+    missing: data && startupMissingExecutableText(harness, data),
   };
 }

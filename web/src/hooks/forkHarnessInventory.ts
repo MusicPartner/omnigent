@@ -4,7 +4,7 @@
 import type { InventoryHarness } from "./useHarnessInventory";
 
 /** Every harness id whose page shows a family's inventory. */
-export const INVENTORY_PAGE_HARNESS_IDS: Record<InventoryHarness, readonly string[]> = {
+const INVENTORY_PAGE_HARNESS_IDS: Record<InventoryHarness, readonly string[]> = {
   claude: ["claude-native"],
   codex: ["codex-native"],
   cursor: ["cursor-native"],
@@ -12,8 +12,16 @@ export const INVENTORY_PAGE_HARNESS_IDS: Record<InventoryHarness, readonly strin
   copilot: ["copilot", "acp:copilot-cli"],
 };
 
-/** The families whose plugins come from the plugins endpoint, which carries their metadata. */
-export const PLUGIN_METADATA_FAMILIES: readonly InventoryHarness[] = ["claude", "copilot"];
+/** The family whose inventory a harness's page shows; undefined for a harness without one. */
+export function harnessInventoryFamily(harness: string): InventoryHarness | undefined {
+  const families = Object.keys(INVENTORY_PAGE_HARNESS_IDS) as InventoryHarness[];
+  return families.find((family) => INVENTORY_PAGE_HARNESS_IDS[family].includes(harness));
+}
+
+/** Whether a family's plugins come from the plugins endpoint, which carries their metadata. */
+export function hasPluginMetadata(family: InventoryHarness): boolean {
+  return family === "claude" || family === "copilot";
+}
 
 /** The first readiness among a family's ids that says the harness is installed. */
 export function familyReadiness(
@@ -26,13 +34,15 @@ export function familyReadiness(
 }
 
 /**
- * The plugins request's query, naming the metadata families read. The host lists Claude's alone
- * when none is named, so an older server never receives Copilot rows it cannot validate.
+ * The queries that ask a host for some families' MCP servers and plugins. A host lists neither
+ * for Copilot unless it is named, so an older server never receives Copilot rows it cannot
+ * validate. `mcpKey` keeps a Copilot read apart from the shared one in the query cache.
  */
-export function pluginFamiliesQuery(families: readonly InventoryHarness[]): string {
-  const query = families
-    .filter((family) => PLUGIN_METADATA_FAMILIES.includes(family))
+export function inventoryQueries(families: readonly InventoryHarness[]) {
+  const mcps = families.includes("copilot") ? "?families=copilot" : "";
+  const plugins = families
+    .filter(hasPluginMetadata)
     .map((family) => `families=${encodeURIComponent(family)}`)
     .join("&");
-  return query ? `?${query}` : "";
+  return { mcps, mcpKey: mcps ? [mcps] : [], plugins: plugins && `?${plugins}` };
 }
