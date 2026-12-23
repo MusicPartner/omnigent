@@ -125,6 +125,23 @@ register(
 )
 
 
+def _force_close_claude_client(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_claude_sdk
+
+    return windows_claude_sdk.wrap_force_close_client(module, original)
+
+
+register(
+    Patch(
+        "omnigent.inner.claude_sdk_executor",
+        "ClaudeSDKExecutor._force_close_client",
+        _force_close_claude_client,
+        "273ded499f4d20f5",
+        "report a CLI that Omnigent stopped as an expected end, not a fatal SDK error",
+    )
+)
+
+
 def _claude_model_access_os(original: Any, module: Any) -> Any:
     from omnigent.inner import windows_claude_model_access
 
