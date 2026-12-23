@@ -5,6 +5,70 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
+from omnigent.server.feature_flags import Feature
+
+
+def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
+    from omnigent._fork import project_connection_launch
+    from omnigent.gateway_discovery import gateway_policy_from_config
+    from omnigent.project_connections import project_required_from_config
+
+    app.state.project_store = stores.project_store
+    app.state.project_required = project_required_from_config(server.config)
+    # The host credential broker looks stores up as ``<provider>_store``.
+    connections = stores.managed_connections
+    app.state.managed_connections_store = connections
+    app.state.managed_connections_client = None
+    if connections is not None:
+        connections.project_store = stores.project_store
+        connections.session_store = stores.conversation_store
+        connections.gateway_policy = gateway_policy_from_config(server.config)
+        # Gateway reporting headers follow their release flag.
+        connections.attribution_headers_enabled = server.feature_flags.enabled(
+            Feature.CONNECTION_ATTRIBUTION_HEADERS
+        )
+    project_connection_launch.configure_server(
+        server.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
+    )
+
+
+def _project_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
+    if stores.project_store is None:
+        return
+    from omnigent._fork.project_connection_routes import build_connections_router
+    from omnigent.server.routes import projects
+
+    app.include_router(
+        build_connections_router(
+            projects,
+            stores.project_store,
+            stores.auth_provider,
+            stores.conversation_store,
+            server.permission_store,
+        ),
+        prefix="/v1",
+        tags=["projects"],
+    )
+
+
+def _managed_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
+    if stores.managed_connections is None:
+        return
+    from omnigent.server.routes.managed_connections import create_managed_connections_router
+
+    app.include_router(
+        create_managed_connections_router(
+            stores.managed_connections, stores.auth_provider, server.permission_store
+        ),
+        prefix="/v1",
+        tags=["managed_connections"],
+    )
+
+
+register_server_part(ServerPart("connection state", 20, install=_connection_state))
+register_server_part(ServerPart("project connections", 40, install=_project_connection_routes))
+register_server_part(ServerPart("managed connections", 60, install=_managed_connection_routes))
 
 
 def _persist_uploaded_agent(original: Any, module: Any) -> Any:

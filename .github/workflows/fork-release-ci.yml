@@ -491,6 +491,7 @@ jobs:
           tests/test_fork_features.py
           tests/test_fork_model_routes.py
           tests/test_fork_patch_listing.py
+          tests/test_fork_server_parts.py
           tests/test_fork_no_public_docs.py
           tests/test_fork_patch_concurrency.py
           tests/test_fork_loop_guard_polling.py
@@ -1132,6 +1133,7 @@ jobs:
           tests/test_fork_features.py
           tests/test_fork_model_routes.py
           tests/test_fork_patch_listing.py
+          tests/test_fork_server_parts.py
           tests/test_fork_no_public_docs.py
           tests/test_fork_patch_concurrency.py
           tests/test_fork_loop_guard_polling.py
