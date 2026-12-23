@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 
+from omnigent._fork.feature_definitions import fork_feature_definitions
+
 _logger = logging.getLogger(__name__)
 
 FEATURES_ENV_VAR = "OMNIGENT_FEATURES"
@@ -383,84 +385,6 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         review_by_release="0.11.0",
     ),
     FeatureDefinition(
-        feature=Feature.PROJECT_CONNECTIONS,
-        description=(
-            "Project connections: a project names its harness's own model access for its "
-            "sessions, with the connection routes, launch routing, model narrowing, "
-            "config isolation and project rebinding"
-        ),
-        owner="server",
-        review_by_release="0.27.0",
-    ),
-    FeatureDefinition(
-        feature=Feature.CONNECTION_ATTRIBUTION_HEADERS,
-        description=(
-            "Send the project and session ids to a managed connection's gateway as "
-            "reporting headers (LiteLLM tags and session id, Archestra session id)"
-        ),
-        owner="server",
-        review_by_release="0.27.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.ACP_POLICY_ALL_TOOLS,
-        description=(
-            "Send every Copilot CLI (ACP) tool call to TOOL_CALL policies when the server "
-            "config sets acp_policy.all_tools"
-        ),
-        owner="runner",
-        review_by_release="0.27.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.RUNNER_POOL,
-        description="Keep pre-started idle runner processes on a Windows host",
-        owner="runner",
-        review_by_release="0.27.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.AZURE_DEVOPS_SERVER,
-        description=(
-            "Recognize on-premises Azure DevOps Server hosts listed in "
-            "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS or the server config "
-            "azure_devops.server_hosts"
-        ),
-        owner="runner",
-        review_by_release="0.27.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.CREDENTIALS_FAIL_CLOSED,
-        description=(
-            "Block a Cursor, Copilot or Antigravity session whose key stored by omnigent "
-            "setup cannot be read, instead of running it on an inherited key"
-        ),
-        owner="runner",
-        review_by_release="0.28.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.OUTBOUND_PRIVACY,
-        description=(
-            "Stop usage telemetry, CLI update checks, the Databricks SDK auth fallback, and "
-            "Claude Code, Codex and Copilot CLI telemetry and self-update traffic"
-        ),
-        owner="server",
-        review_by_release="0.27.0",
-        # The web reads it from app.py's fork flag list; upstream pins the frontend dict.
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
-        feature=Feature.REQUEST_SECRET,
-        description=(
-            "Give SDK and ACP agents a request_secret tool whose value never enters the session"
-        ),
-        owner="runner",
-        review_by_release="0.28.0",
-        frontend_visible=False,
-    ),
-    FeatureDefinition(
         feature=Feature.HARNESS_INSTALL,
         description="Install and configure missing harnesses from the web UI",
         owner="onboarding",
@@ -796,12 +720,6 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         default_enabled=True,
     ),
     FeatureDefinition(
-        feature=Feature.UNATTENDED_SESSIONS,
-        description="Offer Copilot modes and reject policy ASK in automatic review",
-        owner="server",
-        review_by_release="0.33.0",
-    ),
-    FeatureDefinition(
         feature=Feature.GITHUB_READ_BUDGET,
         description=(
             "Spend less of the host's GitHub API budget: slower pull request polls, fewer "
@@ -812,6 +730,7 @@ FEATURE_DEFINITIONS: tuple[FeatureDefinition, ...] = (
         default_enabled=True,
     ),
 )
+FEATURE_DEFINITIONS += fork_feature_definitions()
 
 
 @dataclass(frozen=True)

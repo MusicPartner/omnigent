@@ -29,6 +29,8 @@ _SEAMS: dict[str, Counter[str]] = {
     "workspace_file_search.py": Counter({"omnigent._fork.confined_fs": 1}),
     "workspace_fs.py": Counter({"omnigent._fork.confined_fs": 1}),
     "stores/space_store/local.py": Counter({"omnigent._fork.confined_fs": 1}),
+    # The fork's release flag definitions join upstream's registry.
+    "server/feature_flags.py": Counter({"omnigent._fork.feature_definitions": 1}),
     # Copilot SDK sub-agent completion carries the child's usage (W-478).
     "runner/app.py": Counter(
         {
