@@ -6,8 +6,6 @@ import ast
 import collections
 import graphlib
 import json
-import os
-import re
 import subprocess
 import sys
 from functools import cache
@@ -18,10 +16,15 @@ import pytest
 from omnigent._fork import patches
 from omnigent._fork.features import FEATURES, MIXED_TOPICS, TOPICS, ForkFeature
 from omnigent.server.feature_flags import Feature
+from tests._helpers.fork_manifest import (
+    ROOT,
+    imported_names,
+    matches,
+    owned_modules,
+    owners,
+    repo_files,
+)
 
-_ROOT = Path(__file__).resolve().parents[1]
-_SCAN_DIRS = ("omnigent", "web/src", "dev/fork", "dev/windows_launcher")
-_SKIPPED_DIRS = {"__pycache__", "node_modules"}
 _FORK_OWNED_PYTHON = (
     "omnigent/_fork/*.py",
     "omnigent/_fork/*/*.py",
@@ -32,39 +35,6 @@ _FORK_OWNED_PYTHON = (
 )
 _BASE_FEATURE = "infrastructure"
 _FEATURE_IDS = {feature.id for feature in FEATURES}
-
-
-@cache
-def _glob_regex(pattern: str) -> re.Pattern[str]:
-    """``**/`` spans any number of directories, ``*`` stays inside one path segment."""
-    parts = re.split(r"(\*\*/|\*)", pattern)
-    body = "".join({"**/": "(?:.*/)?", "*": "[^/]*"}.get(part, re.escape(part)) for part in parts)
-    return re.compile(body + r"\Z")
-
-
-def _matches(patterns: tuple[str, ...], path: str) -> bool:
-    return any(_glob_regex(pattern).match(path) for pattern in patterns)
-
-
-@cache
-def _repo_files() -> tuple[str, ...]:
-    found: list[str] = []
-    for scan_dir in _SCAN_DIRS:
-        for directory, subdirectories, names in os.walk(_ROOT / scan_dir):
-            subdirectories[:] = [d for d in subdirectories if d not in _SKIPPED_DIRS]
-            found += [
-                (Path(directory) / name).relative_to(_ROOT).as_posix()
-                for name in names
-                if not name.endswith(".pyc")
-            ]
-    return tuple(found)
-
-
-@cache
-def _owners(path: str) -> tuple[str, ...]:
-    """The features that name *path* in full, else those with a glob for it."""
-    named = tuple(feature.id for feature in FEATURES if path in feature.paths)
-    return named or tuple(feature.id for feature in FEATURES if _matches(feature.paths, path))
 
 
 def _topic_path(topic: str) -> str:
@@ -81,7 +51,7 @@ def test_every_topic_is_owned_by_a_feature() -> None:
 
 @pytest.mark.parametrize("feature", FEATURES, ids=lambda feature: feature.id)
 def test_topic_files_are_matched_by_their_feature_only(feature: ForkFeature) -> None:
-    other = {topic: _owners(_topic_path(topic)) for topic in feature.topics}
+    other = {topic: owners(_topic_path(topic)) for topic in feature.topics}
     assert {topic: o for topic, o in other.items() if o != (feature.id,)} == {}
 
 
@@ -105,42 +75,33 @@ def test_depends_names_features_and_is_acyclic() -> None:
 
 @pytest.mark.parametrize("feature", FEATURES, ids=lambda feature: feature.id)
 def test_every_path_pattern_matches_a_file(feature: ForkFeature) -> None:
-    files = _repo_files()
-    stale = [p for p in feature.paths if not any(_glob_regex(p).match(f) for f in files)]
+    files = repo_files()
+    stale = [p for p in feature.paths if not any(matches((p,), f) for f in files)]
     assert stale == []
 
 
 def test_fork_owned_python_files_have_exactly_one_owner() -> None:
-    fork_files = [
-        p for p in _repo_files() if p.endswith(".py") and _matches(_FORK_OWNED_PYTHON, p)
-    ]
+    fork_files = [p for p in repo_files() if p.endswith(".py") and matches(_FORK_OWNED_PYTHON, p)]
     assert fork_files
-    assert {p: _owners(p) for p in fork_files if len(_owners(p)) != 1} == {}
+    assert {p: owners(p) for p in fork_files if len(owners(p)) != 1} == {}
 
 
-def test_glob_regex_separates_segments_from_directories() -> None:
-    assert _matches(("omnigent/**/windows_*.py",), "omnigent/windows_text.py")
-    assert _matches(("omnigent/**/windows_*.py",), "omnigent/host/windows_service.py")
-    assert not _matches(("omnigent/*/windows_*.py",), "omnigent/a/b/windows_x.py")
-    assert not _matches(("omnigent/_fork/*.py",), "omnigent/_fork/central_settings/host.py")
+def test_glob_patterns_separate_segments_from_directories() -> None:
+    assert matches(("omnigent/**/windows_*.py",), "omnigent/windows_text.py")
+    assert matches(("omnigent/**/windows_*.py",), "omnigent/host/windows_service.py")
+    assert not matches(("omnigent/*/windows_*.py",), "omnigent/a/b/windows_x.py")
+    assert not matches(("omnigent/_fork/*.py",), "omnigent/_fork/central_settings/host.py")
 
 
 def _imported_names(path: str) -> set[str]:
     """Absolute dotted names a file imports; a ``from`` import also yields ``package.name``."""
-    module = path.removesuffix(".py").replace("/", ".")
-    package = module if path.endswith("__init__.py") else module.rpartition(".")[0]
-    names: set[str] = set()
-    for node in ast.walk(ast.parse((_ROOT / path).read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            base = node.module or ""
-            if node.level:
-                anchor = package.rsplit(".", node.level - 1)[0]
-                base = f"{anchor}.{base}" if base else anchor
-            names.add(base)
-            names.update(f"{base}.{alias.name}" for alias in node.names)
-    return names
+    return {
+        name
+        for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8")))
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for bound in imported_names(node, path)
+        for name in bound
+    }
 
 
 def _cross_feature_edges(
@@ -150,9 +111,9 @@ def _cross_feature_edges(
 ) -> dict[tuple[str, str], list[tuple[str, str]]]:
     """Import edges between owned modules that the importer's ``depends`` does not allow."""
     edges: dict[tuple[str, str], set[tuple[str, str]]] = collections.defaultdict(set)
-    for module, imported_names in imports.items():
+    for module, names in imports.items():
         source = owned[module]
-        for imported in imported_names:
+        for imported in names:
             target = owned.get(imported)
             if target is not None and target not in {source, _BASE_FEATURE, *depends[source]}:
                 edges[(source, target)].add((module, imported))
@@ -174,28 +135,18 @@ def test_imported_names_resolve_relative_imports(tmp_path: Path, monkeypatch) ->
     (tmp_path / "pkg" / "sub" / "mod.py").write_text(
         "from . import sibling\nfrom ..other import thing\nimport os\n"
     )
-    monkeypatch.setattr(f"{__name__}._ROOT", tmp_path)
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
     assert {"pkg.sub.sibling", "pkg.other.thing", "os"} <= _imported_names("pkg/sub/mod.py")
-
-
-@cache
-def _owned_modules() -> dict[str, str]:
-    """Each fork module's owner, by dotted name."""
-    return {
-        path.removesuffix(".py").replace("/", ".").removesuffix(".__init__"): _owners(path)[0]
-        for path in _repo_files()
-        if path.endswith(".py") and path.startswith("omnigent/") and len(_owners(path)) == 1
-    }
 
 
 @cache
 def _import_edges() -> dict[tuple[str, str], list[tuple[str, str]]]:
     """Every import between features, lazy and type-checking ones included."""
-    owned = _owned_modules()
+    owned = owned_modules()
     imports = {}
     for module in owned:
         path = module.replace(".", "/")
-        path += ".py" if (_ROOT / f"{path}.py").is_file() else "/__init__.py"
+        path += ".py" if (ROOT / f"{path}.py").is_file() else "/__init__.py"
         imports[module] = _imported_names(path)
     return _cross_feature_edges(owned, imports, {feature.id: () for feature in FEATURES})
 
@@ -254,7 +205,7 @@ def test_a_feature_loads_with_only_its_declared_dependencies(feature: ForkFeatur
     topics = {topic for name in present for topic in by_id[name].topics}
     wanted = {
         "topics": [topic for topic in patches._TOPICS if topic in topics],
-        "absent": [module for module, owner in _owned_modules().items() if owner not in present],
+        "absent": [module for module, owner in owned_modules().items() if owner not in present],
     }
     result = subprocess.run(
         [sys.executable, "-c", _LOAD_TOPICS],
@@ -263,7 +214,7 @@ def test_a_feature_loads_with_only_its_declared_dependencies(feature: ForkFeatur
         text=True,
         encoding="utf-8",
         timeout=120,
-        cwd=_ROOT,
+        cwd=ROOT,
     )
     assert result.returncode == 0, result.stderr
     assert int(result.stdout) > 0

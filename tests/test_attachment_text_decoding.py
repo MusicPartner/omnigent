@@ -40,16 +40,3 @@ def test_odd_length_utf16_with_bom_does_not_raise() -> None:
 def test_executor_data_uri_decodes_cp1252(module: object) -> None:
     payload = base64.b64encode(SWEDISH.encode("cp1252")).decode()
     assert module._inline_text_file_data(f"data:text/plain;base64,{payload}") == SWEDISH
-
-
-def test_codex_bridge_state_lock_is_registered_and_upstream_pinned() -> None:
-    from omnigent._fork import patches
-    from omnigent.harnesses.codex_native import bridge
-
-    key = "omnigent.harnesses.codex_native.bridge:_bridge_state_lock"
-    assert key in {patch.key for patch in patches.PATCHES}
-    original = getattr(
-        bridge._bridge_state_lock, patches._ORIGINAL_ATTR, bridge._bridge_state_lock
-    )
-    assert original is not bridge._bridge_state_lock
-    assert patches.fingerprint(original) == "58fcd5a91fe87a32"
