@@ -6,6 +6,7 @@ import {
   ConnectionsNavLink,
   ConnectionsNavSlot,
   useIsConnectionsRoute,
+  withConnectionsNav,
 } from "./connectionsSettingsNav";
 
 const state = vi.hoisted(() => ({ features: {} as Record<string, boolean> }));
@@ -44,6 +45,22 @@ describe("ConnectionsNavSlot placement", () => {
       </MemoryRouter>,
     );
     expect(screen.getAllByTestId("settings-nav-connections")).toHaveLength(1);
+  });
+
+  it("adds the row after the Harnesses item it wraps", () => {
+    state.features = { project_connections: true };
+    render(
+      <MemoryRouter>
+        {withConnectionsNav(<span data-testid="harnesses-row" />, {
+          itemId: "harnesses",
+          groups: [general],
+          onNavClick: () => {},
+        })}
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("harnesses-row").nextElementSibling).toBe(
+      screen.getByTestId("settings-nav-connections"),
+    );
   });
 
   it("closes the first group when no group has Harnesses", () => {

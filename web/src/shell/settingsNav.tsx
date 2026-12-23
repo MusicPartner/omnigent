@@ -6,7 +6,7 @@
 // selection is URL-driven (/settings/<section>) so the nav (in the sidebar)
 // and the content (in the outlet) stay in sync without shared state.
 
-import { Fragment, type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -38,7 +38,11 @@ import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { isElectronShell } from "@/lib/nativeBridge";
 import { cn } from "@/lib/utils";
 import { SIDEBAR_ROW } from "./sidebarStyles";
-import { ConnectionsNavSlot, useIsConnectionsRoute } from "./connectionsSettingsNav";
+import {
+  ConnectionsNavSlot,
+  useIsConnectionsRoute,
+  withConnectionsNav,
+} from "./connectionsSettingsNav";
 
 export type SettingsSectionId =
   | "appearance"
@@ -357,43 +361,38 @@ export function SettingsSidebarBody({
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const selected = section === item.id && !onConnections;
-                  return (
-                    <Fragment key={item.id}>
-                      <Button
-                        asChild
-                        variant="ghost"
-                        className={cn(
-                          SIDEBAR_ROW,
-                          "w-full justify-start border-0 font-normal",
-                          selected &&
-                            "bg-[var(--sidebar-active)] text-[var(--sidebar-active-foreground)] hover:bg-[var(--sidebar-active)] hover:text-[var(--sidebar-active-foreground)] dark:hover:bg-[var(--sidebar-active)] dark:hover:text-[var(--sidebar-active-foreground)]",
-                          item.hideOnMobile && "max-md:hidden",
-                        )}
+                  return withConnectionsNav(
+                    <Button
+                      key={item.id}
+                      asChild
+                      variant="ghost"
+                      className={cn(
+                        SIDEBAR_ROW,
+                        "w-full justify-start border-0 font-normal",
+                        selected &&
+                          "bg-[var(--sidebar-active)] text-[var(--sidebar-active-foreground)] hover:bg-[var(--sidebar-active)] hover:text-[var(--sidebar-active-foreground)] dark:hover:bg-[var(--sidebar-active)] dark:hover:text-[var(--sidebar-active-foreground)]",
+                        item.hideOnMobile && "max-md:hidden",
+                      )}
+                    >
+                      <Link
+                        to={settingsSectionPath(item.id)}
+                        onClick={onNavClick}
+                        data-testid={`settings-nav-${item.id}`}
+                        componentId={`settings.nav.${item.id}`}
+                        aria-current={selected ? "page" : undefined}
                       >
-                        <Link
-                          to={settingsSectionPath(item.id)}
-                          onClick={onNavClick}
-                          data-testid={`settings-nav-${item.id}`}
-                          componentId={`settings.nav.${item.id}`}
-                          aria-current={selected ? "page" : undefined}
-                        >
-                          <Icon
-                            className={cn(
-                              "ui-icon",
-                              selected
-                                ? "text-[var(--sidebar-active-foreground)]"
-                                : "text-muted-foreground",
-                            )}
-                          />
-                          {item.label}
-                        </Link>
-                      </Button>
-                      <ConnectionsNavSlot
-                        itemId={item.id}
-                        groups={groups}
-                        onNavClick={onNavClick}
-                      />
-                    </Fragment>
+                        <Icon
+                          className={cn(
+                            "ui-icon",
+                            selected
+                              ? "text-[var(--sidebar-active-foreground)]"
+                              : "text-muted-foreground",
+                          )}
+                        />
+                        {item.label}
+                      </Link>
+                    </Button>,
+                    { itemId: item.id, groups, onNavClick },
                   );
                 })}
                 <ConnectionsNavSlot group={group} groups={groups} onNavClick={onNavClick} />

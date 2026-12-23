@@ -3,6 +3,7 @@
 // audit enumerate every id in that union, and this page has no searchable rows.
 
 import { PlugZapIcon } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useConnectionsEnabled } from "@/hooks/useConnections";
 import { Link, useLocation } from "@/lib/routing";
@@ -22,6 +23,16 @@ export function useIsConnectionsRoute(): boolean {
   const segments = useLocation().pathname.split("/").filter(Boolean);
   const idx = segments.lastIndexOf("settings");
   return enabled && idx !== -1 && segments[idx + 1] === "connections";
+}
+
+/** A nav row, followed by the Model connections row where it belongs. */
+export function withConnectionsNav(row: ReactNode, slot: Parameters<typeof ConnectionsNavSlot>[0]) {
+  return (
+    <Fragment key={slot.itemId}>
+      {row}
+      <ConnectionsNavSlot {...slot} />
+    </Fragment>
+  );
 }
 
 /** Model connections follows the Harnesses row, or closes the first group when Harnesses is absent. */
