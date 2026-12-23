@@ -108,17 +108,18 @@ async def test_read_text_byte_cap_truncates_on_utf8_boundary_with_explicit_encod
 
 
 @pytest.mark.parametrize(
-    ("path", "windows_root", "posix_root"),
+    ("path", "windows_root"),
     [
-        ("/etc/hosts", "\\", "/"),
-        ("C:/repo/a.py", "C:\\", "/"),
-        ("//server/share/a.txt", "\\\\server\\share\\", "//"),
+        ("/etc/hosts", "\\"),
+        ("C:/repo/a.py", "C:\\"),
+        # POSIX resolves the two slashes to one, so its root is no share.
+        ("//server/share/a.txt", "\\\\server\\share\\"),
     ],
 )
 def test_an_unconfined_environment_reaches_the_paths_own_drive_or_share(
-    path: str, windows_root: str, posix_root: str
+    path: str, windows_root: str
 ) -> None:
     root = confined_fs.unconfined_root(path)
 
-    assert root.path == Path(windows_root if sys.platform == "win32" else posix_root)
+    assert root.path == Path(windows_root if sys.platform == "win32" else "/")
     assert (root.access, root.origin, root.kind) == ("write", "unconfined", "tree")

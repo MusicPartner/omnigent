@@ -89,11 +89,11 @@ def download_target(path: str, resolved: Path, root: Path) -> str:
 
 
 def unconfined_root(absolute_path: str) -> ReachableRoot:
-    """Return the root an unconfined environment has: the drive or share on Windows."""
+    """Return the root an unconfined environment has: on Windows the path's drive or share."""
     from omnigent.inner.sandbox import ReachableRoot
 
     return ReachableRoot(
-        path=Path(Path(absolute_path).anchor or os.sep),
+        path=Path((IS_WINDOWS and Path(absolute_path).anchor) or os.sep),
         access="write",
         origin="unconfined",
         kind="tree",
