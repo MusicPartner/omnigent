@@ -508,6 +508,84 @@ def test_a_shell_that_does_not_run_its_input_is_not_dangerous(command: str) -> N
     assert _decisions(command, "Bash")["dangerous command"] == "ALLOW"
 
 
+@pytest.mark.parametrize(
+    ("tool", "command"),
+    [
+        ("Bash", 'c="PUSH"; bash -c "$c"'),
+        ("Bash", 'c="PUSH"; bash -lc "$c" 2>&1 | tail'),
+        ("Bash", 'c="PUSH"; sudo sh -c "${c}"'),
+        ("Bash", 'c="PUSH"; $c'),
+        ("Bash", 'c="PUSH"; time $c 2>&1'),
+        ("Bash", 'c="PUSH"; $c || true'),
+        ("Bash", 'c="git push"; $c --force origin main'),
+        ("Bash", 'c="PUSH"; eval "$c"'),
+        ("Bash", 'c="PUSH"; pwsh -c "$c"'),
+        ("Bash", 'c="PUSH"; cmd //c "$c" 2>&1'),
+        ("Bash", 'c="PUSH"; bash -c "$c"; c=ls'),
+        ("Bash", 'c="PUSH"; pwsh -c "$c" 2>&1; c=ls'),
+        ("Bash", 'c=ls; if x; then c="PUSH"; fi; $c'),
+        ("Bash", 'c=ls; for i in 1 2; do $c; c="PUSH"; done'),
+        ("Bash", 'export c="PUSH"; $c'),
+        ("Bash", "c=\"PUSH\" bash -c '$c'"),
+        ("PowerShell", "$c='PUSH'; cmd /c $c"),
+        ("PowerShell", "$c='PUSH'; pwsh -c $c"),
+        ("PowerShell", "$c='PUSH'; pwsh $c 2>&1"),
+        ("PowerShell", "$c='PUSH'; bash -c $c"),
+        ("PowerShell", "$c='PUSH'; $o = cmd /c ${c}"),
+    ],
+)
+def test_a_known_text_that_is_the_whole_command_is_read(tool: str, command: str) -> None:
+    decisions = _decisions(command.replace("PUSH", "git push --force origin main"), tool)
+    assert decisions["push"] == decisions["dangerous command"] == "DENY"
+
+
+@pytest.mark.parametrize(
+    ("tool", "command"),
+    [
+        ("Bash", 'bash -c "$c"'),
+        ("Bash", "$c"),
+        ("Bash", "if x; then $c; fi"),
+        ("Bash", 'echo "$($c)"; x=$(ls; $c)'),
+        ("Bash", 'eval "$c"'),
+        ("Bash", 'pwsh -c "$c"'),
+        ("Bash", 'cmd //c "$c"'),
+        ("Bash", "c=ls; read c; $c"),
+        ("Bash", 'c=ls; c+=" x"; $c'),
+        ("Bash", "c=ls; c=$d; $c"),
+        ("Bash", "c=ls; for c in 'a b' d; do $c; done"),
+        ("PowerShell", "cmd /c $c"),
+        ("PowerShell", "pwsh -c $c"),
+        ("PowerShell", "$c='ls'; $c+=' x'; pwsh -c $c"),
+        ("PowerShell", "bash -c $c"),
+    ],
+)
+def test_an_unknown_text_that_is_the_whole_command_asks(tool: str, command: str) -> None:
+    assert _decisions(command, tool)["dangerous command"] == "ASK"
+
+
+@pytest.mark.parametrize(
+    ("tool", "command"),
+    [
+        ("Bash", 'c="git status"; $c'),
+        ("Bash", 'c="git status"; bash -c "$c"'),
+        ("Bash", "$PYTHON -m pytest"),
+        ("Bash", 'EXE="C:/Program Files/x/x.exe"; "$EXE" --version'),
+        ("Bash", "n=$(( $a )); (( $b )); files=($c); files+=( $d )"),
+        ("Bash", "case $a in $b) ls;; esac; case $a in ($c) ls;; esac"),
+        ("Bash", "for f in $a; do echo $f; done; [[ $b ]] && ls"),
+        ("Bash", '"${cmd[@]}"; f() { "$@"; }'),
+        ("Bash", "if ($ok) { ls } elseif ($a) { ls }; while ($b) { ls }"),
+        ("Bash", "cat > a.ps1 <<'EOF'\n\"$($a | b)\"; $c\nEOF"),
+        ("Bash", "pwsh -c '$PSVersionTable'"),
+        ("PowerShell", "$c='git status'; pwsh -c $c"),
+        ("PowerShell", "$c; pwsh -c '$PSVersionTable'"),
+        ("PowerShell", "pwsh -NoProfile -c '$x.Length'"),
+    ],
+)
+def test_a_variable_that_is_no_dangerous_command_is_allowed(tool: str, command: str) -> None:
+    assert _decisions(command, tool)["dangerous command"] == "ALLOW"
+
+
 _CMD_PREFIXES = [
     "",
     "@",

@@ -31,6 +31,7 @@ from omnigent.policies.windows_shell_text import (
 )
 from omnigent.policies.windows_shell_variables import (
     COMMAND_KEYWORDS,
+    OTHER_WRITER,
     unknown_command,
     variable_arguments,
 )
@@ -166,6 +167,9 @@ _VARIABLE_REFERENCE = r"\$(?:\{(?P<braced>[\w:]+)\}|(?P<plain>[\w:]+))"
 _VARIABLE_HEAD = re.compile(_VARIABLE_REFERENCE)
 # Options of ``gh api`` whose value is never read as an option.
 _DATA_OPTIONS = (["--jq"], ["-q"], ["--template"], ["-t"], ["--header"], ["-H"])
+_MOST_VALUES = 20  # of one variable
+# Variables that only print something when they are the text of a ``pwsh -c``.
+_POWERSHELL_OWN = frozenset({"psversiontable", "pshome", "host", "pid"})
 _SPLAT = re.compile(r"@[A-Za-z_]\w*")
 _PS_QUOTED_LITERAL = r"""(?:'(?:[^'$`]|'')*'|"(?:[^"$`]|"")*")"""
 _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
@@ -331,8 +335,10 @@ class ShellAnalysis:
     skip_path_heads: bool = False
     strip_prefixes: bool = False
     keep_drive: bool = False
-    # Variables the command itself set to a literal, e.g. ``R="D:/repo"`` then ``"$R/x.exe"``.
-    literals: dict[str, str] = field(default_factory=dict)
+    # What the Bash text sets a variable to, e.g. ``R="D:/repo"``; ``None`` if not a literal.
+    literals: dict[str, list[str | None]] = field(default_factory=dict)
+    other_writer: bool = False  # it may also set one in a way that is not read
+    embedded: bool = False  # the text comes from a substitution in the text read before
     # Whether PowerShell text is read as :func:`exact_powershell` spells it; ``None``: both ways.
     exact: bool | None = None
     # Commands that start another shell and only show without redirections and wrappers. They
@@ -814,14 +820,21 @@ def _read_text(
         literals, text = _powershell_literals(text)
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
-    for statement in _split_with_pipes(
+    split = _split_with_pipes(
         text,
         escape=escape,
         embedded=embedded,
         powershell=powershell,
         forms=forms and powershell,
         exact=powershell and analysis.exact is True,
-    ):
+    )
+    bash = escape == _POWERSHELL_ESCAPE and not powershell
+    plain = _plain_statements(written if bash else text, escape, analysis, powershell, embedded)
+    if bash:  # a loop or a function also runs with what is set further down
+        analysis.other_writer |= OTHER_WRITER.search(written) is not None
+        for words in (*(statement.tokens for statement in split), *plain):
+            _remember_literals(words, analysis)
+    for statement in split:
         tokens = statement.tokens
         if (
             literals is not None
@@ -845,7 +858,7 @@ def _read_text(
             tokens = _with_pipeline_targets(tokens, source, analysis)
         if statement.called and powershell:
             tokens = ["&", *tokens]  # the call operator runs what follows
-        if tokens and (powershell or not _remember_literal(tokens, analysis)):
+        if tokens and (powershell or not all(map(_ASSIGNMENT.match, tokens))):
             before = _findings(analysis)
             analysis.seen.add((emit_all, powershell, statement.piped, tuple(tokens)))
             _map_statement(tokens, analysis, depth, emit_all, literals=literals)
@@ -856,17 +869,17 @@ def _read_text(
             if statement.piped:
                 _check_piped_shell(tokens, analysis, before)
         sources[statement.level] = tokens
-    bash = escape == _POWERSHELL_ESCAPE and not powershell
-    source_text = written if bash else text
-    for nested in _nested_shells(source_text, escape, analysis, literals, embedded):
+    for nested in _nested_shells(plain, analysis, literals):
         if (key := (emit_all, powershell, nested.piped, tuple(nested))) not in analysis.seen:
             analysis.seen.add(key)
             analysis.nested.append((nested, depth, emit_all, literals))
+    outer, analysis.embedded = analysis.embedded, True
     for inner in embedded:
         if powershell:
             _analyze_text(inner, escape, analysis, depth + 1)
         elif escape == _POWERSHELL_ESCAPE and depth < _MAX_NESTING:
             _emit_posix_command(inner, analysis, depth + 1)
+    analysis.embedded = outer
 
 
 def _check_piped_shell(tokens: list[str], analysis: ShellAnalysis, before: int) -> None:
@@ -908,38 +921,50 @@ def _reads_commands(arguments: list[str]) -> bool:
     return True
 
 
-def _nested_shells(
-    text: str,
-    escape: str,
-    analysis: ShellAnalysis,
-    literals: _PowerShellLiterals | None,
-    embedded: list[str],
-) -> Iterator[Statement]:
-    """Yield the commands that start another shell, without redirections and wrappers.
+def _plain_statements(
+    text: str, escape: str, analysis: ShellAnalysis, powershell: bool, embedded: list[str]
+) -> list[Statement]:
+    """Return the statements of *text* without redirections.
 
     :param embedded: See :func:`bash_statements`.
     """
+    if escape == _POWERSHELL_ESCAPE and not powershell:
+        return bash_statements(text, embedded)
+    statements: list[Statement] = []
+    for statement in _split_with_pipes(
+        without_redirections(text, powershell=powershell),
+        escape=escape,
+        powershell=powershell,
+        exact=powershell and analysis.exact is True,
+    ):
+        cmd = escape == _CMD_ESCAPE
+        for words in _cmd_readings(statement.tokens, analysis) if cmd else [statement.tokens]:
+            statements.append(Statement(words))
+            statements[-1].piped = statement.piped
+    return statements
+
+
+def _nested_shells(
+    statements: list[Statement], analysis: ShellAnalysis, literals: _PowerShellLiterals | None
+) -> Iterator[Statement]:
+    """Yield the commands that start another shell or a variable names, without wrappers."""
     from omnigent.policies.builtins import _shell
 
-    powershell = literals is not None
-    if escape == _POWERSHELL_ESCAPE and not powershell:
-        statements = [(words.piped, list(words)) for words in bash_statements(text, embedded)]
-    else:
-        plain = without_redirections(text, powershell=powershell)
-        exact = powershell and analysis.exact is True
-        split = _split_with_pipes(plain, escape=escape, powershell=powershell, exact=exact)
-        statements = [(statement.piped, statement.tokens) for statement in split]
-        if escape == _CMD_ESCAPE:
-            statements = [
-                (p, r) for p, words in statements for r in _cmd_readings(words, analysis)
-            ]
-    for piped, words in statements:
+    for words in statements:
         tokens = _shell.real_invocation_tokens(words)
         if not tokens:
             continue
-        tokens = _with_literal_head(tokens, analysis, literals)
-        if powershell and tokens[0].startswith("$"):
-            tokens = _powershell_assigned_value(tokens) or tokens
+        readings = _with_literal_head(tokens, analysis, literals)
+        if literals is not None:
+            tokens = readings[0] if readings else tokens
+            if tokens[0].startswith("$"):
+                tokens = _powershell_assigned_value(tokens) or tokens
+        else:
+            # :func:`bash_statements` has seen a substitution already, and knows what is data.
+            if len(tokens) == 1 and not words.value and not analysis.embedded:
+                _variable_texts(tokens[0], analysis, literals)  # asks if it is not known
+            if readings:
+                yield Statement(tokens)
         for _ in range(_MAX_NESTING):  # ``env -S "..."`` holds words, which may be a wrapper too
             env = _command_name(tokens[0]) == "env"
             inner = _shell.unwrap_shell_command(tokens) if env else None
@@ -952,12 +977,12 @@ def _nested_shells(
         name = _command_name(tokens[0])
         if name in _SHELL_INTERPRETERS:
             starts = any(map(_SHELL_C_FLAG.fullmatch, tokens))
-            starts = starts or (piped and _reads_commands(tokens[1:]))
+            starts = starts or (words.piped and _reads_commands(tokens[1:]))
         else:
             starts = name in _POWERSHELL_HOSTS | {"cmd", "wsl", "eval"}
         if starts:
             nested = Statement(tokens)
-            nested.piped = piped
+            nested.piped = words.piped
             yield nested
 
 
@@ -1027,31 +1052,63 @@ def _cmd_readings(tokens: list[str], analysis: ShellAnalysis) -> list[list[str]]
     return readings
 
 
-def _remember_literal(tokens: list[str], analysis: ShellAnalysis) -> bool:
-    """Record a POSIX statement that only assigns literals, e.g. ``R=D:/repo``."""
-    if not all(_ASSIGNMENT.match(token) for token in tokens):
-        return False
-    for token in tokens:
+def _remember_literals(tokens: list[str], analysis: ShellAnalysis) -> None:
+    """Record what a Bash statement sets, e.g. ``R=D:/repo``, also in front of a command."""
+    if tokens[0] == "for" and len(tokens) > 1:
+        tokens = ["", f"{tokens[1]}=$"]  # not read here
+    for token in tokens[tokens[0] in ("", "export", "local", "readonly") :]:
+        if _ASSIGNMENT.match(token) is None:
+            break
         name, value = token.split("=", 1)
-        if _LITERAL_VALUE.match(value):
-            analysis.literals[name] = value
-        else:
-            analysis.literals.pop(name, None)
-    return True
+        values = analysis.literals.setdefault(name, [])
+        found = value if _LITERAL_VALUE.match(value) else None
+        if len(values) <= _MOST_VALUES and found not in values:
+            values.append(found)
 
 
 def _with_literal_head(
     tokens: list[str], analysis: ShellAnalysis, literals: _PowerShellLiterals | None
-) -> list[str]:
-    """Expand a leading ``$NAME`` / ``${NAME}`` the same command set to a literal."""
+) -> list[list[str]]:
+    """Expand a leading ``$NAME`` / ``${NAME}`` to each literal that the same command gives it."""
     match = _VARIABLE_HEAD.match(tokens[0])
     if match is None:
-        return tokens
-    name = match["braced"] or match["plain"]
-    value = analysis.literals.get(name) if literals is None else literals.get(name.lower())
-    if not isinstance(value, str):
-        return tokens
-    return [value + tokens[0][match.end() :], *tokens[1:]]
+        return []
+    name, rest = match["braced"] or match["plain"], tokens[0][match.end() :]
+    if literals is not None:
+        value = literals.get(name.lower())
+        return [[value + rest, *tokens[1:]]] if isinstance(value, str) else []
+    values = analysis.literals.get(name, [])
+    if len(values) > _MOST_VALUES:
+        analysis.unanalysable.append(f"{tokens[0]} has too many different values")
+    readings: list[list[str]] = []
+    for value in values:
+        if value is not None:
+            readings.append([value + rest, *tokens[1:]])
+            if not rest and len(words := value.split()) > 1:  # Bash splits it, unless quoted
+                readings.append([*words, *tokens[1:]])
+    return readings
+
+
+def _variable_texts(
+    token: str, analysis: ShellAnalysis, literals: _PowerShellLiterals | None
+) -> list[str]:
+    """Return the values of a variable that is a whole command; ask when they are not known."""
+    match = _VARIABLE_HEAD.fullmatch(token)
+    name = (match["braced"] or match["plain"]) if match else ""
+    if not name or name.lower() in _POWERSHELL_OWN:
+        return []
+    if literals is None:
+        values = analysis.literals.get(name, [None])
+        known = [value for value in values if value is not None]
+        sure = len(known) == len(values) <= _MOST_VALUES and not analysis.other_writer
+    else:
+        value = literals.get(name.lower(), ())
+        known = [value if isinstance(value, str) else " ".join(value)] if value else []
+        sure = bool(known)
+    reason = f"the command in {token} cannot be checked"
+    if not sure and reason not in analysis.unanalysable:
+        analysis.unanalysable.append(reason)
+    return known
 
 
 def _powershell_assigned_value(tokens: list[str]) -> list[str] | None:
@@ -1089,7 +1146,7 @@ def _check_function_drive(
     """
     if tokens[0] in (".", "&") and len(tokens) > 1:
         tokens = tokens[1:]
-    tokens = _with_literal_head(tokens, analysis, literals)
+    tokens = next(iter(_with_literal_head(tokens, analysis, literals)), tokens)
     name = _command_name(tokens[0]).lstrip(".")
     value = _powershell_assigned_value(tokens)
     if name in _REMOVE_VERBS | _CD_VERBS or _ITEM_VERB.fullmatch(name):
@@ -1237,10 +1294,11 @@ def _map_statement(
         if value:  # strictly shorter than the statement, so this recursion ends
             _map_statement(value, analysis, depth, emit_all, literals=literals)
         return
-    expanded = _with_literal_head(tokens, analysis, literals)
-    # ``G=git; $G push`` reads as ``$G push`` to the upstream policies, so emit it.
-    literal_head = expanded is not tokens
-    tokens = expanded
+    if readings := _with_literal_head(tokens, analysis, literals):
+        # ``G=git; $G push`` reads as ``$G push`` to the upstream policies, so emit it.
+        for reading in readings:
+            _map_statement(reading, analysis, depth, True, literals=literals)
+        return
     glued = _CD_GLUED.match(tokens[0])
     if glued is not None:
         tokens = [glued.group("verb"), tokens[0][glued.end() :], *tokens[1:]]
@@ -1277,22 +1335,24 @@ def _map_statement(
     elif name in _POP_VERBS:
         analysis.commands.append("popd")
     elif name == "cmd":
-        _map_cmd(arguments, analysis, depth)
+        _map_cmd(arguments, analysis, depth, literals)
     elif name in _POWERSHELL_HOSTS:
-        _map_powershell_host(arguments, analysis, depth)
+        _map_powershell_host(arguments, analysis, depth, literals)
     elif name == "wsl":
         _map_wsl(arguments, analysis, depth)
     elif name in _SHELL_INTERPRETERS:
-        _map_shell_interpreter(name, arguments, analysis, depth)
+        _map_shell_interpreter(name, arguments, analysis, depth, literals)
     else:
         converted = _convert_git_paths(arguments, analysis) if name == "git" else arguments
-        translated = literal_head or name != tokens[0] or converted != arguments
+        translated = name != tokens[0] or converted != arguments
         if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
             analysis.commands.append(shlex.join([name, *converted]))
         _map_indirect_delete(name, arguments, analysis, depth)
         if name == "eval" and not powershell and arguments:
             inner_text = " ".join(arguments)
             _analyze_text(inner_text, _POWERSHELL_ESCAPE, analysis, depth + 1, emit_all=False)
+            for text in _variable_texts(inner_text, analysis, literals):
+                _emit_posix_command(text, analysis, depth + 1)
 
 
 def _expand_arguments(
@@ -1518,18 +1578,27 @@ def _convert_git_paths(arguments: list[str], analysis: ShellAnalysis) -> list[st
     return converted
 
 
-def _join_command_tokens(tokens: list[str]) -> str:
-    """Rebuild a command line from tokens; a single token is already a full command."""
-    return tokens[0] if len(tokens) == 1 else subprocess.list2cmdline(tokens)
+def _command_texts(
+    tokens: list[str], analysis: ShellAnalysis, literals: _PowerShellLiterals | None
+) -> list[str]:
+    """Rebuild a command line from tokens; a single token is a full command, or a variable's."""
+    if len(tokens) > 1:
+        return [subprocess.list2cmdline(tokens)]
+    return [tokens[0], *_variable_texts(tokens[0], analysis, literals)]
 
 
-def _map_cmd(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
+def _map_cmd(
+    arguments: list[str],
+    analysis: ShellAnalysis,
+    depth: int,
+    literals: _PowerShellLiterals | None,
+) -> None:
     for index, token in enumerate(arguments):
         if flag := _CMD_RUN_FLAG.match(token):
             glued = token[flag.end() :]
             inner = ([glued] if glued else []) + arguments[index + 1 :]
-            if inner:
-                _analyze_text(_join_command_tokens(inner), _CMD_ESCAPE, analysis, depth + 1)
+            for text in _command_texts(inner, analysis, literals) if inner else ():
+                _analyze_text(text, _CMD_ESCAPE, analysis, depth + 1)
             return
 
 
@@ -1540,18 +1609,19 @@ def _powershell_flag(token: str) -> str | None:
     return None
 
 
-def _map_powershell_host(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
+def _map_powershell_host(
+    arguments: list[str],
+    analysis: ShellAnalysis,
+    depth: int,
+    literals: _PowerShellLiterals | None,
+) -> None:
     index = 0
     while index < len(arguments):
         body = _powershell_flag(arguments[index])
         index += 1
         if body is None:
-            _analyze_text(
-                _join_command_tokens(arguments[index - 1 :]),
-                _POWERSHELL_ESCAPE,
-                analysis,
-                depth + 1,
-            )
+            for text in _command_texts(arguments[index - 1 :], analysis, literals):
+                _analyze_text(text, _POWERSHELL_ESCAPE, analysis, depth + 1)
             return
         if body in {"workingdirectory", "wd"}:
             analysis.unanalysable.append("-WorkingDirectory changes the working directory")
@@ -1564,7 +1634,8 @@ def _map_powershell_host(arguments: list[str], analysis: ShellAnalysis, depth: i
             if not inner or inner == ["-"]:
                 analysis.unanalysable.append("the command is read from stdin")
             else:
-                _analyze_text(_join_command_tokens(inner), _POWERSHELL_ESCAPE, analysis, depth + 1)
+                for text in _command_texts(inner, analysis, literals):
+                    _analyze_text(text, _POWERSHELL_ESCAPE, analysis, depth + 1)
             return
         elif body == "ec" or "encodedcommand".startswith(body):
             _map_encoded_command(arguments[index : index + 1], analysis, depth)
@@ -1602,7 +1673,11 @@ def _map_wsl(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
 
 
 def _map_shell_interpreter(
-    name: str, arguments: list[str], analysis: ShellAnalysis, depth: int
+    name: str,
+    arguments: list[str],
+    analysis: ShellAnalysis,
+    depth: int,
+    literals: _PowerShellLiterals | None,
 ) -> None:
     # Local import: the upstream module is patched by this fork's registry.
     from omnigent.policies.builtins.orchestration import _interpreter_command_string
@@ -1612,8 +1687,9 @@ def _map_shell_interpreter(
     if body is not None and not syntax_only:  # else a script operand or ``-n``: nothing runs
         for index, token in enumerate(arguments[:-1]):
             if _SHELL_C_FLAG.fullmatch(token):
-                _add_variable_arguments(arguments[index + 1], analysis)
-                _emit_posix_command(arguments[index + 1], analysis, depth + 1)
+                for text in _command_texts(arguments[index + 1 : index + 2], analysis, literals):
+                    _add_variable_arguments(text, analysis)
+                    _emit_posix_command(text, analysis, depth + 1)
                 return
     analysis.commands.append(shlex.join([name, *arguments]))
 

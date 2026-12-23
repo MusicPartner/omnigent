@@ -29,7 +29,7 @@ COMMAND_KEYWORDS = frozenset(
 _KEYWORDS = COMMAND_KEYWORDS | {"for", "fi", "done"}
 _ASSIGNING_COMMANDS = frozenset({"export", "local", "readonly"})
 # Commands and forms that set a variable without an assignment this module reads.
-_OTHER_WRITER = re.compile(
+OTHER_WRITER = re.compile(
     r"(?<![\w./-])(?:read|mapfile|readarray|getopts|eval|source|let|unset|case|select|declare"
     r"|typeset)(?![\w-])|(?:^|[;&|\n])[ \t]*\.\s|printf\s+-v|\(\(|\bIFS=|\$\{\w+:?=|\w\+=|\w\]="
 )
@@ -179,7 +179,7 @@ def variable_arguments(command: str) -> tuple[list[str], list[str]]:
         return _read_segments(command, segments, None)
     variables = _Variables()
     # A loop or a function also runs with what is set further down, so read until no value is new.
-    for _ in range(0 if _OTHER_WRITER.search(command) else _MOST_PASSES):
+    for _ in range(0 if OTHER_WRITER.search(command) else _MOST_PASSES):
         before = {name: values and set(values) for name, values in variables.values.items()}
         found = _read_segments(command, segments, variables)
         if variables.values == before:
