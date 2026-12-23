@@ -1,8 +1,13 @@
 /** The fork's vitest setup, run after upstream's `test-setup.ts`. */
 import type * as PathModule from "node:path";
+import type * as VmModule from "node:vm";
+import type * as UserEventModule from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 
 import type * as SettingsCatalogModule from "@/pages/settings/search/catalog";
+
+// Fixture paths start at `web/`, which `vitest --root web` doesn't make the working directory.
+process.chdir(`${import.meta.dirname}/../..`);
 
 // CI runs in UTC with the en-US locale; a developer's machine need not.
 process.env.TZ = "UTC";
@@ -14,45 +19,64 @@ function withDefaultLocale(args: unknown[], localeIndex: number): unknown[] {
   return filled;
 }
 
-for (const name of [
-  "Collator",
-  "DateTimeFormat",
-  "ListFormat",
-  "NumberFormat",
-  "PluralRules",
-  "RelativeTimeFormat",
-  "Segmenter",
-] as const) {
-  Object.defineProperty(Intl, name, {
-    configurable: true,
-    writable: true,
-    value: new Proxy(Intl[name] as unknown as new (...args: unknown[]) => object, {
-      construct: (target, args, newTarget) =>
-        Reflect.construct(target, withDefaultLocale(args, 0), newTarget) as object,
-      apply: (target, thisArg, args) =>
-        Reflect.apply(
-          target as unknown as (...args: unknown[]) => unknown,
-          thisArg,
-          withDefaultLocale(args, 0),
-        ),
-    }),
-  });
-}
+type LocaleRealm = Pick<typeof globalThis, "BigInt" | "Date" | "Intl" | "Number" | "String">;
 
-// The built-in methods below read the system locale themselves, not through `Intl`.
-for (const [prototype, method, localeIndex] of [
-  [Date.prototype, "toLocaleString", 0],
-  [Date.prototype, "toLocaleDateString", 0],
-  [Date.prototype, "toLocaleTimeString", 0],
-  [Number.prototype, "toLocaleString", 0],
-  [BigInt.prototype, "toLocaleString", 0],
-  [String.prototype, "toLocaleLowerCase", 0],
-  [String.prototype, "toLocaleUpperCase", 0],
-  [String.prototype, "localeCompare", 1],
-] as const) {
-  const original = Reflect.get(prototype, method) as (...args: unknown[]) => unknown;
-  Reflect.set(prototype, method, function (this: unknown, ...args: unknown[]) {
-    return original.apply(this, withDefaultLocale(args, localeIndex));
+/** Make every call in `realm` that names no locale name en-US. */
+function setDefaultLocale({ BigInt, Date, Intl, Number, String }: LocaleRealm) {
+  for (const name of [
+    "Collator",
+    "DateTimeFormat",
+    "ListFormat",
+    "NumberFormat",
+    "PluralRules",
+    "RelativeTimeFormat",
+    "Segmenter",
+  ] as const) {
+    Object.defineProperty(Intl, name, {
+      configurable: true,
+      writable: true,
+      value: new Proxy(Intl[name] as unknown as new (...args: unknown[]) => object, {
+        construct: (target, args, newTarget) =>
+          Reflect.construct(target, withDefaultLocale(args, 0), newTarget) as object,
+        apply: (target, thisArg, args) =>
+          Reflect.apply(
+            target as unknown as (...args: unknown[]) => unknown,
+            thisArg,
+            withDefaultLocale(args, 0),
+          ),
+      }),
+    });
+  }
+
+  // The built-in methods below read the system locale themselves, not through `Intl`.
+  for (const [prototype, method, localeIndex] of [
+    [Date.prototype, "toLocaleString", 0],
+    [Date.prototype, "toLocaleDateString", 0],
+    [Date.prototype, "toLocaleTimeString", 0],
+    [Number.prototype, "toLocaleString", 0],
+    [BigInt.prototype, "toLocaleString", 0],
+    [String.prototype, "toLocaleLowerCase", 0],
+    [String.prototype, "toLocaleUpperCase", 0],
+    [String.prototype, "localeCompare", 1],
+  ] as const) {
+    const original = Reflect.get(prototype, method) as (...args: unknown[]) => unknown;
+    Reflect.set(prototype, method, function (this: unknown, ...args: unknown[]) {
+      return original.apply(this, withDefaultLocale(args, localeIndex));
+    });
+  }
+}
+setDefaultLocale(globalThis);
+
+// The Spaces templates' tests run each template in a context of its own, with its own `Intl`.
+if (expect.getState().testPath?.includes("Template")) {
+  vi.doMock("node:vm", async (importOriginal) => {
+    const vm = await importOriginal<typeof VmModule>();
+    const createContext: typeof vm.createContext = (...args) => {
+      const context = vm.createContext(...args);
+      setDefaultLocale(vm.runInContext("globalThis", context) as LocaleRealm);
+      return context;
+    };
+    return { ...vm, createContext, default: { ...vm, createContext } };
   });
 }
 
@@ -67,6 +91,23 @@ if (expect.getState().testPath?.includes("settingsPageAudit")) {
       ...catalog,
       SETTINGS_ENTRIES: catalog.SETTINGS_ENTRIES.filter((entry) => !forkIds.has(entry.id)),
     };
+  });
+}
+
+// A 0 ms timer takes a clock tick of about 15 ms on Windows, and some tests wait for hundreds.
+if (process.platform === "win32") vi.setConfig({ testTimeout: 20_000 });
+
+// user-event waits for such a timer between its steps: the tray's hover card then closes before
+// its test has finished clicking.
+if (process.platform === "win32" && expect.getState().testPath?.includes("ComposerContextTray")) {
+  vi.doMock("@testing-library/user-event", async (importOriginal) => {
+    const original = await importOriginal<typeof UserEventModule>();
+    const userEvent = {
+      ...original.userEvent,
+      setup: (options?: Parameters<typeof original.userEvent.setup>[0]) =>
+        original.userEvent.setup({ delay: null, ...options }),
+    };
+    return { ...original, userEvent, default: userEvent };
   });
 }
 
