@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 UTF8_BOM = codecs.BOM_UTF8
 _CP1252 = "cp1252"
+_CP850 = "cp850"
 _UTF8 = "utf-8"
 # Fraction of C0 control bytes (other than the usual whitespace ones) tolerated in text.
 _MAX_CONTROL_RATIO = 0.01
@@ -29,7 +30,7 @@ class DecodedText:
     """Text decoded from a file plus what is needed to write it back unchanged.
 
     :param text: The decoded text.
-    :param encoding: ``"utf-8"`` or ``"cp1252"``.
+    :param encoding: ``"utf-8"``, ``"cp1252"`` or ``"cp850"``.
     :param had_bom: Whether the bytes began with a UTF-8 byte order mark.
     :param newline: The dominant line ending, ``"\\r\\n"`` or ``"\\n"``.
     """
@@ -58,15 +59,14 @@ def _dominant_newline(text: str) -> str:
 def decode_text(
     data: bytes, *, partial: bool = False, normalize_newlines: bool = True
 ) -> DecodedText | None:
-    """Decode file bytes as UTF-8, else as cp1252 text; ``None`` when they are binary.
+    """Decode file bytes as UTF-8, else cp1252 or cp850 text; ``None`` when they are binary.
 
     :param data: The file bytes, e.g. ``"Räksmörgås".encode("cp1252")``.
     :param partial: ``data`` may end inside a UTF-8 character (a capped read); the
         incomplete tail is dropped instead of making the bytes look non-UTF-8.
     :param normalize_newlines: Return CRLF line endings as ``"\\n"`` (the dominant
         style is still reported in ``newline``).
-    :returns: The decoded text, or ``None`` for NUL-bearing, control-heavy or
-        cp1252-undefined bytes.
+    :returns: The decoded text, or ``None`` for NUL-bearing or control-heavy bytes.
     """
     if b"\x00" in data:
         return None
@@ -80,10 +80,10 @@ def decode_text(
         if not looks_like_text(data):
             return None
         try:
-            text = data.decode(_CP1252)
+            text, encoding = data.decode(_CP1252), _CP1252
         except UnicodeDecodeError:
-            return None
-        encoding = _CP1252
+            # The bytes cp1252 leaves undefined are letters in the Western OEM page.
+            text, encoding = data.decode(_CP850), _CP850
     newline = _dominant_newline(text)
     if normalize_newlines:
         text = text.replace("\r\n", "\n")
@@ -91,7 +91,7 @@ def decode_text(
 
 
 def decode_attachment_text(data: bytes) -> str:
-    """Decode a text attachment: UTF-16 with a BOM, UTF-8, then cp1252.
+    """Decode a text attachment: UTF-16 with a BOM, else as :func:`decode_text`.
 
     Line endings are kept. Bytes that are none of these (binary under a ``text/``
     type) fall back to UTF-8 with replacement characters, as before.

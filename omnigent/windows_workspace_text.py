@@ -1,4 +1,4 @@
-"""Serve cp1252 and BOM-prefixed files to the file viewer and diffs as UTF-8 text."""
+"""Serve cp1252, cp850 and BOM-prefixed files to the file viewer and diffs as UTF-8 text."""
 
 from __future__ import annotations
 
@@ -19,6 +19,9 @@ def wrap_cap_file_bytes(original: Callable[..., Any]) -> Callable[..., Any]:
     def _cap_file_bytes(rel: str, raw: bytes) -> Any:
         capped = original(rel, raw)
         if capped.is_text:
+            # NUL is valid UTF-8, but no text file has it (e.g. UTF-16 without a BOM).
+            if b"\x00" in capped.data:
+                return _with_data(capped, capped.data, is_text=False)
             if not capped.data.startswith(UTF8_BOM):
                 return capped
             return _with_data(capped, capped.data[len(UTF8_BOM) :], is_text=True)

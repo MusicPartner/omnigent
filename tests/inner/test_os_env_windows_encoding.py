@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from omnigent import windows_text
+from omnigent import windows_text, workspace_fs
 from omnigent.inner import os_env
 from omnigent.inner.windows_os_text import wrap_run_isolated
 from tests.inner.test_os_env import _helper_env
@@ -77,6 +77,65 @@ def test_cp1252_file_reads_as_text_and_binary_stays_binary(tmp_path: Path) -> No
     binary = tmp_path / "blob.bin"
     binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
     assert os_env._read_impl(binary, 1, None)["encoding"] == "base64"
+
+
+# Longer than the prefix that is sniffed to tell text from binary.
+ASCII_START = "x = 1\r\n" * 1300
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows reads legacy code-page files")
+@pytest.mark.parametrize(
+    ("codec", "text"),
+    [
+        pytest.param("cp1252", f"{ASCII_START}{SWEDISH} foo\r\n", id="cp1252-after-ascii"),
+        pytest.param("cp850", "Åsa Öberg foo\r\n", id="cp850"),
+        pytest.param("cp850", f"{ASCII_START}Åsa foo\r\n", id="cp850-after-ascii"),
+    ],
+)
+def test_ansi_and_oem_files_are_text_and_keep_their_bytes(
+    tmp_path: Path, codec: str, text: str
+) -> None:
+    target = tmp_path / "legacy.txt"
+    raw = text.encode(codec)
+    target.write_bytes(raw)
+    # The agent tool reads uncapped; the file service caps and keeps line ends.
+    assert os_env._read_impl(target, 1, None)["content"] == text.replace("\r\n", "\n")
+    assert os_env._read_impl(target, 1, None, max_bytes=1_000_000)["content"] == text
+    viewed = workspace_fs._cap_file_bytes("legacy.txt", raw)
+    assert (viewed.is_text, viewed.data) == (True, text.encode())
+    assert os_env._edit_impl(target, "foo", "bar", None)["replacements"] == 1
+    assert target.read_bytes() == raw.replace(b"foo", b"bar")
+    os_env._write_impl(target, text)
+    assert target.read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01", id="png"),
+        pytest.param(b"PK\x03\x04\x14\x00\x00\x00\x08\x00", id="zip"),
+        pytest.param(b"MZ\x90\x00\x03\x00\x00\x00\x04\x00", id="exe"),
+        pytest.param(b"MZP\x00\x02\x00\x00\x00\x04\x00", id="exe-ascii-only"),
+        pytest.param(SWEDISH.encode("utf-16"), id="utf-16"),
+        pytest.param("id,name\r\n".encode("utf-16-le"), id="utf-16-without-bom"),
+        pytest.param(ASCII_START.encode() + b"PK\x03\x04\x14\x00", id="zip-after-ascii"),
+    ],
+)
+def test_binary_files_are_never_shown_as_text(tmp_path: Path, raw: bytes) -> None:
+    target = tmp_path / "blob.bin"
+    target.write_bytes(raw)
+    assert os_env._read_impl(target, 1, None)["encoding"] == "base64"
+    assert os_env._read_impl(target, 1, None, max_bytes=1_000_000)["encoding"] == "base64"
+    assert not workspace_fs._cap_file_bytes("blob.bin", raw).is_text
+
+
+def test_binary_tail_after_an_ascii_start_keeps_the_byte_cap(tmp_path: Path) -> None:
+    target = tmp_path / "late.bin"
+    raw = b"a" * 8192 + b"\x00" + b"b" * 128
+    target.write_bytes(raw)
+    result = os_env._read_impl(target, 1, None, max_bytes=8192 + 64)
+    assert (result["encoding"], result["truncated"]) == ("base64", True)
+    assert result["returned_bytes"] == 8192 + 64
 
 
 def test_utf8_bom_is_not_part_of_read_content(tmp_path: Path) -> None:

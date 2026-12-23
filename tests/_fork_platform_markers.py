@@ -6520,6 +6520,17 @@ MARKER_ENTRIES = (
 )
 
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/inner/test_os_env.py::test_read_impl_invalid_utf8_after_sniff_falls_back_to_bounded_binary",
+        "posix_only",
+        "an ASCII start with a later high byte is a cp1252 text file on Windows "
+        "(covered by tests/inner/test_os_env_windows_encoding.py)",
+    ),
+)
+
+
 # ``openapi.json`` stays upstream's file. These are the places where the fork's routes and
 # fields make the generated spec differ from it.
 _FORK_OPENAPI_PLACES = (

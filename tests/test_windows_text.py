@@ -56,7 +56,7 @@ def test_dominant_newline_prefers_lf_when_it_outnumbers_crlf() -> None:
 
 @pytest.mark.parametrize(
     "raw",
-    [b"\x00\x01binary", b"abc\x00", b"\x81\xe5abc", b"\x01\x02\x03\x04abc\xe5"],
+    [b"\x00\x01binary", b"abc\x00", b"\x01\x02\x03\x04abc\xe5"],
 )
 def test_binary_is_not_text(raw: bytes) -> None:
     assert decode_text(raw) is None
