@@ -6,20 +6,25 @@ A Windows host names a shell call through ``omnigent.inner.windows_tool_dialect`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shlex
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from omnigent.inner import acp_executor
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
-from omnigent.inner.executor import ExecutorError, TurnComplete
+from omnigent.inner.datamodel import OSEnvSpec
+from omnigent.inner.executor import ExecutorConfig, ExecutorError, TurnComplete
+from omnigent.inner.sandbox import HarnessSandboxValidationError
 from omnigent.inner.tool_event_wrappers import permission_event
 from omnigent.runtime.tool_events import PolicyToolCall, tool_event_port
+from tests.inner.test_acp_executor import _CWD_POLICY_CASES, _model_option, _models_result
 
 
 def _policy_call(executor: AcpExecutor, params: dict[str, object]) -> PolicyToolCall:
@@ -241,3 +246,230 @@ async def test_a_response_that_arrives_during_the_last_wait_completes_the_turn(
         if timer is not None:
             timer.cancel()
     assert isinstance(events[-1], TurnComplete)
+
+
+@pytest.mark.asyncio
+async def test_model_override_skipped_when_agent_has_no_model_option() -> None:
+    """
+    An agent advertising options but no ``model`` one is left alone.
+
+    **What breaks if this fails**: every turn sends a doomed request to agents
+    that simply don't support switching (goose, kilocode, …).
+    """
+    ex = AcpExecutor(AcpAgentConfig(command="x", model="some-model"))
+    ex._handle_session_update(
+        {"sessionUpdate": "config_option_update", "configOptions": [{"id": "mode"}]}
+    )
+    ex._rpc = AsyncMock()  # type: ignore[assignment]
+    await ex._apply_model_override("s1", None)
+    ex._rpc.assert_not_awaited()
+    assert ex._model_switch_supported is False
+
+
+@pytest.mark.asyncio
+async def test_model_override_rejection_latches_off_and_does_not_raise() -> None:
+    """
+    A rejected optional default is logged and not retried, never fatal.
+
+    **What breaks if this fails**: an agent that doesn't implement
+    ``session/set_config_option`` fails the whole turn instead of answering on
+    the model it already has.
+    """
+    ex = AcpExecutor(AcpAgentConfig(command="x", model="m2"))
+    ex._handle_session_update(_model_option("m1"))
+    ex._rpc = AsyncMock(return_value={"error": {"code": -32601, "message": "unsupported"}})  # type: ignore[assignment]
+
+    await ex._apply_model_override("s1", None)
+    assert ex._model_switch_supported is False
+    assert ex._active_model == "m1"  # unchanged
+
+    # Latched off: another default-only turn must not retry.
+    ex._rpc.reset_mock()
+    await ex._apply_model_override("s1", None)
+    ex._rpc.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_model_override_trusts_echoed_value_over_request() -> None:
+    """
+    When an optional default switch echoes a different ``currentValue``, record
+    the echo instead of the request.
+
+    An agent may normalize the id or silently keep its current model while still
+    returning success. ``currentValue`` is the only trustworthy record, so
+    ``_active_model`` must reflect it. Because the request was not actually
+    reached, the next turn must be free to retry it.
+
+    **What breaks if this fails**: ``_active_model`` reflects a model the agent
+    never switched to, so a later ``/model`` for the requested id is wrongly
+    skipped as already-active.
+    """
+    ex = AcpExecutor(AcpAgentConfig(command="x", model="gemini-3-1-pro-low"))
+    ex._handle_session_update(_model_option("swe-1-7-medium"))
+
+    async def fake_rpc(method, params, timeout=30.0):
+        # Agent accepts the call but reports a different (normalized) id.
+        return {"result": {"configOptions": [{"id": "model", "currentValue": "gemini-3-1-pro"}]}}
+
+    ex._rpc = fake_rpc  # type: ignore[assignment]
+    await ex._apply_model_override("s1", None)
+
+    # Echo wins over the request.
+    assert ex._active_model == "gemini-3-1-pro"
+    # The requested id was not reached, so a later turn still attempts it.
+    calls: list[str] = []
+
+    async def tracking_rpc(method, params, timeout=30.0):
+        calls.append(params["value"])
+        return {"result": {"configOptions": [{"id": "model", "currentValue": params["value"]}]}}
+
+    ex._rpc = tracking_rpc  # type: ignore[assignment]
+    await ex._apply_model_override("s1", "gemini-3-1-pro-low")
+    assert calls == ["gemini-3-1-pro-low"]
+
+
+@pytest.mark.asyncio
+async def test_set_model_default_rejection_does_not_block_explicit_pick() -> None:
+    """
+    A rejected catalog default does not fail the turn or block explicit picks.
+
+    **What breaks if this fails**: an agent that cannot switch models loses the
+    turn entirely instead of answering on the model it already has.
+    """
+    ex = AcpExecutor(AcpAgentConfig(command="x", model="bogus/model"))
+    ex._note_session_models(_models_result("vendor/default", "vendor/default"))
+    calls: list[str] = []
+
+    async def failing_rpc(method, params, timeout=30.0):
+        calls.append(method)
+        return {"error": {"message": "unknown model"}} if len(calls) == 1 else {"result": {}}
+
+    ex._rpc = failing_rpc  # type: ignore[assignment]
+    await ex._apply_model_override("s1", None)
+
+    assert ex._model_switch_supported is False
+    assert ex._active_model == "vendor/default"
+
+    # Later default-only turns do not retry, but an explicit pick still can.
+    await ex._apply_model_override("s1", None)
+    assert calls == ["session/set_model"]
+    await ex._apply_model_override("s1", "another/model")
+    assert calls == ["session/set_model", "session/set_model"]
+    assert ex._active_model == "another/model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("selection", "failure"),
+    [
+        (selection, failure)
+        for selection in ("curated", "uncurated")
+        for failure in ("rpc-error", "no-option", "different-echo", "timeout")
+    ]
+    + [("catalog", "rpc-error")],
+)
+async def test_explicit_model_failure_stops_before_prompt_and_remains_retryable(
+    selection: str,
+    failure: str,
+) -> None:
+    """An unsuccessful explicit pick must never send the turn on the previous model."""
+    available = ("model-a", "model-b") if selection == "curated" else ()
+    ex = AcpExecutor(AcpAgentConfig(command="x", available_models=available, omnigent_mcp=False))
+    ex._proc = type("P", (), {"returncode": None})()  # type: ignore[assignment]
+    ex._reader_task = Mock(spec=asyncio.Task)
+    ex._reader_task.done.return_value = False
+    ex._initialized = True
+    ex._session_id = "s1"
+    ex._handle_session_update(_model_option("model-a"))
+    if selection == "catalog":
+        ex._note_session_models(_models_result("model-a", "model-a", "model-b"))
+    if failure == "no-option":
+        ex._config_option_ids = {"mode"}
+        ex._model_config_option_id = None
+    ex._send = AsyncMock()  # type: ignore[method-assign]
+    response = (
+        {"result": {"configOptions": [{"id": "model", "currentValue": "model-a"}]}}
+        if failure == "different-echo"
+        else {"error": {"message": "model unavailable"}}
+    )
+    ex._rpc = AsyncMock(  # type: ignore[assignment]
+        return_value=response,
+        side_effect=TimeoutError("switch timed out") if failure == "timeout" else None,
+    )
+
+    async def collect_events():
+        return [
+            event
+            async for event in ex.run_turn(
+                [{"role": "user", "content": "hello"}], [], "", ExecutorConfig(model="model-b")
+            )
+        ]
+
+    events = await asyncio.wait_for(collect_events(), timeout=1.0)
+    assert len(events) == 1
+    error = events[0]
+    assert isinstance(error, ExecutorError)
+    assert "ACP model selection failed" in error.message
+    assert error.retryable and error.preserve_session
+    ex._send.assert_not_awaited()
+    assert ex._session_id == "s1"
+    assert ex._model_switch_supported
+    assert ex._active_model == (None if failure == "timeout" else "model-a")
+    if failure == "no-option":
+        ex._rpc.assert_not_awaited()
+
+    ex._handle_session_update(_model_option("model-a"))
+    ex._rpc = AsyncMock(
+        return_value={
+            "result": {
+                "configOptions": [  # type: ignore[assignment]
+                    {"id": "model", "currentValue": "model-b"},
+                ]
+            }
+        }
+    )
+    await ex._apply_model_override("s1", "model-b")
+    ex._rpc.assert_awaited_once()
+    assert ex._active_model == "model-b"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("os_env", "sandbox_requested"), _CWD_POLICY_CASES)
+async def test_start_process_guard_raises_clear_error_on_deleted_cwd(
+    tmp_path: Path, os_env: OSEnvSpec | None, sandbox_requested: bool
+) -> None:
+    """Unconfined sessions retain ordinary workspace errors."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    ex = AcpExecutor(AcpAgentConfig(command="agent --acp"), cwd=str(workspace), os_env=os_env)
+    assert ex._cwd == str(workspace)
+
+    # Simulate the workspace being deleted after the executor was constructed.
+    workspace.rmdir()
+
+    events = []
+    try:
+        with (
+            pytest.raises(HarnessSandboxValidationError)
+            if sandbox_requested
+            else contextlib.nullcontext()
+        ) as failure:
+            async for ev in ex.run_turn([{"role": "user", "content": "hi"}], [], ""):
+                events.append(ev)
+    finally:
+        await ex.close()
+
+    error_events = [e for e in events if isinstance(e, ExecutorError)]
+    if failure is not None:
+        assert type(failure.value.__cause__) is RuntimeError
+        assert not error_events
+        assert str(workspace) not in failure.value.client_message
+        assert failure.value.client_message == (
+            "The working directory is unavailable. Choose an existing workspace and retry."
+        )
+        msg = str(failure.value.__cause__)
+    else:
+        assert error_events, f"expected ExecutorError, got: {[type(e).__name__ for e in events]}"
+        msg = error_events[0].message
+    assert "working directory" in msg, f"expected 'working directory' in: {msg!r}"
+    assert repr(str(workspace)) in msg, f"expected path in: {msg!r}"

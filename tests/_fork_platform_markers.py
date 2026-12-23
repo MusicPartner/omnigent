@@ -2221,6 +2221,33 @@ def _linux_os_for_copy_on_write_tests(
     monkeypatch.setattr("omnigent.sandbox.copy_on_write.os", _LinuxKeeperOsView())
 
 
+# tests/inner ACP executor: test_acp_executor_windows.py has the fork's versions of these.
+_ACP_EXECUTOR = "tests/inner/test_acp_executor.py::"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"{_ACP_EXECUTOR}{name}",
+            "skip",
+            "deliberate on every OS: the fork fails a turn whose picked model the agent "
+            "refuses, and only an optional default is dropped quietly",
+        )
+        for name in (
+            "test_model_override_skipped_when_agent_has_no_model_option",
+            "test_model_override_rejection_latches_off_and_does_not_raise",
+            "test_model_override_trusts_echoed_value_over_request",
+            "test_set_model_rejection_latches_off_and_does_not_raise",
+        )
+    ),
+    MarkerEntry(
+        f"{_ACP_EXECUTOR}test_start_process_guard_raises_clear_error_on_deleted_cwd",
+        "posix_only",
+        "looks for str(path) in a message that quotes it with repr, which doubles Windows "
+        "backslashes",
+    ),
+)
+
+
 _DATABRICKS_EXECUTOR = "tests/inner/test_databricks_executor.py::"
 
 # Upstream tests that need the Databricks SDK, which the fork does not require everywhere.
