@@ -34,7 +34,7 @@ from typing import IO, Any, Protocol, cast
 
 import psutil
 
-from omnigent.inner.windows_jobobject_sandbox import contain_process_tree
+from omnigent.inner.windows_job_containment import contain_process_tree
 
 _SYNCHRONIZE = 0x0010_0000
 _WAIT_TIMEOUT = 0x102
