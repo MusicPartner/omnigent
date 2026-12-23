@@ -15,14 +15,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
-import httpx
-
 from omnigent._fork.patches import Patch, register
-from omnigent.util.http_retry import wait_out_rate_limits
 from omnigent.util.reasoning_effort import CLAUDE_EFFORTS
 
 if TYPE_CHECKING:
     from types import ModuleType
+
+    import httpx
 
     from omnigent.harnesses.claude_native.bridge import TranscriptReadResult
     from omnigent.harnesses.claude_native.forwarder import SubagentEntry, _PostRetryTracker
@@ -94,6 +93,11 @@ async def report_child(
     client: httpx.AsyncClient, entry: SubagentEntry, retry_tracker: _PostRetryTracker
 ) -> SubagentEntry:
     """Post what the child session does not have yet; *entry* itself when nothing was posted."""
+    # Every start of a hook or the CLI loads this module, and httpx is slow to load.
+    import httpx
+
+    from omnigent.util.http_retry import wait_out_rate_limits
+
     effort, usage = entry.observed_effort, entry.observed_usage
 
     async def post(kind: str, data: Mapping[str, object]) -> bool:
