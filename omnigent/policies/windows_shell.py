@@ -44,7 +44,7 @@ WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
 
 _MAX_NESTING = 4
 _MOST_BRACKETS = 100  # open at the same time in a substitution
-_MOST_REPEATED = 200_000  # characters of values and ``-exec`` clauses, over all their uses
+_MOST_REPEATED = 500_000  # characters of values and ``-exec`` clauses, over all their uses
 _POWERSHELL_ESCAPE = "`"
 _CMD_ESCAPE = "^"
 _UNQUOTED_BREAKS = ";|&\n(){}"
@@ -1651,7 +1651,7 @@ def _unread(texts: list[str], shell: str, analysis: ShellAnalysis, depth: int) -
         way = (shell, depth, analysis.exact, analysis.other_writer, analysis.embedded, text)
         if way in analysis.read:
             analysis.commands.append(":")  # so that a pipe into it is no pipe into a bare shell
-        else:
+        elif analysis.may_repeat(text):  # a value that is set in between makes it unread
             analysis.read.add(way)
             unread.append(text)
     return unread

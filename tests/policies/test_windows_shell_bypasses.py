@@ -390,6 +390,12 @@ _LONG = "ab; " * 12_000
         pytest.param(True, "$a='b'" + ",'b'" * 12_000 + "; git" + " $a" * 16_000, True, id="git"),
         pytest.param(True, "$a='b'" + ",'b'" * 12_000 + "; rm" + " $a" * 16_000, True, id="rm"),
         pytest.param(False, "find . -exec " * 7600 + "ls", True, id="find -exec"),
+        pytest.param(
+            False,
+            f"a='{_LONG}'; " + "".join(f"bash -c 'x{n}=1'; bash -c \"$a\";" for n in range(1000)),
+            True,
+            id="bash -c with a new value",
+        ),
     ],
 )
 def test_a_text_that_is_used_many_times_is_read_in_time_or_asked_about(
