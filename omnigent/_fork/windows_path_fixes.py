@@ -86,6 +86,14 @@ def _space_resolve(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_space_resolve(original, module)
 
 
+def _drain_trash(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_drain_trash(original)
+
+
 def _read_space_json(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -158,7 +166,14 @@ _PATCHES = [
         "LocalSpaceFiles._resolve",
         _space_resolve,
         "f0a637aeaf0abbe1",
-        "refuse device and drive names, and accept a racing \\\\?\\ prefix inside the scope",
+        "refuse names Windows gives another meaning; accept a racing \\\\?\\ prefix in the scope",
+    ),
+    (
+        "omnigent.stores.space_store.local",
+        "_drain_trash",
+        _drain_trash,
+        "3ae1be0cf3dc5ce5",
+        "never empty the folder a redirected trash folder leads to",
     ),
     (
         "omnigent.stores.space_store.local",

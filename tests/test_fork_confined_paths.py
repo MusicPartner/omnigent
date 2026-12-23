@@ -135,6 +135,8 @@ _SAME_FILE = dict.fromkeys(_SURFACES, _SERVED) | {
     "host list": "404",
     "runner list": "FilesystemPathNotFound",
 }
+# The space store takes only the plain name of a file.
+_SAME_FILE_RESPELLED = _SAME_FILE | {"space read": "InvalidInput"}
 _PATHS: dict[str, dict[str, str]] = {
     "out/data.json": _LINKED_OUT,
     "OUT\\data.json": _LINKED_OUT,
@@ -150,10 +152,10 @@ _PATHS: dict[str, dict[str, str]] = {
     "\\\\.\\pipe\\data.json": _REFUSED,
     "\\\\server\\share\\data.json": _REFUSED | _UNREACHABLE,
     "NUL": _REFUSED,
-    "long folder name/data.json::$DATA": _SAME_FILE | {"host stat": "404"},
-    "long folder name::$INDEX_ALLOCATION/data.json": _SAME_FILE,
-    "long folder name./data.json": _SAME_FILE,
-    "long folder name/data.json ": _SAME_FILE | {"host stat": "404"},
+    "long folder name/data.json::$DATA": _SAME_FILE_RESPELLED | {"host stat": "404"},
+    "long folder name::$INDEX_ALLOCATION/data.json": _SAME_FILE_RESPELLED,
+    "long folder name./data.json": _SAME_FILE_RESPELLED,
+    "long folder name/data.json ": _SAME_FILE_RESPELLED | {"host stat": "404"},
     "{short name}/data.json": _SAME_FILE,
     "long folder name/data.json": _SAME_FILE,
 }

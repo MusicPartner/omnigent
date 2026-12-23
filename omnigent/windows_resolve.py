@@ -147,26 +147,46 @@ def wrap_cache_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str]
     return _cache_path
 
 
+def _is_plain_name(part: str) -> bool:
+    """Whether *part* names an entry of its own in the folder it is joined onto.
+
+    Windows is asked: which names are devices depends on its version (``con`` is an ordinary
+    file name on Windows 11), and it drops trailing dots and spaces, so ``...`` names the
+    folder itself. A colon starts a drive or a stream.
+    """
+    path = "C:\\scope\\" + part
+    return ":" not in part and ntpath.abspath(path) == path
+
+
 def wrap_space_resolve(original: Callable[[Any, str], Path], module: Any) -> Any:
     """Run ``LocalSpaceFiles._resolve``'s check with :func:`resolve_plain`, for plain names only.
 
-    Joined onto the scope, ``NUL`` names a device and ``C:name`` the file ``name``. A racing
-    prefix made a path inside the scope look like an escape.
+    A racing prefix made a path inside the scope look like an escape.
     """
-    from omnigent.windows_paths import is_dos_device_name
 
     @functools.wraps(original)
     def _resolve(self: Any, path: str) -> Path:
         parts = module.validate_relative_path(path)
-        for part in parts:
-            if ntpath.splitdrive(part)[0] or is_dos_device_name(part.partition(":")[0]):
-                raise module.InvalidInput("Invalid space file path")
+        if not all(map(_is_plain_name, parts)):
+            raise module.InvalidInput("Invalid space file path")
         target = self._root.joinpath(*parts)
         if not resolve_plain(target).is_relative_to(resolve_plain(self._root)):
             raise module.InvalidInput("Space file path escapes its scope")
         return target
 
     return _resolve
+
+
+def wrap_drain_trash(original: Callable[..., int]) -> Callable[..., int]:
+    """Leave a trash folder that is itself a link alone: its files are not the store's."""
+
+    @functools.wraps(original)
+    def _drain_trash(trash: Path, budget: int | None = None) -> int:
+        if trash.is_symlink() or trash.is_junction():
+            return 0
+        return original(trash, budget)
+
+    return _drain_trash
 
 
 def wrap_read_space_json(original: Callable[[Any, str], Any], module: Any) -> Any:
