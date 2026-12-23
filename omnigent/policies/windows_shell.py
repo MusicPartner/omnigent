@@ -530,6 +530,7 @@ def _split_with_pipes(
         quote. Any other text may be Bash, which joins two strings there.
     """
     statements: list[_Statement] = []
+    doubled: list[int] = []  # where the word has a quote that was written as ``""``
     receives_pipe = False
     called = False
     tokens: list[str] = []
@@ -611,11 +612,16 @@ def _split_with_pipes(
         char = text[index]
         following = text[index + 1] if index + 1 < len(text) else ""
         if quote is not None:
-            if exact and char == following == quote:
+            if exact and char == following == quote == '"':
+                doubled.append(len(word))
                 word.append(char)
                 index += 1
             elif char == quote:
                 quote = None
+                if len(doubled) % 2:  # one without its pair would hide what follows
+                    for position in doubled:
+                        word[position] = ""
+                doubled.clear()
             elif quote == '"' and single_quotes and char == "$" and following == "(":
                 end = closing_bracket(text, index + 1)
                 if embedded is not None:
@@ -1605,13 +1611,17 @@ def _map_cmd(
     depth: int,
     literals: _PowerShellLiterals | None,
 ) -> None:
+    doubled = False
     for index, token in enumerate(arguments):
-        if flag := _CMD_RUN_FLAG.match(token):
+        flag = _CMD_RUN_FLAG.match(token)
+        if flag and not (doubled and token.startswith("//")):
             glued = token[flag.end() :]
             inner = ([glued] if glued else []) + arguments[index + 1 :]
             for text in _command_texts(inner, analysis, literals) if inner else ():
                 _analyze_text(text, _CMD_ESCAPE, analysis, depth + 1)
-            return
+            if not token.startswith("//"):
+                return
+            doubled = True  # a ``/c`` behind it is read as well
 
 
 def _powershell_flag(token: str) -> str | None:
