@@ -485,6 +485,7 @@ def _split_with_pipes(
     single_quotes = escape == _POWERSHELL_ESCAPE
     # One entry per open ``(``: the paused statement, or ``None`` for a grouping bracket.
     open_brackets: list[_Suspended | None] = []
+    level = 0  # how many of them are paused statements
 
     def flush_word() -> None:
         nonlocal in_word, quoted_word, computed_word, only_string
@@ -503,7 +504,6 @@ def _split_with_pipes(
         nonlocal receives_pipe, called
         flush_word()
         if tokens:
-            level = sum(bracket is not None for bracket in open_brackets)
             statements.append(_Statement(list(tokens), receives_pipe, called, level, only_string))
             tokens.clear()
             receives_pipe = False
@@ -511,11 +511,12 @@ def _split_with_pipes(
 
     def close_bracket() -> None:
         """Close the innermost ``(``, resuming its paused statement if it has one."""
-        nonlocal tokens, word, in_word, computed_word, string_word, receives_pipe, called
+        nonlocal tokens, word, in_word, computed_word, string_word, receives_pipe, called, level
         flush_statement()
         suspended = open_brackets.pop()
         if suspended is None:
             return
+        level -= 1
         tokens, word = suspended.tokens, suspended.word
         receives_pipe, called = suspended.receives_pipe, suspended.called
         word.append(_SUBEXPRESSION)
@@ -535,8 +536,9 @@ def _split_with_pipes(
             return None
         before = text[index - 1 : index]
         if char == "(":
-            method = _PS_PLAIN_METHOD.fullmatch("".join(word))
-            starts = method is not None and not quoted_word
+            if quoted_word or computed_word:
+                return None
+            starts = _PS_PLAIN_METHOD.fullmatch("".join(word)) is not None
         elif tokens and _command_name(tokens[0]) in _ENUMERATOR_VERBS:
             return None  # the table may choose what the listing sends on
         elif char == "@":
@@ -600,6 +602,7 @@ def _split_with_pipes(
             and not (
                 powershell
                 and not (tokens or called or quoted_word)
+                and len(word) <= len("foreach")
                 and "".join(word).lower()
                 in {"if", "elseif", "foreach", "for", "while", "until", "switch"}
             )
@@ -608,6 +611,7 @@ def _split_with_pipes(
             if word and word[-1] in "$@":
                 word.pop()
             open_brackets.append(_Suspended(tokens, word, receives_pipe, called))
+            level += 1
             tokens, word = [], []
             in_word = receives_pipe = called = quoted_word = computed_word = False
         elif char == ")" and open_brackets:
@@ -823,8 +827,10 @@ def _with_literal_head(
 
 def _powershell_assigned_value(tokens: list[str]) -> list[str] | None:
     """Return the value tokens of a PowerShell ``$x = ...`` statement, or ``None``."""
-    while len(tokens) > 1 and tokens[0].endswith(","):  # ``$a, $b = ...``
-        tokens = tokens[1:]
+    start = 0
+    while start < len(tokens) - 1 and tokens[start].endswith(","):  # ``$a, $b = ...``
+        start += 1
+    tokens = tokens[start:]
     head = tokens[0]
     if "=" in head:
         value = head.split("=", 1)[1]
