@@ -29,10 +29,10 @@ from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from omnigent._fork.project_connection_store import keep_stored_connections, unfile_sessions
 from omnigent.db.account_authority import require_active_account
 from omnigent.db.compression import decode, encode
 from omnigent.db.db_models import (
-    SqlConversationMetadata,
     SqlPreference,
     SqlProject,
     SqlProjectTicketCounter,
@@ -842,14 +842,7 @@ class SqlAlchemyProjectStore(ProjectStore):
                     if stored_factory is None
                     else {**client_config, FACTORY_CONFIG_KEY: stored_factory}
                 )
-                from omnigent.project_connections import CONNECTIONS_KEY, KEEP_STORED_CONNECTIONS
-
-                if (
-                    KEEP_STORED_CONNECTIONS.get() is config
-                    and CONNECTIONS_KEY not in full_config
-                    and stored_config.get(CONNECTIONS_KEY) is not None
-                ):
-                    full_config = {**full_config, CONNECTIONS_KEY: stored_config[CONNECTIONS_KEY]}
+                full_config = keep_stored_connections(config, full_config, stored_config)
                 encoded_config = encode_config(full_config, seal=False)
                 if row.config != encoded_config:
                     row.config = encoded_config
@@ -922,15 +915,7 @@ class SqlAlchemyProjectStore(ProjectStore):
                         SqlProjectTicketCounter.project_id == project_id,
                     )
                 )
-            # Keep the member sessions: unfiled, not left pointing at a missing project.
-            session.execute(
-                update(SqlConversationMetadata)
-                .where(
-                    SqlConversationMetadata.workspace_id == current_workspace_id(),
-                    SqlConversationMetadata.project_id == project_id,
-                )
-                .values(project_id=None)
-            )
+            unfile_sessions(session, project_id)
             session.delete(row)
             return True
 
