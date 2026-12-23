@@ -139,7 +139,7 @@ register(
         "omnigent.harnesses.codex_native.bridge",
         "_bridge_state_lock",
         _codex_bridge_state_lock,
-        None,  # decorated upstream; pinned in tests/test_attachment_text_decoding.py
+        "58fcd5a91fe87a32",
         "serialise native Codex bridge-state writes across processes with a file lock",
     )
 )

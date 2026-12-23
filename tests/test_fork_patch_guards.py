@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import patches
+from tests._helpers.fork_manifest import is_fork_module
 
 patches.install()
 
@@ -45,6 +46,32 @@ def test_upstream_fingerprint_matches(patch: patches.Patch) -> None:
     )
 
 
+# Upstream callables wrapped without a fingerprint on purpose: patch key -> why a change
+# upstream cannot break the wrapper unseen.
+_UNPINNED = {
+    "omnigent.cli:host": (
+        "only the group's callback is wrapped and every argument passes through; "
+        "a fingerprint would change with each new click option"
+    ),
+}
+
+
+def test_every_wrapped_upstream_callable_is_pinned_or_explained() -> None:
+    unpinned = set()
+    for patch in _ALL:
+        if patch.fingerprint is not None or patch.create:
+            continue
+        original = patches.original_of(patch)
+        # Third-party classes and modules a patch swaps out are not upstream's to change.
+        module = getattr(original, "__module__", None) or ""
+        if callable(original) and module.startswith("omnigent.") and not is_fork_module(module):
+            unpinned.add(patch.key)
+    assert unpinned == set(_UNPINNED), (
+        "give each wrapped upstream function a fingerprint "
+        "(dev/fork/print_patch_fingerprints.py), or say in _UNPINNED why it needs none"
+    )
+
+
 @pytest.mark.parametrize("patch", _ALL, ids=_ids(_ALL))
 def test_patch_is_installed(patch: patches.Patch) -> None:
     module = importlib.import_module(patch.module)
@@ -69,9 +96,13 @@ def test_no_second_rebinding_in_upstream_file(patch: patches.Patch) -> None:
         f"{patch.module} rebinds {patch.attr} itself; the registry is the only seam"
     )
     if "." not in patch.attr:
-        # A contextmanager wrapper unwraps to its source, so the fingerprint pins it; an
-        # overload is a typing stub, not a decorator on the implementation.
-        decorator = r"@(?!((contextlib\.)?contextmanager|(typing\.)?overload)\n)\w+(\.\w+)*"
+        # A contextmanager or injection-lock wrapper unwraps to its source, so the
+        # fingerprint pins it; an overload is a typing stub, not a decorator on the
+        # implementation.
+        unwrapped = (
+            r"(contextlib\.)?contextmanager|(typing\.)?overload|_serialize_bridge_injection"
+        )
+        decorator = rf"@(?!({unwrapped})\n)\w+(\.\w+)*"
         decorated = rf"^{decorator}\n(async )?def {re.escape(patch.attr)}\("
         assert not re.search(decorated, source, re.MULTILINE)
 

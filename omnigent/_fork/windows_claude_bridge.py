@@ -360,7 +360,7 @@ register(
         _BRIDGE,
         "inject_slash_command",
         _slash_command_allows_trust,
-        None,
+        "ba0cc67b83782911",
         "a slash command may answer the workspace-trust dialog on a fresh terminal",
     )
 )
