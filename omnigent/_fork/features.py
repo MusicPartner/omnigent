@@ -19,7 +19,8 @@ class ForkFeature:
 
     ``flags`` are release flags from ``omnigent/server/feature_flags.py``. ``topics`` are
     entries of ``omnigent._fork.patches._TOPICS``. ``paths`` are repo-relative globs of the
-    files the feature owns. ``depends`` lists the features it may import from.
+    files the feature owns; a file named in full belongs to that feature, whatever globs match
+    it. ``depends`` lists the features it may import from.
     """
 
     id: str
@@ -76,24 +77,27 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/confined_fs.py",
             "omnigent/_fork/host_workspace_path.py",
             "omnigent/_fork/mux_proxies.py",
+            "omnigent/_fork/repl_terminal_log.py",
             "omnigent/host/host_listing.py",
             "omnigent/host/runner_process_stop.py",
             "omnigent/harnesses/claude_native/memory_permission_hook.py",
             "omnigent/harnesses/codex_native/hook_windows.py",
+            "omnigent/inner/_windows_shutdown.py",
             "omnigent/inner/claude_windows.py",
             "omnigent/inner/codex_windows.py",
+            "omnigent/inner/codex_windows_mcp_login.py",
             "omnigent/inner/copilot_gateway_windows.py",
             "omnigent/inner/pi_plugin_commands_windows.py",
             "omnigent/inner/pi_windows.py",
+            "omnigent/inner/pi_windows_auth.py",
             "omnigent/inner/sandbox_capabilities.py",
-            "omnigent/inner/secret_env.py",
             "omnigent/native/mux.py",
-            "omnigent/native/shell.py",
             "omnigent/onboarding/fork_harness_cli.py",
             "omnigent/runner/python_probe.py",
             "omnigent/runner/transport_locator.py",
             "omnigent/terminals/backend.py",
             "omnigent/terminals/psmux.py",
+            "omnigent/workspace_runner_required.py",
             "omnigent/resources/windows_launcher/*",
             "dev/windows_launcher/*",
             "web/src/lib/windowsPathLinks*",
@@ -248,7 +252,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/credentials_fail_closed.py",
             "omnigent/_fork/request_secret.py",
             "omnigent/_fork/signin_expiry.py",
-            "omnigent/_fork/signin_hygiene.py",
             "omnigent/inner/request_secret_tool.py",
             "omnigent/runtime/strict_secrets.py",
             "omnigent/server/fork_request_secret.py",
@@ -316,6 +319,8 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/server/managed_connection_broker.py",
             "omnigent/server/routes/managed_connections.py",
             "omnigent/server/token_scopes.py",
+            "omnigent/stores/credential_store/local_cipher.py",
+            "omnigent/stores/credential_store/windows_local_key.py",
             "web/src/components/connections/*",
             "web/src/hooks/useConnections.ts",
             "web/src/lib/connectionsApi*",
@@ -360,12 +365,12 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/fork_session_denial.py",
             "omnigent/_fork/process_logging_quiet_http.py",
             "omnigent/_fork/question_answers.py",
-            "omnigent/_fork/repl_terminal_log.py",
             "omnigent/_fork/server_sessions.py",
             "omnigent/_fork/session_delete_runner_stop.py",
             "omnigent/_fork/turn_cancel_log.py",
             "omnigent/harnesses/claude_native/panel_diagnostics.py",
             "omnigent/harnesses/claude_native/unverified_submit.py",
+            "omnigent/native/_native_resume_backup.py",
             "omnigent/runner/fork_*.py",
             "omnigent/server/fork_archived_runner_stop.py",
             "omnigent/server/fork_environment_instructions.py",
@@ -390,6 +395,8 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/launch_stages.py",
             "omnigent/_fork/patches.py",
             "omnigent/_fork/server_app.py",
+            # Upstream's host routes reach it through ``host_routes``, so no feature owns it.
+            "omnigent/_fork/signin_hygiene.py",
             "omnigent/features_cli.py",
             # Shared by features 2 and 11: the route contract, the model rules, and the
             # handoff codec that stays until the Copilot SDK 2 adapter replaces it.
@@ -397,6 +404,17 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/copilot_provider.py",
             "omnigent/model_routes.py",
             "omnigent/runtime/launch_contributions.py",
+            # Platform leaves that import no feature: every feature quotes, locks, spawns and
+            # writes private files through them, on Windows and elsewhere.
+            "omnigent/inner/codex_windows_env.py",
+            "omnigent/inner/secret_env.py",
+            "omnigent/inner/windows_private_path.py",
+            "omnigent/native/shell.py",
+            "omnigent/native/windows_python.py",
+            "omnigent/windows_exec.py",
+            "omnigent/windows_file_locks.py",
+            "omnigent/windows_paths.py",
+            "omnigent/windows_utf8_mode.py",
             "dev/fork/*",
         ),
     ),

@@ -12,11 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from omnigent.inner.codex_windows import native_codex_windows_sandbox
-from omnigent.inner.codex_windows_env import (
-    codex_hook_command_line,
-    prepare_native_powershell_env,
-    windows_hook_command,
-)
+from omnigent.inner.codex_windows_env import codex_hook_command_line, windows_hook_command
+from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 
 _SANDBOX_OVERRIDE_ATTR = "_windows_sandbox_override"

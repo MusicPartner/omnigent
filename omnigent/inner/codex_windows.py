@@ -13,10 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS, resolve_cli_binary
-from omnigent.inner.codex_windows_env import (
-    codex_hook_command_line,
-    prepare_native_powershell_env,
-)
+from omnigent.inner.codex_windows_env import codex_hook_command_line
+from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 
 

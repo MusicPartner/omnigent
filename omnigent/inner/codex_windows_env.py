@@ -5,17 +5,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 from omnigent.native.shell import shell_join
 from omnigent.native.windows_python import windowless_python
 
-__all__ = [
-    "codex_hook_command_line",
-    "prepare_native_powershell_env",
-    "shell_join",
-    "windows_hook_command",
-]
+__all__ = ["codex_hook_command_line", "shell_join", "windows_hook_command"]
 
 # Characters PowerShell and cmd.exe both take literally in an unquoted argument.
 _PLAIN_ARGUMENT = re.compile(r"^[A-Za-z0-9_\-./:~=]+$")
