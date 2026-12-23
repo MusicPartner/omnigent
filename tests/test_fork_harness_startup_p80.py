@@ -1,3 +1,5 @@
+"""The Copilot CLI's relay switches in ``omnigent._fork.harness_startup_copilot``."""
+
 from __future__ import annotations
 
 import pytest

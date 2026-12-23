@@ -1,8 +1,9 @@
 """Tool names are public API: policies match them, so each harness keeps the name it sends today.
 
 Pins the policy input of the Copilot SDK pre-tool and permission paths, of ACP and of the Codex
-SDK gate, through the installed fork wrappers and the Windows shell names, on both platforms,
-and the names of the four registered vocabularies.
+SDK gate, through the installed fork wrappers and the Windows shell names
+(``omnigent.inner.windows_tool_dialect``), on both platforms, and the names of the four
+registered vocabularies.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from omnigent.runtime.tool_events import (
     vocabulary_for,
     vocabulary_of,
 )
+from tests.inner.test_codex_sdk_policy_hook import _FORCE_PUSH, _decision, _Owner, _pre_tool_use
 from tests.inner.test_copilot_executor import _perm_request
 from tests.inner.test_copilot_executor_windows import permission_policy_input
 
@@ -176,3 +178,16 @@ def test_each_executor_has_its_vocabulary(
         vocabulary = vocabulary_of(cls.__new__(cls))
         assert vocabulary is not None
         assert (vocabulary.harness, vocabulary.decline_cancels_turn) == (harness, cancels_turn)
+
+
+@pytest.mark.parametrize(("windows", "policy_name"), [(False, "Bash"), (True, "PowerShell")])
+async def test_a_denied_shell_call_is_blocked_under_the_host_shell_name(
+    monkeypatch: pytest.MonkeyPatch, windows: bool, policy_name: str
+) -> None:
+    monkeypatch.setattr(_platform, "IS_WINDOWS", windows)
+    owner = _Owner("POLICY_ACTION_DENY", "force push is catastrophic")
+
+    output = await CodexPolicyGate(owner).decide(_pre_tool_use("Bash", _FORCE_PUSH))
+
+    assert _decision(output) == ("deny", "force push is catastrophic")
+    assert owner.calls == [("PHASE_TOOL_CALL", {"name": policy_name, "arguments": _FORCE_PUSH})]

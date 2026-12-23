@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from omnigent._platform import IS_WINDOWS
 from omnigent.native.mux import terminal_mux_command
 
 
@@ -26,8 +27,8 @@ def windows_popup_command(argv: list[str], *, shell_join: Callable[..., str]) ->
 
 
 def mux_command(namespace: dict[str, Any], socket_path: str) -> list[str]:
-    """Return the host multiplexer prefix, reading the popup module's platform flag."""
-    return terminal_mux_command(socket_path, windows=namespace["IS_WINDOWS"])
+    """Return the host multiplexer prefix; the popup module's own platform flag wins."""
+    return terminal_mux_command(socket_path, windows=namespace.get("IS_WINDOWS", IS_WINDOWS))
 
 
 def popup_command(namespace: dict[str, Any], argv: list[str]) -> str:

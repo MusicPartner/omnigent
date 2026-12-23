@@ -30,6 +30,7 @@ from omnigent._fork.patches import Patch, register
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 
 if TYPE_CHECKING:
+    from omnigent.host.frames import HostFrame
     from omnigent.host.mcp_inventory import (
         ConfiguredMcpServer,
         HostMcpInventory,
@@ -345,6 +346,47 @@ def _with_copilot_skills(
     return resolve_harness_skills
 
 
+def _encode_families(original: Callable[[HostFrame], str], module: Any) -> Any:
+    """Send the requested families; a request without them reads as upstream's."""
+
+    @functools.wraps(original)
+    def encode_host_frame(frame: HostFrame) -> str:
+        text = original(frame)
+        inventory = (module.HostPluginsFrame, module.HostMcpServersFrame)
+        if not isinstance(frame, inventory) or frame.families is None:
+            return text
+        return json.dumps({**json.loads(text), "families": list(frame.families)})
+
+    return encode_host_frame
+
+
+def _decode_families(original: Callable[..., HostFrame], module: Any) -> Any:
+    @functools.wraps(original)
+    def decode(kind: object, msg: Mapping[str, Any]) -> HostFrame:
+        frame = original(kind, msg)
+        if isinstance(frame, (module.HostPluginsFrame, module.HostMcpServersFrame)):
+            raw = msg.get("families")
+            if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
+                frame.families = list(raw)
+        return frame
+
+    return decode
+
+
+for _attr, _factory, _fingerprint in (
+    ("encode_host_frame", _encode_families, "5c53f20a77b4bc61"),
+    ("_decode_known_host_frame", _decode_families, "e80836e8842b55f4"),
+):
+    register(
+        Patch(
+            "omnigent.host.frames",
+            _attr,
+            _factory,
+            _fingerprint,
+            "ask a host for the Copilot rows of its plugin and MCP server lists",
+            layer=1,
+        )
+    )
 register(
     Patch(
         "omnigent.host.mcp_inventory",

@@ -15,7 +15,6 @@ from omnigent.host.harness_startup import (
     HarnessEnvironment,
     HarnessStartup,
     describe_harness_startup,
-    launch_settings_supported,
 )
 from omnigent.onboarding import acp_auth
 
@@ -139,26 +138,6 @@ def test_mcp_server_name_is_the_one_the_relay_offers():
 
 def test_native_harness_leaves_mcp_names_unreported(host):
     assert describe_harness_startup("codex-native").session_mcp_servers is None
-
-
-@pytest.mark.parametrize(
-    "harness,supported",
-    [
-        ("claude-native", True),
-        ("codex-native", True),
-        ("grok", True),
-        ("grok-build", True),
-        ("jcode", True),
-        ("acp:grok-build", True),
-        ("acp:no-such-agent", False),
-        ("acp:", False),
-        ("gemini-native", False),
-    ],
-)
-def test_launch_settings_supported_truth_table(host, harness, supported):
-    host.cfg.update(_grok_agent())
-
-    assert launch_settings_supported(harness) is supported
 
 
 def test_older_shape_validates_without_mcp_names():

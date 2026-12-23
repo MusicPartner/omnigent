@@ -1,4 +1,7 @@
-"""Fork-owned tests for acp_executor, kept out of the upstream test file."""
+"""Fork-owned tests for acp_executor, kept out of the upstream test file.
+
+A Windows host names a shell call through ``omnigent.inner.windows_tool_dialect``.
+"""
 
 from __future__ import annotations
 
