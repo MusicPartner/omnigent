@@ -30,6 +30,7 @@ _WINGET_FLAGS = (
 _WINGET_MISSING_HINT = "install winget (App Installer) from the Microsoft Store"
 _PSMUX_ID = "marlocarlo.psmux"
 _COPILOT_ID = "GitHub.Copilot"
+_GIT_ID = "Git.Git"
 _CLAUDE_ID = "Anthropic.ClaudeCode"
 _PSMUX_PROCESS_NAMES = frozenset({"psmux", "psmux.exe"})
 CLOSE_SESSIONS_MESSAGE = "close Omnigent sessions first (psmux servers are still running)"
@@ -143,6 +144,18 @@ def _check_psmux() -> PrerequisiteStatus:
     )
 
 
+def _check_git() -> PrerequisiteStatus:
+    # Workspace checks run a bare ``git``, so a copy that is installed but not on PATH
+    # is missing too.
+    state = MISSING if _which("git") is None else OK
+    argv, hint = _winget_fix(state, _GIT_ID, has_winget=winget_available())
+    hint = (
+        f"Git was not found on PATH: {hint}, or add an installed Git's cmd folder to PATH, "
+        "then restart the host"
+    )
+    return _status("git", "Git", True, state, None, None, (argv, hint))
+
+
 def _harness_fix(harness_key: str, winget_id: str | None) -> tuple[tuple[str, ...] | None, str]:
     from omnigent.onboarding import harness_install
 
@@ -206,6 +219,7 @@ def _check_codex() -> PrerequisiteStatus:
 
 CHECKS: dict[str, Callable[[], PrerequisiteStatus]] = {
     "psmux": _check_psmux,
+    "git": _check_git,
     "winget": _check_winget,
     "claude": _check_claude,
     "codex": _check_codex,
@@ -222,7 +236,7 @@ def check_prerequisite(key: str) -> PrerequisiteStatus:
 
 
 def check_prerequisites(*, required_only: bool = False) -> list[PrerequisiteStatus]:
-    """Probe every prerequisite (psmux first, then winget and the agent CLIs)."""
+    """Probe every prerequisite (psmux and Git first, then winget and the agent CLIs)."""
     statuses = [check_prerequisite(key) for key in CHECKS]
     return [item for item in statuses if item.required] if required_only else statuses
 

@@ -66,7 +66,7 @@ def run_fixes(
 @click.option("--yes", "-y", "assume_yes", is_flag=True, help="Fix optional items without asking.")
 @click.option("--json", "as_json", is_flag=True, help="Print the status as JSON.")
 def prerequisites_command(apply_fix: bool, assume_yes: bool, as_json: bool) -> None:
-    """Check psmux and the agent CLIs; with --fix, install or upgrade them as this user."""
+    """Check psmux, Git and the agent CLIs; with --fix, install or upgrade them as this user."""
     statuses = prerequisites.check_prerequisites()
     results: list[prerequisites.FixResult] = []
     if apply_fix:
