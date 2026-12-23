@@ -1036,8 +1036,9 @@ def _map_statement(
         return
     invoked = tokens[0] in (".", "&") and len(tokens) > 1
     if invoked:
-        # Dot-sourcing and the call operator run the command that follows.
-        tokens = tokens[1:]
+        # Dot-sourcing and the call operator run the command that follows, as in ``foo & . git``.
+        while tokens[0] in (".", "&") and len(tokens) > 1:
+            tokens = tokens[1:]
     elif powershell and re.match(r"^\.[^\\/.]", tokens[0]):
         # ``."git" push`` dot-sources the quoted name; ``.\x.ps1`` stays a path.
         invoked = True

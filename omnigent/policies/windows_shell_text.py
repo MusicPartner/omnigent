@@ -19,12 +19,13 @@ _BRACED = r"(?P<braced>\$\{(?:`[\s\S]|[^`}]){0,500}+\})"
 _LEXEME = re.compile(
     r"(?P<space>[^\S\n]+)"
     r"|(?P<newline>\n)"
+    r"|(?P<verbatim>`?--%(?=[\s;|&(){},]|\Z))"
+    r"|(?P<special>[$@]\$|\$[?^])"
     rf"|{_ESCAPE}|{_BRACED}"
     r"|(?P<here>@['\"][^\S\n]*+\n)"
     r"|(?P<single>'(?:[^']|'')*+(?:'|\Z))"
     r"|(?P<double>\")"
     r"|(?P<comment><?\#)"
-    r"|(?P<verbatim>--%(?=[\s;|&(){},]|\Z))"
     r"|(?P<open>[$@]?\(|\{)"
     r"|(?P<close>[)}])"
     r"|(?P<mark>\|\||&&|[;|&,])"
@@ -45,6 +46,11 @@ _LINE_HAZARD = re.compile(r"[^'\"`,<\n]*+['\"`,<]")
 _VERBATIM_ARGUMENTS = re.compile(r"(?:\"[^\"\n]*+\"?|&(?!&)|[^\"\n|&])*+")
 _VERBATIM_ARGUMENT = re.compile(r"(?:[^\s\"]|\"[^\"]*\"?)+")
 _BOUND_PARAMETER = re.compile(r"(?:\A|[\s;|&(){},])-\w+:\Z")
+# A word that is a parameter, also glued to a variable: in it a backtick escapes nothing.
+_PARAMETER = re.compile(r"(?:\$[\w.\[\]]{1,200}+)?-(?:[^\W\d]|\?)")
+# ``:name`` before a loop; quotes and backticks are part of the name.
+_LABEL = re.compile(r":[^\W\d][^\s;|&(){},]*+")
+_INDEX_END = re.compile(r"[ \t]*+\]")
 _NAME_HAZARD = re.compile(r"['\"`\s;|&,#{]")
 # Keywords that a command may follow, in the same statement.
 _BEFORE_COMMAND = frozenset({"return", "exit", "throw"})
@@ -132,19 +138,20 @@ def exact_powershell(text: str, *, unescape: bool = True) -> tuple[str, list[str
     doubts: list[str] = []
     place: _Place = "between"
     first = True  # the next token is the first of its statement
-    goes_on = False  # behind a comma or a pipe, where a line end does not end the statement
+    goes_on = False  # behind a comma, a pipe or ``$x.``, where a line end is only a space
     expression = False  # the statement starts with a value, so ``=`` assigns
     # Directly in a hashtable; before the ``=`` of an entry.
     table = key = False
     command_next = False  # a command here starts a statement of its own, as in ``$x = foo``
     # Per open bracket: the place behind it, and the state around it.
     brackets: list[tuple[_Place, bool, bool, bool]] = []
-    clear_until = index = 0
+    clear_until = word_start = index = 0
 
     def begin(kind: _Place) -> None:
         """Enter a token, unless the scan is already in one that goes on."""
-        nonlocal place, first, goes_on, command_next, expression
+        nonlocal place, first, goes_on, command_next, expression, word_start
         if place in ("between", "ended"):
+            word_start = start
             if command_next and kind == "word":
                 out.append("\n")
             if first:
@@ -163,11 +170,15 @@ def exact_powershell(text: str, *, unescape: bool = True) -> tuple[str, list[str
             out.append(" " if kind == "escape" else token)
             place = "between"
         elif kind == "newline":
+            goes_on = goes_on or (expression and _INDEX_END.match(text, index) is not None)
             out.append(" " if goes_on else token)
             place = "between"
             if not goes_on:
                 first = True
                 key = table and not command_next
+        elif kind == "escape" and place == "unclear" and _PARAMETER.match(text, word_start):
+            out.append("``")
+            index = start + 1
         elif kind == "escape":
             begin("word")
             character = _unescaped(lexeme) if unescape else None
@@ -188,6 +199,7 @@ def exact_powershell(text: str, *, unescape: bool = True) -> tuple[str, list[str
             out.append(token)
         elif kind == "here" and (
             place in ("between", "ended")
+            or (place == "unclear" and text[start - 1] in "+-*/%!")
             or _BOUND_PARAMETER.search(text, max(0, start - 80), start)
         ):
             place = "between"
@@ -224,7 +236,10 @@ def exact_powershell(text: str, *, unescape: bool = True) -> tuple[str, list[str
         elif kind == "open":
             glued = token == "$(" and place not in ("between", "ended")
             brackets.append((place if glued else "ended", table, key, expression or first))
-            table = key = token == "{" and text[max(0, start - 1) : start] == "@"
+            before = text[max(0, start - 1) : start]
+            table = key = token == "{" and before == "@"
+            if token == "{" and before in ("$", "'", '"'):
+                out.append(" ")  # a script block; ``${`` starts a name
             out.append(token)
             place = "between"
             first, goes_on, command_next = True, False, False
@@ -259,14 +274,24 @@ def exact_powershell(text: str, *, unescape: bool = True) -> tuple[str, list[str
             begin("word")
             out.append(token)
             first = command_next = True
+        elif place == "between" and token == ":" and (label := _LABEL.match(text, start)):
+            begin("ended")
+            out.append("'" + label[0].replace("'", "''") + "'")
+            index = label.end()
+        elif place in ("between", "ended") and token[0] == "]":  # a token of its own
+            begin("ended")
+            out.append("]")
+            index = start + 1
         else:
             if place == "ended" and token[0] in ".:[":
                 begin("value")
             elif token[0] in "$[":
                 begin("value" if first else "unclear")
             else:
-                begin("unclear" if token[0] in "@+-!=0123456789" else "word")
-            if token.endswith(">"):
+                number = token[0].isdigit() or (token == "." and text[index : index + 1].isdigit())
+                begin("unclear" if number or token[0] in "@+-!=" else "word")
+            goes_on = expression and token.endswith((".", ":", "["))
+            if token.endswith((">", "<")):
                 place = "between"  # the target of a redirection is a token of its own
             if token[0] in ".:" and (call := _HIDDEN_CALL.match(text, start)):
                 doubts.append(re.sub(r"\s+", "", call[0])[:-1] + "() cannot be checked")
