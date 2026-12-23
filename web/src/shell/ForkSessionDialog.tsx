@@ -10,7 +10,7 @@ import {
 import { isImeCompositionKeyEvent } from "@/lib/ime";
 import { managedSandboxHostId } from "@/lib/managedSandboxHost";
 import { useNavigate } from "@/lib/routing";
-import { windowsDriveSpelling } from "@/lib/windowsPathLinks";
+import { inSourceSpelling, spelledWorkspacePath } from "./forkWorkspaceSpelling";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangleIcon,
@@ -1118,7 +1118,7 @@ function SupportedForkSessionForm({
     selectedHostId !== null &&
     selectedHostId !== sourceHostId;
 
-  const sourceWorkspaceNorm = sourceWorkspace ? normalizeWorkspacePath(sourceWorkspace) : null;
+  const sourceWorkspaceNorm = sourceWorkspace ? spelledWorkspacePath(sourceWorkspace) : null;
   // Source ran in a server-created git worktree (its workspace IS the
   // worktree dir). Recover the repo the worktree was created from so the
   // form can present the pair as "original repo + worktree" rather than
@@ -1130,15 +1130,6 @@ function SupportedForkSessionForm({
       ? splitWorktreePath(sourceWorkspaceNorm)
       : null;
   const sourceRepo = sourceWorktree?.repo ?? null;
-  // Same paths in the source's own spelling: submitted and prefilled, while
-  // the normalized forms above are only comparison keys.
-  const sourceWorkspaceSpelled = sourceWorkspace
-    ? (windowsDriveSpelling(sourceWorkspace) ?? normalizeWorkspacePath(sourceWorkspace))
-    : null;
-  const sourceRepoSpelled =
-    !workspaceRecovery && sourceWorkspaceSpelled !== null
-      ? (splitWorktreePath(sourceWorkspaceSpelled)?.repo ?? null)
-      : null;
   // Branch shown in the worktree field (and used as the new-branch base):
   // the session's recorded branch when present, else the worktree's
   // directory name — the sanitized branch it was created from.
@@ -1296,19 +1287,12 @@ function SupportedForkSessionForm({
     if (workspaceRecovery || !onSourceHost || dirSeededRef.current || !sourceWorkspace) return;
     dirSeededRef.current = true;
     if (sourceRepo !== null && sourceBranch !== null) {
-      setWorkspace(sourceRepoSpelled ?? sourceRepo);
+      setWorkspace(sourceRepo);
       setBranchName(sourceBranch);
     } else {
       setWorkspace(sourceWorkspace);
     }
-  }, [
-    workspaceRecovery,
-    onSourceHost,
-    sourceWorkspace,
-    sourceRepo,
-    sourceRepoSpelled,
-    sourceBranch,
-  ]);
+  }, [workspaceRecovery, onSourceHost, sourceWorkspace, sourceRepo, sourceBranch]);
 
   // Repository the SOURCE ran in, when it was itself a sandbox session.
   // Recorded by the server on the managed create and copied onto the fork.
@@ -1424,10 +1408,9 @@ function SupportedForkSessionForm({
   // tilde path stays unresolved (null) until the home listing arrives.
   const resolvedHome = useResolvedHostHome(selectedHostId);
   const resolvedWorkspace = resolveWorkspacePath(workspace, resolvedHome);
-  const workspaceTrimmed = resolvedWorkspace ?? normalizeWorkspacePath(workspace) ?? "";
+  const typedWorkspace = resolvedWorkspace ?? normalizeWorkspacePath(workspace) ?? "";
+  const workspaceTrimmed = inSourceSpelling(typedWorkspace, sourceRepo, sourceWorkspaceNorm);
   const workspaceValid = resolvedWorkspace !== null;
-  // Comparable with the source paths, which are normalized (Windows drives lowercased).
-  const workspaceKey = normalizeWorkspacePath(workspaceTrimmed);
   // The prefilled repo + source-branch pair left untouched: that branch
   // already exists (with a live worktree), so instead of asking the server
   // to create it — which would fail — the clone binds straight to the
@@ -1437,13 +1420,11 @@ function SupportedForkSessionForm({
     onSourceHost &&
     sourceRepo !== null &&
     sourceBranch !== null &&
-    workspaceKey === sourceRepo &&
+    workspaceTrimmed === sourceRepo &&
     branchName.trim() === sourceBranch;
   // Directory the clone will actually start in — feeds the conflict check,
   // the reuse-dir tooltip, the pre-flight, and the launch itself.
-  const effectiveWorkspace = usingSourceWorktree
-    ? (sourceWorkspaceSpelled ?? "")
-    : workspaceTrimmed;
+  const effectiveWorkspace = usingSourceWorktree ? (sourceWorkspaceNorm ?? "") : workspaceTrimmed;
   // The picked host must still be ONLINE, not merely selected: hosts refetch
   // periodically, so a previously-picked host can go offline while selected.
   // Gating on online-ness keeps the button greyed (and avoids a launchRunner
@@ -1689,10 +1670,10 @@ function SupportedForkSessionForm({
     ((hostMismatch && workspaceTrimmed !== "") ||
       (sourceWorkspaceNorm !== null &&
         workspaceTrimmed !== "" &&
-        workspaceKey !== sourceWorkspaceNorm &&
+        workspaceTrimmed !== sourceWorkspaceNorm &&
         // The source's original repo (which worktree sources prefill) is
         // the same lineage as its worktree — not a mismatch.
-        (sourceRepo === null || workspaceKey !== sourceRepo)));
+        (sourceRepo === null || workspaceTrimmed !== sourceRepo)));
 
   // Default state: a coding clone on the source host still pointed at the
   // source's directory. Drives the "reuses the original's working directory"
@@ -1851,7 +1832,8 @@ function SupportedForkSessionForm({
         // picked directory is the source's own repo (on the source host);
         // elsewhere that ref can't be assumed to exist.
         const baseOnSource =
-          onSourceHost && (workspaceKey === sourceRepo || workspaceKey === sourceWorkspaceNorm);
+          onSourceHost &&
+          (workspaceTrimmed === sourceRepo || workspaceTrimmed === sourceWorkspaceNorm);
         void launchRunner(
           selectedHostId,
           fork.id,
