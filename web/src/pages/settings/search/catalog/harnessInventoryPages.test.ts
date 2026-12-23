@@ -9,6 +9,7 @@ import {
   harnessInventoryPage,
 } from "./harnesses";
 
+import { settingsItemPath } from "../settingsControl";
 import { SETTINGS_ENTRIES } from ".";
 
 type Row = Parameters<typeof harnessRowEntries>[0];
@@ -36,7 +37,7 @@ describe("harnessRowEntries", () => {
       description: "",
       parts: { open: "Grok", settings: "Grok settings", setUp: "Set up Grok" },
     });
-    const page = { harness: "acp:grok", page: "Grok" };
+    const page = { path: "/settings/harnesses/acp%3Agrok", page: "Grok" };
     expect(detail).toMatchObject({ ...page, id: "harness-acp-grok-detail", label: "Grok" });
     expect(credential).toMatchObject({
       ...page,
@@ -68,7 +69,10 @@ describe("Copilot harness entries", () => {
   ] as const)("gives $harness its own pages", ({ harness, key, name, action }) => {
     const { card, detail, credential } = harnessRowEntries({ harness, name, description: "" });
     expect([card.id, card.label]).toEqual([`harness-${key}`, name]);
-    expect(detail).toMatchObject({ id: `harness-${key}-detail`, harness, page: name, label: name });
+    expect(detail).toMatchObject({ id: `harness-${key}-detail`, page: name, label: name });
+    expect(settingsItemPath(detail)).toBe(
+      `/settings/harnesses/${encodeURIComponent(harness)}#${detail.id}`,
+    );
     expect(credential.id).toBe(`harness-${key}-credential`);
     expect(credential.parts.credentialAction).toBe(action);
 

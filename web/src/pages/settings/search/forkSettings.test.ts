@@ -53,6 +53,11 @@ describe("the fork's settings in Settings search", () => {
     expect(found(query, {})).not.toContain(key);
   });
 
+  it("finds the Copilot harnesses' own pages", () => {
+    expect(found("GitHub Copilot SDK", {})).toContain("harness-copilot-detail");
+    expect(found("GitHub Copilot CLI", {})).toContain("harness-acp-copilot-cli-detail");
+  });
+
   it("leads a model connections result to that page, outside the Harnesses page", () => {
     expect(settingsItemPath(MODEL_CONNECTIONS_ENTRY, "new")).toBe(
       "/settings/connections#model-connections:new",

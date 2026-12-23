@@ -1,7 +1,7 @@
 // Settings entries for the harness rows only a host knows: the custom ACP agents it reports.
 
 import type { HarnessRow } from "@/lib/harnessRows";
-import { harnessEntryKey } from "./forkHarnessMembers";
+import { harnessEntryKey, harnessPagePath } from "./forkHarnessMembers";
 import { HARNESS_VERSION_ENTRIES, type HarnessVersionEntry } from "./forkSettings";
 import {
   HARNESS_CARD_ENTRIES,
@@ -29,12 +29,12 @@ export function catalogHarness(harness: string): NativeHarnessId {
 /** The template's entry renamed for a custom ACP agent, which search doesn't list. */
 function entryForRow<Entry extends SettingsEntry>(template: Entry, row: EntryRow): Entry {
   const rename = (text: string) => text.replaceAll(harnessName(ACP_TEMPLATE), row.name);
-  const { description, harness, parts } = template;
+  const { description, page, parts } = template;
   return {
     ...template,
     id: template.id.replace(harnessEntryKey(ACP_TEMPLATE), harnessEntryKey(row.harness)),
     label: rename(template.label),
-    ...(harness !== undefined && { harness: row.harness, page: row.name }),
+    ...(page !== undefined && { ...harnessPagePath(row.harness), page: row.name }),
     description: rename(description),
     ...(parts && {
       parts: Object.fromEntries(Object.entries(parts).map(([part, name]) => [part, rename(name)])),

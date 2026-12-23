@@ -27,10 +27,18 @@ export function harnessEntryKey(harness: string): string {
   return harness.replaceAll(":", "-");
 }
 
+/**
+ * The page an entry of a fork or ACP row lives on. It is given as a path: `harness` marks the
+ * native harnesses, which a deployment can curate out of Settings and search.
+ */
+export function harnessPagePath(harness: string) {
+  return { harness: undefined, path: `/settings/harnesses/${encodeURIComponent(harness)}` };
+}
+
 /** An ACP row's Credential button: its host has no sign-in flow, so it shows the steps. */
 export const ACP_CREDENTIAL_ACTION = "Show sign-in steps";
 
-/** `settingsEntryFamily` for families of harnesses, whose members include ACP ids. */
+/** `settingsEntryFamily` for families of harnesses, whose members include the Copilot rows. */
 export function harnessEntryFamily<const Member extends string, const Entry extends SettingsEntry>(
   spec: Parameters<typeof settingsEntryFamily<Member, Entry>>[0],
 ) {
@@ -38,14 +46,16 @@ export function harnessEntryFamily<const Member extends string, const Entry exte
     ...spec,
     build: (member) => {
       const entry = spec.build(member);
-      if (!member.startsWith("acp:")) return entry;
-      const { id, parts, revealedBy } = entry;
+      if (NATIVE_CODING_AGENTS.some((agent) => agent.harness === member)) return entry;
+      const { harness, id, parts, revealedBy } = entry;
       return {
         ...entry,
         id: harnessEntryKey(id),
-        ...(parts?.credentialAction !== undefined && {
-          parts: { ...parts, credentialAction: ACP_CREDENTIAL_ACTION },
-        }),
+        ...(harness !== undefined && harnessPagePath(harness)),
+        ...(member.startsWith("acp:") &&
+          parts?.credentialAction !== undefined && {
+            parts: { ...parts, credentialAction: ACP_CREDENTIAL_ACTION },
+          }),
         ...(revealedBy !== undefined && {
           revealedBy:
             typeof revealedBy === "string"
