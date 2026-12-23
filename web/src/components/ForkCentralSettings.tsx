@@ -224,7 +224,7 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
       <p className="text-xs text-muted-foreground">
         {setting.applies === "new_sessions"
           ? "Takes effect when a session starts or is resumed."
-          : "Takes effect immediately."}
+          : "Takes effect on hosts immediately, and in a running session after it restarts."}
       </p>
       {setting.stricter_locally && (
         <p className="text-xs text-muted-foreground">

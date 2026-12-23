@@ -376,7 +376,11 @@ describe("ForkCentralSettings", () => {
     expect(
       row("azure_devops_hosts").getByText("Takes effect when a session starts or is resumed."),
     ).toBeVisible();
-    expect(row("outbound_privacy").getByText("Takes effect immediately.")).toBeVisible();
+    expect(
+      row("outbound_privacy").getByText(
+        "Takes effect on hosts immediately, and in a running session after it restarts.",
+      ),
+    ).toBeVisible();
     expect(row("azure_devops_hosts").queryByText(/^Applies to/)).toBeNull();
     expect(
       row("outbound_privacy").getByText(/may keep this stricter locally, but cannot loosen/),
