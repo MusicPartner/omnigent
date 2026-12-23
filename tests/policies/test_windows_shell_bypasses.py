@@ -398,6 +398,81 @@ def test_foreach_asks_only_for_a_risky_or_computed_name(argument: str, expected:
     assert set(decisions.values()) == {expected}
 
 
+_CMD_PREFIXES = [
+    "",
+    "@",
+    "@ ",
+    "call ",
+    "if exist build ",
+    'if exist "a b" ',
+    "if not exist build ",
+    "if errorlevel 1 ",
+    "if not defined X ",
+    "if /i not %a%==b ",
+    'if "%a%"=="" ',
+    'if "%a%"=="b c" ',
+    "if a == b ",
+    "if %a% geq 3 ",
+    "if exist a if exist b @call ",
+    "if exist a (dir) else ",
+    "for %d in (a b) do @if exist %d ",
+]
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("prefix", _CMD_PREFIXES)
+@pytest.mark.parametrize(
+    ("command", "policy"),
+    [
+        ("rmdir /s /q build", "dangerous command"),
+        ("git push --force", "push"),
+        ("cd /d D:\\x", "directory"),
+        ("D:", "directory"),
+    ],
+)
+def test_a_cmd_condition_does_not_hide_a_command(
+    tool: str, prefix: str, command: str, policy: str
+) -> None:
+    text = f"{prefix}{command}".replace('"', "'" if tool == "Bash" else '""')
+    if tool == "Bash" and "'" in text:
+        text = f"{prefix}{command}".replace('"', '\\"')
+    for flag in ("/c", "//c"):
+        assert _decisions(f'cmd {flag} "{text}"', tool)[policy] == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rmdir //s //q build",
+        "rd //S //Q C:/Users",
+        "del //s //q C:/Users",
+        "del //f/s //q C:/Users",
+        "if exist build rmdir //s //q build",
+    ],
+)
+def test_doubled_cmd_switches_are_switches(command: str) -> None:
+    assert _decisions(f"cmd //c {command}", "Bash")["dangerous command"] == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cmd //c dir //b",
+        "cmd //c del //q a.txt",
+        'cmd /c "if exist a.txt type a.txt"',
+        'cmd /c "if not exist out mkdir out"',
+        'cmd /c "call build.cmd"',
+        'cmd /c "@echo off & call :main"',
+        'cmd /c "if exist x (git status) else git log -1"',
+        'cmd /c "if"',
+        'cmd /c "if exist"',
+        'cmd /c "call"',
+    ],
+)
+def test_a_read_only_cmd_condition_is_allowed(command: str) -> None:
+    assert set(_decisions(command, "Bash").values()) == {"ALLOW"}
+
+
 _PLAIN_PUSH = "git push --force origin main"
 _PLAIN_DELETE = "Remove-Item C:\\Users -Recurse -Force"
 
