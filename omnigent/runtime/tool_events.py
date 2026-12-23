@@ -1,9 +1,9 @@
 """Normalised tool events: one path from a harness's tool activity to policies and approvals.
 
-A harness reports pre-tool, result, permission and question activity as a
-:class:`ToolCallEvent`. Its :class:`ToolVocabulary` names the call for policies, a
-:class:`ToolNameDialect` renames it for the platform, and the :class:`ToolEventPort`
-evaluates it through the existing policy path. The runtime adapter calls
+A harness reports pre-tool and permission activity as a :class:`ToolCallEvent`. Its
+:class:`ToolVocabulary` names the call for policies, a :class:`ToolNameDialect` renames it for
+the platform, and the :class:`ToolEventPort` evaluates it through the existing policy path and
+forwards the harness's questions to the person. The runtime adapter calls
 :func:`prepare_executor` once per turn, which gives each executor its port. An
 :class:`AskDispositionProvider` settles an ASK without a card, for the server's native and
 MCP ASK gates.
@@ -107,14 +107,6 @@ class PermissionDecision:
 
 
 @dataclass(frozen=True)
-class ToolResultEvent:
-    harness: str
-    call_id: str | None
-    name: str
-    output: object
-
-
-@dataclass(frozen=True)
 class ToolVocabulary:
     """Per-harness mapping from vendor events to policy input.
 
@@ -155,14 +147,10 @@ class ToolEventPort(Protocol):
     """What an executor calls. Fails closed with no active turn."""
 
     async def pre_tool(self, event: ToolCallEvent) -> ToolDecision: ...
-    async def tool_result(self, event: ToolResultEvent) -> ToolDecision: ...
     async def permission(self, event: ToolCallEvent) -> PermissionDecision: ...
     async def ask_question(
         self, tool_input: Mapping[str, object]
     ) -> Mapping[str, object] | str: ...
-    async def form_elicitation(
-        self, server: str, params: Mapping[str, object]
-    ) -> Mapping[str, object]: ...
 
 
 @dataclass(frozen=True)
@@ -290,7 +278,6 @@ class EvaluatedToolCalls:
 _Evaluator = Callable[[str, dict[str, object]], Awaitable[object]]
 _Reviewer = Callable[[str, dict[str, object]], Awaitable[bool]]
 _QuestionBridge = Callable[[dict[str, object]], Awaitable[Mapping[str, object] | str]]
-_FormBridge = Callable[[str, Mapping[str, object]], Awaitable[Mapping[str, object]]]
 
 
 def _decision(
@@ -353,9 +340,8 @@ class BridgePort:
     """The port over the bridges the runtime adapter installs on one executor.
 
     The executor's bridge attributes are read at each call; ``None`` means no evaluator or no
-    reviewer. The adapter's bridges fail closed with no turn (TOOL_CALL denies, advisory phases
-    allow), as ``FAIL_CLOSED_PHASES`` says; the harness's vocabulary declares every other answer
-    to a call that policies did not settle.
+    reviewer. With no turn the adapter's evaluator denies a tool call; the harness's vocabulary
+    declares every other answer to a call that policies did not settle.
     """
 
     def __init__(self, executor: object) -> None:
@@ -379,25 +365,6 @@ class BridgePort:
             self.policy_call(event),
             event.cwd,
             event.harness,
-        )
-
-    async def tool_result(self, event: ToolResultEvent) -> ToolDecision:
-        from omnigent.policies.types import FAIL_CLOSED_PHASES
-
-        phase = "PHASE_TOOL_RESULT"
-        try:
-            if self._evaluate is None:
-                raise RuntimeError("no policy evaluator is wired")
-            verdict = await self._evaluate(phase, {"name": event.name, "result": event.output})
-        except Exception:
-            return ToolDecision(
-                "deny" if phase in FAIL_CLOSED_PHASES else "allow", "policy check failed"
-            )
-        return _decision(
-            _PLAIN_NAMES,
-            getattr(verdict, "action", "") or "",
-            getattr(verdict, "reason", "") or "",
-            getattr(verdict, "data", None),
         )
 
     async def permission(self, event: ToolCallEvent) -> PermissionDecision:
@@ -440,12 +407,6 @@ class BridgePort:
         if self.question_bridge is None:
             return "The question card is not available in this session; ask in plain text."
         return await self.question_bridge(dict(tool_input))
-
-    async def form_elicitation(
-        self, server: str, params: Mapping[str, object]
-    ) -> Mapping[str, object]:
-        form: _FormBridge | None = getattr(self._executor, "_form_elicitation_handler", None)
-        return {"action": "cancel"} if form is None else await form(server, params)
 
 
 def _refusal(feedback: str) -> PermissionDecision:
