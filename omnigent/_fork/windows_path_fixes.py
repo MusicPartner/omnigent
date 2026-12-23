@@ -33,10 +33,14 @@ def _bridge_tmpdir(original: Any, module: Any) -> Any:
 
 
 def _server_configuration(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
     return _fixes().wrap_server_configuration(original)
 
 
 def _build_wheels(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
     return _fixes().wrap_build_wheels(original, module)
 
 
