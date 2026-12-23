@@ -21,7 +21,12 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
-from omnigent.runtime.tool_events import AskDisposition, PolicyAsk, register_ask_disposition
+from omnigent.runtime.tool_events import (
+    AskDisposition,
+    PolicyAsk,
+    ask_disposition,
+    register_ask_disposition,
+)
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -586,12 +591,18 @@ def end_unwatched_card(
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
+        from omnigent.errors import ElicitationDeclinedError
         from omnigent.spec.types import Phase
 
+        store = kwargs["conversation_store"]
+        if phase == Phase.REQUEST:
+            # A posted message is held without the question every other path asks before.
+            session = await asyncio.to_thread(store.get_conversation, session_id)
+            flags = request.app.state.feature_flags
+            if refusal := ask_disposition(flags, session, "request", kwargs["result"], "request"):
+                raise ElicitationDeclinedError(refusal.feedback)
         labels = (
-            await asyncio.to_thread(
-                kwargs["conversation_store"].get_labels, session_id, REVIEW_LABEL_KEYS
-            )
+            await asyncio.to_thread(store.get_labels, session_id, REVIEW_LABEL_KEYS)
             if phase == Phase.TOOL_CALL
             else {}
         )
@@ -635,12 +646,20 @@ register(
 
 
 def _automatic_mode(session: Conversation) -> str | None:
-    """What makes *session* run without a person, or ``None`` when its questions wait for one."""
+    """What makes *session* run without a person, or ``None`` when its questions wait for one.
+
+    A sub-agent has no review labels of its own: it runs in the mode of its root session.
+    """
     from omnigent.native.permission_modes import AUTOMATIC_REVIEW_PERMISSION_MODES
+    from omnigent.runtime import get_conversation_store
     from omnigent.server.scheduled.harness_settings import session_permission_mode
     from omnigent.stores.conversation_store import SCHEDULED_TASK_RUN_LABEL_KEY
 
-    if SCHEDULED_TASK_RUN_LABEL_KEY in session.labels:
+    is_run = SCHEDULED_TASK_RUN_LABEL_KEY in session.labels
+    if session.root_conversation_id != session.id:
+        root = get_conversation_store().get_conversation(session.root_conversation_id)
+        session = root or session
+    if is_run or SCHEDULED_TASK_RUN_LABEL_KEY in session.labels:
         return "scheduled run"
     harness = session.labels.get(LABEL)
     if not harness:
