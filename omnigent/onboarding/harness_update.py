@@ -20,11 +20,10 @@ from omnigent.harness_versions import (
 )
 from omnigent.onboarding.harness_install import (
     _all_harness_install,
-    harness_cli_version_probe,
-    harness_install_key_for,
     harness_install_spec,
     try_install_harness_cli,
 )
+from omnigent.onboarding.harness_report import harness_cli_version_probe, harness_install_key_for
 
 UPDATE_STATUS_OK = "ok"
 """The installed version advanced past its pre-update value."""
