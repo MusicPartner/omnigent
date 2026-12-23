@@ -532,6 +532,7 @@ jobs:
           tests/inner/test_os_env_delete_windows.py
           tests/tools/test_upload_file_windows.py
           tests/server/routes/test_mcp_declined_retry_fork.py
+          tests/server/routes/test_workspace_inherited_host_authorization.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
           tests/runner/test_fork_environment_filesystem_confinement.py
@@ -658,6 +659,7 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_model_catalog.py
           tests/harnesses/claude_native/test_claude_native_shell_mode_draft.py
           tests/harnesses/claude_native/test_claude_native_exit_on_escape_dialogs.py
+          tests/harnesses/claude_native/test_claude_native_dialog_below_composer.py
           tests/harnesses/claude_native/test_claude_native_prompt_refusal_typed.py
           tests/harnesses/claude_native/test_claude_native_router_hook_settings.py
           tests/harnesses/claude_native/test_claude_native_billing_notice.py
@@ -1182,6 +1184,7 @@ jobs:
           tests/inner/test_os_env_delete_windows.py
           tests/tools/test_upload_file_windows.py
           tests/server/routes/test_mcp_declined_retry_fork.py
+          tests/server/routes/test_workspace_inherited_host_authorization.py
           tests/harnesses/codex_native/test_codex_native_patches_windows.py
           tests/runner/test_environment_filesystem_windows.py
           tests/runner/test_fork_environment_filesystem_confinement.py
@@ -1308,6 +1311,7 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_model_catalog.py
           tests/harnesses/claude_native/test_claude_native_shell_mode_draft.py
           tests/harnesses/claude_native/test_claude_native_exit_on_escape_dialogs.py
+          tests/harnesses/claude_native/test_claude_native_dialog_below_composer.py
           tests/harnesses/claude_native/test_claude_native_prompt_refusal_typed.py
           tests/harnesses/claude_native/test_claude_native_router_hook_settings.py
           tests/harnesses/claude_native/test_claude_native_billing_notice.py

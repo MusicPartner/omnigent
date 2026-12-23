@@ -1317,6 +1317,8 @@ _MANUAL_FORK_TESTS = {
     "workflow runs tests/e2e",
     "tests/e2e/test_copilot_compatible_provider_e2e.py": "upstream pick; the E2E Tests "
     "workflow runs tests/e2e",
+    "tests/e2e/test_repl_resume_markup_args_e2e.py": "upstream pick; the E2E Tests "
+    "workflow runs tests/e2e",
 }
 # Directories the broader Windows sweep runs whole.
 _SWEPT_TEST_DIRECTORIES = ("tests/inner/", "tests/runtime/harnesses/")
