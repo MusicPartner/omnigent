@@ -6612,12 +6612,7 @@ function NewChatLandingContent({
       const submittedModel =
         fusionSelected && pickerFusion !== undefined
           ? currentFusionCombo(pickerFusion, fusionModelUid).modelUid
-          : pickedModel;
-      // Pins the catalog default for a native CLI that could launch on another local default.
-      const nativeCatalogDefault = nativeCatalogDefaultModel(
-        nativeAgent?.harness,
-        pickerModelOptions,
-      );
+          : pickedModel || nativeCatalogDefaultModel(nativeAgent?.harness, pickerModelOptions);
       const normalizedModelOverride =
         !smartRoutingHarnessSelected &&
         !routingOwnsModel &&
@@ -6629,8 +6624,8 @@ function NewChatLandingContent({
           agentSupportsModelPicker ||
           nativeAgent?.harness === "codex-native" ||
           nativeAgent?.harness === "devin-native") &&
-        (submittedModel || nativeCatalogDefault)
-          ? submittedModel || nativeCatalogDefault
+        submittedModel
+          ? submittedModel
           : pickerHarnessModelOverride(agent, sdkPicker.models, pickedModel);
       const normalizedReasoningEffort =
         !smartRoutingHarnessSelected &&
