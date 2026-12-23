@@ -8,6 +8,7 @@ that is written back to a user's file.
 
 from __future__ import annotations
 
+import base64
 import codecs
 import functools
 import sys
@@ -104,6 +105,23 @@ def decode_attachment_text(data: bytes) -> str:
     if decoded is not None:
         return decoded.text
     return data.decode(_UTF8, errors="replace")
+
+
+def utf8_text_data_uri(file_data: object) -> object:
+    """Re-encode the payload of a ``data:text/...;base64,`` URI as UTF-8.
+
+    Anything else, and a payload that is not base64, is returned unchanged.
+    """
+    if not isinstance(file_data, str) or not file_data.startswith("data:"):
+        return file_data
+    meta, _, payload = file_data.partition(",")
+    if not meta.split(";")[0].replace("data:", "").startswith("text/"):
+        return file_data
+    try:
+        text = decode_attachment_text(base64.b64decode(payload))
+    except ValueError:
+        return file_data
+    return f"{meta},{base64.b64encode(text.encode(_UTF8)).decode('ascii')}"
 
 
 def encode_text(text: str, like: DecodedText) -> bytes:

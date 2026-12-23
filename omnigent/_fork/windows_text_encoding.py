@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -72,6 +73,33 @@ def _read_base_file(original: Any, module: Any) -> Any:
     from omnigent import windows_workspace_text
 
     return windows_workspace_text.wrap_read_base_file(original, module)
+
+
+def _inline_text_file_data(original: Any, module: Any) -> Any:
+    from omnigent.windows_text import utf8_text_data_uri
+
+    @functools.wraps(original)
+    def inline_text_file_data(file_data: object) -> str:
+        return original(utf8_text_data_uri(file_data))
+
+    return inline_text_file_data
+
+
+def _to_codex_input_items(original: Any, module: Any) -> Any:
+    from omnigent.windows_text import utf8_text_data_uri
+
+    @functools.wraps(original)
+    def to_codex_input_items(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return original(
+            [
+                {**block, "file_data": utf8_text_data_uri(block["file_data"])}
+                if block.get("type") == "input_file" and "file_data" in block
+                else block
+                for block in blocks
+            ]
+        )
+
+    return to_codex_input_items
 
 
 def _coding_path(original: Any, module: Any) -> Any:
@@ -206,6 +234,24 @@ register(
         "57c65922ddf8e79e",
         "decode git output as UTF-8 so non-ASCII paths survive a cp1252 locale, and "
         "create worktrees with core.longpaths and without git's progress output",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.acp_executor",
+        "_inline_text_file_data",
+        _inline_text_file_data,
+        "16b4bc3452f57d07",
+        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.codex_executor",
+        "_to_codex_input_items",
+        _to_codex_input_items,
+        "adac22bdf06c6235",
+        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD",
     )
 )
 register(

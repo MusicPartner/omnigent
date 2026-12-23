@@ -6,8 +6,8 @@ import base64
 
 import pytest
 
-from omnigent.inner import acp_executor, goose_executor
-from omnigent.windows_text import decode_attachment_text
+from omnigent.inner import acp_executor, codex_executor, goose_executor
+from omnigent.windows_text import decode_attachment_text, utf8_text_data_uri
 
 SWEDISH = "Räksmörgås åäö ÅÄÖ"
 
@@ -40,3 +40,54 @@ def test_odd_length_utf16_with_bom_does_not_raise() -> None:
 def test_executor_data_uri_decodes_cp1252(module: object) -> None:
     payload = base64.b64encode(SWEDISH.encode("cp1252")).decode()
     assert module._inline_text_file_data(f"data:text/plain;base64,{payload}") == SWEDISH
+
+
+def _decoded_in_place(uri: str) -> str:
+    """The text an executor that decodes the payload itself inlines."""
+    try:
+        meta, payload = uri.split(",", 1)
+        if not meta.split(";")[0].replace("data:", "").startswith("text/"):
+            return ""
+        return decode_attachment_text(base64.b64decode(payload))
+    except ValueError:
+        return ""
+
+
+def _uri(data: bytes, meta: str = "data:text/plain;base64") -> str:
+    return f"{meta},{base64.b64encode(data).decode()}"
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        _uri(SWEDISH.encode()),
+        _uri(b"\xef\xbb\xbf" + SWEDISH.encode()),
+        _uri(b"\xef\xbb\xbf\xef\xbb\xbftwice"),
+        _uri(SWEDISH.encode("cp1252"), "data:text/csv;charset=windows-1252;base64"),
+        _uri(SWEDISH.encode("utf-16")),
+        _uri(b"\xff\xfeA\x00B"),
+        _uri(b"ab\x00\xff\xfecd"),
+        _uri(b"a\r\nb\r\n"),
+        _uri(b""),
+        _uri(b"\x89PNG", "data:image/png;base64"),
+        "data:text/plain;base64,not base64!",
+        "data:text/plain;base64,å",
+        "data:text/plain",
+        "data:",
+    ],
+)
+def test_patched_executors_inline_the_text_the_decoder_returns(uri: str) -> None:
+    expected = _decoded_in_place(uri)
+    assert acp_executor._inline_text_file_data(uri) == expected
+    block = {"type": "input_file", "filename": "a.txt", "file_data": uri}
+    before = dict(block)
+    items = codex_executor._to_codex_input_items([{"type": "input_text", "text": "q"}, block])
+    assert items == [{"type": "text", "text": text} for text in ("q", expected) if text]
+    assert block == before
+
+
+@pytest.mark.parametrize("value", ["plain å", "", None, 123])
+def test_attachment_values_that_are_no_data_uri_reach_the_executor_unchanged(
+    value: object,
+) -> None:
+    assert utf8_text_data_uri(value) is value
