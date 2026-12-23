@@ -672,3 +672,24 @@ def test_deleting_a_junction_that_stays_in_the_scope_keeps_its_target(
     assert not os.path.lexists(root / "out")
     assert files.read_json("kept/1.json") == {"n": 1}
     assert list((store._root / ".trash").iterdir()) == []
+
+
+def test_a_space_replaced_by_a_junction_is_left_out_of_its_owners_page(
+    store: LocalSpaceStore, outside: Path
+) -> None:
+    kept, replaced, last = (store.create(ALICE, name) for name in ("Kept", "Replaced", "Last"))
+    _replace_by_junction(store._space_dir(replaced.id), outside)
+
+    found: list[str] = []
+    cursor = None
+    while True:
+        page, cursor = store.list_owned_page(ALICE, limit=1, after=cursor)
+        found += [space.id for space in page]
+        if cursor is None:
+            break
+
+    assert sorted(found) == sorted([kept.id, last.id])
+    # Its index entry stays: put back, the space is listed again.
+    store._space_dir(replaced.id).rmdir()
+    store._space_dir(replaced.id).with_name("moved away").rename(store._space_dir(replaced.id))
+    assert len(store.list_owned_page(ALICE, limit=9)[0]) == 3

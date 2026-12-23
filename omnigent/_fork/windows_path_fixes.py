@@ -106,6 +106,14 @@ def _space_delete_tree(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_space_delete_tree(original, module)
 
 
+def _list_owned_page(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_list_owned_page(original, module)
+
+
 def _drain_trash(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -186,6 +194,13 @@ _PATCHES = [
         _space_delete_tree,
         "589145f196ddeabf",
         "delete a junction inside the scope itself, not the folder it leads to",
+    ),
+    (
+        "omnigent.stores.space_store.local",
+        "LocalSpaceStore.list_owned_page",
+        _list_owned_page,
+        "26e4d1ee39a4ad11",
+        "one space replaced by a junction does not fail its owner's whole page",
     ),
     (
         "omnigent.stores.space_store.local",
