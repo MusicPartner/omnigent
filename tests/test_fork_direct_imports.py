@@ -2,16 +2,19 @@
 
 A seam is a direct ``omnigent._fork`` import inside an upstream file, kept where a
 patch would have to copy upstream code. Each one is listed here, so a new seam or
-an upstream change that moves or drops one fails until it is reviewed.
+an upstream change that moves or drops one fails until it is reviewed. Direct
+imports of fork modules outside ``_fork`` are isolation debt, pinned by count.
 """
 
 from __future__ import annotations
 
 import ast
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import omnigent
+from tests._helpers.fork_manifest import ROOT, imported_names, is_fork_module, owned_modules
 
 _SOURCE_ROOT = Path(omnigent.__file__).resolve().parent
 _REGISTRY = "omnigent._fork.patches"
@@ -96,21 +99,88 @@ _SEAMS: dict[str, Counter[str]] = {
 }
 
 
-def _fork_imports(tree: ast.AST) -> Counter[str]:
+# Upstream file -> its import statements of fork modules outside ``_fork``. A count may
+# only go down.
+_LEAF_LIMITS = {
+    "cli.py": 4,
+    "cli_config.py": 2,
+    "git_providers/azure_devops.py": 1,
+    "harnesses/claude_native/bridge.py": 2,
+    "harnesses/claude_native/main.py": 2,
+    "harnesses/claude_native/status.py": 1,
+    "harnesses/codex_native/app_server.py": 2,
+    "harnesses/codex_native/main.py": 1,
+    "harnesses/hermes_native/bridge.py": 2,
+    "harnesses/kimi_native/credentials.py": 1,
+    "harnesses/opencode_native/main.py": 1,
+    "host/connect.py": 1,
+    "host/local_server.py": 1,
+    "inner/_proc.py": 1,
+    "inner/acp_executor.py": 2,
+    "inner/claude_sdk_executor.py": 2,
+    "inner/codex_executor.py": 2,
+    "inner/codex_native_executor.py": 1,
+    "inner/copilot_executor.py": 3,
+    "inner/goose_executor.py": 1,
+    "inner/openai_agents_sdk_executor.py": 1,
+    "inner/pi_claude_plugins.py": 1,
+    "inner/pi_executor.py": 2,
+    "inner/pi_mcp.py": 1,
+    "inner/sandbox.py": 1,
+    "inner/terminal.py": 1,
+    "native/native_bridge_common.py": 1,
+    "native/native_cost_popup.py": 1,
+    "native/native_policy_hook.py": 1,
+    "onboarding/acp_auth.py": 1,
+    "onboarding/harness_install.py": 1,
+    "onboarding/harness_readiness.py": 2,
+    "policies/builtins/_shell.py": 4,
+    "repl/_repl.py": 1,
+    "runner/app.py": 3,
+    "runner/azure_devops_client.py": 1,
+    "runner/native/orchestration.py": 3,
+    "runtime/harnesses/_executor_adapter.py": 1,
+    "runtime/harnesses/_runner.py": 1,
+    "runtime/workflow.py": 1,
+    "server/app.py": 1,
+    "server/auth.py": 1,
+    "server/routes/_sessions/orchestration.py": 3,
+    "server/routes/client_credentials.py": 1,
+    "server/routes/host_credentials.py": 1,
+    "server/routes/hosts.py": 2,
+    "server/routes/projects.py": 1,
+    "server/routes/sessions/routes_hooks.py": 1,
+    "session_create_cli.py": 1,
+    "spec/parser.py": 1,
+    "spec/skill_sources.py": 1,
+    "spec/validator.py": 1,
+    "stores/artifact_store/local.py": 1,
+    "stores/credential_store/secret_cipher.py": 1,
+    "stores/project_store/sqlalchemy_store.py": 1,
+    "terminals/program_status.py": 2,
+    "terminals/ws_common.py": 1,
+}
+
+
+def _imports_of(tree: ast.AST, path: str, wanted: Callable[[str], bool]) -> Counter[str]:
+    """Count, per *wanted* module, the import statements of *path* that bring it in."""
     found: Counter[str] = Counter()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            if node.module == "omnigent._fork":
-                for alias in node.names:
-                    found[f"omnigent._fork.{alias.name}"] += 1
-            elif node.module.startswith("omnigent._fork."):
-                found[node.module] += 1
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.startswith("omnigent._fork."):
-                    found[alias.name] += 1
-    found.pop(_REGISTRY, None)
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            bound = imported_names(node, path)
+            found.update({next((n for n in names if wanted(n)), "") for names in bound} - {""})
     return found
+
+
+def _fork_imports(tree: ast.AST, path: str = "omnigent/probe.py") -> Counter[str]:
+    return _imports_of(
+        tree, path, lambda name: name.startswith("omnigent._fork.") and name != _REGISTRY
+    )
+
+
+def _is_leaf(name: str) -> bool:
+    """A fork module outside ``_fork``, such as a ``windows_*`` neighbour of its caller."""
+    return name in owned_modules() and not name.startswith("omnigent._fork")
 
 
 def test_direct_fork_imports_are_the_pinned_seams() -> None:
@@ -119,12 +189,44 @@ def test_direct_fork_imports_are_the_pinned_seams() -> None:
     for path in sorted(_SOURCE_ROOT.rglob("*.py")):
         if fork_dir in path.parents:
             continue
-        found = _fork_imports(ast.parse(path.read_text(encoding="utf-8")))
+        found = _fork_imports(
+            ast.parse(path.read_text(encoding="utf-8")), path.relative_to(ROOT).as_posix()
+        )
         if found:
             seams[path.relative_to(_SOURCE_ROOT).as_posix()] = found
     assert seams == _SEAMS, (
         "a direct omnigent._fork import changed; prefer a patch in omnigent/_fork, "
         "or review the seam and update _SEAMS"
+    )
+
+
+def test_upstream_files_import_no_more_fork_modules_than_pinned() -> None:
+    found: dict[str, int] = {}
+    for path in sorted(_SOURCE_ROOT.rglob("*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        if is_fork_module(
+            relative.removesuffix(".py").replace("/", ".").removesuffix(".__init__")
+        ):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if count := sum(_imports_of(tree, relative, _is_leaf).values()):
+            found[path.relative_to(_SOURCE_ROOT).as_posix()] = count
+    assert found == _LEAF_LIMITS, (
+        "an upstream file changed its imports of fork modules; a count may only go down: "
+        "register a patch instead of a new import, and lower the number when one goes"
+    )
+
+
+def test_leaf_imports_are_counted_by_statement() -> None:
+    tree = ast.parse(
+        "from omnigent.native.mux import mux_program, psmux_on_path\n"
+        "from omnigent.native import shell\n"
+        "from . import mux\n"
+        "from omnigent._fork.turn_cancel_log import turn_cancel_log_level\n"
+        "import os\n"
+    )
+    assert _imports_of(tree, "omnigent/native/probe.py", _is_leaf) == Counter(
+        {"omnigent.native.mux": 2, "omnigent.native.shell": 1}
     )
 
 
