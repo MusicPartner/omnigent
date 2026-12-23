@@ -21,7 +21,12 @@ from omnigent.inner.copilot_executor import CopilotExecutor, _permission_policy_
 from omnigent.inner.copilot_tool_hook import hook_policy_input
 from omnigent.inner.executor import Executor
 from omnigent.native import shell as native_shell
-from omnigent.runtime.tool_events import ToolCallEvent, vocabulary_for, vocabulary_of
+from omnigent.runtime.tool_events import (
+    ToolCallEvent,
+    apply_dialects,
+    vocabulary_for,
+    vocabulary_of,
+)
 from tests.inner.test_copilot_executor import _perm_request
 
 _LS = {"command": "ls"}
@@ -117,7 +122,7 @@ def test_vocabulary_names(
     for is_windows, expected in ((True, windows), (False, posix)):
         monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
         monkeypatch.setattr(native_shell, "IS_WINDOWS", is_windows)
-        call = vocabulary.policy_call(event)
+        call = apply_dialects(event, vocabulary.policy_call(event))
         assert call.name == expected
         assert call.arguments.items() >= arguments.items()
 

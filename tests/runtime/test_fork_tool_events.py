@@ -10,6 +10,7 @@ import pytest
 
 from omnigent import _platform
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
+from omnigent.native import shell as native_shell
 from omnigent.runtime import tool_events
 from omnigent.runtime.tool_events import (
     AskDisposition,
@@ -358,6 +359,10 @@ async def test_the_result_phase_fails_open_and_the_port_forwards_questions() -> 
             "Remove-Item x",
         ),
         (True, _event(harness="acp", vendor_kind="read"), PolicyToolCall("shell", {}), "shell"),
+        (True, _event(harness="codex"), PolicyToolCall("Bash", {"command": "ls"}), "PowerShell"),
+        (False, _event(harness="codex"), PolicyToolCall("Bash", {"command": "ls"}), "Bash"),
+        (True, _event(harness="codex"), PolicyToolCall("apply_patch", {}), "apply_patch"),
+        (True, _event(harness="claude-sdk"), PolicyToolCall("Bash", {}), "Bash"),
     ],
 )
 def test_windows_names_shell_calls_powershell(
@@ -368,4 +373,6 @@ def test_windows_names_shell_calls_powershell(
     expected: str,
 ) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
-    assert WindowsShellDialect().normalise(event, call).name == expected
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", is_windows)
+    named = WindowsShellDialect().normalise(event, call)
+    assert named == PolicyToolCall(expected, call.arguments)
