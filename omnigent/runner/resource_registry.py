@@ -1065,7 +1065,7 @@ class SessionResourceRegistry:
         """
         self._set_session_status_memo(session_id, "running")
         self._note_terminal_status(session_id, "running", "runner_turn_start")
-        from omnigent._fork.windows_claude_bridge import note_turn_started
+        from omnigent._fork.claude_native_turn_end import note_turn_started
 
         note_turn_started(session_id)
 
@@ -2061,7 +2061,7 @@ class SessionResourceRegistry:
                     _publish_status_if_current, status, blocked_on, None, observation
                 )
 
-        from omnigent._fork.windows_claude_bridge import ClaudeIdleHold
+        from omnigent._fork.claude_native_turn_end import ClaudeIdleHold
 
         idle_hold = ClaudeIdleHold(self, session_id, loop, resource_role, _publish_status)
 

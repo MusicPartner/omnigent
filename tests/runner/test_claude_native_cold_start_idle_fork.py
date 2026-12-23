@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnigent._fork import claude_native_turn_end as turn_end
-from omnigent._fork.windows_claude_bridge import ClaudeIdleHold
+from omnigent._fork.claude_native_turn_end import ClaudeIdleHold
 from omnigent.harnesses.claude_native import bridge
 from omnigent.runner.app import _session_event_queues_ref
 from omnigent.runner.resource_registry import CLAUDE_NATIVE_TERMINAL_ROLE

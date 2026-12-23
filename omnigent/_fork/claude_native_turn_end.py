@@ -6,11 +6,14 @@ early. The transcript tail tells the two cases apart: a pending tool call, a
 tool result nobody answered yet, or an assistant text still being followed by
 more output means the turn is open; an assistant record that ends the turn, or a
 user interrupt, means it is over. A reply whose end marker is not written yet
-settles after a few seconds without transcript writes.
+settles after a few seconds without transcript writes. :class:`ClaudeIdleHold`
+applies this to one terminal's status reports.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import functools
 import json
 import os
@@ -20,7 +23,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from omnigent.runner.resource_registry import SessionResourceRegistry
 
 # Bytes read from the end of the transcript; one record can be larger, so the
 # window grows until a complete record is seen or the cap is reached.
@@ -263,3 +269,103 @@ def should_hold_idle(
     except OSError:
         return False
     return age < SETTLE_SECONDS
+
+
+def note_turn_started(session_id: str) -> None:
+    """Mark the turn open: a cold-started TUI reports idle before the message is pasted."""
+    with contextlib.suppress(Exception):
+        from omnigent.harnesses.claude_native.bridge import (
+            bridge_dir_for_conversation_id,
+            read_transcript_path,
+        )
+
+        bridge_dir = bridge_dir_for_conversation_id(session_id)
+        note_prompt_submitted(
+            str(bridge_dir), read_transcript_path(bridge_dir), cap=ACCEPTED_PENDING_SECONDS
+        )
+
+
+class ClaudeIdleHold:
+    """Hold one Claude terminal's ``idle`` report until its transcript shows the turn ended.
+
+    The pane also goes quiet between a tool result and the model's next request, and
+    before a cold-started TUI has the first message pasted.
+    """
+
+    def __init__(
+        self,
+        registry: SessionResourceRegistry,
+        session_id: str,
+        loop: asyncio.AbstractEventLoop,
+        resource_role: str | None,
+        publish: Callable[..., None],
+    ) -> None:
+        self._registry = registry
+        self._session_id = session_id
+        self._loop = loop
+        self._resource_role = resource_role
+        self._publish = publish
+        self._token = 0
+        self._since: float | None = None
+
+    def holds(
+        self,
+        status: str,
+        blocked_on: str | None,
+        observation: tuple[object, ...] | None,
+        record_activity: bool,
+        replay_activity_epoch: int | None,
+    ) -> bool:
+        """Return whether to drop this report; a held ``idle`` is published again later."""
+        if status != "idle":
+            self._token += 1
+            self._since = None
+            return False
+        from omnigent.runner.resource_registry import CLAUDE_NATIVE_TERMINAL_ROLE
+
+        if replay_activity_epoch is not None or self._resource_role != CLAUDE_NATIVE_TERMINAL_ROLE:
+            return False
+        return self._still_working(blocked_on, observation, submit_only=not record_activity)
+
+    def _still_working(
+        self,
+        blocked_on: str | None,
+        observation: tuple[object, ...] | None,
+        *,
+        submit_only: bool,
+    ) -> bool:
+        from omnigent.harnesses.claude_native.bridge import (
+            bridge_dir_for_conversation_id,
+            read_transcript_path,
+        )
+
+        now = time.monotonic()
+        since = self._since
+        if not self._registry.session_turn_is_active(self._session_id) or (
+            since is not None and now - since >= MAX_HOLD_SECONDS
+        ):
+            self._since = None
+            return False
+        try:
+            bridge_dir = bridge_dir_for_conversation_id(self._session_id)
+            transcript = read_transcript_path(bridge_dir)
+            holding = (
+                prompt_submit_pending(str(bridge_dir), transcript)
+                if submit_only
+                else should_hold_idle(transcript, submit_key=str(bridge_dir))
+            )
+        except Exception:  # noqa: BLE001 - unreadable evidence never holds the status
+            holding = False
+        if not holding:
+            self._since = None
+            return False
+        if since is None:
+            self._since = now
+        token = self._token
+
+        def recheck() -> None:
+            if self._token == token:
+                self._publish("idle", blocked_on, record_activity=True, observation=observation)
+
+        self._loop.call_soon_threadsafe(self._loop.call_later, 0.5, recheck)
+        return True
