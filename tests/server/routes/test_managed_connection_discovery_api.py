@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from starlette.requests import HTTPConnection
 
 from omnigent.managed_connections import ManagedConnections
+from omnigent.project_connection_models import project_model_options_for_session
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.auth import AuthProvider
@@ -25,6 +26,9 @@ from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
+from tests.server.routes.test_fork_connection_passthrough import _with_gateway
+from tests.server.test_managed_connection_broker import BODY as WORLD_BODY
+from tests.server.test_managed_connection_broker import World
 
 KEY = "sk-inference-1234567890abcdef"
 ORIGIN = "https://gateway.example.com"
@@ -102,6 +106,41 @@ def app(
     app, service = _app(db_uri, tmp_path, flags="project_connections", server_config=ALLOW)
     service.gateway_transport = httpx.MockTransport(gateway)
     return app
+
+
+def _lists_nothing(db_uri: str, saved: list[str], *, enforce: bool) -> tuple[World, str]:
+    """A claude binding of a connection whose gateway listing names no model."""
+    world = World(db_uri)
+    _with_gateway(world.service, [])
+    body = {**WORLD_BODY, "models": [{"id": model} for model in saved]}
+    cid = world.service.create(body, user_id="owner", allow_shared=False).id
+    assert world.service.discover(cid, user_id="owner") is not None
+    binding = {"source": "managed", "connection_id": cid, "enforce": enforce}
+    return world, world.project("owner", {"connections": {"claude": binding}})
+
+
+@pytest.mark.parametrize(
+    ("saved", "enforce", "expected"),
+    [
+        (["claude-saved"], True, ["claude-saved"]),
+        ([], True, []),
+        # Not enforced: the host's own access stays allowed, and so does its catalog.
+        ([], False, ["host-model"]),
+    ],
+)
+def test_a_gateway_that_lists_nothing_offers_the_saved_models_or_none(
+    db_uri: str, saved: list[str], enforce: bool, expected: list[str]
+) -> None:
+    world, project_id = _lists_nothing(db_uri, saved, enforce=enforce)
+    rows = project_model_options_for_session(
+        world.projects,
+        project_id=project_id,
+        user_id="owner",
+        harness="claude-native",
+        options=[{"id": "host-model"}],
+        managed_connections=world.service,
+    )
+    assert [row["id"] for row in rows] == expected
 
 
 async def test_saving_picks_defaults_and_discover_lists_the_gateway(

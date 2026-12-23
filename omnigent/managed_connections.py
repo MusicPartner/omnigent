@@ -349,6 +349,8 @@ class ManagedConnection:
                     }
                     result.append({**details, **entry, "harnesses": [family]})
                 continue
+            if not listed:  # The gateway lists none: offer what is saved.
+                listed = {m["id"]: m for m in models_for_family(self.models, family)}
             for model_id, model in listed.items():
                 entry = saved.get(model_id, {})
                 overrides = {
