@@ -4,20 +4,22 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from starlette.requests import HTTPConnection
 
 from omnigent.managed_connections import ManagedConnections
 from omnigent.project_connection_models import project_model_options_for_session
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
-from omnigent.server.auth import AuthProvider
+from omnigent.server.auth import LEVEL_OWNER, AuthProvider
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes import managed_connections as routes
+from omnigent.server.routes.sessions import _get_session_snapshot
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -141,6 +143,29 @@ def test_a_gateway_that_lists_nothing_offers_the_saved_models_or_none(
         managed_connections=world.service,
     )
     assert [row["id"] for row in rows] == expected
+
+
+async def test_a_session_without_connection_models_says_so_and_asks_no_host(
+    runtime_init: None, db_uri: str
+) -> None:
+    world, project_id = _lists_nothing(db_uri, [], enforce=True)
+    conv = world.sessions.create_conversation(
+        agent_id="ag_" + "0" * 32, project_id=project_id, harness_override="claude-native"
+    )
+    world.permissions.grant("owner", conv.id, LEVEL_OWNER)
+    state = SimpleNamespace(
+        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
+        project_store=world.projects,
+        permission_store=world.permissions,
+        conversation_store=world.sessions,
+        managed_connections_store=world.service,
+    )
+    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
+    snapshot = await _get_session_snapshot(world.sessions, conv.id, request=request)
+    assert snapshot.model_options == []
+    # The web probes the host for its own list unless the server decides the models.
+    assert snapshot.inference_configured
+    assert snapshot.inference_error and "gateway lists none" in snapshot.inference_error
 
 
 async def test_saving_picks_defaults_and_discover_lists_the_gateway(
