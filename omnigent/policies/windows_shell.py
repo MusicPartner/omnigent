@@ -250,7 +250,8 @@ _DRIVE_PATH = re.compile(r"^(?P<drive>[A-Za-z]):(?P<rest>[/\\].*)?$")
 # Git-bash / WSL / Cygwin spellings of a drive: ``/c``, ``/mnt/c/x``, ``/cygdrive/c``.
 _POSIX_DRIVE_PATH = re.compile(r"^/(?:(?:mnt|cygdrive)/)?(?P<drive>[A-Za-z])(?P<rest>/.*)?$")
 _CMD_FLAGS = re.compile(r"^(?:/[sqfpa](?::\w+)?)+$", re.I)
-_CMD_RUN_FLAG = re.compile(r"^/[ckr]", re.I)
+# Git Bash spells it ``//c``, so that it is not taken for a path.
+_CMD_RUN_FLAG = re.compile(r"^//?[ckr]", re.I)
 _CD_GLUED = re.compile(r"^(?P<verb>cd|chdir)(?=\.\.|[\\/])", re.I)
 _SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
 _DRIVE_ARGUMENT = re.compile(r"^[A-Za-z]:")
@@ -1309,8 +1310,8 @@ def _join_command_tokens(tokens: list[str]) -> str:
 
 def _map_cmd(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
     for index, token in enumerate(arguments):
-        if _CMD_RUN_FLAG.match(token):
-            glued = token[2:]
+        if flag := _CMD_RUN_FLAG.match(token):
+            glued = token[flag.end() :]
             inner = ([glued] if glued else []) + arguments[index + 1 :]
             if inner:
                 _analyze_text(_join_command_tokens(inner), _CMD_ESCAPE, analysis, depth + 1)

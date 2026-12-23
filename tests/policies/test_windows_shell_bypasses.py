@@ -485,3 +485,16 @@ def test_closing_bracket_counts_brackets(text: str, end: int) -> None:
 def test_text_sent_to_a_windows_shell_asks(tool: str, command: str, expected: str) -> None:
     assert _result(blast_radius()(_event(tool, command), {})) == expected
     assert _result(github_policy()(_event(tool, command))) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('cmd //c "git push --force origin main"', "DENY"),
+        ("cmd //C git push --force origin main", "DENY"),
+        ("cmd //c dir", "ALLOW"),
+    ],
+)
+def test_the_git_bash_spelling_of_cmd_c_is_read(command: str, expected: str) -> None:
+    assert _result(_BLAST_DENY(_event("Bash", command), {})) == expected
+    assert _result(github_policy()(_event("Bash", command))) == expected
