@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
 import os
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -67,10 +69,11 @@ class LaunchRequest:
     neither names one and ``env`` holds at most a default."""
     labels: Mapping[str, str] | None = None
     """The session's labels: the caller's at ``WORKER_START`` and ``NATIVE_SESSION``, else the
-    init envelope's."""
+    init envelope's. A worker does not know them."""
     route: PreparedRoute | None = None
-    """The route a native launch prepared for itself, else the session's from
-    :func:`prepare_session`, which :func:`compose_native` fills in."""
+    """The route a native launch prepared for itself, or the one a Copilot worker was handed;
+    else the session's from :func:`prepare_session`, which :func:`compose_native` fills in.
+    A Claude or Codex SDK worker is handed the finished environment and has none."""
     executor: Any = None
     """``AGENT_PROCESS`` only: the executor that starts the process, for contributors that
     read its configured command or keep per-launch state on it."""
@@ -260,21 +263,41 @@ def compose_env(request: LaunchRequest) -> dict[str, str] | None:
     return compose_native(request).env
 
 
-def _launch(
-    stage: LaunchStage,
-    harness: str,
-    env: Mapping[str, str] | None,
-    executor: Any = None,
+def _builder_launch(harness: str, env: Mapping[str, str] | None) -> NativeLaunchPlan:
+    """The ``NATIVE_LAUNCH`` contributions, which know no session."""
+    return compose_native(LaunchRequest(LaunchStage.NATIVE_LAUNCH, harness, harness, None, env))
+
+
+def _worker_session_id() -> str | None:
+    """The session this harness worker serves, from the argument it was started with.
+
+    ``None`` outside a worker, and in one that a runner's zygote forked: the argument is not
+    in that process's own.
+    """
+    return dict(itertools.pairwise(sys.argv)).get("--conversation-id")
+
+
+def _agent_launch(
+    harness: str, env: Mapping[str, str] | None, executor: Any = None
 ) -> NativeLaunchPlan:
-    request = LaunchRequest(stage, harness, harness, None, env, executor=executor)
-    return compose_native(request)
+    return compose_native(
+        LaunchRequest(
+            LaunchStage.AGENT_PROCESS,
+            harness,
+            harness,
+            _worker_session_id(),
+            env,
+            route=getattr(executor, "_managed_provider", None),
+            executor=executor,
+        )
+    )
 
 
 def agent_process_env(
     harness: str, env: Mapping[str, str], executor: Any = None
 ) -> dict[str, str]:
     """The environment *harness*'s worker starts its vendor CLI with."""
-    return _launch(LaunchStage.AGENT_PROCESS, harness, env, executor).env or {}
+    return _agent_launch(harness, env, executor).env or {}
 
 
 def worker_start_env(
@@ -369,21 +392,24 @@ def wrap_claude_terminal_env(
 
     @functools.wraps(original)
     def build(*args: Any, **kwargs: Any) -> dict[str, str]:
-        return (
-            _launch(LaunchStage.NATIVE_LAUNCH, "claude-native", original(*args, **kwargs)).env
-            or {}
-        )
+        return _builder_launch("claude-native", original(*args, **kwargs)).env or {}
 
     return build
 
 
 def wrap_codex_provider_config(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Append the ``NATIVE_LAUNCH`` overrides to Codex's provider config, native or SDK."""
+    """Append the ``NATIVE_LAUNCH`` overrides to a native Codex launch's provider config.
+
+    Only the SDK passes a retry policy; its worker gets its own stage's overrides when it is
+    spawned (:func:`wrap_codex_sdk_spawn`).
+    """
 
     @functools.wraps(original)
     async def prepare(*args: Any, **kwargs: Any) -> list[str]:
         overrides: list[str] = await original(*args, **kwargs)
-        extra = _launch(LaunchStage.NATIVE_LAUNCH, "codex-native", None).config_overrides
+        if "retry_policy" in kwargs:
+            return overrides
+        extra = _builder_launch("codex-native", None).config_overrides
         return [*overrides, *extra] if extra else overrides
 
     return prepare
@@ -394,7 +420,7 @@ def wrap_codex_app_server_argv(original: Callable[..., list[str]]) -> Callable[.
 
     @functools.wraps(original)
     def build(*, config_overrides: Sequence[str], **kwargs: Any) -> list[str]:
-        extra = _launch(LaunchStage.NATIVE_LAUNCH, "codex-native", None).config_overrides
+        extra = _builder_launch("codex-native", None).config_overrides
         if extra:
             config_overrides = (*config_overrides, *extra)
         return original(config_overrides=config_overrides, **kwargs)
@@ -408,9 +434,7 @@ def wrap_codex_sdk_spawn(original: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(original)
     async def spawn(self: Any, overrides: Sequence[str], proc_env: dict[str, str]) -> Any:
         extra = [
-            item
-            for item in _launch(LaunchStage.AGENT_PROCESS, "codex", None).config_overrides
-            if item not in overrides
+            item for item in _agent_launch("codex", None).config_overrides if item not in overrides
         ]
         return await original(self, [*overrides, *extra] if extra else overrides, proc_env)
 

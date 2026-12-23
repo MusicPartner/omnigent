@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -17,6 +18,7 @@ from omnigent.errors import OmnigentError
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import copilot_executor, copilot_provider, windows_powershell
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.codex_executor import _CodexAppServerSession
 from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, CopilotExecutor
 from omnigent.onboarding import copilot_auth
 from omnigent.project_connections import (
@@ -50,6 +52,7 @@ from tests._helpers.managed_route import (
     routed_labels,
 )
 from tests._helpers.providers import isolate_provider_resolution
+from tests.inner.test_codex_executor import _FakeProcess, _ScriptedStdoutPipe
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.test_outbound_privacy_fork import _set_flag
 
@@ -535,6 +538,80 @@ async def test_the_copilot_sdk_runtime_env_gets_the_windows_shell_and_privacy(
     assert env == expected
     _assert_upstream_env_kept(env, base)
     await executor.close()
+
+
+@pytest.fixture
+def agent_requests(
+    empty_registry: list[LaunchContributor], monkeypatch: pytest.MonkeyPatch
+) -> list[LaunchRequest]:
+    """A worker of session ``s1`` whose stages each add an override naming the stage."""
+    seen: list[LaunchRequest] = []
+
+    def contribute(request: LaunchRequest) -> LaunchContribution:
+        seen.append(request)
+        return LaunchContribution(config_overrides=(f'probe="{request.stage}"',))
+
+    register_launch_contributor(LaunchContributor("probe", 1, frozenset(LaunchStage), contribute))
+    monkeypatch.setattr("sys.argv", ["_runner", "--harness", "h", "--conversation-id", "s1"])
+    return seen
+
+
+async def test_a_codex_sdk_launch_gets_its_contributions_once_and_none_of_the_native_ones(
+    agent_requests: list[LaunchRequest], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    prepared: list[list[str]] = []
+
+    async def prepare(_home: Path, overrides: list[str], **_kwargs: Any) -> list[str]:
+        prepared.append(list(overrides))
+        return prepared[-1]
+
+    monkeypatch.setattr(
+        "omnigent.harnesses.codex_native.app_server.prepare_codex_provider_config",
+        lc.wrap_codex_provider_config(prepare),
+    )
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    session = _CodexAppServerSession(
+        codex_path="codex", cwd=str(tmp_path), env={}, tool_executor=None
+    )
+    spawned: list[tuple[str, ...]] = []
+
+    async def spawn(*argv: str, **_kwargs: Any) -> _FakeProcess:
+        spawned.append(argv)
+        process = _FakeProcess()
+        process.stdout = _ScriptedStdoutPipe([])
+        return process
+
+    monkeypatch.setattr("omnigent.inner.codex_executor._create_subprocess_exec", spawn)
+    monkeypatch.setattr(session, "_request", AsyncMock(return_value={"result": {}}))
+    try:
+        await session.start()
+    finally:
+        await session.close()
+
+    assert len(prepared) == 1
+    (argv,) = spawned
+    assert [arg for arg in argv if arg.startswith("probe=")] == ['probe="agent_process"']
+    assert [(item.stage, item.session_id) for item in agent_requests] == [
+        (LaunchStage.AGENT_PROCESS, "s1")
+    ]
+
+
+@pytest.mark.parametrize("harness", ["copilot", "acp", "claude-sdk"])
+def test_an_agent_launch_carries_its_session_and_the_route_its_worker_holds(
+    harness: str, agent_requests: list[LaunchRequest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    route = copilot_provider.copilot_route(PROVIDER_URL, PROVIDER_KEY, PROVIDER_MODELS)
+    held = None if harness == "claude-sdk" else route
+    executor = SimpleNamespace(_managed_provider=held)
+
+    lc.agent_process_env(harness, {"KEY": PROVIDER_KEY}, executor)
+    monkeypatch.setattr("sys.argv", ["omnigent"])
+    lc.agent_process_env(harness, {})
+
+    in_worker, elsewhere = agent_requests
+    assert (in_worker.session_id, in_worker.route) == ("s1", held)
+    assert (elsewhere.session_id, elsewhere.route) == (None, None)
+    assert PROVIDER_KEY not in repr(agent_requests)
 
 
 @pytest.mark.usefixtures("empty_registry")
