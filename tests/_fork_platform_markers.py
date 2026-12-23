@@ -2316,6 +2316,55 @@ MARKER_ENTRIES = (
 )
 
 
+# tests/inner: upstream tests that create symlinks skip where the account may not, at the call
+# that needs the privilege, so their other parameter cases still run.
+_SYMLINK_OR_SKIP_TESTS = frozenset(
+    f"tests/inner/{name}"
+    for name in (
+        "test_credential_refresh.py::test_refresh_requires_a_policy_and_revalidates_rotation",
+        "test_credential_refresh.py::test_rejects_sandbox_writable_refresh_sources",
+        "test_credential_refresh.py::test_rejects_sandbox_readable_refresh_sources",
+        "test_credential_refresh.py::test_refresh_rejects_changed_private_symlink_target",
+        "test_os_env_grant_reach.py::test_symlink_inside_grant_cannot_escape_grant",
+        "test_os_env_grant_reach.py::test_contained_realpath_decides_on_the_symlink_target",
+        "test_os_env_grant_reach.py::"
+        "test_contained_realpath_admits_a_symlink_loop_but_it_reaches_nothing",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _skip_at_the_symlink_call_without_privilege(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Turn Windows error 1314 from ``Path.symlink_to`` into a skip."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _SYMLINK_OR_SKIP_TESTS:
+        return
+    symlink_to = Path.symlink_to
+
+    def symlink_or_skip(link: Path, *args: object, **kwargs: object) -> None:
+        try:
+            symlink_to(link, *args, **kwargs)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            pytest.skip("Windows account lacks symlink privilege (WinError 1314)")
+
+    monkeypatch.setattr(Path, "symlink_to", symlink_or_skip)
+
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/inner/test_os_env_grant_reach.py::"
+        "test_containment_prefix_appends_exactly_one_separator",
+        "posix_only",
+        "expects the rooted path /data unchanged; Windows adds the drive "
+        "(test_os_env_grant_reach_fork.py)",
+    ),
+)
+
+
 # tests/inner ACP executor: test_acp_executor_windows.py has the fork's versions of these.
 _ACP_EXECUTOR = "tests/inner/test_acp_executor.py::"
 MARKER_ENTRIES = (

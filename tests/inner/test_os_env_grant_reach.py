@@ -41,15 +41,6 @@ from omnigent.inner.sandbox import (
 from omnigent.runner.environment_filesystem import resolve_browse_target
 
 
-def _symlink_or_skip(link: Path, target: Path) -> None:
-    try:
-        link.symlink_to(target)
-    except OSError as exc:
-        if os.name == "nt" and exc.winerror == 1314:
-            pytest.skip("Windows symlink creation requires Developer Mode or symlink privilege")
-        raise
-
-
 def _grant_policy(
     *,
     read_roots: list[Path] | None = None,
@@ -295,7 +286,7 @@ def test_symlink_inside_grant_cannot_escape_grant(tmp_path: Path) -> None:
 
     # A symlink that lives inside the grant but points OUTSIDE it.
     link = grant / "escape.txt"
-    _symlink_or_skip(link, secret)
+    link.symlink_to(secret)
 
     policy = _grant_policy(write_roots=[grant])
 
@@ -881,10 +872,8 @@ def test_containment_prefix_appends_exactly_one_separator() -> None:
     """The trailing separator is what makes a prefix comparison sound, so it
     must be added exactly once — and never doubled on the filesystem root,
     which would turn "/" into "//" and match nothing."""
-    root = Path.cwd() / "data"
-    expected = str(root) + os.sep
-    assert containment_prefix(str(root)) == expected
-    assert containment_prefix(root) == expected
+    assert containment_prefix("/data") == "/data" + os.sep
+    assert containment_prefix(Path("/data")) == "/data" + os.sep
     assert containment_prefix(os.sep) == os.sep
 
 
@@ -909,7 +898,7 @@ def test_contained_realpath_decides_on_the_symlink_target(tmp_path: Path) -> Non
     root.mkdir()
     outside = tmp_path / "secret.txt"
     outside.write_text("secret")
-    _symlink_or_skip(root / "escape.txt", outside)
+    (root / "escape.txt").symlink_to(outside)
     prefix = containment_prefix(root)
 
     assert contained_realpath(str(root / "escape.txt"), prefix) is None
@@ -955,8 +944,8 @@ def test_contained_realpath_admits_a_symlink_loop_but_it_reaches_nothing(
     """
     root = (tmp_path / "ws").resolve()
     root.mkdir()
-    _symlink_or_skip(root / "a", root / "b")
-    _symlink_or_skip(root / "b", root / "a")
+    (root / "a").symlink_to(root / "b")
+    (root / "b").symlink_to(root / "a")
 
     admitted = contained_realpath(str(root / "a"), containment_prefix(root))
 
