@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -90,6 +91,31 @@ def test_swapped_cache_marker_is_ignored(tmp_path: Path) -> None:
     (outside / agent_cache._LOCATION_MARKER).write_text("outside")
     convert_to_junction(workdir, outside)
     assert agent_cache._published_location(workdir) is None
+
+
+def test_a_cold_load_waits_for_a_scanner_reading_the_extracted_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows refuses to rename a folder while anything has a file in it open."""
+    cache = _cache(tmp_path)
+    load_spec = cache._load_spec
+    held: list[Any] = []
+
+    def load_spec_then_scan(source: Any, *, expand_env: bool, dest: Path | None = None) -> Any:
+        spec = load_spec(source, expand_env=expand_env, dest=dest)
+        if dest is not None and not held:
+            held.append((dest / "config.yaml").open("rb"))
+            threading.Timer(0.2, held[0].close).start()
+        return spec
+
+    monkeypatch.setattr(cache, "_load_spec", load_spec_then_scan)
+
+    loaded = cache.load(_AGENT, f"{_AGENT}/one")
+
+    assert held[0].closed
+    assert loaded.workdir == tmp_path / "cache" / _AGENT
+    assert (loaded.workdir / "config.yaml").read_bytes() == _CONFIG
+    assert list((tmp_path / "cache" / ".staging").iterdir()) == []
 
 
 def test_concurrent_cold_loads_of_one_agent_all_succeed(tmp_path: Path) -> None:

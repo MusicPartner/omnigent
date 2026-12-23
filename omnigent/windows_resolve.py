@@ -8,11 +8,12 @@ redirect. Only the prefix goes: any real redirect still yields a different path.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from omnigent._platform import IS_WINDOWS
 
@@ -60,6 +61,36 @@ def wrap_published_location(original: Any, module: Any) -> Any:
             return None
 
     return published_location
+
+
+# What Windows answers to renaming a folder while a file in it is open.
+_ERROR_ACCESS_DENIED = 5
+
+
+class _StagedFolder(Path):
+    """A folder whose rename waits until nothing has a file in it open."""
+
+    def rename(self, target: str | os.PathLike[str]) -> Self:
+        from omnigent.windows_file_locks import wrap_retry_on_sharing_violation
+
+        try:
+            return super().rename(target)
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) != _ERROR_ACCESS_DENIED:
+                raise
+        return wrap_retry_on_sharing_violation(super().rename)(target)
+
+
+def wrap_staging_dir(original: Any) -> Any:
+    """Let ``AgentCache`` publish its staging folder once a scanner has read the new files."""
+
+    @functools.wraps(original)
+    @contextlib.contextmanager
+    def _staging_dir(self: Any) -> Iterator[Path]:
+        with original(self) as folder:
+            yield _StagedFolder(folder)
+
+    return _staging_dir
 
 
 def wrap_cache_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str], Path]:

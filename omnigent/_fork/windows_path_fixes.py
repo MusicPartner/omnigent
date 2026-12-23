@@ -70,6 +70,14 @@ def _agent_cache_path(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_cache_path(original)
 
 
+def _agent_cache_staging(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_staging_dir(original)
+
+
 def _workspace_relative_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -121,6 +129,13 @@ _PATCHES = [
         _agent_cache_path,
         "885abbb3a9296b35",
         "accept the \\\\?\\ spelling of an agent's own cache path, still refusing a redirect",
+    ),
+    (
+        "omnigent.runtime.agent_cache",
+        "AgentCache._staging_dir",
+        _agent_cache_staging,
+        "042429c1d6654875",
+        "publish an extracted agent once no scanner has one of its files open",
     ),
     (
         "omnigent.server.app",
