@@ -251,7 +251,7 @@ from omnigent.runner.subagent_work import (
 )
 from omnigent.runtime import routing_stamp, set_remote_routing_available
 from omnigent.runtime.harnesses.process_manager import HarnessProcessManager, NoLiveHarnessError
-from omnigent.runtime.launch_contributions import worker_start_env
+from omnigent.runtime.launch_contributions import session_route_ready, worker_start_env
 from omnigent.runtime.prompt import (
     GATED_COMPOSED_INSTRUCTION_HARNESSES,
     build_instructions,
@@ -7230,6 +7230,7 @@ def create_runner_app(
             )
         _raw_per_request_instructions = cast(str | None, msg_body.get("instructions"))
         if cached_spec is not None:
+            await session_route_ready(conv, harness_name)  # the init may still be fetching it
             spawn_env = _build_spawn_env_from_spec(
                 cached_spec,
                 cast(str, raw_harness),

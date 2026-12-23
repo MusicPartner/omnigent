@@ -8,13 +8,15 @@ propagates unchanged.
 
 The runtime also owns each session's labels and prepared route (:class:`SessionLaunchState`):
 :func:`prepare_session` asks the registered route sources (``omnigent.model_routes``) for the
-session's route once at init, and every composition for that session sees it.
+session's route at init, and every composition for that session sees it. A turn that
+arrives before the init has it waits in :func:`session_route_ready` for the same fetch.
 
 Standard library only at import, so topic modules import it cheaply.
 """
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import functools
 import os
@@ -119,6 +121,10 @@ class SessionLaunchState:
 
     labels: Mapping[str, str]
     route: PreparedRoute | None = None
+    preparing: asyncio.Task[None] | None = None
+    """The fetch of ``route``, which the init and a turn share."""
+    fetched_for_turn: bool = False
+    """A turn started the fetch before the init asked; that init takes it over."""
 
 
 # custom-lint: disable-next=workspace-scoped-cache -- session ids are unique per runner
@@ -141,11 +147,30 @@ def route_request(session_id: str, harness: str | None, labels: Mapping[str, str
     return RouteRequest(session_id, harness, labels, server_url, sign_in_adapter)
 
 
-async def prepare_session(session_id: str, harness: str | None) -> None:
-    """Ask the route sources for the session's route; the first answer wins.
+async def _fetch_route(state: SessionLaunchState, request: RouteRequest) -> None:
+    route = None
+    for source in route_sources():
+        route = await source.prepare(request)
+        if route is not None:
+            break
+    state.route = route
 
-    A source that cannot deliver its route answers with a refusal, which every spawn
-    of the session then raises; nothing here raises.
+
+def _preparing(
+    state: SessionLaunchState, session_id: str, harness: str | None
+) -> asyncio.Task[None]:
+    if state.preparing is None:
+        request = route_request(session_id, harness, state.labels)
+        state.preparing = asyncio.create_task(_fetch_route(state, request))
+    return state.preparing
+
+
+async def prepare_session(session_id: str, harness: str | None) -> None:
+    """Ask the route sources for the session's route at init; the first answer wins.
+
+    Each init asks anew, unless a fetch is running or a turn made one for it. A source
+    that cannot deliver its route answers with a refusal, which every spawn of the
+    session then raises; nothing here raises.
 
     :param session_id: The session being initialized.
     :param harness: Its canonical harness, or ``None`` when the caller does not know it.
@@ -153,13 +178,25 @@ async def prepare_session(session_id: str, harness: str | None) -> None:
     state = _sessions.get(session_id)
     if state is None:
         return
-    request = route_request(session_id, harness, state.labels)
-    route = None
-    for source in route_sources():
-        route = await source.prepare(request)
-        if route is not None:
-            break
-    state.route = route
+    if state.preparing and state.preparing.done() and not state.fetched_for_turn:
+        state.preparing = None
+    state.fetched_for_turn = False
+    await asyncio.shield(_preparing(state, session_id, harness))
+
+
+async def session_route_ready(session_id: str, harness: str | None) -> None:
+    """Wait for the route before a turn builds its spawn environment.
+
+    A message can arrive while the session's init is still running. The turn waits
+    for the init's fetch, or starts it for both; a session without a connection
+    gets no answer from any source and does not wait.
+    """
+    state = _sessions.get(session_id)
+    if state is None:
+        return
+    if state.preparing is None:
+        state.fetched_for_turn = True
+    await asyncio.shield(_preparing(state, session_id, harness))
 
 
 def forget_session(session_id: str) -> None:
