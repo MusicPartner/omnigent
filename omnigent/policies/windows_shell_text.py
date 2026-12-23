@@ -33,12 +33,13 @@ _LEXEME = re.compile(
     re.I,
 )
 _IN_STRING = re.compile(rf"{_ESCAPE}|{_BRACED}|(?P<plain>[^\"`$\n]++|[\s\S])", re.I)
-# Calls no rule can name: the method is computed, or a risky one behind any receiver, or the
-# name that ``ForEach`` is given.
+# Calls no rule can name: the method is computed, or a risky one behind any receiver, also as
+# the name that ``ForEach`` is given.
 _HIDDEN_CALL = re.compile(
     rf"(?:\.|::)\s*+(?:(?P<quote>['\"]?){RISKY_METHOD}(?P=quote)|\$\{{?\w++\}}?"
     r"|\"[^\"$\n]*+\$[^\"\n]*+\"|\([^()\n]*\))\("
-    r"|\.\s*+foreach\((?!\s*[{\[])",
+    r"|\.\s*+foreach\((?!\s*+(?:[{\[]|(?P<string>['\"])"
+    rf"(?!{RISKY_METHOD}(?P=string))[^'\"`$\n]*+(?P=string)\s*+[,)]))",
     re.I,
 )
 # What a comment sign may hide on its line when it is not clear whether it starts a comment.

@@ -376,6 +376,28 @@ def test_a_long_repeated_text_is_read_in_linear_time(powershell: bool, text: str
     assert time.perf_counter() - start < 15  # each took far longer when read in quadratic time
 
 
+@pytest.mark.parametrize(
+    ("argument", "expected"),
+    [
+        ("'Name'", "ALLOW"),
+        (' "Name" ', "ALLOW"),
+        ("'ToString', 'x'", "ALLOW"),
+        ("{ $_.Name }", "ALLOW"),
+        ("'Delete'", "ASK"),
+        ("'delete', $true", "ASK"),
+        ("$name", "ASK"),
+        ('"$name"', "ASK"),
+        ('"Del`ete"', "ASK"),
+        ("'Del' + 'ete'", "ASK"),
+        ("('Delete')", "ASK"),
+        ("'Name", "ASK"),
+    ],
+)
+def test_foreach_asks_only_for_a_risky_or_computed_name(argument: str, expected: str) -> None:
+    decisions = _decisions(f"$x.ForEach({argument})")
+    assert set(decisions.values()) == {expected}
+
+
 _PLAIN_PUSH = "git push --force origin main"
 _PLAIN_DELETE = "Remove-Item C:\\Users -Recurse -Force"
 
