@@ -128,9 +128,9 @@ _POLICIES = {
 }
 
 
-def _decisions(command: str) -> dict[str, str]:
-    """Each policy's decision about a PowerShell command."""
-    event = _event("PowerShell", command)
+def _decisions(command: str, tool: str = "PowerShell") -> dict[str, str]:
+    """Each policy's decision about a command."""
+    event = _event(tool, command)
     return {name: _result(policy(event)) for name, policy in _POLICIES.items()}
 
 
@@ -519,46 +519,124 @@ def test_the_git_bash_spelling_of_cmd_c_is_read(command: str, expected: str) -> 
     ("command", "expected"),
     [
         ("gh api repos/o/r $f", "ASK"),
-        ("rg $f src", "ASK"),
-        ("git log a$f", "ASK"),
-        ("git log ${f:-a}", "ASK"),
+        ("gh api $f", "ASK"),
+        ("gh api repos/o/r ${f:-a}", "ASK"),
+        ("gh -R o/r api x $f", "ASK"),
         ("gh api repos/o/r -p -- $f", "ASK"),  # ``--`` may be the value of ``-p``
-        ("bash -c 'git log $f'", "ASK"),
-        ("wsl git log $f", "ASK"),
-        ("sudo git log $f", "ASK"),
+        ("bash -c 'gh api x $f'", "ASK"),
+        ("wsl gh api x $f", "ASK"),
+        ("sudo gh api x $f", "ASK"),
         # The value is not a literal, or not surely set.
-        ("read f; git log $f", "ASK"),
-        ("f=(a b); git log $f", "ASK"),
-        ("for f in *.py; do git log $f; done", "ASK"),
-        ("f={a,-X}; git log $f", "ASK"),
-        ("x || f=a && git log $f", "ASK"),
-        ("f=a | git log $f", "ASK"),
-        ("(f=a); git log $f", "ASK"),
-        ("if x; then f=a; fi; git log $f", "ASK"),
-        ("git log $f; f=a", "ASK"),
-        ("f=a git log $f", "ASK"),
-        # The value is an option.
+        ("read f; gh api x $f", "ASK"),
+        ("f=(a b); gh api x $f", "ASK"),
+        ("for f in *.py; do gh api x $f; done", "ASK"),
+        ("f={a,-X}; gh api x $f", "ASK"),
+        ("x || f=a && gh api x $f", "ASK"),
+        ("f=a | gh api x $f", "ASK"),
+        ("(f=a); gh api x $f", "ASK"),
+        ("if x; then f=a; fi; gh api x $f", "ASK"),
+        ("gh api x $f; f=a", "ASK"),
+        ("f=a gh api x $f", "ASK"),
+        # The value is an option, or names the subcommand.
         ("f=--force; git push $f origin main", "DENY"),
+        ("f='push --force'; git $f origin main", "DENY"),
         ("for f in --force; do git push $f origin main; done", "DENY"),
         ("b=main; while x; do git push $b; b='--force origin main'; done", "DENY"),
         ("b=main; g() { git push $b; }; b=--force; g", "DENY"),
         ("a=--for; b=${a}ce; git push $b origin main", "DENY"),
-        ("f=main; git log $f", "ALLOW"),
-        ("x && f=main && git log $f", "ALLOW"),
-        ("for n in 1 2 3\ndo\n  gh pr view $n\ndone", "ALLOW"),
-        ("for i in {1..5}; do git show HEAD~$i; done", "ALLOW"),
-        ("base=main; range=$base..HEAD; git log $range", "ALLOW"),
-        ("git log -- $f", "ALLOW"),
-        ("git log --format=%h -1 -- $f", "ALLOW"),
-        ('git log "$f"', "ALLOW"),
-        ("git log > $f", "ALLOW"),
-        ("git log $HOME/x", "ALLOW"),
-        ("ls $x | grep git", "ALLOW"),
+        # The value is known and harmless, or cannot be an option.
+        ("f=main; gh api $f", "ALLOW"),
+        ("x && f=main && gh api $f", "ALLOW"),
+        ("for n in 1 2 3\ndo\n  gh api $n\ndone", "ALLOW"),
+        ("base=x; range=$base/y; gh api $range", "ALLOW"),
+        ("gh api repos/$owner/$repo", "ALLOW"),
+        ("gh api -- $f", "ALLOW"),
+        ('gh api "$f"', "ALLOW"),
+        ("gh api x > $f", "ALLOW"),
+        ("ls $x | grep 'gh api'", "ALLOW"),
     ],
 )
 def test_a_bash_variable_that_may_be_an_option_is_judged(command: str, expected: str) -> None:
     assert _result(_BLAST_DENY(_event("Bash", command), {})) == expected
     assert _result(github_policy()(_event("Bash", command))) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push $f",
+        "git push origin $branch",
+        "git -C $dir push origin $branch",
+        "c=push; git $c $f",
+        "gh pr create --title $title",
+        "gh pr comment $n --body x",
+        "gh issue close $n",
+        "gh workflow run $name",
+        f"for n in {' '.join(map(str, range(60)))}; do gh pr close $n; done",
+    ],
+)
+def test_an_unknown_word_of_a_command_that_writes_asks(command: str) -> None:
+    assert _result(blast_radius()(_event("Bash", command), {})) == "ASK"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git show $sha",
+        "git log $branch..HEAD",
+        "git diff $base",
+        "git add $files",
+        "gh pr view $n",
+        "gh api repos/$owner/$repo",
+        "rg foo $dir",
+        "for f in *.py; do rg foo $f; done",
+        "for f in *.py; do git log -1 $f; done",
+        "gh pr list | while read n; do gh pr view $n; done",
+        "git diff --stat $base $head",
+        "git log --oneline -5 $branch -- src",
+        "git show $sha:$file",
+        "git rev-parse $ref",
+        "git merge-base $base HEAD",
+        "git rev-list --count $base..$head",
+        "git blame -L 10,20 $file",
+        "git ls-files $dir",
+        "git grep -n $word $sha",
+        "git branch --contains $sha",
+        "git fetch origin $branch",
+        "git cat-file -p $blob",
+        "git stash show $entry",
+        "git diff --numstat v1.0 $sha -- $file",
+        "if git diff --quiet $base; then echo same; fi",
+        "while read -r f; do git log -1 --format=%h $f; done < files.txt",
+        "gh pr diff $n",
+        "gh pr checks $n --watch",
+        "gh pr status --repo $repo",
+        "gh pr list --state $state",
+        "gh run view $id --log-failed",
+        "gh run list --branch $branch",
+        "gh issue view $n --json title,body",
+        "rg -n $pattern src tests",
+        "rg -l foo $files | head",
+        f"for n in {' '.join(map(str, range(60)))}; do git show HEAD~$n; done",
+        "git show $sha; " * 2000,
+    ],
+    ids=lambda command: command[:60],
+)
+def test_a_variable_in_a_read_only_command_keeps_its_decision(command: str) -> None:
+    assert set(_decisions(command, "Bash").values()) == {"ALLOW"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -C $dir status",
+        "sha=$(git rev-parse HEAD); git show $sha",
+        "d=$(mktemp -d); rg foo $d",
+        "for f in $(git diff --name-only); do git log -1 $f; done",
+    ],
+)
+def test_blast_radius_allows_a_read_that_other_policies_stop(command: str) -> None:
+    assert _result(blast_radius()(_event("Bash", command), {})) == "ALLOW"
 
 
 def test_variable_arguments_spells_each_value() -> None:
@@ -567,12 +645,17 @@ def test_variable_arguments_spells_each_value() -> None:
         ['gh api x -XDELETE "-XDELETE" "$g"', 'gh api x a b "a b" "$g"'],
         [],
     )
-    assert variable_arguments("rg a $f") == ([], ["rg gets arguments from an unquoted $f"])
+    assert variable_arguments("rg a $f") == ([], [])
+    assert variable_arguments("f=-a; rg $f") == (["rg -a"], [])
+    assert variable_arguments("sudo; git show $f") == ([], [])
+    assert variable_arguments("gh api $f") == ([], ["gh gets arguments from an unquoted $f"])
     many = " ".join(map(str, range(60)))
-    assert variable_arguments(f"for n in {many}; do git show $n; done") == (
+    too_many = ([], ["git runs with too many different values"])
+    assert variable_arguments(f"for n in {many}; do git show $n; done") == ([], [])
+    assert variable_arguments(f"for n in {many}; do git push x $n; done") == too_many
+    assert variable_arguments(f"for n in {many}; do git $n; done") == too_many
+    # A long command is judged without its values.
+    assert variable_arguments("f=a; gh api $f; " + "git show $f; " * 2000) == (
         [],
-        ["git runs with too many different values"],
+        ["gh gets arguments from an unquoted $f"],
     )
-    assert variable_arguments("f=a; " + "git show $f; " * 2000)[1] == [
-        "the command is too long to follow its variables"
-    ]

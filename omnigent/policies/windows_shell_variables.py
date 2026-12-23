@@ -2,7 +2,8 @@
 
 An unquoted ``$name`` can be an option (``f=-XDELETE; gh api repos/o/r $f``), which no policy
 sees. :func:`variable_arguments` spells such commands with the values the same command gives the
-variable, and reports the variables whose value it does not know.
+variable. It reports a variable whose value it does not know only where an option could change
+what is written: a whole word of ``gh api`` or of a command the GitHub policy lists as a write.
 """
 
 from __future__ import annotations
@@ -155,7 +156,8 @@ def variable_arguments(command: str) -> tuple[list[str], list[str]]:
     """Judge the variables in the arguments of ``git``, ``gh`` and ``rg``.
 
     :param command: Text that Bash runs.
-    :returns: The commands with the known values written out, and a reason per unknown variable.
+    :returns: The commands with the known values written out, and a reason per unknown variable
+        that may be an option of a command that writes.
     """
     from omnigent.policies.builtins import _shell  # patched by the fork, so not at import
 
@@ -165,8 +167,8 @@ def variable_arguments(command: str) -> tuple[list[str], list[str]]:
         segments = _shell.split_command_segments(command)
     except _shell.UnsupportedShellSyntax as error:
         segments = error.completed_segments
-    if sum(map(len, segments)) > _LONGEST_COMMAND and any("$" in part for part in segments):
-        return [], ["the command is too long to follow its variables"]
+    if sum(map(len, segments)) > _LONGEST_COMMAND:
+        return _read_segments(command, segments, None)
     variables = _Variables()
     # A loop or a function also runs with what is set further down, so read until no value is new.
     for _ in range(0 if _OTHER_WRITER.search(command) else _MOST_PASSES):
@@ -251,41 +253,68 @@ def _judge(
     except ValueError:
         return  # the policies ask about it
     invocation = _shell.real_invocation_tokens(tokens)
+    if not invocation:
+        return
     inner = _shell.unwrap_shell_command(invocation)
     if inner is not None:
         for found, extra in zip((commands, reasons), variable_arguments(inner), strict=True):
             found.extend(extra)
-        return
-    if not invocation:
         return
     known = variables.known(segment)
     head = known.get(invocation[0].strip("${}")) if invocation[0].startswith("$") else None
     program = next(filter(None, map(_PROGRAM.fullmatch, head or {invocation[0]})), None)
     if program is None:
         return
+    name = program["name"].lower()
+    spelled = _spellings(segment, known, split=True)
+    texts = [text[words[0].start() :] for text in spelled or [segment]]
+    writes = any(_writes(name, text) for text in texts)
+    if spelled is None or len(commands) + len(spelled) > _MOST_COMMANDS:
+        if writes or any("$" in word for word in _subcommand(texts[0])[:1]):
+            reasons.append(f"{name} runs with too many different values")
+    elif spelled != [segment]:
+        commands.extend(texts)
+    if not writes:
+        return
     first = len(tokens) - len(invocation)
     operands = _first_operand(tokens, first)
     ends = [word.end() for word in words]
     for reference in _references(segment):
+        text = segment[reference.start : reference.end]
         index = bisect.bisect_right(ends, reference.start)
         if (
-            reference.quoted
+            words[index][0] != text  # quoted, or a part of a longer word
             or reference.name in known
             or (reference.name in _PATHS and reference.name not in variables.values)
         ):
             continue
-        # ``git log > $f`` and what is before the program are no arguments of it.
-        redirected = _REDIRECTION.match(words[index][0]) or _REDIRECTION.fullmatch(
-            words[index - 1][0]
-        )
+        # ``git push > $f`` and what is before the program are no arguments of it.
+        redirected = _REDIRECTION.fullmatch(words[index - 1][0])
         if len(tokens) != len(words) or not (index < first or index >= operands or redirected):
-            text = segment[reference.start : reference.end]
-            reasons.append(f"{program['name']} gets arguments from an unquoted {text}")
-    spelled = _spellings(segment, known, split=True)
-    if spelled is None or len(commands) + len(spelled) > _MOST_COMMANDS:
-        reasons.append(f"{program['name']} runs with too many different values")
-    elif spelled != [segment]:
-        commands.extend(text[words[0].start() :] for text in spelled)
+            reasons.append(f"{name} gets arguments from an unquoted {text}")
+
+
+def _subcommand(text: str) -> list[str]:
+    """Return the words of a ``git`` or ``gh`` command from its subcommand on."""
+    from omnigent.policies.builtins import _shell, github
+
+    words = _shell.real_invocation_tokens(shlex.split(text))[1:]
+    while words and words[0].startswith("-"):
+        takes_value = words[0] in github._GIT_GLOBAL_VALUE_OPTS or words[0] in ("-R", "--repo")
+        words = words[2 if takes_value else 1 :]
+    return words
+
+
+def _writes(program: str, text: str) -> bool:
+    """Whether the GitHub policy lists the command as a write; ``gh api`` is one with ``-X``."""
+    from omnigent.policies.builtins import github
+
+    if program not in ("git", "gh") or not (words := _subcommand(text)):
+        return False
+    if program == "git":
+        return words[0] in github._GIT_WRITE_SUBCMDS
+    actions = github._GH_WRITE_ACTIONS.get(words[0], frozenset())
+    return words[0] == "api" or not actions.isdisjoint(words[1:2])
 
 
 def _first_operand(tokens: list[str], first: int) -> int:
