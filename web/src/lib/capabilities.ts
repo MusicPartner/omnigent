@@ -1076,6 +1076,11 @@ export function getCachedServerInfo(): ServerInfo | null {
   return cachedServerInfo;
 }
 
+/** Whether ``/v1/info`` has been asked for; a component outside the app never asks. */
+export function isServerInfoRequested(): boolean {
+  return pendingServerInfo !== null || cachedServerInfo !== null;
+}
+
 /**
  * Whether the server is an explicit single-user local runtime, per the
  * server's ``single_user`` signal (``OMNIGENT_LOCAL_SINGLE_USER=1``). This
