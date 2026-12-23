@@ -1191,6 +1191,9 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
 
     stream = Mock()
     monkeypatch.setattr(helpers, "session_stream", stream)
+    # A session with nothing above it.
+    store = Mock(get_conversation=Mock(return_value=None))
+    monkeypatch.setattr("omnigent.runtime.get_conversation_store", lambda: store)
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
     session = SimpleNamespace(id="conv_1", labels=labels)
@@ -1200,6 +1203,44 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
 
     assert result == (AskDisposition(*expected) if expected else None)
     assert stream.publish.called is bool(expected)
+
+
+@pytest.mark.parametrize("opened", ["parent", "root"])
+@pytest.mark.parametrize("level,gets_card", [(LEVEL_EDIT, True), (LEVEL_READ, False)])
+async def test_who_has_a_session_above_open_gets_a_sub_agents_card(
+    auth_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    opened: str,
+    level: int,
+    gets_card: bool,
+) -> None:
+    """The card is mirrored into the streams of the sessions above, so it can be answered there."""
+    from omnigent._fork import patches
+    from omnigent.runtime import get_conversation_store
+
+    patches.install()
+    from omnigent.server.routes.sessions import _stream_live_events
+
+    monkeypatch.setattr(unattended, "_person_streams", {})
+    store = get_conversation_store()
+    root = store.create_conversation(labels={SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"})
+    parent = store.create_conversation(kind="sub_agent", parent_conversation_id=root.id)
+    child = store.create_conversation(kind="sub_agent", parent_conversation_id=parent.id)
+    permissions = auth_app.state.permission_store
+    permissions.ensure_user("viewer@example.com")
+    permissions.grant("viewer@example.com", root.id, level)
+
+    assert _refused(child)
+    stream = _stream_live_events(
+        _Stream({"user-agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130"}, auth_app),  # type: ignore[arg-type]
+        {"parent": parent.id, "root": root.id}[opened],
+        viewer_user_id="viewer@example.com",
+        presence_root_id=root.id,
+    )
+    await anext(stream)
+    assert _refused(child) is not gets_card
+    await stream.aclose()
+    assert _refused(child)
 
 
 def test_a_disposition_can_only_reject() -> None:
