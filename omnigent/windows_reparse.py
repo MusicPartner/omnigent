@@ -16,6 +16,7 @@ import functools
 import os
 import stat
 import struct
+import threading
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
@@ -170,6 +171,8 @@ _OBJ_CASE_INSENSITIVE = 0x40
 _OBJ_DONT_REPARSE = 0x1000
 _FILE_OPEN = 1
 _FILE_OPEN_IF = 3
+_FILE_COMPLETE_IF_OPLOCKED = 0x100
+_STATUS_OPLOCK_BREAK_IN_PROGRESS = 0x108
 _FILE_DIRECTORY_FILE = 1
 _FILE_NON_DIRECTORY_FILE = 0x40
 _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
@@ -178,8 +181,10 @@ _FILE_ATTRIBUTE_TAG_INFO = 9
 _FILE_FULL_DIRECTORY_INFO = 14
 _FILE_FULL_DIRECTORY_RESTART_INFO = 15
 _ERROR_NO_MORE_FILES = 18
+_ERROR_SHARING_VIOLATION = 32
 _ERROR_INVALID_NAME = 123
 _ERROR_MORE_DATA = 234
+_ERROR_OPERATION_ABORTED = 995
 _ERROR_CANT_RESOLVE_FILENAME = 1921
 _ERROR_REPARSE_POINT_ENCOUNTERED = 4395
 _FILE_NORMALIZED_NAME_INFO = 24
@@ -198,6 +203,9 @@ _NAME_QUERY_UNSUPPORTED = (1, 50, 87)
 _FILE_INTERNAL_INFORMATION = 6
 _FILE_RENAME_INFORMATION = 10
 _FILE_LINK_INFORMATION = 11
+_THREAD_TERMINATE = 1
+# How long a rename may wait for another process to give up an oplock.
+_RENAME_SECONDS = 1.6
 _FILE_ID_BOTH_DIRECTORY_INFORMATION = 37
 # FILE_ID_BOTH_DIR_INFORMATION: FileNameLength at 60, FileId at 96, FileName at 104.
 _ID_BOTH_DIR_NAME_LENGTH = 60
@@ -268,6 +276,7 @@ def open_beneath(
     share: int = SHARE_READ_WRITE,
     create_directory: bool = False,
     create_file: bool = False,
+    wait_for_oplock: bool = True,
 ) -> int:
     """Open *name* inside the directory *directory* holds, never following a link.
 
@@ -280,6 +289,8 @@ def open_beneath(
     :param name: One entry name exactly as stored, e.g. ``"main.py"``; no separators.
     :param access: Desired access, e.g. ``DELETE | FILE_READ_ATTRIBUTES``.
     :param share: Share mode for the new handle.
+    :param wait_for_oplock: ``False`` reports a file whose holder has yet to give up its oplock
+        as a sharing violation; Windows otherwise waits for the holder, however long.
     :returns: A C runtime fd for synchronous I/O, closed by ``os.close``.
     :raises OSError: With the Windows error mapped to ``errno``.
     """
@@ -295,7 +306,13 @@ def open_beneath(
         else 0
     )
     fd = _open_relative(
-        directory, name, access, share, kind, create=create_directory or create_file
+        directory,
+        name,
+        access,
+        share,
+        kind,
+        create=create_directory or create_file,
+        wait_for_oplock=wait_for_oplock,
     )
     if name:
         try:
@@ -307,7 +324,14 @@ def open_beneath(
 
 
 def _open_relative(
-    directory: int, path: str, access: int, share: int, kind: int, *, create: bool = False
+    directory: int,
+    path: str,
+    access: int,
+    share: int,
+    kind: int,
+    *,
+    create: bool = False,
+    wait_for_oplock: bool = True,
 ) -> int:
     """Open *path* below the directory *directory* holds; Windows refuses a link on the way."""
     import msvcrt
@@ -332,13 +356,20 @@ def _open_relative(
         0,
         share,
         _FILE_OPEN_IF if create else _FILE_OPEN,
-        _FILE_OPEN_REPARSE_POINT | _FILE_SYNCHRONOUS_IO_NONALERT | kind,
+        _FILE_OPEN_REPARSE_POINT
+        | _FILE_SYNCHRONOUS_IO_NONALERT
+        | (0 if wait_for_oplock else _FILE_COMPLETE_IF_OPLOCKED)
+        | kind,
         None,
         0,
     )
     del path_buffer  # kept alive until the call returns
     if status < 0:
         raise _name_error(status, path)
+    if status == _STATUS_OPLOCK_BREAK_IN_PROGRESS:
+        # Opened, but using the handle would wait for the holder.
+        _close_handle(handle)
+        raise _windows_error(_ERROR_SHARING_VIOLATION, path)
     try:
         return msvcrt.open_osfhandle(handle.value, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined,no-any-return]
     except BaseException:
@@ -351,7 +382,7 @@ def hold_beneath(base: Path, parts: Sequence[str]) -> Iterator[int]:
     """Hold *base*, which may be a link, and the directory *parts* leads to; yield its fd.
 
     Like :func:`hold_directories`, with one open for the whole path instead of one for each
-    part, for callers that do this many times a second.
+    part, for callers that do this many times a second. Never waits for an oplock.
 
     :raises LinkComponentError: When a part is a link, junction or other reparse point.
     :raises NotADirectoryError: When the path leads to a file.
@@ -365,7 +396,7 @@ def hold_beneath(base: Path, parts: Sequence[str]) -> Iterator[int]:
         fd = open_handle(base, access, follow=True)
         stack.callback(os.close, fd)
         if parts:
-            fd = _open_relative(fd, path, access, SHARE_READ_WRITE, 0)
+            fd = _open_relative(fd, path, access, SHARE_READ_WRITE, 0, wait_for_oplock=False)
             stack.callback(os.close, fd)
         info = os.fstat(fd)
         if is_reparse_stat(info):
@@ -385,13 +416,49 @@ class _NameInformation(ctypes.Structure):
     ]
 
 
+@contextlib.contextmanager
+def _cancelled_after(seconds: float) -> Iterator[None]:
+    """Cancel the Windows call this thread makes in the block if it takes longer than *seconds*."""
+    from ctypes import wintypes
+
+    kernel = kernel32()
+    kernel.OpenThread.restype = wintypes.HANDLE
+    kernel.CancelSynchronousIo.argtypes = [wintypes.HANDLE]
+    thread = ctypes.c_void_p(
+        kernel.OpenThread(_THREAD_TERMINATE, False, kernel.GetCurrentThreadId())
+    )
+    ending = threading.Lock()
+    ended = threading.Event()
+
+    def cancel() -> None:
+        with ending:  # Never a later call of the thread.
+            if not ended.is_set():
+                kernel.CancelSynchronousIo(thread)
+
+    timer = threading.Timer(seconds, cancel)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        with ending:
+            ended.set()
+        timer.cancel()
+        timer.join()
+        _close_handle(thread)
+
+
 def rename_beneath(fd: int, directory: int, name: str) -> None:
     """Move the entry *fd* holds into the directory *directory* holds, replacing a file there.
+
+    Waits at most :data:`_RENAME_SECONDS` for the holder of an oplock on the replaced file
+    or on a file below a moved directory: Windows has no flag against that wait.
 
     :param fd: fd opened with ``DELETE`` access.
     :raises OSError: With the Windows error mapped to ``errno``.
     """
-    _name_beneath(fd, directory, name, _FILE_RENAME_INFORMATION, replace=True)
+    with _cancelled_after(_RENAME_SECONDS):
+        _name_beneath(fd, directory, name, _FILE_RENAME_INFORMATION, replace=True)
 
 
 def link_beneath(fd: int, directory: int, name: str) -> None:
@@ -429,6 +496,13 @@ def _name_error(status: int, name: str) -> OSError:
     if code == _ERROR_CANT_RESOLVE_FILENAME:
         # The directory itself became a link or junction after it was opened.
         return LinkComponentError("")
+    if code == _ERROR_OPERATION_ABORTED:
+        # Given up on after a wait: no sharing violation, which callers would try again.
+        return OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
+    return _windows_error(code, name)
+
+
+def _windows_error(code: int, name: str) -> OSError:
     error: OSError = ctypes.WinError(code)  # type: ignore[attr-defined]
     error.filename = name
     return error
@@ -637,7 +711,11 @@ def remove_by_handle(fd: int) -> None:
 
 
 def delete_entry(
-    parent: int, name: str, *, contents: Callable[[int], None] | None
+    parent: int,
+    name: str,
+    *,
+    contents: Callable[[int], None] | None,
+    wait_for_oplock: bool = True,
 ) -> tuple[os.stat_result, int]:
     """Remove *name* from the directory *parent* holds; a link goes itself, never its target.
 
@@ -647,10 +725,12 @@ def delete_entry(
     :param name: The entry's name as stored, e.g. ``"main.py"``.
     :param contents: Empties a plain directory, given its fd, before it is removed; ``None``
         leaves that out, so only an empty one goes.
+    :param wait_for_oplock: As for :func:`open_beneath`.
     :returns: What the entry was: its ``os.fstat`` result and its :func:`reparse_tag`.
     :raises OSError: When the entry or part of its contents cannot be removed.
     """
-    fd = open_beneath(parent, name, DELETE | FILE_READ_ATTRIBUTES)
+    access = DELETE | FILE_READ_ATTRIBUTES
+    fd = open_beneath(parent, name, access, wait_for_oplock=wait_for_oplock)
     try:
         info = os.fstat(fd)
         tag = reparse_tag(fd)

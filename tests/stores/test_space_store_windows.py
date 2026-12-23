@@ -18,7 +18,7 @@ from omnigent._fork import confined_fs
 from omnigent.spaces.documents import ImmutableDocumentStore
 from omnigent.stores.space_store import CorruptData, InvalidInput, NotFound, SpaceFiles
 from omnigent.stores.space_store.local import LocalSpaceFiles, LocalSpaceStore
-from tests._helpers.windows_reparse_points import convert_to_junction
+from tests._helpers.windows_reparse_points import batch_oplock, convert_to_junction
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows path and rename rules")
 
@@ -595,3 +595,55 @@ def test_emptying_the_trash_passes_over_a_file_in_use(store: LocalSpaceStore) ->
         assert [entry.name for entry in (trash / "a").iterdir()] == ["2.json"]
     local._drain_trash(trash)
     assert list(trash.iterdir()) == []
+
+
+@pytest.mark.parametrize("released", [True, False])
+@pytest.mark.parametrize("operation", ["read", "rename", "delete tree", "delete space", "empty"])
+def test_a_file_whose_holder_does_not_let_go_ends_the_wait(
+    store: LocalSpaceStore, monkeypatch: pytest.MonkeyPatch, operation: str, released: bool
+) -> None:
+    """A network client or an indexer holds a batch oplock: Windows makes others wait for it."""
+    space = store.create(ALICE, "Board")
+    files = store.space_files(space.id)
+    files.mkdirs("data")
+    files.create_json("data/1.json", {"n": 1})
+    root: Path = files._root  # type: ignore[attr-defined]
+    held, call = {
+        "read": (root / "data" / "1.json", lambda: files.read_json("data/1.json")),
+        # Replaces a file that is held, reading it first.
+        "rename": (
+            root.parent / "space.json",
+            lambda: store._write_head(root.parent, 0, 1),
+        ),
+        # Move a folder with a held file in it.
+        "delete tree": (root / "data" / "1.json", lambda: files.delete_tree("data")),
+        "delete space": (root / "data" / "1.json", lambda: store.delete(space.id)),
+        "empty": (store._root / ".trash" / "1.json", store._empty_trash),
+    }[operation]
+    if operation == "rename":
+        held = root.parent / "head.json"
+        held.write_text("{}")
+    if operation == "empty":
+        held.parent.mkdir(exist_ok=True)
+        held.write_text("{}")
+    failed: list[OSError] = []
+
+    def run() -> None:
+        try:
+            call()
+        except OSError as exc:
+            failed.append(exc)
+
+    with batch_oplock(held) as release:
+        caller = threading.Thread(target=run, daemon=True)
+        caller.start()
+        if released:
+            caller.join(0.3)
+            release()
+        caller.join(6)
+        waiting = caller.is_alive()
+    caller.join(10)
+
+    assert not waiting
+    # The trash is emptied later: a file in use there is no failure.
+    assert bool(failed) is (not released and operation != "empty")

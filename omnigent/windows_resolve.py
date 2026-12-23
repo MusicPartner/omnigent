@@ -212,7 +212,7 @@ def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[...,
                     left -= 1
                     # What is in use, or nested too deep to enter, stays for a later call.
                     with contextlib.suppress(OSError, RecursionError):
-                        delete_entry(directory, name, contents=empty)
+                        delete_entry(directory, name, contents=empty, wait_for_oplock=False)
                         removed += 1
             finally:
                 os.close(listing)
