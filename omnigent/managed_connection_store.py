@@ -7,7 +7,8 @@ See ``designs/CREDENTIAL_STORE.md``.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -21,6 +22,8 @@ from omnigent.db.utils import (
     run_write_transaction,
 )
 from omnigent.entities import ProviderConnection
+from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.stores.credential_store.secret_cipher import SecretTooLargeError
 from omnigent.stores.credential_store.sqlalchemy_store import (
     CredentialStore,
     _check_encrypted_size,
@@ -67,9 +70,10 @@ class ManagedConnectionStore:
         self, owner: str, connection_id: str, *, keys: dict[str, Any], metadata: dict[str, Any]
     ) -> ProviderConnection:
         """Create the row."""
-        return self._credentials.upsert(
-            owner, STORE_PROVIDER, secret=keys, metadata=metadata, account_id=connection_id
-        )
+        with _naming_large_keys(keys):
+            return self._credentials.upsert(
+                owner, STORE_PROVIDER, secret=keys, metadata=metadata, account_id=connection_id
+            )
 
     def version(self, owner: str, connection_id: str) -> tuple[str, str] | None:
         """What the row holds, for :meth:`replace`; take it before reading the row.
@@ -104,8 +108,9 @@ class ManagedConnectionStore:
         if keys is not None:
             # As the credential store writes them; it has no conditional write to call.
             context = _enc_context(*primary_key)
-            secret_enc = self._credentials._cipher.encrypt(json.dumps(keys), context=context)
-            _check_encrypted_size(secret_enc, self._dialect)
+            with _naming_large_keys(keys):
+                secret_enc = self._credentials._cipher.encrypt(json.dumps(keys), context=context)
+                _check_encrypted_size(secret_enc, self._dialect)
         updated_at = now_epoch()
 
         def write(session: Session) -> int | None:
@@ -128,3 +133,19 @@ class ManagedConnectionStore:
 
 def _primary_key(owner: str, connection_id: str) -> tuple[int, str, str, str]:
     return (current_workspace_id(), owner, STORE_PROVIDER, connection_id)
+
+
+@contextmanager
+def _naming_large_keys(keys: Collection[str]) -> Iterator[None]:
+    """Refuse *keys* the cipher or database cannot hold; they are stored as one value.
+
+    :param keys: The stored keys by field name; only the names enter the message.
+    :raises OmnigentError: ``INVALID_INPUT``, saying which keys to shorten.
+    """
+    try:
+        yield
+    except SecretTooLargeError as exc:
+        raise OmnigentError(
+            f"The connection's keys are too large to store. Shorten {' or '.join(keys)}. {exc}",
+            code=ErrorCode.INVALID_INPUT,
+        ) from None
