@@ -1,7 +1,7 @@
-"""Register the harnesses' tool vocabularies and apply the dialects to their permission paths.
+"""Register the harnesses' tool vocabularies and apply the dialects to ACP's permission path.
 
-The wrappers stand at the patch keys the executors have today, until they call
-:mod:`omnigent.runtime.tool_events` themselves. The logic lives in
+The wrapper stands at the patch key the executor has today, until it calls
+:mod:`omnigent.runtime.tool_events` itself. The logic lives in
 :mod:`omnigent.inner.tool_event_wrappers`.
 """
 
@@ -19,27 +19,12 @@ for _vocabulary in VOCABULARIES:
     register_vocabulary(_vocabulary)
 
 
-def _copilot_policy_input(original: Any, module: Any) -> Any:
-    from omnigent.inner.tool_event_wrappers import wrap_permission_policy_input
-
-    return wrap_permission_policy_input(original)
-
-
 def _acp_tool_call(original: Any, module: Any) -> Any:
     from omnigent.inner.tool_event_wrappers import wrap_extract_tool_call
 
     return wrap_extract_tool_call(original)
 
 
-register(
-    Patch(
-        "omnigent.inner.copilot_executor",
-        "_permission_policy_input",
-        _copilot_policy_input,
-        "b8d1a64943ed20c5",
-        "rename a Copilot permission request's policy input by the platform's dialects",
-    )
-)
 register(
     Patch(
         "omnigent.inner.acp_executor",

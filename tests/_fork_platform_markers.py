@@ -1312,12 +1312,6 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "the server OS, selects it (covered by tests/stores/test_windows_workspace_sharers.py)",
     ),
     MarkerEntry(
-        "tests/inner/test_copilot_executor.py::test_permission_policy_input_name_and_args",
-        "posix_only",
-        "Windows names a Copilot shell request PowerShell "
-        "(covered by tests/inner/test_copilot_executor_windows.py)",
-    ),
-    MarkerEntry(
         "tests/inner/test_copilot_executor.py::test_native_permission_policy_normalizes_arguments",
         "posix_only",
         "Windows names a Copilot shell request PowerShell "

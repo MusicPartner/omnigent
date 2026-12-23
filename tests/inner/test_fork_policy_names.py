@@ -17,18 +17,19 @@ from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
-from omnigent.inner.copilot_executor import CopilotExecutor, _permission_policy_input
+from omnigent.inner.copilot_executor import CopilotExecutor
 from omnigent.inner.copilot_tool_hook import hook_policy_input
 from omnigent.inner.executor import Executor
 from omnigent.native import shell as native_shell
 from omnigent.runtime.tool_events import ToolCallEvent, vocabulary_for, vocabulary_of
 from tests.inner.test_copilot_executor import _perm_request
+from tests.inner.test_copilot_executor_windows import permission_policy_input
 
 _LS = {"command": "ls"}
 
 
 @pytest.mark.parametrize("is_windows", [True, False])
-def test_policy_names_per_harness(monkeypatch: pytest.MonkeyPatch, is_windows: bool) -> None:
+async def test_policy_names_per_harness(monkeypatch: pytest.MonkeyPatch, is_windows: bool) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
     shell = "PowerShell" if is_windows else "shell"
     command = {"kind": "shell", "fullCommandText": "ls", "command": "ls"}
@@ -37,14 +38,12 @@ def test_policy_names_per_harness(monkeypatch: pytest.MonkeyPatch, is_windows: b
     assert hook_policy_input("bash", {"command": "ls"}) == (shell, command)
     assert hook_policy_input("view", {"path": "a"}) == ("read", {"path": "a", "kind": "read"})
     assert hook_policy_input("custom", {"x": 1}) == ("custom", {"x": 1})
-    assert _permission_policy_input(_perm_request("shell", fullCommandText="ls")) == (
-        shell,
-        command,
-    )
-    assert _permission_policy_input(_perm_request("mcp", tool_name="fetch")) == (
-        "fetch",
-        {"kind": "mcp"},
-    )
+    for request, name, arguments in (
+        (_perm_request("shell", fullCommandText="ls"), shell, command),
+        (_perm_request("mcp", tool_name="fetch"), "fetch", {"kind": "mcp"}),
+    ):
+        asked = await permission_policy_input(monkeypatch, request)
+        assert asked == {"name": name, "arguments": arguments}
 
     # ACP: the agent's own title, or the shell on Windows for a command it executes.
     executor = AcpExecutor(AcpAgentConfig(command="agent"))

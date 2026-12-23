@@ -41,44 +41,67 @@ async def test_windows_native_powershell_reaches_copilot_child(
     await ex.close()
 
 
+async def permission_policy_input(
+    monkeypatch: pytest.MonkeyPatch, request: object
+) -> dict[str, object]:
+    """What policies are asked about a Copilot permission request."""
+    from tests.inner.test_copilot_executor import _verdict
+
+    _install_fake_copilot(monkeypatch)
+    executor = CopilotExecutor(github_token="test-token")
+    seen: list[dict[str, object]] = []
+
+    async def evaluate(_phase: str, data: dict[str, object]) -> object:
+        seen.append(data)
+        return _verdict("POLICY_ACTION_DENY")
+
+    executor._policy_evaluator = evaluate
+    await executor._on_permission_request(request, {})
+    (data,) = seen
+    return data
+
+
 @pytest.mark.parametrize(("is_windows", "expected_name"), [(True, "PowerShell"), (False, "shell")])
-def test_copilot_shell_request_reaches_policies_as_powershell(
+async def test_copilot_shell_request_reaches_policies_as_powershell(
     monkeypatch: pytest.MonkeyPatch, is_windows: bool, expected_name: str
 ) -> None:
     """The Copilot CLI runs shell commands with PowerShell on Windows."""
     from omnigent import _platform
-    from omnigent.inner.copilot_executor import _permission_policy_input
     from tests.inner.test_copilot_executor import _perm_request
 
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
 
-    expected = (expected_name, {"kind": "shell", "fullCommandText": "$n = 3", "command": "$n = 3"})
-    assert _permission_policy_input(_perm_request("shell", fullCommandText="$n = 3")) == expected
-    assert _permission_policy_input(_perm_request("mcp", tool_name="fetch")) == (
-        "fetch",
-        {"kind": "mcp"},
-    )
+    shell = _perm_request("shell", fullCommandText="$n = 3")
+    assert await permission_policy_input(monkeypatch, shell) == {
+        "name": expected_name,
+        "arguments": {"kind": "shell", "fullCommandText": "$n = 3", "command": "$n = 3"},
+    }
+    fetch = _perm_request("mcp", tool_name="fetch")
+    assert await permission_policy_input(monkeypatch, fetch) == {
+        "name": "fetch",
+        "arguments": {"kind": "mcp"},
+    }
 
 
-def test_copilot_shell_variables_are_not_asked_but_deletes_are_denied(
+async def test_copilot_shell_variables_are_not_asked_but_deletes_are_denied(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The renamed request gets the Windows shell verdicts end to end."""
     from omnigent import _platform
-    from omnigent.inner.copilot_executor import _permission_policy_input
     from omnigent.policies.builtins.orchestration import blast_radius
     from tests.inner.test_copilot_executor import _perm_request
 
     monkeypatch.setattr(_platform, "IS_WINDOWS", True)
     evaluate = blast_radius()
 
-    def verdict(command: str) -> dict[str, str] | None:
-        name, arguments = _permission_policy_input(_perm_request("shell", fullCommandText=command))
-        return evaluate({"type": "tool_call", "data": {"name": name, "arguments": arguments}}, {})
+    async def verdict(command: str) -> dict[str, str] | None:
+        request = _perm_request("shell", fullCommandText=command)
+        data = await permission_policy_input(monkeypatch, request)
+        return evaluate({"type": "tool_call", "data": data}, {})
 
-    allowed = verdict('$n = 3; Write-Output "COUNT=$n"')
+    allowed = await verdict('$n = 3; Write-Output "COUNT=$n"')
     assert allowed is None or allowed["result"] == "ALLOW"
-    denied = verdict("Remove-Item -Recurse -Force C:\\")
+    denied = await verdict("Remove-Item -Recurse -Force C:\\")
     assert isinstance(denied, dict) and denied["result"] == "DENY"
 
 
