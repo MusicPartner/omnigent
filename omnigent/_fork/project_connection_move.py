@@ -36,49 +36,38 @@ def refuse_unrouted_move(
         )
 
 
-class SessionMove:
-    """One session's move between projects; remembers the project it left."""
+async def move_session(
+    request: Any,
+    conversation_store: Any,
+    project_store: Any,
+    session_id: str,
+    user_id: str | None,
+    project_id: str | None,
+) -> bool:
+    """File a session under a project and rebind its connection to the new project's.
 
-    def __init__(self, session_id: str, previous_project_id: str | None, enabled: bool) -> None:
-        self._session_id = session_id
-        self._previous_project_id = previous_project_id
-        self._enabled = enabled
-
-    @classmethod
-    async def begin(cls, request: Any, conversation_store: Any, session_id: str) -> SessionMove:
-        """Read the session's project before the move is written.
-
-        :param request: The request, for the server's ``project_connections`` flag.
-        :param conversation_store: The conversation store.
-        :param session_id: The session being moved.
-        """
-        if not connections_enabled(request):
-            return cls(session_id, None, False)
-        before = await asyncio.to_thread(conversation_store.get_conversation, session_id)
-        return cls(session_id, before.project_id if before else None, True)
-
-    async def rebind(
-        self,
-        conversation_store: Any,
-        project_store: Any,
-        user_id: str | None,
-        new_project_id: str | None,
-    ) -> None:
-        """Apply the written move to the session's connection.
-
-        :param conversation_store: The conversation store.
-        :param project_store: The project store.
-        :param user_id: The person moving the session.
-        :param new_project_id: The project the session now belongs to, or ``None``.
-        """
-        if not self._enabled:
-            return
+    :param request: The request, for the server's ``project_connections`` flag.
+    :param user_id: The person moving the session.
+    :param project_id: The project to file it in; empty or ``None`` unfiles it.
+    :returns: Whether the session was found and filed.
+    """
+    enabled = connections_enabled(request)
+    before = (
+        await asyncio.to_thread(conversation_store.get_conversation, session_id)
+        if enabled
+        else None
+    )
+    filed: bool = await asyncio.to_thread(
+        conversation_store.set_conversation_project, session_id, project_id or None
+    )
+    if filed and enabled:
         await asyncio.to_thread(
             rebind_session_project,
             conversation_store,
             project_store,
-            session_id=self._session_id,
+            session_id=session_id,
             user_id=user_id,
-            previous_project_id=self._previous_project_id,
-            new_project_id=new_project_id,
+            previous_project_id=before.project_id if before else None,
+            new_project_id=project_id or None,
         )
+    return filed

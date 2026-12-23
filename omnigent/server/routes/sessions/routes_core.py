@@ -33,6 +33,9 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
+from omnigent._fork import project_connection_fork
+from omnigent._fork.project_connection_create import bind_upload_connection
+from omnigent._fork.project_connection_move import move_session, refuse_unrouted_move
 from omnigent.codex_approval_modes import (
     CODEX_NATIVE_PERMISSION_VALUES,
 )
@@ -2968,8 +2971,6 @@ def register_core_routes(
             except WorktreeError as exc:
                 raise OmnigentError(exc.message, code=ErrorCode.INVALID_INPUT) from exc
         # The project connection applies when the session is persisted (fork).
-        from omnigent._fork.project_connection_create import bind_upload_connection
-
         bind_upload_connection(request.app.state, user_id, parsed_metadata, spec, parent_conv)
 
         async def create(parsed_metadata: SessionCreateMetadata) -> CreatedSessionResponse:
@@ -5597,9 +5598,6 @@ def register_core_routes(
                     )
                     if owned is None:
                         raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
-                    from omnigent._fork.project_connection_move import refuse_unrouted_move
-
-                    # Fork seam: refused before anything is written.
                     refuse_unrouted_move(request, members, owned.config)
         if set_nest:
             from omnigent.server.session_orchestration import require_owned_session
@@ -5933,16 +5931,11 @@ def register_core_routes(
                 conversation_store.set_family_pin, session_id, family_pin_value, user_id=user_id
             )
         if set_project:
-            from omnigent._fork.project_connection_move import SessionMove
-
-            # Fork seam: the session's connection follows the move at its next harness start.
-            move = await SessionMove.begin(request, conversation_store, session_id)
-            filed = await asyncio.to_thread(
-                conversation_store.set_conversation_project, session_id, body.project_id or None
+            filed = await move_session(
+                request, conversation_store, project_store, session_id, user_id, body.project_id
             )
             if not filed:
                 raise _session_not_found()
-            await move.rebind(conversation_store, project_store, user_id, body.project_id or None)
         if body.archived is not None:
             await _set_session_archived(
                 request, session_id, body.archived, delete_worktree=body.delete_worktree
@@ -6804,9 +6797,7 @@ def register_core_routes(
             await _check_requested_host_id(request, body.host_id, user_id)
 
         # The fork takes the project's connection for its own harness, not its source's.
-        from omnigent._fork.project_connection_fork import fork_connection, fork_harness
-
-        connection = await fork_connection(
+        connection = await project_connection_fork.fork_connection(
             request=request,
             project_store=project_store,
             project_id=fork_project_id,
@@ -6815,10 +6806,8 @@ def register_core_routes(
             switching_agent=switching_agent,
             base_agent=base_agent,
             agent_cache=agent_cache,
-            harness=fork_harness(
-                continuation_harness,
-                source_harness_override=source.harness_override,
-                copy_model_settings=copy_model_settings,
+            harness=project_connection_fork.fork_harness(
+                continuation_harness, source.harness_override, copy_model_settings
             ),
             launch_args=(
                 override_launch_args

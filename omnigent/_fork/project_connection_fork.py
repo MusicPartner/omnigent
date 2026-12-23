@@ -36,7 +36,6 @@ class ForkConnection:
 
 def fork_harness(
     continuation_harness: str | None,
-    *,
     source_harness_override: str | None,
     copy_model_settings: bool,
 ) -> str | None:
