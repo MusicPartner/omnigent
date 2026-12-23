@@ -5608,3 +5608,29 @@ def _upstream_flag_maps_without_unlisted_fork_flags(
 
     monkeypatch.setattr(FeatureFlags, "frontend_dict", frontend_dict)
     monkeypatch.setattr(ForkServer, "add_frontend_features", add_frontend_features)
+
+
+# The upstream test that requires every workflow in ``.github/model-usage.json``.
+_WORKFLOW_INVENTORY_TEST = (
+    "tests/scripts/test_ci_usage.py::"
+    "test_every_workflow_has_an_explicit_model_usage_classification"
+)
+# Fork workflows without a model consumer, which upstream's inventory does not list.
+_FORK_WORKFLOWS = (
+    "fork-docker-build.yml",
+    "fork-housekeeping.yml",
+    "fork-release-ci.yml",
+    "upstream-sync.yml",
+)
+
+
+@pytest.fixture(autouse=True)
+def _fork_workflows_in_the_model_usage_inventory(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Classify the fork's workflows as using no model, so the key scan reads them too."""
+    if _base_nodeid(request) != _WORKFLOW_INVENTORY_TEST:
+        return
+    inventory = request.module.INVENTORY
+    listed = inventory["non_model_workflows"]
+    monkeypatch.setitem(inventory, "non_model_workflows", [*listed, *_FORK_WORKFLOWS])
