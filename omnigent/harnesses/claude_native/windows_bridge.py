@@ -56,25 +56,27 @@ def hook_settings(settings: dict[str, Any], *, python: str, bridge_dir: Path) ->
     return windows_hook_settings(settings, python=python, bridge_dir=bridge_dir)
 
 
-def run_mux(windows: bool, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+def run_mux(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     """Run a ``tmux``-shaped command against the host's terminal multiplexer.
 
-    :param windows: Whether the terminal runs on native Windows (psmux).
     :param cmd: Command whose first element is ``tmux``.
     :param kwargs: Forwarded to :func:`subprocess.run`; text output defaults to
         lossy UTF-8 so multiplexer output never fails on a locale codec.
     """
+    from omnigent.harnesses.claude_native import bridge
+
     kwargs.setdefault("encoding", "utf-8")
     kwargs.setdefault("errors", "replace")
-    return subprocess.run([native_mux.terminal_mux_program(windows=windows), *cmd[1:]], **kwargs)
+    program = native_mux.terminal_mux_program(windows=bridge.IS_WINDOWS)
+    return subprocess.run([program, *cmd[1:]], **kwargs)
 
 
-def load_buffer_args(
-    buffer_name: str, paste_path: str, tmux_target: str, windows: bool
-) -> tuple[str, ...]:
+def load_buffer_args(buffer_name: str, paste_path: str, tmux_target: str) -> tuple[str, ...]:
     """Return ``load-buffer`` arguments for the host's multiplexer."""
+    from omnigent.harnesses.claude_native import bridge
+
     return native_mux.terminal_mux_load_buffer_args(
-        buffer_name, paste_path, tmux_target, windows=windows
+        buffer_name, paste_path, tmux_target, windows=bridge.IS_WINDOWS
     )
 
 

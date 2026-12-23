@@ -242,7 +242,7 @@ register(
         _BRIDGE,
         "_capture_pane",
         _trust_answering_capture,
-        "55f270e402c04060",
+        "d4eb830ff19c7bf6",
         "answer the workspace-trust dialog during a first readiness wait",
     )
 )
@@ -382,7 +382,7 @@ register(
         _BRIDGE,
         "_claude_pane_state",
         _pane_exit_status,
-        "459afccdb70b1e0e",
+        "55c474d6d526b770",
         "report no exit status for a dead pane: psmux's field is a placeholder",
     )
 )

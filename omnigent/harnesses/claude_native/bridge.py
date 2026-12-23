@@ -5746,9 +5746,7 @@ def _paste_and_await_draft(
             paste_file.write(payload)
         _run_tmux(
             socket_path,
-            *windows_bridge.load_buffer_args(
-                "omnigent-paste", paste_path, tmux_target, IS_WINDOWS
-            ),
+            *windows_bridge.load_buffer_args("omnigent-paste", paste_path, tmux_target),
         )
         _run_tmux(
             socket_path,
@@ -7045,7 +7043,6 @@ def _run_tmux(socket_path: str, *args: str, allow_missing_target: bool = False) 
     cmd = ["tmux", "-S", socket_path, *args]
     try:
         proc = windows_bridge.run_mux(
-            IS_WINDOWS,
             cmd,
             check=False,
             capture_output=True,
@@ -7081,7 +7078,6 @@ def _usable_composer_height(socket_path: str, tmux_target: str) -> Iterator[bool
     _check_injection_cancelled()
     try:
         proc = windows_bridge.run_mux(
-            IS_WINDOWS,
             [
                 "tmux",
                 "-S",
@@ -7170,7 +7166,6 @@ def _capture_pane(socket_path: str, tmux_target: str, *, join_wrapped: bool = Fa
         args.append("-J")
     try:
         proc = windows_bridge.run_mux(
-            IS_WINDOWS,
             args,
             check=False,
             capture_output=True,
@@ -7222,7 +7217,6 @@ def _claude_pane_state(socket_path: str, tmux_target: str) -> _ClaudePaneState:
     _check_injection_cancelled()
     try:
         proc = windows_bridge.run_mux(
-            IS_WINDOWS,
             [
                 "tmux",
                 "-S",

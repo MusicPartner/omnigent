@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 
 import pytest
 
+from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.claude_native import windows_bridge
 from omnigent.native import mux as native_mux
 
@@ -30,8 +31,9 @@ def test_run_mux_selects_program_and_decodes_lossily(
 ) -> None:
     calls = _capture_run(monkeypatch)
     monkeypatch.setattr(native_mux, "psmux_on_path", lambda: None)
+    monkeypatch.setattr(claude_bridge, "IS_WINDOWS", windows)
 
-    windows_bridge.run_mux(windows, ["tmux", "-S", "sock", "list-panes"], check=False)
+    windows_bridge.run_mux(["tmux", "-S", "sock", "list-panes"], check=False)
 
     cmd, kwargs = calls[0]
     assert cmd == [program, "-S", "sock", "list-panes"]
@@ -43,14 +45,15 @@ def test_run_mux_selects_program_and_decodes_lossily(
 def test_run_mux_keeps_caller_text_options(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _capture_run(monkeypatch)
 
-    windows_bridge.run_mux(False, ["tmux", "x"], encoding="latin-1", errors="strict")
+    windows_bridge.run_mux(["tmux", "x"], encoding="latin-1", errors="strict")
 
     assert calls[0][1]["encoding"] == "latin-1"
     assert calls[0][1]["errors"] == "strict"
 
 
-def test_load_buffer_args_target_only_on_windows() -> None:
-    assert windows_bridge.load_buffer_args("b", "/p", "s:0.0", True) == (
+def test_load_buffer_args_target_only_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_bridge, "IS_WINDOWS", True)
+    assert windows_bridge.load_buffer_args("b", "/p", "s:0.0") == (
         "load-buffer",
         "-b",
         "b",
@@ -58,7 +61,8 @@ def test_load_buffer_args_target_only_on_windows() -> None:
         "s:0.0",
         "/p",
     )
-    assert windows_bridge.load_buffer_args("b", "/p", "s:0.0", False) == (
+    monkeypatch.setattr(claude_bridge, "IS_WINDOWS", False)
+    assert windows_bridge.load_buffer_args("b", "/p", "s:0.0") == (
         "load-buffer",
         "-b",
         "b",
