@@ -382,6 +382,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         topics=_topics("features_command", "launch_stages"),
         paths=(
             "omnigent/_fork/__init__.py",
+            "omnigent/_fork/feature_definitions.py",
             "omnigent/_fork/features.py",
             "omnigent/_fork/features_command.py",
             "omnigent/_fork/launch_stages.py",
