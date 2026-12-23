@@ -2305,6 +2305,18 @@ def _plain_link_targets_for_pi_settings_tests(
     )
 
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runtime/harnesses/test_runner.py::"
+        "test_main_freezes_gc_and_arms_first_turn_freeze_before_serving",
+        "posix_only",
+        "its fake server has no handle_exit for the Windows Ctrl-Break handler "
+        "(test_runner_fork.py)",
+    ),
+)
+
+
 # tests/inner ACP executor: test_acp_executor_windows.py has the fork's versions of these.
 _ACP_EXECUTOR = "tests/inner/test_acp_executor.py::"
 MARKER_ENTRIES = (
