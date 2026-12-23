@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ntpath
+import os
 import sys
 import threading
 import time
@@ -10,12 +12,18 @@ from pathlib import Path
 import pytest
 
 from omnigent import windows_paths
+from omnigent.spaces.documents import ImmutableDocumentStore
 from omnigent.stores.space_store import CorruptData, InvalidInput, NotFound
 from omnigent.stores.space_store.local import LocalSpaceStore
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows path and rename rules")
 
 ALICE = "alice@example.com"
+
+
+def _is_file_name_here(name: str) -> bool:
+    """Whether this Windows reads *name* in a folder as a file name; older versions differ."""
+    return ntpath.abspath(f"C:\\folder\\{name}") == f"C:\\folder\\{name}"
 
 
 @pytest.fixture
@@ -94,27 +102,64 @@ def test_reading_a_directory_as_a_file_is_corrupt_data(store: LocalSpaceStore) -
 
 @pytest.mark.parametrize(
     "name",
-    ["NUL", "con", "COM1", "nul.json", "NUL ", "NUL.", "NUL:", "aux .json", "C:", "C:name"],
+    [
+        *("NUL", "NUL ", "NUL.", "NUL:", "C:", "C:name", "name:stream", "name.", "name "),
+        # These name the folder they are in, so deleting them would delete that.
+        *("...", ".. ", ". ."),
+        # Windows makes this folder and can then neither open nor delete it.
+        "name.::$INDEX_ALLOCATION",
+    ],
 )
 @pytest.mark.parametrize("folder", ["", "data/"])
-def test_a_device_or_drive_name_is_no_space_path(
+def test_a_name_windows_gives_another_meaning_is_no_space_path(
     store: LocalSpaceStore, folder: str, name: str
 ) -> None:
     files = store.space_files(store.create(ALICE, "Board").id)
     files.mkdirs("data")
+    files.create_json("data/kept.json", {"n": 1})
     path = folder + name
 
-    for call in (
-        files.read_json,
-        files.list_paths,
-        files.mkdirs,
-        files.delete_tree,
-        lambda path: files.create_json(path, {"n": 1}),
-        lambda path: files.list_page(path, after=None, limit=1),
-    ):
+    for refused in (path, f"{path}/below.json"):
+        for call in (
+            files.read_json,
+            files.list_paths,
+            files.mkdirs,
+            files.delete_tree,
+            lambda path: files.create_json(path, {"n": 1}),
+            lambda path: files.list_page(path, after=None, limit=1),
+        ):
+            with pytest.raises(InvalidInput, match="Invalid space file path"):
+                call(refused)
+    assert os.listdir(files._root) == ["data"]  # type: ignore[attr-defined]
+    assert files.list_paths("data") == ["kept.json"]
+
+
+@pytest.mark.parametrize("name", ["con", "COM1", "nul.json", "aux .json"])
+def test_an_old_device_name_is_served_where_windows_reads_it_as_a_file_name(
+    store: LocalSpaceStore, name: str
+) -> None:
+    files = store.space_files(store.create(ALICE, "Board").id)
+
+    if _is_file_name_here(name):
+        files.create_json(name, {"n": 1})
+        assert files.read_json(name) == {"n": 1}
+    else:
         with pytest.raises(InvalidInput, match="Invalid space file path"):
-            call(path)
-    assert files.list_paths("data") == []
+            files.create_json(name, {"n": 1})
+
+
+def test_records_with_the_id_of_an_old_device_are_kept_and_listed(store: LocalSpaceStore) -> None:
+    files = store.space_files(store.create(ALICE, "Board").id)
+    records = ImmutableDocumentStore(files, "data")
+    ids = ["ok1", *filter(_is_file_name_here, ("con", "aux", "com1", "lpt1"))]
+
+    made = {id: records.create("cards", id, {"id": id}, f"create:{id}", ALICE) for id in ids}
+
+    assert [item.id for item in records.list("cards").items] == ids
+    for id in ids:
+        assert records.get("cards", id) == made[id]
+        records.delete("cards", id, made[id].version, f"delete:{id}", ALICE)
+    assert not records.list("cards").items
 
 
 @pytest.mark.parametrize("name", ["console.json", "com10", "nullable", "c"])
@@ -148,6 +193,22 @@ def test_deleting_a_folder_removes_a_junction_in_it_and_keeps_its_target(
 
     assert [entry.name for entry in outside.iterdir()] == ["kept.txt"]
     assert list((tmp_path / "spaces" / ".trash").iterdir()) == []
+
+
+def test_a_trash_folder_that_is_a_junction_is_not_emptied(
+    store: LocalSpaceStore, tmp_path: Path
+) -> None:
+    import _winapi
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.txt").write_text("kept")
+    _winapi.CreateJunction(str(outside), str(tmp_path / "spaces" / ".trash"))
+
+    reopened = LocalSpaceStore(str(tmp_path / "spaces"))
+    assert reopened.delete(reopened.create(ALICE, "Board").id)
+
+    assert (outside / "kept.txt").read_text() == "kept"
 
 
 def test_delete_waits_for_a_file_held_open_in_the_space(store: LocalSpaceStore) -> None:
