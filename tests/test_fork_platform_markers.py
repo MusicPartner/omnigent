@@ -79,6 +79,7 @@ def test_every_parametrized_entry_is_a_collected_case() -> None:
         registry._CODEX_SESSION_HOME_TESTS
         | registry._CODEX_SYMLINK_TESTS
         | registry._DATABRICKS_SDK_TESTS
+        | registry._OFFLINE_PREWARM_TESTS
     ),
 )
 def test_every_name_matched_fixture_target_resolves_to_a_real_test(target: str) -> None:

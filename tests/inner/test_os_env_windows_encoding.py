@@ -157,6 +157,7 @@ def test_wrap_no_window_gives_spawned_runner_a_hidden_console() -> None:
     assert not _proc.spawn_kwargs()["creationflags"] & subprocess.CREATE_NO_WINDOW
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe is found by its Windows path")
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
