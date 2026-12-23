@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
 import tempfile
-from collections.abc import AsyncIterator, Iterator
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -37,12 +39,14 @@ from omnigent.project_connections import (
     ProjectConnectionError,
 )
 from omnigent.runner import app as runner_app
+from omnigent.runner import harness_connection
 from omnigent.runner.background_titles import background_title_model
 from omnigent.runner.identity import RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR
 from omnigent.runner.managed_connection_delivery import (
     DeliveredConnection,
     fetch_managed_connection,
 )
+from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.harnesses import _HARNESS_MODULES
 from omnigent.runtime.harnesses.process_manager import HarnessProcessManager
@@ -57,7 +61,10 @@ from tests._helpers.managed_route import (
 )
 from tests._helpers.mcp_disabled_servers import isolate_claude_settings
 from tests._helpers.providers import isolate_provider_resolution
+from tests.budgets import budget
 from tests.inner.test_claude_sdk_executor import _turn_options
+from tests.runner.conftest import _FakeProcessManager, _runner_client, _ScriptedHarnessClient
+from tests.runner.helpers import NullServerClient
 
 CID = "0123456789abcdef0123456789abcdef"
 KEY = "sk-fixture-1234567890"
@@ -759,3 +766,109 @@ async def test_a_connection_whose_enforcement_is_unknown_is_not_replaced(
     for named in ({}, AUTH, PROFILE):
         with pytest.raises(ProjectConnectionError, match=reason):
             _compose("claude-sdk", named)
+
+
+async def _until(condition: Callable[[], object]) -> None:
+    async with asyncio.timeout(budget(10)):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize(
+    ("harness", "family", "held", "refusal"),
+    [
+        ("claude-sdk", "claude", "fetch", None),
+        ("codex", "codex", "fetch", None),
+        ("copilot", "copilot", "fetch", None),
+        ("acp:copilot-cli", "copilot", "fetch", None),
+        # The init has not asked for the route yet: the message asks, and the init joins.
+        ("claude-sdk", "claude", "spec", None),
+        ("claude-sdk", "claude", "fetch", "The key was declined."),
+        ("claude-sdk", None, "spec", None),
+    ],
+    ids=["claude-sdk", "codex", "copilot", "copilot-cli", "before-the-route", "refused", "none"],
+)
+async def test_a_message_during_session_init_starts_on_the_sessions_connection(
+    harness: str,
+    family: str | None,
+    held: str,
+    refusal: str | None,
+    host_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    agents = [{"name": "Copilot CLI", "command": "copilot --acp"}]
+    host_config.write_text(yaml.safe_dump({"acp": {"agents": agents}}))
+    release = asyncio.Event()
+    fetched: list[str] = []
+    spec_reads: list[str] = []
+
+    async def fetch(connection_id: str, **kwargs: Any) -> DeliveredConnection:
+        fetched.append(connection_id)
+        if held == "fetch":
+            await release.wait()
+        if refusal:
+            raise ProjectConnectionError(refusal)
+        return DELIVERED if family == "copilot" else SDK_DELIVERED
+
+    async def resolve(agent_id: str, session_id: str | None = None) -> AgentSpec:
+        spec_reads.append(agent_id)
+        if held == "spec" and len(spec_reads) == 1:  # only the init's read waits
+            await release.wait()
+        executor = ExecutorSpec(type="omnigent", config={"harness": harness})
+        return AgentSpec(spec_version=1, name="agent", instructions="Help.", executor=executor)
+
+    monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example.com")
+    monkeypatch.setattr(
+        harness_connection,
+        "prepare_route",
+        partial(harness_connection.prepare_route, fetch=fetch),
+    )
+    harness_client = _ScriptedHarnessClient([])
+    manager = _FakeProcessManager(harness_client)
+    app = runner_app.create_runner_app(
+        process_manager=manager,  # type: ignore[arg-type]
+        spec_resolver=resolve,
+        server_client=NullServerClient(),  # type: ignore[arg-type]
+        resource_registry=SessionResourceRegistry(terminal_registry=None),
+    )
+    session_id, agent_id = uuid.uuid4().hex, uuid.uuid4().hex
+    envelope = {
+        "protocol_version": 2,
+        "server_version": "0",
+        "session_id": session_id,
+        "agent_id": agent_id,
+        "snapshot": {
+            "created_at": 1,
+            "updated_at": 1,
+            "labels": routed_labels(family, CID) if family else {},
+        },
+        "suppress_recovery_turn": True,
+    }
+    message = {
+        "type": "message",
+        "role": "user",
+        "agent_id": agent_id,
+        "content": [{"type": "input_text", "text": "hello"}],
+    }
+    async with _runner_client(app) as client:
+        body = {"session_id": session_id, "agent_id": agent_id, "session_init": envelope}
+        init = asyncio.create_task(client.post("/v1/sessions", json=body))
+        await _until(lambda: fetched if held == "fetch" else spec_reads)
+        accepted = await client.post(f"/v1/sessions/{session_id}/events", json=message)
+        assert accepted.status_code == 202, accepted.text
+        if family:
+            await asyncio.sleep(0.2)  # the turn gets as far as it can before the init goes on
+        else:
+            await _until(lambda: harness_client.posted_bodies)  # no connection, no wait
+        release.set()
+        await asyncio.gather(init, return_exceptions=True)
+        if refusal:
+            await _until(lambda: f"turn setup failed for {session_id}: {refusal}" in caplog.text)
+            assert not harness_client.posted_bodies
+        else:
+            await _until(lambda: harness_client.posted_bodies)
+            assert "turn setup failed" not in caplog.text
+            assert all(_handed_over(env) == bool(family) for *_, env in manager.get_client_calls)
+
+    assert fetched == ([CID] if family else [])
