@@ -7,14 +7,25 @@ import { type ComponentType, createElement, type FunctionComponent, useMemo } fr
 import { defaultRemarkPlugins } from "streamdown";
 import type { PluggableList } from "unified";
 
-import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
+import { isBootFallbackInfo } from "@/lib/bootCapabilities";
+import {
+  BOOT_FALLBACK_SERVER_INFO,
+  isFeatureEnabled,
+  isServerInfoRequested,
+  type ServerInfo,
+} from "@/lib/capabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
 import { githubAvatarUrl } from "@/pullRequestList/pullRequestListPageModel";
 
-/** Whether the server turns outbound privacy on; false while the probe loads. */
+/** Whether outbound privacy applies: on while the app awaits the server, then as it says. */
 export function outboundPrivacyOn(info: ServerInfo | "loading"): boolean {
-  return isFeatureEnabled(info, "outbound_privacy");
+  if (info === "loading") return isServerInfoRequested();
+  return (
+    isBootFallbackInfo(info) ||
+    info === BOOT_FALLBACK_SERVER_INFO ||
+    isFeatureEnabled(info, "outbound_privacy")
+  );
 }
 
 /** The markdown props through which a renderer requests GitHub images. */

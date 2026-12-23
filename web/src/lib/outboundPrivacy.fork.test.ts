@@ -1,9 +1,16 @@
 import { render, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MessageResponse } from "@/components/ai-elements/message";
-import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
+import { SERVER_INFO_OFFLINE_FALLBACK } from "@/lib/bootCapabilities";
+import {
+  BOOT_FALLBACK_SERVER_INFO,
+  FALLBACK_SERVER_INFO,
+  isFeatureEnabled,
+  resolveServerInfo,
+  type ServerInfo,
+} from "@/lib/capabilities";
 import { CapabilitiesContext } from "@/lib/CapabilitiesContext";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
 import { GITHUB_MARKDOWN_REHYPE_PLUGINS } from "@/lib/githubMarkdownPlugins";
@@ -24,9 +31,52 @@ describe("outboundPrivacyOn", () => {
     expect(outboundPrivacyOn(withFeature(false))).toBe(false);
   });
 
-  it("is off when the server does not list the flag or the probe is loading", () => {
+  it("is off when the server answers without listing the flag", () => {
     expect(outboundPrivacyOn(withFeature(undefined))).toBe(false);
+  });
+
+  it("is off outside the app, where nobody asked the server", () => {
     expect(outboundPrivacyOn("loading")).toBe(false);
+  });
+
+  it.each<[string, ServerInfo]>([
+    ["a stalled probe's stand-in is shown", SERVER_INFO_OFFLINE_FALLBACK],
+    ["the boot read failed", BOOT_FALLBACK_SERVER_INFO],
+  ])("is on while %s", (_state, info) => {
+    expect(outboundPrivacyOn(info)).toBe(true);
+  });
+});
+
+// The request stays pending for the rest of the file; "nobody asked" is checked above.
+describe("while the app awaits the server's answer", () => {
+  beforeAll(() => {
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    void resolveServerInfo();
+  });
+  afterAll(() => vi.unstubAllGlobals());
+
+  it("is on, and only this setting is", () => {
+    expect(outboundPrivacyOn("loading")).toBe(true);
+    expect(isFeatureEnabled("loading", "central_settings")).toBe(false);
+  });
+
+  it("requests no picture until the answer turns privacy off", async () => {
+    const message = (value: ServerInfo | "loading") =>
+      createElement(
+        CapabilitiesContext.Provider,
+        { value },
+        createElement(
+          MessageResponse,
+          { rehypePluginsAfterSanitizing: GITHUB_MARKDOWN_REHYPE_PLUGINS },
+          "Ready :shipit:",
+        ),
+      );
+
+    const view = render(message("loading"));
+    await waitFor(() => expect(view.container.textContent).toContain(":shipit:"));
+    expect(view.container.querySelector("img")).toBeNull();
+    view.rerender(message(withFeature(false)));
+    await waitFor(() => expect(view.container.querySelector("img")).not.toBeNull());
   });
 });
 
