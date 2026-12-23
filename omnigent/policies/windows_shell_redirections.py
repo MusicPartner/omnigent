@@ -32,6 +32,7 @@ _BASH_STRING = re.compile(
     r"(?P<joined>\\\n)|\\(?P<escaped>[$`\"\\])|(?P<double>\")|(?P<open>\$\()|(?P<tick>`)"
     r"|(?P<plain>[^\\\"$`]++|[\s\S])"
 )
+_CONDITION = re.compile(r"\b(?:(?:else)?if|while|until|switch)[ \t]*\Z", re.I)
 _DESCRIPTOR = re.compile(r"\d+|\{\w+\}")
 # Words that a command follows; ``time`` is a wrapper with options.
 _LEADING_WORDS = COMMAND_KEYWORDS - {"time"} | {"}"}
@@ -53,6 +54,8 @@ class Statement(list[str]):
     """The words of one statement."""
 
     piped = False  # it reads the output of a ``|``
+    # It is part of ``((...))``, ``x=(...)``, a ``case`` pattern or PowerShell's ``if (...)``.
+    value = False
 
 
 @dataclass
@@ -70,6 +73,7 @@ class _Frame:
     cases: int = 0  # open ``case`` commands, whose patterns end in ``)``
     piped: bool = False  # the next statement reads the output of a ``|``
     inner: bool = False  # inside a substitution
+    value: bool = False  # see :class:`Statement`
 
 
 def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statement]:
@@ -93,10 +97,10 @@ def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statem
         frame.word = [] if frame.word is None else frame.word
         frame.word.append(piece)
 
-    def end_statement() -> None:
+    def end_statement(*, value: bool = False) -> None:
         if frame.words:
             statement = Statement(frame.words)
-            statement.piped = frame.piped
+            statement.piped, statement.value = frame.piped, value or frame.value
             statements.append(statement)
             frame.piped = False
         frame.words, frame.target, frame.leading = [], False, True
@@ -141,12 +145,20 @@ def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statem
         if kind == "tick" and frame.opened == "`":
             end_substitution(index)
         elif kind in ("open", "tick", "group"):
+            value = False
             if kind == "group":
                 end_word()
+                pattern = frame.words[:1] == ["case"] and frame.words[-1] == "in"
+                value = (
+                    frame.value
+                    or pattern
+                    or text[start - 1 : start] in ("(", "=")
+                    or _CONDITION.search(text, max(0, start - 20), start) is not None
+                )
                 end_statement()
             outer.append(frame)
             piped, inner = frame.piped, frame.inner
-            frame = _Frame(opened=token[0], start=start, piped=piped, inner=inner)
+            frame = _Frame(token[0], start, piped=piped, inner=inner, value=value)
             if kind != "group":
                 frame.piped, frame.inner = False, True
         elif kind == "double":
@@ -183,7 +195,7 @@ def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statem
             if kind == "close" and not frame.cases and frame.opened not in ("", "`"):
                 end_substitution(index)
                 continue
-            end_statement()
+            end_statement(value=kind == "close")
             if token[0] == "|":
                 frame.piped = "|" not in (text[start - 1 : start], text[index : index + 1])
             if token[0] == "\n" and heredocs and not unclosed:
