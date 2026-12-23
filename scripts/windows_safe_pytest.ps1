@@ -197,6 +197,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_fork_no_public_docs.py',
     'tests/test_fork_patch_concurrency.py',
     'tests/test_fork_loop_guard_polling.py',
+    'tests/test_fork_loadtest_teardown.py',
     'tests/test_fork_claude_usage.py',
     'tests/harnesses/claude_native/test_claude_resume_transcript.py',
     'tests/server/integration/test_claude_resume_transcript_history.py',

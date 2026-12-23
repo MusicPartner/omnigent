@@ -34,7 +34,6 @@ Environment (set by ``run.py``):
 
 from __future__ import annotations
 
-import contextlib
 import os
 import subprocess
 import sys
@@ -43,6 +42,7 @@ import uuid
 from pathlib import Path
 
 import gevent
+from fork_windows_teardown import stop_windows_host
 from locust import HttpUser, task
 
 # Sentinel Origin the server's CSRF/CSWSH guard trusts for a non-browser client.
@@ -159,16 +159,12 @@ class HostUser(HttpUser):
     def _stop_host(self) -> None:
         """Best-effort terminate the host subprocess and its process group."""
         proc = getattr(self, "_host_proc", None)
+        stop_windows_host(proc, str(self._workspace))
         if proc is not None and proc.poll() is None:
-            if hasattr(os, "killpg"):
-                try:
-                    os.killpg(os.getpgid(proc.pid), 15)  # SIGTERM the whole tree
-                except (ProcessLookupError, PermissionError):
-                    proc.terminate()
-            else:
-                _terminate_tree(proc.pid)  # Windows has no process groups to signal
-                # psmux terminal servers run detached from the host tree; stop this host's too.
-                _terminate_matching(str(self._workspace))
+            try:
+                os.killpg(os.getpgid(proc.pid), 15)  # SIGTERM the whole tree
+            except (ProcessLookupError, PermissionError):
+                proc.terminate()
             try:
                 proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
@@ -326,37 +322,6 @@ class HostUser(HttpUser):
             exception=exc,
             context={},
         )
-
-
-def _terminate_tree(pid: int, timeout: float = 15.0) -> None:
-    """Terminate *pid* and its descendants (runners, terminal servers), then kill stragglers."""
-    import psutil
-
-    try:
-        root = psutil.Process(pid)
-        processes = [*root.children(recursive=True), root]
-    except psutil.NoSuchProcess:
-        return
-    for process in processes:
-        with contextlib.suppress(psutil.NoSuchProcess):
-            process.terminate()
-    _gone, alive = psutil.wait_procs(processes, timeout=timeout)
-    for process in alive:
-        with contextlib.suppress(psutil.NoSuchProcess):
-            process.kill()
-
-
-def _terminate_matching(marker: str) -> None:
-    """Terminate every process whose command line mentions *marker*, with its descendants."""
-    import psutil
-
-    for process in psutil.process_iter(["cmdline"]):
-        try:
-            cmdline = " ".join(process.info["cmdline"] or [])
-        except (psutil.Error, OSError):
-            continue
-        if marker in cmdline:
-            _terminate_tree(process.pid, timeout=5.0)
 
 
 def _is_json(resp: object) -> bool:
