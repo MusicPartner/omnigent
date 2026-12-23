@@ -647,3 +647,28 @@ def test_a_file_whose_holder_does_not_let_go_ends_the_wait(
     assert not waiting
     # The trash is emptied later: a file in use there is no failure.
     assert bool(failed) is (not released and operation != "empty")
+
+
+@pytest.mark.parametrize("path", ["link", "data/link"])
+def test_deleting_a_junction_that_stays_in_the_scope_keeps_its_target(
+    store: LocalSpaceStore, outside: Path, path: str
+) -> None:
+    import _winapi
+
+    files = store.space_files(store.create(ALICE, "Board").id)
+    files.mkdirs("data")
+    files.mkdirs("kept")
+    files.create_json("kept/1.json", {"n": 1})
+    root: Path = files._root  # type: ignore[attr-defined]
+    _winapi.CreateJunction(str(root / "kept"), str(root / path))
+    assert files.read_json(f"{path}/1.json") == {"n": 1}
+
+    files.delete_tree(path)
+    # One that leads out is removed in the same way: only the junction itself.
+    _winapi.CreateJunction(str(outside), str(root / "out"))
+    files.delete_tree("out")
+
+    assert not os.path.lexists(root / path)
+    assert not os.path.lexists(root / "out")
+    assert files.read_json("kept/1.json") == {"n": 1}
+    assert list((store._root / ".trash").iterdir()) == []
