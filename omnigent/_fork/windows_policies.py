@@ -18,10 +18,7 @@ def _blast_radius(original: Any, module: Any) -> Any:  # noqa: ARG001
 
 
 def _shell_gate(original: Any, module: Any) -> Any:  # noqa: ARG001
-    from omnigent._fork.push_target import github_gate
-
-    wrappers = _wrappers()
-    return wrappers._wrap_factory(wrappers.wrap_shell_gate(original), github_gate)
+    return _wrappers().wrap_shell_gate(original)
 
 
 def _working_dir_gate(original: Any, module: Any) -> Any:  # noqa: ARG001
@@ -83,6 +80,13 @@ for _module, _attr, _factory, _fingerprint, _reason in (
         _shell_gate,
         "0835f58c912c8e99",
         "see git.exe, gh.exe and Windows wrapper commands",
+    ),
+    (
+        "omnigent.policies.builtins.azure_devops",
+        "azure_devops_policy",
+        _shell_gate,
+        None,
+        "see PowerShell, cmd and Windows wrapper forms of git and az commands",
     ),
     (
         "omnigent.policies.builtins.gitlab",

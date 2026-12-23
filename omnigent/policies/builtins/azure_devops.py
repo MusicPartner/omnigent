@@ -73,7 +73,6 @@ from omnigent.policies.builtins.github import (
     _worse,
 )
 from omnigent.policies.schema import PolicyEvent, PolicyResponse
-from omnigent.policies.windows_wrappers import wrap_shell_gate
 
 _DEFAULT_SERVERS = ("azure-devops", "azure_devops", "azuredevops", "ado")
 _DEFAULT_PROXY_TOOLS = ("run_tool", "call_tool", "execute_tool")
@@ -432,7 +431,7 @@ def _flag_on(arguments: list[str], name: str) -> bool:
     return present and str(_option(arguments, name)).lower() not in _FALSE
 
 
-def _azure_devops_policy(
+def azure_devops_policy(
     *,
     read_all: bool = True,
     read_repos: list[str] | None = None,
@@ -785,10 +784,6 @@ def _azure_devops_policy(
         return check_mcp(raw_tool, arguments)
 
     return evaluate
-
-
-# PowerShell, cmd and Windows wrapper forms of the same commands.
-azure_devops_policy = wrap_shell_gate(_azure_devops_policy)
 
 
 POLICY_REGISTRY: list[dict[str, Any]] = [  # type: ignore[explicit-any]
