@@ -106,6 +106,7 @@ _FLAG_WRAPPERS: dict[str, frozenset[str]] = {
     "command": frozenset(),
     "time": frozenset({"-f", "--format", "-o", "--output"}),
     "exec": frozenset({"-a"}),
+    "winpty": frozenset(),
 }
 
 # ``env -S '<cmd>'`` / ``env --split-string='<cmd>'`` do not merely pass a value
