@@ -333,6 +333,7 @@ async def test_request_without_the_hook_reason_is_untouched(hook_file: Path) -> 
 
 
 _BYPASS = "bypassPermissions"
+_UNREADABLE = ("POLICY_ACTION_NEW", "", None, "error")
 _CHOICES = [
     {"optionId": "once", "kind": "allow_once", "name": "Allow"},
     {"optionId": "always", "kind": "allow_always", "name": "Always"},
@@ -397,10 +398,13 @@ async def _answer(
 async def test_the_port_answers_every_request_as_the_executors_own_gate_did(
     mode: str, verdict: object
 ) -> None:
+    # A failed or unreadable verdict is an ask here; the executor's own gate let it pass.
+    unread = getattr(verdict, "action", verdict) in _UNREADABLE
+    same_as = SimpleNamespace(action="POLICY_ACTION_ASK", reason="why") if unread else verdict
     for yes_no in (None, True, False):
         # No choice card, a dismissed one, each option, and a label the agent did not offer.
         for choice in (None, "", "Allow", "Always", "Reject", "Other"):
-            expected = await _answer("upstream", mode, verdict, yes_no, choice)
+            expected = await _answer("upstream", mode, same_as, yes_no, choice)
             assert await _answer("port", mode, verdict, yes_no, choice) == expected
 
 

@@ -112,8 +112,8 @@ _TABLE: dict[str, tuple[Callable[[], Any], _Gate, str]] = {
         _copilot_hook,
         "AAA DDD CCC DDD DDD AAA AAA DDD DDD",
     ),
-    "acp": (_acp_executor, _acp, "axA DDD axD axA axA axA axA axA axA"),
-    "acp bypassPermissions": (_acp_bypass, _acp, "AAA DDD axD AAA AAA AAA AAA AAA AAA"),
+    "acp": (_acp_executor, _acp, "axA DDD axD axD axD axA axA axD axD"),
+    "acp bypassPermissions": (_acp_bypass, _acp, "AAA DDD axD axD axD AAA AAA axD axD"),
     "acp read-only": (_acp_executor, _acp_read_only, "AAA DDD axD axD axD axA AAA axD axD"),
     "acp read-only bypassPermissions": (
         _acp_bypass,

@@ -45,14 +45,14 @@ class _Copilot(ToolVocabulary):
 
 
 VOCABULARIES: tuple[ToolVocabulary, ...] = (
-    # An ACP agent asks permission itself, so a call that policies did not settle is no
-    # objection: the permission mode and the person decide it.
+    # A call that policies could not settle needs a person, whatever the permission mode;
+    # without one it is refused.
     _Acp(
         "acp",
         "omnigent.inner.acp_executor.AcpExecutor",
-        on_error=ToolDecision("allow", "policy check failed"),
-        on_unknown="allow",
-        on_empty="allow",
+        on_error=ToolDecision("ask", "policy check failed"),
+        on_unknown="ask",
+        on_empty="ask",
         default_reason="",
         permission_error_raises=False,
         without_evaluator=ToolDecision("allow", ""),  # the agent's own permission request decides
