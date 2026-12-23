@@ -136,7 +136,7 @@ def _drain_trash(trash: Path, budget: int | None = None) -> int:
                 for entry in entries:
                     examined += 1
                     try:
-                        is_dir = entry.is_dir(follow_symlinks=False)
+                        is_dir = entry.is_dir(follow_symlinks=False) and not entry.is_junction()
                     except OSError:
                         is_dir = False
                     if is_dir:
@@ -226,7 +226,7 @@ class LocalSpaceFiles(SpaceFiles):
     def _resolve(self, path: str) -> Path:
         target = self._root.joinpath(*validate_relative_path(path))
         # A symlink inside the scope must not lead out of it.
-        if not confined_fs.resolve(target).is_relative_to(confined_fs.resolve(self._root)):
+        if not target.resolve().is_relative_to(self._root.resolve()):
             raise InvalidInput("Space file path escapes its scope")
         return target
 

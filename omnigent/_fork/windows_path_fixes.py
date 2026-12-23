@@ -78,6 +78,22 @@ def _agent_cache_staging(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_staging_dir(original)
 
 
+def _space_resolve(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_space_resolve(original, module)
+
+
+def _read_space_json(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_read_space_json(original, module)
+
+
 def _workspace_relative_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -136,6 +152,20 @@ _PATCHES = [
         _agent_cache_staging,
         "042429c1d6654875",
         "publish an extracted agent once no scanner has one of its files open",
+    ),
+    (
+        "omnigent.stores.space_store.local",
+        "LocalSpaceFiles._resolve",
+        _space_resolve,
+        "f0a637aeaf0abbe1",
+        "refuse device and drive names, and accept a racing \\\\?\\ prefix inside the scope",
+    ),
+    (
+        "omnigent.stores.space_store.local",
+        "LocalSpaceFiles.read_json",
+        _read_space_json,
+        "d1ebe91f61e3c828",
+        "report a directory read as a file as corrupt data, not as PermissionError",
     ),
     (
         "omnigent.server.app",

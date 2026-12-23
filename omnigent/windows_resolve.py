@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import ntpath
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -126,3 +127,40 @@ def wrap_cache_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str]
         return path
 
     return _cache_path
+
+
+def wrap_space_resolve(original: Callable[[Any, str], Path], module: Any) -> Any:
+    """Run ``LocalSpaceFiles._resolve``'s check with :func:`resolve_plain`, for plain names only.
+
+    Joined onto the scope, ``NUL`` names a device and ``C:name`` the file ``name``. A racing
+    prefix made a path inside the scope look like an escape.
+    """
+    from omnigent.windows_paths import is_dos_device_name
+
+    @functools.wraps(original)
+    def _resolve(self: Any, path: str) -> Path:
+        parts = module.validate_relative_path(path)
+        for part in parts:
+            if ntpath.splitdrive(part)[0] or is_dos_device_name(part.partition(":")[0]):
+                raise module.InvalidInput("Invalid space file path")
+        target = self._root.joinpath(*parts)
+        if not resolve_plain(target).is_relative_to(resolve_plain(self._root)):
+            raise module.InvalidInput("Space file path escapes its scope")
+        return target
+
+    return _resolve
+
+
+def wrap_read_space_json(original: Callable[[Any, str], Any], module: Any) -> Any:
+    """Report a directory read as a file as corrupt data; Windows raises ``PermissionError``."""
+
+    @functools.wraps(original)
+    def read_json(self: Any, path: str) -> Any:
+        try:
+            return original(self, path)
+        except PermissionError:
+            if self._resolve(path).is_dir():
+                raise module.CorruptData("Expected a space file, found a directory") from None
+            raise
+
+    return read_json
