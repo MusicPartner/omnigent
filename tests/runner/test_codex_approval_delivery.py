@@ -12,6 +12,7 @@ from fastapi import FastAPI
 
 from omnigent.harnesses.codex_native import forwarder as fwd
 from omnigent.runner import create_runner_app
+from omnigent.runner.fork_approval_delivery import pane_waits_on_approval
 from omnigent.runner.resource_registry import CODEX_NATIVE_TERMINAL_ROLE
 from omnigent.runner.session_init_protocol import (
     SESSION_INIT_PAYLOAD_KEY,
@@ -185,3 +186,31 @@ async def test_undeliverable_verdict_is_logged_and_flags_a_running_turn(
     if undelivered:
         assert session_id in undelivered[0].getMessage()
         assert "elicit_codex_a1" in undelivered[0].getMessage()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "waits"),
+    [
+        (200, {"pending_elicitations": [{"elicitation_id": "elicit_a1"}]}, True),
+        (200, {"pending_elicitations": []}, False),
+        # An answer that lists no cards is not a pending card.
+        (503, {"pending_elicitations": [{}]}, False),
+        (200, [], False),
+        # The server cannot be asked: keep the pane.
+        (200, "not json", True),
+        (None, None, True),
+    ],
+)
+async def test_pane_waits_on_approval(status: int | None, body: object, waits: bool) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if status is None:
+            raise httpx.ConnectError("server unreachable", request=request)
+        if isinstance(body, str):
+            return httpx.Response(status, text=body)
+        return httpx.Response(status, json=body)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://server.test"
+    ) as server_client:
+        assert await pane_waits_on_approval(server_client, "conv_waits", {}) is waits
