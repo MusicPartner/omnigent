@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -268,3 +271,43 @@ def test_find_codex_cli_uses_native_binary_behind_windows_npm_shim(
     )
 
     assert ce._find_codex_cli() == str(native)
+
+
+@pytest.mark.parametrize(("windows", "runs", "said"), [(True, 1, 1), (False, 3, 3)])
+def test_a_timed_out_plugin_list_is_not_run_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    windows: bool,
+    runs: int,
+    said: int,
+) -> None:
+    from omnigent.spec import codex_plugin_skills
+
+    (tmp_path / "plugins" / "cache").mkdir(parents=True)
+    commands: list[list[str]] = []
+    loaded: list[int] = []
+
+    def run(argv: list[str], **kwargs: object) -> None:
+        commands.append(argv)
+        raise subprocess.TimeoutExpired(argv, 5)
+
+    monkeypatch.setattr(codex_windows, "IS_WINDOWS", windows)
+    monkeypatch.setattr(codex_plugin_skills.subprocess, "run", run)
+    monkeypatch.setattr("omnigent.inner.codex_executor._find_codex_cli", lambda: "codex")
+    monkeypatch.setattr(
+        codex_plugin_skills, "_loaded_plugin_skills", lambda *_: loaded.append(1) or []
+    )
+
+    with caplog.at_level(logging.INFO, logger=codex_plugin_skills.__name__):
+        for _ in range(3):
+            codex_plugin_skills.discover_codex_plugin_skills(tmp_path, "all")
+
+    assert (len(commands), len(loaded)) == (runs, 3)
+    assert caplog.text.count("Codex plugin inventory unavailable") == said
+
+    later = time.monotonic() + codex_windows.PLUGIN_LIST_RETRY_S + 1
+    monkeypatch.setattr(codex_windows.time, "monotonic", lambda: later)
+    codex_plugin_skills.discover_codex_plugin_skills(tmp_path, "all")
+
+    assert len(commands) == runs + 1

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
 import shlex
 import shutil
+import subprocess
+import time
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -72,6 +76,50 @@ def wrap_find_codex_cli(
         return prefer_native_codex_exe(resolved)
 
     return _find_codex_cli
+
+
+# How long a ``codex plugin list`` that timed out is not run again for its Codex home.
+PLUGIN_LIST_RETRY_S = 600.0
+
+
+def wrap_inventory_plugins(
+    module: Any, original: Callable[[str, Path, Path | None], list[object]]
+) -> Callable[[str, Path, Path | None], list[object]]:
+    """Stop Windows skill menus from paying for, and logging, the same failure every time.
+
+    Callers fall back to Codex's loaded-skill catalog as they do after any timeout.
+    """
+    timed_out: dict[Path, tuple[float, subprocess.TimeoutExpired]] = {}
+    logged: dict[Path, set[str]] = {}
+    # The messages already logged for the home being listed on this thread.
+    current: ContextVar[set[str] | None] = ContextVar("codex_plugin_log", default=None)
+
+    def first_time(record: logging.LogRecord) -> bool:
+        seen, message = current.get(), record.getMessage()
+        if seen is None or not message.startswith("Codex plugin "):
+            return True
+        if message in seen:
+            return False
+        seen.add(message)
+        return True
+
+    module._log.addFilter(first_time)
+
+    @functools.wraps(original)
+    def _inventory_plugins(codex_path: str, codex_home: Path, cwd: Path | None) -> list[object]:
+        current.set(logged.setdefault(codex_home, set()) if IS_WINDOWS else None)
+        if not IS_WINDOWS:
+            return original(codex_path, codex_home, cwd)
+        until, failure = timed_out.get(codex_home, (0.0, None))
+        if failure is not None and time.monotonic() < until:
+            raise subprocess.TimeoutExpired(failure.cmd, failure.timeout)
+        try:
+            return original(codex_path, codex_home, cwd)
+        except subprocess.TimeoutExpired as exc:
+            timed_out[codex_home] = (time.monotonic() + PLUGIN_LIST_RETRY_S, exc)
+            raise
+
+    return _inventory_plugins
 
 
 def wrap_clean_codex_env(original: Callable[..., dict[str, str]]) -> Callable[..., dict[str, str]]:

@@ -98,6 +98,21 @@ def _populate_codex_home(original: Any, module: Any) -> Any:
     return windows_links.before(link_dirs)(codex_windows.wrap_populate_codex_home_config(original))
 
 
+def _inventory_plugins(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_inventory_plugins(module, original)
+
+
+register(
+    Patch(
+        "omnigent.spec.codex_plugin_skills",
+        "_inventory_plugins",
+        _inventory_plugins,
+        "cb49d5bb46e118a0",
+        "do not rerun a plugin list that just timed out on Windows, and log each cause once",
+    )
+)
 for _module in (_APP_SERVER, _EXECUTOR):
     register(
         Patch(
