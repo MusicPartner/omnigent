@@ -36,7 +36,6 @@ def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
     monkeypatch.setattr(codex, "_codex_auth_unavailable_reason", lambda: None)
     from omnigent.native import windows_harness_gate as gate
 
-    monkeypatch.setattr(gate, "tmux_alias_is_psmux", lambda which=None: True)
     canonical = readiness._canonical_harness(harness)
     # Load-buffer bridges stay unavailable on Windows until a live check passes.
     expected = gate.native_harness_unavailable_reason(canonical, windows=True) is None
