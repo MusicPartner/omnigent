@@ -395,8 +395,8 @@ def wrap_decide_permission(
             return await decide_permission(self, plain)
         port, event = tool_event_port(self), permission_event(self, plain)
         decision = await port.pre_tool(event)
-        # Only a verdict skips the card; a call that policies did not settle keeps it.
-        if decision.action == "ask" or not decision.verdict:
+        # A call that policies did not settle keeps its card, in every permission mode.
+        if not decision.settled:
             call = port.policy_call(event)
             return await self._ask_user(call.name, call.arguments, plain)
         return decision.action == "allow", None

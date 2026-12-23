@@ -114,11 +114,11 @@ _TABLE: dict[str, tuple[Callable[[], Any], _Gate, str]] = {
     ),
     "acp": (_acp_executor, _acp, "axA DDD axD axA axA axA axA axA axA"),
     "acp bypassPermissions": (_acp_bypass, _acp, "AAA DDD axD AAA AAA AAA AAA AAA AAA"),
-    "acp read-only": (_acp_executor, _acp_read_only, "AAA DDD axD AAA axD axA AAA axD axD"),
+    "acp read-only": (_acp_executor, _acp_read_only, "AAA DDD axD axD axD axA AAA axD axD"),
     "acp read-only bypassPermissions": (
         _acp_bypass,
         _acp_read_only,
-        "AAA DDD axD AAA axD AAA AAA axD axD",
+        "AAA DDD axD axD axD AAA AAA axD axD",
     ),
     "acp question": (_acp_executor, _acp_question, "adD DDD adD adD adD adD adD adD adD"),
     "codex": (
