@@ -242,12 +242,6 @@ def _prepare_prompt(original: Any, module: Any) -> Any:
     return windows_bridge.prepare_prompt_for_injection
 
 
-def _turn_mark(original: Callable[..., Any], module: Any) -> Any:
-    from omnigent._fork import claude_native_turn_end
-
-    return claude_native_turn_end.wrap_paste_and_submit(original, module)
-
-
 def _first_ready_wait(original: Callable[..., Any], module: Any) -> Any:
     from omnigent.harnesses.claude_native import windows_bridge
 
@@ -341,15 +335,6 @@ register(
         None,
         "expose the first-delivery prompt preparation",
         create=True,
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
-        "_paste_and_submit",
-        _turn_mark,
-        "a610da5cdd5c97d2",
-        "hold idle reports until the transcript shows the delivered prompt",
     )
 )
 register(
@@ -467,22 +452,6 @@ register(
     )
 )
 
-
-def _wait_for_prompt_ready(original: Callable[..., Any], module: Any) -> Any:
-    from omnigent.harnesses.claude_native.panel_diagnostics import wrap_wait_for_prompt_ready
-
-    return wrap_wait_for_prompt_ready(original, module)
-
-
-register(
-    Patch(
-        _BRIDGE,
-        "_wait_for_claude_prompt_ready",
-        _wait_for_prompt_ready,
-        "771fa71d41abbdcc",
-        "log the screen when a panel keeps covering the input box",
-    )
-)
 
 _CALLER_SETTINGS = "omnigent.harnesses.claude_native.caller_settings"
 
