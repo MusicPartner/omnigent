@@ -16,9 +16,13 @@ import binascii
 import re
 import shlex
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
+from omnigent.policies.windows_shell_redirections import (
+    bash_statements,
+    without_redirections,
+)
 from omnigent.policies.windows_shell_text import (
     RISKY_METHOD,
     closing_bracket,
@@ -228,6 +232,8 @@ _PS_INDIRECT_WRITE = re.compile(
     re.I,
 )
 _PowerShellLiterals = dict[str, str | tuple[str, ...]]
+# The arguments of :func:`_map_statement` for a command that starts another shell.
+_NestedShell = tuple[list[str], int, bool, _PowerShellLiterals | None]
 _ENVIRONMENT_REFERENCE = re.compile(
     r"%(?P<percent>[^%\s]+)%|\$\{?env:(?P<powershell>[A-Za-z_][A-Za-z0-9_()]*)\}?",
     re.I,
@@ -318,6 +324,10 @@ class ShellAnalysis:
     literals: dict[str, str] = field(default_factory=dict)
     # Whether PowerShell text is read as :func:`exact_powershell` spells it; ``None``: both ways.
     exact: bool | None = None
+    # Commands that start another shell and only show without redirections and wrappers. They
+    # are read last, so that nothing they add changes what the text itself is read as.
+    nested: list[_NestedShell] = field(default_factory=list)
+    seen: set[tuple[bool, bool, tuple[str, ...]]] = field(default_factory=set)
 
 
 def analyze_command(
@@ -358,6 +368,8 @@ def analyze_command(
         _analyze_text(command, _POWERSHELL_ESCAPE, analysis, 0, powershell)
     elif command:
         _map_statement([str(part) for part in command], analysis, 0, powershell)
+    for tokens, depth, emit_all, literals in analysis.nested:  # grows while it is read
+        _map_statement(tokens, analysis, depth, emit_all, literals=literals)
     return analysis
 
 
@@ -763,6 +775,7 @@ def _read_text(
     text: str, escape: str, analysis: ShellAnalysis, depth: int, emit_all: bool
 ) -> None:
     forms = _PS_UNCERTAIN.search(text) is None
+    written = text
     if escape == _POWERSHELL_ESCAPE:
         text = normalize_punctuation(text)
     # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
@@ -807,6 +820,7 @@ def _read_text(
             tokens = ["&", *tokens]  # the call operator runs what follows
         if tokens and (powershell or not _remember_literal(tokens, analysis)):
             before = _findings(analysis)
+            analysis.seen.add((emit_all, powershell, tuple(tokens)))
             _map_statement(tokens, analysis, depth, emit_all, literals=literals)
             if escape == _POWERSHELL_ESCAPE and not powershell:
                 behind = _behind_bash_keywords(tokens)
@@ -817,11 +831,54 @@ def _read_text(
             if statement.piped and shell and _findings(analysis) == before:
                 analysis.unanalysable.append(f"{name} runs the text it is sent")
         sources[statement.level] = tokens
+    bash = escape == _POWERSHELL_ESCAPE and not powershell
+    for tokens in _nested_shells(written if bash else text, escape, analysis, literals):
+        if (key := (emit_all, powershell, tuple(tokens))) not in analysis.seen:
+            analysis.seen.add(key)
+            analysis.nested.append((tokens, depth, emit_all, literals))
     for inner in embedded:
         if powershell:
             _analyze_text(inner, escape, analysis, depth + 1)
         elif escape == _POWERSHELL_ESCAPE and depth < _MAX_NESTING:
             _emit_posix_command(inner, analysis, depth + 1)
+
+
+def _nested_shells(
+    text: str, escape: str, analysis: ShellAnalysis, literals: _PowerShellLiterals | None
+) -> Iterator[list[str]]:
+    """Yield the commands that start another shell, without redirections and wrappers."""
+    from omnigent.policies.builtins import _shell
+
+    powershell = literals is not None
+    if escape == _POWERSHELL_ESCAPE and not powershell:
+        statements = bash_statements(text)
+    else:
+        plain = without_redirections(text, powershell=powershell)
+        split = _split_with_pipes(plain, escape=escape, powershell=powershell)
+        statements = [statement.tokens for statement in split]
+    for words in statements:
+        tokens = _shell.real_invocation_tokens(words)
+        if not tokens:
+            continue
+        tokens = _with_literal_head(tokens, analysis, literals)
+        if escape == _CMD_ESCAPE:
+            tokens = _cmd_statement(tokens)
+        elif powershell and tokens[0].startswith("$"):
+            tokens = _powershell_assigned_value(tokens) or tokens
+        for _ in range(_MAX_NESTING):  # ``env -S "..."`` holds words, which may be a wrapper too
+            env = _command_name(tokens[0]) == "env"
+            inner = _shell.unwrap_shell_command(tokens) if env else None
+            if inner is None:
+                break
+            try:
+                tokens = _shell.real_invocation_tokens(shlex.split(inner)) or tokens[:1]
+            except ValueError:
+                break
+        name = _command_name(tokens[0])
+        if name in _POWERSHELL_HOSTS | {"cmd", "wsl", "eval"} or (
+            name in _SHELL_INTERPRETERS and any(map(_SHELL_C_FLAG.fullmatch, tokens))
+        ):
+            yield tokens
 
 
 def _add_variable_arguments(command: str, analysis: ShellAnalysis) -> None:
@@ -1118,6 +1175,9 @@ def _map_statement(
         if (emit_all or translated) and not (analysis.skip_path_heads and has_path_head):
             analysis.commands.append(shlex.join([name, *converted]))
         _map_indirect_delete(name, arguments, analysis, depth)
+        if name == "eval" and not powershell and arguments:
+            inner_text = " ".join(arguments)
+            _analyze_text(inner_text, _POWERSHELL_ESCAPE, analysis, depth + 1, emit_all=False)
 
 
 def _expand_splats(
