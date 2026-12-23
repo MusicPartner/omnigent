@@ -23,7 +23,9 @@ _WORD = re.compile(r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*\}|[^\s'\"\\])
 _ASSIGNMENT = re.compile(r"(?P<name>[A-Za-z_]\w*)=(?P<value>.*)", re.S)
 _REDIRECTION = re.compile(r"[\d&]*[<>]+[&|]?")
 # Bash words that a command follows.
-COMMAND_KEYWORDS = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "time"})
+COMMAND_KEYWORDS = frozenset(
+    {"if", "then", "elif", "else", "while", "until", "do", "!", "time", "coproc"}
+)
 _KEYWORDS = COMMAND_KEYWORDS | {"for", "fi", "done"}
 _ASSIGNING_COMMANDS = frozenset({"export", "local", "readonly"})
 # Commands and forms that set a variable without an assignment this module reads.

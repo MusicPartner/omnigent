@@ -208,7 +208,9 @@ def is_shell_interpreter(tokens: list[str]) -> bool:
 
 # Reserved words that a command follows: ``do git push`` runs ``git push``. ``time`` is a
 # wrapper above, except in ``time ! git push``.
-_RESERVED_WORDS = re.compile(r"\A(?:(?:do|then|else|elif|if|while|until|!|time(?=\s+!))\s+)+")
+_RESERVED_WORDS = re.compile(
+    r"\A(?:(?:do|then|else|elif|if|while|until|coproc|!|time(?=\s+!))\s+)+"
+)
 # ``bash -n FILE`` and a ``find`` without an action run nothing, but the policies ask about them.
 _RUNS_NOTHING = re.compile(
     r"(?:ba|z|da|k)?sh\s+-n\s+[^-+\s]|find\s(?!.*-(?:exec|ok|delete|f))", re.S
