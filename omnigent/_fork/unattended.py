@@ -260,8 +260,24 @@ def fork_dropped_label_keys(
     return _dropped_without_a_person(source_labels) if request_from_agent(request) else frozenset()
 
 
+def wrap_fork_connection(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """Drop the review labels at the fork route's only label seam, the fork's connection."""
+
+    @functools.wraps(original)
+    async def fork_connection(**kwargs: Any) -> Any:
+        connection = await original(**kwargs)
+        review_keys = fork_dropped_label_keys(
+            kwargs["request"], kwargs["source_labels"], agent_changed=kwargs["switching_agent"]
+        )
+        return dataclasses.replace(
+            connection, dropped_label_keys=connection.dropped_label_keys | review_keys
+        )
+
+    return fork_connection
+
+
 def wrap_run_copy_dropped_label_keys(
-    original: Callable[..., frozenset[str]],
+    original: Callable[..., frozenset[str]], _module: object
 ) -> Callable[..., frozenset[str]]:
     """A scheduled run copied from a session keeps only its manual review: nobody starts it.
 
@@ -276,6 +292,27 @@ def wrap_run_copy_dropped_label_keys(
         return keys | _dropped_without_a_person(source_labels)
 
     return dropped
+
+
+register(
+    Patch(
+        "omnigent._fork.project_connection_fork",
+        "fork_connection",
+        wrap_fork_connection,
+        None,
+        "a fork that no person started drops the review labels that loosen its agent",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.scheduled.fire",
+        "run_copy_dropped_label_keys",
+        wrap_run_copy_dropped_label_keys,
+        "8b405896e9210c16",
+        "a run copied from a source session keeps only a person's stricter review",
+        layer=1,
+    )
+)
 
 
 def _modes_off() -> bool:
@@ -307,7 +344,9 @@ def _labels_with_flag_off(labels: Mapping[str, str]) -> dict[str, str]:
     return kept
 
 
-def wrap_session_init_payload(original: Callable[..., Any]) -> Callable[..., Any]:
+def wrap_session_init_payload(
+    original: Callable[..., Any], _module: object = None
+) -> Callable[..., Any]:
     """Start a runner session without the loose modes once the flag is off."""
 
     @functools.wraps(original)
@@ -318,6 +357,19 @@ def wrap_session_init_payload(original: Callable[..., Any]) -> Callable[..., Any
         return original(conversation, **kwargs)
 
     return build
+
+
+# Importers bind the wrapped builder: the patch applies before they import it.
+register(
+    Patch(
+        "omnigent.runner.session_init_protocol",
+        "build_runner_session_init_payload",
+        wrap_session_init_payload,
+        "adb1b5817486585d",
+        "a runner session starts without the loose modes once their flag is off",
+        layer=1,
+    )
+)
 
 
 # Surfaces where a person reads an approval card; a script, runner or parent session streams too.

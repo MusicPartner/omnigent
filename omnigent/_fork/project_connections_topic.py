@@ -26,12 +26,9 @@ def _scheduled_launch_options(original: Any, module: Any) -> Any:
 
 
 def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_create, unattended
+    from omnigent._fork import project_connection_create
 
-    # Also drops the review labels, but not a person's choice of manual review.
-    return unattended.wrap_run_copy_dropped_label_keys(
-        project_connection_create.wrap_run_copy_dropped_label_keys(original, module)
-    )
+    return project_connection_create.wrap_run_copy_dropped_label_keys(original, module)
 
 
 _ORCHESTRATION = "omnigent.server.routes._sessions.orchestration"
@@ -76,12 +73,9 @@ register(
 
 
 def _session_init_payload(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_launch, unattended
+    from omnigent._fork import project_connection_launch
 
-    # Also drops the loose Copilot modes while that feature is off.
-    return unattended.wrap_session_init_payload(
-        project_connection_launch.wrap_session_init_payload(original, module)
-    )
+    return project_connection_launch.wrap_session_init_payload(original, module)
 
 
 # Importers bind the wrapped builder: the patch applies before they import it.

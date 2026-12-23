@@ -114,7 +114,8 @@ class Patch:
     """One wrapper (or injected name) for one upstream attribute.
 
     ``fingerprint`` is the expected fingerprint of the ORIGINAL upstream object;
-    ``None`` marks a hook that returns the object unchanged or an injected name.
+    ``None`` marks a hook that returns the object unchanged, an injected name, or a
+    fork-owned object, which changes together with its wrapper.
     ``create=True`` adds a name the upstream module must not define itself.
     Two features that wrap the same attribute each register a patch with their own ``layer``;
     a higher layer wraps the lower ones, and neither feature imports the other.
