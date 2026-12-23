@@ -20,6 +20,7 @@ from typing import NotRequired, TypedDict
 
 import httpx
 
+from omnigent._fork.claude_children import ChildUsage, observe_child, report_child
 from omnigent.debug_logging import debug_event
 from omnigent.entities.session_resources import terminal_resource_id
 from omnigent.errors import ErrorCode
@@ -100,7 +101,7 @@ from omnigent.session_event_batch import (
     MAX_SESSION_EVENT_BATCH_EVENTS,
     encode_session_event_batch,
 )
-from omnigent.util.http_retry import RateLimitGate, retry_wait_seconds, wait_out_rate_limits
+from omnigent.util.http_retry import RateLimitGate, retry_wait_seconds
 from omnigent.util.reasoning_effort import CLAUDE_EFFORTS, EFFORT_CLEAR_VALUES
 from omnigent.version import VERSION
 
@@ -789,6 +790,8 @@ class SubagentEntry:
         failed post so the next poll retries.
     :param observed_effort: Latest effort seen in the child's transcript.
     :param posted_effort: Last effort successfully reported to the child session.
+    :param observed_usage: Running token use in the child's transcript.
+    :param posted_usage: Last usage successfully reported to the child session.
     :param parked_by_run: For a start given up after its retry budget (empty child id), the
         forwarder run that parked it; a later run tries it again. ``None`` for a rejected
         start, which stays parked.
@@ -807,6 +810,8 @@ class SubagentEntry:
     posted_model: str | None = None
     observed_effort: str | None = None
     posted_effort: str | None = None
+    observed_usage: ChildUsage | None = None
+    posted_usage: ChildUsage | None = None
     parked_by_run: str | None = None
 
 
@@ -2128,6 +2133,8 @@ def _read_subagent_forward_state(bridge_dir: Path) -> SubagentForwardState:
             posted_model=concrete_reported_model(row.get("posted_model")),
             observed_effort=row.get("observed_effort"),
             posted_effort=row.get("posted_effort"),
+            observed_usage=row.get("observed_usage"),
+            posted_usage=row.get("posted_usage"),
             parked_by_run=parked_by_run,
         )
     return SubagentForwardState(subagents=entries)
@@ -2157,6 +2164,8 @@ def _write_subagent_forward_state(bridge_dir: Path, state: SubagentForwardState)
                 "posted_model": entry.posted_model,
                 "observed_effort": entry.observed_effort,
                 "posted_effort": entry.posted_effort,
+                "observed_usage": entry.observed_usage,
+                "posted_usage": entry.posted_usage,
                 "parked_by_run": entry.parked_by_run,
             }
             for entry in state.subagents.values()
@@ -2683,27 +2692,8 @@ async def _forward_one_subagent(
     new_entry = entry
     if result.latest_model is not None:
         new_entry = replace(new_entry, observed_model=result.latest_model)
-    if result.latest_effort is not None:
-        new_entry = replace(new_entry, observed_effort=result.latest_effort)
-    effort = new_entry.observed_effort
-    if effort is not None and effort != entry.posted_effort:
-        try:
-            response = await wait_out_rate_limits(
-                lambda: client.post(
-                    f"/v1/sessions/{entry.child_conversation_id}/events",
-                    json={
-                        "type": "external_reasoning_effort_change",
-                        "data": {"reasoning_effort": effort},
-                    },
-                )
-            )
-            response.raise_for_status()
-            new_entry = replace(new_entry, posted_effort=effort)
-        except httpx.HTTPError:
-            _logger.warning(
-                "Failed to report child effort for %s", entry.child_conversation_id, exc_info=True
-            )
-    if safe_offset != entry.byte_offset or new_entry.posted_effort != entry.posted_effort:
+    new_entry = await observe_child(new_entry, result, jsonl_path)
+    if safe_offset != entry.byte_offset:
         new_entry = replace(new_entry, byte_offset=safe_offset)
         await checkpoint.put(new_entry)
 
@@ -2926,6 +2916,7 @@ async def _forward_one_subagent(
         parent_session_id=parent_session_id,
         retry_tracker=status_retry_tracker,
     )
+    reported_entry = await report_child(client, reported_entry, status_retry_tracker)
     if reported_entry is not new_entry:
         new_entry = reported_entry
         await checkpoint.put(new_entry)

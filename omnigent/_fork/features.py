@@ -88,6 +88,7 @@ _TOPIC_OWNERS = {
     "azure_devops_cli_login": "azure_devops",
     "loop_guard_polling": "policy_rules",
     "claude_resume_transcript": "upstream_fixes",
+    "claude_children": "upstream_fixes",
 }
 TOPICS = {f"omnigent._fork.{name}": owner for name, owner in _TOPIC_OWNERS.items()}
 
@@ -371,6 +372,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Small platform-neutral fixes",
         upstream_pr=True,
         paths=(
+            "omnigent/_fork/claude_children.py",
             "omnigent/_fork/claude_native_bridge_fixes.py",
             "omnigent/_fork/claude_native_turn_end.py",
             "omnigent/_fork/claude_resume_transcript.py",

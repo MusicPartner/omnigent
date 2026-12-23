@@ -42,6 +42,8 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.turn_cancel_log": 1,
         }
     ),
+    # A Claude sub-agent's effort and tokens go to its child session.
+    "harnesses/claude_native/forwarder.py": Counter({"omnigent._fork.claude_children": 1}),
     # The Claude terminal holds ``idle`` until the transcript shows the turn ended.
     "runner/resource_registry.py": Counter({"omnigent._fork.claude_native_turn_end": 2}),
     "server/routes/hosts.py": Counter({"omnigent._fork.host_routes": 1}),
