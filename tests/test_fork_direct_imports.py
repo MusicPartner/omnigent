@@ -53,6 +53,10 @@ _SEAMS: dict[str, Counter[str]] = {
     "host/frames.py": Counter({"omnigent._fork.host_frames": 1}),
     "server/routes/host_tunnel.py": Counter({"omnigent._fork.host_frames": 1}),
     "server/routes/projects.py": Counter({"omnigent._fork.project_connection_routes": 1}),
+    # Kept connections and unfiled sessions belong to the project write's own transaction.
+    "stores/project_store/sqlalchemy_store.py": Counter(
+        {"omnigent._fork.project_connection_store": 1}
+    ),
     # One plan per native launch supplies the project connection's model, key and env.
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 1}),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
@@ -155,7 +159,6 @@ _LEAF_LIMITS = {
     "spec/validator.py": 1,
     "stores/artifact_store/local.py": 1,
     "stores/credential_store/secret_cipher.py": 1,
-    "stores/project_store/sqlalchemy_store.py": 1,
     "terminals/program_status.py": 2,
     "terminals/ws_common.py": 1,
 }
