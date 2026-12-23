@@ -89,10 +89,6 @@ class LaunchContribution:
     """Names removed first (every letter case on Windows)."""
     config_overrides: tuple[str, ...] = ()
     """Codex ``-c`` entries, appended in order."""
-    args: tuple[str, ...] = ()
-    """Native argv additions, appended in order."""
-    model: str | None = None
-    """Native launch model; the last contributor to name one wins."""
     drops_route: bool = False
     """This launch does not use the session's route; later contributors see none."""
 
@@ -106,9 +102,7 @@ class NativeLaunchPlan:
     env_unset: frozenset[str] = frozenset()
     """Every name a contributor removed; a native launch also removes them from the
     environment the child inherits."""
-    args: tuple[str, ...] = ()
     config_overrides: tuple[str, ...] = ()
-    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -234,9 +228,7 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
             route=request.route or state.route,
         )
     unset: set[str] = set()
-    args: list[str] = []
     overrides: list[str] = []
-    model: str | None = None
     for contributor in launch_contributors():
         if request.stage not in contributor.stages:
             continue
@@ -247,12 +239,10 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
         env = {} if env is None else env
         apply_contribution(env, contribution)
         unset |= contribution.env_unset
-        args += contribution.args
         overrides += contribution.config_overrides
-        model = contribution.model or model
         if contribution.drops_route:
             request = dataclasses.replace(request, route=None)
-    return NativeLaunchPlan(env, frozenset(unset), tuple(args), tuple(overrides), model)
+    return NativeLaunchPlan(env, frozenset(unset), tuple(overrides))
 
 
 def compose_env(request: LaunchRequest) -> dict[str, str] | None:

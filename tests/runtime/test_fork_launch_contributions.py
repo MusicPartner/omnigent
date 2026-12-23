@@ -625,36 +625,19 @@ def test_a_native_plan_folds_every_field_in_order() -> None:
                 env={"A": "1"},
                 env_unset=frozenset({"GONE"}),
                 config_overrides=("a=1",),
-                args=("--first",),
-                model="model-1",
             ),
             native,
         )
     )
     register_launch_contributor(
-        _contributor(
-            "second",
-            2,
-            LaunchContribution(
-                config_overrides=("b=2",),
-                args=("--second",),
-                model="model-2",
-            ),
-            native,
-        )
+        _contributor("second", 2, LaunchContribution(config_overrides=("b=2",)), native)
     )
     register_launch_contributor(_contributor("last", 3, LaunchContribution(), native))
     built = {"GONE": "x", "KEEP": "y"}
 
     plan = compose_native(LaunchRequest(native, "codex-native", "codex-native", "s1", built))
 
-    assert plan == NativeLaunchPlan(
-        {"KEEP": "y", "A": "1"},
-        frozenset({"GONE"}),
-        ("--first", "--second"),
-        ("a=1", "b=2"),
-        "model-2",
-    )
+    assert plan == NativeLaunchPlan({"KEEP": "y", "A": "1"}, frozenset({"GONE"}), ("a=1", "b=2"))
     assert built == {"GONE": "x", "KEEP": "y"}
 
 
