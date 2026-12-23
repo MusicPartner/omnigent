@@ -219,20 +219,22 @@ async def prepare_connection(
     return connection_route(family, connection_id, delivered, refusal, enforced=enforced)
 
 
-def _managed(route: PreparedRoute | None, connection_id: str) -> _Managed:
-    """What *route* keeps of *connection_id*; refuses a route that is not this connection's."""
-    managed = route.detail if route is not None else None
+def _managed(route: PreparedRoute | None, family: str, connection_id: str) -> _Managed:
+    """What *route* keeps of *connection_id*; refuses another connection's or family's route."""
+    managed = route.detail if route is not None and route.family == family else None
     if not isinstance(managed, _Managed) or managed.connection_id != connection_id:
         raise ProjectConnectionError(_NOT_FETCHED)
     return managed
 
 
-def delivered_connection(route: PreparedRoute | None, connection_id: str) -> DeliveredConnection:
-    """The connection *route* fetched.
+def delivered_connection(
+    route: PreparedRoute | None, family: str, connection_id: str
+) -> DeliveredConnection:
+    """The connection *route* fetched for a launch of *family*.
 
     :raises ProjectConnectionError: The route's refusal, or that nothing was fetched.
     """
-    delivered = _managed(route, connection_id).delivered
+    delivered = _managed(route, family, connection_id).delivered
     if delivered is None:
         raise ProjectConnectionError((route.refusal if route else None) or _NOT_FETCHED)
     return delivered
@@ -328,7 +330,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     if routed is None or not _runs_family(routed[0], request.harness):
         return None
     family, connection_id = routed
-    enforced = _managed(request.route, connection_id).enforced
+    enforced = _managed(request.route, family, connection_id).enforced
     explicit = _explicit_choice(request)
     if explicit is not None and not enforced:
         if request.harness == "acp":
@@ -339,7 +341,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             explicit,
         )
         return LaunchContribution(drops_route=True)
-    delivered = delivered_connection(request.route, connection_id)
+    delivered = delivered_connection(request.route, family, connection_id)
     if explicit is not None:
         raise _conflict(explicit, enforced=True)
     # Upstream's builder falls back to the default model of the host's own provider, which this
@@ -380,8 +382,9 @@ def native_contribution(request: LaunchRequest) -> LaunchContribution | None:
     env: dict[str, str] = {}
     unset = set(ambient_credentials_to_strip(project))
     if connection_id:
-        delivered = delivered_connection(request.route, connection_id)
-        env = claude_env(delivered) if request.harness == "claude-native" else codex_env(delivered)
+        family = request.harness.removesuffix("-native")
+        delivered = delivered_connection(request.route, family, connection_id)
+        env = claude_env(delivered) if family == "claude" else codex_env(delivered)
         if delivered.subscription:
             unset.discard("CLAUDE_CODE_OAUTH_TOKEN")
     return LaunchContribution(env=env, env_unset=frozenset(unset))

@@ -117,7 +117,7 @@ class _ConnectionLaunchPlan:
             connection_id,
             fetch=fetch_managed_connection,
         )
-        return delivered_connection(self._route, connection_id)
+        return delivered_connection(self._route, self.family, connection_id)
 
     def _compose(self, env: Mapping[str, str]) -> NativeLaunchPlan:
         """Compose what the registered features add to this session's launch over *env*.

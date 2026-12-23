@@ -30,7 +30,12 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
 )
-from omnigent.runner.harness_connection import SOURCE_ID
+from omnigent.runner.harness_connection import (
+    SOURCE_ID,
+    connection_route,
+    native_contribution,
+    spawn_contribution,
+)
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     CODEX_PROVIDER_ID,
@@ -43,6 +48,7 @@ from omnigent.runtime.launch_contributions import (
     LaunchRequest,
     LaunchStage,
 )
+from tests._helpers.managed_route import route_session
 
 _GATEWAY = "https://gateway.example.com/v1"
 _MODELS = (
@@ -262,6 +268,42 @@ async def test_a_routed_launch_that_keeps_the_hosts_credentials_is_refused(
     with pytest.raises(RuntimeError, match="host's own credentials"):
         codex.apply_env(SimpleNamespace(env={}))
     assert await _terminal(ClaudeLaunchPlan("conv_1", {}), tmp_path) == ({}, [])
+
+
+@pytest.mark.parametrize("plan", [ClaudeLaunchPlan, CodexLaunchPlan])
+async def test_a_native_launch_uses_only_the_route_it_prepared_itself(
+    plan: type[ClaudeLaunchPlan] | type[CodexLaunchPlan],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The route the session's init stored may hold an old key."""
+    monkeypatch.setattr(lc, "_sessions", {})
+    route_session(
+        "conv_1", plan.family, "conn-1", DeliveredConnection("conn-1", _GATEWAY, "key-1", _MODELS)
+    )
+
+    with pytest.raises(ProjectConnectionError, match="was not fetched"):
+        plan("conv_1", _labels(plan.family, "conn-1"))._compose({})
+
+
+@pytest.mark.parametrize(
+    ("harness", "other"),
+    [("claude-native", "codex"), ("codex-native", "claude"), ("claude-sdk", "codex")],
+)
+def test_a_route_prepared_for_another_family_is_refused(harness: str, other: str) -> None:
+    delivered = DeliveredConnection("conn-1", _GATEWAY, "key-1", _MODELS)
+    native = harness.endswith("-native")
+    request = LaunchRequest(
+        LaunchStage.NATIVE_SESSION if native else LaunchStage.WORKER_SPAWN,
+        harness,
+        harness,
+        "conv_1",
+        {},
+        labels=_labels(harness.partition("-")[0], "conn-1"),
+        route=connection_route(other, "conn-1", delivered),
+    )
+
+    with pytest.raises(ProjectConnectionError, match="was not fetched"):
+        (native_contribution if native else spawn_contribution)(request)
 
 
 async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settings(

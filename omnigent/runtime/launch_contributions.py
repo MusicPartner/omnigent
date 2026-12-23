@@ -71,9 +71,10 @@ class LaunchRequest:
     """The session's labels: the caller's at ``WORKER_START`` and ``NATIVE_SESSION``, else the
     init envelope's. A worker does not know them."""
     route: PreparedRoute | None = None
-    """The route a native launch prepared for itself, or the one a Copilot worker was handed;
-    else the session's from :func:`prepare_session`, which :func:`compose_native` fills in.
-    A Claude or Codex SDK worker is handed the finished environment and has none."""
+    """At ``NATIVE_SESSION`` only the route that launch prepared itself, or the one a Copilot
+    worker was handed; else the session's from :func:`prepare_session`, which
+    :func:`compose_native` fills in. A Claude or Codex SDK worker is handed the finished
+    environment and has none."""
     executor: Any = None
     """``AGENT_PROCESS`` only: the executor that starts the process, for contributors that
     read its configured command or keep per-launch state on it."""
@@ -222,10 +223,12 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
     env = None if request.env is None else dict(request.env)
     state = _sessions.get(request.session_id) if request.session_id else None
     if state is not None:
+        native = request.stage is LaunchStage.NATIVE_SESSION
         request = dataclasses.replace(
             request,
             labels=state.labels if request.labels is None else request.labels,
-            route=request.route or state.route,
+            # A native launch fetches its own key each time; the session's could be stale.
+            route=request.route if native else state.route,
         )
     unset: set[str] = set()
     overrides: list[str] = []
