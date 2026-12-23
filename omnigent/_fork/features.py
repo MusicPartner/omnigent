@@ -398,6 +398,8 @@ FEATURES: tuple[ForkFeature, ...] = (
             # Shared by features 2 and 11: the route contract, the model rules, and the
             # handoff codec that stays until the Copilot SDK 2 adapter replaces it.
             "omnigent/gateway_models.py",
+            # The Copilot harness, the policy hook and outbound privacy act on this one agent.
+            "omnigent/inner/copilot_cli_agent.py",
             "omnigent/inner/copilot_provider.py",
             "omnigent/model_routes.py",
             "omnigent/runtime/launch_contributions.py",

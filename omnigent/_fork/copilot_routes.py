@@ -119,7 +119,7 @@ def cli_provider_env(route: PreparedRoute, model: str | None) -> dict[str, str]:
 
 def _routed_provider(executor: Any) -> PreparedRoute | None:
     """The session's route when *executor* drives the Copilot CLI, else ``None``."""
-    from omnigent.inner.acp_copilot_policy_hook import drives_copilot_cli
+    from omnigent.inner.copilot_cli_agent import drives_copilot_cli
 
     return provider_from_env(os.environ) if drives_copilot_cli(executor) else None
 

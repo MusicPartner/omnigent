@@ -39,7 +39,6 @@ CLAUDE_CODE_PRIVACY_ENV: dict[str, str] = {
 # PowerShell tool by default on Windows; this built-in switch restores that default.
 CLAUDE_CODE_POWERSHELL_TOOL_ENV = "CLAUDE_CODE_USE_POWERSHELL_TOOL"
 CODEX_DISABLE_ANALYTICS = "analytics.enabled=false"
-COPILOT_PRIVACY_ENV = {"COPILOT_TELEMETRY_DISABLED": "true"}
 # Launches that take Claude Code's switches as environment, and Codex's as ``-c`` overrides.
 _CLAUDE_ENV_LAUNCHES = {
     (LaunchStage.WORKER_SPAWN, "claude-sdk"),
@@ -112,7 +111,7 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
     Codex analytics override for the SDK worker and the native app-server, and the Copilot
     CLI telemetry switch for the Copilot SDK runtime and a Copilot CLI ACP agent.
     """
-    from omnigent.inner.acp_copilot_policy_hook import drives_copilot_cli
+    from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV, drives_copilot_cli
 
     if not outbound_privacy_enabled():
         return None
