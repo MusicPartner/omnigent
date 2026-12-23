@@ -9,6 +9,13 @@ import { fetchSkills, skillsQueryKey, type SkillsTarget } from "@/hooks/useSkill
 import { authenticatedFetch } from "@/lib/identity";
 import { ApiError } from "@/lib/sessionsApi";
 import type { SkillSummary } from "@/lib/types";
+import {
+  familyReadiness,
+  pluginFamiliesQuery,
+  PLUGIN_METADATA_FAMILIES,
+} from "./forkHarnessInventory";
+
+export { PLUGIN_METADATA_FAMILIES };
 
 /**
  * Families the host inventory covers. Pi has no brand glyph, so onboarding import
@@ -30,21 +37,6 @@ export const INVENTORY_HARNESS_IDS: Record<InventoryHarness, string> = {
   pi: "pi-native",
   copilot: "copilot",
 };
-
-/**
- * Every harness id whose page shows a family's inventory. The Copilot SDK and the Copilot CLI
- * read one `~/.copilot`, so both ids belong to the `copilot` family.
- */
-export const INVENTORY_PAGE_HARNESS_IDS: Record<InventoryHarness, readonly string[]> = {
-  claude: ["claude-native"],
-  codex: ["codex-native"],
-  cursor: ["cursor-native"],
-  pi: ["pi-native"],
-  copilot: ["copilot", "acp:copilot-cli"],
-};
-
-/** The families whose plugins come from the plugins endpoint, which carries their metadata. */
-export const PLUGIN_METADATA_FAMILIES: readonly InventoryHarness[] = ["claude", "copilot"];
 
 export interface InventoryCredential {
   harness: InventoryHarness;
@@ -158,21 +150,11 @@ async function fetchMcpServers(
 
 type PluginWire = Omit<InventoryPlugin, "id"> & { id?: string | null; marketplace: string };
 
-/**
- * The metadata families a plugins request names. The host lists Claude's alone when none is
- * named, so an older server never receives Copilot rows it cannot validate.
- */
-function pluginRequestFamilies(families: readonly InventoryHarness[]): InventoryHarness[] {
-  return families.filter((family) => PLUGIN_METADATA_FAMILIES.includes(family));
-}
-
 async function fetchPlugins(
   hostId: string,
   signal: AbortSignal,
-  families: readonly InventoryHarness[],
+  suffix: string,
 ): Promise<PluginWire[]> {
-  const query = families.map((family) => `families=${encodeURIComponent(family)}`).join("&");
-  const suffix = query ? `?${query}` : "";
   const response = await authenticatedFetch(
     `/v1/hosts/${encodeURIComponent(hostId)}/plugins${suffix}`,
     { signal },
@@ -191,12 +173,10 @@ export function installedHarnesses(
 ): InventoryHarness[] {
   const configured = host.configured_harnesses;
   if (!configured) return [...families];
-  return families.filter((harness) =>
-    INVENTORY_PAGE_HARNESS_IDS[harness].some((id) => {
-      const readiness = configured[id];
-      return readiness !== undefined && readiness !== "binary-missing";
-    }),
-  );
+  return families.filter((harness) => {
+    const readiness = familyReadiness(configured, harness);
+    return readiness !== undefined && readiness !== "binary-missing";
+  });
 }
 
 export function isBrandHarness(value: string): value is BrandHarness {
@@ -363,12 +343,12 @@ export function useHarnessInventory(
     retryDelay: CONNECTING_RETRY_MS,
   });
 
-  const pluginFamilies = useMemo(() => pluginRequestFamilies(families), [families]);
+  const pluginSuffix = pluginFamiliesQuery(families);
   const pluginsQuery = useQuery({
-    queryKey: ["host-plugins", host?.host_id, pluginFamilies],
+    queryKey: ["host-plugins", host?.host_id, pluginSuffix],
     queryFn:
       online && includePluginMetadata
-        ? ({ signal }) => fetchPlugins(host.host_id, signal, pluginFamilies)
+        ? ({ signal }) => fetchPlugins(host.host_id, signal, pluginSuffix)
         : skipToken,
     staleTime: 30_000,
     retry,
