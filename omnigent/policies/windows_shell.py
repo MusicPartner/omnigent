@@ -256,6 +256,10 @@ _ENVIRONMENT_PATHS: dict[str, str] = {
 _DRIVE_PATH = re.compile(r"^(?P<drive>[A-Za-z]):(?P<rest>[/\\].*)?$")
 # Git-bash / WSL / Cygwin spellings of a drive: ``/c``, ``/mnt/c/x``, ``/cygdrive/c``.
 _POSIX_DRIVE_PATH = re.compile(r"^/(?:(?:mnt|cygdrive)/)?(?P<drive>[A-Za-z])(?P<rest>/.*)?$")
+# ``//s``: Git Bash passes ``/s`` on to a Windows program.
+_DOUBLED_SWITCH = re.compile(r"^/(/[A-Za-z?](?:[/:].*)?)$")
+_CMD_COMPARISONS = frozenset({"==", "equ", "neq", "lss", "leq", "gtr", "geq"})
+_MOST_CMD_CONDITIONS = 50  # in one statement
 _CMD_FLAGS = re.compile(r"^(?:/[sqfpa](?::\w+)?)+$", re.I)
 # Git Bash spells it ``//c``, so that it is not taken for a path.
 _CMD_RUN_FLAG = re.compile(r"^//?[ckr]", re.I)
@@ -479,6 +483,7 @@ def _split_with_pipes(
     embedded: list[str] | None = None,
     powershell: bool = False,
     forms: bool = False,
+    exact: bool = False,
 ) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
     and statements that follow a single ``&`` (PowerShell's call operator).
@@ -493,6 +498,8 @@ def _split_with_pipes(
     :param forms: Read each :data:`_PS_PLAIN_TABLE` and :data:`_PS_PLAIN_ARGUMENTS` as one
         computed argument. Text with any other hashtable is read without: it may hold a
         command that only a question about its neighbour stops.
+    :param exact: *text* is what :func:`exact_powershell` wrote, where ``""`` in a string is a
+        quote. Any other text may be Bash, which joins two strings there.
     """
     statements: list[_Statement] = []
     receives_pipe = False
@@ -576,7 +583,10 @@ def _split_with_pipes(
         char = text[index]
         following = text[index + 1] if index + 1 < len(text) else ""
         if quote is not None:
-            if char == quote:
+            if exact and char == following == quote:
+                word.append(char)
+                index += 1
+            elif char == quote:
                 quote = None
             elif quote == '"' and single_quotes and char == "$" and following == "(":
                 end = closing_bracket(text, index + 1)
@@ -646,7 +656,7 @@ def _split_with_pipes(
                 index = revision.end() - 1
             elif forms:
                 return _split_with_pipes(
-                    text, escape=escape, embedded=embedded, powershell=powershell
+                    text, escape=escape, embedded=embedded, powershell=powershell, exact=exact
                 )
             else:
                 computed_word = True  # ``@{a=1}`` is a hashtable, not a literal revision
@@ -795,7 +805,12 @@ def _read_text(
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
     for statement in _split_with_pipes(
-        text, escape=escape, embedded=embedded, powershell=powershell, forms=forms and powershell
+        text,
+        escape=escape,
+        embedded=embedded,
+        powershell=powershell,
+        forms=forms and powershell,
+        exact=powershell and analysis.exact is True,
     ):
         tokens = statement.tokens
         if (
@@ -808,11 +823,11 @@ def _read_text(
             _check_function_drive(tokens, analysis, literals)
             sources[statement.level] = tokens
             continue
+        behind: list[list[str]] = []
         if escape == _CMD_ESCAPE:
-            tokens = _cmd_statement(tokens)
-        if (escape == _CMD_ESCAPE or powershell) and len(tokens) == 1:
-            if _DRIVE_SWITCH.match(tokens[0]):
-                tokens = ["cd", tokens[0]]  # ``D:`` switches to that drive
+            tokens, *behind = _cmd_readings(tokens, analysis)
+        elif powershell and len(tokens) == 1 and _DRIVE_SWITCH.match(tokens[0]):
+            tokens = ["cd", tokens[0]]  # ``D:`` switches to that drive
         source = sources.get(statement.level)
         if statement.piped and source is not None:
             if literals is not None:  # an item command also takes its path from the pipe
@@ -826,8 +841,8 @@ def _read_text(
             _map_statement(tokens, analysis, depth, emit_all, literals=literals)
             if escape == _POWERSHELL_ESCAPE and not powershell:
                 behind = _behind_bash_keywords(tokens)
-                if behind:
-                    _map_statement(behind, analysis, depth, emit_all)
+            for reading in behind:
+                _map_statement(reading, analysis, depth, emit_all)
             name = _command_name(tokens[1 if tokens[0] == "&" and tokens[1:] else 0])
             shell = name == "cmd" or name in _POWERSHELL_HOSTS
             if statement.piped and shell and _findings(analysis) == before:
@@ -856,16 +871,17 @@ def _nested_shells(
         statements = bash_statements(text)
     else:
         plain = without_redirections(text, powershell=powershell)
-        split = _split_with_pipes(plain, escape=escape, powershell=powershell)
+        exact = powershell and analysis.exact is True
+        split = _split_with_pipes(plain, escape=escape, powershell=powershell, exact=exact)
         statements = [statement.tokens for statement in split]
+        if escape == _CMD_ESCAPE:
+            statements = [r for words in statements for r in _cmd_readings(words, analysis)]
     for words in statements:
         tokens = _shell.real_invocation_tokens(words)
         if not tokens:
             continue
         tokens = _with_literal_head(tokens, analysis, literals)
-        if escape == _CMD_ESCAPE:
-            tokens = _cmd_statement(tokens)
-        elif powershell and tokens[0].startswith("$"):
+        if powershell and tokens[0].startswith("$"):
             tokens = _powershell_assigned_value(tokens) or tokens
         for _ in range(_MAX_NESTING):  # ``env -S "..."`` holds words, which may be a wrapper too
             env = _command_name(tokens[0]) == "env"
@@ -889,7 +905,7 @@ def _add_variable_arguments(command: str, analysis: ShellAnalysis) -> None:
     analysis.unanalysable.extend(reasons)
 
 
-def _behind_bash_keywords(tokens: list[str]) -> list[str]:
+def _behind_bash_keywords(tokens: list[str]) -> list[list[str]]:
     """Return the command behind ``do``, ``then`` ...; nothing for one like ``bash -n x``."""
     from omnigent.policies.builtins import _shell
 
@@ -897,7 +913,7 @@ def _behind_bash_keywords(tokens: list[str]) -> list[str]:
     while start < len(tokens) - 1 and tokens[start] in COMMAND_KEYWORDS:
         start += 2 if tokens[start : start + 2] == ["time", "-p"] else 1
     command = tokens[start:]
-    return [] if not start or _shell._RUNS_NOTHING.match(" ".join(command)) else command
+    return [] if not start or _shell._RUNS_NOTHING.match(" ".join(command)) else [command]
 
 
 def _findings(analysis: ShellAnalysis) -> int:
@@ -911,7 +927,42 @@ def _cmd_statement(tokens: list[str]) -> list[str]:
     glued = _CMD_GLUED_SWITCHES.match(tokens[0])
     if glued is not None:
         tokens = [glued.group("verb"), glued.group("switches"), *tokens[1:]]
-    return tokens
+    if tokens[0].lower() in _CMD_REMOVE_VERBS:
+        tokens = [_DOUBLED_SWITCH.sub(r"\1", token) for token in tokens]
+    return ["cd", tokens[0]] if _DRIVE_SWITCH.match(tokens[0]) and len(tokens) == 1 else tokens
+
+
+def _cmd_readings(tokens: list[str], analysis: ShellAnalysis) -> list[list[str]]:
+    """Return a cmd statement, and what runs behind its ``@``, ``call``, ``else`` and ``if``."""
+    readings = [_cmd_statement(tokens)]
+    starts = [0]
+    for step, start in enumerate(starts):  # grows while it is read
+        if len(starts) > _MOST_CMD_CONDITIONS:
+            analysis.unanalysable.append("a cmd command has too many conditions")
+            break
+        word = tokens[start].lower() if start < len(tokens) else ""
+        index = start + 1
+        if word.startswith("@") and word != "@":
+            tokens = [*tokens[:start], tokens[start].lstrip("@"), *tokens[index:]]
+            index = start
+        elif word == "if":
+            while index < len(tokens) and tokens[index].lower() in ("/i", "not"):
+                index += 1
+            condition, operator = ([t.lower() for t in tokens[index : index + 2]] + ["", ""])[:2]
+            if operator in _CMD_COMPARISONS:
+                index += 3
+            elif condition in ("exist", "errorlevel", "defined", "cmdextversion"):
+                index += 2
+            else:
+                index += 2 if operator.startswith("==") else 1
+                if condition.endswith("=="):  # ``a== b``, or ``a==""`` without its quotes
+                    starts.append(index + 1)
+        elif word not in ("@", "call", "else", "do"):
+            if step and start < len(tokens):
+                readings.append(_cmd_statement(tokens[start:]))
+            continue
+        starts.append(index)
+    return readings
 
 
 def _remember_literal(tokens: list[str], analysis: ShellAnalysis) -> bool:
