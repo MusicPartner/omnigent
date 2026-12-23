@@ -2298,6 +2298,22 @@ def _symlink_privilege_is_missing(directory: Path) -> bool:
     return False
 
 
+@pytest.fixture
+def mock_codex_session_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Isolate transport/lifecycle tests from the POSIX private-home contract."""
+    from omnigent.inner import codex_executor
+
+    # Windows modes never read 0o700 and its temp root has no sticky bit, so signer
+    # sessions would be refused; stage under tmp_path and report the private mode.
+    private_stat = types.SimpleNamespace(
+        **{name: getattr(codex_executor.stat, name) for name in dir(codex_executor.stat)},
+    )
+    private_stat.S_IMODE = lambda _mode: 0o700
+    private_stat.S_IWGRP = private_stat.S_IWOTH = 0
+    monkeypatch.setattr(codex_executor, "stat", private_stat)
+    monkeypatch.setattr(codex_executor, "codex_home_staging_root", lambda: tmp_path)
+
+
 @pytest.fixture(autouse=True)
 def _codex_session_home_for_upstream_tests(request: pytest.FixtureRequest) -> None:
     """Stage the Codex session home outside the POSIX private-home contract off POSIX."""
@@ -3828,6 +3844,8 @@ _UPSTREAM_FIXTURE_REPLACEMENTS = {
             "test_wedged_turn_recovery.py",
         )
     },
+    # From tests/inner/conftest.py, which makes its directory under /tmp.
+    ("tests/inner", "short_tmp_parent"): _short_tmp_parent_in_system_tempdir,
 }
 
 
