@@ -24,6 +24,8 @@ _FORK_OWNED_PYTHON = (
     "omnigent/_fork/*.py",
     "omnigent/_fork/*/*.py",
     "omnigent/**/windows_*.py",
+    "omnigent/**/*_windows.py",
+    "omnigent/**/*_windows_*.py",
     "omnigent/**/fork_*.py",
 )
 _BASE_FEATURE = "infrastructure"
@@ -58,7 +60,9 @@ def _repo_files() -> tuple[str, ...]:
 
 @cache
 def _owners(path: str) -> tuple[str, ...]:
-    return tuple(feature.id for feature in FEATURES if _matches(feature.paths, path))
+    """The features that name *path* in full, else those with a glob for it."""
+    named = tuple(feature.id for feature in FEATURES if path in feature.paths)
+    return named or tuple(feature.id for feature in FEATURES if _matches(feature.paths, path))
 
 
 def _topic_path(topic: str) -> str:
