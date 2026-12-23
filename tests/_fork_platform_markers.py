@@ -5622,3 +5622,51 @@ def _fork_workflows_in_the_model_usage_inventory(
     inventory = request.module.INVENTORY
     listed = inventory["non_model_workflows"]
     monkeypatch.setitem(inventory, "non_model_workflows", [*listed, *_FORK_WORKFLOWS])
+
+
+# These tests look for a forward-slash fragment in the local store's own file paths, which
+# have backslashes on Windows; the same scenarios run there on the volume store.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/spaces/{name}",
+            "posix_only",
+            "matches '/' in the local store's file paths; Windows paths have backslashes",
+        )
+        for name in (
+            "test_space_changes.py::"
+            "test_a_write_that_fails_before_its_revision_commits_leaves_no_change[local]",
+            "test_space_changes.py::"
+            "test_a_note_that_loses_every_slot_after_the_commit_does_not_fail_the_write"
+            "[slots-taken-local]",
+            "test_space_changes.py::"
+            "test_a_note_that_loses_every_slot_after_the_commit_does_not_fail_the_write"
+            "[io-error-local]",
+            "test_space_user_folders.py::"
+            "test_a_deleted_spaces_folder_goes_the_next_time_its_user_asks_for_it[local]",
+        )
+    ),
+)
+
+
+# A runner of a server with a Claude client label adds it to every claude-sdk worker it starts.
+_AMBIENT_RUNNER_ENV = (*_AMBIENT_RUNNER_ENV, "OMNIGENT_SERVER_CLAUDE_CLIENT_LABEL")
+
+
+_OFFLINE_PREWARM_TESTS = frozenset(
+    {f"{_CONNECT}test_run_does_not_retry_failed_model_catalog_prewarm_while_offline"}
+)
+
+
+@pytest.fixture(autouse=True)
+def _probe_modules_loaded_for_the_offline_prewarm_test(request: pytest.FixtureRequest) -> None:
+    """Import the model probes first: the test expects the prewarm by the third fake reconnect.
+
+    The host starts it once those modules are loaded, and hundreds of fake reconnects fit
+    into a cold import.
+    """
+    if _base_nodeid(request) in _OFFLINE_PREWARM_TESTS:
+        from omnigent.host import connect
+
+        connect._import_model_probe_modules()
