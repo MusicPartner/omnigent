@@ -71,7 +71,7 @@ _SEAMS: dict[str, Counter[str]] = {
         {
             "omnigent._fork.project_connection_create": 1,
             "omnigent._fork.project_connection_fork": 1,
-            "omnigent._fork.project_connection_move": 2,
+            "omnigent._fork.project_connection_move": 1,
         }
     ),
     "server/routes/sessions/routes_elicitations.py": Counter(
