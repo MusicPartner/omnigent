@@ -12,10 +12,14 @@ from sqlalchemy import update
 from omnigent.db.account_authority import account_authority_scope
 from omnigent.db.db_models import SqlConnection
 from omnigent.entities import ProviderConnection
-from omnigent.errors import OmnigentError
+from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.gateway_discovery import gateway_policy_from_config
 from omnigent.managed_connection_store import ManagedConnectionStore
-from omnigent.managed_connections import ManagedConnection, ManagedConnections
+from omnigent.managed_connections import (
+    ManagedConnection,
+    ManagedConnectionError,
+    ManagedConnections,
+)
 from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
 from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 
@@ -74,10 +78,12 @@ def _refresh(
     return refreshed
 
 
-def _stored_key(service: ManagedConnections, connection_id: str) -> str | None:
+def _stored_key(
+    service: ManagedConnections, connection_id: str, field: str = "api_key"
+) -> str | None:
     """Which key is stored, by name: a failing comparison must not print a key."""
     secrets = service.secrets(connection_id, user_id="alice")
-    return {OLD_KEY: "old", NEW_KEY: "new"}.get(secrets.api_key) if secrets else None
+    return {OLD_KEY: "old", NEW_KEY: "new"}.get(getattr(secrets, field)) if secrets else None
 
 
 def test_only_a_read_returns_the_keys_and_no_row_prints_them(store: _InterruptedStore) -> None:
@@ -163,3 +169,87 @@ def test_a_catalog_refresh_for_a_removed_account_is_refused(
     ):
         _refresh(store, connection_id, lambda: None)
     assert ManagedConnectionStore(store).version("alice", connection_id) == before
+
+
+@pytest.fixture
+def two_key_connection(other_server: ManagedConnections) -> str:
+    """Claude sends the passthrough key, Codex the inference API key."""
+    body = {
+        "name": "Team",
+        "gateway_url": ORIGIN,
+        "backend": "archestra",
+        "harnesses": ["claude", "codex"],
+        "passthrough_families": ["claude"],
+        "passthrough_key": OLD_KEY,
+        "api_key": OLD_KEY,
+    }
+    return other_server.create(body, user_id="alice", allow_shared=False).id
+
+
+@pytest.mark.parametrize(
+    ("edit", "passthrough_key"),
+    [({"name": "Renamed"}, "old"), ({"passthrough_key": NEW_KEY}, "new")],
+    ids=["rename", "another-harness-key"],
+)
+def test_an_edit_keeps_a_key_replaced_on_another_server_meanwhile(
+    store: _InterruptedStore,
+    other_server: ManagedConnections,
+    two_key_connection: str,
+    edit: dict[str, str],
+    passthrough_key: str,
+) -> None:
+    store.after_read = lambda: other_server.update(
+        two_key_connection, {"api_key": NEW_KEY}, user_id="alice", is_admin=False
+    )
+
+    updated = ManagedConnections(store).update(
+        two_key_connection, edit, user_id="alice", is_admin=False
+    )
+
+    assert _stored_key(other_server, two_key_connection) == "new"
+    assert _stored_key(other_server, two_key_connection, "passthrough_key") == passthrough_key
+    assert updated == other_server.get(two_key_connection, user_id="alice")
+
+
+def test_an_edit_does_not_bring_back_a_connection_deleted_meanwhile(
+    store: _InterruptedStore, other_server: ManagedConnections, connection_id: str
+) -> None:
+    store.after_read = lambda: other_server.delete(connection_id, user_id="alice", is_admin=False)
+    edit = {"name": "Renamed"}
+    assert (
+        ManagedConnections(store).update(connection_id, edit, user_id="alice", is_admin=False)
+        is None
+    )
+    assert other_server.get(connection_id, user_id="alice") is None
+
+
+def test_an_edit_overtaken_twice_is_refused_as_a_conflict(
+    store: _InterruptedStore, other_server: ManagedConnections, connection_id: str
+) -> None:
+    names = iter(["First", "Second", "Third"])
+
+    def overtake() -> None:
+        other_server.update(connection_id, {"name": next(names)}, user_id="alice", is_admin=False)
+        store.after_read = overtake
+
+    store.after_read = overtake
+    with pytest.raises(ManagedConnectionError, match="changed at the same time") as refused:
+        ManagedConnections(store).update(
+            connection_id, {"api_key": NEW_KEY}, user_id="alice", is_admin=False
+        )
+
+    assert refused.value.code == ErrorCode.CONFLICT
+    stored = other_server.get(connection_id, user_id="alice")
+    assert stored is not None and stored.name == "Second"
+    assert _stored_key(other_server, connection_id) == "old"
+
+
+def test_a_rename_does_not_write_the_keys(
+    store: _InterruptedStore, other_server: ManagedConnections, connection_id: str
+) -> None:
+    rows = ManagedConnectionStore(store)
+    before = rows.version("alice", connection_id)
+    other_server.update(connection_id, {"name": "Renamed"}, user_id="alice", is_admin=False)
+    after = rows.version("alice", connection_id)
+    assert before is not None and after is not None
+    assert after[0] == before[0] and after[1] != before[1]
