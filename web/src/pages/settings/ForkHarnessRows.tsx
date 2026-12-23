@@ -6,7 +6,7 @@ import type { Host } from "@/hooks/useHosts";
 
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { harnessStatus } from "@/lib/harnessFix";
-import type { HarnessRowEntries } from "./search/catalog/forkHarnessPages";
+import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
@@ -103,10 +103,13 @@ export function HarnessGrid({
   );
 }
 
+/**
+ * The card of a row with a version footer, whose buttons can't sit inside the card's link, and
+ * of an ACP row, which has no description to show.
+ */
 export function HarnessCardFrame({
   entry,
   host,
-  card,
   version,
   opensDetail,
   ready,
@@ -116,7 +119,6 @@ export function HarnessCardFrame({
 }: {
   entry: HarnessRow;
   host: Host | null;
-  card: HarnessRowEntries["card"];
   version: HarnessVersionView | null;
   opensDetail: boolean;
   ready: boolean;
@@ -124,6 +126,7 @@ export function HarnessCardFrame({
   descriptionId: string;
   children: ReactNode;
 }) {
+  const { card } = harnessRowEntries(entry);
   // A row the host doesn't report has no installed version to show.
   const footer =
     version && !rowUnreported(entry, host) ? <HarnessVersionFooter version={version} /> : null;

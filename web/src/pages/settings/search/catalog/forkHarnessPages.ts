@@ -16,6 +16,7 @@ import {
   type NativeHarnessId,
 } from "./harnesses";
 import type { SettingsEntry } from "./types";
+import type { HarnessRow } from "@/lib/harnessRows";
 
 /**
  * A harness's entry key: its id with `:` replaced, since a settings hash splits on `:`. Native ids
@@ -77,23 +78,17 @@ function entryForRow<Entry extends SettingsEntry>(
 export interface HarnessRowEntries {
   card: ReturnType<typeof HARNESS_CARD_ENTRIES.entry>;
   detail: HarnessDetailEntry;
-  credential: HarnessCredentialEntry & {
-    readonly nameAlternatives: {
-      readonly credentialAction: { readonly signInSteps?: string };
-    };
-  };
+  credential: HarnessCredentialEntry;
 }
+
+type EntryRow = Pick<HarnessRow, "harness" | "name" | "description" | "kind">;
 
 // A fork row's entries stay the same objects across renders: revealing a searched row
 // runs again for a new entry.
 const forkRowEntries = new Map<string, HarnessRowEntries>();
 
 /** The entries a harness row renders with: a native row's own, or the fork row's renamed ones. */
-export function harnessRowEntries(row: {
-  harness: string;
-  name: string;
-  description: string;
-}): HarnessRowEntries {
+export function harnessRowEntries(row: EntryRow): HarnessRowEntries {
   const native = nativeId(row.harness);
   if (native) {
     return {
@@ -108,11 +103,7 @@ export function harnessRowEntries(row: {
   return entries;
 }
 
-function renamedRowEntries(row: {
-  harness: string;
-  name: string;
-  description: string;
-}): HarnessRowEntries {
+function renamedRowEntries(row: EntryRow): HarnessRowEntries {
   // The template's page lists an inventory exactly when the row's does.
   const template = isForkPageHarness(row.harness)
     ? "claude-native"
@@ -124,17 +115,11 @@ function renamedRowEntries(row: {
       description: row.description,
     },
     detail: entryForRow(HARNESS_DETAIL_ENTRIES.entry(template), template, row),
-    credential: {
-      ...credential,
-      nameAlternatives: {
-        ...credential.nameAlternatives,
-        credentialAction: {
-          ...credential.nameAlternatives.credentialAction,
-          // A Copilot or ACP row whose host has no sign-in flow shows the steps instead.
-          signInSteps: "Show sign-in steps",
-        },
-      },
-    },
+    credential:
+      // An ACP row whose host has no sign-in flow shows the steps instead of reconfiguring.
+      row.kind === "acp"
+        ? { ...credential, parts: { ...credential.parts, credentialAction: "Show sign-in steps" } }
+        : credential,
   };
 }
 

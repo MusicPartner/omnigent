@@ -3,17 +3,34 @@ import { describe, expect, it } from "vitest";
 import { harnessRowEntries, hasMcpServerSwitch, rowInventoryPage } from "./forkHarnessPages";
 import { HARNESS_CARD_ENTRIES, HARNESS_DETAIL_ENTRIES, HARNESS_SETTINGS } from "./harnesses";
 
-const COPILOT_SDK = { harness: "copilot", name: "GitHub Copilot SDK", description: "SDK row." };
-const COPILOT_CLI = { harness: "acp:copilot-cli", name: "GitHub Copilot CLI", description: "" };
-const GROK = { harness: "acp:grok", name: "Grok", description: "" };
+type Row = Parameters<typeof harnessRowEntries>[0];
 
-function pageFor(row: typeof COPILOT_SDK) {
+const COPILOT_SDK: Row = {
+  harness: "copilot",
+  name: "GitHub Copilot SDK",
+  description: "SDK row.",
+  kind: "sdk",
+};
+const COPILOT_CLI: Row = {
+  harness: "acp:copilot-cli",
+  name: "GitHub Copilot CLI",
+  description: "",
+  kind: "acp",
+};
+const GROK: Row = { harness: "acp:grok", name: "Grok", description: "", kind: "acp" };
+
+function pageFor(row: Row) {
   return rowInventoryPage(row.harness, harnessRowEntries(row).detail);
 }
 
 describe("harnessRowEntries", () => {
   it("gives a native row the entries that search lists", () => {
-    const row = { harness: "claude-native", name: "Claude Code", description: "" };
+    const row: Row = {
+      harness: "claude-native",
+      name: "Claude Code",
+      description: "",
+      kind: "native",
+    };
     const entries = harnessRowEntries(row);
     expect(entries.card).toBe(HARNESS_CARD_ENTRIES.entry("claude-native"));
     expect(entries.detail).toBe(HARNESS_DETAIL_ENTRIES.entry("claude-native"));
@@ -52,7 +69,9 @@ describe("harnessRowEntries", () => {
       label: "Credential",
       description: `How ${row.name} signs in on a machine, and changing it.`,
     });
-    expect(credential.nameAlternatives.credentialAction.signInSteps).toBe("Show sign-in steps");
+    expect(credential.parts.credentialAction).toBe(
+      row.kind === "acp" ? "Show sign-in steps" : "Reconfigure",
+    );
     // Nothing of the native entry it was renamed from is left.
     expect(JSON.stringify([card, detail, credential])).not.toMatch(
       /claude-native|Claude Code|goose/i,
@@ -100,7 +119,7 @@ describe("rowInventoryPage for the Copilot harnesses", () => {
 
   it("gives Claude and Codex MCP lists their per-server switch", () => {
     for (const harness of ["claude-native", "codex-native"]) {
-      const row = { harness, name: harness, description: "" };
+      const row: Row = { harness, name: harness, description: "", kind: "native" };
       expect(hasMcpServerSwitch(pageFor(row)!.mcp)).toBe(true);
     }
   });

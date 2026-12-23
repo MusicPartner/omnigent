@@ -33,24 +33,21 @@ export function McpGroup({ title, children }: { title: string; children: ReactNo
 
 export function AcpDetailTabs({
   host,
-  harness,
-  defaultTab,
-  mcpCount,
+  entry: { harness },
+  status,
   settings,
 }: {
   host: Host;
-  harness: string;
-  defaultTab: "mcps" | "settings";
-  mcpCount?: number;
+  entry: HarnessRow;
+  status: ReturnType<typeof harnessStatus>;
   settings: ReactNode;
 }) {
   // `?tab=settings` (the grid card's gear) opens on Settings, as it does on an inventory page.
   const [searchParams] = useSearchParams();
+  const mcpCount = useHarnessStartup(host.host_id, harness).data?.session_mcp_servers?.length;
+  const settingsTab = searchParams.get("tab") === "settings" || !status.ready;
   return (
-    <Tabs
-      defaultValue={searchParams.get("tab") === "settings" ? "settings" : defaultTab}
-      className="mt-8 gap-4"
-    >
+    <Tabs defaultValue={settingsTab ? "settings" : "mcps"} className="mt-8 gap-4">
       <TabsList variant="line" className="w-full justify-start border-b border-border px-0">
         <TabsTrigger value="mcps" className="flex-none">
           {INVENTORY_KIND_LABELS.mcps}
@@ -145,7 +142,7 @@ export function useDetails(
     : canSetup
       ? (forkCopy?.status ?? null)
       : null;
-  return { acp, signIn, startup, missingExecutable, forkCopy, account };
+  return { acp, signIn, missingExecutable, forkCopy, account };
 }
 
 export function CredentialPanel({
@@ -310,7 +307,7 @@ function CredentialCard({
 
 export function startupPresentation(
   machine: string,
-  acp: boolean,
+  acp: boolean | undefined,
   data: HarnessStartup | undefined,
 ) {
   return {
