@@ -3113,6 +3113,44 @@ _FSDECODE_AT_IMPORT_MODULES = (
 )
 
 
+# tests/onboarding Copilot: the fork counts only an installed SDK 2.x, and installing it also
+# downloads its runtime (test_copilot_sdk_legacy_fork.py has the fork's versions).
+_COPILOT_AUTH = "tests/onboarding/test_copilot_auth.py::"
+_SDK_DETECTION_TESTS = frozenset(
+    f"{_COPILOT_AUTH}test_copilot_sdk_installed_{name}"
+    for name in (
+        "true_when_spec_found",
+        "false_when_spec_missing",
+        "false_when_module_not_found",
+    )
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_COPILOT_AUTH}test_install_copilot_sdk_runs_command_then_rechecks",
+        "skip",
+        "deliberate on every OS: SDK 2.x needs its runtime downloaded after the pip install",
+    ),
+)
+
+
+@pytest.fixture(autouse=True)
+def _sdk_2_metadata_for_upstream_detection_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report SDK 2.x as installed, so those tests decide by the import spec they fake."""
+    if _base_nodeid(request) not in _SDK_DETECTION_TESTS:
+        return
+    from omnigent.onboarding import copilot_auth
+
+    def version(name: str) -> str:
+        if name != "microsoft-copilot-sdk":
+            raise copilot_auth.importlib.metadata.PackageNotFoundError(name)
+        return "2.0.0"
+
+    monkeypatch.setattr(copilot_auth.importlib.metadata, "version", version)
+
+
 @contextlib.contextmanager
 def _databricks_sdk_stub_shim() -> Iterator[None]:
     """Let a module import ``databricks.sdk.config`` where the SDK is not installed."""
