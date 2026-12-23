@@ -13,6 +13,11 @@ private release-integration skill.
   If `rg` is not on the session PATH, use `git grep` or the Grep tool; do not
   edit PATH to find it.
 - Minimize search scope, output and unnecessary file reads.
+- On Windows, give the shared development database as
+  `sqlite:///C:/Users/<name>/.omnigent/chat.db`, not with Git Bash's `$HOME`
+  (`/c/Users/...`), which older builds open as a new folder at the drive root.
+- Test runs never write to `<drive>:\tmp`; set `TEMP`, `TMP` and `TMPDIR` together
+  to move their temporary files.
 
 ## Approach
 

@@ -1736,6 +1736,38 @@ def _harness_tmp_in_temp_dir() -> None:
     shutil.rmtree(current, ignore_errors=True)
 
 
+def _refuse_drive_root_tmp() -> None:
+    """Make ``/tmp`` missing for tests, as it is on a clean Windows machine.
+
+    Windows reads it as ``<drive>:\\tmp``. Tests that prefer it for short socket paths
+    fall back to the temp dir when they cannot create a folder there.
+    """
+    import errno
+    import tempfile
+
+    def in_root_tmp(path: object) -> bool:
+        try:
+            parts = Path(os.fspath(path)).parts  # type: ignore[call-overload]
+        except TypeError:
+            return False
+        return parts[:2] == ("\\", "tmp")
+
+    real_mkdir, real_mkdtemp = os.mkdir, tempfile.mkdtemp
+
+    def mkdir(path: object, *args: object, **kwargs: object) -> None:
+        if in_root_tmp(path):
+            raise FileNotFoundError(errno.ENOENT, "no /tmp on Windows", str(path))
+        real_mkdir(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def mkdtemp(suffix: object = None, prefix: object = None, dir: object = None) -> object:
+        if dir is not None and in_root_tmp(dir):
+            dir = None
+        return real_mkdtemp(suffix, prefix, dir)  # type: ignore[call-overload]
+
+    os.mkdir = mkdir  # type: ignore[assignment]
+    tempfile.mkdtemp = mkdtemp  # type: ignore[assignment]
+
+
 def _sweep_stale_home_data_dirs(max_age_s: float = 12 * 3600) -> None:
     """Remove ``omnigent-pytest-*`` data dirs that killed runs left in the home folder.
 
@@ -1755,6 +1787,7 @@ def _sweep_stale_home_data_dirs(max_age_s: float = 12 * 3600) -> None:
 if os.name == "nt":
     _isolate_windows_profile()
     _harness_tmp_in_temp_dir()
+    _refuse_drive_root_tmp()
     _sweep_stale_home_data_dirs()
 
 
