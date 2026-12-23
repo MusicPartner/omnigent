@@ -282,3 +282,46 @@ def test_skill_resource_paths_use_forward_slashes_only_on_windows(
 
     expected = ["EXTRA.md", "references/style-guide.md"] if is_windows else native
     assert wrapped(object()) == expected
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("sqlite:////c/Users/me/chat.db", "sqlite:///c:/Users/me/chat.db"),
+        ("sqlite+pysqlite:////D/data/chat.db", "sqlite+pysqlite:///D:/data/chat.db"),
+        ("sqlite:///C:/Users/me/chat.db", "sqlite:///C:/Users/me/chat.db"),
+        ("sqlite:////data/chat.db", "sqlite:////data/chat.db"),
+        ("postgresql://host/c/db", "postgresql://host/c/db"),
+        (None, None),
+    ],
+)
+def test_git_bash_sqlite_address_names_the_drive_on_windows(
+    monkeypatch: pytest.MonkeyPatch, address: str | None, expected: str | None
+) -> None:
+    def resolve() -> dict[str, Any]:
+        return {"database_uri": address, "conversation_database_uri": address}
+
+    monkeypatch.setattr(fixes, "IS_WINDOWS", True)
+    assert set(fixes.wrap_server_configuration(resolve)().values()) == {expected}
+    monkeypatch.setattr(fixes, "IS_WINDOWS", False)
+    assert set(fixes.wrap_server_configuration(resolve)().values()) == {address}
+
+
+def test_wheel_build_files_default_to_the_windows_temp_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[dict[str, Any]] = []
+    module = SimpleNamespace(
+        DEFAULT_WHEELS_TGZ="/tmp/wheels.tgz", DEFAULT_BUILD_LOG="/tmp/build.log"
+    )
+    monkeypatch.setattr(fixes, "IS_WINDOWS", True)
+    monkeypatch.setattr(fixes.tempfile, "gettempdir", lambda: str(tmp_path))
+    wrapped = fixes.wrap_build_wheels(lambda root, **kwargs: seen.append(kwargs), module)
+
+    wrapped(tmp_path)
+    wrapped(tmp_path, build_log=tmp_path / "own.log")
+
+    assert seen == [
+        {"tgz_path": tmp_path / "wheels.tgz", "build_log": tmp_path / "build.log"},
+        {"tgz_path": tmp_path / "wheels.tgz", "build_log": tmp_path / "own.log"},
+    ]

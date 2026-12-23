@@ -32,6 +32,14 @@ def _bridge_tmpdir(original: Any, module: Any) -> Any:
     return _fixes().wrap_windows_tmpdir(original)
 
 
+def _server_configuration(original: Any, module: Any) -> Any:
+    return _fixes().wrap_server_configuration(original)
+
+
+def _build_wheels(original: Any, module: Any) -> Any:
+    return _fixes().wrap_build_wheels(original, module)
+
+
 def _bedrock_shell(original: Any, module: Any) -> Any:
     return _fixes().wrap_bedrock_auth_shell(original, module)
 
@@ -258,6 +266,20 @@ _PATCHES = [
         _git_fixed_configuration,
         None,
         "use the platform null device for core.hooksPath, not a drive-relative dev/null",
+    ),
+    (
+        "omnigent.cli",
+        "_resolve_server_configuration",
+        _server_configuration,
+        "03ca6d4a72805cdc",
+        "open the drive path a Git Bash SQLite address names, not a new folder at the drive root",
+    ),
+    (
+        "omnigent.onboarding.sandboxes.bootstrap",
+        "build_wheels",
+        _build_wheels,
+        "8068c146318b0a4b",
+        "default the wheel tarball and build log to the Windows temp dir, not /tmp",
     ),
     (
         "omnigent.cli",

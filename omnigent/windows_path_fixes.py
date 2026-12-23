@@ -10,6 +10,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
@@ -23,6 +24,8 @@ MAX_WORKSPACE_PATH_LENGTH = 258
 _WINDOWS_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*]')
 _DEFAULT_POSIX_TMPDIR = "/tmp"
 _EXTENDED_PATH_PREFIX = "\\\\?\\"
+# ``sqlite:///$HOME/...`` in Git Bash, where $HOME is ``/c/Users/...``.
+_GIT_BASH_SQLITE_PATH = re.compile(r"(sqlite(?:\+\w+)?:///)/([A-Za-z])/")
 
 
 def wrap_workspace_relative_path(original: Callable[[str], str]) -> Callable[[str], str]:
@@ -141,6 +144,45 @@ class _ArgvRewritingSubprocess:
         if isinstance(args, list | tuple):
             args = self._rewrite(list(args))
         return subprocess.run(args, *popenargs, **kwargs)
+
+
+def wrap_server_configuration(
+    original: Callable[..., dict[str, Any]],
+) -> Callable[..., dict[str, Any]]:
+    """Read a Git Bash path in a SQLite address as the drive path it names.
+
+    Git Bash rewrites ``/c/Users`` only in arguments that are plain paths. Left as is,
+    Windows opens ``c\\Users\\...`` at the root of the current drive.
+    """
+    if not IS_WINDOWS:
+        return original
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        resolved = original(*args, **kwargs)
+        for key in ("database_uri", "conversation_database_uri"):
+            if resolved[key]:
+                resolved[key] = _GIT_BASH_SQLITE_PATH.sub(r"\1\2:/", resolved[key], count=1)
+        return resolved
+
+    return wrapper
+
+
+def wrap_build_wheels(original: Callable[..., None], module: Any) -> Callable[..., None]:
+    """Default the wheel tarball and build log to the Windows temp dir, not ``/tmp``."""
+    if not IS_WINDOWS:
+        return original
+
+    @functools.wraps(original)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        for name, default in (
+            ("tgz_path", module.DEFAULT_WHEELS_TGZ),
+            ("build_log", module.DEFAULT_BUILD_LOG),
+        ):
+            kwargs.setdefault(name, Path(tempfile.gettempdir()) / Path(default).name)
+        original(*args, **kwargs)
+
+    return wrapper
 
 
 def _windows_shell_argv(argv: list[str]) -> list[str] | str:
