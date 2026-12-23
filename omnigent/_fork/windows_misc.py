@@ -161,10 +161,9 @@ register(
 
 
 def _runner_env_path_refresh(original: Any, module: Any) -> Any:
-    from omnigent._fork import server_runner_settings
     from omnigent.host.windows_path_refresh import wrap_build_runner_env
 
-    return wrap_build_runner_env(server_runner_settings.wrap_build_runner_env(original))
+    return wrap_build_runner_env(original)
 
 
 register(
@@ -173,7 +172,7 @@ register(
         "_build_runner_env",
         _runner_env_path_refresh,
         "f72b00d6ee672150",
-        "give new runners the server's settings from their launch frame and, on Windows, "
-        "the current User and Machine PATH (tools installed after host start)",
+        "give new runners the current User and Machine PATH (tools installed after host start)",
+        layer=1,
     )
 )

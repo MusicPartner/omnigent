@@ -176,6 +176,24 @@ def _admit_launch(original: Any, module: Any) -> Any:
 
 register(
     Patch(
+        "omnigent.host.frames",
+        "HOST_CAPABILITIES",
+        lambda original, _module: advertise_capability(original),
+        None,
+        "advertise that this host stamps the server's settings into runners",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "_build_runner_env",
+        lambda original, _module: wrap_build_runner_env(original),
+        "f72b00d6ee672150",
+        "give new runners the server's settings from their launch frame",
+    )
+)
+register(
+    Patch(
         "omnigent.server.host_registry",
         "HostRegistry.admit_launch",
         _admit_launch,

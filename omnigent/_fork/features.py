@@ -66,6 +66,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "windows_atomic_writes",
             "windows_attachments",
             "windows_claude_diagnostics",
+            "windows_server_sessions",
             "windows_pi_plugin_commands",
             "windows_pi_skill_sources",
             "windows_harness_cli",
@@ -355,11 +356,13 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Small platform-neutral fixes",
         upstream_pr=True,
         topics=_topics(
+            "claude_native_bridge_fixes",
             "server_sessions",
             "process_logging_quiet_http",
             "claude_resume_transcript",
         ),
         paths=(
+            "omnigent/_fork/claude_native_bridge_fixes.py",
             "omnigent/_fork/claude_native_turn_end.py",
             "omnigent/_fork/claude_resume_transcript.py",
             "omnigent/_fork/process_logging_quiet_http.py",
@@ -432,6 +435,5 @@ MIXED_TOPICS: dict[str, tuple[str, ...]] = {
     "omnigent._fork.copilot_cli": ("policy_parity",),
     "omnigent._fork.harness_startup_copilot": ("host_discovery", "policy_parity"),
     "omnigent._fork.host_frames": ("copilot",),
-    "omnigent._fork.server_sessions": ("windows", "azure_devops", "policy_parity"),
     "omnigent._fork.process_logging_quiet_http": ("windows",),
 }
