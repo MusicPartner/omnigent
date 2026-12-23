@@ -3618,6 +3618,10 @@ _UPSTREAM_HELPER_REPLACEMENTS: dict[str, tuple[str, tuple[str, ...]]] = {
         "tests.harnesses.claude_native.test_claude_native_bridge_windows",
         ("_picker_bridge_dir", "_redirect_home"),
     ),
+    "tests/tools/test_local.py": (
+        "tests.tools.test_local_windows",
+        ("_run_runner_with_request",),
+    ),
 }
 
 

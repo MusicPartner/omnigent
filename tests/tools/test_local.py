@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from omnigent._platform import IS_WINDOWS
 from omnigent.runner.identity import RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR
 from omnigent.spec.types import LocalToolInfo, SandboxConfig, ToolRuntime
 from omnigent.tools.base import ToolContext
@@ -115,7 +114,7 @@ def tool_ctx() -> ToolContext:
 
 
 def test_invoke_subprocess_success(tmp_path: Path, tool_ctx: ToolContext) -> None:
-    """A valid tool executes via subprocess and returns its framed result."""
+    """A valid tool executes via subprocess and returns its result over fd 3."""
     py_dir = tmp_path / "tools" / "python"
     _write_decorated_tool(py_dir, "echo_tool.py", func_name="echo_tool")
     info = LocalToolInfo(name="echo_tool", path="tools/python/echo_tool.py", language="python")
@@ -717,7 +716,8 @@ def _run_runner_with_request(tool_path: Path, tool_name: str, arguments: dict) -
     """
     Spawn the runner subprocess and return its parsed JSON response.
 
-    Mirrors the production transport: stdout on Windows, fd 3 on POSIX.
+    Uses fd 3 protocol so the test mirrors the real production
+    invocation path, not the Docker fallback.
     """
     runner = Path(__file__).parent.parent.parent / "omnigent" / "tools" / "_runner.py"
     request = json.dumps(
@@ -727,22 +727,6 @@ def _run_runner_with_request(tool_path: Path, tool_name: str, arguments: dict) -
             "arguments": arguments,
         }
     ).encode()
-
-    if IS_WINDOWS:
-        completed = subprocess.run(
-            [sys.executable, str(runner)],
-            input=request,
-            capture_output=True,
-            env={**os.environ, "_AP_RESPONSE_MODE": "stdout"},
-            timeout=10,
-        )
-        records = [
-            line.removeprefix(b"__AP_RESPONSE__:")
-            for line in completed.stdout.splitlines()
-            if line.startswith(b"__AP_RESPONSE__:")
-        ]
-        assert len(records) == 1, (completed.stdout, completed.stderr)
-        return json.loads(records[0])
 
     read_fd, write_fd = os.pipe()
     try:
