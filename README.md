@@ -188,26 +188,12 @@ uv tool install -q --python 3.12 git+https://github.com/omnigent-ai/omnigent.git
 Omnigent has bounded native Windows support with documented limitations. Use
 PowerShell or Windows Terminal; the POSIX `install_oss.sh` bootstrap is for
 Linux/macOS.
-Use the PowerShell bootstrap to check prerequisites, install with `uv`, and
-print the current Windows capability summary:
+From a checkout, the PowerShell bootstrap checks prerequisites, installs with `uv`
+and prints the current Windows capability summary (`-CheckOnly` only checks,
+`-Version` pins a release):
 
 ```powershell
-irm https://raw.githubusercontent.com/omnigent-ai/omnigent/main/scripts/install_oss.ps1 | iex
-```
-
-For release-pinned installs, download the script from the matching tag and pass
-`-Version` so `uv` installs the same published wheel version:
-
-```powershell
-$version = "0.0.0"  # replace with the release tag/version
-irm "https://raw.githubusercontent.com/omnigent-ai/omnigent/v$version/scripts/install_oss.ps1" -OutFile install_oss.ps1
-.\install_oss.ps1 -Version $version
-```
-
-For a read-only prerequisite check, download the script and run:
-
-```powershell
-.\install_oss.ps1 -CheckOnly
+.\scripts\install_oss.ps1
 ```
 
 Or install manually with `uv`:
