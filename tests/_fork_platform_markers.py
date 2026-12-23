@@ -2438,6 +2438,30 @@ def _forwarder_backoff_window_covers_a_slow_start(
     _replace_module_sleep(monkeypatch, module, sleep_until_retried)
 
 
+# A Codex launch from a linked git worktree also reads ``config/read`` to add the shared
+# ``.git`` as a root (tests/harnesses/codex_native/test_fork_codex_worktree.py). These fake
+# app servers only answer the plain launch, so their tests must not run from the checkout.
+_CHECKOUT_INDEPENDENT_TEST_FILES = frozenset(
+    f"tests/harnesses/codex_native/{name}"
+    for name in (
+        "session/test_resume_permissions.py",
+        "session/test_terminal_prepare.py",
+        "test_codex_native.py",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _run_outside_the_checkout(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Start those tests in an empty folder, so a linked worktree changes nothing."""
+    if _base_nodeid(request).split("::", 1)[0] in _CHECKOUT_INDEPENDENT_TEST_FILES:
+        monkeypatch.chdir(tmp_path_factory.mktemp("outside-checkout"))
+
+
 # A test run inside an Omnigent-routed Claude session inherits the gateway the session talks
 # through, which makes the model catalog treat the endpoint as non-canonical and drop every row,
 # and the tool-env file Claude Code sets, which the launch env keeps instead of its own.
