@@ -566,6 +566,25 @@ register(
 )
 
 
+def _automatic_mode(session: Conversation) -> str | None:
+    """What makes *session* run without a person, or ``None`` when its questions wait for one."""
+    from omnigent.native.permission_modes import AUTOMATIC_REVIEW_PERMISSION_MODES
+    from omnigent.server.scheduled.harness_settings import session_permission_mode
+    from omnigent.stores.conversation_store import SCHEDULED_TASK_RUN_LABEL_KEY
+
+    if SCHEDULED_TASK_RUN_LABEL_KEY in session.labels:
+        return "scheduled run"
+    harness = session.labels.get(LABEL)
+    if not harness:
+        return None
+    if _has_review_picker(harness):
+        permission_mode, automatic = session.labels.get(MODE), REVIEW_MODES[1]
+    else:
+        permission_mode = session_permission_mode(session, harness)
+        automatic = AUTOMATIC_REVIEW_PERMISSION_MODES.get(harness)
+    return permission_mode if permission_mode == automatic else None
+
+
 class _UnattendedDisposition:
     id = "unattended"
 
@@ -576,18 +595,8 @@ class _UnattendedDisposition:
         if not ask.flags.enabled(Feature.UNATTENDED_SESSIONS):
             return None
         session = ask.session
-        harness = session.labels.get(LABEL)
-        if not harness:
-            return None
-        from omnigent.native.permission_modes import AUTOMATIC_REVIEW_PERMISSION_MODES
-        from omnigent.server.scheduled.harness_settings import session_permission_mode
-
-        if _has_review_picker(harness):
-            permission_mode, automatic = session.labels.get(MODE), REVIEW_MODES[1]
-        else:
-            permission_mode = session_permission_mode(session, harness)
-            automatic = AUTOMATIC_REVIEW_PERMISSION_MODES.get(harness)
-        if permission_mode is None or permission_mode != automatic:
+        mode = _automatic_mode(session)
+        if mode is None:
             return None
         from omnigent.server.routes._sessions.helpers import session_stream
 
@@ -607,10 +616,13 @@ class _UnattendedDisposition:
                 "phase": ask.phase,
                 "tool": ask.tool,
                 "kind": ask.ask_kind,
-                "mode": permission_mode,
-                "reason": f"{ask.tool} ({ask.ask_kind}, {permission_mode}): {reason}",
+                "mode": mode,
+                "reason": f"{ask.tool} ({ask.ask_kind}, {mode}): {reason}",
             },
         )
+        # An ACP agent learns the reason only with this mark; the other harnesses ignore it. A
+        # scheduled run carries no harness label, so it is always marked.
+        harness = session.labels.get(LABEL, "acp:")
         rejected_by_acp = harness.startswith("acp:") and harness not in COPILOT
         return AskDisposition(reason, {"unattended_rejection": True} if rejected_by_acp else None)
 

@@ -21,6 +21,7 @@ from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.server.routes.sessions import routes_hooks
 from omnigent.server.schemas import SessionCreateRequest
 from omnigent.spec.types import Phase
+from omnigent.stores.conversation_store import SCHEDULED_TASK_RUN_LABEL_KEY
 from tests.server.helpers import create_test_agent, policy_tool_call_request
 
 LATE = "conv_" + "0" * 31 + "1"
@@ -234,7 +235,7 @@ def test_a_scheduled_run_is_never_looser_than_the_choice(
     labels = {LABEL: "copilot", MODE: mode, EXECUTION: execution}
     dropped = fire.run_copy_dropped_label_keys(labels, agent_changed=False)
     assert labels.keys() - dropped == kept
-    # Assisted review of another harness is no mode an agent sets: its run waits on a card.
+    # Assisted review of another harness is no mode an agent sets.
     other = {LABEL: "claude-sdk", MODE: "assisted"}
     assert other.keys() <= fire.run_copy_dropped_label_keys(other, agent_changed=False)
 
@@ -664,6 +665,81 @@ async def test_a_person_who_is_watching_gets_the_card(
     assert bool(gate.await_count) is watched
 
 
+@pytest.mark.parametrize(
+    "harness,mode,watched",
+    [
+        ("claude-sdk", None, False),
+        ("claude-native", "default", False),
+        ("copilot", "manual", False),
+        ("copilot", "manual", True),
+    ],
+)
+async def test_a_scheduled_runs_question_is_refused_unless_a_person_watches(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+    mode: str | None,
+    watched: bool,
+) -> None:
+    """Whatever its review mode, on the native hook and on an MCP call."""
+    from omnigent.runtime import get_conversation_store
+
+    client = policy_client
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    body = {"agent_id": agent["id"], **({"permission_mode": mode} if mode else {})}
+    created = await client.post("/v1/sessions", json=body)
+    session_id = created.raise_for_status().json()["id"]
+    get_conversation_store().update_scheduled_run_label(session_id, "run_1", action="begin")
+    path = f"/v1/sessions/{session_id}/policies"
+    policy = await client.post(
+        path,
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
+            "factory_params": {"gate_pushes": True},
+        },
+    )
+    policy.raise_for_status()
+    gate = AsyncMock(return_value=False)
+    stream = Mock()
+    monkeypatch.setattr(unattended, "_person_streams", {session_id: 1} if watched else {})
+    monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
+    monkeypatch.setattr(helpers, "session_stream", stream)
+    monkeypatch.setattr(orchestration, "_pending_policy_ask_writes", {})
+
+    arguments = {"command": "Remove-Item -Recurse x"}
+    evaluated = await client.post(
+        f"{path}/evaluate", json=policy_tool_call_request("PowerShell", arguments)
+    )
+    assert bool(gate.await_count) is watched
+    called = await client.post(
+        f"/v1/sessions/{session_id}/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "id": 1,
+            "params": {"name": "PowerShell", "arguments": arguments},
+        },
+    )
+    answer = called.raise_for_status().json()
+    assert bool(orchestration._pending_policy_ask_writes) is watched
+    assert ("error" in answer) is not watched
+    if watched:
+        return
+    # The agent gets the policy's reason as the call's answer, so its final reply can say it.
+    verdict = evaluated.raise_for_status().json()
+    assert verdict["result"] == "POLICY_ACTION_DENY"
+    assert verdict["reason"] == answer["error"]["message"]
+    assert verdict["reason"] in stream.publish.call_args.args[1]["reason"]
+
+
 class _Stream:
     """A request stand-in for the live event stream."""
 
@@ -1050,6 +1126,10 @@ def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.Monkey
     assert [r.headers.get(unattended.VIEWER_HEADER) for r in seen] == [unattended.REPL_VIEWER]
 
 
+# What an ACP agent needs to be told the reason; the other harnesses ignore it.
+_ACP = {"unattended_rejection": True}
+
+
 @pytest.mark.parametrize(
     "labels,enabled,watched,ask_kind,expected",
     [
@@ -1058,6 +1138,9 @@ def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.Monkey
         ({LABEL: "copilot", MODE: "assisted"}, False, False, None, None),
         ({LABEL: "copilot", MODE: "manual"}, True, False, None, None),
         ({}, True, False, None, None),
+        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, True, False, None, ("Approval required", _ACP)),
+        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, True, True, None, None),
+        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, False, False, None, None),
         (
             {LABEL: "acp:example", MODE: "assisted"},
             True,
@@ -1065,7 +1148,7 @@ def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.Monkey
             "unanalysable",
             (
                 "Approval required Please rewrite the command in a checkable form.",
-                {"unattended_rejection": True},
+                _ACP,
             ),
         ),
     ],
