@@ -398,6 +398,35 @@ def test_foreach_asks_only_for_a_risky_or_computed_name(argument: str, expected:
     assert set(decisions.values()) == {expected}
 
 
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("$a=@('push','--force'); git $a", "DENY"),
+        ("$a='push','--force'; & git.exe $a origin main", "DENY"),
+        ("$a='--force'; git push ${a} origin main", "DENY"),
+        ("$c='push'; git $c origin main --force", "DENY"),
+        ("$m='-XDELETE'; gh api $m repos/o/r", "DENY"),
+        ("git $x --force origin main", "ASK"),
+        ("git -c a=b $x", "ASK"),
+        ("$x='push'; $x=$y; git $x --force", "ASK"),
+        ("gh pr $x 1", "ASK"),
+        ("gh $x 1", "ASK"),
+        ("gh api $m repos/o/r", "ASK"),
+        ("$b='main'; git push origin $b", "ASK"),
+        ("git log $x", "ALLOW"),
+        ("git show $sha; git diff $a $b -- $f", "ALLOW"),
+        ("git add $f; git checkout $b", "ALLOW"),
+        ("git commit -m $message", "ALLOW"),
+        ("$f='a.txt'; git add $f", "ALLOW"),
+        ("gh pr view $n --json title", "ALLOW"),
+        ("gh browse $n", "ALLOW"),
+        ('gh api "repos/$o/$r/pulls" --jq $q', "ALLOW"),
+    ],
+)
+def test_a_powershell_variable_in_an_argument_is_judged(command: str, expected: str) -> None:
+    assert _decisions(command)["push"] == expected
+
+
 _CMD_PREFIXES = [
     "",
     "@",
