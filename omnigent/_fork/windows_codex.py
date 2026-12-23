@@ -68,7 +68,7 @@ def _route_turn_hook(original: Any, module: Any) -> Any:
 
 
 def _terminal_env(original: Any, module: Any) -> Any:
-    return _app_server_leaf()._wrap_terminal_env(module, original)
+    return _app_server_leaf()._wrap_terminal_env(original)
 
 
 def _find_codex_cli(original: Any, module: Any) -> Any:
@@ -98,17 +98,16 @@ def _populate_codex_home(original: Any, module: Any) -> Any:
     return windows_links.before(link_dirs)(codex_windows.wrap_populate_codex_home_config(original))
 
 
-for _module in (_APP_SERVER, _EXECUTOR):
-    register(
-        Patch(
-            _module,
-            "IS_WINDOWS",
-            _is_windows,
-            None,
-            "expose the host platform flag the Windows wrappers read",
-            create=True,
-        )
+register(
+    Patch(
+        _EXECUTOR,
+        "IS_WINDOWS",
+        _is_windows,
+        None,
+        "expose the host platform flag the Windows wrappers read",
+        create=True,
     )
+)
 for _attr, _factory, _fp, _why in (
     (
         "codex_app_server_diagnostic_env",

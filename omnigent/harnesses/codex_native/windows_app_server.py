@@ -94,11 +94,11 @@ def _wrap_route_turn_hook(
 
 
 def _wrap_terminal_env(
-    module: Any, original: Callable[[Any], dict[str, str]]
+    original: Callable[[Any], dict[str, str]],
 ) -> Callable[[Any], dict[str, str]]:
     @functools.wraps(original)
     def codex_terminal_env(app_server: Any) -> dict[str, str]:
-        if not module.IS_WINDOWS:
+        if not native_shell.IS_WINDOWS:
             return original(app_server)
         env = prepare_native_powershell_env(
             {**app_server.env, "CODEX_HOME": str(app_server.codex_home)},

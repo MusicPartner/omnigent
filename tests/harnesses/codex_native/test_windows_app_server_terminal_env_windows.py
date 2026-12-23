@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 from omnigent.harnesses.codex_native import windows_app_server
+from omnigent.native import shell as native_shell
 
 
 class _Server:
@@ -15,15 +15,15 @@ class _Server:
         self.extra = "kept"
 
 
-def test_non_windows_calls_upstream_with_the_original_server() -> None:
+def test_non_windows_calls_upstream_with_the_original_server(monkeypatch: Any) -> None:
     seen: list[Any] = []
 
     def original(server: Any) -> dict[str, str]:
         seen.append(server)
         return {"A": "1"}
 
-    module = SimpleNamespace(IS_WINDOWS=False)
-    wrapped = windows_app_server._wrap_terminal_env(module, original)
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
+    wrapped = windows_app_server._wrap_terminal_env(original)
     server = _Server()
     assert wrapped(server) == {"A": "1"}
     assert seen == [server]
@@ -39,9 +39,9 @@ def test_windows_passes_a_copy_that_keeps_other_attributes(monkeypatch: Any) -> 
     monkeypatch.setattr(
         windows_app_server, "prepare_native_powershell_env", lambda env, **_: {**env, "Path": "p"}
     )
-    module = SimpleNamespace(IS_WINDOWS=True)
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
     server = _Server()
-    result = windows_app_server._wrap_terminal_env(module, original)(server)
+    result = windows_app_server._wrap_terminal_env(original)(server)
     (clone,) = seen
     assert clone is not server
     assert isinstance(clone, _Server)
