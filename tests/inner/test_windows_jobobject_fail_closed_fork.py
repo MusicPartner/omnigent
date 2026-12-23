@@ -7,11 +7,12 @@ import pytest
 from omnigent.inner import windows_jobobject_sandbox as jobs
 from omnigent.inner.sandbox import SandboxPolicy
 
-_FAILING_CALLS = [
-    "CreateJobObjectW",
-    "SetInformationJobObject",
-    "OpenProcess",
-    "AssignProcessToJobObject",
+# Each failing call, with the handles closed on the way out (100 the job, 200 the process).
+_FAILURES = [
+    ("CreateJobObjectW", []),
+    ("SetInformationJobObject", [100]),
+    ("OpenProcess", [100]),
+    ("AssignProcessToJobObject", [100, 200]),
 ]
 
 
@@ -53,19 +54,20 @@ def _policy() -> SandboxPolicy:
     )
 
 
-@pytest.mark.parametrize("failing", _FAILING_CALLS)
+@pytest.mark.parametrize(("failing", "closed"), _FAILURES)
 def test_failed_containment_raises_instead_of_running_uncontained(
-    monkeypatch: pytest.MonkeyPatch, failing: str
+    monkeypatch: pytest.MonkeyPatch, failing: str, closed: list[int]
 ) -> None:
     fake = _FakeKernel32(failing)
     monkeypatch.setattr(jobs, "_kernel32", lambda: fake)
     monkeypatch.setattr(jobs, "_get_last_error", lambda: 5)
     backend = jobs.WindowsJobObjectSandboxBackend()
-    with pytest.raises(OSError, match=f"{failing} failed"):
+    with pytest.raises(OSError, match=f"{failing} failed for pid 1234") as error:
         backend.post_spawn(_policy(), 1234)
-    # The job handle never leaks when a later step fails.
-    if failing != "CreateJobObjectW":
-        assert 100 in fake.closed
+    assert error.value.errno == 5
+    assert "refusing to run the process without Job Object containment" in str(error.value)
+    # No handle leaks, whichever step fails.
+    assert fake.closed == closed
 
 
 def test_successful_containment_returns_the_job_handle(monkeypatch: pytest.MonkeyPatch) -> None:

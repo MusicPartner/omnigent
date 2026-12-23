@@ -6,7 +6,7 @@ The Windows platform default. Unlike the Linux (``bwrap``) and macOS
 mount namespaces / SBPL filesystem isolation *before* exec, Windows has no
 equivalent OS primitive for filesystem or network isolation. What Windows
 *does* provide is the **Job Object**: a kernel container that owns a set of
-processes, can enforce resource limits, and — with
+processes, enforces resource limits, and — with
 ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` — guarantees the whole process tree is
 terminated when the last handle to the job closes.
 
@@ -123,7 +123,6 @@ class _Kernel32(Protocol):
     SetInformationJobObject: _WinFunction
     OpenProcess: _WinFunction
     AssignProcessToJobObject: _WinFunction
-    TerminateJobObject: _WinFunction
     CloseHandle: _WinFunction
 
 
@@ -150,13 +149,6 @@ class _JobHandle:
 
     def __init__(self, handle: int) -> None:
         self._handle: int | None = handle
-
-    def terminate(self, exit_code: int) -> None:
-        """End every process in the job now, each with ``exit_code``; the handle stays open."""
-        if self._handle is not None and not _kernel32().TerminateJobObject(
-            wintypes.HANDLE(self._handle), exit_code
-        ):
-            _LOGGER.debug("windows_jobobject: TerminateJobObject failed for job handle")
 
     def close(self) -> None:
         if self._handle is None:
@@ -260,83 +252,16 @@ class WindowsJobObjectSandboxBackend(SandboxBackend):
         """
         Assign the just-spawned helper ``pid`` to a kill-on-close Job Object.
 
-        Creates an anonymous Job Object with
-        ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``, then assigns ``pid``. Returns a
-        handle the caller holds for the helper's lifetime; closing it
-        terminates the whole tree.
+        Fails closed: raises :class:`OSError` instead of leaving the helper
+        uncontained; see :func:`~.windows_job_containment.contain_process_tree`.
 
-        Fails closed: if any Win32 call fails (for example the process is
-        already in a job that forbids nesting) this raises, and the caller
-        stops the helper instead of leaving it uncontained. The process exists
-        before it is assigned, so a descendant it spawns in that short window
-        is not covered; creating the process suspended would close the window
-        but needs a spawn path of our own.
-
-        :param policy: The resolved policy (unused: only kill-on-close is set).
         :param pid: OS process id of the just-spawned helper.
         :returns: A :class:`_JobHandle`.
-        :raises OSError: If containment could not be established.
         """
         del policy
+        from .windows_job_containment import contain_process_tree
+
         return contain_process_tree(pid)
-
-
-def contain_process_tree(pid: int) -> _JobHandle:
-    """Put ``pid`` in a new kill-on-close Job Object; closing the handle kills its tree.
-
-    Descendants ``pid`` starts after this call join the job too; one it started
-    before the call is not covered.
-
-    :raises OSError: If any Win32 call fails; no handle is left open then.
-    """
-    kernel32 = _kernel32()
-
-    job = kernel32.CreateJobObjectW(None, None)
-    if not job:
-        raise _containment_error("CreateJobObjectW", pid)
-
-    info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-    info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    if not kernel32.SetInformationJobObject(
-        wintypes.HANDLE(job),
-        _JobObjectExtendedLimitInformation,
-        ctypes.byref(info),
-        ctypes.sizeof(info),
-    ):
-        error = _containment_error("SetInformationJobObject", pid)
-        kernel32.CloseHandle(wintypes.HANDLE(job))
-        raise error
-
-    proc_handle = kernel32.OpenProcess(
-        _PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, wintypes.DWORD(pid)
-    )
-    if not proc_handle:
-        error = _containment_error("OpenProcess", pid)
-        kernel32.CloseHandle(wintypes.HANDLE(job))
-        raise error
-
-    try:
-        if not kernel32.AssignProcessToJobObject(
-            wintypes.HANDLE(job), wintypes.HANDLE(proc_handle)
-        ):
-            error = _containment_error("AssignProcessToJobObject", pid)
-            kernel32.CloseHandle(wintypes.HANDLE(job))
-            raise error
-    finally:
-        kernel32.CloseHandle(wintypes.HANDLE(proc_handle))
-
-    _LOGGER.debug("windows_jobobject: assigned pid %d to job", pid)
-    return _JobHandle(job)
-
-
-def _containment_error(call: str, pid: int) -> OSError:
-    """Build the fail-closed error for a failed Job Object call."""
-    code = _get_last_error()
-    return OSError(
-        code,
-        f"windows_jobobject: {call} failed for pid {pid} (err={code}); "
-        "refusing to run the process without Job Object containment",
-    )
 
 
 def os_name() -> str:
@@ -364,8 +289,6 @@ def _configure_prototypes() -> None:
     k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k.AssignProcessToJobObject.restype = wintypes.BOOL
     k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-    k.TerminateJobObject.restype = wintypes.BOOL
-    k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     k.CloseHandle.restype = wintypes.BOOL
     k.CloseHandle.argtypes = [wintypes.HANDLE]
 
