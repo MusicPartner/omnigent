@@ -10,6 +10,7 @@ import pytest
 
 from omnigent.harnesses.codex_native import app_server as native
 from omnigent.inner import codex_executor, windows_powershell
+from omnigent.native import shell as native_shell
 from tests.harnesses.codex_native.app_server._support import _test_app_server
 
 
@@ -26,7 +27,7 @@ def powershell_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple
     monkeypatch.setenv("ProgramW6432", str(tmp_path / "Program Files"))
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
     monkeypatch.setattr(windows_powershell, "IS_WINDOWS", True)
-    monkeypatch.setattr(native, "IS_WINDOWS", True)
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
     return executable, path
 
 
@@ -81,7 +82,7 @@ def test_non_windows_terminal_does_not_override_shell_path(
     powershell_install: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(windows_powershell, "IS_WINDOWS", False)
-    monkeypatch.setattr(native, "IS_WINDOWS", False)
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
     server = _test_app_server(
         tmp_path,
         tmp_path / "codex-home",
