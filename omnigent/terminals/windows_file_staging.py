@@ -26,7 +26,6 @@ from typing import Any
 
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner import windows_attachments as attachments
-from omnigent.inner.windows_os_delete import _remove_by_handle
 from omnigent.terminals import file_staging as upstream
 from omnigent.terminals.file_staging import STAGING_DIRNAME, StagingArea, StagingRefused
 from omnigent.windows_reparse import (
@@ -40,6 +39,7 @@ from omnigent.windows_reparse import (
     list_directory,
     open_beneath,
     open_handle,
+    remove_by_handle,
     reparse_tag,
 )
 
@@ -170,7 +170,7 @@ def open_level(parent_fd: int, name: str, *, create: bool) -> int:
 def _discard(fd: int) -> None:
     """Remove the entry *fd* holds, opened with ``DELETE``; a failed drop leaves nothing."""
     with contextlib.suppress(OSError):
-        _remove_by_handle(fd)
+        remove_by_handle(fd)
 
 
 def write(area: StagingArea, name: str, content: bytes) -> Path:
@@ -287,7 +287,7 @@ def remove_entry(parent_fd: int, name: str, depth: int) -> int:
                 left += 1
             for entry in entries:
                 left += remove_entry(fd, entry, depth - 1)
-        _remove_by_handle(fd)
+        remove_by_handle(fd)
     except OSError:
         # Not empty because something below stayed, or not removable itself.
         left = max(left, 1)
@@ -313,7 +313,7 @@ def remove_area(area: StagingArea) -> None:
             fd = open_beneath(opened[-1], STAGING_DIRNAME, DELETE | FILE_READ_ATTRIBUTES)
             try:
                 if stat.S_ISDIR(os.fstat(fd).st_mode) and not reparse_tag(fd):
-                    _remove_by_handle(fd)
+                    remove_by_handle(fd)
             finally:
                 os.close(fd)
     if left:

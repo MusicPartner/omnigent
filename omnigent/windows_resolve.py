@@ -181,13 +181,47 @@ def wrap_space_resolve(original: Callable[[Any, str], Path], module: Any) -> Any
     return _resolve
 
 
-def wrap_drain_trash(original: Callable[..., int]) -> Callable[..., int]:
-    """Leave a trash folder that is itself a link alone: its files are not the store's."""
+def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[..., int]:
+    """Empty the trash through handles, with upstream's bound on the entries looked at.
+
+    Whoever held a deleted folder open can swap a folder in the trash while it is walked; a
+    link goes as the link, and a trash folder that is itself one is left alone.
+    """
+    from omnigent.windows_reparse import (
+        FILE_LIST_DIRECTORY,
+        SHARE_ALL,
+        LinkComponentError,
+        delete_entry,
+        hold_beneath,
+        iter_directory,
+        open_beneath,
+    )
 
     @functools.wraps(original)
     def _drain_trash(trash: Path, budget: int | None = None) -> int:
-        if trash.is_symlink() or trash.is_junction():
-            return 0
-        return original(trash, budget)
+        left = module._TRASH_ENTRIES_PER_CALL if budget is None else budget
+        removed = 0
+
+        def empty(directory: int) -> None:
+            nonlocal left, removed
+            listing = open_beneath(directory, "", FILE_LIST_DIRECTORY, share=SHARE_ALL)
+            try:
+                for name in iter_directory(listing):
+                    if left <= 0:
+                        return
+                    left -= 1
+                    # What is in use, or nested too deep to enter, stays for a later call.
+                    with contextlib.suppress(OSError, RecursionError):
+                        delete_entry(directory, name, contents=empty)
+                        removed += 1
+            finally:
+                os.close(listing)
+
+        with (
+            contextlib.suppress(FileNotFoundError, NotADirectoryError, LinkComponentError),
+            hold_beneath(trash.parent, (trash.name,)) as held,
+        ):
+            empty(held)
+        return removed
 
     return _drain_trash

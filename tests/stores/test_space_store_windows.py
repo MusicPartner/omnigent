@@ -490,3 +490,108 @@ def test_a_name_longer_than_windows_stores_is_no_space_path(
     ):
         with pytest.raises(InvalidInput, match="Invalid space file path"):
             call(f"data/{name}")
+
+
+@pytest.mark.parametrize("swap", [convert_to_junction, _replace_by_junction])
+@pytest.mark.parametrize("opened", [False, True])
+@pytest.mark.parametrize("operation", ["delete", "delete_tree", "delete_user_files"])
+def test_a_trash_folder_swapped_during_the_walk_never_leads_out(
+    store: LocalSpaceStore,
+    outside: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    opened: bool,
+    swap: Callable[[Path, Path], None],
+) -> None:
+    """Someone who held the deleted folder open learns where in the trash it went."""
+    space = store.create(ALICE, "Board")
+    of_space = operation == "delete"
+    files = store.space_files(space.id) if of_space else store.user_files(ALICE)
+    files.mkdirs("data/sub")
+    call, below = {
+        "delete": (lambda: store.delete(space.id), "files/data/sub"),
+        "delete_tree": (lambda: files.delete_tree("data"), "sub"),
+        "delete_user_files": (lambda: store.delete_user_files(ALICE), "data/sub"),
+    }[operation]
+    trash = store._root / ".trash"
+    swapped: list[Path] = []
+
+    def swap_once() -> None:
+        if not swapped:
+            swapped.append(trash / os.listdir(trash)[0] / below)
+            # Windows refuses to rename a folder the walk holds.
+            with contextlib.suppress(PermissionError):
+                swap(swapped[0], outside)
+
+    # A walk by path lists the folder; a walk by handle opens it in its parent.
+    scandir, open_beneath = os.scandir, windows_reparse.open_beneath
+
+    def listed(path: str) -> object:
+        if os.path.basename(path) == "sub":
+            swap_once()
+        return scandir(path)
+
+    def opened_beneath(directory: int, name: str, *args: object, **kwargs: object) -> int:
+        if name == "sub" and not opened:
+            swap_once()
+        fd = open_beneath(directory, name, *args, **kwargs)  # type: ignore[arg-type]
+        if name == "sub" and opened:
+            swap_once()
+        return fd
+
+    # Never a real delete by path: it could go through the junction.
+    by_path: list[str] = []
+
+    def record(path: str | Path, **_kwargs: object) -> None:
+        if trash in Path(path).parents:
+            by_path.append(os.path.join(os.path.realpath(os.path.dirname(path)), "entry"))
+        else:
+            unlink(path)
+
+    unlink = os.unlink
+    monkeypatch.setattr(os, "scandir", listed)
+    monkeypatch.setattr(windows_reparse, "open_beneath", opened_beneath)
+    monkeypatch.setattr(os, "unlink", record)
+    monkeypatch.setattr(os, "rmdir", record)
+
+    call()
+
+    assert swapped
+    assert not [path for path in by_path if outside in Path(path).parents]
+    assert not by_path
+    monkeypatch.undo()
+    store._empty_trash()  # What the swap added after the folder was listed goes next time.
+    assert list(trash.iterdir()) == []
+
+
+def test_emptying_the_trash_stops_at_its_budget_and_carries_on(store: LocalSpaceStore) -> None:
+    from omnigent.stores.space_store import local
+
+    trash = store._root / ".trash"
+    for folder in ("a", "a/b", "c"):
+        (trash / folder).mkdir(parents=True)
+        for number in range(3):
+            (trash / folder / f"{number}.json").write_text("{}")
+
+    # Three folders with three files each.
+    assert local._drain_trash(trash, 5) <= 5
+    assert list(trash.iterdir())
+    for _ in range(4):
+        local._drain_trash(trash, 5)
+    assert list(trash.iterdir()) == []
+    assert local._drain_trash(trash.with_name("missing")) == 0
+
+
+def test_emptying_the_trash_passes_over_a_file_in_use(store: LocalSpaceStore) -> None:
+    from omnigent.stores.space_store import local
+
+    trash = store._root / ".trash"
+    (trash / "a").mkdir(parents=True)
+    for name in ("1.json", "2.json", "3.json"):
+        (trash / "a" / name).write_text("{}")
+
+    with (trash / "a" / "2.json").open("rb"):
+        local._drain_trash(trash)
+        assert [entry.name for entry in (trash / "a").iterdir()] == ["2.json"]
+    local._drain_trash(trash)
+    assert list(trash.iterdir()) == []
