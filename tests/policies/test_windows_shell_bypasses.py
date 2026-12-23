@@ -23,6 +23,7 @@ from omnigent.policies.windows_shell_text import (
     exact_powershell,
     expandable_string,
 )
+from omnigent.policies.windows_shell_variables import variable_arguments
 from omnigent.policies.windows_wrappers import _windows_allowed_dirs
 
 patches.install()
@@ -498,3 +499,66 @@ def test_text_sent_to_a_windows_shell_asks(tool: str, command: str, expected: st
 def test_the_git_bash_spelling_of_cmd_c_is_read(command: str, expected: str) -> None:
     assert _result(_BLAST_DENY(_event("Bash", command), {})) == expected
     assert _result(github_policy()(_event("Bash", command))) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("gh api repos/o/r $f", "ASK"),
+        ("rg $f src", "ASK"),
+        ("git log a$f", "ASK"),
+        ("git log ${f:-a}", "ASK"),
+        ("gh api repos/o/r -p -- $f", "ASK"),  # ``--`` may be the value of ``-p``
+        ("bash -c 'git log $f'", "ASK"),
+        ("wsl git log $f", "ASK"),
+        ("sudo git log $f", "ASK"),
+        # The value is not a literal, or not surely set.
+        ("read f; git log $f", "ASK"),
+        ("f=(a b); git log $f", "ASK"),
+        ("for f in *.py; do git log $f; done", "ASK"),
+        ("f={a,-X}; git log $f", "ASK"),
+        ("x || f=a && git log $f", "ASK"),
+        ("f=a | git log $f", "ASK"),
+        ("(f=a); git log $f", "ASK"),
+        ("if x; then f=a; fi; git log $f", "ASK"),
+        ("git log $f; f=a", "ASK"),
+        ("f=a git log $f", "ASK"),
+        # The value is an option.
+        ("f=--force; git push $f origin main", "DENY"),
+        ("for f in --force; do git push $f origin main; done", "DENY"),
+        ("b=main; while x; do git push $b; b='--force origin main'; done", "DENY"),
+        ("b=main; g() { git push $b; }; b=--force; g", "DENY"),
+        ("a=--for; b=${a}ce; git push $b origin main", "DENY"),
+        ("f=main; git log $f", "ALLOW"),
+        ("x && f=main && git log $f", "ALLOW"),
+        ("for n in 1 2 3\ndo\n  gh pr view $n\ndone", "ALLOW"),
+        ("for i in {1..5}; do git show HEAD~$i; done", "ALLOW"),
+        ("base=main; range=$base..HEAD; git log $range", "ALLOW"),
+        ("git log -- $f", "ALLOW"),
+        ("git log --format=%h -1 -- $f", "ALLOW"),
+        ('git log "$f"', "ALLOW"),
+        ("git log > $f", "ALLOW"),
+        ("git log $HOME/x", "ALLOW"),
+        ("ls $x | grep git", "ALLOW"),
+    ],
+)
+def test_a_bash_variable_that_may_be_an_option_is_judged(command: str, expected: str) -> None:
+    assert _result(_BLAST_DENY(_event("Bash", command), {})) == expected
+    assert _result(github_policy()(_event("Bash", command))) == expected
+
+
+def test_variable_arguments_spells_each_value() -> None:
+    command = 'for f in -XDELETE \'a b\'; do gh api x $f "$f" "$g"; done'
+    assert variable_arguments(command) == (
+        ['gh api x -XDELETE "-XDELETE" "$g"', 'gh api x a b "a b" "$g"'],
+        [],
+    )
+    assert variable_arguments("rg a $f") == ([], ["rg gets arguments from an unquoted $f"])
+    many = " ".join(map(str, range(60)))
+    assert variable_arguments(f"for n in {many}; do git show $n; done") == (
+        [],
+        ["git runs with too many different values"],
+    )
+    assert variable_arguments("f=a; " + "git show $f; " * 2000)[1] == [
+        "the command is too long to follow its variables"
+    ]

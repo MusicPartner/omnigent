@@ -24,6 +24,7 @@ from omnigent.policies.windows_shell_text import (
     closing_bracket,
     exact_powershell,
 )
+from omnigent.policies.windows_shell_variables import variable_arguments
 
 # Tools that run a shell command; a superset of the upstream SHELL_TOOLS on Windows.
 WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
@@ -349,10 +350,12 @@ def analyze_command(
         strip_prefixes=strip_prefixes,
         keep_drive=keep_drive,
     )
+    if not isinstance(command, str) and len(command) == 1:
+        command = str(command[0])
     if isinstance(command, str):
+        if not powershell:
+            _add_variable_arguments(command, analysis)
         _analyze_text(command, _POWERSHELL_ESCAPE, analysis, 0, powershell)
-    elif len(command) == 1:
-        _analyze_text(str(command[0]), _POWERSHELL_ESCAPE, analysis, 0, powershell)
     elif command:
         _map_statement([str(part) for part in command], analysis, 0, powershell)
     return analysis
@@ -815,6 +818,12 @@ def _read_text(
             _analyze_text(inner, escape, analysis, depth + 1)
         elif escape == _POWERSHELL_ESCAPE and depth < _MAX_NESTING:
             _emit_posix_command(inner, analysis, depth + 1)
+
+
+def _add_variable_arguments(command: str, analysis: ShellAnalysis) -> None:
+    commands, reasons = variable_arguments(command)
+    analysis.commands.extend(commands)
+    analysis.unanalysable.extend(reasons)
 
 
 def _findings(analysis: ShellAnalysis) -> int:
@@ -1381,9 +1390,9 @@ def _map_wsl(arguments: list[str], analysis: ShellAnalysis, depth: int) -> None:
             index += 1
     inner = arguments[index:]
     if inner:
-        _emit_posix_command(
-            inner[0] if len(inner) == 1 else shlex.join(inner), analysis, depth + 1
-        )
+        command = inner[0] if len(inner) == 1 else shlex.join(inner)
+        _add_variable_arguments(" ".join(inner), analysis)  # a Linux shell expands them again
+        _emit_posix_command(command, analysis, depth + 1)
 
 
 def _map_shell_interpreter(
@@ -1397,6 +1406,7 @@ def _map_shell_interpreter(
     if body is not None and not syntax_only:  # else a script operand or ``-n``: nothing runs
         for index, token in enumerate(arguments[:-1]):
             if _SHELL_C_FLAG.fullmatch(token):
+                _add_variable_arguments(arguments[index + 1], analysis)
                 _emit_posix_command(arguments[index + 1], analysis, depth + 1)
                 return
     analysis.commands.append(shlex.join([name, *arguments]))
