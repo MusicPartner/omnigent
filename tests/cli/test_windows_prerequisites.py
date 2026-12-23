@@ -117,6 +117,34 @@ def test_copilot_cli_is_installed_with_winget(monkeypatch: pytest.MonkeyPatch) -
     assert not status.required
 
 
+@pytest.mark.parametrize(
+    ("found", "winget", "expected"),
+    [
+        ("C:/Git/cmd/git.exe", True, ()),
+        (None, True, ("Git was not found on PATH", "winget install --id Git.Git")),
+        (None, False, ("Git was not found on PATH", "App Installer")),
+    ],
+)
+def test_setup_and_doctor_name_a_missing_git(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    found: str | None,
+    winget: bool,
+    expected: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(prereq, "_which", lambda name: found)
+    monkeypatch.setattr(prereq, "winget_available", lambda: winget)
+    monkeypatch.setattr(prereq, "CHECKS", {"git": prereq.CHECKS["git"]})
+
+    doctor = CliRunner().invoke(prereq_cli.prerequisites_command, [])
+    prereq_cli.run_setup_step()
+    setup = capsys.readouterr().out
+
+    assert doctor.exit_code == (1 if expected else 0)
+    assert all(part in doctor.output and part in setup for part in expected)
+    assert bool(setup) is bool(expected)
+
+
 def test_agent_cli_fix_reuses_harness_install_command(monkeypatch: pytest.MonkeyPatch) -> None:
     from omnigent.onboarding import harness_install
 
