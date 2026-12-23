@@ -1123,6 +1123,8 @@ def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Moc
 
     monkeypatch.setattr(unattended, "_modes_off", lambda: False)
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60 + bound)
+    # It would open the database of whichever test last built a server.
+    monkeypatch.setattr(orchestration, "_spawn_native_approval_popup_forward", Mock())
     store = Mock()
     store.get_labels.return_value = {LABEL: "copilot", MODE: "assisted"}
     store.get_conversation.return_value = None
