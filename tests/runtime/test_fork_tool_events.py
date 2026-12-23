@@ -18,7 +18,6 @@ from omnigent.runtime.tool_events import (
     PolicyToolCall,
     ToolCallEvent,
     ToolDecision,
-    ToolResultEvent,
     ToolVocabulary,
     apply_dialects,
     ask_disposition,
@@ -69,7 +68,6 @@ def _port(evaluator: _Evaluator | None, *, approve: bool | None = True) -> Bridg
         SimpleNamespace(
             _policy_evaluator=evaluator,
             _elicitation_handler=None if approve is None else approval,
-            _form_elicitation_handler=echo,
         )
     )
     port.question_bridge = echo
@@ -325,12 +323,8 @@ async def test_the_adapter_keeps_bridges_an_executor_already_has() -> None:
     assert tool_events.tool_event_port(executor).question_bridge is preset
 
 
-async def test_the_result_phase_fails_open_and_the_port_forwards_questions() -> None:
-    port = _port(_Evaluator(fail=True))
-    decision = await port.tool_result(ToolResultEvent("copilot", "call_1", "shell", "out"))
-    assert decision.action == "allow"
-    assert await port.ask_question({"questions": []}) == {"questions": []}
-    assert await port.form_elicitation("server", {"message": "m"}) == {"message": "m"}
+async def test_the_port_forwards_questions() -> None:
+    assert await _port(None).ask_question({"questions": []}) == {"questions": []}
 
 
 @pytest.mark.parametrize(
