@@ -58,6 +58,53 @@ def convert_to_junction(directory: Path, target: Path) -> None:
         os.close(fd)
 
 
+@contextlib.contextmanager
+def batch_oplock(path: Path) -> Iterator[Callable[[], None]]:
+    """Hold a batch oplock on the file *path* and never answer Windows when it asks for it back.
+
+    An open by anyone else then waits, unless it says it will not. Yields a call that lets go.
+    """
+    import msvcrt
+    from ctypes import wintypes
+
+    from omnigent import windows_reparse
+
+    class Overlapped(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_void_p),
+            ("InternalHigh", ctypes.c_void_p),
+            ("Offset", ctypes.c_uint64),
+            ("hEvent", ctypes.c_void_p),
+        ]
+
+    fd = windows_reparse.create_file_fd(
+        path,
+        windows_reparse.GENERIC_READ,
+        windows_reparse.SHARE_ALL,
+        windows_reparse.OPEN_EXISTING,
+        0x40000000,  # FILE_FLAG_OVERLAPPED
+    )
+    release = contextlib.ExitStack()
+    release.callback(os.close, fd)
+    # Windows writes to it until the handle is closed.
+    pending = Overlapped()
+    try:
+        windows_reparse.kernel32().DeviceIoControl(
+            wintypes.HANDLE(msvcrt.get_osfhandle(fd)),  # type: ignore[attr-defined]
+            0x00090008,  # FSCTL_REQUEST_BATCH_OPLOCK
+            None,
+            0,
+            None,
+            0,
+            None,
+            ctypes.byref(pending),
+        )
+        assert ctypes.get_last_error() == 997  # type: ignore[attr-defined]  # ERROR_IO_PENDING
+        yield release.close
+    finally:
+        release.close()
+
+
 def short_name(path: Path) -> str:
     """Return the 8.3 short name of *path*'s last component, or its own name when it has none.
 

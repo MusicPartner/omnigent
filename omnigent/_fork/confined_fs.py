@@ -149,7 +149,7 @@ def open_file(path: Path, root: Path) -> BinaryIO:
     )
 
     with _held_beneath(path.parent, root) as folder:
-        fd = open_beneath(folder, path.name, GENERIC_READ)
+        fd = open_beneath(folder, path.name, GENERIC_READ, wait_for_oplock=False)
         try:
             info = os.fstat(fd)
             if is_reparse_stat(info):
@@ -223,8 +223,7 @@ def link(source: str, target: Path, root: Path) -> None:
             os.close(fd)
 
 
-@_waits_for_a_scanner
-def replace(
+def _replace(
     source: Path, target: Path, *, source_root: Path | None = None, target_root: Path | None = None
 ) -> None:
     """``os.replace`` with no link between a root and its path on Windows.
@@ -247,11 +246,16 @@ def replace(
         _held_beneath(source.parent, source_root or source.parent) as source_folder,
         _held_beneath(target.parent, target_root or target.parent) as target_folder,
     ):
-        fd = open_beneath(source_folder, source.name, access, share=SHARE_ALL)
+        fd = open_beneath(
+            source_folder, source.name, access, share=SHARE_ALL, wait_for_oplock=False
+        )
         try:
             rename_beneath(fd, target_folder, target.name)
         finally:
             os.close(fd)
+
+
+replace = _waits_for_a_scanner(_replace)
 
 
 def replace_directory(source: Path, target: Path) -> None:
@@ -260,9 +264,6 @@ def replace_directory(source: Path, target: Path) -> None:
     Windows refuses to rename a directory while any file under it is open, so a delete
     racing a write into it briefly gets ``PermissionError``; POSIX renames at once.
     """
-    if IS_WINDOWS:
-        from omnigent.windows_file_locks import replace_with_retry
+    from omnigent.windows_file_locks import wrap_retry_on_sharing_violation
 
-        replace_with_retry(str(source), target)
-    else:
-        os.replace(source, target)
+    wrap_retry_on_sharing_violation(_replace)(source, target)
