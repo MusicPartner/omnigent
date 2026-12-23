@@ -43,7 +43,7 @@ _SEAMS: dict[str, Counter[str]] = {
         }
     ),
     # The Claude terminal holds ``idle`` until the transcript shows the turn ended.
-    "runner/resource_registry.py": Counter({"omnigent._fork.windows_claude_bridge": 2}),
+    "runner/resource_registry.py": Counter({"omnigent._fork.claude_native_turn_end": 2}),
     "server/routes/hosts.py": Counter({"omnigent._fork.host_routes": 1}),
     # The opt-in ``families`` query parameter of the host MCP and plugin inventory routes.
     "server/routes/mcp_servers.py": Counter({"omnigent._fork.host_inventory": 1}),
