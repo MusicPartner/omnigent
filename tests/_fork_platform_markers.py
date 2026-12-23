@@ -17,7 +17,7 @@ import sys
 import time
 import types
 from collections.abc import Generator, Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 import pytest
@@ -2219,6 +2219,50 @@ def _linux_os_for_copy_on_write_tests(
         return
     monkeypatch.setattr("omnigent.inner.bwrap_sandbox.os", _PosixOsView())
     monkeypatch.setattr("omnigent.sandbox.copy_on_write.os", _LinuxKeeperOsView())
+
+
+# tests/inner git SSH: the broker needs a Unix sandbox backend, and its identity files are POSIX
+# host paths, which the parser tests build from tmp_path.
+_GIT_SSH = "tests/inner/test_git_ssh.py::"
+_GIT_SSH_PARSER_TESTS = frozenset(
+    f"{_GIT_SSH}{name}"
+    for name in (
+        "test_git_ssh_parser_accepts_exact_dns_binding",
+        "test_git_ssh_parser_rejects_unsafe_binding",
+        "test_git_ssh_loopback_requires_exact_local_grant",
+    )
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_GIT_SSH}{name}", "posix_only", "needs the Unix Git SSH broker")
+        for name in (
+            "test_git_ssh_transfer_limit_reports_denial",
+            "test_git_ssh_broker_fetch_and_denials",
+            "test_git_ssh_broker_push_requires_write_binding",
+            "test_git_ssh_broker_uses_dns_name_and_pinned_address",
+            "test_git_ssh_broker_rejects_wrong_host_key",
+            "test_git_ssh_revocation_terminates_active_connection",
+            "test_git_ssh_socket_requires_its_own_capability",
+            "test_git_ssh_stop_closes_idle_handshake",
+            "test_git_ssh_stop_revokes_socket_during_stalled_dns",
+        )
+    ),
+    MarkerEntry(
+        f"{_GIT_SSH}test_git_ssh_empty_programmatic_bindings_fail_loudly",
+        "posix_only",
+        "Windows refuses the broker before it looks at the bindings (test_git_ssh_fork.py)",
+    ),
+)
+
+
+@pytest.fixture(autouse=True)
+def _posix_identity_paths_for_git_ssh_parser_tests(request: pytest.FixtureRequest) -> None:
+    """Build the upstream parser tests' credential paths as POSIX paths on Windows."""
+    if os.name != "nt" or _base_nodeid(request) not in _GIT_SSH_PARSER_TESTS:
+        return
+    # Set before pytest fills the test's arguments, which then keeps this value.
+    request.node.funcargs["tmp_path"] = PurePosixPath("/sandbox")
 
 
 # tests/inner ACP executor: test_acp_executor_windows.py has the fork's versions of these.
