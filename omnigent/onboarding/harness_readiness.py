@@ -955,15 +955,6 @@ def native_harness_terminal_supported(canonical: str) -> bool:
     )
 
 
-def _harness_readiness_cache_key(canonical: str) -> tuple[str, ...]:
-    """Keep Windows-native readiness separate and sensitive to psmux presence."""
-    if IS_WINDOWS and canonical in NATIVE_HARNESSES:
-        return ("harness", canonical, "psmux", str(native_terminal_supported()))
-    if _is_codex_family_harness(canonical):
-        return ("codex",)
-    return ("harness", canonical)
-
-
 def _installer_only_availability(install_key: str) -> HarnessAvailability:
     """Return availability for a binary-gated harness without login commands.
 
@@ -1197,7 +1188,13 @@ def configured_harness_map() -> dict[str, HarnessAvailability]:
     cache_key_by_spelling: dict[str, tuple[str, ...]] = {}
     for spelling in spellings:
         canonical = _canonical_harness(spelling)
-        cache_key = _harness_readiness_cache_key(canonical)
+        # A Windows-native spelling that cannot run must not share plain Codex's entry.
+        if _is_codex_family_harness(canonical) and not (
+            canonical in NATIVE_HARNESSES and not native_harness_terminal_supported(canonical)
+        ):
+            cache_key: tuple[str, ...] = ("codex",)
+        else:
+            cache_key = ("harness", canonical)
         canonical_by_cache_key.setdefault(cache_key, canonical)
         cache_key_by_spelling[spelling] = cache_key
 

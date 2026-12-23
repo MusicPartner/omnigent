@@ -3,6 +3,7 @@
 import pytest
 
 from omnigent.harness_aliases import NATIVE_HARNESSES
+from omnigent.harness_availability import CODEX_CANONICAL_HARNESSES
 from omnigent.onboarding import harness_readiness as readiness
 from omnigent.terminals import psmux
 
@@ -50,23 +51,29 @@ def test_psmux_presence_does_not_bypass_auth_or_binary_failures(reason, monkeypa
     assert readiness._harness_availability("claude-native") == reason
 
 
-def test_windows_codex_cache_key_changes_with_psmux_without_sharing_plain_codex(monkeypatch):
-    monkeypatch.setattr(readiness, "IS_WINDOWS", True)
-    monkeypatch.setattr(readiness, "native_terminal_supported", lambda: False)
-    absent = readiness._harness_readiness_cache_key("codex-native")
-    plain = readiness._harness_readiness_cache_key("codex")
-    monkeypatch.setattr(readiness, "native_terminal_supported", lambda: True)
-    present = readiness._harness_readiness_cache_key("codex-native")
-    assert absent != present
-    assert absent != plain != present
-    assert plain == ("codex",)
+@pytest.mark.parametrize(
+    "windows,present,native_ready",
+    [(True, True, True), (True, False, False), (False, True, True)],
+)
+def test_codex_spellings_probe_the_program_once(windows, present, native_ready, monkeypatch):
+    import omnigent.harnesses.codex_native.main as codex
 
+    probes = []
+    monkeypatch.setattr(readiness, "IS_WINDOWS", windows)
+    monkeypatch.setattr(readiness, "native_terminal_supported", lambda: present)
+    monkeypatch.setattr(codex, "_codex_auth_unavailable_reason", lambda: probes.append(1))
+    original = readiness._harness_availability
+    monkeypatch.setattr(
+        readiness,
+        "_harness_availability",
+        lambda canonical: original(canonical) if canonical in CODEX_CANONICAL_HARNESSES else True,
+    )
 
-def test_posix_codex_cache_key_keeps_release_family_sharing(monkeypatch):
-    monkeypatch.setattr(readiness, "IS_WINDOWS", False)
-    monkeypatch.setattr(readiness, "native_terminal_supported", lambda: True)
-    assert readiness._harness_readiness_cache_key("codex-native") == ("codex",)
-    assert readiness._harness_readiness_cache_key("codex") == ("codex",)
+    result = readiness.configured_harness_map()
+
+    assert len(probes) == 1
+    assert result["codex"] is True
+    assert result["codex-native"] is result["native-codex"] is native_ready
 
 
 def test_readiness_refresh_observes_psmux_install_without_restart(monkeypatch):
