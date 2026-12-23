@@ -350,9 +350,10 @@ def test_read_only_os_denies_apply_patch_through_a_shell(command: str) -> None:
     assert _result(read_only_os()(_event("Bash", command), {})) == "DENY"
 
 
-def test_deeply_nested_brackets_are_read_in_linear_time() -> None:
+@pytest.mark.parametrize("text", ["a;(" * 16_000, "]" * 100_000], ids=["nested", "closing"])
+def test_repeated_brackets_are_read_in_linear_time(text: str) -> None:
     start = time.perf_counter()
-    analyze_command("a;(" * 16_000, powershell=True)
+    analyze_command(text, powershell=True)
     assert (
         time.perf_counter() - start < 15
     )  # half a minute when each statement counts its brackets

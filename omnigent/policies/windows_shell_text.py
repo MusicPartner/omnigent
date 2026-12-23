@@ -280,8 +280,8 @@ def exact_powershell(text: str, *, unescape: bool = True) -> tuple[str, list[str
             index = label.end()
         elif place in ("between", "ended") and token[0] == "]":  # a token of its own
             begin("ended")
-            out.append("]")
-            index = start + 1
+            index = start + len(token) - len(token.lstrip("]"))
+            out.append(text[start:index])
         else:
             if place == "ended" and token[0] in ".:[":
                 begin("value")
