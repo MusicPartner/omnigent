@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import json
 import logging
+from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -22,6 +24,7 @@ from omnigent.harnesses.codex_native.app_server import (
     native_codex_launch_pins_model_provider,
 )
 from omnigent.inference_config import HarnessInferenceBinding
+from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -31,6 +34,13 @@ from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     CODEX_PROVIDER_ID,
     DeliveredConnection,
+)
+from omnigent.runtime import launch_contributions as lc
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
 )
 
 _GATEWAY = "https://gateway.example.com/v1"
@@ -44,6 +54,14 @@ _MODELS = (
 def _labels(project: str, managed: str | None = None) -> dict[str, str]:
     labels = {PROJECT_CONNECTION_LABEL_KEY: project, "team": "a"}
     return labels if managed is None else {**labels, MANAGED_CONNECTION_LABEL_KEY: managed}
+
+
+async def _terminal(
+    launch: ClaudeLaunchPlan, bridge_dir: Path, unset: Iterable[str] = ()
+) -> tuple[dict[str, str], list[str]]:
+    """The environment and the removals of a terminal upstream built with *unset*."""
+    spec = await launch.terminal(TerminalEnvSpec(env_unset=list(unset)), bridge_dir)
+    return spec.env, spec.env_unset
 
 
 def _empty_settings(tmp_path: Path) -> Path:
@@ -106,8 +124,7 @@ async def test_an_unrouted_claude_launch_keeps_upstreams_values(fetched: list[st
     launch = ClaudeLaunchPlan("conv_1", {"team": "a"})
 
     assert await launch.launch_model("opus", "picked") == "opus"
-    assert launch.env_unset(["CLAUDECODE"]) == ["CLAUDECODE"]
-    assert await launch.terminal_env(Path("unused")) == {}
+    assert await _terminal(launch, Path("unused"), ["CLAUDECODE"]) == ({}, ["CLAUDECODE"])
     assert fetched == []
     assert launch.pin_settings(["--settings", "unread.json"]) == ["--settings", "unread.json"]
 
@@ -131,11 +148,10 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
         assert await launch.launch_model("opus", requested) == expected
     assert fetched == ["conn-1"] * 4
     launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
-    env = await launch.terminal_env(tmp_path)
+    env, unset = await _terminal(launch, tmp_path, ["CLAUDECODE"])
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "config")
     assert env["ANTHROPIC_AUTH_TOKEN"] == "key-1"
     assert env["ANTHROPIC_BASE_URL"] == _GATEWAY
-    unset = launch.env_unset(["CLAUDECODE"])
     assert unset[0] == "CLAUDECODE"
     # Ambient credentials go; the variables the connection sets itself stay.
     assert "CLAUDE_CODE_OAUTH_TOKEN" in unset
@@ -158,11 +174,10 @@ async def test_the_hosts_own_provider_supplies_no_credential_to_a_managed_launch
     launch.pin_settings(augmented)
     provider = SimpleNamespace(api_key_helper="printf %s host-key", subscription_auth=False)
     host_unset = list(native_claude_auth_env_unset(provider))  # type: ignore[arg-type]
-    env = await launch.terminal_env(bridge_dir)
+    env, unset = await _terminal(launch, bridge_dir, host_unset)
 
     assert "host-key" not in Path(settings).read_text(encoding="utf-8")
     assert "ANTHROPIC_AUTH_TOKEN" in host_unset
-    unset = launch.env_unset(host_unset)
     assert env.get("ANTHROPIC_AUTH_TOKEN") == token
     assert ("ANTHROPIC_AUTH_TOKEN" in unset) is (token is None)
     assert not set(unset) & env.keys()
@@ -217,7 +232,7 @@ async def test_a_routed_launch_without_the_pin_gets_no_terminal_env(fetched: lis
     await launch.launch_model(None, None)
 
     with pytest.raises(RuntimeError, match="pin_settings"):
-        await launch.terminal_env(Path("unused"))
+        await _terminal(launch, Path("unused"))
 
 
 async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settings(
@@ -312,9 +327,8 @@ async def test_a_subscription_claude_launch_keeps_the_hosts_login(
     await launch.launch_model(None, None)
     launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
 
-    env = await launch.terminal_env(tmp_path)
+    env, unset = await _terminal(launch, tmp_path)
     assert "CLAUDE_CONFIG_DIR" not in env and "ANTHROPIC_AUTH_TOKEN" not in env
-    unset = launch.env_unset([])
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in unset and "ANTHROPIC_API_KEY" in unset
 
 
@@ -390,11 +404,48 @@ def test_a_managed_launch_is_bound_to_its_connection_without_an_allowlist(
         assert plan("conv_1", labels).binding(None) is None
 
 
-async def test_a_launch_plan_never_prints_the_key(fetched: list[str]) -> None:
-    launch = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
-    await launch.launch_model(None, None)
+@pytest.fixture
+def seen(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Every request, contribution and plan of the launches a test composes."""
+    items: list[object] = []
 
-    assert "key-1" not in f"{launch!r}{launch}"
+    def spied(contributor: LaunchContributor) -> LaunchContributor:
+        def contribute(request: LaunchRequest) -> LaunchContribution | None:
+            items.append(request)
+            items.append(contribution := contributor.contribute(request))
+            return contribution
+
+        return dataclasses.replace(contributor, contribute=contribute)
+
+    contributors = tuple(spied(contributor) for contributor in lc.launch_contributors())
+    monkeypatch.setattr(lc, "launch_contributors", lambda: contributors)
+    return items
+
+
+async def test_a_native_launch_request_carries_its_session_and_no_part_prints_the_key(
+    fetched: list[str], tmp_path: Path, seen: list[object]
+) -> None:
+    claude = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
+    await claude.launch_model(None, None)
+    claude.pin_settings(["--settings", str(_empty_settings(tmp_path))])
+    codex = CodexLaunchPlan("conv_1", _labels("codex", "conn-1"))
+    await codex.config_overrides(None)
+    server = SimpleNamespace(env={})
+
+    env, _ = await _terminal(claude, tmp_path)
+    codex.apply_env(server)
+
+    assert (env["ANTHROPIC_AUTH_TOKEN"], server.env[CODEX_KEY_ENV]) == ("key-1", "key-1")
+    requests = [item for item in seen if isinstance(item, LaunchRequest)]
+    assert [(item.stage, item.harness, item.session_id) for item in requests] == [
+        (LaunchStage.NATIVE_SESSION, "claude-native", "conv_1"),
+        (LaunchStage.NATIVE_SESSION, "codex-native", "conv_1"),
+    ]
+    for request, plan in zip(requests, (claude, codex), strict=True):
+        assert request.labels == _labels(plan.family, "conn-1")
+        assert request.route is not None and request.route.family == plan.family
+    composed = [plan._compose({}) for plan in (claude, codex)]
+    assert "key-1" not in repr([claude, codex, seen, composed])
 
 
 async def test_a_codex_clone_is_restamped_only_for_a_managed_connection(

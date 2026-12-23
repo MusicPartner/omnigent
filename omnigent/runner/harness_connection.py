@@ -1,14 +1,18 @@
-"""Deliver a project's managed connection to an SDK harness (fork feature).
+"""Deliver a project's managed connection to a harness (fork feature).
 
 A Copilot SDK, Copilot CLI, Claude SDK or Codex SDK session whose project binds a
 managed connection carries the routing labels the server sets at create
 (``omnigent.project_connection`` and ``omnigent.managed_connection``). At session
 init the connection's route source (:func:`prepare_route`) fetches the connection's key
-from the credential broker (as the native Claude and Codex launches do); the runtime keeps
-the route with the session. Every harness spawn for the session, including a respawn after
-a model change, then adds the handoff to the harness environment: the route itself for
-Copilot (``omnigent.inner.copilot_provider``), the connection's Claude or Codex environment
-for the SDK harnesses (``omnigent.inner.sdk_connection_handoff``).
+from the credential broker; the runtime keeps the route with the session. Every harness spawn
+for the session, including a respawn after a model change, then adds the handoff to the
+harness environment: the route itself for Copilot (``omnigent.inner.copilot_provider``), the
+connection's Claude or Codex environment for the SDK harnesses
+(``omnigent.inner.sdk_connection_handoff``).
+
+A native Claude or Codex launch (``omnigent._fork.project_connection_native``) prepares the
+same route itself, each time it starts, and gets its environment from
+:func:`native_contribution`.
 
 Upstream's provider variables cannot carry the Claude and Codex handoff: they turn a
 literal key into a shell command on the CLI's arguments, and hold neither the reporting
@@ -40,6 +44,7 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
+    ambient_credentials_to_strip,
     split_routing_label,
 )
 from omnigent.runner.managed_connection_delivery import (
@@ -357,3 +362,26 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         # Also empty: only a value that is present counts as a changed model and starts a worker.
         env[model_env] = model or ""
     return LaunchContribution(env=env, env_unset=frozenset({*NETWORK_REDIRECT_ENV, *env}))
+
+
+def native_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    """The environment of a routed native launch; ``None`` when unrouted.
+
+    The family's ambient credentials go, and a managed connection's gateway and key take
+    their place. A connection on the person's own login keeps the login's token variable.
+
+    :raises ProjectConnectionError: When a managed connection has no key.
+    """
+    labels = request.labels or {}
+    project = labels.get(PROJECT_CONNECTION_LABEL_KEY)
+    connection_id = labels.get(MANAGED_CONNECTION_LABEL_KEY)
+    if not project and not connection_id:
+        return None
+    env: dict[str, str] = {}
+    unset = set(ambient_credentials_to_strip(project))
+    if connection_id:
+        delivered = delivered_connection(request.route, connection_id)
+        env = claude_env(delivered) if request.harness == "claude-native" else codex_env(delivered)
+        if delivered.subscription:
+            unset.discard("CLAUDE_CODE_OAUTH_TOKEN")
+    return LaunchContribution(env=env, env_unset=frozenset(unset))

@@ -120,7 +120,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
     process, native = LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH
     assert [(item.id, item.order, item.stages) for item in launch_contributors()] == [
         ("copilot-permission-mode", 100, {spawn}),
-        ("managed-connection", 200, {spawn}),
+        ("managed-connection", 200, {spawn, LaunchStage.NATIVE_SESSION}),
         ("copilot-cli-route", 250, {process}),
         ("privacy", 300, {spawn, process, native}),
         ("claude-usage", 350, {spawn}),
