@@ -44,6 +44,7 @@ WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
 
 _MAX_NESTING = 4
 _MOST_BRACKETS = 100  # open at the same time in a substitution
+_MOST_REPEATED = 200_000  # characters of values and ``-exec`` clauses, over all their uses
 _POWERSHELL_ESCAPE = "`"
 _CMD_ESCAPE = "^"
 _UNQUOTED_BREAKS = ";|&\n(){}"
@@ -361,6 +362,19 @@ class ShellAnalysis:
     # are read last, so that nothing they add changes what the text itself is read as.
     nested: list[_NestedShell] = field(default_factory=list)
     seen: set[tuple[bool, bool, bool, tuple[str, ...]]] = field(default_factory=set)
+    # Texts of nested shells that were read with the literals known now, and how.
+    read: set[tuple[str, int, bool | None, bool, bool, str]] = field(default_factory=set)
+    repeated: list[int] = field(default_factory=lambda: [0])  # see :meth:`may_repeat`
+
+    def may_repeat(self, value: str | Sequence[str]) -> bool:
+        """Count a text that is read at each of its uses; ask when they are too much together."""
+        reason = "the command repeats too much text"
+        if self.repeated[0] <= _MOST_REPEATED:
+            self.repeated[0] += len(value) if isinstance(value, str) else sum(map(len, value))
+            return True
+        if reason not in self.unanalysable:
+            self.unanalysable.append(reason)
+        return False
 
 
 def analyze_command(
@@ -1098,6 +1112,7 @@ def _remember_literals(tokens: list[str], analysis: ShellAnalysis) -> None:
         found = value if _LITERAL_VALUE.match(value) else None
         if len(values) <= _MOST_VALUES and found not in values:
             values.append(found)
+            analysis.read.clear()
 
 
 def _with_literal_head(
@@ -1110,13 +1125,15 @@ def _with_literal_head(
     name, rest = match["braced"] or match["plain"], tokens[0][match.end() :]
     if literals is not None:
         value = literals.get(name.lower())
-        return [[value + rest, *tokens[1:]]] if isinstance(value, str) else []
+        if not isinstance(value, str) or not analysis.may_repeat(value):
+            return []
+        return [[value + rest, *tokens[1:]]]
     values = analysis.literals.get(name, [])
     if len(values) > _MOST_VALUES:
         analysis.unanalysable.append(f"{tokens[0]} has too many different values")
     readings: list[list[str]] = []
     for value in values:
-        if value is not None:
+        if value is not None and analysis.may_repeat([value, *tokens]):
             readings.append([value + rest, *tokens[1:]])
             if not rest and len(words := value.split()) > 1:  # Bash splits it, unless quoted
                 readings.append([*words, *tokens[1:]])
@@ -1392,7 +1409,9 @@ def _map_statement(
         if name == "eval" and not powershell and arguments:
             inner_text = " ".join(arguments)
             _analyze_text(inner_text, _POWERSHELL_ESCAPE, analysis, depth + 1, emit_all=False)
-            for text in _variable_texts(inner_text, analysis, literals):
+            for text in _unread(
+                _variable_texts(inner_text, analysis, literals), name, analysis, depth
+            ):
                 _emit_posix_command(text, analysis, depth + 1)
 
 
@@ -1411,7 +1430,7 @@ def _expand_arguments(
         if isinstance(argument, _Splat) or variable:
             key = (variable["braced"] or variable["plain"]) if variable else argument[1:]
             value = literals.get(key.lower())
-            if value is not None:
+            if value is not None and analysis.may_repeat(value):
                 expanded.extend((value,) if isinstance(value, str) else value)
                 as_text = as_text or variable is not None
                 continue
@@ -1481,7 +1500,7 @@ def _find_deletes(arguments: list[str], analysis: ShellAnalysis, depth: int) -> 
             clause = arguments[index + 1 :]
             if _command_name(clause[0]) in _DELETE_COMMANDS:
                 return True
-            if depth < _MAX_NESTING:
+            if depth < _MAX_NESTING and analysis.may_repeat(clause):
                 _map_statement(clause, analysis, depth + 1, False)
     return False
 
@@ -1529,6 +1548,8 @@ def _map_remove(
                 if match
                 else target
             )
+            if match and not analysis.may_repeat(value):
+                value = target
             resolved.extend((value,) if isinstance(value, str) else value)
         targets = resolved
     variables = [
@@ -1539,7 +1560,8 @@ def _map_remove(
     ]
     if variables:
         # A variable target (``$_``, ``$path``) is unknown: recursive deletes stay risky.
-        targets = [t for t in targets if t not in variables]
+        unknown = set(variables)
+        targets = [t for t in targets if t not in unknown]
         if not recursive and not targets:
             analysis.unanalysable.append(f"{name} deletes the target held in {variables[0]}")
     converted = [to_posix_path(target) for target in targets]
@@ -1619,19 +1641,35 @@ def _convert_git_paths(arguments: list[str], analysis: ShellAnalysis) -> list[st
     return converted
 
 
+def _unread(texts: list[str], shell: str, analysis: ShellAnalysis, depth: int) -> list[str]:
+    """Return the texts that were not read as *shell* reads them, so that each is read once."""
+    unread: list[str] = []
+    for text in texts:
+        way = (shell, depth, analysis.exact, analysis.other_writer, analysis.embedded, text)
+        if way in analysis.read:
+            analysis.commands.append(":")  # so that a pipe into it is no pipe into a bare shell
+        else:
+            analysis.read.add(way)
+            unread.append(text)
+    return unread
+
+
 def _command_texts(
     tokens: list[str],
+    shell: str,
     analysis: ShellAnalysis,
+    depth: int,
     literals: _PowerShellLiterals | None,
-    *,
-    for_powershell: bool = False,
 ) -> list[str]:
     """Rebuild a command line from tokens; a single token is a full command, or a variable's."""
     if len(tokens) > 1:
         return [subprocess.list2cmdline(tokens)]
-    values = _variable_texts(tokens[0], analysis, literals, for_powershell=for_powershell)
+    values = _variable_texts(tokens[0], analysis, literals, for_powershell=shell == "pwsh")
+    if not values:
+        return [tokens[0]]
     # PowerShell writes out a value it knows, so no shell reads the variable itself.
-    return values if values and literals is not None else [tokens[0], *values]
+    texts = values if literals is not None else [tokens[0], *values]
+    return _unread(texts, shell, analysis, depth)
 
 
 def _map_cmd(
@@ -1646,7 +1684,7 @@ def _map_cmd(
         if flag and not (doubled and token.startswith("//")):
             glued = token[flag.end() :]
             inner = ([glued] if glued else []) + arguments[index + 1 :]
-            for text in _command_texts(inner, analysis, literals) if inner else ():
+            for text in _command_texts(inner, "cmd", analysis, depth, literals) if inner else ():
                 _analyze_text(text, _CMD_ESCAPE, analysis, depth + 1)
             if not token.startswith("//"):
                 return
@@ -1672,7 +1710,7 @@ def _map_powershell_host(
         index += 1
         if body is None:
             inner = arguments[index - 1 :]
-            for text in _command_texts(inner, analysis, literals, for_powershell=True):
+            for text in _command_texts(inner, "pwsh", analysis, depth, literals):
                 _analyze_text(text, _POWERSHELL_ESCAPE, analysis, depth + 1)
             return
         if body in {"workingdirectory", "wd"}:
@@ -1686,7 +1724,7 @@ def _map_powershell_host(
             if not inner or inner == ["-"]:
                 analysis.unanalysable.append("the command is read from stdin")
             else:
-                for text in _command_texts(inner, analysis, literals, for_powershell=True):
+                for text in _command_texts(inner, "pwsh", analysis, depth, literals):
                     _analyze_text(text, _POWERSHELL_ESCAPE, analysis, depth + 1)
             return
         elif body == "ec" or "encodedcommand".startswith(body):
@@ -1739,7 +1777,8 @@ def _map_shell_interpreter(
     if body is not None and not syntax_only:  # else a script operand or ``-n``: nothing runs
         for index, token in enumerate(arguments[:-1]):
             if _SHELL_C_FLAG.fullmatch(token):
-                for text in _command_texts(arguments[index + 1 : index + 2], analysis, literals):
+                inner = arguments[index + 1 : index + 2]
+                for text in _command_texts(inner, "sh", analysis, depth, literals):
                     _add_variable_arguments(text, analysis)
                     _emit_posix_command(text, analysis, depth + 1)
                 return

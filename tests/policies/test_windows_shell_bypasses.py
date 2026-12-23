@@ -377,6 +377,39 @@ def test_a_long_repeated_text_is_read_in_linear_time(powershell: bool, text: str
     assert time.perf_counter() - start < 15  # each took far longer when read in quadratic time
 
 
+_LONG = "ab; " * 12_000
+
+
+@pytest.mark.parametrize(
+    ("powershell", "text", "asks"),
+    [
+        # The same text is read once.
+        pytest.param(False, f"a='{_LONG}'; " + 'bash -c "$a";' * 4000, False, id="bash -c"),
+        pytest.param(True, f"$a='{_LONG}'; " + "cmd /c $a;" * 5000, False, id="cmd /c"),
+        pytest.param(False, f"a='{_LONG}'; " + "$a x;" * 10_000, True, id="command"),
+        pytest.param(True, "$a='b'" + ",'b'" * 12_000 + "; git" + " $a" * 16_000, True, id="git"),
+        pytest.param(True, "$a='b'" + ",'b'" * 12_000 + "; rm" + " $a" * 16_000, True, id="rm"),
+        pytest.param(False, "find . -exec " * 7600 + "ls", True, id="find -exec"),
+    ],
+)
+def test_a_text_that_is_used_many_times_is_read_in_time_or_asked_about(
+    powershell: bool, text: str, asks: bool
+) -> None:
+    start = time.perf_counter()
+    reasons = analyze_command(text, powershell=powershell).unanalysable
+    assert time.perf_counter() - start < 15
+    assert ("the command repeats too much text" in reasons) is asks
+
+
+def test_a_repeated_text_keeps_the_decision_of_its_first_reading() -> None:
+    push = "echo a; " * 300 + "git push --force"
+    assert _decisions(f"a='{push}'; " + 'bash -c "$a";' * 300, "Bash")["push"] == "DENY"
+    push = "git push --force origin" + " a" * 1000
+    assert _decisions(f"a='{push}'; " + "$a x;" * 300, "Bash")["push"] == "DENY"
+    # A repeated text is no reason to ask about the shell that a pipe feeds.
+    assert _decisions('a=\'dir\'; x | cmd //c "$a"; y | cmd //c "$a"', "Bash")["push"] == "ALLOW"
+
+
 @pytest.mark.parametrize(
     ("levels", "command", "expected"),
     [
