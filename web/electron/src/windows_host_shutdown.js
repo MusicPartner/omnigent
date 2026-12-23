@@ -97,7 +97,43 @@ function ownedHostStops(stopHost = stopOwnedHost) {
       stop.then(forget, forget);
       return stop;
     },
+    errorText,
+    quit,
   };
+}
+
+/** What a rejected stop says, for the failed connect's result. */
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Quit on Windows: await every host stop, forget the hosts, stop the server this app started,
+ * then report all that failed. A failed stop does not keep the others from running.
+ *
+ * @param {Promise<void>[]} exits
+ * @param {{ clear: () => void }[]} owned The manager's records of its hosts.
+ * @param {(() => Promise<{ ok: boolean }>) | null} stopServer
+ * @param {{ error: (error: Error) => void }} log
+ */
+async function quit(exits, owned, stopServer, log) {
+  const results = await Promise.allSettled(exits);
+  for (const record of owned) record.clear();
+  const failures = results
+    .filter((result) => result.status === "rejected")
+    .map((result) => result.reason);
+  if (stopServer) {
+    try {
+      if (!(await stopServer()).ok) failures.push(new Error("Local server shutdown failed"));
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) {
+    const error = new AggregateError(failures, "Desktop shutdown failed");
+    log.error(error);
+    throw error;
+  }
 }
 
 module.exports = { stopOwnedHost, ownedHostStops };

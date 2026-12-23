@@ -8,6 +8,57 @@ const { createRequire } = require("node:module");
 const cli = require("../src/omnigent_cli");
 const { ownedHostStops } = require("../src/windows_host_shutdown");
 
+const { errorText, quit } = ownedHostStops();
+
+it("words a rejected stop by its message", () => {
+  assert.equal(errorText(new Error("did not exit")), "did not exit");
+  assert.equal(errorText("refused"), "refused");
+});
+
+const stopped = async () => ({ ok: true });
+for (const { name, exit, stopServer, failures } of [
+  { name: "everything stops", stopServer: stopped, failures: [] },
+  { name: "no server was started", stopServer: null, failures: [] },
+  { name: "a host does not exit", exit: "stuck", stopServer: stopped, failures: ["stuck"] },
+  {
+    name: "the server refuses to stop",
+    stopServer: async () => ({ ok: false }),
+    failures: ["Local server shutdown failed"],
+  },
+  {
+    name: "both stops fail",
+    exit: "stuck",
+    stopServer: async () => {
+      throw new Error("no CLI");
+    },
+    failures: ["stuck", "no CLI"],
+  },
+]) {
+  it(`at quit, forgets the hosts and reports failures when ${name}`, async () => {
+    const hosts = new Set([{}]);
+    const logged = [];
+    const done = quit(
+      [exit ? Promise.reject(new Error(exit)) : Promise.resolve()],
+      [hosts],
+      stopServer,
+      { error: (error) => logged.push(error) },
+    );
+    if (failures.length) {
+      await assert.rejects(done, (error) => {
+        assert.deepEqual(
+          error.errors.map((failure) => failure.message),
+          failures,
+        );
+        return error === logged[0];
+      });
+    } else {
+      await done;
+      assert.equal(logged.length, 0);
+    }
+    assert.equal(hosts.size, 0);
+  });
+}
+
 function helperFixture(execute, { shortTimeout = false } = {}) {
   const calls = [];
   const errors = [];
