@@ -5815,6 +5815,26 @@ def _upstream_flag_maps_without_unlisted_fork_flags(
     monkeypatch.setattr(ForkServer, "add_frontend_features", add_frontend_features)
 
 
+# The upstream sign-in test reports a far-future code expiry and expects it back; the fork ends
+# a sign-in at the server's own deadline (test_host_harness_login_expiry.py asserts that).
+_LOGIN_EXPIRY_TEST = (
+    "tests/server/integration/test_hosts_install_harness.py::"
+    "test_codex_login_start_status_completion_and_logout"
+)
+
+
+@pytest.fixture(autouse=True)
+def _host_expiry_wins_in_the_upstream_login_test(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Move the server's sign-in deadline past that test's expiry."""
+    if _base_nodeid(request) != _LOGIN_EXPIRY_TEST:
+        return
+    from omnigent.server.routes import hosts
+
+    monkeypatch.setattr(hosts, "HARNESS_LOGIN_TIMEOUT_S", 10**10)
+
+
 # The upstream test that requires every workflow in ``.github/model-usage.json``.
 _WORKFLOW_INVENTORY_TEST = (
     "tests/scripts/test_ci_usage.py::"
