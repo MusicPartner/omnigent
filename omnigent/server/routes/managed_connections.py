@@ -33,6 +33,7 @@ from omnigent.managed_connections import (
 )
 from omnigent.project_connections import connections_enabled
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
+from omnigent.runner.routing import routing_host_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
 from omnigent.server.connection_session_sweep import (
     ConnectionChange,
@@ -256,7 +257,8 @@ def create_managed_connections_router(
             store=connections,
             connection_id=connection_id,
             session_id=session,
-            host_id=conversation.host_id,
+            # A sub-agent's host is its parent's.
+            host_id=await asyncio.to_thread(routing_host_id, conversation, sessions),
         )
         if payload is None:
             return {"connected": False}

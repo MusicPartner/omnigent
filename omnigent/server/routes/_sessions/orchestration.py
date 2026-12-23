@@ -15257,7 +15257,6 @@ async def _create_session_from_existing_agent(
         selected_harness=selected_harness,
         validated_launch_args=validated_launch_args,
         logger=_logger,
-        parent_project_id=getattr(_parent_for_routing, "project_id", None),
     )
 
     # Git worktree options (optional). Two modes on body.git:

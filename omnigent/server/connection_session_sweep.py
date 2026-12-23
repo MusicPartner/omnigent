@@ -32,6 +32,7 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     connections_from_config,
+    session_project_id,
     split_routing_label,
 )
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -143,7 +144,7 @@ def session_ids_on_connection(
 def sessions_on_connection(
     conversation_store: Any, connection_id: str, *, project_id: str | None = None
 ) -> list[Conversation]:
-    """Every session using *connection_id*, optionally only those filed under *project_id*."""
+    """Every session using *connection_id*, optionally only those of *project_id*."""
     found: list[Conversation] = []
     after: str | None = None
     while True:
@@ -153,18 +154,22 @@ def sessions_on_connection(
         found.extend(
             conversation
             for conversation in conversation_store.get_conversations(ids).values()
-            if project_id is None or conversation.project_id == project_id
+            if project_id is None
+            or session_project_id(conversation_store, conversation) == project_id
         )
         if len(ids) < _ID_PAGE:
             return found
         after = ids[-1]
 
 
-def _enforced(conversation: Conversation, project_store: Any, owner: str | None) -> bool:
+def _enforced(
+    conversation: Conversation, conversation_store: Any, project_store: Any, owner: str | None
+) -> bool:
     """Whether the session's project enforces the connection (true when unknown)."""
-    if project_store is None or not conversation.project_id:
+    project_id = session_project_id(conversation_store, conversation)
+    if project_store is None or not project_id:
         return True
-    project = project_store.get(conversation.project_id, user_id=owner)
+    project = project_store.get(project_id, user_id=owner)
     if project is None:
         return True
     family, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
@@ -265,7 +270,9 @@ async def apply_connection_change(
             and (
                 enforced
                 if enforced is not None
-                else await asyncio.to_thread(_enforced, conversation, project_store, owner)
+                else await asyncio.to_thread(
+                    _enforced, conversation, conversation_store, project_store, owner
+                )
             )
         )
         relabelled += moved

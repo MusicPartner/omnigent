@@ -887,29 +887,28 @@ class ManagedConnections:
         its project (not another project of the owner) binds the connection for
         the session's own harness family, the one its routing label names, and
         the connection, visible to the owner, still serves that family. An unfiled
-        child inherits its direct parent's project only on the same host and owner.
+        child inherits a parent's project only on the same host and owner.
         """
         if self.project_store is None or self.session_store is None:
             return None
         from omnigent.project_connections import (
             PROJECT_CONNECTION_LABEL_KEY,
             connections_from_config,
+            project_lineage,
             split_routing_label,
         )
+        from omnigent.runner.routing import routing_host_id
 
         conversation = self.session_store.get_conversation(session_id)
-        if conversation is None or conversation.host_id != host_id:
+        if conversation is None:
             return None
         if self.session_store.get_session_owner(session_id, owner_only=True) != user_id:
             return None
-        project_id = conversation.project_id
-        if project_id is None and (parent_id := conversation.parent_conversation_id):
-            parent = self.session_store.get_conversation(parent_id)
-            if parent is None or parent.host_id != host_id:
-                return None
-            if self.session_store.get_session_owner(parent_id, owner_only=True) != user_id:
-                return None
-            project_id = parent.project_id
+        lineage = project_lineage(self.session_store, conversation)
+        # A sub-agent has no host of its own: it runs on the one its parent is bound to.
+        if any(routing_host_id(session, self.session_store) != host_id for session in lineage):
+            return None
+        project_id = lineage[-1].project_id
         if not project_id:
             return None
         project = self.project_store.get(project_id, user_id=user_id)
