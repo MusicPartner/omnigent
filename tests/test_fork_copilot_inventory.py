@@ -43,12 +43,22 @@ class FakeProcess:
     until the listing kills its process tree."""
 
     pid = 4242
+    args = "copilot"
 
     def __init__(self, return_code: int, stdout: str, *, hangs: bool) -> None:
         self.returncode: int | None = return_code
         self.stdout = stdout
         self.hangs = hangs
         self.killed = False
+
+    def __enter__(self) -> FakeProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def poll(self) -> int | None:
+        return self.returncode
 
     def communicate(self, timeout: float | None = None) -> tuple[str, str]:
         if self.hangs and not self.killed:
@@ -93,7 +103,6 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[tuple[str, ...], Any]
         def kill_tree(process: FakeProcess) -> None:
             process.killed = True
 
-        monkeypatch.setattr(_proc, "terminate_tree", lambda _process, **_kw: None)
         monkeypatch.setattr(_proc, "kill_tree", kill_tree)
         return fake
 

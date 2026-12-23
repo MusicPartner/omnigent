@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Mapping
 from queue import Empty, Queue
 from typing import Any, cast
 
@@ -170,25 +169,17 @@ def _codex_account(
             rpc.close()
 
 
-def run_bounded_command(
+def _run_json_command(
     argv: list[str],
     *,
     deadline: float,
     cancel_event: threading.Event | None,
-    cwd: str | None = None,
-    env: Mapping[str, str] | None = None,
-) -> tuple[int, str] | None:
-    """Run *argv* until *deadline* and return ``(return code, stdout)``.
-
-    Returns ``None`` when the command cannot start, is cancelled or misses the deadline.
-    A command that misses it is stopped with its whole process tree, so a ``.cmd`` shim's
-    child cannot keep the pipes open and block the caller.
-    """
+) -> tuple[int, dict[str, Any] | None]:
     if cancel_event is not None and cancel_event.is_set():
-        return None
+        return 1, None
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        return None
+        return 1, None
     try:
         process = subprocess.Popen(
             argv,
@@ -197,13 +188,11 @@ def run_bounded_command(
             stderr=subprocess.PIPE,
             encoding="utf-8",
             errors="replace",
-            cwd=cwd,
-            env=env,
             **_proc.spawn_kwargs(),
         )
         _proc.remember_process_group(process)
     except OSError:
-        return None
+        return 1, None
     try:
         while True:
             if cancel_event is not None and cancel_event.is_set():
@@ -223,25 +212,12 @@ def run_bounded_command(
         except subprocess.TimeoutExpired:
             _proc.kill_tree(process)
             process.communicate()
-        return None
-    return process.returncode, stdout
-
-
-def _run_json_command(
-    argv: list[str],
-    *,
-    deadline: float,
-    cancel_event: threading.Event | None,
-) -> tuple[int, dict[str, Any] | None]:
-    result = run_bounded_command(argv, deadline=deadline, cancel_event=cancel_event)
-    if result is None:
         return 1, None
-    return_code, stdout = result
     try:
         payload = json.loads(stdout)
     except (json.JSONDecodeError, TypeError):
-        return return_code, None
-    return return_code, cast(dict[str, Any], payload) if isinstance(payload, dict) else None
+        return process.returncode, None
+    return process.returncode, cast(dict[str, Any], payload) if isinstance(payload, dict) else None
 
 
 def _claude_account(

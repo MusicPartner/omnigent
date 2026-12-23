@@ -18,6 +18,7 @@ import functools
 import json
 import logging
 import os
+import subprocess
 import tempfile
 import threading
 import time
@@ -96,29 +97,32 @@ def _run_listing(executable: str, *args: str) -> object:
     :raises CopilotListingError: The command missed its deadline or could not start,
         failed, or printed no JSON.
     """
-    from omnigent.onboarding.harness_accounts import run_bounded_command
+    from omnigent.inner import _proc
 
     command = f"`copilot {' '.join(args)}`"
-    deadline = time.monotonic() + COPILOT_LISTING_TIMEOUT_S
     # The CLI labels skills by where they sit relative to its working directory, so an
     # empty directory keeps every checkout's own entries out of the host's listing.
-    with tempfile.TemporaryDirectory(prefix="copilot-inventory-") as empty_dir:
-        result = run_bounded_command(
-            [executable, *args, "--json"],
-            deadline=deadline,
-            cancel_event=None,
-            cwd=empty_dir,
-            env=copilot_listing_env(),
-        )
-    if result is None:
+    # ``run_isolated`` stops the whole tree, so a ``copilot.cmd`` shim cannot outlive it.
+    try:
+        with tempfile.TemporaryDirectory(prefix="copilot-inventory-") as empty_dir:
+            result = _proc.run_isolated(
+                [executable, *args, "--json"],
+                timeout=COPILOT_LISTING_TIMEOUT_S,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                encoding="utf-8",
+                errors="replace",
+                cwd=empty_dir,
+                env=copilot_listing_env(),
+            )
+    except (OSError, subprocess.TimeoutExpired):
         raise CopilotListingError(
             f"{command} did not finish within {COPILOT_LISTING_TIMEOUT_S:g}s or could not run"
-        )
-    return_code, stdout = result
-    if return_code != 0:
-        raise CopilotListingError(f"{command} exited {return_code}")
+        ) from None
+    if result.returncode != 0:
+        raise CopilotListingError(f"{command} exited {result.returncode}")
     try:
-        return json.loads(stdout)
+        return json.loads(result.stdout)
     except ValueError:
         raise CopilotListingError(f"{command} returned unreadable output") from None
 
