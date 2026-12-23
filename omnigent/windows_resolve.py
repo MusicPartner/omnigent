@@ -201,6 +201,36 @@ def wrap_space_delete_tree(
     return delete_tree
 
 
+def wrap_list_owned_page(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Leave a space whose folder leads out of the store off its owner's page.
+
+    Its index entry stays, so the space is back once its folder is.
+    """
+
+    @functools.wraps(original)
+    def list_owned_page(
+        self: Any, owner_id: str, *, owner_registration: str | None = None, **page: Any
+    ) -> Any:
+        refused: set[str] = set()
+
+        def _read_metadata(space_id: str) -> Any:
+            try:
+                return self._read_metadata(space_id)
+            except module.InvalidInput:
+                refused.add(space_id)
+                # Read as this owner's: upstream drops the index entry of any other.
+                return module.Space(space_id, owner_id, "", 0.0, owner_registration)
+
+        store = copy.copy(self)
+        store._read_metadata = _read_metadata
+        # The index is still kept up by the store itself.
+        store._drop_empty_segment = self._drop_empty_segment
+        owned, cursor = original(store, owner_id, owner_registration=owner_registration, **page)
+        return [space for space in owned if space.id not in refused], cursor
+
+    return list_owned_page
+
+
 def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[..., int]:
     """Empty the trash through handles, with upstream's bound on the entries looked at.
 
