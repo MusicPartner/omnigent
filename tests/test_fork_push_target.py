@@ -66,7 +66,7 @@ _UNRESOLVED = (
 async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str) -> None:
     from functools import partial
 
-    from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
+    from omnigent.harnesses.codex_native.windows_hook_dialect import apply_platform_tool_names
     from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
     from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
     from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
@@ -111,7 +111,7 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
             request = hook_payload_to_evaluation_request("PreToolUse", payload)
             assert request
             if harness == "codex-native":
-                request = as_powershell_calls(request)
+                request = apply_platform_tool_names(request)
             data = request["event"]["data"]
         else:
             relay.reset_mock()

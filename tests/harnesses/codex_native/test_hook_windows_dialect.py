@@ -8,7 +8,7 @@ import pytest
 
 from omnigent import _platform
 from omnigent.harnesses.codex_native import hook
-from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
+from omnigent.harnesses.codex_native.windows_hook_dialect import apply_platform_tool_names
 from omnigent.native import shell as native_shell
 from omnigent.policies.builtins.orchestration import blast_radius
 
@@ -40,10 +40,10 @@ def test_a_request_without_a_tool_call_is_unchanged(
     monkeypatch: pytest.MonkeyPatch, request_body: object
 ) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", True)
-    assert as_powershell_calls(request_body) == request_body
+    assert apply_platform_tool_names(request_body) == request_body
     # A call the hook could not name keeps its shape.
     unnamed = {"event": {"data": {"name": None}, "request_data": "text"}}
-    assert as_powershell_calls(unnamed) == {
+    assert apply_platform_tool_names(unnamed) == {
         "event": {"data": {"name": None}, "request_data": "text"}
     }
 

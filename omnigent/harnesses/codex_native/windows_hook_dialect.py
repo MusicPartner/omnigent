@@ -19,7 +19,7 @@ _CALL_KEYS = ("data", "request_data")
 _Request = TypeVar("_Request")
 
 
-def as_powershell_calls(request: _Request) -> _Request:
+def apply_platform_tool_names(request: _Request) -> _Request:
     """
     Rename the tool calls of an evaluation request for the host's platform.
 
@@ -45,6 +45,6 @@ def wrap_evaluation_request(original: Callable[..., _Request]) -> Callable[..., 
     def hook_payload_to_evaluation_request(
         hook_event: str, payload: dict[str, object]
     ) -> _Request:
-        return as_powershell_calls(original(hook_event, payload))
+        return apply_platform_tool_names(original(hook_event, payload))
 
     return hook_payload_to_evaluation_request
