@@ -18,6 +18,7 @@ import httpx
 import pytest
 
 from omnigent._fork import project_connection_native
+from omnigent._fork.project_connection_native import ClaudeLaunchPlan, CodexLaunchPlan
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.claude_native import diagnostics
 from omnigent.harnesses.claude_native import main as claude_main
@@ -25,8 +26,10 @@ from omnigent.harnesses.codex_native import bridge as codex_bridge
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    ProjectConnectionError,
     ambient_credentials_to_strip,
 )
+from omnigent.runner.harness_connection import prepare_route, spawn_contribution
 from omnigent.runner.identity import RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
@@ -40,6 +43,8 @@ from omnigent.runner.session_init_protocol import (
     RunnerSessionInitEnvelope,
     RunnerSessionInitSnapshot,
 )
+from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage, route_request
+from tests._helpers.managed_route import routed_labels
 from tests.runner.test_fork_codex_managed_resume import _launch as launch_codex
 
 SERVER_URL = "http://server.example.com"
@@ -67,6 +72,8 @@ UNREACHABLE = (
     "The project's managed connection cannot be used: the server is unreachable (ConnectError). "
     "The project enforces it, so the session was not started on another credential."
 )
+NOT_FETCHED = "The project's managed connection was not fetched for this session; start it again."
+NO_SERVER = "The project's managed connection cannot be used: the runner has no server URL."
 
 
 def _key_missing(harness: str) -> str:
@@ -96,6 +103,7 @@ CASES = {
     "own-login": Case({**DELIVERED, "auth_mode": "subscription_passthrough"}),
     "key-missing": Case(KEY_MISSING),
     "server-unreachable": Case(httpx.ConnectError(f"refused {KEY}")),
+    "fetch-fails": Case(RuntimeError(f"sign-in answered {KEY}")),
     "no-server-address": Case(DELIVERED, server_url=None),
 }
 
@@ -278,8 +286,8 @@ CLAUDE = {
     ),
     "key-missing": (_key_missing("Claude"), {}, False),
     "server-unreachable": (UNREACHABLE, {}, False),
-    # The key is asked from the default local address.
-    "no-server-address": (None, CLAUDE_ON_THE_KEY, True),
+    "fetch-fails": (NOT_FETCHED, {}, False),
+    "no-server-address": (NO_SERVER, {}, False),
 }
 
 
@@ -308,8 +316,7 @@ async def test_a_native_claude_launch_per_kind_of_connection(
 
     assert (launched.refusal, launched.env, launched.isolated) == (refusal, env, isolated)
     _assert_key_is_private(launched, caplog, refused=refusal is not None)
-    default = "http://localhost:6767"
-    assert launched.asked == ([case.server_url or default] if case.routed else [])
+    assert launched.asked == ([case.server_url] if case.routed and case.server_url else [])
     pinned = launched.settings.get("ANTHROPIC_BASE_URL")
     assert pinned == (CLAUDE_GATEWAY if case.routed and refusal is None else None)
     if name != "own-login":  # that key only names the person; the settings file is private
@@ -335,6 +342,7 @@ CODEX: dict[str, tuple[str | None, dict[str, str | None], bool, str | None]] = {
     "own-login": (None, CODEX_ON_THE_KEY, False, CODEX_GATEWAY),
     "key-missing": (_key_missing("Codex"), {}, False, None),
     "server-unreachable": (UNREACHABLE, {}, False, None),
+    "fetch-fails": (NOT_FETCHED, {}, False, None),
     # Upstream's launch config refuses first, with or without a connection.
     "no-server-address": (
         "RUNNER_SERVER_URL must be set for runner-owned Codex terminals.",
@@ -366,3 +374,39 @@ async def test_a_native_codex_launch_per_kind_of_connection(
     assert (json.dumps(gateway) in provider) if gateway else not provider
     # The agent's own model reaches the connection as it is.
     assert ('model="gpt-5-default"' in launched.argv) is (gateway is not None)
+
+
+@pytest.mark.parametrize(
+    ("name", "refusal"),
+    [
+        ("server-unreachable", UNREACHABLE),
+        ("fetch-fails", NOT_FETCHED),
+        ("no-server-address", NO_SERVER),
+    ],
+)
+async def test_all_six_harnesses_refuse_with_the_same_text(
+    name: str, refusal: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch = _serve(CASES[name], monkeypatch, [])
+    monkeypatch.setattr(project_connection_native, "fetch_managed_connection", fetch)
+    for family, harness in (
+        ("copilot", "copilot"),
+        ("copilot", "acp"),
+        ("claude", "claude-sdk"),
+        ("codex", "codex"),
+    ):
+        labels = routed_labels(family, "conn-1")
+        route = await prepare_route(route_request("s1", harness, labels), fetch=fetch)
+        request = LaunchRequest(
+            LaunchStage.WORKER_SPAWN, harness, harness, "s1", {}, labels=labels, route=route
+        )
+        with pytest.raises(ProjectConnectionError) as refused:
+            spawn_contribution(request)
+        assert refused.value.message == refusal, harness
+
+    claude = ClaudeLaunchPlan("s1", routed_labels("claude", "conn-1"))
+    codex = CodexLaunchPlan("s1", routed_labels("codex", "conn-1"))
+    for launch in (claude.launch_model(None, None), codex.config_overrides(None)):
+        with pytest.raises(ProjectConnectionError) as refused:
+            await launch
+        assert refused.value.message == refusal

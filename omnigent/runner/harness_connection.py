@@ -167,8 +167,7 @@ async def prepare_route(
 ) -> PreparedRoute | None:
     """Fetch the key of a routed session's connection; never raises.
 
-    A failure is kept as the route's refusal and raised by :func:`spawn_contribution`
-    when the harness spawns. A native harness fetches its own key, so nothing here.
+    A native harness prepares its own route at each launch, so nothing here.
 
     :param request: The session's init labels and harness.
     :param fetch: The broker fetch (tests inject a fake).
@@ -176,7 +175,21 @@ async def prepare_route(
     routed = _routing(request.labels)
     if routed is None or not _runs_family(routed[0], request.harness, unknown=True):
         return None
-    family, connection_id = routed
+    return await prepare_connection(request, *routed, fetch=fetch)
+
+
+async def prepare_connection(
+    request: RouteRequest,
+    family: str,
+    connection_id: str,
+    *,
+    fetch: Callable[..., Awaitable[DeliveredConnection]],
+) -> PreparedRoute:
+    """The route over one connection, for every harness; never raises.
+
+    A failure is kept as the route's refusal, which :func:`delivered_connection` raises
+    when the harness starts.
+    """
     delivered, refusal, enforced = None, None, True
     try:
         if not request.server_url:
@@ -199,6 +212,25 @@ async def prepare_route(
             "managed connection for session %s failed: %s", request.session_id, type(exc).__name__
         )
     return connection_route(family, connection_id, delivered, refusal, enforced=enforced)
+
+
+def _managed(route: PreparedRoute | None, connection_id: str) -> _Managed:
+    """What *route* keeps of *connection_id*; refuses a route that is not this connection's."""
+    managed = route.detail if route is not None else None
+    if not isinstance(managed, _Managed) or managed.connection_id != connection_id:
+        raise ProjectConnectionError(_NOT_FETCHED)
+    return managed
+
+
+def delivered_connection(route: PreparedRoute | None, connection_id: str) -> DeliveredConnection:
+    """The connection *route* fetched.
+
+    :raises ProjectConnectionError: The route's refusal, or that nothing was fetched.
+    """
+    delivered = _managed(route, connection_id).delivered
+    if delivered is None:
+        raise ProjectConnectionError((route.refusal if route else None) or _NOT_FETCHED)
+    return delivered
 
 
 def _copilot_handoff(
@@ -291,16 +323,9 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     if routed is None or not _runs_family(routed[0], request.harness):
         return None
     family, connection_id = routed
-    route = request.route
-    managed = route.detail if route is not None else None
-    if (
-        route is None
-        or not isinstance(managed, _Managed)
-        or managed.connection_id != connection_id
-    ):
-        raise ProjectConnectionError(_NOT_FETCHED)
+    enforced = _managed(request.route, connection_id).enforced
     explicit = _explicit_choice(request)
-    if explicit is not None and not managed.enforced:
+    if explicit is not None and not enforced:
         if request.harness == "acp":
             raise _conflict(explicit, enforced=False)
         _logger.info(
@@ -309,8 +334,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             explicit,
         )
         return LaunchContribution(drops_route=True)
-    if managed.delivered is None:
-        raise ProjectConnectionError(route.refusal or _NOT_FETCHED)
+    delivered = delivered_connection(request.route, connection_id)
     if explicit is not None:
         raise _conflict(explicit, enforced=True)
     # Upstream's builder falls back to the default model of the host's own provider, which this
@@ -318,10 +342,11 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     model_env = model_env_keys()[request.harness]
     if family == "copilot":
         # Not from the environment: the host provider's alias has already replaced the name there.
-        handoff, model = _copilot_handoff(route, managed.delivered, request.chosen_model)
+        assert request.route is not None  # it delivered the connection
+        handoff, model = _copilot_handoff(request.route, delivered, request.chosen_model)
     else:
         requested = (request.env or {}).get(model_env) if request.chosen_model else None
-        handoff, model = _sdk_handoff(family, managed.delivered, requested)
+        handoff, model = _sdk_handoff(family, delivered, requested)
     env = {
         **{name: value for name, value in host_network_env().items() if value},
         # Empty rather than removed: a worker also inherits the runner's environment.
