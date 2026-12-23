@@ -802,13 +802,22 @@ def _read_text(
         if statement.called and powershell:
             tokens = ["&", *tokens]  # the call operator runs what follows
         if tokens and (powershell or not _remember_literal(tokens, analysis)):
+            before = _findings(analysis)
             _map_statement(tokens, analysis, depth, emit_all, literals=literals)
+            name = _command_name(tokens[1 if tokens[0] == "&" and tokens[1:] else 0])
+            shell = name == "cmd" or name in _POWERSHELL_HOSTS
+            if statement.piped and shell and _findings(analysis) == before:
+                analysis.unanalysable.append(f"{name} runs the text it is sent")
         sources[statement.level] = tokens
     for inner in embedded:
         if powershell:
             _analyze_text(inner, escape, analysis, depth + 1)
         elif escape == _POWERSHELL_ESCAPE and depth < _MAX_NESTING:
             _emit_posix_command(inner, analysis, depth + 1)
+
+
+def _findings(analysis: ShellAnalysis) -> int:
+    return len(analysis.commands) + len(analysis.unanalysable) + len(analysis.disk_destruction)
 
 
 def _cmd_statement(tokens: list[str]) -> list[str]:

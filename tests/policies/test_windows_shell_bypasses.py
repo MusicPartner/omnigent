@@ -466,3 +466,22 @@ def test_expandable_string_ends_where_powershell_ends_it() -> None:
 @pytest.mark.parametrize(("text", "end"), [("(a(b)c)d", 6), ("(a(b)", 4), ("(", 0)])
 def test_closing_bracket_counts_brackets(text: str, end: int) -> None:
     assert closing_bracket(text, 0) == end
+
+
+@pytest.mark.parametrize(
+    ("tool", "command", "expected"),
+    [
+        ("PowerShell", "'git push -f' | cmd", "ASK"),
+        ("PowerShell", "'git push -f' | & cmd.exe /q", "ASK"),
+        ("PowerShell", "'git push -f' | pwsh -NoProfile", "ASK"),
+        ("Bash", "echo 'git push -f' | cmd.exe", "ASK"),
+        ("Bash", "echo 'git push -f' | powershell", "ASK"),
+        ("PowerShell", "'x' | cmd /c more", "ALLOW"),
+        ("PowerShell", "'x' | pwsh -NoProfile -c 'foo'", "ALLOW"),
+        ("PowerShell", "pwsh -Version", "ALLOW"),
+        ("Bash", "ls | grep cmd", "ALLOW"),
+    ],
+)
+def test_text_sent_to_a_windows_shell_asks(tool: str, command: str, expected: str) -> None:
+    assert _result(blast_radius()(_event(tool, command), {})) == expected
+    assert _result(github_policy()(_event(tool, command))) == expected
