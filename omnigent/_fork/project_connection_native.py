@@ -33,7 +33,11 @@ from omnigent.project_connections import (
     split_routing_label,
     split_settings_args,
 )
-from omnigent.runner.harness_connection import delivered_connection, prepare_connection
+from omnigent.runner.harness_connection import (
+    SOURCE_ID,
+    delivered_connection,
+    prepare_connection,
+)
 from omnigent.runner.managed_connection_delivery import (
     BROKER_PROVIDER,
     CODEX_PROVIDER_ID,
@@ -49,6 +53,7 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     NativeLaunchPlan,
     compose_native,
+    launch_contributors,
     route_request,
 )
 
@@ -119,7 +124,13 @@ class _ConnectionLaunchPlan:
         return delivered_connection(self._route, connection_id)
 
     def _compose(self, env: Mapping[str, str]) -> NativeLaunchPlan:
-        """Compose what the registered features add to this session's launch over *env*."""
+        """Compose what the registered features add to this session's launch over *env*.
+
+        :raises RuntimeError: When nothing would put a routed launch on its connection.
+        """
+        if self.routing and all(item.id != SOURCE_ID for item in launch_contributors()):
+            # Fail closed: the launch would send the host's own credentials to the gateway.
+            raise RuntimeError("A routed native launch needs the managed connection contributor.")
         harness = f"{self.family}-native"
         return compose_native(
             LaunchRequest(
