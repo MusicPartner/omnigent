@@ -142,16 +142,14 @@ _PATHS: dict[str, dict[str, str]] = {
     # The junction itself is described as a link; nothing beneath it is.
     "out": _LINKED_OUT | {"host stat": _SERVED, "host link": _SERVED},
     "../outside/data.json": _REFUSED,
-    # The space store joins a same-drive name onto its own root, so it stays inside.
-    "{drive}": _REFUSED | {"space read": "PermissionError"},
-    "{drive}data.json": _REFUSED | {"space read": "NotFound"},
+    "{drive}": _REFUSED,
+    "{drive}data.json": _REFUSED,
     "\\data.json": _REFUSED,
     "/data.json": _REFUSED,
     "\\\\?\\{drive}\\data.json": _REFUSED,
     "\\\\.\\pipe\\data.json": _REFUSED,
     "\\\\server\\share\\data.json": _REFUSED | _UNREACHABLE,
-    # The space store reads the empty device.
-    "NUL": _REFUSED | {"space read": "CorruptData"},
+    "NUL": _REFUSED,
     "long folder name/data.json::$DATA": _SAME_FILE | {"host stat": "404"},
     "long folder name::$INDEX_ALLOCATION/data.json": _SAME_FILE,
     "long folder name./data.json": _SAME_FILE,
