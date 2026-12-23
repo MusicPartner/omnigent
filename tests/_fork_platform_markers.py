@@ -3993,8 +3993,8 @@ _UPSTREAM_FIXTURE_REPLACEMENTS = {
             "test_wedged_turn_recovery.py",
         )
     },
-    # From tests/inner/conftest.py, which makes its directory under /tmp.
-    ("tests/inner", "short_tmp_parent"): _short_tmp_parent_in_system_tempdir,
+    # Makes its directory under /tmp.
+    ("tests/inner/conftest.py", "short_tmp_parent"): _short_tmp_parent_in_system_tempdir,
 }
 
 
@@ -4031,7 +4031,10 @@ def pytest_fixture_setup(
 ) -> Generator[None, object, object]:
     """Run the fork's Windows version of the upstream fixtures listed above."""
     if sys.platform == "win32":
-        replacement = _UPSTREAM_FIXTURE_REPLACEMENTS.get((fixturedef.baseid, fixturedef.argname))
+        source = fixturedef.baseid
+        if not source.endswith(".py"):  # a conftest fixture's base id is its directory
+            source = f"{source}/conftest.py"
+        replacement = _UPSTREAM_FIXTURE_REPLACEMENTS.get((source, fixturedef.argname))
         if replacement is not None:
             fixturedef.func = replacement  # type: ignore[misc]
     return (yield)
