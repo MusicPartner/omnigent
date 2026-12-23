@@ -80,7 +80,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             feature=Feature.OUTBOUND_PRIVACY,
             description=(
                 "Stop usage telemetry, CLI update checks, the Databricks SDK auth fallback, and "
-                "Claude Code, Codex and Copilot CLI telemetry and self-update traffic"
+                "Claude Code, Codex and Copilot CLI telemetry"
             ),
             owner="server",
             review_by_release="0.27.0",
