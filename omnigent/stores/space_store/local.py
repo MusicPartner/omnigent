@@ -136,7 +136,7 @@ def _drain_trash(trash: Path, budget: int | None = None) -> int:
                 for entry in entries:
                     examined += 1
                     try:
-                        is_dir = entry.is_dir(follow_symlinks=False) and not entry.is_junction()
+                        is_dir = entry.is_dir(follow_symlinks=False)
                     except OSError:
                         is_dir = False
                     if is_dir:

@@ -103,7 +103,7 @@ def _drain_trash(original: Any, module: Any) -> Any:
         return passthrough(original)
     from omnigent import windows_resolve
 
-    return windows_resolve.wrap_drain_trash(original)
+    return windows_resolve.wrap_drain_trash(original, module)
 
 
 def _workspace_relative_path(original: Any, module: Any) -> Any:
@@ -176,8 +176,8 @@ _PATCHES = [
         "omnigent.stores.space_store.local",
         "_drain_trash",
         _drain_trash,
-        "3ae1be0cf3dc5ce5",
-        "never empty the folder a redirected trash folder leads to",
+        "b259cf4df395993f",
+        "empty the trash without following a folder swapped for a link",
     ),
     (
         "omnigent.server.app",

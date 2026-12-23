@@ -16,7 +16,7 @@ import functools
 import os
 import stat
 import struct
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -186,6 +186,13 @@ _FILE_NORMALIZED_NAME_INFO = 24
 _CSTR_EQUAL = 2
 _MAX_NAME_UNITS = 255
 _MAX_PATH_BYTES = 32767 * 2
+_FILE_DISPOSITION_INFO = 4
+_FILE_DISPOSITION_INFO_EX = 21
+# FILE_DISPOSITION_FLAG_DELETE | _POSIX_SEMANTICS | _IGNORE_READONLY_ATTRIBUTE: the name
+# goes at once, as with unlink, and a read-only file is removed like any other.
+_DISPOSITION_FLAGS = 0x1 | 0x2 | 0x10
+# Filesystems without the extended disposition (FAT, some network shares) answer these.
+_EX_UNSUPPORTED = (1, 50, 87)  # invalid function, not supported, invalid parameter
 # ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER: no normalized names.
 _NAME_QUERY_UNSUPPORTED = (1, 50, 87)
 _FILE_INTERNAL_INFORMATION = 6
@@ -605,8 +612,63 @@ def reparse_tag(fd: int) -> int:
     return tag if attributes & _FILE_ATTRIBUTE_REPARSE_POINT else 0
 
 
+def remove_by_handle(fd: int) -> None:
+    """Mark the entry *fd* holds for deletion; it goes when the last handle closes.
+
+    :raises OSError: With ``ENOTEMPTY`` for a non-empty directory, or the mapped error.
+    """
+    import msvcrt
+    from ctypes import wintypes
+
+    set_info = kernel32().SetFileInformationByHandle
+    set_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    set_info.restype = wintypes.BOOL
+    handle = msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined]
+    flags = wintypes.DWORD(_DISPOSITION_FLAGS)
+    if set_info(handle, _FILE_DISPOSITION_INFO_EX, ctypes.byref(flags), ctypes.sizeof(flags)):
+        return
+    error = ctypes.get_last_error()  # type: ignore[attr-defined]
+    if error in _EX_UNSUPPORTED:
+        delete = ctypes.c_ubyte(1)
+        if set_info(handle, _FILE_DISPOSITION_INFO, ctypes.byref(delete), 1):
+            return
+        error = ctypes.get_last_error()  # type: ignore[attr-defined]
+    raise ctypes.WinError(error)  # type: ignore[attr-defined]
+
+
+def delete_entry(
+    parent: int, name: str, *, contents: Callable[[int], None] | None
+) -> tuple[os.stat_result, int]:
+    """Remove *name* from the directory *parent* holds; a link goes itself, never its target.
+
+    The entry is classified and removed through one handle, which also keeps others from
+    renaming it meanwhile.
+
+    :param name: The entry's name as stored, e.g. ``"main.py"``.
+    :param contents: Empties a plain directory, given its fd, before it is removed; ``None``
+        leaves that out, so only an empty one goes.
+    :returns: What the entry was: its ``os.fstat`` result and its :func:`reparse_tag`.
+    :raises OSError: When the entry or part of its contents cannot be removed.
+    """
+    fd = open_beneath(parent, name, DELETE | FILE_READ_ATTRIBUTES)
+    try:
+        info = os.fstat(fd)
+        tag = reparse_tag(fd)
+        if contents is not None and stat.S_ISDIR(info.st_mode) and not tag:
+            contents(fd)
+        remove_by_handle(fd)
+    finally:
+        os.close(fd)
+    return info, tag
+
+
 def list_directory(fd: int) -> list[str]:
-    """Return the entry names of the directory *fd* holds, read through the handle.
+    """Return the entry names of the directory *fd* holds; see :func:`iter_directory`."""
+    return list(iter_directory(fd))
+
+
+def iter_directory(fd: int) -> Iterator[str]:
+    """Yield the entry names of the directory *fd* holds, read through the handle.
 
     *fd* needs list access. A directory turned into a junction after it was opened
     lists its own (empty) entries, never the junction's target.
@@ -614,7 +676,6 @@ def list_directory(fd: int) -> list[str]:
     :raises OSError: When the directory cannot be read.
     """
     buffer = ctypes.create_string_buffer(64 * 1024)
-    names: list[str] = []
     info_class = _FILE_FULL_DIRECTORY_RESTART_INFO
     while _get_info(fd, info_class, buffer):
         info_class = _FILE_FULL_DIRECTORY_INFO
@@ -626,14 +687,13 @@ def list_directory(fd: int) -> list[str]:
             start = offset + _DIR_ENTRY_NAME
             name = raw[start : start + length].decode("utf-16-le", "surrogatepass")
             if name not in (".", ".."):
-                names.append(name)
+                yield name
             if not next_offset:
                 break
             offset += next_offset
     error = ctypes.get_last_error()  # type: ignore[attr-defined]
     if error != _ERROR_NO_MORE_FILES:
         raise ctypes.WinError(error)  # type: ignore[attr-defined]
-    return names
 
 
 def is_plain_name(name: str) -> bool:
