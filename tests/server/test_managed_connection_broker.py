@@ -244,23 +244,3 @@ async def test_a_failing_resolver_answers_not_connected_and_uncached(
         )
     assert answer.status_code == 200 and answer.json() == {"connected": False}
     assert answer.headers["cache-control"] == "no-store"
-
-
-async def test_a_slow_model_discovery_does_not_hold_back_the_credential_reply(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import threading
-
-    from omnigent.server import managed_connection_broker
-
-    release = threading.Event()
-    monkeypatch.setattr(managed_connection_broker, "_DISCOVERY_WAIT_S", 0.05)
-    monkeypatch.setattr(world.service, "ensure_auto_models", lambda *_a, **_k: release.wait(10))
-    created = world.service.create(BODY, user_id="alice", allow_shared=False)
-    session = world.session("alice", H1, world.project("alice", _binding(created.id)))
-    try:
-        payload = await world.ask("alice", created.id, session)
-    finally:
-        release.set()
-    assert payload is not None
-    assert payload["api_key"] == KEY

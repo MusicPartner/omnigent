@@ -67,7 +67,7 @@ def test_auto_discovery_keeps_saved_models_when_gateway_url_needs_repair(db_uri:
         metadata={"gateway_url": origin, "models": models},
     )
 
-    connection = service.ensure_auto_models("legacy", user_id="owner")
+    connection = service.fill_auto_models("legacy", user_id="owner")
     assert connection is not None
     assert connection.models == tuple(models)
     assert connection.auto_models["status"] == "failed"

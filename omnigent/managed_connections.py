@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import threading
 import time
 import uuid
 from collections.abc import Mapping, Sequence
@@ -83,8 +82,6 @@ GATEWAY_FIELDS = {
 }
 #: The write-only keys of a connection, as named in a request and in the stored secret.
 SECRET_FIELDS = ("api_key", "passthrough_key", "budget_key")
-#: How long a failed automatic model pick waits before a session or picker retries it.
-_AUTO_RETRY_S = 60.0
 
 _CREATE_FIELDS = {
     "name",
@@ -875,8 +872,6 @@ class ManagedConnections:
         self.gateway_policy: GatewayPolicy = GatewayPolicy()
         #: Tests inject a fake gateway here.
         self.gateway_transport: httpx.BaseTransport | None = None
-        self._auto_lock = threading.Lock()
-        self._auto_attempts: dict[str, float] = {}
 
     def session_binding(
         self, connection_id: str, *, session_id: str, host_id: str, user_id: str | None
@@ -1384,28 +1379,6 @@ class ManagedConnections:
         # As stored now: a change saved while this one was prepared stands instead.
         return self._stored(connection.id, owner)
 
-    def ensure_auto_models(
-        self, connection_id: str, *, user_id: str | None
-    ) -> ManagedConnection | None:
-        """Retry the automatic pick when a harness of the connection still has no model.
-
-        Explicit retry only, at most once per connection per minute.
-        """
-        connection = self.get(connection_id, user_id=user_id)
-        if (
-            connection is None
-            or not connection.unserved_families(connection.models)
-            or self.gateway_policy.call_problem(connection.gateway_url)
-        ):
-            return connection
-        now = time.monotonic()
-        with self._auto_lock:
-            last = self._auto_attempts.get(connection_id)
-            if last is not None and now - last < _AUTO_RETRY_S:
-                return connection
-            self._auto_attempts[connection_id] = now
-        return self.fill_auto_models(connection_id, user_id=user_id) or connection
-
 
 def _auto_models(
     models: Sequence[Any], families: Sequence[str], *, room: int | None = None
@@ -1460,7 +1433,7 @@ def _current_auto_status(
     """The stored automatic-model status, minus an ``unavailable`` the policy no longer causes.
 
     ``unavailable`` is stored only when the gateway allow-list refused the call; once the
-    operator allows the gateway, the next session or picker load picks models again.
+    operator allows the gateway, the message no longer applies.
     """
     if not isinstance(stored, Mapping):
         return None

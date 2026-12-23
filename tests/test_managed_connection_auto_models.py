@@ -222,31 +222,6 @@ def test_an_explicit_selection_replaces_the_automatic_default(service: ManagedCo
     assert filled.auto_models is None
 
 
-def test_a_session_start_retries_once_a_minute_when_a_harness_has_no_model(
-    service: ManagedConnections, gateway: _Gateway
-) -> None:
-    gateway.up = False
-    connection_id = _create(service, harnesses=["codex"])
-    service.fill_auto_models(connection_id, user_id="alice")
-    gateway.up = True
-    first = service.ensure_auto_models(connection_id, user_id="alice")
-    assert first is not None
-    assert [m["id"] for m in first.models] == ["gpt-6-luna", "gpt-6-astra"]
-    calls = gateway.calls
-    # Nothing missing any more: no gateway call.
-    service.ensure_auto_models(connection_id, user_id="alice")
-    assert gateway.calls == calls
-
-
-def test_ensure_waits_between_failed_tries(service: ManagedConnections, gateway: _Gateway) -> None:
-    gateway.up = False
-    connection_id = _create(service, harnesses=["codex"])
-    service.ensure_auto_models(connection_id, user_id="alice")
-    calls = gateway.calls
-    service.ensure_auto_models(connection_id, user_id="alice")
-    assert gateway.calls == calls
-
-
 def test_an_unlisted_gateway_cannot_be_saved_when_the_operator_lists_gateways(
     service: ManagedConnections,
 ) -> None:
