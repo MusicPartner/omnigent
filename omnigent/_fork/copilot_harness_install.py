@@ -3,8 +3,7 @@
 The install route, host frame and web dialogs already serve ``harness_install``
 for npm and key-auth CLIs. These wrappers add the two Copilot harnesses to the
 allowlist, install specs, readiness and probes; their behaviour lives in
-``omnigent/onboarding/fork_copilot_install.py``. The try-install branch is in
-``omnigent/onboarding/fork_harness_cli.py`` (see ``windows_harness_cli.py``).
+``omnigent/onboarding/fork_copilot_install.py``.
 
 Upstream's SDK check and install accept any ``copilot`` package; the last wrappers make
 them, and the terminal prompt, tell SDK 2 from a leftover SDK 1.x.
@@ -59,6 +58,15 @@ def _configured_map(original: Any, _module: Any) -> Any:
         return _leaf().fork_readiness(original())
 
     return configured_harness_map
+
+
+def _try_install(original: Any, _module: Any) -> Any:
+    def try_install_harness_cli(key: str, **kwargs: Any) -> Any:
+        if key == _leaf().COPILOT_SDK_KEY:
+            return _leaf().install_copilot_sdk_for_host()
+        return original(key, **kwargs)
+
+    return try_install_harness_cli
 
 
 def _cli_installed(original: Any, _module: Any) -> Any:
@@ -149,6 +157,16 @@ for _attr, _factory, _fingerprint, _why in (
 ):
     register(Patch(_INSTALL, _attr, _factory, _fingerprint, _why))
 
+register(
+    Patch(
+        _INSTALL,
+        "try_install_harness_cli",
+        _try_install,
+        "93e1ce5c44d34cdc",
+        "install the Copilot SDK extra and its runtime instead of a binary",
+        layer=1,
+    )
+)
 register(
     Patch(
         "omnigent.onboarding.harness_readiness",

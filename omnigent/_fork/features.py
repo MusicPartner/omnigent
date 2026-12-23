@@ -113,6 +113,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "acp_copilot_file_mentions",
             "copilot_acp_effort",
             "copilot_cli",
+            "copilot_login",
             "copilot_sdk",
             "copilot_harness_install",
             "harness_startup_copilot",
@@ -425,12 +426,10 @@ FEATURES: tuple[ForkFeature, ...] = (
 # Topics that serve more than one feature, with the other features they serve. Each is
 # owned by its main feature above and is not split here.
 MIXED_TOPICS: dict[str, tuple[str, ...]] = {
-    "omnigent._fork.windows_misc": ("copilot", "host_discovery"),
     "omnigent._fork.windows_os_env": ("upstream_fixes",),
     "omnigent._fork.windows_runner": ("upstream_fixes",),
     "omnigent._fork.windows_claude_bridge": ("upstream_fixes",),
     "omnigent._fork.windows_locks_and_secrets": ("secrets",),
-    "omnigent._fork.windows_harness_cli": ("copilot",),
     "omnigent._fork.picker_agents": ("copilot",),
     # Its ``run_turn`` wrapper also applies the policy hook's tamper check.
     "omnigent._fork.copilot_cli": ("policy_parity",),
