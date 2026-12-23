@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import socket
 import types
@@ -84,6 +85,21 @@ def test_local_server_probe_rejects_port_held_by_reuse_listener() -> None:
         held.listen()
         port = held.getsockname()[1]
         assert pick_local_port(port) != port
+
+
+def test_a_host_without_unix_sockets_says_so_once_at_info(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A platform that has no Unix socket is not a fault to warn about."""
+    from omnigent.host import workspace_binding
+
+    monkeypatch.delattr(socket, "AF_UNIX", raising=False)
+    caplog.set_level(logging.DEBUG, logger=workspace_binding.__name__)
+
+    assert workspace_binding.bind_workspace_socket() is None
+
+    records = [r for r in caplog.records if r.name == workspace_binding.__name__]
+    assert [(r.levelno, r.exc_info) for r in records] == [(logging.INFO, None)]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows port-sharing semantics")

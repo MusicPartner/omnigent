@@ -184,6 +184,23 @@ register(
 )
 
 
+def _workspace_socket(original: Any, module: Any) -> Any:
+    from omnigent.host.windows_sockets import wrap_bind_workspace_socket
+
+    return wrap_bind_workspace_socket(module, original)
+
+
+register(
+    Patch(
+        "omnigent.host.workspace_binding",
+        "bind_workspace_socket",
+        _workspace_socket,
+        "c5f2db65343a8f51",
+        "one INFO line on a host without Unix sockets instead of a warning with a traceback",
+    )
+)
+
+
 def _runner_env_path_refresh(original: Any, module: Any) -> Any:
     from omnigent.host.windows_path_refresh import wrap_build_runner_env
 
