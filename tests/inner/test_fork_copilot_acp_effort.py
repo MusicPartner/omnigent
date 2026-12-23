@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from omnigent.inner import acp_models
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.executor import (
     ExecutorConfig,
@@ -32,6 +33,39 @@ def test_copilot_catalog_and_validation_are_scoped(monkeypatch):
     assert validate_effort_for_harness("max", "acp:copilot-cli") == "max"
     with pytest.raises(ValueError, match="does not support"):
         validate_effort_for_harness("max", "acp:example")
+
+
+@pytest.mark.parametrize(
+    ("command", "efforts"),
+    [("copilot --acp", {"model-a": ["low", "high"]}), ("example --acp", {})],
+)
+def test_launch_picker_lists_the_active_models_efforts(command, efforts):
+    executor = acp_models._probe_executor_class()(
+        AcpAgentConfig(command=command, omnigent_mcp=False)
+    )
+    executor._note_config_options(
+        [
+            {
+                "id": "model",
+                "type": "select",
+                "currentValue": "model-a",
+                "options": [{"value": "model-a"}, {"value": "model-b"}],
+            },
+            {
+                "id": "reasoning_effort",
+                "type": "select",
+                "currentValue": "low",
+                "options": [{"value": "low"}, {"value": "high"}],
+            },
+        ]
+    )
+    rows = acp_models._advertised_rows(executor)
+    assert [row["id"] for row in rows] == ["model-a", "model-b"]
+    assert {
+        row["id"]: [level["reasoningEffort"] for level in row["supportedReasoningEfforts"]]
+        for row in rows
+        if "supportedReasoningEfforts" in row
+    } == efforts
 
 
 @pytest.mark.asyncio

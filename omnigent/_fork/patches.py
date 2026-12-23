@@ -37,6 +37,7 @@ _TOPICS = (
     "omnigent._fork.windows_host_service",
     "omnigent._fork.windows_runner",
     "omnigent._fork.windows_cursor_bridge",
+    "omnigent._fork.copilot_login",
     "omnigent._fork.windows_misc",
     "omnigent._fork.windows_text_encoding",
     "omnigent._fork.windows_links",

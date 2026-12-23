@@ -245,6 +245,15 @@ register(
 )
 register(
     Patch(
+        "omnigent.inner.acp_models",
+        "_advertised_rows",
+        _model_options,
+        None,
+        "list the active model's effort choices in the launch picker",
+    )
+)
+register(
+    Patch(
         "omnigent.server.routes._sessions.helpers",
         "_persist_external_model_options",
         _persist_model_options,

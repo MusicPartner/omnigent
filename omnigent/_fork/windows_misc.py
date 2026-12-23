@@ -50,30 +50,6 @@ def _catalog_write_once(original: Any, module: Any) -> Any:
     return windows_catalog_store.wrap_write_catalog(module, original)
 
 
-def _copilot_cli_login_readiness(original: Any, module: Any) -> Any:
-    from omnigent.onboarding import copilot_cli_login
-
-    return copilot_cli_login.wrap_harness_availability(original)
-
-
-def _copilot_login_hint(original: Any, module: Any) -> Any:
-    from omnigent.onboarding import copilot_cli_login
-
-    return copilot_cli_login.wrap_ensure_session(original)
-
-
-def _copilot_login_before_gh(original: Any, module: Any) -> Any:
-    from omnigent.onboarding import copilot_cli_login
-
-    return copilot_cli_login.wrap_ambient_github_token(original)
-
-
-def _copilot_model_options(original: Any, module: Any) -> Any:
-    from omnigent.inner import copilot_models
-
-    return copilot_models.wrap_handle_model_options(original)
-
-
 def _runner_transport_export(name: str) -> Any:
     def export(original: Any, module: Any) -> Any:
         from omnigent.server import windows_runner_transport
@@ -139,42 +115,6 @@ for _name in _RUNNER_TRANSPORT_EXPORTS:
             create=True,
         )
     )
-register(
-    Patch(
-        "omnigent.onboarding.harness_readiness",
-        "_harness_availability",
-        _copilot_cli_login_readiness,
-        "e839936ce133c95c",
-        "count a `copilot login` session as a Copilot credential when no token resolves",
-    )
-)
-register(
-    Patch(
-        "omnigent.inner.copilot_executor",
-        "CopilotExecutor._ensure_session",
-        _copilot_login_hint,
-        "52e948553cb8e026",
-        "tell a token-less user to run `copilot login` when the session cannot start",
-    )
-)
-register(
-    Patch(
-        "omnigent.inner.copilot_executor",
-        "_ambient_github_token",
-        _copilot_login_before_gh,
-        "d0e85b88c349d726",
-        "use a `copilot login` session before the `gh` CLI token, in the Copilot CLI's order",
-    )
-)
-register(
-    Patch(
-        "omnigent.host.connect",
-        "HostProcess._handle_model_options",
-        _copilot_model_options,
-        "b35c480cb74c3a90",
-        "list the Copilot account's models in the launch picker instead of failing as unsupported",
-    )
-)
 
 
 def _runner_required_is_offline(original: Any, module: Any) -> Any:

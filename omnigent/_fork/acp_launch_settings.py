@@ -47,6 +47,21 @@ def _route_canonicalize(original: Callable[[str], str | None], _module: Any) -> 
     return canonicalize_harness
 
 
+def _acp_model_options(original: Any, _module: Any) -> Any:
+    from omnigent.inner import acp_models
+
+    return acp_models.wrap_handle_model_options(original)
+
+
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._handle_model_options",
+        _acp_model_options,
+        "b35c480cb74c3a90",
+        "list the models an acp:<slug> agent advertises instead of failing as unsupported",
+    )
+)
 register(
     Patch(
         "omnigent.server.routes.harness_startup",
