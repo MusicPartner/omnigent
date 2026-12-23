@@ -68,7 +68,7 @@ def wrap_published_location(original: Any, module: Any) -> Any:
 # What Windows answers to renaming a folder while a file in it is open.
 _ERROR_ACCESS_DENIED = 5
 # About 1.6 s in all: some callers load an agent on the server's event loop.
-_PUBLISH_ATTEMPTS = 9
+PUBLISH_ATTEMPTS = 9
 
 
 class _StagedFolder(Path):
@@ -82,7 +82,7 @@ class _StagedFolder(Path):
         except PermissionError as exc:
             if getattr(exc, "winerror", None) != _ERROR_ACCESS_DENIED:
                 raise
-        retry = wrap_retry_on_sharing_violation(super().rename, attempts=_PUBLISH_ATTEMPTS)
+        retry = wrap_retry_on_sharing_violation(super().rename, attempts=PUBLISH_ATTEMPTS)
         return retry(target)
 
 
@@ -152,10 +152,11 @@ def _is_plain_name(part: str) -> bool:
 
     Windows is asked: which names are devices depends on its version (``con`` is an ordinary
     file name on Windows 11), and it drops trailing dots and spaces, so ``...`` names the
-    folder itself. A colon starts a drive or a stream.
+    folder itself. A colon starts a drive or a stream. A name holds at most 255 UTF-16 units.
     """
     path = "C:\\scope\\" + part
-    return ":" not in part and ntpath.abspath(path) == path
+    fits = len(part.encode("utf-16-le")) <= 2 * 255
+    return fits and ":" not in part and ntpath.abspath(path) == path
 
 
 def wrap_space_resolve(original: Callable[[Any, str], Path], module: Any) -> Any:

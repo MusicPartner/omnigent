@@ -232,3 +232,88 @@ def test_delete_waits_for_a_file_held_open_in_the_space(store: LocalSpaceStore) 
     assert store.get(space.id) is None
     with pytest.raises(NotFound):
         files.read_json("data/00000001.json")
+
+
+@pytest.mark.parametrize("released", [True, False])
+@pytest.mark.parametrize("operation", ["rename", "owner head", "delete tree", "delete user"])
+def test_a_rename_waits_shortly_for_a_scanner(
+    store: LocalSpaceStore, monkeypatch: pytest.MonkeyPatch, operation: str, released: bool
+) -> None:
+    """A virus scanner opens a file just written; Windows then refuses to rename it."""
+    space = store.create(ALICE, "Board")
+    files = store.user_files(ALICE)
+    files.mkdirs("data")
+    files.create_json("data/00000001.json", {"n": 1})
+    root = store._root
+    owner_dir = store._owner_dir(ALICE)
+    scanned, call = {
+        "rename": (
+            root / "spaces" / space.id / "space.json",
+            lambda: store.rename(space.id, "Renamed"),
+        ),
+        "owner head": (owner_dir / "head.json", lambda: store._write_head(owner_dir, 0, 1)),
+        "delete tree": (
+            files._root / "data" / "00000001.json",  # type: ignore[attr-defined]
+            lambda: files.delete_tree("data"),
+        ),
+        "delete user": (
+            files._root / "data" / "00000001.json",  # type: ignore[attr-defined]
+            lambda: store.delete_user_files(ALICE),
+        ),
+    }[operation]
+    if not released:
+        monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+    with scanned.open("rb") as held:
+        if released:
+            releaser = threading.Timer(0.3, held.close)
+            releaser.start()
+            call()
+            releaser.join()
+        else:
+            with pytest.raises(PermissionError):
+                call()
+
+    if released and operation == "rename":
+        assert store.get(space.id).name == "Renamed"  # type: ignore[union-attr]
+    elif released and operation == "owner head":
+        assert store._read_head(owner_dir) == (0, 1)
+    elif released:
+        with pytest.raises(NotFound):
+            files.read_json("data/00000001.json")
+    else:
+        assert scanned.exists()
+    assert list((root / ".tmp").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "valid"),
+    [
+        ("n" * 255, True),
+        ("n" * 256, False),
+        ("å" * 255, True),
+        # Windows counts UTF-16 units, two for each of these.
+        ("\U0001f600" * 127, True),
+        ("\U0001f600" * 128, False),
+    ],
+)
+def test_a_name_longer_than_windows_stores_is_no_space_path(
+    store: LocalSpaceStore, name: str, valid: bool
+) -> None:
+    files = store.user_files(ALICE)
+    files.mkdirs("data")
+
+    if valid:
+        files.create_json(f"data/{name}", {"n": 1})
+        assert files.read_json(f"data/{name}") == {"n": 1}
+        return
+    for call in (
+        files.read_json,
+        files.list_paths,
+        files.mkdirs,
+        files.delete_tree,
+        lambda path: files.create_json(path, {"n": 1}),
+        lambda path: files.list_page(path, after=None, limit=1),
+    ):
+        with pytest.raises(InvalidInput, match="Invalid space file path"):
+            call(f"data/{name}")

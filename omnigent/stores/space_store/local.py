@@ -106,7 +106,7 @@ def _replace_file(tmp_dir: Path, target: Path, value: dict) -> None:
     """Write *target* atomically, replacing any previous content."""
     tmp = _staged(tmp_dir, _encode(value))
     try:
-        os.replace(tmp, target)
+        confined_fs.replace(tmp, target)
     except OSError:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -269,7 +269,7 @@ class LocalSpaceFiles(SpaceFiles):
         trash.parent.mkdir(parents=True, exist_ok=True)
         # Moved out in one rename, so readers never see a partly removed directory.
         try:
-            os.replace(target, trash)
+            confined_fs.replace(target, trash)
         except (FileNotFoundError, NotADirectoryError):
             return
         _drain_trash(trash.parent)
@@ -407,7 +407,7 @@ class LocalSpaceStore(SpaceStore):
     def _detach_orphan(self, directory: Path) -> None:
         trash = self._root / ".trash" / f"orphan-{uuid.uuid4().hex}"
         trash.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(directory, trash)
+        confined_fs.replace(directory, trash)
 
     def _space_dir(self, space_id: str) -> Path:
         return self._root / "spaces" / space_id
@@ -674,7 +674,7 @@ class LocalSpaceStore(SpaceStore):
         trash = self._root / ".trash" / f"user-{key}-{uuid.uuid4().hex}"
         trash.parent.mkdir(parents=True, exist_ok=True)
         try:
-            os.replace(self._user_dir(user_id, owner_registration), trash)
+            confined_fs.replace(self._user_dir(user_id, owner_registration), trash)
         except FileNotFoundError:
             return
         self._empty_trash()

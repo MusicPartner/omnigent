@@ -100,6 +100,14 @@ def unconfined_root(absolute_path: str) -> ReachableRoot:
     )
 
 
+def replace(source: Path | str, target: Path) -> None:
+    """``os.replace`` that waits a moment while a scanner has a file open on Windows."""
+    from omnigent.windows_file_locks import wrap_retry_on_sharing_violation
+    from omnigent.windows_resolve import PUBLISH_ATTEMPTS
+
+    wrap_retry_on_sharing_violation(os.replace, attempts=PUBLISH_ATTEMPTS)(source, target)
+
+
 def replace_directory(source: Path, target: Path) -> None:
     """Move a directory, waiting out a file a concurrent write holds open on Windows.
 
