@@ -1689,6 +1689,117 @@ MARKER_ENTRIES = (
 )
 
 
+# tests/inner: the fork drives GitHub Copilot SDK 2.x, upstream's tests SDK 1.x. These
+# upstream tests expect what 2.x cannot give; test_copilot_executor_fork.py has the fork's.
+_COPILOT_EXECUTOR = "tests/inner/test_copilot_executor.py::"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"{_COPILOT_EXECUTOR}{name}", "skip", reason)
+        for names, reason in (
+            (
+                (
+                    "test_github_host_exported_for_bundled_cli",
+                    "test_hostless_executor_clears_a_leftover_host",
+                ),
+                "SDK 2.x gives the CLI its own runtime env, so the fork never writes the "
+                "process env",
+            ),
+            (
+                (
+                    "test_gateway_session_options_match_the_installed_sdk",
+                    "test_compatible_provider_config_matches_the_installed_sdk",
+                ),
+                "reads SDK 1.x signatures and types, and the installed SDK is 2.x",
+            ),
+        )
+        for name in names
+    ),
+)
+
+
+class _FakeRuntimeConnection:
+    @staticmethod
+    def for_spawned_stdio(**kwargs: object) -> dict[str, object]:
+        return {"transport": "spawned_stdio", **kwargs}
+
+
+def _client_1x_names(options: dict) -> dict:
+    """The fake client's SDK 2.x *options*, plus the 1.x names upstream tests read."""
+    named = {**options, "working_directory": options["runtime"]["working_directory"]}
+    github = options.get("github", {})
+    if "token" in github:
+        named["github_token"] = github["token"]
+    if "use_logged_in_user" in github:
+        named["use_logged_in_user"] = github["use_logged_in_user"]
+    return named
+
+
+def _session_1x_names(options: dict) -> dict:
+    """The same for session options; a BYOK route must also have the 2.x shape."""
+    inference = options["inference"]
+    named = {
+        **options,
+        "on_permission_request": options["permissions"]["on_request"],
+        "reasoning_effort": inference["reasoning_effort"],
+    }
+    if "providers" in inference:
+        # 2.x selects the model as ``provider/id`` and needs GitHub's own API off.
+        [provider], [model] = inference["providers"], inference["models"]
+        assert options["github"] == {"capi": {"enabled": False}}
+        assert inference["default_provider"] == provider["name"] == model["provider"]
+        assert options["model"] == f"{provider['name']}/{model['id']}"
+        assert model["wire_model"] == model["id"]
+        named["model"] = model["id"]
+        named["provider"] = {key: value for key, value in provider.items() if key != "name"}
+    return named
+
+
+def _sdk2_fake_module(name: str, *, one_x_names: bool) -> types.ModuleType:
+    """A module for upstream's fake ``copilot`` SDK with the surface the fork calls."""
+
+    class _Module(types.ModuleType):
+        def __setattr__(self, attribute: str, value: object) -> None:
+            if one_x_names and attribute == "CopilotClient":
+                value = _client_with_1x_names(value)
+            super().__setattr__(attribute, value)
+
+    module = _Module(name)
+    if name == "copilot":
+        module.RuntimeConnection = _FakeRuntimeConnection
+    return module
+
+
+def _client_with_1x_names(client: type) -> type:
+    class _Client(client):
+        def __init__(self, **kwargs: object) -> None:
+            super().__init__(**_client_1x_names(kwargs))
+
+        async def create_session(self, **kwargs: object) -> object:
+            return await super().create_session(**_session_1x_names(kwargs))
+
+        async def resume_session(self, session_id: str, **kwargs: object) -> object:
+            return await super().resume_session(session_id, **_session_1x_names(kwargs))
+
+    return _Client
+
+
+@pytest.fixture(autouse=True)
+def _copilot_sdk2_surface_for_the_fake_sdk(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Give upstream's fake Copilot SDK the 2.x surface, in every test that installs it."""
+    upstream = sys.modules.get("tests.inner.test_copilot_executor")
+    if upstream is None:
+        return
+    module_type = functools.partial(
+        _sdk2_fake_module, one_x_names=request.node.nodeid.startswith(_COPILOT_EXECUTOR)
+    )
+    monkeypatch.setattr(
+        upstream, "types", types.SimpleNamespace(**{**vars(types), "ModuleType": module_type})
+    )
+
+
 def _matches(nodeid: str, target: str) -> bool:
     if "::" not in target:
         return nodeid.startswith(target + "::")

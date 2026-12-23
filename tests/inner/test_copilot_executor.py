@@ -1,6 +1,6 @@
 """Tests for :class:`omnigent.inner.copilot_executor.CopilotExecutor`.
 
-The copilot harness drives the GitHub Copilot SDK (``microsoft-copilot-sdk``,
+The copilot harness drives the GitHub Copilot SDK (``github-copilot-sdk``,
 imported as ``copilot``). The SDK is replaced with an injected fake module (so
 no real backing CLI, GitHub token, or network is needed), letting us exercise
 the ``SessionEvent`` → ExecutorEvent mapping, the tool bridge into
@@ -17,7 +17,6 @@ import inspect
 import json
 import os
 import sys
-import threading
 import types
 from pathlib import Path
 from typing import Any
@@ -40,7 +39,6 @@ from omnigent.inner.copilot_executor import (
     _permission_policy_input,
     _resolve_model,
     _resolve_reasoning_effort,
-    _with_byok_provider,
     gateway_provider_config,
 )
 from omnigent.inner.executor import (
@@ -218,14 +216,8 @@ def _install_fake_copilot(
             self.result_type = result_type
             self.error = error
 
-    class _RuntimeConnection:
-        @staticmethod
-        def for_spawned_stdio(**kwargs: Any) -> dict[str, Any]:
-            return {"transport": "spawned_stdio", **kwargs}
-
     module = types.ModuleType("copilot")
     module.CopilotClient = _FakeClient  # type: ignore[attr-defined]
-    module.RuntimeConnection = _RuntimeConnection  # type: ignore[attr-defined]
     module.Tool = _Tool  # type: ignore[attr-defined]
     module.ToolResult = _ToolResult  # type: ignore[attr-defined]
     module.PermissionHandler = _PermissionHandler  # type: ignore[attr-defined]
@@ -413,26 +405,22 @@ def test_host_env_var_spelling_matches_onboarding() -> None:
 
 
 async def test_github_host_exported_for_bundled_cli(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The SDK has no host parameter, so the GHE host reaches the CLI through
-    its runtime env copy, never the process env."""
-    state = _install_fake_copilot(monkeypatch, [[]])
+    """The SDK has no host parameter, so the GHE host only reaches the bundled
+    CLI as an env var it inherits from us."""
+    _install_fake_copilot(monkeypatch, [[]])
     monkeypatch.delenv(COPILOT_HOST_ENV_VAR, raising=False)
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "gho_x")
-    monkeypatch.setenv("UNRELATED_VAR", "kept")
     ex = CopilotExecutor(github_host="acme.ghe.com")
     assert ex._github_host == "acme.ghe.com"
+    assert COPILOT_HOST_ENV_VAR not in os.environ, "set at session start, not construction"
     async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
         pass
-    runtime_env = state["client_kwargs"][0]["runtime"]["env"]
-    assert runtime_env[COPILOT_HOST_ENV_VAR] == "acme.ghe.com"
-    assert runtime_env["UNRELATED_VAR"] == "kept"
-    assert COPILOT_HOST_ENV_VAR not in os.environ
-    await ex.close()
+    assert os.environ[COPILOT_HOST_ENV_VAR] == "acme.ghe.com"
 
 
 async def test_hostless_executor_clears_a_leftover_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """A hostless executor must not inherit a host another one left in the env."""
-    state = _install_fake_copilot(monkeypatch, [[]])
+    _install_fake_copilot(monkeypatch, [[]])
     monkeypatch.setenv(COPILOT_HOST_ENV_VAR, "stale.ghe.com")
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "gho_x")
     monkeypatch.setattr(copilot_executor, "_AMBIENT_HOST", None)
@@ -441,9 +429,7 @@ async def test_hostless_executor_clears_a_leftover_host(monkeypatch: pytest.Monk
     assert ex._github_host is None
     async for _ in ex.run_turn([_user("hi")], tools=[], system_prompt=""):
         pass
-    assert COPILOT_HOST_ENV_VAR not in state["client_kwargs"][0]["runtime"]["env"]
-    assert os.environ[COPILOT_HOST_ENV_VAR] == "stale.ghe.com"
-    await ex.close()
+    assert COPILOT_HOST_ENV_VAR not in os.environ
 
 
 def test_capabilities() -> None:
@@ -605,23 +591,8 @@ async def test_run_turn_streams_text_reasoning_and_usage(
         "total_tokens": 12,
     }
     # github_token threaded to the client; unsubscribed after the turn.
-    assert state["client_kwargs"][0]["github"] == {"token": "gho_x"}
+    assert state["client_kwargs"][0]["github_token"] == "gho_x"
     assert state["unsub_calls"] >= 1
-    await ex.close()
-
-
-@pytest.mark.asyncio
-async def test_plain_github_route_sends_no_capi_option(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only the BYOK routes turn GitHub's Copilot API off; the GitHub route keeps it on."""
-    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
-    ex = CopilotExecutor(github_token="gho_x", model="gpt-5")
-    _ = [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
-    client_github = state["client_kwargs"][0]["github"]
-    assert "capi" not in client_github
-    create_kwargs = state["create_kwargs"][0]
-    assert "github" not in create_kwargs
-    assert "providers" not in create_kwargs["inference"]
-    assert "default_provider" not in create_kwargs["inference"]
     await ex.close()
 
 
@@ -827,86 +798,7 @@ async def test_system_message_and_model_threaded(monkeypatch: pytest.MonkeyPatch
     # system prompt delivered as an append-mode system_message.
     assert kwargs["system_message"] == {"mode": "append", "content": "SYS"}
     # native-tool permission requests route through the policy-gating handler.
-    assert kwargs["permissions"] == {"on_request": ex._on_permission_request}
-    await ex.close()
-
-
-@pytest.mark.asyncio
-async def test_sdk_v2_grouped_client_and_session_options(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """SDK 2.x takes grouped options and must spawn the CLI over stdio, not in-process."""
-    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
-    # The executor resolves cwd with os.path.abspath, which is "C:\work" on Windows.
-    work_dir = os.path.abspath("/work")
-    ex = CopilotExecutor(github_token="gho_x", cwd="/work")
-    tools = [{"name": "sys_echo", "description": "", "parameters": {"type": "object"}}]
-    _ = [e async for e in ex.run_turn([_user("hi")], tools, "SYS")]
-    client_kwargs = state["client_kwargs"][0]
-    assert client_kwargs["mode"] == "coding-agent"
-    assert client_kwargs["runtime"]["transport"] == "spawned_stdio"
-    assert client_kwargs["runtime"]["working_directory"] == work_dir
-    assert isinstance(client_kwargs["runtime"]["env"], dict)
-    assert client_kwargs["observability"] == {"log_level": "error"}
-    create_kwargs = state["create_kwargs"][0]
-    assert create_kwargs["events"] == {"streaming": True}
-    assert create_kwargs["working_directory"] == work_dir
-    assert [tool.name for tool in create_kwargs["tools"]["definitions"]] == ["sys_echo"]
-    assert create_kwargs["tools"]["definitions"][0].skip_permission is True
-    await ex.close()
-
-
-@pytest.mark.asyncio
-async def test_real_sdk_serializes_executor_options(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Drive the installed SDK up to its ``session.create`` RPC and check the wire payload."""
-    copilot = pytest.importorskip("copilot")
-    assert hasattr(copilot, "RuntimeConnection"), "requires microsoft-copilot-sdk 2.x"
-    # A pinned runtime path stops the real client from downloading the CLI.
-    monkeypatch.setenv("COPILOT_CLI_PATH", str(tmp_path / "copilot-runtime"))
-    monkeypatch.delenv(COPILOT_HOST_ENV_VAR, raising=False)
-    captured: dict[str, Any] = {}
-
-    class _RpcCaptured(Exception):
-        pass
-
-    class _FakeRpc:
-        async def request(self, method: str, params: dict[str, Any], **_: Any) -> None:
-            captured[method] = params
-            raise _RpcCaptured
-
-    async def _start(client: Any) -> None:
-        captured["client"] = client
-        client._client = _FakeRpc()
-
-    monkeypatch.setattr(copilot.CopilotClient, "start", _start)
-    ex = CopilotExecutor(github_token="gho_x", github_host="acme.ghe.com", cwd=str(tmp_path))
-    tools = [{"name": "sys_echo", "description": "echo", "parameters": {"type": "object"}}]
-    events = [
-        e
-        async for e in ex.run_turn(
-            [_user("hi")], tools, "SYS", ExecutorConfig(extra={"reasoning_effort": "high"})
-        )
-    ]
-    assert len(events) == 1 and isinstance(events[0], ExecutorError)
-
-    options = captured["client"]._options
-    assert options.mode == "coding-agent"
-    assert options.github_token == "gho_x"
-    assert options.log_level == "error"
-    assert options.connection.working_directory == str(tmp_path)
-    assert options.connection.env[COPILOT_HOST_ENV_VAR] == "acme.ghe.com"
-    assert COPILOT_HOST_ENV_VAR not in os.environ
-
-    payload = captured["session.create"]
-    assert payload["workingDirectory"] == str(tmp_path)
-    assert payload["systemMessage"] == {"mode": "append", "content": "SYS"}
-    assert payload["permissions"]["request"] is True
-    assert payload["events"]["streaming"] is True
-    assert payload["inference"]["reasoningEffort"] == "high"
-    [tool] = payload["tools"]["definitions"]
-    assert tool["name"] == "sys_echo" and tool["skipPermission"] is True
+    assert kwargs["on_permission_request"] == ex._on_permission_request
     await ex.close()
 
 
@@ -923,7 +815,7 @@ async def test_reasoning_effort_threaded_to_create_session(
         )
     ]
     # The /reasoning pick reaches the SDK's create_session.
-    assert state["create_kwargs"][0]["inference"]["reasoning_effort"] == "high"
+    assert state["create_kwargs"][0]["reasoning_effort"] == "high"
     await ex.close()
 
 
@@ -933,7 +825,7 @@ async def test_reasoning_effort_omitted_when_unset(monkeypatch: pytest.MonkeyPat
     ex = CopilotExecutor(github_token="gho_x")
     _ = [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
     # No effort pinned -> None, so the model uses its default.
-    assert state["create_kwargs"][0]["inference"]["reasoning_effort"] is None
+    assert state["create_kwargs"][0]["reasoning_effort"] is None
     await ex.close()
 
 
@@ -963,7 +855,7 @@ async def test_session_restart_on_reasoning_effort_change(
     ]
     # Reasoning effort is fixed at session creation, so a change recreates it.
     assert len(state["create_kwargs"]) == 2
-    assert [k["inference"]["reasoning_effort"] for k in state["create_kwargs"]] == ["low", "high"]
+    assert [k["reasoning_effort"] for k in state["create_kwargs"]] == ["low", "high"]
     assert state["client_closed"] >= 1
     await ex.close()
 
@@ -975,7 +867,7 @@ async def test_relative_cwd_resolved_to_absolute(monkeypatch: pytest.MonkeyPatch
     state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
     ex = CopilotExecutor(github_token="gho_x", cwd=".")
     _ = [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
-    client_wd = state["client_kwargs"][0]["runtime"]["working_directory"]
+    client_wd = state["client_kwargs"][0]["working_directory"]
     session_wd = state["create_kwargs"][0]["working_directory"]
     import os as _os
 
@@ -1275,194 +1167,6 @@ async def test_permission_policy_allow_then_elicitation(monkeypatch: pytest.Monk
     decision = await ex._on_permission_request(_perm_request("write", fileName="a.py"), {})
     assert decision.kind == "approve-once"
     assert elicitation_calls == ["write"]
-    await ex.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("managed_required", "managed_settings", "policy", "human", "expected"),
-    [
-        # No human handler: managed flags turn the default approve into a reject.
-        (False, False, None, None, "approve-once"),
-        (True, False, None, None, "managed"),
-        (False, True, None, None, "managed"),
-        (True, True, "POLICY_ACTION_ALLOW", None, "managed"),
-        # Policy hard-deny still wins first.
-        (True, True, "POLICY_ACTION_DENY", None, "policy"),
-        # A human handler decides even when managed approval is required.
-        (True, True, None, True, "approve-once"),
-        (True, False, None, False, "approval UI"),
-    ],
-)
-async def test_permission_managed_approval_matrix(
-    monkeypatch: pytest.MonkeyPatch,
-    managed_required: bool,
-    managed_settings: bool,
-    policy: str | None,
-    human: bool | None,
-    expected: str,
-) -> None:
-    _install_fake_copilot(monkeypatch)
-    ex = CopilotExecutor(github_token="gho_x")
-    if policy is not None:
-
-        async def evaluate(phase: str, ctx: dict[str, Any]) -> Any:
-            return _verdict(policy, "blocked")
-
-        ex._policy_evaluator = evaluate
-    if human is not None:
-
-        async def elicit(name: str, args: dict[str, Any]) -> bool:
-            return human
-
-        ex._elicitation_handler = elicit
-    req = _perm_request("shell", fullCommandText="ls")
-    req.managed_approval_required = managed_required
-    decision = await ex._on_permission_request(
-        req, {"session_id": "conv1", "managed_settings_enabled": managed_settings}
-    )
-    if expected == "approve-once":
-        assert decision.kind == "approve-once"
-    else:
-        assert decision.kind == "reject"
-        feedback = {"managed": "Managed approval required", "policy": "Omnigent policy"}
-        assert feedback.get(expected, expected) in decision.feedback
-    await ex.close()
-
-
-def _install_blocking_constructor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[threading.Event, threading.Event]:
-    """Make the fake ``CopilotClient`` constructor block until released."""
-    module = sys.modules["copilot"]
-    entered = threading.Event()
-    release = threading.Event()
-
-    class _BlockingClient(module.CopilotClient):  # type: ignore[name-defined, misc]
-        def __init__(self, **kwargs: Any) -> None:
-            entered.set()
-            assert release.wait(timeout=10)
-            super().__init__(**kwargs)
-
-    monkeypatch.setattr(module, "CopilotClient", _BlockingClient)
-    return entered, release
-
-
-@pytest.mark.asyncio
-async def test_client_construction_runs_off_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The SDK2 constructor may download the runtime synchronously; the loop must stay free."""
-    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
-    entered, release = _install_blocking_constructor(monkeypatch)
-    ex = CopilotExecutor(github_token="gho_x")
-
-    async def run() -> list[Any]:
-        return [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
-
-    turn = asyncio.create_task(run())
-    assert await asyncio.to_thread(entered.wait, 10)
-    # The constructor is still blocked; another coroutine can run meanwhile.
-    loop_ran = asyncio.Event()
-    asyncio.get_running_loop().call_soon(loop_ran.set)
-    await asyncio.wait_for(loop_ran.wait(), timeout=5)
-    assert not turn.done() and state["started"] == 0
-    release.set()
-    events = await asyncio.wait_for(turn, timeout=10)
-    assert any(isinstance(e, TurnComplete) for e in events)
-    assert state["started"] == 1
-    await ex.close()
-
-
-@pytest.mark.asyncio
-async def test_interrupt_during_client_construction_never_starts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
-    entered, release = _install_blocking_constructor(monkeypatch)
-    ex = CopilotExecutor(github_token="gho_x")
-
-    async def run() -> list[Any]:
-        return [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
-
-    turn = asyncio.create_task(run())
-    assert await asyncio.to_thread(entered.wait, 10)
-    assert await ex.interrupt_session("conv1") is True
-    release.set()
-    assert await asyncio.wait_for(turn, timeout=10) == []
-    assert state["started"] == 0 and state["create_kwargs"] == [] and state["sent"] == []
-    await ex.close()
-    assert state["client_closed"] == 0
-
-
-@pytest.mark.asyncio
-async def test_interrupt_during_session_create_stops_once_without_send(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
-    module = sys.modules["copilot"]
-    create_entered = asyncio.Event()
-    create_release = asyncio.Event()
-
-    class _GatedClient(module.CopilotClient):  # type: ignore[name-defined, misc]
-        async def create_session(self, **kwargs: Any) -> Any:
-            create_entered.set()
-            await create_release.wait()
-            return await super().create_session(**kwargs)
-
-    monkeypatch.setattr(module, "CopilotClient", _GatedClient)
-    ex = CopilotExecutor(github_token="gho_x")
-
-    async def run() -> list[Any]:
-        return [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
-
-    turn = asyncio.create_task(run())
-    await asyncio.wait_for(create_entered.wait(), timeout=10)
-    assert await ex.interrupt_session("conv1") is True
-    create_release.set()
-    assert await asyncio.wait_for(turn, timeout=10) == []
-    assert state["sent"] == []
-    await ex.close()
-    assert state["session_closed"] == 1 and state["client_closed"] == 1
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("start_fails", [False, True])
-async def test_interrupt_during_client_start_keeps_replacement_session(
-    monkeypatch: pytest.MonkeyPatch, start_fails: bool
-) -> None:
-    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
-    module = sys.modules["copilot"]
-    start_entered = asyncio.Event()
-    start_release = asyncio.Event()
-    gated: list[bool] = []
-
-    class _GatedClient(module.CopilotClient):  # type: ignore[name-defined, misc]
-        async def start(self) -> None:
-            if not gated:
-                gated.append(True)
-                start_entered.set()
-                await start_release.wait()
-                if start_fails:
-                    raise RuntimeError("start blew up")
-            await super().start()
-
-    monkeypatch.setattr(module, "CopilotClient", _GatedClient)
-    ex = CopilotExecutor(github_token="gho_x")
-
-    async def run() -> list[Any]:
-        return [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
-
-    first = asyncio.create_task(run())
-    await asyncio.wait_for(start_entered.wait(), timeout=10)
-    assert await ex.interrupt_session("conv1") is True
-    second = await run()
-    assert isinstance(second[-1], TurnComplete)
-    replacement = ex._session_states["conv1"]
-    closed_before = state["client_closed"]
-    start_release.set()
-    assert await asyncio.wait_for(first, timeout=10) == []
-    assert len(state["create_kwargs"]) == 1  # interrupted startup never created a session
-    assert state["client_closed"] == closed_before + 1  # the interrupted client was stopped
-    assert ex._session_states["conv1"] is replacement and replacement.session is not None
     await ex.close()
 
 
@@ -1810,44 +1514,14 @@ async def test_gateway_session_uses_byok_provider_without_github_token(
     events = [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
     assert [e for e in events if isinstance(e, TurnComplete)]
     client_kwargs = state["client_kwargs"][0]
-    assert client_kwargs["github"] == {"use_logged_in_user": False}
+    assert client_kwargs["use_logged_in_user"] is False
     assert "github_token" not in client_kwargs
     create_kwargs = state["create_kwargs"][0]
-    # The ``databricks/`` route prefix is dropped; the endpoint name is kept, as ``provider/id``.
-    assert create_kwargs["model"] == "omnigent/databricks-claude-sonnet-4-6"
-    assert create_kwargs["github"] == {"capi": {"enabled": False}}
-    [provider] = create_kwargs["inference"]["providers"]
-    assert provider["name"] == "omnigent"
-    assert provider["type"] == "anthropic"
-    assert provider["bearer_token"] == "fixture-bearer-1"
-    assert create_kwargs["inference"]["default_provider"] == "omnigent"
-    assert create_kwargs["inference"]["models"] == [
-        {
-            "id": "databricks-claude-sonnet-4-6",
-            "provider": "omnigent",
-            "wire_model": "databricks-claude-sonnet-4-6",
-        }
-    ]
+    # The ``databricks/`` route prefix is dropped; the endpoint name is kept.
+    assert create_kwargs["model"] == "databricks-claude-sonnet-4-6"
+    assert create_kwargs["provider"]["type"] == "anthropic"
+    assert create_kwargs["provider"]["bearer_token"] == "fixture-bearer-1"
     await ex.close()
-
-
-def test_with_byok_provider_qualifies_the_model_by_provider() -> None:
-    """A BYOK model is selected as ``provider/id``; a session without a model keeps none."""
-    provider: dict[str, object] = {"type": "openai", "max_prompt_tokens": 8000}
-    routed = _with_byok_provider(
-        {"model": "gpt-x", "inference": {"reasoning_effort": "high"}}, provider, "gpt-x"
-    )
-    assert routed["model"] == "omnigent/gpt-x"
-    assert routed["inference"]["reasoning_effort"] == "high"
-    assert routed["inference"]["models"] == [
-        {
-            "id": "gpt-x",
-            "provider": "omnigent",
-            "wire_model": "gpt-x",
-            "max_prompt_tokens": 8000,
-        }
-    ]
-    assert _with_byok_provider({"model": None}, provider, None)["model"] is None
 
 
 @pytest.mark.asyncio
@@ -1872,11 +1546,9 @@ async def test_gateway_token_refresh_resumes_same_session(
     assert len(state["create_kwargs"]) == 1
     [(resumed_id, resume_kwargs)] = state["resume_calls"]
     assert resumed_id == original_session_id
-    [provider] = resume_kwargs["inference"]["providers"]
-    assert provider["bearer_token"] == "fixture-bearer-2"
-    assert provider["wire_api"] == "responses"
-    assert resume_kwargs["github"] == {"capi": {"enabled": False}}
-    assert resume_kwargs["model"] == "omnigent/databricks-gpt-5-5"
+    assert resume_kwargs["provider"]["bearer_token"] == "fixture-bearer-2"
+    assert resume_kwargs["provider"]["wire_api"] == "responses"
+    assert resume_kwargs["model"] == "databricks-gpt-5-5"
     await ex.close()
 
 
@@ -1904,28 +1576,29 @@ def test_gateway_session_options_match_the_installed_sdk() -> None:
     """The fake client accepts anything, so check the real SDK's signatures."""
     client_module = pytest.importorskip("copilot.client")
     session_module = pytest.importorskip("copilot.session")
-    provider_keys = set(session_module.NamedProviderConfig.__annotations__)
+    provider_keys = (
+        session_module.ProviderConfig.__required_keys__
+        | session_module.ProviderConfig.__optional_keys__
+    )
     gateway = CopilotGatewayConfig(host=_GATEWAY_HOST, auth_command="true")
     for model in ("databricks-claude-sonnet-4-6", "databricks-gpt-5-5", "databricks-llama-4"):
         assert set(gateway_provider_config(gateway, model, "bearer")) <= provider_keys
-    model_keys = set(session_module.ProviderModelConfig.__annotations__)
-    assert {"id", "provider", "wire_model", "max_prompt_tokens"} <= model_keys
-    for options in (client_module.CreateSessionOptions, client_module.ResumeSessionOptions):
-        assert {
-            "model",
-            "system_message",
-            "working_directory",
-            "permissions",
-            "events",
-            "tools",
-            "interaction",
-            "hooks",
-            "inference",
-            "github",
-        } <= set(options.__annotations__)
-    inference_keys = set(client_module.SessionInferenceOptions.__annotations__)
-    assert {"reasoning_effort", "providers", "models", "default_provider"} <= inference_keys
-    client_keys = {"mode", "runtime", "github", "observability"}
+    session_keys = {
+        "model",
+        "streaming",
+        "system_message",
+        "tools",
+        "on_permission_request",
+        "working_directory",
+        "reasoning_effort",
+        "provider",
+    }
+    for method in (
+        client_module.CopilotClient.create_session,
+        client_module.CopilotClient.resume_session,
+    ):
+        assert session_keys <= set(inspect.signature(method).parameters)
+    client_keys = {"working_directory", "log_level", "use_logged_in_user"}
     assert client_keys <= set(inspect.signature(client_module.CopilotClient).parameters)
 
 
@@ -1979,17 +1652,15 @@ async def test_compatible_provider_session_uses_byok_without_github_token(
     events = [e async for e in ex.run_turn([_user("hi")], [], "SYS")]
     assert [e for e in events if isinstance(e, TurnComplete)]
     client_kwargs = state["client_kwargs"][0]
-    assert client_kwargs["github"] == {"use_logged_in_user": False}
+    assert client_kwargs["use_logged_in_user"] is False
+    assert "github_token" not in client_kwargs
     create_kwargs = state["create_kwargs"][0]
-    assert create_kwargs["model"] == "omnigent/databricks-claude-sonnet-4-6"
-    assert create_kwargs["github"] == {"capi": {"enabled": False}}
-    [provider_entry] = create_kwargs["inference"]["providers"]
-    assert provider_entry == {
+    assert create_kwargs["model"] == "databricks-claude-sonnet-4-6"
+    assert create_kwargs["provider"] == {
         "type": "openai",
         "base_url": "https://llm.example.com/v1",
         "bearer_token": "fixture-key",
         "wire_api": "responses",
-        "name": "omnigent",
     }
     await ex.close()
 
@@ -2019,7 +1690,7 @@ async def test_compatible_provider_resumes_only_when_the_bearer_changes(
     session_state.token_minted_at -= provider.refresh_interval_s + 1
     _ = [e async for e in ex.run_turn([_user("third")], [], "SYS")]
     [(_, resume_kwargs)] = state["resume_calls"]
-    assert resume_kwargs["inference"]["providers"][0]["bearer_token"] == "fixture-key-2"
+    assert resume_kwargs["provider"]["bearer_token"] == "fixture-key-2"
     await ex.close()
 
 
@@ -2044,7 +1715,10 @@ async def test_compatible_provider_token_failure_names_the_provider(
 
 def test_compatible_provider_config_matches_the_installed_sdk() -> None:
     session_module = pytest.importorskip("copilot.session")
-    provider_keys = set(session_module.NamedProviderConfig.__annotations__)
+    provider_keys = (
+        session_module.ProviderConfig.__required_keys__
+        | session_module.ProviderConfig.__optional_keys__
+    )
     provider = CopilotProviderConfig(
         type="openai",
         base_url="https://llm.example.com/v1",
