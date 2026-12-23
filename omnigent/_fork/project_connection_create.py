@@ -69,7 +69,6 @@ _UPLOAD_CONNECTION: ContextVar[UploadConnection | None] = ContextVar(
 
 def bind_upload_connection(
     app_state: Any,
-    *,
     user_id: str | None,
     metadata: Any,
     spec: Any,

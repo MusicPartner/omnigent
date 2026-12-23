@@ -61,7 +61,6 @@ class SessionMove:
         self,
         conversation_store: Any,
         project_store: Any,
-        *,
         user_id: str | None,
         new_project_id: str | None,
     ) -> None:

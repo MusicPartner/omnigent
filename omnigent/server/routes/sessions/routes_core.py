@@ -2970,13 +2970,7 @@ def register_core_routes(
         # The project connection applies when the session is persisted (fork).
         from omnigent._fork.project_connection_create import bind_upload_connection
 
-        bind_upload_connection(
-            request.app.state,
-            user_id=user_id,
-            metadata=parsed_metadata,
-            spec=spec,
-            parent=parent_conv,
-        )
+        bind_upload_connection(request.app.state, user_id, parsed_metadata, spec, parent_conv)
 
         async def create(parsed_metadata: SessionCreateMetadata) -> CreatedSessionResponse:
             git_branch: str | None = None
@@ -5948,12 +5942,7 @@ def register_core_routes(
             )
             if not filed:
                 raise _session_not_found()
-            await move.rebind(
-                conversation_store,
-                project_store,
-                user_id=user_id,
-                new_project_id=body.project_id or None,
-            )
+            await move.rebind(conversation_store, project_store, user_id, body.project_id or None)
         if body.archived is not None:
             await _set_session_archived(
                 request, session_id, body.archived, delete_worktree=body.delete_worktree
