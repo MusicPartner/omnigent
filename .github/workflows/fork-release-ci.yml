@@ -490,6 +490,7 @@ jobs:
           tests/test_fork_push_target.py
           tests/test_fork_patch_guards.py
           tests/test_fork_features.py
+          tests/test_fork_feature_tests.py
           tests/test_fork_model_routes.py
           tests/test_fork_patch_listing.py
           tests/test_fork_server_parts.py
@@ -1134,6 +1135,7 @@ jobs:
           tests/test_fork_push_target.py
           tests/test_fork_patch_guards.py
           tests/test_fork_features.py
+          tests/test_fork_feature_tests.py
           tests/test_fork_model_routes.py
           tests/test_fork_patch_listing.py
           tests/test_fork_server_parts.py
