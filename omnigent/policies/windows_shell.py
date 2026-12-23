@@ -380,7 +380,7 @@ def analyze_command(
     :param powershell: ``True`` when the tool is a PowerShell-family shell: every
         statement is emitted, not only the ones that needed translation.
     :param strip_prefixes: Also judge the command behind ``env``, ``sudo``, ``nohup`` and
-        similar wrappers, for policies whose own parser does not unwrap them.
+        similar wrappers and in ``$(...)``, for policies whose own parser does not.
     :param skip_path_heads: Leave statements whose executable is a drive path
         to the upstream policy, which asks about them itself.
     :param keep_drive: Spell directory-change targets as ``/<drive>/...`` (see
@@ -959,7 +959,8 @@ def _plain_statements(
     :param embedded: See :func:`bash_statements`.
     """
     if escape == _POWERSHELL_ESCAPE and not powershell:
-        return bash_statements(text, embedded)
+        # The other policies ask about an unquoted substitution themselves.
+        return bash_statements(text, embedded if analysis.strip_prefixes else None)
     statements: list[Statement] = []
     for statement in _split_with_pipes(
         without_redirections(text, powershell=powershell),
