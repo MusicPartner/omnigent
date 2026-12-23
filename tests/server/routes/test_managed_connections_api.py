@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -22,6 +23,7 @@ from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
+from omnigent.stores.credential_store.secret_cipher import KmsSecretCipher
 from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.host_store import HostStore
@@ -176,6 +178,32 @@ async def test_invalid_input_is_a_400_and_unauthenticated_a_401(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as anon:
         assert (await anon.get("/v1/managed-connections")).status_code == 401
+
+
+async def test_keys_too_large_to_store_are_a_400_that_names_them(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """KMS encrypts a connection's keys as one value of at most 4096 bytes."""
+    app, service = app_and_service
+    kms = Mock()
+    kms.encrypt.side_effect = lambda **call: {"CiphertextBlob": call["Plaintext"]}
+    kms.decrypt.side_effect = lambda **call: {"Plaintext": call["CiphertextBlob"]}
+    monkeypatch.setattr(service._rows._credentials, "_cipher", KmsSecretCipher("k", client=kms))
+    large = {"api_key": "sk-made-up-" + "a" * 2100, "budget_key": "bk-made-up-" + "b" * 2100}
+    async with _as(app, "alice") as alice:
+        url = "/v1/managed-connections"
+        connection_id = (await alice.post(url, json=BODY)).json()["id"]
+        for refused in (
+            await alice.post(url, json={**BODY, **large}),
+            await alice.patch(f"{url}/{connection_id}", json=large),
+        ):
+            assert refused.status_code == 400
+            message = refused.json()["error"]["message"]
+            assert "Shorten api_key or budget_key" in message and "4096" in message
+            assert "made-up" not in refused.text + caplog.text
+        assert (await alice.get(f"{url}/{connection_id}")).json()["api_key"] == "****cdef"
 
 
 async def test_a_project_binds_a_shared_connection_of_another_user(
