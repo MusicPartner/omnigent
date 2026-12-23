@@ -21,7 +21,11 @@ from omnigent.db.utils import (
     run_write_transaction,
 )
 from omnigent.entities import ProviderConnection
-from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
+from omnigent.stores.credential_store.sqlalchemy_store import (
+    CredentialStore,
+    _check_encrypted_size,
+    _enc_context,
+)
 
 #: Credential-store provider key for these rows, and the broker provider segment.
 STORE_PROVIDER = "managed_connections"
@@ -36,6 +40,7 @@ class ManagedConnectionStore:
     def __init__(self, credentials: CredentialStore) -> None:
         self._credentials = credentials
         engine = get_or_create_engine(credentials.storage_location)
+        self._dialect = engine.dialect.name
         prefix = "omnigent.managed_connection_store"
         self._session = make_named_managed_session_maker(engine, query_name_prefix=prefix)
         self._session_immediate = make_named_managed_session_maker(
@@ -61,13 +66,13 @@ class ManagedConnectionStore:
     def save(
         self, owner: str, connection_id: str, *, keys: dict[str, Any], metadata: dict[str, Any]
     ) -> ProviderConnection:
-        """Create the row, or replace its keys and metadata."""
+        """Create the row."""
         return self._credentials.upsert(
             owner, STORE_PROVIDER, secret=keys, metadata=metadata, account_id=connection_id
         )
 
     def version(self, owner: str, connection_id: str) -> tuple[str, str] | None:
-        """What the row holds, for :meth:`save_metadata`; take it before reading the row.
+        """What the row holds, for :meth:`replace`; take it before reading the row.
 
         The keys are in it as ciphertext, which differs after every save, also of the same
         key. ``updated_at`` would miss a change made within the same second.
@@ -76,31 +81,45 @@ class ManagedConnectionStore:
             row = session.get(SqlConnection, _primary_key(owner, connection_id))
             return (row.secret_enc, row.metadata_json) if row else None
 
-    def save_metadata(
+    def replace(
         self,
         owner: str,
         connection_id: str,
         metadata: dict[str, Any],
         *,
         version: tuple[str, str] | None,
-    ) -> None:
-        """Replace everything but the keys, unless the row is no longer at *version*.
+        keys: dict[str, Any] | None = None,
+    ) -> int | None:
+        """Replace the metadata, and the keys when given, of the row still at *version*.
 
         The row stays locked between the comparison and the write, so this holds for
         every server on the database.
+
+        :returns: The new ``updated_at``; ``None`` when the row changed or is gone, and
+            nothing was written.
         """
+        primary_key = _primary_key(owner, connection_id)
         metadata_json = json.dumps(metadata)
+        secret_enc: str | None = None
+        if keys is not None:
+            # As the credential store writes them; it has no conditional write to call.
+            context = _enc_context(*primary_key)
+            secret_enc = self._credentials._cipher.encrypt(json.dumps(keys), context=context)
+            _check_encrypted_size(secret_enc, self._dialect)
         updated_at = now_epoch()
 
-        def write(session: Session) -> None:
+        def write(session: Session) -> int | None:
             require_active_account(session, owner)
-            key = _primary_key(owner, connection_id)
-            row = session.get(SqlConnection, key, with_for_update=True)
-            if row is not None and (row.secret_enc, row.metadata_json) == version:
-                row.metadata_json = metadata_json
-                row.updated_at = updated_at
+            row = session.get(SqlConnection, primary_key, with_for_update=True)
+            if row is None or (row.secret_enc, row.metadata_json) != version:
+                return None
+            if secret_enc is not None:
+                row.secret_enc = secret_enc
+            row.metadata_json = metadata_json
+            row.updated_at = updated_at
+            return updated_at
 
-        run_write_transaction(self._session_immediate, "save_metadata", write)
+        return run_write_transaction(self._session_immediate, "replace", write)
 
     def delete(self, owner: str, connection_id: str) -> bool:
         """Remove the row; ``False`` when there is none."""

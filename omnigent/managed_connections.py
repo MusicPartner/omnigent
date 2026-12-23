@@ -54,6 +54,7 @@ from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 if TYPE_CHECKING:
     import httpx
 
+    from omnigent.entities import ProviderConnection
     from omnigent.gateway_discovery import GatewayPolicy, GatewayTarget, ModelTestApi
     from omnigent.project_connections import ProjectConnection
 
@@ -1061,16 +1062,45 @@ class ManagedConnections:
         no served family sends stays stored and is never sent.
 
         :returns: The updated connection, or ``None`` when none is visible.
-        :raises ManagedConnectionError: On invalid input, or editing a shared
-            connection without being an admin.
+        :raises ManagedConnectionError: On invalid input, on editing a shared
+            connection without being an admin, or when other changes overtook the
+            edit twice.
         """
         if "shared" in body:
             raise ManagedConnectionError("The scope of a connection cannot be changed")
-        found = self._find(connection_id, user_id, with_secret=True)
-        if found is None:
-            return None
-        current, secret = found
-        self._require_writable(current, is_admin=is_admin)
+        for _attempt in range(2):
+            for owner in (_owner_key(user_id), SHARED_OWNER):
+                if version := self._rows.version(owner, connection_id):
+                    break
+            row = self._rows.read(owner, connection_id)
+            if row is None:
+                return None
+            current = self._entity(
+                connection_id, owner, row.metadata, row.secret, row.created_at, row.updated_at
+            )
+            self._require_writable(current, is_admin=is_admin)
+            metadata, keys = self._edited(current, row, body)
+            updated_at = self._rows.replace(
+                owner,
+                connection_id,
+                metadata,
+                version=version,
+                keys=None if keys == row.secret else keys,
+            )
+            if updated_at is not None:
+                return self._entity(
+                    connection_id, owner, metadata, keys, row.created_at, updated_at
+                )
+        raise ManagedConnectionError(
+            "The connection was changed at the same time; reload it and try again",
+            code=ErrorCode.CONFLICT,
+        )
+
+    def _edited(
+        self, current: ManagedConnection, row: ProviderConnection, body: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The metadata and keys of *row*, read as *current*, after the edit *body*."""
+        _, secret = _stored_keys(row.metadata, row.secret or {})
         body = without_auth_mode(body)
         fields = _validate_fields(body, partial=True)
         backend = fields.get("backend", current.backend)
@@ -1103,8 +1133,7 @@ class ManagedConnections:
                 secret.pop(key, None)
         _require_keys(secret, _Families.of(harnesses, passthrough))
         _require_copilot_model(passthrough, fields.get("models", current.models))
-        owner = SHARED_OWNER if current.shared else _owner_key(current.owner)
-        metadata = {**self._rows.metadata(owner, connection_id), **_jsonable(fields)}
+        metadata = {**row.metadata, **_jsonable(fields)}
         # ``passthrough_families`` and the keys are now stored in the current form.
         metadata.pop("auth_mode", None)
         if any(k in body for k in SECRET_FIELDS) or any(
@@ -1112,10 +1141,7 @@ class ManagedConnections:
             for k in ("backend", "route", "gateway_url", "harnesses", "passthrough_families")
         ):
             metadata.pop("catalog", None)
-        saved = self._rows.save(owner, connection_id, keys=secret, metadata=metadata)
-        return self._entity(
-            connection_id, owner, saved.metadata, secret, saved.created_at, saved.updated_at
-        )
+        return metadata, secret
 
     def delete(self, connection_id: str, *, user_id: str | None, is_admin: bool) -> bool:
         """Remove a visible connection; ``False`` when none is visible."""
@@ -1353,7 +1379,7 @@ class ManagedConnections:
             metadata.pop("auto_models", None)
         else:
             metadata["auto_models"] = status
-        self._rows.save_metadata(owner, connection.id, metadata, version=version)
+        self._rows.replace(owner, connection.id, metadata, version=version)
         # As stored now: a change saved while this one was prepared stands instead.
         return self._stored(connection.id, owner)
 
