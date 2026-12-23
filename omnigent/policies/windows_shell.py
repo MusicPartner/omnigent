@@ -18,6 +18,7 @@ import shlex
 import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import accumulate
 
 from omnigent.policies.windows_shell_redirections import (
     Statement,
@@ -42,6 +43,7 @@ WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
 )
 
 _MAX_NESTING = 4
+_MOST_BRACKETS = 100  # open at the same time in a substitution
 _POWERSHELL_ESCAPE = "`"
 _CMD_ESCAPE = "^"
 _UNQUOTED_BREAKS = ";|&\n(){}"
@@ -89,6 +91,7 @@ _POWERSHELL_HOSTS = frozenset({"powershell", "pwsh"})
 _OTHER_SHELL = re.compile(
     rf"\b(?:{'|'.join(sorted({'cmd', 'wsl'} | _POWERSHELL_HOSTS | _SHELL_INTERPRETERS))})\b", re.I
 )
+_BRACKET = re.compile(r"[()]")
 _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
 _GIT_PATH_OPTIONS = frozenset({"-C", "--git-dir", "--work-tree"})
 
@@ -896,7 +899,16 @@ def _read_text(
         if powershell:
             _analyze_text(inner, escape, analysis, depth + 1)
         elif escape == _POWERSHELL_ESCAPE and depth < _MAX_NESTING:
-            _emit_posix_command(inner, analysis, depth + 1)
+            levels = accumulate(1 if bracket == "(" else -1 for bracket in _BRACKET.findall(inner))
+            deep = any(
+                level > _MOST_BRACKETS for level in levels
+            )  # each level reads the rest again
+            _emit_posix_command(inner, analysis, _MAX_NESTING if deep else depth + 1)
+        elif escape == _POWERSHELL_ESCAPE:
+            analysis.commands.append(inner)
+            reason = "the command nests substitutions too deeply"
+            if reason not in analysis.unanalysable:
+                analysis.unanalysable.append(reason)
     analysis.embedded = outer
 
 
