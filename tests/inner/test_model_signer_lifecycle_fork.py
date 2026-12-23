@@ -16,7 +16,7 @@ from tests.inner.test_model_signer_lifecycle import (
 async def test_windows_signer_home_refuses_before_worker_spawn(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    signer = _Signer([], public_dir=tmp_path / "signer")
+    signer = _Signer([])
     spawn = AsyncMock()
     prepare = Mock()
     monkeypatch.setattr("omnigent.inner.codex_executor.prepare_codex_worker", prepare)

@@ -2068,6 +2068,12 @@ _CODEX_SYMLINK_TESTS = frozenset(
 # The signer lifecycle tests stage a Codex home too, and their fake signer answers with
 # /private paths, which Windows calls relative.
 _SIGNER_LIFECYCLE = "tests/inner/test_model_signer_lifecycle.py::"
+_FAKE_SIGNER_USERS = (
+    _SIGNER_LIFECYCLE,
+    "tests/inner/test_model_signer_lifecycle_fork.py::",
+    "tests/inner/test_codex_executor.py::",
+    "tests/inner/test_codex_executor_windows.py::",
+)
 _CODEX_SESSION_HOME_TESTS |= {
     f"{_SIGNER_LIFECYCLE}{name}"
     for name in (
@@ -2092,11 +2098,13 @@ _CODEX_SESSION_HOME_TESTS |= {
 def _signer_paths_have_a_drive(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Root the upstream fake signer's paths on the current drive."""
-    if os.name == "posix" or not _base_nodeid(request).startswith(_SIGNER_LIFECYCLE):
+    """Root the upstream fake signer's paths on the current drive, for every file that uses it."""
+    if os.name == "posix" or not _base_nodeid(request).startswith(_FAKE_SIGNER_USERS):
         return
+    from tests.inner import test_model_signer_lifecycle
+
     anchor = Path.cwd().anchor
-    monkeypatch.setattr(request.module, "Path", lambda *parts: Path(anchor, *parts))
+    monkeypatch.setattr(test_model_signer_lifecycle, "Path", lambda *parts: Path(anchor, *parts))
 
 
 # The hooks generation tests stage a Codex home too, and several expect real symlinks.
