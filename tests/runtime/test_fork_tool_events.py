@@ -308,7 +308,10 @@ async def test_a_failed_permission_evaluation_raises_and_is_never_remembered_as_
 
 @pytest.mark.parametrize(
     "harness,action",
-    [("unregistered", "deny"), ("acp", "allow"), ("codex", "deny"), ("copilot", "allow")],
+    [
+        *(("unregistered", "deny"), ("codex", "deny")),
+        *((harness, "allow") for harness in ("acp", "claude-sdk", "copilot")),
+    ],
 )
 async def test_without_an_evaluator_both_paths_give_the_vocabularys_answer(
     harness: str, action: str

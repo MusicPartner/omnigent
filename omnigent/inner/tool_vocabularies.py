@@ -57,7 +57,16 @@ VOCABULARIES: tuple[ToolVocabulary, ...] = (
         permission_error_raises=False,
         without_evaluator=ToolDecision("allow", ""),  # the agent's own permission request decides
     ),
-    ToolVocabulary("claude-sdk", "omnigent.inner.claude_sdk_executor.ClaudeSDKExecutor"),
+    # The executor's own gate decides Claude's calls (``_evaluate_tool_call_policy``), not the
+    # port. These are its answers, except that a failed evaluation raises there: its hooks refuse
+    # the call and its permission callback hands the error to the SDK.
+    ToolVocabulary(
+        "claude-sdk",
+        "omnigent.inner.claude_sdk_executor.ClaudeSDKExecutor",
+        on_unknown="deny",
+        on_empty="deny",
+        without_evaluator=ToolDecision("allow", ""),  # the consent card decides
+    ),
     # Codex runs its tools without asking, so only a verdict that allows lets a call through.
     _Codex(
         "codex",
