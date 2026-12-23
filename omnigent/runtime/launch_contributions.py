@@ -17,9 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import itertools
 import os
-import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -69,12 +67,10 @@ class LaunchRequest:
     neither names one and ``env`` holds at most a default."""
     labels: Mapping[str, str] | None = None
     """The session's labels: the caller's at ``WORKER_START`` and ``NATIVE_SESSION``, else the
-    init envelope's. A worker does not know them."""
+    init envelope's."""
     route: PreparedRoute | None = None
-    """At ``NATIVE_SESSION`` only the route that launch prepared itself, or the one a Copilot
-    worker was handed; else the session's from :func:`prepare_session`, which
-    :func:`compose_native` fills in. A Claude or Codex SDK worker is handed the finished
-    environment and has none."""
+    """At ``NATIVE_SESSION`` only the route that launch prepared itself; else the session's
+    from :func:`prepare_session`, which :func:`compose_native` fills in."""
     executor: Any = None
     """``AGENT_PROCESS`` only: the executor that starts the process, for contributors that
     read its configured command or keep per-launch state on it."""
@@ -261,28 +257,17 @@ def _builder_launch(harness: str, env: Mapping[str, str] | None) -> NativeLaunch
     return compose_native(LaunchRequest(LaunchStage.NATIVE_LAUNCH, harness, harness, None, env))
 
 
-def _worker_session_id() -> str | None:
-    """The session this harness worker serves, from the argument it was started with.
-
-    ``None`` outside a worker, and in one that a runner's zygote forked: the argument is not
-    in that process's own.
-    """
-    return dict(itertools.pairwise(sys.argv)).get("--conversation-id")
-
-
 def _agent_launch(
     harness: str, env: Mapping[str, str] | None, executor: Any = None
 ) -> NativeLaunchPlan:
+    """The ``AGENT_PROCESS`` contributions.
+
+    A worker's launch knows its harness, its environment and, for an ACP agent, the executor.
+    Session id, labels and route stay ``None``: the runner applied them when it started the
+    worker.
+    """
     return compose_native(
-        LaunchRequest(
-            LaunchStage.AGENT_PROCESS,
-            harness,
-            harness,
-            _worker_session_id(),
-            env,
-            route=getattr(executor, "_managed_provider", None),
-            executor=executor,
-        )
+        LaunchRequest(LaunchStage.AGENT_PROCESS, harness, harness, None, env, executor=executor)
     )
 
 

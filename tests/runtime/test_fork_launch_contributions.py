@@ -540,25 +540,17 @@ async def test_the_copilot_sdk_runtime_env_gets_the_windows_shell_and_privacy(
     await executor.close()
 
 
-@pytest.fixture
-def agent_requests(
-    empty_registry: list[LaunchContributor], monkeypatch: pytest.MonkeyPatch
-) -> list[LaunchRequest]:
-    """A worker of session ``s1`` whose stages each add an override naming the stage."""
-    seen: list[LaunchRequest] = []
+@pytest.mark.usefixtures("empty_registry")
+async def test_a_codex_sdk_launch_gets_its_contributions_once_and_none_of_the_native_ones(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    composed: list[LaunchStage] = []
 
     def contribute(request: LaunchRequest) -> LaunchContribution:
-        seen.append(request)
+        composed.append(request.stage)
         return LaunchContribution(config_overrides=(f'probe="{request.stage}"',))
 
     register_launch_contributor(LaunchContributor("probe", 1, frozenset(LaunchStage), contribute))
-    monkeypatch.setattr("sys.argv", ["_runner", "--harness", "h", "--conversation-id", "s1"])
-    return seen
-
-
-async def test_a_codex_sdk_launch_gets_its_contributions_once_and_none_of_the_native_ones(
-    agent_requests: list[LaunchRequest], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
     prepared: list[list[str]] = []
 
     async def prepare(_home: Path, overrides: list[str], **_kwargs: Any) -> list[str]:
@@ -591,27 +583,7 @@ async def test_a_codex_sdk_launch_gets_its_contributions_once_and_none_of_the_na
     assert len(prepared) == 1
     (argv,) = spawned
     assert [arg for arg in argv if arg.startswith("probe=")] == ['probe="agent_process"']
-    assert [(item.stage, item.session_id) for item in agent_requests] == [
-        (LaunchStage.AGENT_PROCESS, "s1")
-    ]
-
-
-@pytest.mark.parametrize("harness", ["copilot", "acp", "claude-sdk"])
-def test_an_agent_launch_carries_its_session_and_the_route_its_worker_holds(
-    harness: str, agent_requests: list[LaunchRequest], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    route = copilot_provider.copilot_route(PROVIDER_URL, PROVIDER_KEY, PROVIDER_MODELS)
-    held = None if harness == "claude-sdk" else route
-    executor = SimpleNamespace(_managed_provider=held)
-
-    lc.agent_process_env(harness, {"KEY": PROVIDER_KEY}, executor)
-    monkeypatch.setattr("sys.argv", ["omnigent"])
-    lc.agent_process_env(harness, {})
-
-    in_worker, elsewhere = agent_requests
-    assert (in_worker.session_id, in_worker.route) == ("s1", held)
-    assert (elsewhere.session_id, elsewhere.route) == (None, None)
-    assert PROVIDER_KEY not in repr(agent_requests)
+    assert composed == [LaunchStage.AGENT_PROCESS]
 
 
 @pytest.mark.usefixtures("empty_registry")
