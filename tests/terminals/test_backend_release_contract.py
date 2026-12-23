@@ -1,11 +1,13 @@
 """Release terminal API contracts shared by the tmux and psmux backends."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from omnigent.inner.datamodel import OSEnvSpec, TerminalEnvSpec
+from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec, TerminalEnvSpec
+from omnigent.inner.os_env import OSEnvironment
 from omnigent.inner.terminal import TerminalCreateResult, TerminalInstance
 from omnigent.inner.terminal_lifecycle import (
     TERMINAL_INSTANCE_ID_ENV,
@@ -140,3 +142,79 @@ def test_psmux_backend_forwards_shared_environment(tmp_path, monkeypatch):
         import shutil
 
         shutil.rmtree(instance.private_dir)
+
+
+async def test_launch_forwards_backend_context_and_assigns_lifecycle_before_launch(
+    tmp_path: Path,
+) -> None:
+    """The registry resolves shared state and launch metadata before delegating."""
+    conversation_id = "conv_contract"
+    terminal_name = "shell"
+    session_key = "s1"
+    parent_os_env = OSEnvSpec(
+        cwd=str(tmp_path),
+        sandbox=OSEnvSandboxSpec(
+            type="linux_bwrap",
+            write_paths=[{"path": str(tmp_path), "copy_on_write": True}],
+        ),
+    )
+    parent_environment = Mock(spec=OSEnvironment)
+    # The registry validates overrides before delegating.
+    # A copy-on-write parent forbids a sandbox override.
+    spec = TerminalEnvSpec(command="bash", allow_cwd_override=True)
+    instance = TerminalInstance(
+        name=terminal_name,
+        session_key=session_key,
+        socket_path=tmp_path / "shell.sock",
+        private_dir=tmp_path / "shell",
+    )
+    launch_cwd = tmp_path / "resolved-cwd"
+    backend = Mock()
+    backend.create.return_value = (instance, launch_cwd)
+    reg = TerminalRegistry(backend=backend)
+    resolver_calls: list[tuple[str, OSEnvSpec]] = []
+    launch_context: list[tuple[Path | None, str | None, str | None]] = []
+
+    def resolve_parent_environment(
+        resolved_conversation_id: str, resolved_os_env: OSEnvSpec
+    ) -> OSEnvironment:
+        resolver_calls.append((resolved_conversation_id, resolved_os_env))
+        return parent_environment
+
+    async def record_launch(*, cwd: Path | None = None) -> None:
+        launch_context.append(
+            (cwd, instance.program_status_app, instance.lifecycle_trace.session_id)
+        )
+        instance.running = True
+
+    reg.environment_resolver = resolve_parent_environment
+    instance.launch = AsyncMock(side_effect=record_launch)  # type: ignore[method-assign]
+    instance.is_alive = AsyncMock(return_value=True)  # type: ignore[method-assign]
+
+    result = await reg.launch(
+        conversation_id,
+        terminal_name,
+        session_key,
+        spec,
+        parent_os_env=parent_os_env,
+        cwd_override="child-cwd",
+        program_status_app="claude-code",
+    )
+
+    assert len(resolver_calls) == 1
+    assert resolver_calls[0][0] == conversation_id
+    assert resolver_calls[0][1] is parent_os_env
+    backend.create.assert_called_once_with(
+        terminal_name,
+        session_key,
+        spec,
+        parent_os_env=parent_os_env,
+        parent_environment=parent_environment,
+        cwd_override="child-cwd",
+        sandbox_override=None,
+        conversation_link="/c/conv_contract",
+    )
+    assert backend.create.call_args.kwargs["parent_environment"] is parent_environment
+    assert launch_context == [(launch_cwd, "claude-code", conversation_id)]
+    assert result is instance
+    assert reg.get(conversation_id, terminal_name, session_key) is instance
