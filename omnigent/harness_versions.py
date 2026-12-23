@@ -27,15 +27,16 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from omnigent import update_check
 from omnigent.harness_install_spec import (
     GITHUB_RELEASE,
     NPM_REGISTRY,
     PYPI_PROJECT,
     LatestVersionSource,
 )
-from omnigent.update_check import index_latest_version, update_checks_disabled
 
 STATUS_OK = "ok"
 STATUS_UPDATE_AVAILABLE = "update-available"
@@ -213,6 +214,37 @@ def fetch_registry_json(url: str, timeout_s: float) -> object:
     if len(body) > _MAX_REGISTRY_RESPONSE_BYTES:
         raise ValueError("registry response exceeds the size cap")
     return json.loads(body)
+
+
+def update_checks_disabled() -> bool:
+    """Whether ``OMNIGENT_NO_UPDATE_CHECK`` turns off outbound update lookups."""
+    return bool(os.environ.get(update_check._ENV_SKIP))
+
+
+def index_latest_version(project: str, *, timeout: float) -> str | None:
+    """Return the newest non-prerelease version of *project* on the configured index.
+
+    Uses the same index resolution as ``update_check.fetch_latest_version``, but
+    lets network and HTTP errors propagate so the caller can report them.
+
+    :param project: The distribution name, e.g. ``"omnigent-kimi"``.
+    :param timeout: Per-request timeout in seconds.
+    :returns: The newest version string, or ``None`` when the index lists none.
+    :raises httpx.HTTPError: On connection failure, timeout, or a non-2xx status.
+    """
+    response = httpx.get(
+        f"{update_check._resolve_index_url()}/{canonicalize_name(project)}/",
+        headers={"Accept": update_check._SIMPLE_JSON_ACCEPT},
+        timeout=timeout,
+        follow_redirects=True,
+    )
+    response.raise_for_status()
+    versions = [
+        version
+        for version in update_check._parse_simple_versions(response)
+        if not (version.is_prerelease or version.is_devrelease)
+    ]
+    return str(max(versions)) if versions else None
 
 
 def fetch_latest_version_for_source(source: LatestVersionSource, timeout_s: float) -> str | None:

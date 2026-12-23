@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from packaging.version import Version
 
@@ -181,6 +182,30 @@ def test_pypi_latest_version_is_read_through_the_package_index(
     source = LatestVersionSource(PYPI_PROJECT, "omnigent-kimi")
     assert fetch_latest_version_for_source(source, 2.5) == "4.5.6"
     assert calls == [("omnigent-kimi", 2.5)]
+
+
+@pytest.mark.parametrize(
+    ("versions", "expected"),
+    [(["1.0.0", "1.2.0", "1.3.0rc1", "1.3.0.dev1"], "1.2.0"), (["2.0.0a1"], None), ([], None)],
+)
+def test_index_latest_version_asks_the_configured_index_and_skips_prereleases(
+    monkeypatch: pytest.MonkeyPatch, versions: list[str], expected: str | None
+) -> None:
+    monkeypatch.setenv("OMNIGENT_INDEX_URL", "https://index.example.com/simple")
+    requested: list[tuple[str, float]] = []
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        requested.append((url, kwargs["timeout"]))
+        return httpx.Response(
+            200,
+            json={"versions": versions},
+            headers={"content-type": "application/vnd.pypi.simple.v1+json"},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert harness_versions.index_latest_version("Omnigent_Kimi", timeout=2.5) == expected
+    assert requested == [("https://index.example.com/simple/omnigent-kimi/", 2.5)]
 
 
 def test_install_spec_derives_npm_source_only_when_unpinned() -> None:
