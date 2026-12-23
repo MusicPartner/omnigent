@@ -32,6 +32,26 @@ def _configure_harnesses(original: Any, module: Any) -> Any:
     return _run_configure_harnesses_interactive
 
 
+def _tmux_dependency_problem(original: Any, module: Any) -> Any:
+    def _tmux_dependency_problem() -> str | None:
+        """Report a missing or outdated psmux where it is the host's multiplexer."""
+        from omnigent.native import mux
+
+        if not mux._HOST_MUX_IS_WINDOWS:
+            return original()
+        from omnigent.windows_prerequisites import check_prerequisite
+
+        psmux = check_prerequisite("psmux")
+        if not psmux.needs_attention:
+            return None
+        return (
+            f"psmux is {psmux.state} — native Claude/Codex need psmux {psmux.minimum} "
+            f"or newer ({psmux.hint})."
+        )
+
+    return _tmux_dependency_problem
+
+
 register(
     Patch(
         _CLI,
@@ -49,5 +69,14 @@ register(
         _configure_harnesses,
         "ca52257b3c5a1188",
         "show the Windows prerequisites step before the setup harness picker",
+    )
+)
+register(
+    Patch(
+        "omnigent.cli_config",
+        "_tmux_dependency_problem",
+        _tmux_dependency_problem,
+        "61c04738f1315934",
+        "setup checks for psmux, the multiplexer Windows launches use",
     )
 )

@@ -54,6 +54,29 @@ def test_psmux_status(
     assert status.required
 
 
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("psmux 3.4.0", ()),
+        ("psmux 3.3.8", ("psmux is outdated", "3.4.0", "winget upgrade")),
+        (FileNotFoundError("psmux"), ("psmux is missing", "3.4.0", "winget install")),
+    ],
+)
+def test_setup_asks_for_psmux_not_tmux(
+    monkeypatch: pytest.MonkeyPatch, output: str | Exception, expected: tuple[str, ...]
+) -> None:
+    from omnigent import cli_config
+    from omnigent.native import mux
+
+    monkeypatch.setattr(mux, "_HOST_MUX_IS_WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", lambda *_, **__: None)
+    _fake_psmux(monkeypatch, output)
+    problem = cli_config._tmux_dependency_problem()
+    assert (problem is None) is (not expected)
+    assert all(part in (problem or "") for part in expected)
+    assert "brew" not in (problem or "")
+
+
 def test_psmux_fix_argv_per_state(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_psmux(monkeypatch, "psmux 3.3.8")
     assert prereq.check_prerequisite("psmux").fix_argv == (
