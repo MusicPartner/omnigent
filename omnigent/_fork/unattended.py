@@ -422,8 +422,17 @@ def _may_answer(viewer: str | None, permissions: PermissionStore | None, session
 
 
 def _is_watched(session_id: str) -> bool:
-    """Whether a person who may answer the session's cards has it open."""
-    watchers = set(_person_streams.get(session_id, ()))
+    """Whether a person who may answer the session's cards has it, or one above it, open.
+
+    A sub-agent's card is also shown in every session above it.
+    """
+    from omnigent.runtime import get_conversation_store
+    from omnigent.server.routes._sessions.helpers import _ancestor_session_ids
+
+    if not _person_streams:
+        return False
+    shown_in = (session_id, *_ancestor_session_ids(get_conversation_store(), session_id))
+    watchers = {watcher for shown in shown_in for watcher in _person_streams.get(shown, ())}
     return any(_may_answer(viewer, permissions, session_id) for viewer, permissions in watchers)
 
 
