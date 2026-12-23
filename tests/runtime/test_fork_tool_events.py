@@ -306,8 +306,22 @@ async def test_a_failed_permission_evaluation_raises_and_is_never_remembered_as_
     assert port.evaluated.claim("call_1") == ("pending", "")
 
 
-async def test_without_an_evaluator_a_pre_tool_call_is_denied() -> None:
-    assert (await _port(None).pre_tool(_event())).action == "deny"
+@pytest.mark.parametrize(
+    "harness,action",
+    [("unregistered", "deny"), ("acp", "allow"), ("codex", "deny"), ("copilot", "allow")],
+)
+async def test_without_an_evaluator_both_paths_give_the_vocabularys_answer(
+    harness: str, action: str
+) -> None:
+    from omnigent.inner.tool_vocabularies import VOCABULARIES
+
+    for vocabulary in VOCABULARIES:
+        tool_events.register_vocabulary(vocabulary)
+    port = _port(None, approve=None)
+    # The same call id on both paths: the first answer must not leave a pending mark.
+    assert (await port.pre_tool(_event(harness=harness))).action == action
+    asked = await port.permission(_event(harness=harness))
+    assert asked.outcome == ("approve_once" if action == "allow" else "reject")
 
 
 async def test_the_adapter_keeps_bridges_an_executor_already_has() -> None:

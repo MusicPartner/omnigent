@@ -119,6 +119,7 @@ class ToolVocabulary:
     decline_cancels_turn: bool = True
     # The answer to a call that policies did not settle.
     on_error: ToolDecision = ToolDecision("deny", "policy check failed")
+    # The adapter wires an evaluator before a turn, so only an executor used without one asks this.
     without_evaluator: ToolDecision = ToolDecision("deny", "no policy evaluator is wired")
     on_unknown: PolicyAction = "pending"  # an action this version does not know
     on_empty: PolicyAction = "allow"  # a verdict that names no action
@@ -295,12 +296,12 @@ async def _evaluate_once(
     cwd: str | None,
     vocabulary: ToolVocabulary,
 ) -> ToolDecision:
-    """One evaluation per call id; without an evaluator no policy applies."""
+    """One evaluation per call id; without an evaluator the vocabulary answers."""
+    if evaluate is None:
+        return vocabulary.without_evaluator
     previous = evaluated.claim(call_id)
     if previous is not None:
         return _decision(vocabulary, *previous)
-    if evaluate is None:
-        return ToolDecision("allow", "")
     data: dict[str, object] = {"name": call.name, "arguments": call.arguments}
     if cwd:
         data["_hook_cwd"] = cwd
@@ -325,8 +326,6 @@ async def evaluate_tool_call(
     denies one that cannot be evaluated.
     """
     vocabulary = _vocabulary(harness)
-    if evaluate is None:
-        return vocabulary.without_evaluator
     try:
         return await _evaluate_once(evaluate, evaluated, call_id, call, cwd, vocabulary)
     except Exception:

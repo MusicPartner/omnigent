@@ -52,6 +52,7 @@ VOCABULARIES: tuple[ToolVocabulary, ...] = (
         on_error=ToolDecision("ask", "policy check failed"),
         on_unknown="allow",
         on_empty="ask",
+        without_evaluator=ToolDecision("allow", ""),  # the agent's own permission request decides
     ),
     ToolVocabulary("claude-sdk", "omnigent.inner.claude_sdk_executor.ClaudeSDKExecutor"),
     # Codex runs its tools without asking, so only a verdict that allows lets a call through.
