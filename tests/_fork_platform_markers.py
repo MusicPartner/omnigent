@@ -6,12 +6,15 @@ parametrized case (``file::name[id]``) or every test in a class (``file::Class``
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import os
 import shutil
 import subprocess
 import sys
+import time
+import types
 from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import NamedTuple
@@ -2377,10 +2380,6 @@ def _forwarder_settle_wait_covers_a_loaded_windows_runner(
     """Give the forwarder's first checkpoint longer than a fixed 0.3 s settle on Windows CI."""
     if sys.platform != "win32" or _base_nodeid(request) not in _FORWARDER_SETTLE_TESTS:
         return
-    import asyncio
-    import types
-
-    module = request.module
     real_sleep = asyncio.sleep
 
     async def sleep_with_floor(delay, *args, **kwargs):
@@ -2389,11 +2388,54 @@ def _forwarder_settle_wait_covers_a_loaded_windows_runner(
             delay = _FORWARDER_SETTLE_FLOOR_S
         return await real_sleep(delay, *args, **kwargs)
 
+    _replace_module_sleep(monkeypatch, request.module, sleep_with_floor)
+
+
+def _replace_module_sleep(monkeypatch: pytest.MonkeyPatch, module, sleep) -> None:
+    """Give one test module its own ``asyncio.sleep``; the code under test keeps the real one."""
     shim = types.SimpleNamespace(
         **{name: getattr(asyncio, name) for name in dir(asyncio) if not name.startswith("__")}
     )
-    shim.sleep = sleep_with_floor
+    shim.sleep = sleep
     monkeypatch.setattr(module, "asyncio", shim)
+
+
+# Counts retries in a fixed 1 s that also holds the forwarder's start; a start slower than
+# about 0.7 s leaves room for only the first PATCH.
+_FORWARDER_BACKOFF_TEST = (
+    "tests/harnesses/claude_native/forwarder/test_session_lifecycle.py::"
+    "test_forwarder_backs_off_external_session_id_mirror_after_transient_failure"
+)
+
+
+@pytest.fixture(autouse=True)
+def _forwarder_backoff_window_covers_a_slow_start(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the 1 s window, also wait for the retry the test counts."""
+    if sys.platform != "win32" or _base_nodeid(request) != _FORWARDER_BACKOFF_TEST:
+        return
+    from tests._helpers.polling import poll_until_async
+
+    module = request.module
+    start_server = module._start_failing_patch_server
+    patch_times: list[float] = []
+
+    def start_and_watch(*args: object, **kwargs: object):
+        nonlocal patch_times
+        started = start_server(*args, **kwargs)
+        patch_times = started[3]
+        return started
+
+    real_sleep = asyncio.sleep
+
+    async def sleep_until_retried(delay, *args, **kwargs):
+        await real_sleep(delay, *args, **kwargs)
+        if delay == 1.0:
+            await poll_until_async(lambda: len(patch_times) >= 2, interval_s=0.01)
+
+    monkeypatch.setattr(module, "_start_failing_patch_server", start_and_watch)
+    _replace_module_sleep(monkeypatch, module, sleep_until_retried)
 
 
 # A test run inside an Omnigent-routed Claude session inherits the gateway the session talks
@@ -4528,30 +4570,6 @@ MARKER_ENTRIES = (
         "on the current drive",
     ),
     MarkerEntry(
-        f"{_SDK_EXECUTOR}test_parallel_safety_check_denials_share_one_retry_round",
-        "posix_only",
-        "asyncio fires a timer up to its clock resolution early (about 15.6 ms on Windows), so "
-        "the 0.05 s backoff wait ends just before the deadline and the next denial joins the "
-        "old round (fails about 1 run in 4)",
-    ),
-    MarkerEntry(
-        f"{_SDK_EXECUTOR}test_exhausted_safety_check_retries_stop_the_turn_with_an_explanation"
-        "[fails]",
-        "posix_only",
-        "the failed interrupt gets a 0.05 s timeout before the force-close; with Windows' "
-        "15.6 ms timer ticks on a loaded CI runner the model's next tool calls run first",
-    ),
-    *(
-        MarkerEntry(
-            f"{_SDK_EXECUTOR}test_exhausted_safety_check_retries_stop_the_turn_with_an_explanation"
-            f"[{variant}]",
-            "xfail",
-            "Windows timing: the 1 ms retry backoff can end before the 15.6 ms loop clock "
-            "moves, so later denials share the first backoff and the stop never fires (W-511)",
-        )
-        for variant in ("hangs", "breaks")
-    ),
-    MarkerEntry(
         "tests/terminals/test_pane_reaper.py::test_loop_reaps_idle_pane",
         "posix_only",
         "asyncio fires the 0.01 s sleeps at once under Windows' 15.6 ms clock tick, so the "
@@ -5703,3 +5721,32 @@ def _probe_modules_loaded_for_the_offline_prewarm_test(request: pytest.FixtureRe
         from omnigent.host import connect
 
         connect._import_model_probe_modules()
+
+
+# These time a safety-check retry backoff of 1 to 50 ms. Windows' loop clock steps 15.6 ms and
+# fires timers up to a step early, so the next denial joins the round that just waited it out.
+_FINE_LOOP_CLOCK_TESTS = frozenset(
+    f"{_SDK_EXECUTOR}{name}"
+    for name in (
+        "test_exhausted_safety_check_retries_stop_the_turn_with_an_explanation",
+        "test_parallel_safety_check_denials_share_one_retry_round",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _fine_loop_clock_for_millisecond_backoff_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Give those tests' event loops a clock as precise as on Linux."""
+    if sys.platform != "win32" or _base_nodeid(request) not in _FINE_LOOP_CLOCK_TESTS:
+        return
+    init = asyncio.BaseEventLoop.__init__
+
+    def init_with_fine_clock(loop, *args: object, **kwargs: object) -> None:
+        init(loop, *args, **kwargs)
+        loop._clock_resolution = time.get_clock_info("perf_counter").resolution
+
+    # The loop is created after this fixture, when the test first runs on it.
+    monkeypatch.setattr(asyncio.BaseEventLoop, "__init__", init_with_fine_clock)
+    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda loop: time.perf_counter())
