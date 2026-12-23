@@ -22,7 +22,7 @@ def _wrap(original: Any, windows_name: str, after: Any = None) -> Any:
         if windows_service.is_windows():
             result = getattr(windows_service, windows_name)(*args, **kwargs)
             if after is not None:
-                after(result)
+                after(result, *args)
             return result
         return original(*args, **kwargs)
 
@@ -33,19 +33,43 @@ def _validate(original: Any, module: Any) -> Any:
     return _wrap(original, "validate")
 
 
-def _announce_reenabled(service: Any) -> None:
+def _announce_enabled(service: Any, server_url: str | None) -> None:
+    """Say what the user gets and end the command before upstream prints the registry value.
+
+    ``omni host enable`` is the only caller, and only prints after this call.
+    """
     import click
 
+    click.echo("Omnigent now starts when you sign in to Windows, and is starting now.")
     if service.reenabled_in_startup_apps:
-        click.echo("Autostart was turned back on in Windows Startup apps.")
+        click.echo("It was turned off in Windows Startup apps; that is on again.")
+    click.echo(f"Server: {server_url or 'this computer only'}")
+    click.echo(f"Log file: {service.log_path}")
+    click.echo("To turn this off, run: omni host disable")
+    raise click.exceptions.Exit(0)
 
 
 def _enable(original: Any, module: Any) -> Any:
-    return _wrap(original, "enable", after=_announce_reenabled)
+    return _wrap(original, "enable", after=_announce_enabled)
+
+
+def _announce_disabled(service: Any) -> None:
+    """Finish ``omni host disable`` as upstream does, without naming the registry value."""
+    import click
+
+    from omnigent import cli
+
+    for record in cli._list_daemon_records():
+        if not cli._pid_alive(record.pid):
+            cli._delete_daemon_record(record)
+    click.echo("Omnigent no longer starts when you sign in to Windows.")
+    click.echo("The host it started is stopped.")
+    click.echo("To turn this on again, run: omni host enable")
+    raise click.exceptions.Exit(0)
 
 
 def _disable(original: Any, module: Any) -> Any:
-    return _wrap(original, "disable")
+    return _wrap(original, "disable", after=_announce_disabled)
 
 
 def _daemon_status(original: Any, module: Any) -> Any:

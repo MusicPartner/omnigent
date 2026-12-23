@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from click.testing import CliRunner
 
 from omnigent._fork import windows_host_service
 from omnigent.host import service, windows_service
@@ -311,15 +312,54 @@ def test_launcher_starts_the_host_when_the_stale_entry_cannot_be_rewritten(
     assert fake_system["events"] == [("start", "")]
 
 
-def test_enable_wrapper_announces_autostart_turned_back_on(
-    fake_system: dict[str, object], capsys: pytest.CaptureFixture[str]
+def _host_command(monkeypatch: pytest.MonkeyPatch, *args: str) -> str:
+    from omnigent import cli
+
+    monkeypatch.setattr(cli, "_resolve_host_server", lambda server: server)
+    monkeypatch.setattr(cli, "_ensure_databricks_server_auth", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_build_host_daemon_env", lambda **k: {})
+    monkeypatch.setattr(cli, "_find_daemon_record", lambda target: None)
+    result = CliRunner().invoke(cli.cli, ["host", *args])
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+@pytest.mark.parametrize("was_off", [False, True], ids=["first_time", "off_in_startup_apps"])
+def test_enable_command_says_what_the_user_gets(
+    fake_system: dict[str, object], monkeypatch: pytest.MonkeyPatch, was_off: bool
 ) -> None:
-    fake_system["run_key"].approvals["OmnigentHost"] = DISABLED_IN_STARTUP_APPS
-    wrapped = windows_host_service._enable(lambda *args, **kwargs: "upstream", None)
+    if was_off:
+        fake_system["run_key"].approvals["OmnigentHost"] = DISABLED_IN_STARTUP_APPS
 
-    wrapped("https://example.com", environment={})
+    output = _host_command(monkeypatch, "enable", "--server", "https://example.com")
 
-    assert capsys.readouterr().out == "Autostart was turned back on in Windows Startup apps.\n"
+    assert "Omnigent now starts when you sign in to Windows" in output
+    assert "Server: https://example.com" in output
+    assert "omni host disable" in output
+    assert ("turned off in Windows Startup apps" in output) is was_off
+    assert "HKCU" not in output
+    assert "service definition" not in output.lower()
+    assert ("start", "https://example.com") in fake_system["events"]
+
+
+def test_disable_command_removes_dead_records_and_names_no_registry_value(
+    fake_system: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import cli
+
+    fake_system["run_key"].values["OmnigentHost"] = "entry"
+    records = [SimpleNamespace(pid=1), SimpleNamespace(pid=2)]
+    deleted: list[int] = []
+    monkeypatch.setattr(cli, "_list_daemon_records", lambda: records)
+    monkeypatch.setattr(cli, "_pid_alive", lambda pid: pid == 2)
+    monkeypatch.setattr(cli, "_delete_daemon_record", lambda record: deleted.append(record.pid))
+
+    output = _host_command(monkeypatch, "disable")
+
+    assert fake_system["run_key"].values == {}
+    assert deleted == [1]
+    assert "no longer starts when you sign in" in output
+    assert "HKCU" not in output
 
 
 def test_host_status_wrapper_shows_autostart_on_windows_only(
