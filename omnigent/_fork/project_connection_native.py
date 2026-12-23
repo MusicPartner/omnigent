@@ -17,12 +17,12 @@ import asyncio
 import dataclasses
 import json
 import logging
-import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from omnigent.inference_config import HarnessInferenceBinding
+from omnigent.model_routes import PreparedRoute
 from omnigent.project_config_isolation import claude_config_dir_env
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -34,6 +34,7 @@ from omnigent.project_connections import (
     split_routing_label,
     split_settings_args,
 )
+from omnigent.runner.harness_connection import delivered_connection, prepare_connection
 from omnigent.runner.managed_connection_delivery import (
     BROKER_PROVIDER,
     CODEX_PROVIDER_ID,
@@ -46,6 +47,7 @@ from omnigent.runner.managed_connection_delivery import (
     fetch_managed_connection,
     pin_claude_settings_env,
 )
+from omnigent.runtime.launch_contributions import route_request
 
 if TYPE_CHECKING:
     from omnigent.harnesses.codex_native.app_server import NativeCodexLaunch
@@ -55,7 +57,10 @@ _START_FAILURE_LOGGERS = frozenset({"_launch_native_terminal", "_ensure_native_t
 
 
 class _ConnectionLaunchPlan:
-    """The routing one native launch carries, and the connection fetched for it."""
+    """The routing one native launch carries, and the route prepared for it."""
+
+    #: The harness family this launch runs, e.g. ``"claude"``.
+    family: ClassVar[str]
 
     def __init__(self, session_id: str = "", labels: object = None) -> None:
         """
@@ -63,15 +68,15 @@ class _ConnectionLaunchPlan:
         :param labels: The session's labels as the launch read them; without routing
             labels the plan changes nothing.
         """
-        stored = labels if isinstance(labels, Mapping) else {}
+        self._labels: Mapping[str, str] = labels if isinstance(labels, Mapping) else {}
         #: The session's routing labels, empty for an unrouted session.
         self.routing: dict[str, str] = {
-            key: stored[key]
+            key: self._labels[key]
             for key in (PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY)
-            if stored.get(key)
+            if self._labels.get(key)
         }
         self._session_id = session_id
-        self._delivered: DeliveredConnection | None = None
+        self._route: PreparedRoute | None = None
 
     @property
     def managed(self) -> bool:
@@ -96,19 +101,24 @@ class _ConnectionLaunchPlan:
     @property
     def _subscription(self) -> bool:
         # A subscription connection runs on the host's own login.
-        return self._delivered is not None and self._delivered.subscription
+        return self._route is not None and self._route.own_login
 
     async def _fetch(self) -> DeliveredConnection:
-        self._delivered = await fetch_managed_connection(
-            self.routing[MANAGED_CONNECTION_LABEL_KEY],
-            session_id=self._session_id,
-            server_url=os.environ.get("RUNNER_SERVER_URL", "http://localhost:6767"),
+        """Prepare this launch's route as the SDK harnesses do, with a fresh key."""
+        connection_id = self.routing[MANAGED_CONNECTION_LABEL_KEY]
+        self._route = await prepare_connection(
+            route_request(self._session_id, f"{self.family}-native", self._labels),
+            self.family,
+            connection_id,
+            fetch=fetch_managed_connection,
         )
-        return self._delivered
+        return delivered_connection(self._route, connection_id)
 
 
 class ClaudeLaunchPlan(_ConnectionLaunchPlan):
     """A native Claude launch's project connection."""
+
+    family = "claude"
 
     def __init__(self, session_id: str = "", labels: object = None) -> None:
         super().__init__(session_id, labels)
@@ -212,6 +222,8 @@ def _keep_last_settings(claude_args: list[str]) -> list[str]:
 class CodexLaunchPlan(_ConnectionLaunchPlan):
     """A native Codex launch's project connection."""
 
+    family = "codex"
+
     def routed(self, launch: NativeCodexLaunch) -> NativeCodexLaunch:
         """*launch* naming the managed provider first, so rollouts and resumes use it.
 
@@ -265,8 +277,9 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
             split_routing_label(self._project_connection) == ("codex", True)
             and not self._subscription
         )
-        if self._delivered is not None:
-            app_server.env.update(codex_env(self._delivered))
+        if self.managed:
+            connection_id = self.routing[MANAGED_CONNECTION_LABEL_KEY]
+            app_server.env.update(codex_env(delivered_connection(self._route, connection_id)))
 
 
 class _RefusalLogFilter(logging.Filter):

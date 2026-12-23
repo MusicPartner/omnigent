@@ -135,6 +135,12 @@ def note_session_labels(session_id: str, labels: Mapping[str, str] | None) -> No
         state.labels = frozen
 
 
+def route_request(session_id: str, harness: str | None, labels: Mapping[str, str]) -> RouteRequest:
+    """What a route source is asked for a session; an unset server address stays empty."""
+    server_url = os.environ.get("RUNNER_SERVER_URL", "")
+    return RouteRequest(session_id, harness, labels, server_url, sign_in_adapter)
+
+
 async def prepare_session(session_id: str, harness: str | None) -> None:
     """Ask the route sources for the session's route; the first answer wins.
 
@@ -147,13 +153,7 @@ async def prepare_session(session_id: str, harness: str | None) -> None:
     state = _sessions.get(session_id)
     if state is None:
         return
-    request = RouteRequest(
-        session_id,
-        harness,
-        state.labels,
-        os.environ.get("RUNNER_SERVER_URL", ""),
-        sign_in_adapter,
-    )
+    request = route_request(session_id, harness, state.labels)
     route = None
     for source in route_sources():
         route = await source.prepare(request)
