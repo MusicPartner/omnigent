@@ -16,6 +16,7 @@ from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.auth import AuthProvider
 from omnigent.server.feature_flags import resolve_feature_flags
+from omnigent.server.routes import managed_connections as routes
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -159,6 +160,33 @@ async def test_a_model_test_needs_confirmation_and_sends_one_prompt(
     (request,) = gateway.requests
     assert request.url.path == "/v1/responses"
     assert json.loads(request.content)["model"] == "gpt-6-luna"
+
+
+async def test_discover_and_test_share_one_limit_per_user(
+    app: FastAPI, gateway: _Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(routes, "monotonic", lambda: now)
+    monkeypatch.setattr(routes, "_GATEWAY_CALLS_PER_MINUTE", 2)
+    test = {"model": "gpt-6-luna", "api": "responses", "confirm": True}
+    async with _client(app) as client:
+        created = (await client.post("/v1/managed-connections", json=BODY)).json()
+        base = f"/v1/managed-connections/{created['id']}"
+        # A request the route refuses itself reaches no gateway and does not count.
+        unconfirmed = await client.post(f"{base}/test", json={**test, "confirm": False})
+        assert unconfirmed.status_code == 400
+        assert (await client.post(f"{base}/discover")).status_code == 200
+        now += 20
+        assert (await client.post(f"{base}/test", json=test)).status_code == 200
+        gateway.requests.clear()
+        for path, body in (("discover", None), ("test", test)):
+            refused = await client.post(f"{base}/{path}", json=body)
+            assert (refused.status_code, refused.headers["retry-after"]) == (429, "40")
+        assert gateway.requests == []
+        other = await client.post(f"{base}/discover", headers={"x-test-user": "bob"})
+        assert other.status_code == 404
+        now += 40
+        assert (await client.post(f"{base}/discover")).status_code == 200
 
 
 async def test_an_unlisted_gateway_is_refused_on_save(app: FastAPI) -> None:

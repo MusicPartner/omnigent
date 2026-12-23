@@ -8,17 +8,20 @@ can manage connections for an external tool. The one route that returns a key,
 ``session-credential``, answers only the session's own runner on a person's own
 host; a managed sandbox fetches the key through the launch-token broker.
 ``discover`` and ``test`` call the connection's gateway from the server, only for
-origins the operator allows (``managed_connections.allowed_gateway_origins``).
+origins the operator allows (``managed_connections.allowed_gateway_origins``) and a
+limited number of times a minute for each user.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict, deque
+from time import monotonic
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.errors import ErrorCode, OmnigentError, RateLimitedError
 from omnigent.gateway_discovery import MODEL_TEST_APIS
 from omnigent.managed_connections import (
     GATEWAY_FIELDS,
@@ -95,6 +98,27 @@ def _not_found() -> OmnigentError:
     return OmnigentError("Connection not found", code=ErrorCode.NOT_FOUND)
 
 
+#: Discover and test calls per user and server process: each one makes the server call a
+#: gateway, and a test spends the connection's tokens.
+_GATEWAY_CALLS_PER_MINUTE = 20
+
+
+def _count_gateway_call(recent: deque[float]) -> None:
+    """Add a call to a user's *recent* ones.
+
+    :raises RateLimitedError: The user made the allowed calls within the last minute.
+    """
+    now = monotonic()
+    while recent and now - recent[0] >= 60:
+        recent.popleft()
+    if len(recent) >= _GATEWAY_CALLS_PER_MINUTE:
+        raise RateLimitedError(
+            "Too many model discoveries and tests; try again in a moment",
+            retry_after_s=recent[0] + 60 - now,
+        )
+    recent.append(now)
+
+
 def create_managed_connections_router(
     connections: ManagedConnections,
     auth_provider: AuthProvider | None,
@@ -114,6 +138,7 @@ def create_managed_connections_router(
             raise _not_found()
 
     router = APIRouter(dependencies=[Depends(_require_enabled)])
+    gateway_calls: defaultdict[str | None, deque[float]] = defaultdict(deque)
 
     async def _sweep(
         request: Request,
@@ -290,6 +315,7 @@ def create_managed_connections_router(
         """
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
+        _count_gateway_call(gateway_calls[user_id])
         found = await asyncio.to_thread(connections.discover, connection_id, user_id=user_id)
         if found is None:
             raise _not_found()
@@ -316,6 +342,7 @@ def create_managed_connections_router(
             raise OmnigentError(
                 f"api must be one of {list(MODEL_TEST_APIS)}", code=ErrorCode.INVALID_INPUT
             )
+        _count_gateway_call(gateway_calls[user_id])
         result = await asyncio.to_thread(
             connections.run_model_test, connection_id, model.strip(), api, user_id=user_id
         )
