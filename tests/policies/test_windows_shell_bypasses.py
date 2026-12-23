@@ -18,6 +18,11 @@ from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
 from omnigent.policies.builtins.working_dir import block_working_dir_changes
 from omnigent.policies.windows_shell import analyze_command
+from omnigent.policies.windows_shell_text import (
+    closing_bracket,
+    exact_powershell,
+    expandable_string,
+)
 from omnigent.policies.windows_wrappers import _windows_allowed_dirs
 
 patches.install()
@@ -350,3 +355,114 @@ def test_deeply_nested_brackets_are_read_in_linear_time() -> None:
     assert (
         time.perf_counter() - start < 15
     )  # half a minute when each statement counts its brackets
+
+
+_PLAIN_PUSH = "git push --force origin main"
+_PLAIN_DELETE = "Remove-Item C:\\Users -Recurse -Force"
+
+
+@pytest.mark.parametrize("run", [_PLAIN_PUSH, _PLAIN_DELETE])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "$x = 1\rRUN",
+        "foo @'\nit's\n'@\nRUN\n'x'",
+        'foo @"\nsay "x\n"@\nRUN\n"x"',
+        "foo -x:@'\nit's\n'@\nRUN\n'x'",
+        "foo (1)#'\nRUN\n#'",
+        "$x#'\nRUN\n#'",
+        "$x[0]#'\nRUN\n#'",
+        "foo --% '\nRUN\n#'",
+        'foo (1)--% "\nRUN',
+        "foo ${a'b}\nRUN\n'x'",
+        "[hashtable[]]@{a=RUN}",
+        "foo -P:@{a=RUN}",
+        "$h['k'] =@{a=RUN}",
+        "$h = @{b=1;a=RUN}",
+        'pwsh -c "a`nRUN"',
+        'bash -c "a`nRUN"',
+        # What a keyword or an assignment to more than a plain variable runs.
+        "return RUN",
+        "1 | % { return RUN }",
+        "$x = return RUN",
+        "foreach ($x in RUN) {}",
+        "[int] $x =RUN",
+        "($a, $b) = RUN",
+        "` RUN",
+    ],
+)
+def test_a_command_is_seen_behind_every_form_that_powershell_ends(form: str, run: str) -> None:
+    event = _event("PowerShell", form.replace("RUN", run))
+    assert _result(_BLAST_DENY(event, {})) == "DENY"
+    if run == _PLAIN_PUSH:
+        assert _result(github_policy()(event)) == "DENY"
+
+
+def test_a_list_goes_on_behind_a_comma_at_the_line_end() -> None:
+    command = "Remove-Item a,\n# more\nC:\\Users -Recurse -Force"
+    assert _result(_BLAST_DENY(_event("PowerShell", command), {})) == "DENY"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("$x[0].Delete()", "ASK"),
+        ("$x.$m()", "ASK"),
+        ("$x::Delete()", "ASK"),
+        ("$x.ForEach('Delete')", "ASK"),
+        ("$x.'Delete'()", "ASK"),
+        ("$x?.Delete()", "ASK"),
+        ("$x. Delete()", "ASK"),
+        ("foo $x<#'#>\ngit status", "ASK"),  # a comment, or part of the word
+        ("$x[0].Name.ToLower()", "ALLOW"),
+        ("$x.ForEach({ $_.Name })", "ALLOW"),
+        ("$x.Where({ $_.a -eq 1 }).Name", "ALLOW"),
+        ("Write-Output '$x[0].Delete()'", "ALLOW"),
+        ('Write-Output "a`nb"', "ALLOW"),
+        ("git commit -m @'\nfix: it's done\n'@", "ALLOW"),
+        ("$h = @{\n  a = 1\n  b = Get-Date\n}; $h.a", "ALLOW"),
+        ("Get-Content a.txt # it's here", "ALLOW"),
+        ("function f { return $a }; f", "ALLOW"),
+    ],
+)
+def test_a_hidden_method_call_asks_and_everyday_text_does_not(command: str, expected: str) -> None:
+    assert _result(blast_radius()(_event("PowerShell", command), {})) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "exact"),
+    [
+        ("a\r\nb\rc", "a\nb\nc"),
+        ("foo @'\nit's\n'@ x", "foo 'it''s' x"),
+        ('foo @"\nsay "$x"\n"@', 'foo "say `"$x`""'),
+        ("foo a@'b'", "foo a@'b'"),  # a word with a string in it
+        ("foo (1)#'\nb", "foo (1) \nb"),
+        ("foo a#'b'", "foo a#'b'"),
+        ("foo <#'#> b", "foo   b"),
+        ('foo --% \'a "b c" | d', "foo  '''a' 'b c'| d"),
+        ("foo a,\n b", "foo a,  b"),
+        ("a |\nb", "a | b"),
+        ("foo `\n b", "foo   b"),
+        ("$h = @{a=foo; b=1}", "$h = @{a=\nfoo; b=1}"),
+        ("${a'b}", "${a_b}"),
+    ],
+)
+def test_exact_powershell_writes_each_form_plainly(text: str, exact: str) -> None:
+    assert exact_powershell(text) == (exact, [])
+
+
+def test_exact_powershell_unescapes_line_ends_for_another_shell() -> None:
+    assert exact_powershell('"a`nb`u{0a}c"') == ('"a\nb\nc"', [])
+    assert exact_powershell('"a`nb"', unescape=False) == ('"a`nb"', [])
+
+
+def test_expandable_string_ends_where_powershell_ends_it() -> None:
+    text = '"$(foo \'"\')""b" c'
+    assert expandable_string(text, 1) == ('"$(foo \'"\')""b"', len(text) - 2)
+    here = '@"\na\n"@ c'
+    assert expandable_string(here, 2, here=True) == ('"\na"', len(here) - 2)
+
+
+@pytest.mark.parametrize(("text", "end"), [("(a(b)c)d", 6), ("(a(b)", 4), ("(", 0)])
+def test_closing_bracket_counts_brackets(text: str, end: int) -> None:
+    assert closing_bracket(text, 0) == end
