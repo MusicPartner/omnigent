@@ -10,6 +10,7 @@ import pytest
 
 from omnigent.entities import ProviderConnection
 from omnigent.gateway_discovery import gateway_policy_from_config
+from omnigent.managed_connection_store import ManagedConnectionStore
 from omnigent.managed_connections import ManagedConnection, ManagedConnections
 from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
 from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
@@ -72,6 +73,23 @@ def _stored_key(service: ManagedConnections, connection_id: str) -> str | None:
     """Which key is stored, by name: a failing comparison must not print a key."""
     secrets = service.secrets(connection_id, user_id="alice")
     return {OLD_KEY: "old", NEW_KEY: "new"}.get(secrets.api_key) if secrets else None
+
+
+def test_only_a_read_returns_the_keys_and_no_row_prints_them(store: _InterruptedStore) -> None:
+    rows = ManagedConnectionStore(store)
+    saved = rows.save("alice", "c1", keys={"api_key": OLD_KEY}, metadata={"name": "Team"})
+    rows.save("bob", "c2", keys={"api_key": OLD_KEY}, metadata={"name": "Other"})
+
+    found = rows.read("alice", "c1")
+    listed = rows.owned_by({"alice"})
+
+    assert found is not None and found.secret is not None
+    assert [*found.secret] == ["api_key"]
+    assert [(row.account_id, row.secret) for row in listed] == [("c1", None)]
+    assert rows.metadata("alice", "c1") == {"name": "Team"}
+    assert not any(OLD_KEY in repr(row) for row in (saved, found, *listed))
+    assert rows.delete("alice", "c1") and not rows.delete("alice", "c1")
+    assert rows.read("alice", "c1") is None and rows.metadata("alice", "c1") == {}
 
 
 def test_a_catalog_refresh_does_not_restore_a_key_rotated_on_another_server(
