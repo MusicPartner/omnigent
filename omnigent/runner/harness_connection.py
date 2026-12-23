@@ -360,9 +360,12 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         **dict.fromkeys(_SETUP_TRANSPORT_ENVS[family], ""),
         **handoff,
     }
-    if request.harness != "acp":  # an ACP agent's model never comes from a default provider
+    # An ACP agent's model never comes from a default provider: the builder's choice stays.
+    if request.harness != "acp":
         # Also empty: only a value that is present counts as a changed model and starts a worker.
         env[model_env] = model or ""
+    elif model_env not in (request.env or {}):
+        env[model_env] = ""  # not the host's own, which the gateway would be asked for
     return LaunchContribution(env=env, env_unset=frozenset({*NETWORK_REDIRECT_ENV, *env}))
 
 
