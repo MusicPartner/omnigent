@@ -70,6 +70,19 @@ register_server_part(ServerPart("connection state", 20, install=_connection_stat
 register_server_part(ServerPart("project connections", 40, install=_project_connection_routes))
 register_server_part(ServerPart("managed connections", 60, install=_managed_connection_routes))
 
+# ``managed_connections.SHARED_OWNER``, spelled out because auth loads without the stores.
+SHARED_OWNER_ID = "__omnigent_shared__"
+register(
+    Patch(
+        "omnigent.server.auth",
+        "_RESERVED_USERS",
+        lambda original, _module: original | {SHARED_OWNER_ID},
+        None,
+        "nobody signs in under the id that owns the shared connections",
+        layer=1,
+    )
+)
+
 
 def _persist_uploaded_agent(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_create

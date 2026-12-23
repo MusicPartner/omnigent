@@ -183,6 +183,18 @@ register(
         "advertise that this host stamps the server's settings into runners",
     )
 )
+# ``central_settings_store.CENTRAL_SETTINGS_OWNER``, spelled out because auth loads without
+# the stores.
+CENTRAL_SETTINGS_OWNER_ID = "__fork_central_settings__"
+register(
+    Patch(
+        "omnigent.server.auth",
+        "_RESERVED_USERS",
+        lambda original, _module: original | {CENTRAL_SETTINGS_OWNER_ID},
+        None,
+        "nobody signs in under the id that owns the central settings rows",
+    )
+)
 register(
     Patch(
         "omnigent.host.connect",

@@ -11,11 +11,12 @@ import pytest_asyncio
 from fastapi import FastAPI
 from starlette.requests import HTTPConnection
 
-from omnigent.managed_connections import ManagedConnections
+from omnigent._fork import project_connections_topic
+from omnigent.managed_connections import SHARED_OWNER, ManagedConnections
 from omnigent.runner.identity import token_bound_runner_id
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
-from omnigent.server.auth import AuthProvider
+from omnigent.server.auth import AuthProvider, UnifiedAuthProvider
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
@@ -308,3 +309,13 @@ async def test_a_personal_host_runner_fetches_its_own_sessions_key(
                 service, db_uri, owner="alice", project_id=project_id, family=family
             )
             assert (await ask(alice, other)).json() == {"connected": False}
+
+
+def test_a_sign_in_cannot_use_the_owner_id_of_shared_connections() -> None:
+    from omnigent.server.routes import auth as sign_in
+
+    assert project_connections_topic.SHARED_OWNER_ID == SHARED_OWNER
+    provider = UnifiedAuthProvider("header", local_single_user=False, header_name="x-test-user")
+    headers = [(b"x-test-user", SHARED_OWNER.encode())]
+    assert provider.get_user_id(HTTPConnection({"type": "http", "headers": headers})) is None
+    assert SHARED_OWNER in sign_in._RESERVED_USERS

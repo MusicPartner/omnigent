@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from starlette.requests import HTTPConnection
 
 from omnigent._fork import patches, server_app
 from omnigent._fork import server_runner_settings as settings
@@ -24,6 +25,7 @@ from omnigent.host.frames import (
 )
 from omnigent.inner import acp_policy_server_setting as acp_setting
 from omnigent.server import fork_acp_policy_host_gate as host_gate
+from omnigent.server.auth import UnifiedAuthProvider
 from omnigent.server.host_registry import HostRegistry
 from omnigent.stores import central_settings_store
 from omnigent.stores.central_settings_store import CentralSettingsStore
@@ -363,3 +365,14 @@ def test_a_read_overtaken_by_a_write_does_not_bring_back_the_old_rows(
     monkeypatch.setattr(store, "_load", overtaken_load)
     store.read_all()
     assert WINDOW in (store.cached() or {})
+
+
+def test_a_sign_in_cannot_use_the_owner_id_of_the_central_settings() -> None:
+    from omnigent.server.routes import auth as sign_in
+
+    owner = central_settings_store.CENTRAL_SETTINGS_OWNER
+    assert owner == settings.CENTRAL_SETTINGS_OWNER_ID
+    provider = UnifiedAuthProvider("header", local_single_user=False, header_name="x-test-user")
+    headers = [(b"x-test-user", owner.encode())]
+    assert provider.get_user_id(HTTPConnection({"type": "http", "headers": headers})) is None
+    assert owner in sign_in._RESERVED_USERS
