@@ -57,7 +57,7 @@ from omnigent._platform import resolve_cli_binary
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.cli_invocation import cli_invocation
 from omnigent.harness_install_spec import HarnessInstallSpec, SetupStep
-from omnigent.harness_versions import parse_version, version_advanced_past
+from omnigent.harness_versions import version_advanced_past
 from omnigent.harnesses.opencode_native.client import (
     OPENCODE_MAX_VERSION_EXCLUSIVE,
     OPENCODE_MIN_VERSION,
@@ -1015,9 +1015,19 @@ def _harness_cli_version_satisfies(
     if spec == _HARNESS_INSTALL[OPENCODE_KEY] and opencode_version_check_skipped():
         _warn_opencode_version_check_skipped(version, _version_range_str(spec))
         return True
-    parsed = parse_version(version)
-    if parsed is None:
-        return False
+    try:
+        parsed = Version(version)
+    except InvalidVersion:
+        # Fall back to the leading X.Y.Z segment for pre-release version
+        # strings that packaging rejects (e.g. ``0.146.0-alpha.9.2``).
+        # This avoids mis-classifying a newer pre-release as too old.
+        m = re.match(r"^(\d+\.\d+\.\d+)", version)
+        if not m:
+            return False
+        try:
+            parsed = Version(m.group(1))
+        except InvalidVersion:
+            return False
     if spec.min_version is not None:
         try:
             if parsed < Version(spec.min_version):
@@ -1042,23 +1052,6 @@ def _warn_opencode_version_check_skipped(version: str, supported: str | None) ->
         version,
         supported,
     )
-
-
-def harness_install_key_for(harness: str) -> str | None:
-    """Resolve any harness identifier to its install-spec key, with no UI allowlist.
-
-    Unlike :func:`ui_install_key`, this also resolves harnesses a host plugin
-    contributes, so the update path can find their spec.
-
-    :param harness: A harness identifier, e.g. ``"claude"``, ``"codex-native"``,
-        or a plugin key such as ``"kimi"``.
-    :returns: The install-spec key, e.g. ``"anthropic"``, or ``None`` when the
-        identifier maps to no install spec.
-    """
-    key = _UI_INSTALLABLE_HARNESS_TO_KEY.get(harness) or _all_harness_name_to_key().get(harness)
-    if key is None and harness in _all_harness_install():
-        return harness
-    return key
 
 
 def harness_install_spec(key: str) -> HarnessInstallSpec | None:
@@ -1140,24 +1133,6 @@ def harness_cli_installed(
     if binary is None:
         return False
     return _harness_cli_version_satisfies(spec, binary, timeout, raise_on_timeout=raise_on_timeout)
-
-
-def harness_cli_version_probe(key: str) -> tuple[bool, str | None]:
-    """Probe a harness CLI's installed version with the readiness timeout.
-
-    Unlike :func:`harness_cli_version`, this reports whether the binary exists
-    apart from whether its version could be read, so a hung ``--version`` shows
-    as "installed, version unknown" rather than "missing".
-
-    :param key: A harness family or install key, e.g. ``"openai"``.
-    :returns: ``(binary_present, version)``; ``version`` is ``None`` when the
-        probe timed out or the output did not parse.
-    """
-    spec = harness_install_spec(key)
-    binary = harness_cli_binary(key) if spec is not None else None
-    if spec is None or binary is None:
-        return False, None
-    return True, _harness_cli_version_string(spec, binary, READINESS_CLI_PROBE_TIMEOUT_S)
 
 
 def harness_cli_version(key: str) -> tuple[str | None, str | None]:

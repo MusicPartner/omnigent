@@ -29,10 +29,10 @@ from omnigent.harness_versions import (
     default_latest_version_client,
     latest_versions_by_source,
 )
+from omnigent.onboarding import harness_install
 from omnigent.onboarding.harness_install import (
     _UI_INSTALLABLE_HARNESS_TO_KEY,
     _all_harness_install,
-    harness_cli_version_probe,
 )
 
 _logger = logging.getLogger(__name__)
@@ -88,6 +88,46 @@ class _ProbedHarness:
     minimum_version: str | None
     latest_source: LatestVersionSource | None
     updatable: bool
+
+
+def harness_install_key_for(harness: str) -> str | None:
+    """Resolve any harness identifier to its install-spec key, with no UI allowlist.
+
+    Unlike :func:`~omnigent.onboarding.harness_install.ui_install_key`, this also
+    resolves harnesses a host plugin contributes, so the update path can find their
+    spec.
+
+    :param harness: A harness identifier, e.g. ``"claude"``, ``"codex-native"``,
+        or a plugin key such as ``"kimi"``.
+    :returns: The install-spec key, e.g. ``"anthropic"``, or ``None`` when the
+        identifier maps to no install spec.
+    """
+    key = harness_install._UI_INSTALLABLE_HARNESS_TO_KEY.get(harness)
+    key = key or harness_install._all_harness_name_to_key().get(harness)
+    if key is None and harness in harness_install._all_harness_install():
+        return harness
+    return key
+
+
+def harness_cli_version_probe(key: str) -> tuple[bool, str | None]:
+    """Probe a harness CLI's installed version with the readiness timeout.
+
+    Unlike :func:`~omnigent.onboarding.harness_install.harness_cli_version`, this
+    reports whether the binary exists apart from whether its version could be read,
+    so a hung ``--version`` shows as "installed, version unknown" rather than
+    "missing".
+
+    :param key: A harness family or install key, e.g. ``"openai"``.
+    :returns: ``(binary_present, version)``; ``version`` is ``None`` when the
+        probe timed out or the output did not parse.
+    """
+    spec = harness_install.harness_install_spec(key)
+    binary = harness_install.harness_cli_binary(key) if spec is not None else None
+    if spec is None or binary is None:
+        return False, None
+    return True, harness_install._harness_cli_version_string(
+        spec, binary, harness_install.READINESS_CLI_PROBE_TIMEOUT_S
+    )
 
 
 def _report_id_for_install_key(install_key: str) -> str:

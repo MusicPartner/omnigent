@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 from omnigent import harness_versions
 from omnigent.harness_install_spec import (
@@ -31,6 +32,7 @@ from omnigent.harness_versions import (
     npm_registry_base,
     parse_version,
 )
+from omnigent.onboarding import harness_install
 
 
 @pytest.fixture(autouse=True)
@@ -97,6 +99,22 @@ def test_parse_version_falls_back_to_leading_semver() -> None:
     assert str(parsed) == "0.146.0"
     assert parse_version("not a version") is None
     assert parse_version(None) is None
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["0.145.9", "0.146.0", "0.147.0-alpha.9.2", "2026.06.22", "1.2.3+local x", "unknown", ""],
+)
+def test_readiness_range_check_reads_versions_as_parse_version_does(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    spec = HarnessInstallSpec("Codex", "codex", None, min_version="0.146.0")
+    monkeypatch.setattr(harness_install, "_harness_cli_version_string", lambda *a, **k: version)
+    parsed = parse_version(version)
+
+    assert harness_install._harness_cli_version_satisfies(spec, "codex") == (
+        parsed is not None and parsed >= Version("0.146.0")
+    )
 
 
 def test_npm_registry_base_prefers_the_environment_over_npmrc(
