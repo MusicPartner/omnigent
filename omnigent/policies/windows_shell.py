@@ -28,7 +28,11 @@ from omnigent.policies.windows_shell_text import (
     closing_bracket,
     exact_powershell,
 )
-from omnigent.policies.windows_shell_variables import COMMAND_KEYWORDS, variable_arguments
+from omnigent.policies.windows_shell_variables import (
+    COMMAND_KEYWORDS,
+    unknown_command,
+    variable_arguments,
+)
 
 # Tools that run a shell command; a superset of the upstream SHELL_TOOLS on Windows.
 WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
@@ -159,6 +163,8 @@ _POWERSHELL_ASSIGNMENT = re.compile(r"^(?:[-+*/%]|\?\?)?=")
 _LITERAL_VALUE = re.compile(r"^[^$`]*$")
 _VARIABLE_REFERENCE = r"\$(?:\{(?P<braced>[\w:]+)\}|(?P<plain>[\w:]+))"
 _VARIABLE_HEAD = re.compile(_VARIABLE_REFERENCE)
+# Options of ``gh api`` whose value is never read as an option.
+_DATA_OPTIONS = (["--jq"], ["-q"], ["--template"], ["-t"], ["--header"], ["-H"])
 _SPLAT = re.compile(r"@[A-Za-z_]\w*")
 _PS_QUOTED_LITERAL = r"""(?:'(?:[^'$`]|'')*'|"(?:[^"$`]|"")*")"""
 _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
@@ -1193,7 +1199,7 @@ def _map_statement(
         return  # The upstream policy judges POSIX variable heads.
     has_path_head = re.search(r"[\\/]", tokens[0]) is not None
     if literals is not None and name in _ARGUMENT_GATED:
-        arguments = _expand_splats(name, arguments, literals, analysis)
+        arguments = _expand_arguments(name, arguments, literals, analysis)
     if powershell and name in _ALIAS_VERBS and (alias_of := _alias_target(arguments)):
         if "$" in alias_of:
             analysis.unanalysable.append(f"{name} names a command that cannot be checked")
@@ -1233,19 +1239,34 @@ def _map_statement(
             _analyze_text(inner_text, _POWERSHELL_ESCAPE, analysis, depth + 1, emit_all=False)
 
 
-def _expand_splats(
+def _expand_arguments(
     name: str, arguments: list[str], literals: _PowerShellLiterals, analysis: ShellAnalysis
 ) -> list[str]:
+    """Write out ``@name``, and for ``git``, ``gh`` and ``glab`` also ``$name``.
+
+    PowerShell gives such a program one argument per element of the array ``$name`` holds.
+    """
     expanded: list[str] = []
+    unknown: list[str] = []
+    as_text = False
     for argument in arguments:
-        if isinstance(argument, _Splat):
-            value = literals.get(argument[1:].lower())
+        variable = None if name in _REMOVE_VERBS else _VARIABLE_HEAD.fullmatch(argument)
+        if isinstance(argument, _Splat) or variable:
+            key = (variable["braced"] or variable["plain"]) if variable else argument[1:]
+            value = literals.get(key.lower())
             if value is not None:
                 expanded.extend((value,) if isinstance(value, str) else value)
+                as_text = as_text or variable is not None
                 continue
+        if variable and expanded[-1:] not in _DATA_OPTIONS:
+            unknown.append(argument)
         if isinstance(argument, (_Splat, _ComputedArgument)):
             analysis.unanalysable.append(f"{name} gets arguments from {argument}")
         expanded.append(argument)
+    if as_text:  # ``'$name'`` is not a variable
+        analysis.commands.append(shlex.join([name, *arguments]))
+    if unknown and unknown_command(name, expanded):
+        analysis.unanalysable.append(f"{name} gets arguments from {unknown[0]}")
     return expanded
 
 

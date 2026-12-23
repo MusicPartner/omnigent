@@ -314,6 +314,15 @@ def _subcommand(text: str) -> list[str]:
     return words
 
 
+def unknown_command(program: str, arguments: list[str]) -> bool:
+    """Whether a variable names the subcommand, or may be the ``-X`` of a ``gh api``."""
+    from omnigent.policies.builtins import github
+
+    words = _subcommand(shlex.join([program, *arguments]))
+    named = 2 if words and words[0] in github._GH_WRITE_ACTIONS and program == "gh" else 1
+    return words[:1] == ["api"] or any(word.startswith("$") for word in words[:named])
+
+
 def _writes(program: str, text: str) -> bool:
     """Whether the GitHub policy lists the command as a write; ``gh api`` is one with ``-X``."""
     from omnigent.policies.builtins import github
