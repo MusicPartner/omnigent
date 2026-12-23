@@ -2,6 +2,8 @@
 
 import asyncio
 import dataclasses
+import json
+from typing import Any
 from unittest.mock import AsyncMock, Mock, call
 
 import httpx
@@ -1034,6 +1036,79 @@ async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
     response = await asyncio.wait_for(evaluation, timeout=20)
     assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
     assert not orchestration._harness_parked_elicitations
+
+
+@pytest.mark.parametrize("stays", [True, False])
+async def test_the_card_of_an_mcp_call_ends_after_the_last_person_left(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    stays: bool,
+) -> None:
+    """The runner waits for this card, so it is told, and a retry of the call is denied."""
+    from omnigent.runtime import pending_elicitations
+
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.2)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(orchestration, "_pending_policy_ask_writes", {})
+    monkeypatch.setattr(
+        helpers, "_pending_policy_ask_writes", orchestration._pending_policy_ask_writes
+    )
+    runner = AsyncMock()
+    monkeypatch.setattr(orchestration, "_forward_approval_to_runner", runner)
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-sdk"}}
+    )
+    created = await policy_client.post(
+        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "assisted"}
+    )
+    session_id = created.raise_for_status().json()["id"]
+    policy = await policy_client.post(
+        f"/v1/sessions/{session_id}/policies",
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
+            "factory_params": {"gate_pushes": True},
+        },
+    )
+    policy.raise_for_status()
+    watching = {session_id: [PERSON]}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    call_params = {"name": "PowerShell", "arguments": {"command": "Remove-Item -Recurse x"}}
+
+    async def call_tool(**answer: object) -> dict[str, Any]:
+        response = await policy_client.post(
+            f"/v1/sessions/{session_id}/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "method": "tools/call",
+                "id": 1,
+                "params": {**call_params, **answer},
+            },
+        )
+        return response.raise_for_status().json()
+
+    await call_tool()
+    [elicitation_id] = orchestration._pending_policy_ask_writes
+    if stays:
+        await asyncio.sleep(0.6)  # custom-lint: disable=sleep-then-assert -- outlast the limit
+        assert elicitation_id in orchestration._pending_policy_ask_writes
+        runner.assert_not_awaited()
+    watching.clear()
+    async with asyncio.timeout(5):
+        while not runner.await_count:
+            await asyncio.sleep(0.02)
+    assert runner.await_args.args[1] == {"elicitation_id": elicitation_id, "action": "cancel"}
+    assert pending_elicitations.lookup(elicitation_id) is None
+    retried = await call_tool(
+        requestState=json.dumps({"elicitation_id": elicitation_id, "session_id": session_id}),
+        inputResponses={elicitation_id: {"action": "accept"}},
+    )
+    assert retried["error"]["message"] == "Tool call denied by user"
 
 
 def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Mock, PolicyResult]:

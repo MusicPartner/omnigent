@@ -27,8 +27,11 @@ if TYPE_CHECKING:
     from fastapi import Request
 
     from omnigent.entities import Conversation
+    from omnigent.runner.routing import RunnerRouter
     from omnigent.server.schemas import SessionCreateInput
     from omnigent.spec.types import AgentSpec
+    from omnigent.stores.agent_store import AgentStore
+    from omnigent.stores.conversation_store import ConversationStore
     from omnigent.stores.permission_store import PermissionStore
 
 LABEL = "omnigent.unattended_harness"
@@ -524,16 +527,62 @@ _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
-async def _expire_when_unwatched(session_id: str, limit: asyncio.Timeout) -> None:
+async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool:
+    """Wait until everybody has been gone for the limit; ``False`` if the card closed first."""
     now = asyncio.get_running_loop().time
     last_seen = now()
     while now() - last_seen < UNWATCHED_CARD_SECONDS:
         await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
+        if not is_open():
+            return False
         # A database that is busy for a moment must not end the watch: the card would stay.
         with contextlib.suppress(SQLAlchemyError):
             if await asyncio.to_thread(_is_watched, session_id):
                 last_seen = now()
-    limit.reschedule(now())
+    return True
+
+
+async def _expire_when_unwatched(session_id: str, limit: asyncio.Timeout) -> None:
+    # The hold cancels this task once its card closed.
+    await _until_unwatched(session_id, lambda: True)
+    limit.reschedule(asyncio.get_running_loop().time())
+
+
+# The event loop itself keeps only a weak reference to a task.
+_card_watchers: set[asyncio.Task[None]] = set()
+
+
+def end_unwatched_card(
+    session: Conversation,
+    elicitation_id: str,
+    conversation_store: ConversationStore,
+    agent_store: AgentStore,
+    runner_router: RunnerRouter | None,
+) -> None:
+    """End an MCP call's card, which the runner waits for, once nobody who may answer watches."""
+
+    async def end() -> None:
+        from omnigent.runtime import pending_elicitations
+        from omnigent.server.routes._sessions.helpers import _apply_pending_policy_ask_writes
+        from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
+
+        def is_open() -> bool:
+            card = pending_elicitations.lookup(elicitation_id, conversation_id=session.id)
+            return card is not None
+
+        if not await _until_unwatched(session.id, is_open):
+            return
+        verdict = {"elicitation_id": elicitation_id, "action": "cancel"}
+        # The writes go first, so an approval that arrives meanwhile finds nothing to apply.
+        await _apply_pending_policy_ask_writes(
+            session.id, session, conversation_store, agent_store, verdict
+        )
+        await _resolve_elicitation(session.id, verdict, runner_router, conversation_store)
+
+    if _shown_to_watcher.get():
+        task = asyncio.create_task(end())
+        _card_watchers.add(task)
+        task.add_done_callback(_card_watchers.discard)
 
 
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
