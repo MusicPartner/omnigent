@@ -58,6 +58,18 @@ def owned_modules() -> dict[str, str]:
     }
 
 
+def present_features(feature_id: str) -> frozenset[str]:
+    """*feature_id*, everything it declares and the base: what it may rely on."""
+    by_id = {feature.id: feature for feature in FEATURES}
+    present = {"infrastructure"}
+    pending = [feature_id]
+    while pending:
+        name = pending.pop()
+        present.add(name)
+        pending += by_id[name].depends
+    return frozenset(present)
+
+
 def is_fork_module(name: str) -> bool:
     """Whether the fork owns the module *name*; every other ``omnigent`` module is upstream's."""
     return name.startswith("omnigent._fork.") or name in owned_modules()

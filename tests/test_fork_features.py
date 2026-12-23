@@ -22,6 +22,7 @@ from tests._helpers.fork_manifest import (
     matches,
     owned_modules,
     owners,
+    present_features,
     repo_files,
 )
 
@@ -195,14 +196,8 @@ print(len(patches.PATCHES))
 
 @pytest.mark.parametrize("feature", FEATURES, ids=lambda feature: feature.id)
 def test_a_feature_loads_with_only_its_declared_dependencies(feature: ForkFeature) -> None:
-    by_id = {each.id: each for each in FEATURES}
-    present = {_BASE_FEATURE}
-    pending = [feature.id]
-    while pending:
-        name = pending.pop()
-        present.add(name)
-        pending += by_id[name].depends
-    topics = {topic for name in present for topic in by_id[name].topics}
+    present = present_features(feature.id)
+    topics = {topic for topic, owner in TOPICS.items() if owner in present}
     wanted = {
         "topics": [topic for topic in patches._TOPICS if topic in topics],
         "absent": [module for module, owner in owned_modules().items() if owner not in present],

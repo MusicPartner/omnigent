@@ -245,6 +245,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_fork_confined_paths.py',
     'tests/test_fork_direct_imports.py',
     'tests/test_fork_features.py',
+    'tests/test_fork_feature_tests.py',
     'tests/test_fork_server_parts.py',
     'tests/test_fork_model_routes.py',
     'tests/test_signin_hygiene.py',
