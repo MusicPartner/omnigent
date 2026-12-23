@@ -115,9 +115,7 @@ def _context(original: Any, module: Any) -> Any:
     return build
 
 
-def github_gate(gate: Any, _options: dict[str, Any]) -> Any:
-    from omnigent.policies.windows_wrappers import _derived_event
-
+def github_gate(gate: Any) -> Any:
     def evaluate(event: Any) -> Any:
         data = event.get("data")
         target = data.get(_TARGET) if isinstance(data, dict) else None
@@ -133,11 +131,31 @@ def github_gate(gate: Any, _options: dict[str, Any]) -> Any:
                 + target["url"]
                 + match.string[end : match.end("push")]
             )
-            event = _derived_event(event, data["name"], {**data["arguments"], "command": command})
+            arguments = {**data["arguments"], "command": command}
+            event = {**event, "target": data["name"], "data": {**data, "arguments": arguments}}
         return gate(event)
 
     return evaluate
 
+
+def _github_policy(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def github_policy(*args: Any, **kwargs: Any) -> Any:
+        return github_gate(original(*args, **kwargs))
+
+    return github_policy
+
+
+register(
+    Patch(
+        "omnigent.policies.builtins.github",
+        "github_policy",
+        _github_policy,
+        "0835f58c912c8e99",
+        "judge a push alias as a push to the address the host resolved it to",
+        layer=1,
+    )
+)
 
 register(
     Patch(

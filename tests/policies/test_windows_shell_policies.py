@@ -62,6 +62,7 @@ def test_policy_patches_are_registered_and_installed() -> None:
         "worktree_guard",
         "read_only_os",
         "block_working_dir_changes",
+        "azure_devops_policy",
         "github_policy",
         "gitlab_policy",
         "ask_on_os_tools",
@@ -69,7 +70,8 @@ def test_policy_patches_are_registered_and_installed() -> None:
         "risk_score_policy",
     }
     for patch in _POLICY_PATCHES:
-        assert patch.fingerprint == patches.fingerprint(patches.original_of(patch))
+        if patch.attr != "azure_devops_policy":  # the fork's own policy
+            assert patch.fingerprint == patches.fingerprint(patches.original_of(patch))
         current = getattr(importlib.import_module(patch.module), patch.attr)
         assert hasattr(current, patches._ORIGINAL_ATTR)
 
