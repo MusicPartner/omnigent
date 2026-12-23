@@ -6,11 +6,12 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from omnigent import windows_resolve
+from omnigent import windows_file_locks, windows_resolve
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from tests._helpers.session import bundle_files
@@ -19,12 +20,40 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows realpat
 
 _AGENT = "0123456789abcdef0123456789abcdef"
 _CONFIG = b"spec_version: 1\nname: example\nexecutor:\n  config:\n    harness: claude-sdk\n"
+_SKILL = b"---\nname: triage\ndescription: Sorts cards.\n---\nSort the cards.\n"
+_FILES = {"config.yaml": _CONFIG, "skills/triage/SKILL.md": _SKILL}
 
 
 def _cache(tmp_path: Path) -> AgentCache:
     store = LocalArtifactStore(str(tmp_path / "artifacts"))
-    store.put(f"{_AGENT}/one", bundle_files({"config.yaml": _CONFIG}))
+    store.put(f"{_AGENT}/one", bundle_files(_FILES))
     return AgentCache(artifact_store=store, cache_dir=tmp_path / "cache")
+
+
+def _hold_a_staged_file(cache: AgentCache, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Open a file of the next bundle the cache extracts, as a virus scanner does."""
+    load_spec = cache._load_spec
+    held: list[Any] = []
+
+    def load_spec_then_scan(source: Any, *, expand_env: bool, dest: Path | None = None) -> Any:
+        spec = load_spec(source, expand_env=expand_env, dest=dest)
+        if dest is not None and not held:
+            held.append((dest / "config.yaml").open("rb"))
+        return spec
+
+    monkeypatch.setattr(cache, "_load_spec", load_spec_then_scan)
+    return held
+
+
+def _record_waits(monkeypatch: pytest.MonkeyPatch, on_wait: Any = lambda: None) -> list[float]:
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        on_wait()
+
+    monkeypatch.setattr(windows_file_locks, "time", SimpleNamespace(sleep=sleep))
+    return waits
 
 
 def test_an_extended_prefix_from_a_racing_realpath_is_not_a_redirect(
@@ -98,24 +127,55 @@ def test_a_cold_load_waits_for_a_scanner_reading_the_extracted_files(
 ) -> None:
     """Windows refuses to rename a folder while anything has a file in it open."""
     cache = _cache(tmp_path)
-    load_spec = cache._load_spec
-    held: list[Any] = []
-
-    def load_spec_then_scan(source: Any, *, expand_env: bool, dest: Path | None = None) -> Any:
-        spec = load_spec(source, expand_env=expand_env, dest=dest)
-        if dest is not None and not held:
-            held.append((dest / "config.yaml").open("rb"))
-            threading.Timer(0.2, held[0].close).start()
-        return spec
-
-    monkeypatch.setattr(cache, "_load_spec", load_spec_then_scan)
+    held = _hold_a_staged_file(cache, monkeypatch)
+    waits = _record_waits(monkeypatch, on_wait=lambda: held[0].close())
 
     loaded = cache.load(_AGENT, f"{_AGENT}/one")
 
-    assert held[0].closed
+    assert len(waits) == 1
     assert loaded.workdir == tmp_path / "cache" / _AGENT
     assert (loaded.workdir / "config.yaml").read_bytes() == _CONFIG
     assert list((tmp_path / "cache" / ".staging").iterdir()) == []
+    # The waiting folder is not part of what is cached.
+    [skill] = loaded.spec.skills
+    assert type(skill.skill_dir) is type(tmp_path)
+    assert cache._specs == {_AGENT: (f"{_AGENT}/one", loaded.spec)}
+
+
+def test_a_cold_load_gives_up_within_two_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some callers load on the server's event loop."""
+    cache = _cache(tmp_path)
+    held = _hold_a_staged_file(cache, monkeypatch)
+    waits = _record_waits(monkeypatch)
+
+    try:
+        with pytest.raises(PermissionError):
+            cache.load(_AGENT, f"{_AGENT}/one")
+    finally:
+        held[0].close()
+
+    assert 1 < sum(waits) < 2
+
+
+def test_a_replacement_never_waits_with_the_old_folder_moved_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = _cache(tmp_path)
+    before = cache.load(_AGENT, f"{_AGENT}/one")
+    held = _hold_a_staged_file(cache, monkeypatch)
+    waits = _record_waits(monkeypatch)
+
+    try:
+        with pytest.raises(PermissionError):
+            cache.replace(_AGENT, f"{_AGENT}/two", bundle_files(_FILES))
+    finally:
+        held[0].close()
+
+    assert waits == []
+    assert cache.load(_AGENT, f"{_AGENT}/one") == before
+    assert (before.workdir / "config.yaml").read_bytes() == _CONFIG
 
 
 def test_concurrent_cold_loads_of_one_agent_all_succeed(tmp_path: Path) -> None:

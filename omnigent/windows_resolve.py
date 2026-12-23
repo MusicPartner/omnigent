@@ -9,6 +9,7 @@ redirect. Only the prefix goes: any real redirect still yields a different path.
 from __future__ import annotations
 
 import contextlib
+import copy
 import functools
 import ntpath
 import os
@@ -66,6 +67,8 @@ def wrap_published_location(original: Any, module: Any) -> Any:
 
 # What Windows answers to renaming a folder while a file in it is open.
 _ERROR_ACCESS_DENIED = 5
+# About 1.6 s in all: some callers load an agent on the server's event loop.
+_PUBLISH_ATTEMPTS = 9
 
 
 class _StagedFolder(Path):
@@ -79,19 +82,34 @@ class _StagedFolder(Path):
         except PermissionError as exc:
             if getattr(exc, "winerror", None) != _ERROR_ACCESS_DENIED:
                 raise
-        return wrap_retry_on_sharing_violation(super().rename)(target)
+        retry = wrap_retry_on_sharing_violation(super().rename, attempts=_PUBLISH_ATTEMPTS)
+        return retry(target)
 
 
-def wrap_staging_dir(original: Any) -> Any:
-    """Let ``AgentCache`` publish its staging folder once a scanner has read the new files."""
+def wrap_extract_and_cache(original: Any) -> Any:
+    """Let a cold load publish its staging folder once a scanner has read the new files.
+
+    ``AgentCache.replace`` stages the same way but has moved the old folder away by then,
+    so it must not wait. The load therefore runs on a copy of the cache, which shares its
+    specs, with a staging folder of its own; the spec is read from the plain path.
+    """
 
     @functools.wraps(original)
-    @contextlib.contextmanager
-    def _staging_dir(self: Any) -> Iterator[Path]:
-        with original(self) as folder:
-            yield _StagedFolder(folder)
+    def _extract_and_cache(self: Any, *args: Any, **kwargs: Any) -> Any:
+        @contextlib.contextmanager
+        def staging_dir() -> Iterator[Path]:
+            with self._staging_dir() as folder:
+                yield _StagedFolder(folder)
 
-    return _staging_dir
+        def load_spec(source: Any, *, dest: Path | None = None, **options: Any) -> Any:
+            return self._load_spec(source, dest=dest and Path(dest), **options)
+
+        loader = copy.copy(self)
+        loader._staging_dir = staging_dir
+        loader._load_spec = load_spec
+        return original(loader, *args, **kwargs)
+
+    return _extract_and_cache
 
 
 def wrap_cache_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str], Path]:
