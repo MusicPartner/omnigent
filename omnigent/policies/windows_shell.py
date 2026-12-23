@@ -62,7 +62,19 @@ _OPAQUE_VERBS = frozenset(
 _SHELL_INTERPRETERS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 # Commands that run another command; the policies judge the inner one.
 _PREFIX_COMMANDS = frozenset(
-    {"env", "sudo", "doas", "nohup", "nice", "time", "command", "exec", "stdbuf", "timeout"}
+    [
+        "env",
+        "sudo",
+        "doas",
+        "nohup",
+        "nice",
+        "time",
+        "command",
+        "exec",
+        "stdbuf",
+        "timeout",
+        "winpty",
+    ]
 )
 _PREFIX_VALUE_OPTIONS = {
     "env": ("-u", "--unset", "-C", "--chdir"),

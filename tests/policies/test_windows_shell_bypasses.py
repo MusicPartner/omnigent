@@ -1187,6 +1187,24 @@ def test_a_wrapper_does_not_hide_a_nested_command(form: str, nested: str) -> Non
     assert _stops_a_push(form.format(nested), "Bash")
 
 
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("wrapper", ["winpty", "winpty -Xallow-non-tty -Xplain", "winpty --"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push --force origin main",
+        "gh api -X DELETE repos/o/r",
+        "rm -rf /etc",
+        "cmd /c rmdir /s /q C:/Users",
+        "pwsh -c 'git push --force origin main'",
+        "python a.py",
+        "git status",
+    ],
+)
+def test_winpty_is_judged_by_the_command_it_runs(wrapper: str, command: str, tool: str) -> None:
+    assert _decisions(f"{wrapper} {command}", tool) == _decisions(command, tool)
+
+
 @pytest.mark.parametrize(
     ("tool", "command"),
     [
