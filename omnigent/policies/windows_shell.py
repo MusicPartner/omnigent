@@ -185,6 +185,7 @@ _DATA_OPTIONS = (["--jq"], ["-q"], ["--template"], ["-t"], ["--header"], ["-H"])
 _MOST_VALUES = 20  # of one variable
 # Variables that only print something when they are the text of a ``pwsh -c``.
 _POWERSHELL_OWN = frozenset({"psversiontable", "pshome", "host", "pid"})
+_LOOK_UP = re.compile(r"-p?[vV]+\Z")  # ``command -v`` only says where a command is
 _SPLAT = re.compile(r"@[A-Za-z_]\w*")
 _PS_QUOTED_LITERAL = r"""(?:'(?:[^'$`]|'')*'|"(?:[^"$`]|"")*")"""
 _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
@@ -992,7 +993,8 @@ def _nested_shells(
                 tokens = _powershell_assigned_value(tokens) or tokens
         else:
             # :func:`bash_statements` has seen a substitution already, and knows what is data.
-            if len(tokens) == 1 and not words.value and not analysis.embedded:
+            looks_up = words[0] == "command" and _LOOK_UP.match(words[1])
+            if len(tokens) == 1 and not (words.value or analysis.embedded or looks_up):
                 _variable_texts(tokens[0], analysis, literals)  # asks if it is not known
             if readings:
                 yield Statement(tokens)
@@ -1030,8 +1032,9 @@ def _behind_bash_keywords(tokens: list[str]) -> list[list[str]]:
     start = 0
     while start < len(tokens) - 1 and tokens[start] in COMMAND_KEYWORDS:
         start += 2 if tokens[start : start + 2] == ["time", "-p"] else 1
-    command = tokens[start:]
-    return [] if not start or _shell._RUNS_NOTHING.match(" ".join(command)) else [command]
+    command = tokens[start:]  # nothing is behind a bare ``time -p``
+    runs = start and command and not _shell._RUNS_NOTHING.match(" ".join(command))
+    return [command] if runs else []
 
 
 def _findings(analysis: ShellAnalysis) -> int:
@@ -1121,12 +1124,19 @@ def _with_literal_head(
 
 
 def _variable_texts(
-    token: str, analysis: ShellAnalysis, literals: _PowerShellLiterals | None
+    token: str,
+    analysis: ShellAnalysis,
+    literals: _PowerShellLiterals | None,
+    *,
+    for_powershell: bool = False,
 ) -> list[str]:
-    """Return the values of a variable that is a whole command; ask when they are not known."""
+    """Return the values of a variable that is a whole command; ask when they are not known.
+
+    :param for_powershell: PowerShell reads the text, and may be what expands it.
+    """
     match = _VARIABLE_HEAD.fullmatch(token)
     name = (match["braced"] or match["plain"]) if match else ""
-    if not name or name.lower() in _POWERSHELL_OWN:
+    if not name or (for_powershell and name.lower() in _POWERSHELL_OWN):
         return []
     if literals is None:
         values = analysis.literals.get(name, [None])
@@ -1610,12 +1620,18 @@ def _convert_git_paths(arguments: list[str], analysis: ShellAnalysis) -> list[st
 
 
 def _command_texts(
-    tokens: list[str], analysis: ShellAnalysis, literals: _PowerShellLiterals | None
+    tokens: list[str],
+    analysis: ShellAnalysis,
+    literals: _PowerShellLiterals | None,
+    *,
+    for_powershell: bool = False,
 ) -> list[str]:
     """Rebuild a command line from tokens; a single token is a full command, or a variable's."""
     if len(tokens) > 1:
         return [subprocess.list2cmdline(tokens)]
-    return [tokens[0], *_variable_texts(tokens[0], analysis, literals)]
+    values = _variable_texts(tokens[0], analysis, literals, for_powershell=for_powershell)
+    # PowerShell writes out a value it knows, so no shell reads the variable itself.
+    return values if values and literals is not None else [tokens[0], *values]
 
 
 def _map_cmd(
@@ -1655,7 +1671,8 @@ def _map_powershell_host(
         body = _powershell_flag(arguments[index])
         index += 1
         if body is None:
-            for text in _command_texts(arguments[index - 1 :], analysis, literals):
+            inner = arguments[index - 1 :]
+            for text in _command_texts(inner, analysis, literals, for_powershell=True):
                 _analyze_text(text, _POWERSHELL_ESCAPE, analysis, depth + 1)
             return
         if body in {"workingdirectory", "wd"}:
@@ -1669,7 +1686,7 @@ def _map_powershell_host(
             if not inner or inner == ["-"]:
                 analysis.unanalysable.append("the command is read from stdin")
             else:
-                for text in _command_texts(inner, analysis, literals):
+                for text in _command_texts(inner, analysis, literals, for_powershell=True):
                     _analyze_text(text, _POWERSHELL_ESCAPE, analysis, depth + 1)
             return
         elif body == "ec" or "encodedcommand".startswith(body):
