@@ -10,8 +10,6 @@ import functools
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from omnigent._fork.copilot_modes import EXECUTION_ENV, EXECUTION_MODES, PERMISSION_MODES
 from omnigent._fork.patches import Patch, register
 from omnigent.runtime.launch_contributions import (
@@ -534,6 +532,8 @@ _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
 
 async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool:
     """Wait until everybody has been gone for the limit; ``False`` if the card closed first."""
+    from sqlalchemy.exc import SQLAlchemyError
+
     now = asyncio.get_running_loop().time
     last_seen = now()
     while now() - last_seen < UNWATCHED_CARD_SECONDS:

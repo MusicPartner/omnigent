@@ -107,6 +107,21 @@ def test_no_second_rebinding_in_upstream_file(patch: patches.Patch) -> None:
         assert not re.search(decorated, source, re.MULTILINE)
 
 
+def test_loading_the_patches_loads_no_third_party_library() -> None:
+    """Every hook and CLI start imports the package, and with it every patch module."""
+    import subprocess
+
+    code = (
+        "import sys; before = set(sys.modules); import omnigent; "
+        "names = {name.partition('.')[0] for name in set(sys.modules) - before}; "
+        "print(*sorted(names - sys.stdlib_module_names - {'omnigent'}))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True
+    )
+    assert result.stdout.split() == [], "import these inside the function that needs them"
+
+
 def test_install_is_idempotent() -> None:
     before = list(sys.meta_path)
     patches.install()

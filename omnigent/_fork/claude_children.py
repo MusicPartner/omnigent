@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
 from omnigent._fork.patches import Patch, register
-from omnigent.util.reasoning_effort import CLAUDE_EFFORTS
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -42,6 +41,7 @@ def _read_child(transcript_path: Path) -> tuple[str | None, ChildUsage | None]:
         _read_complete_jsonl_records,
         _usage_from_transcript_entry,
     )
+    from omnigent.util.reasoning_effort import CLAUDE_EFFORTS
 
     effort = model = None
     # Claude writes one record per content block and repeats the message's usage in each.
