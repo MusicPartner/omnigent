@@ -1789,7 +1789,9 @@ def _map_shell_interpreter(
                     for text in _command_texts([inner], "sh", analysis, depth, literals):
                         _add_variable_arguments(text, analysis)
                         _emit_posix_command(text, analysis, depth + 1)
-                return
+                if split == arguments:
+                    return
+                break  # GitLab's policy asks about a ``-euo`` in the command itself
     analysis.commands.append(shlex.join([name, *arguments]))
 
 

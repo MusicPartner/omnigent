@@ -16,6 +16,7 @@ from omnigent._fork import patches
 from omnigent.policies import windows_shell
 from omnigent.policies.builtins._shell import UnsupportedShellSyntax, split_command_segments
 from omnigent.policies.builtins.github import github_policy
+from omnigent.policies.builtins.gitlab import gitlab_policy
 from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
 from omnigent.policies.builtins.working_dir import block_working_dir_changes
 from omnigent.policies.windows_shell import analyze_command
@@ -1371,6 +1372,7 @@ def test_an_option_name_does_not_hide_the_text_of_a_shell(
     ["bash -euo pipefail -c 'ls | head'", "bash -euo pipefail a.sh -c 'git push --force'"],
 )
 def test_a_shell_with_an_option_name_that_runs_no_dangerous_text_is_allowed(command: str) -> None:
+    assert _result(gitlab_policy()(_event("PowerShell", command))) == "ASK"
     assert _decisions(command, "Bash")["dangerous command"] == "ALLOW"
 
 
