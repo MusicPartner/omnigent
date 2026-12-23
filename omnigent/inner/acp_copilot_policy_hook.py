@@ -49,12 +49,13 @@ from omnigent.inner.executor import (
     ToolCallComplete,
     ToolCallRequest,
 )
+from omnigent.inner.tool_event_wrappers import decide_permission, permission_event
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchRequest,
     env_replacement,
 )
-from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
+from omnigent.runtime.tool_events import tool_event_port
 from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 logger = logging.getLogger(__name__)
@@ -390,7 +391,10 @@ def wrap_run_turn(
 def wrap_decide_permission(
     original: Callable[[Any, _Params], Awaitable[_Decision]],
 ) -> Callable[[Any, _Params], Awaitable[_Decision]]:
-    """Name a hook-forced request plainly and let policy settle read-only ones."""
+    """Let the tool-event port decide, in place of the executor's own gate.
+
+    A hook-forced request is named plainly, and policy settles the read-only ones.
+    """
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
@@ -401,28 +405,20 @@ def wrap_decide_permission(
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.
         if not from_hook or getattr(self, _HOOK_PATH_ATTR, None) is None:
-            return await original(self, params)
+            return await decide_permission(self, params)
         request = plain["toolCall"]
         if (
             request.get("kind") not in _READ_ONLY_KINDS
             or request.get("title") not in _BUILTIN_READ_ONLY_TOOLS
             or getattr(self, "_policy_evaluator", None) is None
         ):
-            return await original(self, plain)
-        name, arguments = self._extract_tool_call(plain)
-        decision = await tool_event_port(self).pre_tool(
-            ToolCallEvent(
-                harness="acp",
-                call_id=None,
-                vendor_name=name,
-                vendor_kind=request["kind"],
-                arguments=arguments,
-                cwd=None,
-                source="permission_request",
-            )
-        )
-        if decision.action == "ask":
-            return await self._ask_user(name, arguments, plain)
+            return await decide_permission(self, plain)
+        port, event = tool_event_port(self), permission_event(self, plain)
+        decision = await port.pre_tool(event)
+        # Only a verdict skips the card; a call that policies did not settle keeps it.
+        if decision.action == "ask" or not decision.verdict:
+            call = port.policy_call(event)
+            return await self._ask_user(call.name, call.arguments, plain)
         return decision.action == "allow", None
 
     return _decide_permission

@@ -72,8 +72,8 @@ register(
         _EXECUTOR,
         "AcpExecutor._decide_permission",
         _decide_permission,
-        "d1d8831810aa6424",
-        "name a hook-forced Copilot request plainly and let policy settle read-only calls",
+        "61e72a6ceda6f709",
+        "decide an ACP permission request by the tool-event port; policy settles read-only calls",
     )
 )
 

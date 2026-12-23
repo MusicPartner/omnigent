@@ -309,6 +309,93 @@ async def test_request_without_the_hook_reason_is_untouched(hook_file: Path) -> 
     assert len(calls) == 1 and calls[0][0] in {"echo hi", "PowerShell"}
 
 
+_BYPASS = "bypassPermissions"
+_CHOICES = [
+    {"optionId": "once", "kind": "allow_once", "name": "Allow"},
+    {"optionId": "always", "kind": "allow_always", "name": "Always"},
+    {"optionId": "no", "kind": "reject_once", "name": "Reject"},
+]
+_GATES = {
+    "upstream": AcpExecutor._decide_permission.__wrapped__,  # type: ignore[attr-defined]
+    "port": AcpExecutor._decide_permission,
+}
+
+
+async def _answer(
+    gate: str, mode: str, verdict: object, yes_no: bool | None, choice: str | None
+) -> tuple[object, list[object]]:
+    """The gate's answer to one request, and what it asked policies and the person."""
+    executor = AcpExecutor(AcpAgentConfig(command="agent", permission_mode=mode))
+    seen: list[object] = []
+
+    async def evaluate(phase: str, data: dict) -> object:
+        seen.append((phase, data))
+        if verdict == "error":
+            raise RuntimeError("evaluator down")
+        return verdict
+
+    async def elicit(name: str, arguments: dict) -> bool:
+        seen.append((name, arguments))
+        return bool(yes_no)
+
+    async def choose(name: str, arguments: dict, labels: list[str]) -> str | None:
+        seen.append((name, arguments, labels))
+        return choice or None
+
+    if verdict != "no evaluator":
+        executor._policy_evaluator = evaluate  # type: ignore[assignment]
+    executor._elicitation_handler = None if yes_no is None else elicit
+    executor._elicitation_choice_handler = None if choice is None else choose
+    call = {"toolCallId": "t1", "title": "Edit a", "kind": "edit", "rawInput": {"path": "a"}}
+    params = {"toolCall": call, "options": _CHOICES}
+    return await _GATES[gate](executor, params), seen
+
+
+@pytest.mark.parametrize("mode", ["auto", "default", _BYPASS])
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        *(
+            SimpleNamespace(action=action, reason="why")
+            for action in (
+                *(
+                    f"POLICY_ACTION_{name}"
+                    for name in ("ALLOW", "DENY", "ASK", "UNSPECIFIED", "NEW")
+                ),
+                *("", None),
+            )
+        ),
+        None,
+        "error",
+        "no evaluator",
+    ],
+    ids=lambda verdict: str(getattr(verdict, "action", verdict)) or "empty",
+)
+async def test_the_port_answers_every_request_as_the_executors_own_gate_did(
+    mode: str, verdict: object
+) -> None:
+    for yes_no in (None, True, False):
+        # No choice card, a dismissed one, each option, and a label the agent did not offer.
+        for choice in (None, "", "Allow", "Always", "Reject", "Other"):
+            expected = await _answer("upstream", mode, verdict, yes_no, choice)
+            assert await _answer("port", mode, verdict, yes_no, choice) == expected
+
+
+async def test_only_a_policy_refusal_reaches_the_answer_to_the_agent() -> None:
+    from omnigent.inner.tool_event_wrappers import POLICY_REFUSAL
+
+    data = {"unattended_rejection": True}
+    denied = SimpleNamespace(action="POLICY_ACTION_DENY", reason="not here", data=data)
+    assert (await _answer("port", "auto", denied, True, None))[0] == (False, None)
+    refusal = POLICY_REFUSAL.get()
+    assert refusal is not None and (refusal.reason, refusal.data) == ("not here", data)
+
+    # The next request, refused by a person, does not repeat the policy's reason.
+    allowed = SimpleNamespace(action="POLICY_ACTION_ALLOW", reason="", data=None)
+    assert (await _answer("port", "auto", allowed, False, None))[0] == (False, None)
+    assert POLICY_REFUSAL.get() is None
+
+
 def _tamper(path: Path, how: str) -> None:
     if how == "deleted":
         path.unlink()

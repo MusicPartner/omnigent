@@ -20,9 +20,11 @@ from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 from omnigent.inner.copilot_executor import CopilotExecutor
 from omnigent.inner.copilot_tool_hook import hook_policy_input
 from omnigent.inner.executor import Executor
+from omnigent.inner.tool_event_wrappers import permission_event
 from omnigent.runtime.tool_events import (
     ToolCallEvent,
     apply_dialects,
+    tool_event_port,
     vocabulary_for,
     vocabulary_of,
 )
@@ -53,7 +55,9 @@ async def test_policy_names_per_harness(monkeypatch: pytest.MonkeyPatch, is_wind
     executor = AcpExecutor(AcpAgentConfig(command="agent"))
 
     def acp(tool_call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        return executor._extract_tool_call({"toolCall": tool_call})
+        event = permission_event(executor, {"toolCall": tool_call})
+        call = tool_event_port(executor).policy_call(event)
+        return call.name, call.arguments
 
     run = {"title": "ls -la", "kind": "execute", "rawInput": {"command": "ls -la"}}
     assert acp(run) == (shell if is_windows else "ls -la", {"command": "ls -la"})

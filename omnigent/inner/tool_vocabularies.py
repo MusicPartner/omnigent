@@ -45,13 +45,16 @@ class _Copilot(ToolVocabulary):
 
 
 VOCABULARIES: tuple[ToolVocabulary, ...] = (
-    # Without a verdict a person decides; an action this version does not know is no objection.
+    # An ACP agent asks permission itself, so a call that policies did not settle is no
+    # objection: the permission mode and the person decide it.
     _Acp(
         "acp",
         "omnigent.inner.acp_executor.AcpExecutor",
-        on_error=ToolDecision("ask", "policy check failed"),
+        on_error=ToolDecision("allow", "policy check failed"),
         on_unknown="allow",
-        on_empty="ask",
+        on_empty="allow",
+        default_reason="",
+        permission_error_raises=False,
         without_evaluator=ToolDecision("allow", ""),  # the agent's own permission request decides
     ),
     ToolVocabulary("claude-sdk", "omnigent.inner.claude_sdk_executor.ClaudeSDKExecutor"),

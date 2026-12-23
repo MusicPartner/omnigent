@@ -1,21 +1,29 @@
-"""Policy input of the ACP permission path, renamed by the registered dialects.
+"""The ACP permission gate: a ``session/request_permission`` decided by the tool-event port.
 
-Applied around ``AcpExecutor._extract_tool_call`` until the executor calls the tool-event
-contract itself (:mod:`omnigent.runtime.tool_events`).
+Stands in for ``AcpExecutor._decide_permission``. Every ACP agent's request takes this path;
+:mod:`omnigent.inner.acp_copilot_policy_hook` adds what is special to the Copilot CLI.
 """
 
 from __future__ import annotations
 
-import functools
-from collections.abc import Callable
-from typing import Any
+import contextvars
+from typing import TYPE_CHECKING, Any
 
-from omnigent.runtime.tool_events import PolicyToolCall, ToolCallEvent, apply_dialects
+from omnigent.runtime.tool_events import ToolCallEvent, ToolDecision, tool_event_port
 
+if TYPE_CHECKING:
+    from omnigent.inner.acp_executor import AcpExecutor
+
+_Params = dict[str, Any]  # type: ignore[explicit-any]
 _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
 
+# The policy refusal of the permission request being decided in this task.
+POLICY_REFUSAL: contextvars.ContextVar[ToolDecision | None] = contextvars.ContextVar(
+    "acp_policy_refusal", default=None
+)
 
-def patch_text_call(params: dict[str, Any], tool_call: _PolicyInput) -> _PolicyInput:  # type: ignore[explicit-any]
+
+def patch_text_call(params: _Params, tool_call: _PolicyInput) -> _PolicyInput:
     """
     Keep a bare-string ``rawInput`` (an ``apply_patch`` body) as the ``input`` argument.
 
@@ -33,26 +41,40 @@ def patch_text_call(params: dict[str, Any], tool_call: _PolicyInput) -> _PolicyI
     return tool_call[0], {"input": raw_input}
 
 
-def wrap_extract_tool_call(
-    original: Callable[[Any, dict[str, Any]], _PolicyInput],  # type: ignore[explicit-any]
-) -> Callable[[Any, dict[str, Any]], _PolicyInput]:  # type: ignore[explicit-any]
-    """Wrap ``AcpExecutor._extract_tool_call`` with the patch-text fix and the dialects."""
+def permission_event(executor: AcpExecutor, params: _Params) -> ToolCallEvent:
+    """The tool call an ACP agent asks permission for."""
+    name, arguments = patch_text_call(params, executor._extract_tool_call(params))
+    request = params.get("toolCall")
+    return ToolCallEvent(
+        harness="acp",
+        call_id=None,  # each request is evaluated, also a second one for the same call
+        vendor_name=name,
+        vendor_kind=request.get("kind") if isinstance(request, dict) else None,
+        arguments=arguments,
+        cwd=None,
+        source="permission_request",
+        permission_mode=executor._config.permission_mode,
+    )
 
-    @functools.wraps(original)
-    def _extract_tool_call(self: Any, params: dict[str, Any]) -> _PolicyInput:  # type: ignore[explicit-any]
-        name, arguments = patch_text_call(params, original(self, params))
-        request = params.get("toolCall")
-        request = request if isinstance(request, dict) else {}
-        event = ToolCallEvent(
-            "acp",
-            request.get("toolCallId"),
-            request.get("title") or name,
-            request.get("kind"),
-            arguments,
-            None,
-            "permission_request",
-        )
-        call = apply_dialects(event, PolicyToolCall(name, arguments))
-        return call.name, call.arguments
 
-    return _extract_tool_call
+async def decide_permission(executor: AcpExecutor, params: _Params) -> tuple[bool, str | None]:
+    """Decide a permission request by policy, then the mode, then the agent's own options.
+
+    :returns: ``(allowed, option_id)``; *option_id* is the scope the user picked, if any.
+    """
+    option_id: str | None = None
+
+    async def ask(name: str, arguments: dict[str, object]) -> bool:
+        nonlocal option_id
+        allowed, option_id = await executor._ask_user(name, arguments, params)
+        return allowed
+
+    can_ask = (
+        executor._elicitation_handler is not None
+        or executor._elicitation_choice_handler is not None
+    )
+    decision = await tool_event_port(executor).permission(
+        permission_event(executor, params), ask if can_ask else None
+    )
+    POLICY_REFUSAL.set(decision.policy_refusal)
+    return decision.outcome == "approve_once", option_id
