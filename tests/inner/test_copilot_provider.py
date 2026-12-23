@@ -401,6 +401,7 @@ async def test_a_routed_copilot_cli_agent_starts_on_the_requested_model(
     await agent.turn("azure:gpt-6.2-sol")
     assert agent.spawned == ["azure:gpt-6.2-sol"]
     assert agent.seen_models == ["azure:gpt-6.2-sol"]
+    assert agent._managed_provider == route
 
 
 @pytest.mark.parametrize(

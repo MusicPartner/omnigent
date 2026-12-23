@@ -158,7 +158,7 @@ class CopilotSdk:
         # The SDK rejects a relative working directory, and a spec can hand us one.
         cwd = os.path.abspath(executor._cwd or os.getcwd())
         # The SDK uses this complete environment for its spawned CLI and tools.
-        env = agent_process_env("copilot", os.environ)
+        env = agent_process_env("copilot", os.environ, executor)
         # The worker's own settings hold credentials (the command that prints a static
         # provider key contains it); the CLI gets its sign-in through the SDK instead.
         remove_env_prefix(env, "HARNESS_COPILOT_")
