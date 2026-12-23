@@ -3619,10 +3619,46 @@ def _short_tmp_parent_in_system_tempdir() -> Iterator[Path]:
 
 # Upstream fixtures the fork replaces on Windows, keyed by (test file, fixture name).
 _UPSTREAM_FIXTURE_REPLACEMENTS = {
-    ("tests/runtime/harnesses/test_executor_adapter.py", "short_tmp_parent"): (
-        _short_tmp_parent_in_system_tempdir
-    ),
+    **{
+        (
+            f"tests/runtime/harnesses/{name}",
+            "short_tmp_parent",
+        ): _short_tmp_parent_in_system_tempdir
+        for name in (
+            "test_executor_adapter.py",
+            "test_human_wait_survives_idle_watchdog.py",
+            "test_scaffold.py",
+            "test_wedged_turn_recovery.py",
+        )
+    },
 }
+
+
+@pytest.fixture(autouse=True)
+def _scaffold_side_client_over_the_manager_endpoint(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream's side client dials a Unix socket; Windows harnesses listen on loopback TCP."""
+    if sys.platform != "win32" or not _base_nodeid(request).startswith(
+        "tests/runtime/harnesses/test_scaffold.py::"
+    ):
+        return
+    import httpx
+
+    def side_client(socket_path: str) -> httpx.AsyncClient:
+        manager = request.getfixturevalue("manager")
+        entry = next(
+            entry
+            for conversation_id, entry in manager._entries.items()
+            if str(manager.socket_path(conversation_id)) == socket_path
+        )
+        return httpx.AsyncClient(
+            transport=entry.endpoint.make_transport(),
+            base_url=entry.endpoint.base_url,
+            headers=entry.client.headers,
+        )
+
+    monkeypatch.setattr(request.module, "_make_side_client", side_client)
 
 
 @pytest.hookimpl(wrapper=True)
