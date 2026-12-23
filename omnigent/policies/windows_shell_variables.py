@@ -16,10 +16,10 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 _PROGRAM = re.compile(r"(?:.*[\\/])?(?P<name>git|gh|rg)(?:\.exe)?", re.I | re.S)
-_REFERENCE = r"\$(?:(?P<plain>[A-Za-z_]\w*)|\{(?P<braced>\w+)\}|\{(?!#)[^}]*\}|[@*0-9])"
+_REFERENCE = r"\$(?:(?P<plain>[A-Za-z_]\w*)|\{(?P<braced>\w+)\}|\{(?!#)[^}]*+(?:\}|\Z)|[@*0-9])"
 _PIECE = re.compile(rf"'[^']*'|\\.|(?P<double>\"(?:\\.|[^\"\\])*\")|{_REFERENCE}", re.S)
 _IN_DOUBLE = re.compile(rf"\\.|{_REFERENCE}", re.S)
-_WORD = re.compile(r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*\}|[^\s'\"\\])+", re.S)
+_WORD = re.compile(r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*+(?:\}|\Z)|[^\s'\"\\])+", re.S)
 _ASSIGNMENT = re.compile(r"(?P<name>[A-Za-z_]\w*)=(?P<value>.*)", re.S)
 _REDIRECTION = re.compile(r"[\d&]*[<>]+[&|]?")
 # Bash words that a command follows.
@@ -230,8 +230,9 @@ def _read_segments(
 
 def _open_keywords(words: list[re.Match[str]], variables: _Variables) -> list[re.Match[str]]:
     """Follow the blocks that a segment's first words open and close; return the other words."""
-    while words and (keyword := words[0][0]) in _KEYWORDS:
-        words = words[1:]
+    count = 0
+    while count < len(words) and (keyword := words[count][0]) in _KEYWORDS:
+        count += 1
         if keyword in ("if", "for", "while", "until"):
             variables.open()
         elif keyword in ("fi", "done"):
@@ -239,12 +240,12 @@ def _open_keywords(words: list[re.Match[str]], variables: _Variables) -> list[re
         elif keyword in ("else", "elif"):
             variables.close()
             variables.open()
-        if keyword == "for" and words:
-            name = words[0][0]
-            variables.add(name, [word[0] for word in words[2:]] or ["$@"], split=True)
+        if keyword == "for" and words[count:]:
+            name = words[count][0]
+            variables.add(name, [word[0] for word in words[count + 2 :]] or ["$@"], split=True)
             variables.blocks[-1].add(name)
             return []
-    return words
+    return words[count:]
 
 
 def _judge(

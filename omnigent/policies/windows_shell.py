@@ -220,8 +220,8 @@ _PS_LITERAL_SCAN = re.compile(
     rf"""|(?P<quoted>'(?:[^']|'')*'|"(?:[^"`]|`[\s\S]|"")*")"""
     rf"|{_VARIABLE_REFERENCE}|{_SPLAT.pattern}|`(?:\r?\n|[\s\S])|[;\n(){{}}\[\]]"
 )
+_PS_VARIABLE_LIST = re.compile(r"(?:[ \t]*+,[ \t]*+\$(?:\{[\w:]++\}|[\w:]++))*+[ \t]*+")
 _PS_OTHER_WRITE = re.compile(
-    rf"(?:[ \t]*,[ \t]*{_VARIABLE_REFERENCE})*[ \t]*"
     r"(?:\bin\b|\+\+|--|(?:[-+*/%]|\?\?)?=(?!=)|\[|\.(?!\.))",
     re.I,
 )
@@ -682,7 +682,8 @@ def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
     literals: _PowerShellLiterals = {}
     seen: set[str] = set()
     masked: list[str] = []
-    depth = boundary = end = 0
+    depth = boundary = end = list_end = 0
+    written = False
     indirect_write = _PS_INDIRECT_WRITE.search(text) is not None
     for token in _PS_LITERAL_SCAN.finditer(text):
         start = token.start()
@@ -709,6 +710,11 @@ def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
             seen.add(word[1:].lower())
         elif word.startswith("$"):
             scope, _, name = (token["braced"] or token["plain"]).lower().rpartition(":")
+            if start >= list_end:  # else in the list of the last one, and written if that is
+                variables = _PS_VARIABLE_LIST.match(text, token.end())
+                assert variables is not None  # it matches an empty text too
+                list_end = variables.end()
+                written = _PS_OTHER_WRITE.match(text, list_end) is not None
             at_start = not text[boundary:start].strip()
             assignment = _PS_LITERAL_ASSIGNMENT.match(text, token.end()) if at_start else None
             if assignment is not None:
@@ -728,11 +734,7 @@ def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
                 if not any(map(_FUNCTION_PATH.search, elements)):  # else judged as it stands
                     masked.extend((text[end : assignment.start("value")], "$null"))
                     end = assignment.end()
-            elif (
-                scope
-                or _PS_OTHER_WRITE.match(text, token.end())
-                or text[max(0, start - 2) : start] in ("++", "--")
-            ):
+            elif scope or written or text[max(0, start - 2) : start] in ("++", "--"):
                 literals.pop(name, None)
             seen.add(name)
     return ({} if indirect_write else literals), "".join([*masked, text[end:]])
@@ -1109,8 +1111,8 @@ def _map_statement(
     invoked = tokens[0] in (".", "&") and len(tokens) > 1
     if invoked:
         # Dot-sourcing and the call operator run the command that follows, as in ``foo & . git``.
-        while tokens[0] in (".", "&") and len(tokens) > 1:
-            tokens = tokens[1:]
+        last = len(tokens) - 1
+        tokens = tokens[next((i for i, t in enumerate(tokens) if t not in (".", "&")), last) :]
     elif powershell and re.match(r"^\.[^\\/.]", tokens[0]):
         # ``."git" push`` dot-sources the quoted name; ``.\x.ps1`` stays a path.
         invoked = True
