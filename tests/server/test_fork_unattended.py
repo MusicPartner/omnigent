@@ -923,12 +923,18 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
     store = Mock()
     store.get_labels.return_value = labels
     hold = unattended._bound_ask_hold(person_accepts_late, None)
-    assert await hold(None, session_id="conv_1", phase=phase, conversation_store=store) is approved
+    app = Mock()
+    app.state.feature_flags = resolve_feature_flags({})
+    result = PolicyResult(action=PolicyAction.ASK, reason="Approve?")
+    held = hold(
+        Mock(app=app), session_id="conv_1", phase=phase, conversation_store=store, result=result
+    )
+    assert await held is approved
     # Only the label keys the bound needs are read, and only for a tool call.
     assert store.get_labels.call_args_list == (
         [call("conv_1", (LABEL, MODE, EXECUTION))] if phase == Phase.TOOL_CALL else []
     )
-    store.get_conversation.assert_not_called()
+    assert store.get_conversation.called is (phase == Phase.REQUEST)
 
 
 async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
@@ -1271,7 +1277,7 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     monkeypatch.setattr("omnigent.runtime.get_conversation_store", lambda: store)
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
-    session = SimpleNamespace(id="conv_1", labels=labels)
+    session = SimpleNamespace(id="conv_1", labels=labels, root_conversation_id="conv_1")
     ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, ask_kind)  # type: ignore[arg-type]
 
     result = unattended._UnattendedDisposition().disposition(ask)
@@ -1316,6 +1322,86 @@ async def test_who_has_a_session_above_open_gets_a_sub_agents_card(
     assert _refused(child) is not gets_card
     await stream.aclose()
     assert _refused(child)
+
+
+@pytest.mark.parametrize(
+    "labels,refused",
+    [
+        ({LABEL: "claude-sdk", MODE: "assisted"}, True),
+        ({LABEL: "copilot", MODE: "assisted"}, True),
+        ({LABEL: "claude-sdk", MODE: "manual"}, False),
+        ({}, False),
+    ],
+)
+def test_a_sub_agent_runs_in_the_mode_of_the_session_a_person_started(
+    runtime_init: None, monkeypatch: pytest.MonkeyPatch, labels: dict[str, str], refused: bool
+) -> None:
+    from omnigent.runtime import get_conversation_store
+
+    monkeypatch.setattr(unattended, "_person_streams", {})
+    store = get_conversation_store()
+    root = session = store.create_conversation(labels=labels)
+    for _ in range(2):
+        session = store.create_conversation(kind="sub_agent", parent_conversation_id=session.id)
+        assert LABEL not in session.labels
+        assert _refused(session) is refused
+    # A schedule that starts its run in this session covers the sub-agents it already has.
+    store.update_scheduled_run_label(root.id, "run_1", action="begin")
+    assert _refused(session)
+
+
+@pytest.mark.parametrize("watched", [True, False])
+async def test_a_message_posted_to_a_scheduled_run_does_not_wait_for_nobody(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    watched: bool,
+) -> None:
+    from omnigent._fork import patches
+    from omnigent.runtime import get_conversation_store
+
+    patches.install()
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.2)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-sdk"}}
+    )
+    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"]})
+    session_id = created.raise_for_status().json()["id"]
+    get_conversation_store().update_scheduled_run_label(session_id, "run_1", action="begin")
+    policy = await policy_client.post(
+        f"/v1/sessions/{session_id}/policies",
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.cel.cel_policy",
+            "factory_params": {
+                "expression": 'event.type == "request" '
+                '? {"result": "ASK", "reason": "Needs a person"} : {"result": "ALLOW"}'
+            },
+        },
+    )
+    policy.raise_for_status()
+    watching = {session_id: [PERSON]} if watched else {}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    message = {"role": "user", "content": [{"type": "input_text", "text": "Go on"}]}
+    posted = asyncio.create_task(
+        policy_client.post(
+            f"/v1/sessions/{session_id}/events", json={"type": "message", "data": message}
+        )
+    )
+    if watched:
+        async with asyncio.timeout(20):
+            while not orchestration._harness_parked_elicitations:
+                await asyncio.sleep(0.02)
+        watching.clear()
+    response = await asyncio.wait_for(posted, timeout=20)
+    assert response.raise_for_status().json()["denied"] is True
+    assert "Needs a person" in response.text
+    assert not orchestration._harness_parked_elicitations
 
 
 def test_a_disposition_can_only_reject() -> None:
