@@ -39,48 +39,11 @@ def short_tmp_parent() -> Iterator[pathlib.Path]:
     under a short parent. Production sockets already live under a short
     ``$TMPDIR/omnigent-...`` path, so this is a test-path artifact only.
     """
-    parent = pathlib.Path(
-        tempfile.mkdtemp(prefix="omni-inner-", dir="/tmp" if os.name == "posix" else None)
-    )
+    parent = pathlib.Path(tempfile.mkdtemp(prefix="omni-inner-", dir="/tmp"))
     try:
         yield parent
     finally:
         shutil.rmtree(parent, ignore_errors=True)
-
-
-@pytest.fixture
-def mock_codex_session_home(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
-    """Isolate transport/lifecycle tests from the POSIX private-home contract."""
-    from omnigent.inner import codex_executor
-
-    # Windows modes never read 0o700 and its temp root has no sticky bit, so signer
-    # sessions would be refused; stage under tmp_path and report the private mode.
-    private_stat = SimpleNamespace(
-        **{name: getattr(codex_executor.stat, name) for name in dir(codex_executor.stat)},
-    )
-    private_stat.S_IMODE = lambda _mode: 0o700
-    private_stat.S_IWGRP = private_stat.S_IWOTH = 0
-    monkeypatch.setattr(codex_executor, "stat", private_stat)
-    monkeypatch.setattr(codex_executor, "codex_home_staging_root", lambda: tmp_path)
-
-
-@pytest.fixture
-def set_disabled_mcp_server():
-    """Mark an MCP server disabled; seeds the state file where ``set_disabled`` is POSIX-only."""
-    from omnigent import mcp_disabled_servers as disabled
-
-    def _set(harness: str, server: str) -> None:
-        if os.name == "posix":
-            disabled.set_disabled(disabled.ServerKey(harness, server), True)
-            return
-        state_path = disabled.global_config_path().parent / disabled.FILENAME
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(
-            json.dumps({"version": 1, "disabled": [{"harness": harness, "server": server}]}),
-            encoding="utf-8",
-        )
-
-    return _set
 
 
 @pytest.fixture(autouse=True)

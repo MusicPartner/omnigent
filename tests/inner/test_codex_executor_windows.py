@@ -282,6 +282,25 @@ def test_materialize_codex_provider_config_skips_unusable_optional_source(
 
 
 @pytest.fixture
+def set_disabled_mcp_server():
+    """Mark an MCP server disabled; seeds the state file where ``set_disabled`` is POSIX-only."""
+    from omnigent import mcp_disabled_servers as disabled
+
+    def _set(harness: str, server: str) -> None:
+        if os.name == "posix":
+            disabled.set_disabled(disabled.ServerKey(harness, server), True)
+            return
+        state_path = disabled.global_config_path().parent / disabled.FILENAME
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(
+            json.dumps({"version": 1, "disabled": [{"harness": harness, "server": server}]}),
+            encoding="utf-8",
+        )
+
+    return _set
+
+
+@pytest.fixture
 def disabled_mcp_session(tmp_path, monkeypatch, request, set_disabled_mcp_server):
     from omnigent import mcp_disabled_servers as disabled
     from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers, launch_activation
