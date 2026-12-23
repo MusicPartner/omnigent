@@ -52,6 +52,7 @@ _PROXIED_ARGV_HEADS = {
     "omnigent.harnesses.codex_native.process_registry": 2,
     "omnigent.harnesses.antigravity_native.rpc": 1,
     "omnigent.harnesses.qwen_native.bridge": 1,
+    "omnigent.harnesses.hermes_native.bridge": 4,
     **{
         f"omnigent.harnesses.{name}_native.bridge": 3
         for name in ("antigravity", "cursor", "devin", "goose", "kimi", "kiro")
