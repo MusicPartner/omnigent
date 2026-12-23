@@ -57,13 +57,15 @@ def wrap_token_file_lock(module: Any, original: Callable[..., Any]) -> Callable[
     return select_lock
 
 
-def _retry_permission_error(call: Callable[[], _Result]) -> _Result:
+def _retry_permission_error(
+    call: Callable[[], _Result], attempts: int = _REPLACE_ATTEMPTS
+) -> _Result:
     """Run ``call``, waiting out the brief sharing violation of a file being replaced."""
-    for attempt in range(_REPLACE_ATTEMPTS):
+    for attempt in range(attempts):
         try:
             return call()
         except PermissionError:
-            if attempt == _REPLACE_ATTEMPTS - 1:
+            if attempt == attempts - 1:
                 raise
             time.sleep(min(_REPLACE_RETRY_SECONDS * 2**attempt, _REPLACE_MAX_SLEEP_SECONDS))
     raise AssertionError("unreachable")
@@ -74,7 +76,9 @@ def replace_with_retry(source: str, target: Path) -> None:
     _retry_permission_error(lambda: os.replace(source, target))
 
 
-def wrap_retry_on_sharing_violation(original: Callable[..., _Result]) -> Callable[..., _Result]:
+def wrap_retry_on_sharing_violation(
+    original: Callable[..., _Result], *, attempts: int = _REPLACE_ATTEMPTS
+) -> Callable[..., _Result]:
     """Retry a state-file read or atomic write that collides with another process on Windows.
 
     A reader opening the file mid-replace, or a replace while a reader holds it, gets
@@ -85,7 +89,7 @@ def wrap_retry_on_sharing_violation(original: Callable[..., _Result]) -> Callabl
     def call(*args: Any, **kwargs: Any) -> _Result:
         if not IS_WINDOWS:
             return original(*args, **kwargs)
-        return _retry_permission_error(lambda: original(*args, **kwargs))
+        return _retry_permission_error(lambda: original(*args, **kwargs), attempts)
 
     return call
 

@@ -70,12 +70,12 @@ def _agent_cache_path(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_cache_path(original)
 
 
-def _agent_cache_staging(original: Any, module: Any) -> Any:
+def _agent_cache_extract(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
     from omnigent import windows_resolve
 
-    return windows_resolve.wrap_staging_dir(original)
+    return windows_resolve.wrap_extract_and_cache(original)
 
 
 def _space_resolve(original: Any, module: Any) -> Any:
@@ -148,9 +148,9 @@ _PATCHES = [
     ),
     (
         "omnigent.runtime.agent_cache",
-        "AgentCache._staging_dir",
-        _agent_cache_staging,
-        "042429c1d6654875",
+        "AgentCache._extract_and_cache",
+        _agent_cache_extract,
+        "4f77b67c5d90f7b4",
         "publish an extracted agent once no scanner has one of its files open",
     ),
     (
