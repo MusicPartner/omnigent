@@ -1,8 +1,7 @@
-"""Policy input of the Copilot SDK and ACP permission paths, renamed by the registered dialects.
+"""Policy input of the ACP permission path, renamed by the registered dialects.
 
-Applied around :func:`omnigent.inner.copilot_executor._permission_policy_input` and
-``AcpExecutor._extract_tool_call`` until the executors call the tool-event contract
-themselves (:mod:`omnigent.runtime.tool_events`).
+Applied around ``AcpExecutor._extract_tool_call`` until the executor calls the tool-event
+contract itself (:mod:`omnigent.runtime.tool_events`).
 """
 
 from __future__ import annotations
@@ -14,29 +13,6 @@ from typing import Any
 from omnigent.runtime.tool_events import PolicyToolCall, ToolCallEvent, apply_dialects
 
 _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
-
-
-def wrap_permission_policy_input(
-    original: Callable[..., _PolicyInput],
-) -> Callable[..., _PolicyInput]:
-    """Wrap ``_permission_policy_input`` with the registered dialects."""
-
-    @functools.wraps(original)
-    def _permission_policy_input(request: Any, **kwargs: Any) -> _PolicyInput:  # type: ignore[explicit-any]
-        name, arguments = original(request, **kwargs)
-        event = ToolCallEvent(
-            "copilot",
-            getattr(request, "tool_call_id", None),
-            getattr(request, "tool_name", None) or name,
-            getattr(request, "kind", None),
-            arguments,
-            kwargs.get("cwd"),
-            "permission_request",
-        )
-        call = apply_dialects(event, PolicyToolCall(name, arguments))
-        return call.name, call.arguments
-
-    return _permission_policy_input
 
 
 def patch_text_call(params: dict[str, Any], tool_call: _PolicyInput) -> _PolicyInput:  # type: ignore[explicit-any]
