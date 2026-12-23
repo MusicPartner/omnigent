@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
+import type { Host } from "@/hooks/useHosts";
 import type { ManagedConnection } from "@/lib/connectionsApi";
 import {
   fetchAcpModelOptions,
+  hostListsModels,
   isPickerModelHarnessAgent,
   nativeCatalogDefaultModel,
   pickerEntryModelSummary,
@@ -103,11 +105,30 @@ describe("native catalog default and entry summary", () => {
   });
 
   it("shows the picked model only on the selected entry, else Default", () => {
-    expect(pickerEntryModelSummary(true, catalog, "haiku")).toBe(
+    const copilot = agent("copilot");
+    expect(pickerEntryModelSummary(copilot, true, catalog, "haiku")).toBe(
       pickerHarnessModelSummary(catalog, "haiku"),
     );
-    expect(pickerEntryModelSummary(false, catalog, "haiku")).toBe("Default");
-    expect(pickerEntryModelSummary(true, [], "")).toBe("Default");
+    expect(pickerEntryModelSummary(copilot, false, catalog, "haiku")).toBe("Default");
+    expect(pickerEntryModelSummary(copilot, true, [], "")).toBe("Default");
+    expect(pickerEntryModelSummary(agent("codex"), true, catalog, "haiku")).toBeNull();
+  });
+
+  it.each([
+    { status: "online", readiness: true, lists: true },
+    { status: "online", readiness: undefined, lists: true },
+    { status: "online", readiness: "cli-unresponsive", lists: true },
+    { status: "online", readiness: "needs-auth", lists: false },
+    { status: "online", readiness: false, lists: false },
+    { status: "offline", readiness: true, lists: false },
+  ])("asks a $status host with readiness $readiness for models: $lists", (row) => {
+    const configured = row.readiness === undefined ? {} : { copilot: row.readiness };
+    const host = { status: row.status, configured_harnesses: configured } as unknown as Host;
+    expect(hostListsModels(host, "copilot")).toBe(row.lists);
+  });
+
+  it("asks no host for models when the session runs in a sandbox", () => {
+    expect(hostListsModels(undefined, "copilot")).toBe(false);
   });
 });
 

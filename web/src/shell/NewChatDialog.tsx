@@ -478,13 +478,7 @@ import {
   peekNewSessionHandoff,
 } from "@/lib/newSessionHandoff";
 import { isPickerSdkHarnessAgent } from "@/lib/pickerSdkHarnesses";
-import {
-  isPickerModelHarnessAgent,
-  pickerEntryModelSummary,
-  pickerHarnessModelOverride,
-  nativeCatalogDefaultModel,
-  usePickerHarnessModels,
-} from "@/lib/pickerHarnessModels";
+import { nativeCatalogDefaultModel, usePickerHarnessModels } from "@/lib/pickerHarnessModels";
 import { pathBasename, windowsDriveWorkspaceKey } from "@/lib/windowsPathLinks";
 
 // Short picker-row blurbs — the spec descriptions are long paragraphs that
@@ -3943,15 +3937,11 @@ function NewChatLandingContent({
   } = useHostModelOptions(selectedHostId, "devin-native", canLoadHostModels("devin-native"), {
     poll: selectedNativeHarness === "devin-native",
   });
-  const sdkPicker = usePickerHarnessModels(
-    selectedAgent,
-    selectedHostId,
-    hostSelected &&
-      selectedHost?.status === "online" &&
-      !hostModelsBlocked(selectedAgent?.harness ?? ""),
-    storedProjectConfig,
+  const sdkPicker = usePickerHarnessModels(selectedAgent, harnessWarningHost, {
+    hostId: selectedHostId,
+    config: storedProjectConfig,
     pickedModel,
-  );
+  });
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
   const copilotPermission = useCopilotPermission(
     info,
@@ -4799,10 +4789,8 @@ function NewChatLandingContent({
     [...harnessEntries, ...agentEntries].map((agent) => {
       const native = nativeCodingAgentForAvailableAgent(agent);
       if (!native) {
-        if (isPickerModelHarnessAgent(agent)) {
-          const selected = agent.id === effectiveAgentId;
-          return [agent.id, pickerEntryModelSummary(selected, sdkPicker.models, pickedModel)];
-        }
+        const sdkSummary = sdkPicker.entrySummary(agent, agent.id === effectiveAgentId);
+        if (sdkSummary !== null) return [agent.id, sdkSummary];
         const harness = agent.id === effectiveAgentId ? pickedHarness : readLastHarness(agent.id);
         return [agent.id, brainHarnessLabelsAll[harness ?? agent.harness ?? ""] ?? "Default"];
       }
@@ -6626,7 +6614,7 @@ function NewChatLandingContent({
           nativeAgent?.harness === "devin-native") &&
         submittedModel
           ? submittedModel
-          : pickerHarnessModelOverride(agent, sdkPicker.models, pickedModel);
+          : sdkPicker.modelOverride(agent);
       const normalizedReasoningEffort =
         !smartRoutingHarnessSelected &&
         !routingOwnsModel &&

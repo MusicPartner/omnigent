@@ -6,11 +6,12 @@ import { useMemo } from "react";
 import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
 import { readProjectConnection } from "@/lib/connectionsForm";
 import type { ConnectionFamily, ManagedConnection } from "@/lib/connectionsApi";
-import { useHostModelOptions } from "@/hooks/useHosts";
+import { type Host, useHostModelOptions } from "@/hooks/useHosts";
 import { useHarnessEffortFamilies } from "@/lib/agentLabels";
 import { apiErrorFromResponse } from "@/lib/apiError";
 import { getOmnigentServerIdentity } from "@/lib/host";
 import { authenticatedFetch } from "@/lib/identity";
+import { harnessUnavailableReasonOnHost } from "@/lib/harnessSetup";
 import { isRetryableRequestError, queryRetryDelay } from "@/lib/queryRetry";
 import {
   compactModelTriggerLabel,
@@ -63,12 +64,17 @@ export function pickerHarnessModelSummary(
   return compactModelTriggerLabel(label);
 }
 
-/** Harness label for an entry in the agent list: its picked model when selected, else "Default". */
+/**
+ * Harness label for an entry in the agent list: its picked model when selected, else "Default".
+ * Null for an agent that takes no model from the host catalog.
+ */
 export function pickerEntryModelSummary(
+  agent: PickerAgent,
   selected: boolean,
   models: readonly NativeModelOption[],
   pickedModel: string,
-): string {
+): string | null {
+  if (!isPickerModelHarnessAgent(agent)) return null;
   return selected && models.length > 0 ? pickerHarnessModelSummary(models, pickedModel) : "Default";
 }
 
@@ -139,15 +145,29 @@ export function projectPickerModels(
   }));
 }
 
-/** Loads the entry's host model catalog and effort ladder; `enabled` is false for offline hosts. */
+/** Whether a host can list a harness's models: it is online and nothing lasting blocks the CLI. */
+export function hostListsModels(host: Host | undefined, harness: string | null): boolean {
+  if (host?.status !== "online") return false;
+  const unavailableReason = harnessUnavailableReasonOnHost(harness, host);
+  return unavailableReason === null || unavailableReason === "cli-unresponsive";
+}
+
+/**
+ * Loads the selected entry's model catalog and effort ladder from *host*, which is undefined
+ * for a sandbox and until the host list loads; *hostId* finds the cached models meanwhile.
+ * A project's pinned connection replaces the host's models.
+ */
 export function usePickerHarnessModels(
   agent: PickerAgent | null | undefined,
-  hostId: string | null,
-  enabled: boolean,
-  config?: object,
-  pickedModel = "",
+  host: Host | undefined,
+  {
+    hostId,
+    config,
+    pickedModel,
+  }: { hostId: string | null; config: object | undefined; pickedModel: string },
 ) {
   const harness = pickerModelHarness(agent);
+  const enabled = hostListsModels(host, harness);
   const connected = useConnectionsEnabled();
   const family = connected && !agent?.mine ? projectFamilies[agent?.harness ?? ""] : undefined;
   const managed = useManagedConnections(
@@ -175,16 +195,21 @@ export function usePickerHarnessModels(
   });
   const { data, isLoading } = acpSlug !== null ? acp : sdk;
   const families = useHarnessEffortFamilies(harness !== null);
-  const models = harness !== null && data ? data : NO_MODELS;
+  const hostModels = harness !== null && data ? data : NO_MODELS;
+  const models = family === "copilot" ? (project ?? hostModels) : hostModels;
   return {
     harness,
-    models: family === "copilot" ? (project ?? models) : models,
+    models,
+    entrySummary: (entry: PickerAgent, selected: boolean) =>
+      pickerEntryModelSummary(entry, selected, models, pickedModel),
+    modelOverride: (entry: PickerAgent | null | undefined) =>
+      pickerHarnessModelOverride(entry, models, pickedModel),
     claude: family === "claude" ? project : undefined,
     codex: family === "codex" ? project : undefined,
     loading: project ? managed.isLoading : harness !== null && isLoading,
     effortOptions: pickerHarnessEffortOptions(
       harness ? families[harness] : null,
-      project ?? models,
+      project ?? hostModels,
       pickedModel || null,
     ),
   };
