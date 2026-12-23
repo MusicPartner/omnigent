@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import os
 import subprocess
 import sys
@@ -315,3 +316,21 @@ def test_short_tmp_parent_replacement_is_created_and_removed() -> None:
     with pytest.raises(StopIteration):
         next(fixture)
     assert not parent.exists()
+
+
+def test_the_openapi_comparison_hides_only_what_the_fork_changes() -> None:
+    upstream: dict = {}
+    generated: dict = {}
+    for *parents, key in registry._FORK_OPENAPI_PLACES:
+        theirs, ours = upstream, generated
+        for parent in parents:
+            theirs, ours = theirs.setdefault(parent, {}), ours.setdefault(parent, {})
+        ours[key] = "fork"
+    upstream["components"]["schemas"]["HarnessStartup"] = "upstream"
+    assert registry.without_fork_openapi_places(copy.deepcopy(generated), upstream) == upstream
+
+    generated["paths"]["/v1/hosts/{host_id}/plugins"]["get"]["summary"] = "changed"
+    generated["paths"]["/v1/new"] = {}
+    left = registry.without_fork_openapi_places(generated, upstream)["paths"]
+    assert left["/v1/hosts/{host_id}/plugins"]["get"] == {"summary": "changed"}
+    assert "/v1/new" in left

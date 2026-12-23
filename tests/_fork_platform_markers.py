@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import json
 import os
 import shutil
 import subprocess
@@ -5774,3 +5775,153 @@ def _fine_loop_clock_for_millisecond_backoff_tests(
     # The loop is created after this fixture, when the test first runs on it.
     monkeypatch.setattr(asyncio.BaseEventLoop, "__init__", init_with_fine_clock)
     monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda loop: time.perf_counter())
+
+
+# These put a fake ``gh``, a shebang script, on PATH. Windows cannot start it by that name
+# and runs the real ``gh`` instead.
+_FAKE_GH_SCRIPT = "its fake gh is a shebang script; Windows would run the real gh"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry("tests/scripts/test_release_ci_gate.py", "posix_only", _FAKE_GH_SCRIPT),
+    *(
+        MarkerEntry(f"tests/scripts/{name}", "posix_only", _FAKE_GH_SCRIPT)
+        for name in (
+            "test_dependabot_automerge.py::test_action_and_hook_advisories_block_unattended_merge",
+            "test_dependabot_automerge.py::test_android_action_update_requires_unsigned_build",
+            "test_dependabot_automerge.py::test_auto_approval_invalidates_legacy_readiness_before_succeeding",
+            "test_dependabot_automerge.py::test_bad_candidate_does_not_stop_later_merges",
+            "test_dependabot_automerge.py::test_candidate_changed_during_scanning_is_not_merged",
+            "test_dependabot_automerge.py::test_changed_package_with_medium_advisory_can_merge",
+            "test_dependabot_automerge.py::test_dependency_automerge_requires_windows_hard_checks",
+            "test_dependabot_automerge.py::test_dependency_readiness_does_not_wait_on_either_gate",
+            "test_dependabot_automerge.py::test_exact_manifest_pins_use_production_worker",
+            "test_dependabot_automerge.py::test_expanded_advisories_block_changed_versions",
+            "test_dependabot_automerge.py::test_expanded_updates_require_their_actual_jobs",
+            "test_dependabot_automerge.py::test_expanded_updates_use_production_entry_points",
+            "test_dependabot_automerge.py::test_full_dependency_coverage_marker_blocks_older_runs",
+            "test_dependabot_automerge.py::test_human_approval_does_not_depend_on_pypi",
+            "test_dependabot_automerge.py::test_ineligible_changes_keep_human_review",
+            "test_dependabot_automerge.py::test_live_main_ref_controls_ci_freshness_despite_stale_pr_base",
+            "test_dependabot_automerge.py::test_local_action_updates_require_executed_consumer_jobs",
+            "test_dependabot_automerge.py::test_manual_dependency_review_uses_existing_approval_rules",
+            "test_dependabot_automerge.py::test_merge_mode_never_falls_back_to_workflow_token",
+            "test_dependabot_automerge.py::test_merge_ready_is_a_commit_status_not_a_job_check",
+            "test_dependabot_automerge.py::test_merge_uses_exact_head_after_completed_reports",
+            "test_dependabot_automerge.py::test_missing_parser_preserves_manual_readiness_and_denies_automatic_exemption",
+            "test_dependabot_automerge.py::test_no_merge_without_reports_and_required_checks",
+            "test_dependabot_automerge.py::test_npm_prunes_only_unreachable_entries",
+            "test_dependabot_automerge.py::test_ordinary_and_report_mode_readiness_do_not_post_incidental_failures",
+            "test_dependabot_automerge.py::test_ordinary_pr_readiness_never_loads_dependency_policy_or_reviews",
+            "test_dependabot_automerge.py::test_pre_selection_heads_cannot_use_old_smoke_ci",
+            "test_dependabot_automerge.py::test_real_approval_entry_point_preserves_review_unless_pilot_enabled",
+            "test_dependabot_automerge.py::test_report_mode_checks_advisories_without_automatic_approval",
+            "test_dependabot_automerge.py::test_report_mode_is_read_only_and_existing_advisories_do_not_disqualify",
+            "test_dependabot_automerge.py::test_required_workflow_must_test_current_head_and_base",
+            "test_dependabot_automerge.py::test_scan_pin_exception_is_separate_from_merge_authorization",
+            "test_dependabot_automerge.py::test_scoped_dependency_ci_requires_executed_consumer_jobs",
+            "test_dependabot_automerge.py::test_shared_checkout_refresh_cannot_enable_release_oidc",
+            "test_dependabot_automerge.py::test_skipped_label_run_does_not_hide_real_e2e_result",
+            "test_dependabot_automerge.py::test_successful_dependency_evidence_preserves_existing_ci_posting_policy",
+            "test_dependabot_automerge.py::test_tested_action_transition_covers_other_occurrences",
+            "test_dependabot_automerge.py::test_worker_bounds_readiness_dispatch_for_each_head",
+            "test_dependabot_automerge.py::test_worker_only_recovers_ci_blocked_by_a_now_green_scan",
+            "test_dependabot_automerge.py::test_worker_refreshes_only_green_stale_candidates",
+            "test_dependabot_automerge.py::test_worker_refreshes_stale_approval_without_merging",
+            "test_dependabot_cargo_updates.py::test_cargo_existing_edge_consumption_uses_cli_security_gate",
+            "test_dependabot_cargo_updates.py::test_cargo_graph_updates_use_trusted_cli",
+            "test_dependabot_npm_updates.py::test_added_transitive_versions_must_pass_merge_advisory_inventory",
+            "test_dependabot_npm_updates.py::test_malformed_workspace_value_does_not_abort_later_prs",
+            "test_dependabot_npm_updates.py::test_reused_child_edges_must_pass_merge_advisory_inventory",
+            "test_dependabot_npm_updates.py::test_shared_update_through_worker_checks_executed_consumer_step",
+            "test_dependabot_python_updates.py::test_beta_update_through_worker_still_requires_advisories",
+            "test_dependabot_python_updates.py::test_changed_edge_to_existing_pin_uses_worker_advisory_inventory",
+            "test_dependabot_python_updates.py::test_manifest_and_new_transitive_use_real_worker_checks",
+            "test_merge_ready_workflow.py::test_command_records_durable_intent_without_attempting_a_merge",
+            "test_merge_ready_workflow.py::test_direct_fallback_rechecks_readiness_and_intent",
+            "test_merge_ready_workflow.py::test_direct_fallback_requires_fresh_green_and_the_evaluated_head",
+            "test_merge_ready_workflow.py::test_evaluation_keeps_the_head_that_acquired_the_lock",
+            "test_merge_ready_workflow.py::test_expired_green_cannot_merge_via_auto",
+            "test_merge_ready_workflow.py::test_explicit_reevaluation_can_revoke_unlabelled_green",
+            "test_merge_ready_workflow.py::test_incidental_mentions_do_not_record_merge_intent",
+            "test_merge_ready_workflow.py::test_obsolete_request_does_not_merge",
+            "test_merge_ready_workflow.py::test_only_authorized_commands_can_record_intent",
+            "test_merge_ready_workflow.py::test_resolver_does_not_publish_head_after_api_failure",
+            "test_merge_ready_workflow.py::test_resolver_rejects_invalid_pr_without_api_call",
+            "test_merge_ready_workflow.py::test_resolver_rejects_invalid_sha",
+            "test_merge_ready_workflow.py::test_resolver_returns_full_current_head",
+            "test_merge_ready_workflow.py::test_resolver_skips_closed_or_superseded_head",
+            "test_merge_ready_workflow.py::test_surviving_evaluation_enables_the_current_request",
+            "test_security_gate.py::test_access_fails_closed_on_changed_or_incomplete_api_data",
+            "test_security_gate.py::test_action_ci_access_preserves_manual_exceptions",
+            "test_security_gate.py::test_actions_pass_real_policy_before_ci",
+            "test_security_gate.py::test_dependabot_waiver_lookup_fails_closed",
+            "test_security_gate.py::test_explicit_scan_waiver_preserves_manual_handling",
+            "test_security_gate.py::test_finds_completed_scan_beyond_first_unfiltered_page",
+            "test_security_gate.py::test_held_scan_preserves_existing_approval_handling",
+            "test_security_gate.py::test_invalid_pr_environment_has_access_denied_annotation",
+            "test_security_gate.py::test_manual_ci_waiver_still_verifies_bot_and_head",
+            "test_security_gate.py::test_manual_scan_waiver_controls_pin_only_ci_gate",
+            "test_security_gate.py::test_missing_scan_preserves_existing_timeout_policy",
+            "test_security_gate.py::test_package_ci_does_not_wait_for_scan_or_advisories",
+            "test_security_gate.py::test_waits_for_newer_scan_instead_of_accepting_old_success",
+        )
+    ),
+)
+
+
+# ``openapi.json`` stays upstream's file. These are the places where the fork's routes and
+# fields make the generated spec differ from it.
+_FORK_OPENAPI_PLACES = (
+    ("components", "schemas", "CentralSettingUpdate"),
+    ("components", "schemas", "HarnessStartup"),
+    ("components", "schemas", "PluginSummary", "properties", "harness"),
+    ("components", "schemas", "ProjectSessionCreateRequest", "properties", "execution_mode"),
+    ("components", "schemas", "SessionCreateRequest", "properties", "execution_mode"),
+    ("components", "schemas", "UpdateHarnessRequest"),
+    ("components", "schemas", "WakeRunnerResponse"),
+    ("paths", "/v1/central-settings"),
+    ("paths", "/v1/central-settings/{name}"),
+    ("paths", "/v1/central-settings/{name}/hosts"),
+    ("paths", "/v1/hosts/{host_id}/acp-model-options/{slug}"),
+    ("paths", "/v1/hosts/{host_id}/credentials/{provider}", "get", "parameters"),
+    ("paths", "/v1/hosts/{host_id}/harnesses/report"),
+    ("paths", "/v1/hosts/{host_id}/harnesses/{harness}/model-options", "get", "description"),
+    ("paths", "/v1/hosts/{host_id}/harnesses/{harness}/model-options", "get", "parameters"),
+    ("paths", "/v1/hosts/{host_id}/harnesses/{harness}/update"),
+    ("paths", "/v1/hosts/{host_id}/mcp-servers", "get", "parameters"),
+    ("paths", "/v1/hosts/{host_id}/plugins", "get", "parameters"),
+    ("paths", "/v1/projects/{project_id}", "delete", "description"),
+    ("paths", "/v1/projects/{project_id}/connections/{family}"),
+    ("paths", "/v1/sessions/{session_id}/runner/wake"),
+)
+
+
+def without_fork_openapi_places(generated: dict, upstream: dict) -> dict:
+    """Return *generated* with upstream's value, or none, in each place the fork changes."""
+    for *parents, key in _FORK_OPENAPI_PLACES:
+        ours, theirs = generated, upstream
+        for parent in parents:
+            ours, theirs = ours[parent], theirs[parent]
+        if key in theirs:
+            ours[key] = theirs[key]
+        else:
+            ours.pop(key, None)
+    return generated
+
+
+@pytest.fixture(autouse=True)
+def _openapi_drift_test_ignores_fork_places(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compare ``openapi.json`` with the spec minus what the fork adds to it."""
+    if _base_nodeid(request) != (
+        "tests/server/test_openapi_drift.py::test_openapi_json_matches_generator_output"
+    ):
+        return
+    dump = request.module._load_dump_openapi_module()
+    upstream = json.loads(request.module._OPENAPI_JSON_PATH.read_text(encoding="utf-8"))
+    generate = dump.generate_spec
+    monkeypatch.setattr(
+        dump, "generate_spec", lambda: without_fork_openapi_places(generate(), upstream)
+    )
+    monkeypatch.setattr(request.module, "_load_dump_openapi_module", lambda: dump)
