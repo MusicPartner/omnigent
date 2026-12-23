@@ -368,12 +368,30 @@ def test_read_only_os_denies_apply_patch_through_a_shell(command: str) -> None:
         pytest.param(True, ". " * 50_000, id="dots"),
         pytest.param(False, "git " + "${" * 50_000, id="unclosed variables"),
         pytest.param(False, "if " * 33_000 + "git $f", id="keywords"),
+        pytest.param(False, "$(" * 50_000, id="substitutions"),
     ],
 )
 def test_a_long_repeated_text_is_read_in_linear_time(powershell: bool, text: str) -> None:
     start = time.perf_counter()
     analyze_command(text, powershell=powershell)
     assert time.perf_counter() - start < 15  # each took far longer when read in quadratic time
+
+
+@pytest.mark.parametrize(
+    ("levels", "command", "expected"),
+    [
+        (3, "git push --force", "DENY"),
+        (5, "git push --force", "ASK"),
+        (200, "git push --force", "ASK"),
+        (3, "pwd", "ALLOW"),
+    ],
+)
+@pytest.mark.parametrize("form", ["x={}", "echo {}", 'echo "{}"'])
+def test_a_deep_substitution_is_read_or_asked_about(
+    form: str, levels: int, command: str, expected: str
+) -> None:
+    text = form.format("$(echo " * levels + f"$({command})" + ")" * levels)
+    assert _decisions(text, "Bash")["dangerous command"] == expected
 
 
 @pytest.mark.parametrize(
