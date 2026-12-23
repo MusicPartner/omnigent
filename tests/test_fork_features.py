@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from omnigent._fork import patches
-from omnigent._fork.features import FEATURES, MIXED_TOPICS, ForkFeature
+from omnigent._fork.features import FEATURES, MIXED_TOPICS, TOPICS, ForkFeature
 from omnigent.server.feature_flags import Feature
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -75,13 +75,8 @@ def test_feature_ids_are_unique() -> None:
     assert len(_FEATURE_IDS) == len(FEATURES)
 
 
-def test_every_topic_is_owned_by_exactly_one_feature() -> None:
-    owners = collections.defaultdict(list)
-    for feature in FEATURES:
-        for topic in feature.topics:
-            owners[topic].append(feature.id)
-    assert set(owners) == set(patches._TOPICS)
-    assert {topic: ids for topic, ids in owners.items() if len(ids) > 1} == {}
+def test_every_topic_is_owned_by_a_feature() -> None:
+    assert {topic: owner for topic, owner in TOPICS.items() if owner not in _FEATURE_IDS} == {}
 
 
 @pytest.mark.parametrize("feature", FEATURES, ids=lambda feature: feature.id)
@@ -91,11 +86,10 @@ def test_topic_files_are_matched_by_their_feature_only(feature: ForkFeature) -> 
 
 
 def test_mixed_topics_name_features_other_than_the_owner() -> None:
-    owner = {topic: feature.id for feature in FEATURES for topic in feature.topics}
     for topic, served in MIXED_TOPICS.items():
-        assert topic in owner, topic
+        assert topic in TOPICS, topic
         assert served
-        assert set(served) <= _FEATURE_IDS - {owner[topic]}, topic
+        assert set(served) <= _FEATURE_IDS - {TOPICS[topic]}, topic
 
 
 def test_flags_exist_in_the_feature_flag_registry() -> None:
