@@ -116,9 +116,11 @@ class Patch:
     ``fingerprint`` is the expected fingerprint of the ORIGINAL upstream object;
     ``None`` marks a hook that returns the object unchanged or an injected name.
     ``create=True`` adds a name the upstream module must not define itself.
+    Two features that wrap the same attribute each register a patch with their own ``layer``;
+    a higher layer wraps the lower ones, and neither feature imports the other.
     """
 
-    __slots__ = ("attr", "create", "factory", "fingerprint", "module", "reason")
+    __slots__ = ("attr", "create", "factory", "fingerprint", "layer", "module", "reason")
 
     def __init__(
         self,
@@ -129,6 +131,7 @@ class Patch:
         reason: str,
         *,
         create: bool = False,
+        layer: int = 0,
     ) -> None:
         self.module = module
         self.attr = attr
@@ -136,10 +139,16 @@ class Patch:
         self.fingerprint = fingerprint
         self.reason = reason
         self.create = create
+        self.layer = layer
 
     @property
     def key(self) -> str:
         return f"{self.module}:{self.attr}"
+
+    @property
+    def layer_key(self) -> str:
+        """The key of this one patch: :attr:`key`, plus the layer above the first."""
+        return f"{self.key}#{self.layer}" if self.layer else self.key
 
 
 # Factories can import other targets under Python's per-module import locks.
@@ -154,15 +163,23 @@ _installed = False
 
 
 def register(patch: Patch) -> Patch:
-    """Add *patch* to :data:`PATCHES` (once per key) and return it.
+    """Add *patch* to :data:`PATCHES` (once per key and layer) and return it.
 
     Registering the same patch again is a no-op; a different factory for an
-    already registered key raises ``ValueError``.
+    already registered key and layer raises ``ValueError``. The layers of one key
+    stand together, lowest first, whichever topic loads first.
     """
     with _registry_lock:
-        for existing in PATCHES:
+        position = len(PATCHES)
+        for index, existing in enumerate(PATCHES):
             if existing.key != patch.key:
                 continue
+            if existing.layer < patch.layer:
+                position = index + 1
+                continue
+            if existing.layer > patch.layer:
+                position = index
+                break
             same = existing.factory is patch.factory or (
                 existing.factory.__module__ == patch.factory.__module__
                 and existing.factory.__qualname__ == patch.factory.__qualname__
@@ -172,9 +189,9 @@ def register(patch: Patch) -> Patch:
                 or existing.fingerprint != patch.fingerprint
                 or existing.create != patch.create
             ):
-                raise ValueError(f"conflicting fork patch registration for {patch.key}")
+                raise ValueError(f"conflicting fork patch registration for {patch.layer_key}")
             return existing
-        PATCHES.append(patch)
+        PATCHES.insert(position, patch)
         return patch
 
 
@@ -193,8 +210,15 @@ def _fail(patch: Patch, message: str) -> RuntimeError:
     return RuntimeError(f"fork patch {patch.key} cannot be applied: {message} ({patch.reason})")
 
 
+def _mark_original(patch: Patch, replacement: Any, wrapped: Any) -> None:
+    """Remember the upstream object under *replacement*, also when *wrapped* is a lower layer."""
+    original = getattr(wrapped, _ORIGINAL_ATTR, wrapped) if patch.layer else wrapped
+    with contextlib.suppress(AttributeError, TypeError):
+        setattr(replacement, _ORIGINAL_ATTR, original)
+
+
 def _apply_one(patch: Patch, module: Any) -> None:
-    mark = (patch.key, id(module))
+    mark = (patch.layer_key, id(module))
     with _registry_lock:
         if mark in _APPLIED:
             return
@@ -241,8 +265,8 @@ def _apply_one(patch: Patch, module: Any) -> None:
                 # Wrap the getter only; the setter, deleter and docstring stay upstream's.
                 getter = patch.factory(raw.fget, module)
                 if getter is not raw.fget:
+                    _mark_original(patch, getter, raw.fget)
                     with contextlib.suppress(AttributeError, TypeError):
-                        setattr(getter, _ORIGINAL_ATTR, raw.fget)
                         if getter.__doc__ is None:
                             getter.__doc__ = raw.__doc__
                 setattr(owner, name, raw.getter(getter))
@@ -250,8 +274,7 @@ def _apply_one(patch: Patch, module: Any) -> None:
             original = raw.__func__ if isinstance(raw, staticmethod | classmethod) else raw
             replacement = patch.factory(original, module)
             if replacement is not original:
-                with contextlib.suppress(AttributeError, TypeError):
-                    setattr(replacement, _ORIGINAL_ATTR, original)
+                _mark_original(patch, replacement, original)
             if isinstance(raw, staticmethod):
                 replacement = staticmethod(replacement)
             elif isinstance(raw, classmethod):

@@ -58,7 +58,7 @@ def test_patch_is_installed(patch: patches.Patch) -> None:
         current = current.fget if isinstance(current, property) else current
         current = getattr(current, "__func__", current)
         assert hasattr(current, patches._ORIGINAL_ATTR), f"{patch.key} is not wrapped"
-    assert any(key == patch.key for key, _ in patches._APPLIED)
+    assert any(key == patch.layer_key for key, _ in patches._APPLIED)
 
 
 @pytest.mark.parametrize("patch", _GUARDED, ids=_ids(_GUARDED))
@@ -251,6 +251,47 @@ def test_register_rejects_a_conflicting_duplicate_key(
     with pytest.raises(ValueError, match="conflicting"):
         patches.register(patches.Patch("m", "a", second, None, "two"))
     assert patches.PATCHES == [kept]  # noqa: SIM300
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 0, 1), (1, 2, 0)])
+def test_layers_of_one_name_wrap_in_layer_order(
+    monkeypatch: pytest.MonkeyPatch, order: tuple[int, ...]
+) -> None:
+    """Two features may wrap one name; neither the load order nor a removed layer matters."""
+    monkeypatch.setattr(patches, "PATCHES", [])
+    module = _fresh_module()
+
+    def name() -> str:
+        return "upstream"
+
+    module.name = name  # type: ignore[attr-defined]
+
+    def layer(number: int) -> patches.Patch:
+        def factory(original: Any, _module: Any) -> Any:
+            return functools.wraps(original)(lambda: f"{number}({original()})")
+
+        return patches.Patch(module.__name__, "name", factory, None, "probe", layer=number)
+
+    patches.register(patches.Patch(module.__name__, "before", lambda o, _: o, None, "probe"))
+    registered = {number: patches.register(layer(number)) for number in order}
+    patches.register(patches.Patch(module.__name__, "after", lambda o, _: o, None, "probe"))
+    assert [(p.attr, p.layer) for p in patches.PATCHES] == [
+        ("before", 0),
+        ("name", 0),
+        ("name", 1),
+        ("name", 2),
+        ("after", 0),
+    ]
+    with pytest.raises(ValueError, match="conflicting"):
+        patches.register(
+            patches.Patch(module.__name__, "name", lambda o, _: o, None, "x", layer=1)
+        )
+
+    monkeypatch.setattr(patches, "PATCHES", [registered[0], registered[2]])
+    patches.apply_to(module)
+    patches.apply_to(module)
+    assert module.name() == "2(0(upstream))"
+    assert getattr(module.name, patches._ORIGINAL_ATTR) is name
 
 
 def _referenced_names(node: ast.AST) -> set[str]:
