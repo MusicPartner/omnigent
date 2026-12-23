@@ -7,6 +7,7 @@ Stands in for ``AcpExecutor._decide_permission``. Every ACP agent's request take
 from __future__ import annotations
 
 import contextvars
+import functools
 from typing import TYPE_CHECKING, Any
 
 from omnigent.runtime.tool_events import ToolCallEvent, ToolDecision, tool_event_port
@@ -62,19 +63,11 @@ async def decide_permission(executor: AcpExecutor, params: _Params) -> tuple[boo
 
     :returns: ``(allowed, option_id)``; *option_id* is the scope the user picked, if any.
     """
-    option_id: str | None = None
-
-    async def ask(name: str, arguments: dict[str, object]) -> bool:
-        nonlocal option_id
-        allowed, option_id = await executor._ask_user(name, arguments, params)
-        return allowed
-
     can_ask = (
         executor._elicitation_handler is not None
         or executor._elicitation_choice_handler is not None
     )
-    decision = await tool_event_port(executor).permission(
-        permission_event(executor, params), ask if can_ask else None
-    )
+    ask = functools.partial(executor._ask_user, params=params) if can_ask else None
+    decision = await tool_event_port(executor).permission(permission_event(executor, params), ask)
     POLICY_REFUSAL.set(decision.policy_refusal)
-    return decision.outcome == "approve_once", option_id
+    return decision.outcome == "approve_once", decision.option_id

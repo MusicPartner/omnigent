@@ -102,10 +102,10 @@ class ToolDecision:
 
 @dataclass(frozen=True)
 class PermissionDecision:
-    """Never a persistent trust option: a web verdict maps to the one-time options only."""
+    """Never a persistent trust option, unless the person picked it on the agent's own card."""
 
     outcome: Literal["approve_once", "reject", "cancelled"]
-    option_id: str | None = None
+    option_id: str | None = None  # the agent's option the person picked
     feedback: str | None = None
     cancel_turn: bool = True
     declined: bool = False  # a person refused the card
@@ -288,7 +288,7 @@ class EvaluatedToolCalls:
 
 
 _Evaluator = Callable[[str, dict[str, object]], Awaitable[object]]
-_Reviewer = Callable[[str, dict[str, object]], Awaitable[bool]]
+_Reviewer = Callable[[str, dict[str, object]], Awaitable[tuple[bool, str | None]]]
 _QuestionBridge = Callable[[dict[str, object]], Awaitable[Mapping[str, object] | str]]
 
 
@@ -382,7 +382,8 @@ class BridgePort:
     ) -> PermissionDecision:
         """Decide a permission request by policy, then the mode, then a person.
 
-        *reviewer* is the harness's own card; without one the executor's yes/no bridge asks.
+        *reviewer* is the harness's own card, which also returns the agent's option the person
+        picked; without one the executor's yes/no bridge asks.
         """
         vocabulary = _vocabulary(event.harness)
         call = self.policy_call(event)
@@ -401,12 +402,15 @@ class BridgePort:
                 "%s permission allowed (bypassPermissions): tool=%s", event.harness, call.name
             )
             return PermissionDecision("approve_once")
-        reviewer = reviewer or getattr(self._executor, "_elicitation_handler", None)
-        if reviewer is not None:
-            if await reviewer(call.name, call.arguments):
-                return PermissionDecision("approve_once")
+        ask = reviewer or getattr(self._executor, "_elicitation_handler", None)
+        if ask is not None:
+            answer = await ask(call.name, call.arguments)
+            allowed, option_id = answer if reviewer else (answer, None)
+            if allowed:
+                return PermissionDecision("approve_once", option_id)
             return PermissionDecision(
                 "reject",
+                option_id,
                 feedback="Denied via Omnigent approval UI",
                 cancel_turn=vocabulary.decline_cancels_turn,
                 declined=True,
