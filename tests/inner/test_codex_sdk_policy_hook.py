@@ -92,12 +92,23 @@ def test_an_ask_verdict_waits_for_the_user_and_never_silently_allows(
     assert owner.approvals == ([] if approve is None else ["apply_patch"])
 
 
-@pytest.mark.parametrize("name", ["sys_os_shell", "mcp__omnigent__sys_session_create"])
-def test_omnigent_tools_are_not_evaluated_twice(name: str) -> None:
+def test_omnigent_tools_are_not_evaluated_twice() -> None:
     owner = _Owner("POLICY_ACTION_DENY")
 
-    assert asyncio.run(CodexPolicyGate(owner).decide(_pre_tool_use(name, {}))) is None
+    output = asyncio.run(CodexPolicyGate(owner).decide(_pre_tool_use("sys_os_shell", {})))
+
+    assert output is None
     assert owner.calls == []
+
+
+def test_a_users_mcp_server_named_omnigent_is_evaluated() -> None:
+    owner = _Owner("POLICY_ACTION_DENY", "blocked")
+    name = "mcp__omnigent__sys_session_create"
+
+    output = asyncio.run(CodexPolicyGate(owner).decide(_pre_tool_use(name, {})))
+
+    assert _decision(output) == ("deny", "blocked")
+    assert [data["name"] for _phase, data in owner.calls] == [name]
 
 
 def test_a_failed_evaluation_denies() -> None:

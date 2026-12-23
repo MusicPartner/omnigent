@@ -98,8 +98,9 @@ class CodexPolicyGate:
         from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
 
         name = str(payload.get("tool_name") or "")
-        # Omnigent's own tools are gated where they are dispatched.
-        if name.startswith(("sys_", "mcp__omnigent__")):
+        # Omnigent's own tools are gated where they are dispatched. They reach Codex under their
+        # bare names, so an MCP server named ``omnigent`` here is the user's own.
+        if name.startswith("sys_"):
             return None
         event = ToolCallEvent(
             harness="codex",
