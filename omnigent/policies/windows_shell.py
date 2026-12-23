@@ -910,7 +910,7 @@ def _read_text(
     for nested in _nested_shells(plain, analysis, literals):
         if (key := (emit_all, powershell, nested.piped, tuple(nested))) not in analysis.seen:
             analysis.seen.add(key)
-            analysis.nested.append((nested, depth, emit_all, literals))
+            analysis.nested.append((nested, depth, emit_all or nested.broken, literals))
     outer, analysis.embedded = analysis.embedded, True
     for inner in embedded:
         if powershell:
@@ -995,7 +995,8 @@ def _plain_statements(
 def _nested_shells(
     statements: list[Statement], analysis: ShellAnalysis, literals: _PowerShellLiterals | None
 ) -> Iterator[Statement]:
-    """Yield the commands that start another shell or a variable names, without wrappers."""
+    """Yield the commands that start another shell, that a variable names, or that a
+    redirection breaks up; all of them without wrappers."""
     from omnigent.policies.builtins import _shell
 
     for words in statements:
@@ -1029,9 +1030,9 @@ def _nested_shells(
             starts = starts or (words.piped and _reads_commands(tokens[1:]))
         else:
             starts = name in _POWERSHELL_HOSTS | {"cmd", "wsl", "eval"}
-        if starts:
+        if starts or words.broken:
             nested = Statement(tokens)
-            nested.piped = words.piped
+            nested.piped, nested.broken = words.piped, words.broken
             yield nested
 
 

@@ -54,6 +54,7 @@ class Statement(list[str]):
     """The words of one statement."""
 
     piped = False  # it reads the output of a ``|``
+    broken = False  # a redirection stands before its last word
     # It is part of ``((...))``, ``x=(...)``, a ``case`` pattern or PowerShell's ``if (...)``.
     value = False
 
@@ -72,6 +73,8 @@ class _Frame:
     leading: bool = True  # a keyword may stand here
     cases: int = 0  # open ``case`` commands, whose patterns end in ``)``
     piped: bool = False  # the next statement reads the output of a ``|``
+    redirected: bool = False  # the statement has a redirection
+    broken: bool = False  # see :class:`Statement`
     inner: bool = False  # inside a substitution
     value: bool = False  # see :class:`Statement`
 
@@ -101,8 +104,10 @@ def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statem
         if frame.words:
             statement = Statement(frame.words)
             statement.piped, statement.value = frame.piped, value or frame.value
+            statement.broken = frame.broken
             statements.append(statement)
             frame.piped = False
+        frame.redirected = frame.broken = False
         frame.words, frame.target, frame.leading = [], False, True
 
     def end_word() -> None:
@@ -119,6 +124,7 @@ def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statem
                 frame.cases = max(0, frame.cases + (1 if word == "case" else -1))
             frame.leading = plain and frame.leading and word in ("time", "esac")
             frame.words.append(word)
+            frame.broken = frame.redirected
 
     def end_substitution(end: int) -> None:
         nonlocal frame
@@ -179,6 +185,7 @@ def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statem
             if token[0][0] != "&" and _DESCRIPTOR.fullmatch(word):
                 frame.word = None
             end_word()
+            frame.redirected = True
             heredoc = HEREDOC_DELIMITER.match(text, start)
             if heredoc is None:
                 frame.target = True

@@ -1354,6 +1354,44 @@ def test_a_shell_with_an_option_name_that_runs_no_dangerous_text_is_allowed(comm
     assert _decisions(command, "Bash")["dangerous command"] == "ALLOW"
 
 
+@pytest.mark.parametrize(
+    ("command", "policy"),
+    [
+        ("2>/dev/null git push --force origin main", "push"),
+        ("git 2>/dev/null push --force origin main", "dangerous command"),
+        ("git push 2>&1 --force", "push"),
+        ("if 2>/dev/null git push --force; then x; fi", "push"),
+        ("2>&1 A=b sudo git push --force", "push"),
+        ("x=$(2>/dev/null git push --force)", "dangerous command"),
+        ("bash -c '2>/dev/null git push --force'", "push"),
+        ("2>/dev/null gh pr merge 1 --admin", "dangerous command"),
+        (">/dev/null 2>&1 rm -rf /etc", "dangerous command"),
+        (">/dev/null cd D:/other", "directory"),
+    ],
+)
+def test_a_redirection_before_the_last_word_does_not_hide_a_command(
+    command: str, policy: str
+) -> None:
+    assert _decisions(command, "Bash")[policy] == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "2>/dev/null git log -3",
+        "git diff 2>/dev/null --stat | head",
+        "> out.txt git status",
+        "find . 2>/dev/null -name '*.py'",
+        "grep -rn foo 2>/dev/null src",
+        "2>/dev/null command -v $tool",
+        "[[ $a > $b ]] && echo x; (( a > b )); echo a 2>&1 b",
+        "cat <<'EOF' > a.txt\nx\nEOF",
+    ],
+)
+def test_a_redirection_before_the_last_word_of_a_read_is_allowed(command: str) -> None:
+    assert set(_decisions(command, "Bash").values()) == {"ALLOW"}
+
+
 def test_a_nested_shell_does_not_answer_for_a_shell_that_reads_its_input() -> None:
     command = 'a | cmd /c cmd //c "git push"\\ 2>&1'
     assert _decisions(command, "Bash")["directory"] == "ASK"
