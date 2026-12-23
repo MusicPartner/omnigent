@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from omnigent.inner import codex_executor, codex_sdk_policy_hook
+from omnigent.inner import codex_executor
 from omnigent.inner.codex_executor import (
     CODEX_EXTENDED_CATALOG_ENV_VAR,
     CODEX_ROUTER_DIR_ENV_VAR,
@@ -26,25 +26,6 @@ from omnigent.inner.codex_executor import (
     write_codex_router_hooks_file,
 )
 from omnigent.inner.hook_scripts.subagent_router import REQUEST_TIMEOUT_S
-
-
-def _symlinks_available(tmp_path: Path) -> bool:
-    source = tmp_path / "symlink-probe-source"
-    source.write_text("probe")
-    try:
-        (tmp_path / "symlink-probe-link").symlink_to(source)
-    except OSError as exc:
-        if sys.platform == "win32" and exc.winerror == 1314:
-            return False
-        raise
-    return True
-
-
-@pytest.fixture
-def codex_hooks_symlink_support(tmp_path: Path) -> None:
-    if not _symlinks_available(tmp_path):
-        pytest.skip("Windows account lacks symlink privilege (WinError 1314)")
-
 
 _USER_HOOKS = {
     "hooks": {
@@ -89,11 +70,10 @@ def test_router_hooks_settings_registers_the_pretooluse_gate(tmp_path: Path) -> 
     # Codex's kill is the outermost bound: just above the hook's own budget.
     assert pre_hook["timeout"] > REQUEST_TIMEOUT_S
     assert pre_hook["timeout"] < 2 * REQUEST_TIMEOUT_S
-    command_argv = shlex.split(pre_hook["command"])
-    assert "route-subagent" in command_argv
-    assert command_argv[command_argv.index("--session-id") + 1] == "conv_abc"
-    assert command_argv[command_argv.index("--harness") + 1] == "codex"
-    assert command_argv[command_argv.index("--bridge-dir") + 1] == (tmp_path / "bridge").as_posix()
+    assert "route-subagent" in pre_hook["command"]
+    assert "--session-id conv_abc" in pre_hook["command"]
+    assert "--harness codex" in pre_hook["command"]
+    assert f"--bridge-dir {tmp_path / 'bridge'}" in pre_hook["command"]
 
 
 def test_router_hooks_settings_omits_session_flag_when_unknown(tmp_path: Path) -> None:
@@ -126,7 +106,6 @@ def test_merge_user_hooks_tolerates_malformed_user_file(tmp_path: Path) -> None:
     assert merge_codex_user_hooks(payload, user_hooks) == payload
 
 
-@pytest.mark.usefixtures("codex_hooks_symlink_support")
 def test_write_router_hooks_file_replaces_symlink_and_merges(tmp_path: Path) -> None:
     source = _write_user_home(tmp_path, hooks=_USER_HOOKS)
     codex_home = tmp_path / "private"
@@ -160,11 +139,10 @@ def test_populate_skips_hooks_symlink_when_hooks_are_injected(tmp_path: Path) ->
     _populate_codex_home_config(codex_home, source, inject_hooks=True)
 
     assert not (codex_home / "hooks.json").exists()
-    assert (codex_home / "auth.json").is_symlink() == _symlinks_available(tmp_path)
+    assert (codex_home / "auth.json").is_symlink()
     assert (codex_home / "config.toml").is_file()
 
 
-@pytest.mark.usefixtures("codex_hooks_symlink_support")
 def test_populate_symlinks_hooks_when_none_are_injected(tmp_path: Path) -> None:
     source = _write_user_home(tmp_path, hooks=_USER_HOOKS)
     codex_home = tmp_path / "private"
@@ -257,7 +235,6 @@ def _start_app_server(
     env: dict[str, str],
     probes: list[str] | None = None,
     codex_version: str = "0.145.0",
-    policy_owner: object | None = None,
 ) -> tuple[tuple[str, ...], _HomeSnapshot]:
     source = _write_user_home(tmp_path, hooks=_USER_HOOKS)
     workspace = tmp_path / "work"
@@ -296,16 +273,12 @@ def _start_app_server(
         env=env,
         tool_executor=None,
     )
-    if policy_owner is not None:
-        monkeypatch.setattr(codex_sdk_policy_hook, "_VERSION_CACHE", {})
-        codex_sdk_policy_hook.attach_policy_owner(session, policy_owner)
     with contextlib.suppress(RuntimeError):
         asyncio.run(session.start())
     assert captured, "the app-server was never launched"
     return captured[0]
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_app_server_argv_carries_no_hook_trust_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -329,15 +302,13 @@ def test_app_server_argv_carries_no_hook_trust_flag(
     assert "--session-id conv_abc" in payload["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_app_server_keeps_symlinked_hooks_when_routing_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     argv, hooks = _start_app_server(tmp_path, monkeypatch, env={})
 
     assert argv[:2] == ("/bin/echo", "app-server")
-    assert hooks.is_symlink == _symlinks_available(tmp_path)
-    assert hooks.payload == _USER_HOOKS
+    assert hooks.is_symlink
 
 
 # ── The three codex session classes (SDK arm) ───────────────────────
@@ -358,7 +329,6 @@ def test_app_server_keeps_symlinked_hooks_when_routing_off(
 # gets the spawn-routing hook too.
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_a_plain_codex_session_gets_no_probe_and_keeps_its_hooks_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -369,12 +339,11 @@ def test_a_plain_codex_session_gets_no_probe_and_keeps_its_hooks_symlink(
     assert probes == []
     assert not home.catalog_written
     assert not home.config_names_catalog
-    assert home.is_symlink == _symlinks_available(tmp_path)
+    assert home.is_symlink
     # The file codex reads is the user's own, byte for byte.
     assert home.payload == _USER_HOOKS
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_a_pinned_smart_routing_codex_session_gets_the_catalog_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -390,12 +359,11 @@ def test_a_pinned_smart_routing_codex_session_gets_the_catalog_only(
     assert probes == ["/bin/codex"]
     assert home.catalog_written
     assert home.config_names_catalog
-    # No hooks were injected; the user's hooks survive linking or copying.
-    assert home.is_symlink == _symlinks_available(tmp_path)
+    # No hooks were injected, so the user's file is still the live one.
+    assert home.is_symlink
     assert home.payload == _USER_HOOKS
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_an_auto_harness_codex_session_gets_the_catalog_and_the_spawn_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -432,7 +400,6 @@ def test_an_auto_harness_codex_session_gets_the_catalog_and_the_spawn_gate(
 # than in the launch check so an older codex still launches.
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_an_old_codex_cli_registers_no_spawn_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -450,13 +417,12 @@ def test_an_old_codex_cli_registers_no_spawn_gate(
             codex_version="0.139.0",
         )
 
-    # Routing no-ops: the user's own hooks remain intact.
-    assert home.is_symlink == _symlinks_available(tmp_path)
+    # Routing no-ops: the user's own hooks file is still the live one.
+    assert home.is_symlink
     assert home.payload == _USER_HOOKS
     assert "smart routing spawn gate disabled" in caplog.text
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_a_new_enough_codex_cli_registers_the_spawn_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -498,7 +464,6 @@ def test_the_routing_hook_floor_reads_the_probed_version(
         assert "smart routing spawn gate disabled" in reason
 
 
-@pytest.mark.usefixtures("mock_codex_session_home")
 def test_an_old_codex_cli_keeps_the_sdk_harness_hooks_symlinked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -534,14 +499,8 @@ def test_an_old_codex_cli_keeps_the_sdk_harness_hooks_symlinked(
         asyncio.run(session.start())
 
     assert seen, "the app-server was never launched"
-    assert seen[0].is_symlink == _symlinks_available(tmp_path)
+    assert seen[0].is_symlink
     assert seen[0].payload == _USER_HOOKS
-
-
-# ── The policy gate for Codex's own tools ──────────────────────────
-#
-# A session whose executor has a policy evaluator registers a catch-all
-# PreToolUse hook ahead of the routing gate and the user's hooks.
 
 
 def test_router_hook_commands_run_python_isolated(tmp_path: Path) -> None:

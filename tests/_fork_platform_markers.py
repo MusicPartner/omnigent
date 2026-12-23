@@ -2098,6 +2098,45 @@ def _signer_paths_have_a_drive(
     monkeypatch.setattr(request.module, "Path", lambda *parts: Path(anchor, *parts))
 
 
+# The hooks generation tests stage a Codex home too, and several expect real symlinks.
+_CODEX_HOOKS = "tests/inner/test_codex_hooks_generation.py::"
+_CODEX_SESSION_HOME_TESTS |= {
+    f"{_CODEX_HOOKS}{name}"
+    for name in (
+        "test_app_server_argv_carries_no_hook_trust_flag",
+        "test_app_server_keeps_symlinked_hooks_when_routing_off",
+        "test_a_plain_codex_session_gets_no_probe_and_keeps_its_hooks_symlink",
+        "test_a_pinned_smart_routing_codex_session_gets_the_catalog_only",
+        "test_an_auto_harness_codex_session_gets_the_catalog_and_the_spawn_gate",
+        "test_an_old_codex_cli_registers_no_spawn_gate",
+        "test_a_new_enough_codex_cli_registers_the_spawn_gate",
+        "test_an_old_codex_cli_keeps_the_sdk_harness_hooks_symlinked",
+    )
+}
+_CODEX_SYMLINK_TESTS |= {
+    f"{_CODEX_HOOKS}{name}"
+    for name in (
+        "test_write_router_hooks_file_replaces_symlink_and_merges",
+        "test_populate_skips_hooks_symlink_when_hooks_are_injected",
+        "test_populate_symlinks_hooks_when_none_are_injected",
+        "test_app_server_keeps_symlinked_hooks_when_routing_off",
+        "test_a_plain_codex_session_gets_no_probe_and_keeps_its_hooks_symlink",
+        "test_a_pinned_smart_routing_codex_session_gets_the_catalog_only",
+        "test_an_old_codex_cli_registers_no_spawn_gate",
+        "test_an_old_codex_cli_keeps_the_sdk_harness_hooks_symlinked",
+    )
+}
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_CODEX_HOOKS}test_router_hooks_settings_registers_the_pretooluse_gate",
+        "posix_only",
+        "expects the bridge path unquoted and with the OS separator; the Windows hook command "
+        "quotes a forward-slash path (test_codex_hooks_generation_fork.py)",
+    ),
+)
+
+
 _DATABRICKS_EXECUTOR = "tests/inner/test_databricks_executor.py::"
 
 # Upstream tests that need the Databricks SDK, which the fork does not require everywhere.
