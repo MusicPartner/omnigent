@@ -129,6 +129,35 @@ def stored_keys_fail_closed() -> bool:
     return bool(registry.effective_value("credentials_fail_closed", local, central))
 
 
+def _selected_copilot_provider_problem() -> str | None:
+    """Say which provider setup selected for Copilot and why the launch refused it.
+
+    :returns: ``None`` when no provider is selected (``copilot.backend`` is not ``provider``).
+    """
+    from omnigent.onboarding.copilot_auth import COPILOT_BACKEND_PROVIDER, copilot_backend
+    from omnigent.onboarding.provider_config import load_config, load_providers
+
+    config: dict[str, Any] = load_config()
+    if copilot_backend(config) != COPILOT_BACKEND_PROVIDER:
+        return None
+    name = config["copilot"].get("provider")
+    if not name:
+        return "copilot.backend is 'provider', but copilot.provider names no provider."
+    try:
+        entry = load_providers(config).get(str(name))
+    except OmnigentError as exc:
+        why = exc.message
+    else:
+        why = (
+            "it is not configured under 'providers:'."
+            if entry is None
+            else "Copilot needs a key, gateway or local provider with an anthropic or openai "
+            f"endpoint, and this is a {entry.kind} provider with "
+            f"{', '.join(sorted(entry.families)) or 'no'} endpoints."
+        )
+    return f"The provider {name!r} selected for Copilot cannot be used: {why}"
+
+
 def require_harness_key(spec: Any, harness: str) -> str | None:
     """Return the stored key a harness spawn would use; raise when its key is unusable.
 
@@ -164,6 +193,8 @@ def require_harness_key(spec: Any, harness: str) -> str | None:
                 return None
         return resolve_secret(ref)
     except (OmnigentError, OSError, ValueError, AttributeError) as exc:
+        if harness == "copilot" and (problem := _selected_copilot_provider_problem()):
+            raise OmnigentError(problem, code=ErrorCode.INVALID_INPUT) from None
         detail = "Check the OS keyring or secrets.json and run setup again."
         if ref.startswith("env:") and isinstance(exc, OmnigentError):
             detail = exc.message

@@ -248,6 +248,48 @@ def test_copilot_checks_the_stored_token_only_on_the_github_route(
         assert "HARNESS_COPILOT_GITHUB_TOKEN" not in env
 
 
+_ENDPOINT = {"base_url": "https://gateway.example.com", "api_key": "made-up-key"}
+
+
+@pytest.mark.parametrize(
+    ("selected", "entry", "expected"),
+    [
+        ({"backend": "provider", "provider": "team"}, None, ["'team'", "not configured"]),
+        ({"backend": "provider"}, None, ["names no provider"]),
+        (
+            {"backend": "provider", "provider": "team"},
+            {"kind": "subscription", "cli": "claude"},
+            ["'team'", "is a subscription provider"],
+        ),
+        (
+            {"backend": "provider", "provider": "team"},
+            {"kind": "key", "gemini": _ENDPOINT},
+            ["'team'", "anthropic or openai endpoint"],
+        ),
+        (
+            {"backend": "provider", "provider": "team"},
+            {"kind": "key", "openai": {"api_key": "made-up-key"}},
+            ["'team'", "base_url is required"],
+        ),
+    ],
+)
+def test_an_unusable_selected_copilot_provider_is_named_instead_of_the_stored_key(
+    tmp_path: Path, selected: dict[str, str], entry: dict[str, Any] | None, expected: list[str]
+) -> None:
+    config = {
+        "providers": {"team": entry} if entry else {},
+        "copilot": {**selected, "github_token_ref": "keychain:copilot"},
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
+    spec = _spec("copilot")
+    spec.executor.model = spec.llm.model = "databricks-test-model"
+    with pytest.raises(OmnigentError) as refused:
+        _build_copilot_spawn_env(spec)
+    assert all(part in refused.value.message for part in expected), refused.value.message
+    assert "copilot key" not in refused.value.message
+    assert "made-up-key" not in refused.value.message
+
+
 def test_unreadable_inline_stored_key_is_not_echoed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
