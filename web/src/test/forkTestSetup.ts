@@ -2,6 +2,58 @@
 import type * as PathModule from "node:path";
 import { expect, vi } from "vitest";
 
+// CI runs in UTC with the en-US locale; a developer's machine need not.
+process.env.TZ = "UTC";
+
+/** Make a call that names no locale name en-US: Node on Windows ignores `LANG`. */
+function withDefaultLocale(args: unknown[], localeIndex: number): unknown[] {
+  const filled = [...args];
+  filled[localeIndex] ??= "en-US";
+  return filled;
+}
+
+for (const name of [
+  "Collator",
+  "DateTimeFormat",
+  "ListFormat",
+  "NumberFormat",
+  "PluralRules",
+  "RelativeTimeFormat",
+  "Segmenter",
+] as const) {
+  Object.defineProperty(Intl, name, {
+    configurable: true,
+    writable: true,
+    value: new Proxy(Intl[name] as unknown as new (...args: unknown[]) => object, {
+      construct: (target, args, newTarget) =>
+        Reflect.construct(target, withDefaultLocale(args, 0), newTarget) as object,
+      apply: (target, thisArg, args) =>
+        Reflect.apply(
+          target as unknown as (...args: unknown[]) => unknown,
+          thisArg,
+          withDefaultLocale(args, 0),
+        ),
+    }),
+  });
+}
+
+// The built-in methods below read the system locale themselves, not through `Intl`.
+for (const [prototype, method, localeIndex] of [
+  [Date.prototype, "toLocaleString", 0],
+  [Date.prototype, "toLocaleDateString", 0],
+  [Date.prototype, "toLocaleTimeString", 0],
+  [Number.prototype, "toLocaleString", 0],
+  [BigInt.prototype, "toLocaleString", 0],
+  [String.prototype, "toLocaleLowerCase", 0],
+  [String.prototype, "toLocaleUpperCase", 0],
+  [String.prototype, "localeCompare", 1],
+] as const) {
+  const original = Reflect.get(prototype, method) as (...args: unknown[]) => unknown;
+  Reflect.set(prototype, method, function (this: unknown, ...args: unknown[]) {
+    return original.apply(this, withDefaultLocale(args, localeIndex));
+  });
+}
+
 // The Settings source guard compares `node:path` results with the TypeScript compiler's file
 // names, which always use `/`. Its tests get a `path` that answers with `/` on Windows too.
 if (process.platform === "win32" && expect.getState().testPath?.includes("settingsSearchSource")) {
