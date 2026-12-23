@@ -417,8 +417,8 @@ class _NameInformation(ctypes.Structure):
 
 
 @contextlib.contextmanager
-def _cancelled_after(seconds: float) -> Iterator[None]:
-    """Cancel the Windows call this thread makes in the block if it takes longer than *seconds*."""
+def cancelled_after(seconds: float) -> Iterator[None]:
+    """After *seconds*, cancel the Windows calls this thread waits in until the block ends."""
     from ctypes import wintypes
 
     kernel = kernel32()
@@ -431,19 +431,21 @@ def _cancelled_after(seconds: float) -> Iterator[None]:
     ended = threading.Event()
 
     def cancel() -> None:
-        with ending:  # Never a later call of the thread.
-            if not ended.is_set():
-                kernel.CancelSynchronousIo(thread)
+        wait = seconds
+        while not ended.wait(wait):
+            with ending:  # Never a call after the block.
+                if not ended.is_set():
+                    kernel.CancelSynchronousIo(thread)
+            # The thread may have been between two calls; the next one can wait as well.
+            wait = 0.05
 
-    timer = threading.Timer(seconds, cancel)
-    timer.daemon = True
+    timer = threading.Thread(target=cancel, daemon=True)
     timer.start()
     try:
         yield
     finally:
         with ending:
             ended.set()
-        timer.cancel()
         timer.join()
         _close_handle(thread)
 
@@ -457,7 +459,7 @@ def rename_beneath(fd: int, directory: int, name: str) -> None:
     :param fd: fd opened with ``DELETE`` access.
     :raises OSError: With the Windows error mapped to ``errno``.
     """
-    with _cancelled_after(_RENAME_SECONDS):
+    with cancelled_after(_RENAME_SECONDS):
         _name_beneath(fd, directory, name, _FILE_RENAME_INFORMATION, replace=True)
 
 
