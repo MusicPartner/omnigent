@@ -980,6 +980,11 @@ class ManagedConnections:
         )
         return entity, _stored_keys(row.metadata, row.secret or {})[1] if with_secret else {}
 
+    def _stored(self, connection_id: str, owner: str) -> ManagedConnection | None:
+        """*owner*'s connection as it is stored now."""
+        found = self._read(connection_id, owner, with_secret=False)
+        return found[0] if found else None
+
     def _find(
         self, connection_id: str, user_id: str | None, *, with_secret: bool = False
     ) -> tuple[ManagedConnection, dict[str, Any]] | None:
@@ -1330,31 +1335,27 @@ class ManagedConnections:
         discovered: Sequence[Any] | None,
     ) -> ManagedConnection | None:
         owner = SHARED_OWNER if connection.shared else _owner_key(connection.owner)
-        with self._auto_lock:
-            found = self._read(connection.id, owner, with_secret=True)
-            if found is None:
-                return None
-            current, secret = found
-            if current != connection:
-                # Someone saved a selection meanwhile; theirs stands.
-                return current
-            metadata = self._rows.metadata(owner, connection.id)
-            if discovered is not None:
-                metadata["catalog"], _ = _auto_models(discovered, connection.inference_families)
-            elif (
-                metadata.get("models", []) == [*configured, *auto]
-                and metadata.get("auto_models") == status
-            ):
-                return current
-            metadata["models"] = [*configured, *auto]
-            if status is None:
-                metadata.pop("auto_models", None)
-            else:
-                metadata["auto_models"] = status
-            saved = self._rows.save(owner, connection.id, keys=secret, metadata=metadata)
-        return self._entity(
-            connection.id, owner, saved.metadata, secret, saved.created_at, saved.updated_at
-        )
+        version = self._rows.version(owner, connection.id)
+        current = self._stored(connection.id, owner)
+        if current != connection:
+            # Someone saved a selection meanwhile; theirs stands.
+            return current
+        metadata = self._rows.metadata(owner, connection.id)
+        if discovered is not None:
+            metadata["catalog"], _ = _auto_models(discovered, connection.inference_families)
+        elif (
+            metadata.get("models", []) == [*configured, *auto]
+            and metadata.get("auto_models") == status
+        ):
+            return current
+        metadata["models"] = [*configured, *auto]
+        if status is None:
+            metadata.pop("auto_models", None)
+        else:
+            metadata["auto_models"] = status
+        self._rows.save_metadata(owner, connection.id, metadata, version=version)
+        # As stored now: a change saved while this one was prepared stands instead.
+        return self._stored(connection.id, owner)
 
     def ensure_auto_models(
         self, connection_id: str, *, user_id: str | None

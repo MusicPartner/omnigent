@@ -7,8 +7,12 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import update
 
+from omnigent.db.account_authority import account_authority_scope
+from omnigent.db.db_models import SqlConnection
 from omnigent.entities import ProviderConnection
+from omnigent.errors import OmnigentError
 from omnigent.gateway_discovery import gateway_policy_from_config
 from omnigent.managed_connection_store import ManagedConnectionStore
 from omnigent.managed_connections import ManagedConnection, ManagedConnections
@@ -57,7 +61,8 @@ def _refresh(
 
     def gateway(request: httpx.Request) -> httpx.Response:
         store.after_read = meanwhile
-        return httpx.Response(200, json={"data": [{"id": "gpt-6-luna"}]})
+        listed = [{"id": "gpt-6-luna"}, {"id": "claude-haiku-5"}]
+        return httpx.Response(200, json={"data": listed})
 
     service = ManagedConnections(store)
     service.gateway_policy = gateway_policy_from_config(
@@ -92,12 +97,69 @@ def test_only_a_read_returns_the_keys_and_no_row_prints_them(store: _Interrupted
     assert rows.read("alice", "c1") is None and rows.metadata("alice", "c1") == {}
 
 
-def test_a_catalog_refresh_does_not_restore_a_key_rotated_on_another_server(
-    store: _InterruptedStore, other_server: ManagedConnections, connection_id: str
+#: What the other server saves during a refresh; ``None`` deletes the connection.
+_CHANGES: dict[str, dict[str, str] | None] = {
+    "new key": {"api_key": NEW_KEY},
+    "new gateway": {"gateway_url": "https://other.example.com", "api_key": NEW_KEY},
+    "new name": {"name": "Renamed"},
+    "deleted": None,
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "key"),
+    [("new key", "new"), ("new gateway", "new"), ("new name", "old"), ("deleted", None)],
+)
+def test_a_change_saved_on_another_server_during_a_catalog_refresh_stands(
+    store: _InterruptedStore,
+    other_server: ManagedConnections,
+    connection_id: str,
+    change: str,
+    key: str | None,
 ) -> None:
-    def rotate() -> None:
-        other_server.update(connection_id, {"api_key": NEW_KEY}, user_id="alice", is_admin=False)
+    saved: list[ManagedConnection | None] = []
 
-    _refresh(store, connection_id, rotate)
+    def save() -> None:
+        body = _CHANGES[change]
+        if body is None:
+            other_server.delete(connection_id, user_id="alice", is_admin=False)
+            saved.append(None)
+        else:
+            saved.append(other_server.update(connection_id, body, user_id="alice", is_admin=False))
 
-    assert _stored_key(other_server, connection_id) == "new"
+    refreshed = _refresh(store, connection_id, save)
+
+    assert _stored_key(other_server, connection_id) == key
+    assert [refreshed] == saved == [other_server.get(connection_id, user_id="alice")]
+
+
+@pytest.mark.parametrize(("damaged", "status"), [(False, "ok"), (True, "failed")])
+def test_a_catalog_refresh_writes_no_key(
+    store: _InterruptedStore, connection_id: str, damaged: bool, status: str
+) -> None:
+    """A key that cannot be decrypted is kept too: the right cipher key may come back."""
+    rows = ManagedConnectionStore(store)
+    if damaged:
+        with store._session_immediate("damage") as session:
+            session.execute(update(SqlConnection).values(secret_enc="damaged"))
+    before = rows.version("alice", connection_id)
+
+    refreshed = _refresh(store, connection_id, lambda: None)
+
+    after = rows.version("alice", connection_id)
+    assert refreshed is not None and refreshed.auto_models is not None
+    assert refreshed.auto_models["status"] == status
+    assert before is not None and after is not None
+    assert after[0] == before[0] and after[1] != before[1]
+
+
+def test_a_catalog_refresh_for_a_removed_account_is_refused(
+    store: _InterruptedStore, connection_id: str
+) -> None:
+    before = ManagedConnectionStore(store).version("alice", connection_id)
+    with (
+        account_authority_scope("alice", "removed-generation"),
+        pytest.raises(OmnigentError, match="revoked"),
+    ):
+        _refresh(store, connection_id, lambda: None)
+    assert ManagedConnectionStore(store).version("alice", connection_id) == before
