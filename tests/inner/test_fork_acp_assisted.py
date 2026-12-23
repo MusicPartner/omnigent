@@ -527,6 +527,86 @@ async def test_residual_permission_never_grants_or_errors(once: bool, generic: b
     ex._elicitation_handler.assert_not_awaited()
 
 
+_UNATTENDED = {"unattended_rejection": True}
+
+
+@pytest.mark.parametrize(
+    "reason,data,feedback",
+    [
+        ("Too broad.", _UNATTENDED, True),
+        ("", _UNATTENDED, False),
+        ("Too broad.", None, False),
+        ("Too broad.", {**_UNATTENDED, "more": 1}, False),
+        (None, None, False),  # no refusal recorded
+    ],
+)
+@pytest.mark.parametrize("allow", [True, False])
+@pytest.mark.parametrize("option_id", [None, "always", "made-up"])
+@pytest.mark.parametrize("once", [True, False])
+def test_an_outcome_differs_from_upstreams_only_for_an_unattended_refusal(
+    reason: str | None, data: dict | None, feedback: bool, allow: bool, option_id, once: bool
+) -> None:
+    from omnigent.inner.tool_event_wrappers import POLICY_REFUSAL
+
+    params = {
+        "options": [
+            {"kind": "allow_always", "optionId": "always"},
+            {"kind": "allow_once", "optionId": "yes"},
+            {"kind": "reject_always", "optionId": "never"},
+            *([{"kind": "reject_once", "optionId": "no"}] if once else []),
+        ]
+    }
+    upstream = AcpExecutor._permission_outcome.__wrapped__  # type: ignore[attr-defined]
+    expected = upstream(params, allow=allow, option_id=option_id)
+    if feedback:
+        outcome = {"outcome": "selected", "optionId": "no"} if once else {"outcome": "cancelled"}
+        expected = {"outcome": outcome, "_meta": {"ai.omnigent/policyFeedback": reason}}
+    refusal = None if reason is None else SimpleNamespace(reason=reason, data=data)
+    token = POLICY_REFUSAL.set(refusal)
+    try:
+        got = AcpExecutor._permission_outcome(params, allow=allow, option_id=option_id)
+        assert got == expected
+        assert POLICY_REFUSAL.get() is None
+    finally:
+        POLICY_REFUSAL.reset(token)
+
+
+async def test_the_refusal_is_read_after_the_decision_and_answers_one_request() -> None:
+    order: list[object] = []
+    verdicts = iter(
+        [
+            SimpleNamespace(action="POLICY_ACTION_DENY", reason="Too broad.", data=_UNATTENDED),
+            SimpleNamespace(action="POLICY_ACTION_ALLOW", reason="", data=None),
+        ]
+    )
+
+    async def evaluate(phase: str, data: dict) -> object:
+        order.append("policy")
+        return next(verdicts)
+
+    async def decline(name: str, arguments: dict) -> bool:
+        order.append("person")
+        return False
+
+    async def send(message: dict) -> None:
+        order.append(message["result"].get("_meta", "no feedback"))
+
+    ex = AcpExecutor(AcpAgentConfig(command="example"))
+    ex._policy_evaluator, ex._elicitation_handler, ex._send = evaluate, decline, send
+    params = {"options": [{"kind": "reject_once", "optionId": "no"}]}
+    for request_id in (1, 2):
+        await ex._respond_to_agent_request(
+            {"method": "session/request_permission", "id": request_id, "params": params}
+        )
+    assert order == [
+        "policy",
+        {"ai.omnigent/policyFeedback": "Too broad."},
+        "policy",
+        "person",
+        "no feedback",
+    ]
+
+
 def test_waiting_hook_variant_and_tamper_rules(tmp_path: Path) -> None:
     short, long = hook.hook_file_content(), hook.hook_file_content(wait=True)
     assert '"timeoutSec": 10' in short and '"timeoutSec": 900' in long

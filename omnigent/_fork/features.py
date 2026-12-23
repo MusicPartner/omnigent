@@ -195,6 +195,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/acp_assisted.py",
             "omnigent/inner/acp_assisted_hook.py",
             "omnigent/inner/acp_copilot_policy_hook.py",
+            "omnigent/inner/acp_policy_feedback.py",
             "omnigent/inner/acp_policy_server_setting.py",
             "omnigent/inner/acp_question_tool.py",
             "omnigent/inner/codex_sdk_async_question.py",
@@ -309,10 +310,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Unattended sessions",
         upstream_pr=True,
         flags=("unattended_sessions",),
-        paths=(
-            "omnigent/_fork/unattended.py",
-            "omnigent/inner/acp_policy_feedback.py",
-        ),
+        paths=("omnigent/_fork/unattended.py",),
         depends=("policy_parity", "copilot"),
     ),
     ForkFeature(

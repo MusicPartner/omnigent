@@ -78,6 +78,23 @@ register(
 )
 
 
+def _permission_outcome(original: Any, module: Any) -> Any:
+    from omnigent.inner import acp_policy_feedback
+
+    return acp_policy_feedback.wrap_permission_outcome(original, module.AcpExecutor)
+
+
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._permission_outcome",
+        _permission_outcome,
+        "ccc04f0293ed0bf7",
+        "tell the agent why an unattended session's policy rejected its call",
+    )
+)
+
+
 register(
     Patch(
         "omnigent.server.host_registry",

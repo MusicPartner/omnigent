@@ -108,7 +108,7 @@ def wrap_close(original: Callable) -> Callable:
     return close
 
 
-def reject_once(executor: AcpExecutor, params: dict) -> dict:
+def reject_once(executor: AcpExecutor | type[AcpExecutor], params: dict) -> dict:
     options = [
         o
         for o in params.get("options") or []

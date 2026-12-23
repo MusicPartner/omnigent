@@ -120,7 +120,6 @@ _LEAF_LIMITS = {
     "host/connect.py": 1,
     "host/local_server.py": 1,
     "inner/_proc.py": 1,
-    "inner/acp_executor.py": 1,
     "inner/claude_sdk_executor.py": 2,
     "inner/codex_executor.py": 1,
     "inner/codex_native_executor.py": 1,
