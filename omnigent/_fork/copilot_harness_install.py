@@ -172,7 +172,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "configured_harness_map",
         _configured_map,
-        "8ff93b5de176ea09",
+        "f594ecb92a435406",
         "report the Copilot CLI as binary-missing when its binary is not on PATH",
     )
 )
