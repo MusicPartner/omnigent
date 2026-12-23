@@ -17,7 +17,16 @@ from typing import NamedTuple
 
 _PROGRAM = re.compile(r"(?:.*[\\/])?(?P<name>git|gh|rg)(?:\.exe)?", re.I | re.S)
 _REFERENCE = r"\$(?:(?P<plain>[A-Za-z_]\w*)|\{(?P<braced>\w+)\}|\{(?!#)[^}]*+(?:\}|\Z)|[@*0-9])"
-_PIECE = re.compile(rf"'[^']*'|\\.|(?P<double>\"(?:\\.|[^\"\\])*\")|{_REFERENCE}", re.S)
+# Each element of ``"${name[@]}"`` or ``"$@"`` is a word of its own, also in quotes.
+_ELEMENTS = r"(?P<open>\"?)\$(?:\{(?P<array>\w+)\[[@*]\]\}|@)(?P=open)"
+_PIECE = re.compile(
+    rf"'[^']*'|\\.|{_ELEMENTS}|(?P<double>\"(?:\\.|[^\"\\])*\")|{_REFERENCE}", re.S
+)
+_ARRAY = re.compile(
+    r"(?<![\w$])(?P<name>[A-Za-z_]\w*)(?P<adds>\+?)=\((?P<words>(?:'[^']*+'"
+    r"|\"(?:\\.|[^\"\\])*+\"|\\.|\$\([^()]*+\)|[^'\"\\()#]|(?<!\s)#)*+)\)",
+    re.S,
+)
 _IN_DOUBLE = re.compile(rf"\\.|{_REFERENCE}", re.S)
 _WORD = re.compile(r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*+(?:\}|\Z)|[^\s'\"\\])+", re.S)
 _ASSIGNMENT = re.compile(r"(?P<name>[A-Za-z_]\w*)=(?P<value>.*)", re.S)
@@ -56,13 +65,30 @@ class _Reference(NamedTuple):
 
 def _references(text: str) -> Iterator[_Reference]:
     for piece in _PIECE.finditer(text):
-        if piece["double"] is not None:
+        if piece["open"] is not None:
+            name = f"{piece['array']}[@]" if piece["array"] else None
+            yield _Reference(*piece.span(), name, False)
+        elif piece["double"] is not None:
             for inner in _IN_DOUBLE.finditer(text, piece.start() + 1, piece.end() - 1):
                 if inner[0].startswith("$"):
                     name = inner["plain"] or inner["braced"]
                     yield _Reference(inner.start(), inner.end(), name, True)
         elif piece[0].startswith("$"):
             yield _Reference(*piece.span(), piece["plain"] or piece["braced"], False)
+
+
+def _arrays(command: str) -> dict[str, set[str]]:
+    """Return what *command* gives each array, as it is written there, by ``name[@]``."""
+    arrays: dict[str, set[str]] = {}
+    for array in _ARRAY.finditer(command) if len(command) <= _LONGEST_COMMAND else ():
+        name, words = f"{array['name']}[@]", array["words"].replace("\n", " ")
+        texts = arrays.get(name, set())
+        if array["adds"]:  # maybe in a branch only, but it counts
+            texts = {f"{text} {words}" for text in texts or {""}}
+        arrays[name] = texts | (set() if array["adds"] else {words})
+        if len(arrays[name]) > _MOST_SPELLINGS or max(map(len, arrays[name])) > _LONGEST_VALUE:
+            return {}
+    return arrays
 
 
 def _spellings(text: str, values: dict[str, set[str]], *, split: bool) -> list[str] | None:
@@ -80,7 +106,9 @@ def _spellings(text: str, values: dict[str, set[str]], *, split: bool) -> list[s
         result = text
         for reference in reversed(known):
             value = value_of[str(reference.name)]
-            if reference.quoted:
+            if str(reference.name).endswith("]"):
+                pass  # an array keeps its own quotes
+            elif reference.quoted:
                 value = re.sub(r'(["\\$`])', r"\\\1", value)
             else:
                 value = " ".join(map(shlex.quote, value.split() if split else [value]))
@@ -92,7 +120,8 @@ def _spellings(text: str, values: dict[str, set[str]], *, split: bool) -> list[s
 class _Variables:
     """The values that a command's own text gives its variables."""
 
-    def __init__(self) -> None:
+    def __init__(self, command: str) -> None:
+        self.arrays = _arrays(command)
         self.values: dict[str, set[str] | None] = {}  # all of them; ``None``: not known
         self.restart()
 
@@ -111,9 +140,11 @@ class _Variables:
     def known(self, text: str) -> dict[str, set[str]]:
         """Return the values of the variables that *text* uses, as far as they are certain."""
         found: dict[str, set[str]] = {}
-        for reference in _references(text) if self.readable else ():
+        for reference in _references(text) if self.readable or self.arrays else ():
             name = reference.name
-            if name is not None and (name in self.blocks[-1] or name in self.chain):
+            if name in self.arrays:
+                found[name] = self.arrays[name]
+            elif self.readable and name and (name in self.blocks[-1] or name in self.chain):
                 values = self.values[name]
                 if values is not None:
                     found[name] = values
@@ -177,7 +208,7 @@ def variable_arguments(command: str) -> tuple[list[str], list[str]]:
     ]
     if sum(map(len, segments)) > _LONGEST_COMMAND:
         return _read_segments(command, segments, None)
-    variables = _Variables()
+    variables = _Variables(command)
     # A loop or a function also runs with what is set further down, so read until no value is new.
     for _ in range(0 if OTHER_WRITER.search(command) else _MOST_PASSES):
         before = {name: values and set(values) for name, values in variables.values.items()}
@@ -195,7 +226,7 @@ def _read_segments(
     commands: list[str] = []
     reasons: list[str] = []
     nothing_known = variables is None
-    variables = variables or _Variables()
+    variables = variables or _Variables(command)
     for before, segment, behind in _with_operators(command, segments):
         if nothing_known or re.search(r"[^\s;|&(){}]", before):
             variables.readable = False
@@ -293,7 +324,7 @@ def _judge(
         index = bisect.bisect_right(ends, reference.start)
         if (
             words[index][0] != text  # quoted, or a part of a longer word
-            or reference.name in known
+            or (reference.name in known and "$" not in str(known[reference.name]))
             or (reference.name in _PATHS and reference.name not in variables.values)
         ):
             continue

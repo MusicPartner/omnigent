@@ -910,6 +910,16 @@ def test_the_git_bash_spelling_of_cmd_c_is_read(command: str, expected: str) -> 
         ("b=main; while x; do git push $b; b='--force origin main'; done", "DENY"),
         ("b=main; g() { git push $b; }; b=--force; g", "DENY"),
         ("a=--for; b=${a}ce; git push $b origin main", "DENY"),
+        # An array is as many words as it has.
+        ('a=(push --force origin main); git "${a[@]}"', "DENY"),
+        ("a=(push\n  --force \"$x\" 'a b'\n); sudo git ${a[*]}", "DENY"),
+        ('a=(status); if x; then a=(push -f); fi; git -C d "${a[@]}"', "DENY"),
+        ('a=(push origin); a+=(--force); git "${a[@]}"', "DENY"),
+        ("bash -c 'a=(push --force); git \"${a[@]}\"'", "DENY"),
+        ('gh api "${a[@]}"', "ASK"),
+        ('gh api x "$@"', "ASK"),
+        ('a=(-F $x); gh api x "${a[@]}"', "ASK"),
+        ('a=(repos/o/r --jq .x); gh api "${a[@]}"', "ALLOW"),
         # The value is known and harmless, or cannot be an option.
         ("f=main; gh api $f", "ALLOW"),
         ("x && f=main && gh api $f", "ALLOW"),
@@ -985,6 +995,10 @@ def test_an_unknown_word_of_a_command_that_writes_asks(command: str) -> None:
         "rg -l foo $files | head",
         f"for n in {' '.join(map(str, range(60)))}; do git show HEAD~$n; done",
         "git show $sha; " * 2000,
+        'git log "${args[@]}"; git "${args[@]}"; f() { git diff "$@"; }',
+        'args=(log --oneline "$ref"); args+=(-- src); git "${args[@]}"',
+        'files=(a.py "b c.py"); git diff -- "${files[@]}"; rg foo "${files[@]}"',
+        'gh pr view "${args[@]}"; echo "${#args[@]}"',
     ],
     ids=lambda command: command[:60],
 )
