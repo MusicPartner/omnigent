@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, call
 import httpx
 import pytest
 from fastapi import FastAPI, Request
+from starlette.datastructures import Headers
 
 from omnigent._fork import unattended
 from omnigent._fork.copilot_modes import EXECUTION_ENV
@@ -14,6 +15,7 @@ from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_en
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER, RUNNER_TUNNEL_TOKEN_HEADER
+from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.server.routes.sessions import routes_hooks
@@ -665,8 +667,9 @@ async def test_a_person_who_is_watching_gets_the_card(
 class _Stream:
     """A request stand-in for the live event stream."""
 
-    def __init__(self, headers: dict[str, str]) -> None:
-        self.headers = headers
+    def __init__(self, headers: dict[str, str], app: FastAPI | None = None) -> None:
+        self.headers = Headers(headers)
+        self.app = app
 
     async def is_disconnected(self) -> bool:
         return False
@@ -692,6 +695,9 @@ class _Stream:
         ({"user-agent": "omnigent-runner/0.26 python-httpx/0.28"}, False),
         ({"user-agent": "python-httpx/0.28"}, False),
         ({"user-agent": "Mozilla/5.0", "x-omnigent-client": "runner"}, False),
+        # An agent's tool that opens the stream through its runner, whatever client it names.
+        ({"user-agent": "Mozilla/5.0", RUNNER_TUNNEL_TOKEN_HEADER: "token"}, False),
+        ({"x-omnigent-viewer": "repl", ORCHESTRATION_SOURCE_HEADER: "conv_1"}, False),
         ({}, False),
     ],
 )
@@ -714,6 +720,54 @@ async def test_only_a_stream_of_a_person_counts_as_a_person_watching(
     await first.aclose()
     assert unattended._person_streams.get("conv_viewers", 0) == (1 if person else 0)
     await second.aclose()
+    assert unattended._person_streams == {}
+
+
+@pytest.mark.parametrize(
+    "viewer,level,counts",
+    [
+        ("reader@example.com", LEVEL_READ, False),
+        ("editor@example.com", LEVEL_EDIT, True),
+        ("owner@example.com", LEVEL_OWNER, True),
+        ("admin@example.com", None, True),
+        ("stranger@example.com", None, False),
+        ("machine@example.com", LEVEL_EDIT, False),
+        # A server without sign-in, and the user of a local one, pass no viewer.
+        (None, None, True),
+    ],
+)
+async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
+    auth_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    viewer: str | None,
+    level: int | None,
+    counts: bool,
+) -> None:
+    from omnigent._fork import patches
+    from omnigent.runtime import get_conversation_store
+
+    patches.install()
+    from omnigent.server.routes.sessions import _stream_live_events
+
+    monkeypatch.setenv("OMNIGENT_MACHINE_SUB", "machine@example.com")
+    monkeypatch.setattr(unattended, "_person_streams", {})
+    session_id = get_conversation_store().create_conversation().id
+    permissions = auth_app.state.permission_store
+    if viewer:
+        permissions.ensure_user(viewer, is_admin=viewer.startswith("admin"))
+    if level:
+        permissions.grant(viewer, session_id, level)
+    request = _Stream({"user-agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130"}, auth_app)
+
+    stream = _stream_live_events(
+        request,  # type: ignore[arg-type]
+        session_id,
+        viewer_user_id=viewer,
+        presence_root_id=session_id,
+    )
+    await anext(stream)
+    assert unattended._person_streams == ({session_id: 1} if counts else {})
+    await stream.aclose()
     assert unattended._person_streams == {}
 
 
