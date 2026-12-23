@@ -14,6 +14,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent.policies import windows_shell
+from omnigent.policies.builtins._shell import UnsupportedShellSyntax, split_command_segments
 from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
 from omnigent.policies.builtins.working_dir import block_working_dir_changes
@@ -80,6 +81,9 @@ def test_a_literal_command_variable_is_judged_as_its_value(
         ("PowerShell", "robocopy C:\\empty C:\\work\\x /PURGE", "DENY"),
         ("PowerShell", "cmd /c for /d %d in (C:\\Users\\*) do rd /s /q %d", "DENY"),
         ("Bash", 'cmd /c "for /d %d in (C:\\Users\\*) do rd /s /q %d"', "DENY"),
+        ("Bash", "for a in 1; do A=b nohup git push --force; done", "DENY"),
+        ("Bash", "time git push --force$(x; y", "DENY"),
+        ("Bash", "for a in 1; do find build -delete; done", "DENY"),
     ],
 )
 def test_blast_radius_sees_hidden_deletes_and_pushes(
@@ -659,3 +663,96 @@ def test_variable_arguments_spells_each_value() -> None:
         [],
         ["gh gets arguments from an unquoted $f"],
     )
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "for n in 1 2; do {}; done",
+        "for a in 1; do\t{}\ndone",
+        "for a in 1; do for b in 2; do {}; done; done",
+        "for a in 1; do if x; then {}; fi; done",
+        "for a in 1; do {{ {}; }}; done",
+        "for a in 1; do ( {} ); done",
+        "while {}; do x; done",
+        "until {}; do x; done",
+        "if {}; then x; fi",
+        "if x; then {}; fi",
+        "if x; then y; else {}; fi",
+        "if x; then y; elif {}; then z; fi",
+        "if ! {}; then x; fi",
+        "if ! time {}; then x; fi",
+        "! {}",
+        "time ! {}",
+        "time -p {}",
+        "{{ {}; }}",
+        "f() {{ if x; then {}; fi; }}; f",
+        "function f {{ {}; }}; f",
+        "case $x in a) if y; then {}; fi;; *) z;; esac",
+        "x=$(y); for a in 1; do {}; done",
+        "bash -c 'for a in 1; do {}; done'",
+    ],
+)
+@pytest.mark.parametrize(
+    ("run", "policy"),
+    [
+        ("git push --force", "push"),
+        ("git push --force", "dangerous command"),
+        ("rm -rf build", "dangerous command"),
+        ("cd /etc", "directory"),
+        ("git worktree add ../x", "directory"),
+        ('pwsh -c "git push --force"', "push"),
+        ('cmd //c "git push --force"', "push"),
+    ],
+)
+def test_a_bash_reserved_word_does_not_hide_a_command(form: str, run: str, policy: str) -> None:
+    assert _decisions(form.format(run), "Bash")[policy] == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for f in a.py b.py; do git log -1 -- $f; done",
+        "for f in *.py; do if grep -q x $f; then git diff --stat -- $f; fi; done",
+        "for n in 1 2; do gh pr view $n --json title; done",
+        "if git diff --quiet; then echo clean; else git status --short; fi",
+        "if ! git diff --cached --quiet; then git diff --cached --stat; fi",
+        "while read -r f; do wc -l $f; done < list.txt",
+        "until curl -sf http://localhost:8000/health; do sleep 1; done",
+        "! grep -rn foo src",
+        "time uv run pytest tests/a.py -q",
+        "time -f %e git status",
+        "f() { if [ -f $1 ]; then cat $1; fi; }; f a.txt",
+        "case $x in a) git status;; *) git log -1;; esac",
+        "for f in a b; do pwsh -c 'Get-Content a.txt'; done",
+        "for f in *.sh; do bash -n $f || echo bad; done",
+        "for d in a b; do find $d -maxdepth 2 -name .git; done",
+        "echo do git push --force",
+    ],
+)
+def test_a_read_only_loop_or_condition_is_allowed(command: str) -> None:
+    assert set(_decisions(command, "Bash").values()) == {"ALLOW"}
+
+
+def test_split_command_segments_adds_the_command_behind_reserved_words() -> None:
+    command = "if ! x; then time ! git push; else time -p y; fi; do; echo do z; done > f"
+    assert split_command_segments(command) == [
+        "if ! x",
+        "x",
+        "then time ! git push",
+        "git push",
+        "else time -p y",
+        "time -p y",
+        "fi",
+        "do",
+        "echo do z",
+        "done > f",
+    ]
+    with pytest.raises(UnsupportedShellSyntax) as error:
+        split_command_segments("while x; do git push; done; $(y)")
+    assert error.value.completed_segments == ["while x", "x", "do git push", "git push", "done"]
+
+
+def test_a_negated_reader_of_a_heredoc_still_asks() -> None:
+    command = "bash -c '! cat' <<'EOF'\nx\nEOF"
+    assert _result(github_policy()(_event("Bash", command))) == "ASK"

@@ -24,7 +24,7 @@ from omnigent.policies.windows_shell_text import (
     closing_bracket,
     exact_powershell,
 )
-from omnigent.policies.windows_shell_variables import variable_arguments
+from omnigent.policies.windows_shell_variables import COMMAND_KEYWORDS, variable_arguments
 
 # Tools that run a shell command; a superset of the upstream SHELL_TOOLS on Windows.
 WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
@@ -808,6 +808,10 @@ def _read_text(
         if tokens and (powershell or not _remember_literal(tokens, analysis)):
             before = _findings(analysis)
             _map_statement(tokens, analysis, depth, emit_all, literals=literals)
+            if escape == _POWERSHELL_ESCAPE and not powershell:
+                behind = _behind_bash_keywords(tokens)
+                if behind:
+                    _map_statement(behind, analysis, depth, emit_all)
             name = _command_name(tokens[1 if tokens[0] == "&" and tokens[1:] else 0])
             shell = name == "cmd" or name in _POWERSHELL_HOSTS
             if statement.piped and shell and _findings(analysis) == before:
@@ -824,6 +828,17 @@ def _add_variable_arguments(command: str, analysis: ShellAnalysis) -> None:
     commands, reasons = variable_arguments(command)
     analysis.commands.extend(commands)
     analysis.unanalysable.extend(reasons)
+
+
+def _behind_bash_keywords(tokens: list[str]) -> list[str]:
+    """Return the command behind ``do``, ``then`` ...; nothing for one like ``bash -n x``."""
+    from omnigent.policies.builtins import _shell
+
+    start = 0
+    while start < len(tokens) - 1 and tokens[start] in COMMAND_KEYWORDS:
+        start += 2 if tokens[start : start + 2] == ["time", "-p"] else 1
+    command = tokens[start:]
+    return [] if not start or _shell._RUNS_NOTHING.match(" ".join(command)) else command
 
 
 def _findings(analysis: ShellAnalysis) -> int:
