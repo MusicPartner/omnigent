@@ -108,6 +108,14 @@ def _subcommand(arguments: list[str]) -> str | None:
     return arguments[index] if index < len(arguments) else None
 
 
+def _behind_winpty(tokens: list[str]) -> bool:
+    """Whether ``winpty`` starts the command. It wants a terminal, so no body is meant for it."""
+    from omnigent.policies.builtins import _shell
+
+    skipped = tokens[: len(tokens) - len(_shell.real_invocation_tokens(tokens))]
+    return any(token.rsplit("/", 1)[-1] == "winpty" for token in skipped)
+
+
 def heredoc_reader_kind(segment: str, depth: int = 0) -> ReaderKind:
     """
     Classify the command that reads a here-document.
@@ -123,9 +131,12 @@ def heredoc_reader_kind(segment: str, depth: int = 0) -> ReaderKind:
     if depth > _shell.MAX_SHELL_NESTING:
         return "opaque"
     try:
-        tokens = _shell.real_invocation_tokens(shlex.split(segment))
+        words = shlex.split(segment)
     except ValueError:
         return "opaque"
+    if depth and _behind_winpty(words):
+        return "opaque"
+    tokens = _shell.real_invocation_tokens(words)
     if not tokens:
         return "data"  # a bare redirection, e.g. ``> notes.txt <<'EOF'``
     head = re.split(r"[\\/]", tokens[0])[-1].lower().removesuffix(".exe")
@@ -171,10 +182,12 @@ def apply_heredoc_body(
     kind = heredoc_reader_kind(segments[owner])
     if kind == "opaque":
         return HEREDOC_UNSUPPORTED
+    # The policies judge the body, and ask as well.
+    reason = HEREDOC_UNSUPPORTED if _behind_winpty(shlex.split(segments[owner])) else None
     if kind == "script":
         segments[owner] = f"{segments[owner].strip()} -c {shlex.quote(body)}"
         rewritten.add(owner)
     elif kind == "code":
         segments[owner] = f"{segments[owner].strip()} {shlex.quote(body)}"
         rewritten.add(owner)
-    return None
+    return reason

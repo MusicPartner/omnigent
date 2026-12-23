@@ -1244,6 +1244,20 @@ def test_winpty_is_judged_by_the_command_it_runs(wrapper: str, command: str, too
 
 
 @pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("winpty bash <<'EOF'\npwsh -c 'git push --force origin main' 2>&1\nEOF", "ASK"),
+        ("winpty -Xplain /usr/bin/bash -s <<'EOF'\nls\nEOF", "ASK"),
+        ("bash -c 'winpty cat' <<'EOF'\nls\nEOF", "ASK"),
+        ("winpty bash <<'EOF'\ngit push --force origin main\nEOF", "DENY"),
+        ("tee docs/winpty.md <<'EOF'\nls\nEOF", "ALLOW"),
+    ],
+)
+def test_winpty_before_a_reader_of_a_heredoc_asks(command: str, expected: str) -> None:
+    assert _decisions(command, "Bash")["push"] == expected
+
+
+@pytest.mark.parametrize(
     ("tool", "command"),
     [
         ("Bash", "rg foo 2>/dev/null"),
