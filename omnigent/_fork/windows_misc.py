@@ -8,6 +8,7 @@ import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent._fork.server_app import ServerPart, register_server_part
 
 _RUNNER_TRANSPORT = "omnigent.server._runner_transport"
 _RUNNER_TRANSPORT_EXPORTS = (
@@ -48,6 +49,29 @@ def _catalog_write_once(original: Any, module: Any) -> Any:
     from omnigent.models import windows_catalog_store
 
     return windows_catalog_store.wrap_write_catalog(module, original)
+
+
+def _select_runner_transport(server: Any, app: Any, stores: Any) -> None:
+    """Give the runner router the local runner transport the environment configures."""
+    from omnigent.server import windows_runner_transport
+
+    windows_runner_transport.select_local_runner_transport(stores.runner_router)
+
+
+def _override_runner_ws_factory(runner_router: Any) -> None:
+    from omnigent.server import windows_runner_transport
+
+    windows_runner_transport.override_runner_ws_factory(runner_router)
+
+
+register_server_part(
+    ServerPart(
+        "local runner transport",
+        10,
+        install=_select_runner_transport,
+        override_runner_ws_factory=_override_runner_ws_factory,
+    )
+)
 
 
 def _runner_transport_export(name: str) -> Any:

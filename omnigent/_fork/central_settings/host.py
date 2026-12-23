@@ -14,11 +14,13 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 from dataclasses import dataclass
 from typing import Any
 
 from omnigent._fork.central_settings import registry, state
 from omnigent._fork.patches import Patch, register
+from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
 
 _logger = logging.getLogger(__name__)
 
@@ -80,6 +82,52 @@ def push_to_online_hosts(central: state.CentralSettings, host_registry: Any) -> 
         conn = host_registry.get(host_id)
         if conn is not None:
             push_to_host(central, conn)
+
+
+def _build_settings(
+    config: Any, feature_flags: Any, permission_store: Any | None, schema_kwargs: Any
+) -> state.CentralSettings:
+    from omnigent.stores.central_settings_store import CentralSettingsStore
+
+    store = (
+        CentralSettingsStore(permission_store.storage_location, **schema_kwargs)
+        if permission_store is not None
+        else None
+    )
+    return state.build_central_settings(
+        config=config, environ=os.environ, store=store, feature_enabled=feature_flags.enabled
+    )
+
+
+def _mount_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
+    from omnigent._fork.central_settings.routes import create_central_settings_router
+
+    app.include_router(
+        create_central_settings_router(
+            server.central_settings,
+            auth_provider=stores.auth_provider,
+            permission_store=server.permission_store,
+        ),
+        prefix="/v1",
+        tags=["central settings"],
+    )
+
+
+def _add_frontend_features(server: ForkServer, features: dict[str, bool]) -> None:
+    # The web shows the Central settings section while any of its settings is on.
+    features["central_settings"] = server.central_settings.any_enabled()
+
+
+register_server_part(
+    ServerPart(
+        "central settings",
+        30,
+        build_settings=_build_settings,
+        install=_mount_routes,
+        add_frontend_features=_add_frontend_features,
+        host_connected=lambda server, conn: push_to_host(server.central_settings, conn),
+    )
+)
 
 
 def _json_object(text: str) -> dict[str, Any] | None:

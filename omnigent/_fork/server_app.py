@@ -2,27 +2,23 @@
 
 ``omnigent.server.app.create_app`` calls :func:`prepare` once its config and feature
 flags are resolved, :meth:`ForkServer.install` once the app exists, and one method at
-each later point of use. Everything else the fork adds to the app lives here, so an
-upstream change to ``create_app`` or to a router factory meets only those calls.
+each later point of use, so an upstream change to ``create_app`` or to a router factory
+meets only those calls. Each feature's topic registers a :class:`ServerPart` with what it
+adds; this module imports no feature.
 """
 
 from __future__ import annotations
 
-import os
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork import project_connection_launch
-from omnigent._fork.central_settings.host import push_to_host
-from omnigent._fork.central_settings.state import CentralSettings, build_central_settings
 from omnigent.server.feature_flags import Feature, FeatureFlags
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from omnigent.db.utils import SchemaOptions
-    from omnigent.managed_connections import ManagedConnections
     from omnigent.runner.routing import RunnerRouter
     from omnigent.server.auth import AuthProvider
     from omnigent.server.host_registry import HostRegistry
@@ -42,6 +38,60 @@ _WEB_FEATURES = (
 
 
 @dataclass(frozen=True)
+class AppStores:
+    """The app's own stores and registries, for a part's state and routes.
+
+    ``managed_connections`` is the connections feature's own store, opaque here.
+    """
+
+    project_store: ProjectStore | None
+    conversation_store: ConversationStore
+    auth_provider: AuthProvider | None
+    host_registry: HostRegistry
+    host_store: HostStore | None
+    managed_connections: Any | None
+    runner_router: RunnerRouter
+
+
+@dataclass(frozen=True)
+class ServerPart:
+    """What one feature adds to the server app; a step it takes no part in stays ``None``.
+
+    :ivar id: Unique name; registering it again replaces the part.
+    :ivar order: Parts run in this order, whichever topic loads first; routes mount in it.
+    :ivar build_settings: Builds :attr:`ForkServer.central_settings`, before the app exists.
+    :ivar install: Sets app state and mounts routes, ahead of upstream's routers.
+    :ivar add_frontend_features: Adds what the web reads to the ``/v1/info`` feature map.
+    :ivar seed_host_agents: Runs when a host connects or changes, before clients refetch.
+    :ivar host_connected: Runs with the host's registry connection once it is connected.
+    :ivar override_runner_ws_factory: Runs once startup set the tunnel's terminal socket.
+    """
+
+    id: str
+    order: int
+    build_settings: (
+        Callable[[Mapping[str, Any], FeatureFlags, PermissionStore | None, SchemaOptions], Any]
+        | None
+    ) = None
+    install: Callable[[ForkServer, FastAPI, AppStores], None] | None = None
+    add_frontend_features: Callable[[ForkServer, dict[str, bool]], None] | None = None
+    seed_host_agents: Callable[[Any | None], Awaitable[None]] | None = None
+    host_connected: Callable[[ForkServer, Any], None] | None = None
+    override_runner_ws_factory: Callable[[RunnerRouter], None] | None = None
+
+
+_parts: dict[str, ServerPart] = {}
+
+
+def register_server_part(part: ServerPart) -> None:
+    _parts[part.id] = part
+
+
+def _ordered_parts() -> list[ServerPart]:
+    return sorted(_parts.values(), key=lambda part: part.order)
+
+
+@dataclass(frozen=True)
 class ForkServer:
     """What the fork adds to one server app.
 
@@ -54,7 +104,7 @@ class ForkServer:
     config: Mapping[str, Any]
     feature_flags: FeatureFlags
     permission_store: PermissionStore | None
-    central_settings: CentralSettings
+    central_settings: Any
 
     def install(
         self,
@@ -65,88 +115,22 @@ class ForkServer:
         auth_provider: AuthProvider | None,
         host_registry: HostRegistry,
         host_store: HostStore | None,
-        managed_connections: ManagedConnections | None,
+        managed_connections: Any | None,
         runner_router: RunnerRouter,
     ) -> None:
-        """Set the fork's app state and mount its routes, ahead of upstream's routers.
-
-        Each router is mounted under the condition its upstream counterpart uses: the
-        connection routes need a project store and the ACP model-options route a host store.
-        The runner router gets the local runner transport the environment configures.
-        """
-        from omnigent._fork.central_settings.routes import create_central_settings_router
-        from omnigent.gateway_discovery import gateway_policy_from_config
-        from omnigent.project_connections import project_required_from_config
-        from omnigent.server import windows_runner_transport
-
-        windows_runner_transport.select_local_runner_transport(runner_router)
-        app.state.project_store = project_store
-        app.state.project_required = project_required_from_config(self.config)
-        # The host credential broker looks stores up as ``<provider>_store``.
-        app.state.managed_connections_store = managed_connections
-        app.state.managed_connections_client = None
-        if managed_connections is not None:
-            managed_connections.project_store = project_store
-            managed_connections.session_store = conversation_store
-            managed_connections.gateway_policy = gateway_policy_from_config(self.config)
-            # Gateway reporting headers follow their release flag.
-            managed_connections.attribution_headers_enabled = self.feature_flags.enabled(
-                Feature.CONNECTION_ATTRIBUTION_HEADERS
-            )
-        project_connection_launch.configure_server(
-            self.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
+        """Set each part's app state and mount its routes, ahead of upstream's routers."""
+        stores = AppStores(
+            project_store,
+            conversation_store,
+            auth_provider,
+            host_registry,
+            host_store,
+            managed_connections,
+            runner_router,
         )
-
-        app.include_router(
-            create_central_settings_router(
-                self.central_settings,
-                auth_provider=auth_provider,
-                permission_store=self.permission_store,
-            ),
-            prefix="/v1",
-            tags=["central settings"],
-        )
-        if project_store is not None:
-            from omnigent._fork.project_connection_routes import build_connections_router
-            from omnigent.server.routes import projects
-
-            app.include_router(
-                build_connections_router(
-                    projects,
-                    project_store,
-                    auth_provider,
-                    conversation_store,
-                    self.permission_store,
-                ),
-                prefix="/v1",
-                tags=["projects"],
-            )
-        if host_store is not None:
-            from omnigent.server import fork_acp_model_options
-            from omnigent.server.routes import hosts
-
-            app.include_router(
-                fork_acp_model_options.build_router(
-                    hosts,
-                    host_registry=host_registry,
-                    host_store=host_store,
-                    auth_provider=auth_provider,
-                ),
-                prefix="/v1",
-                tags=["hosts"],
-            )
-        if managed_connections is not None:
-            from omnigent.server.routes.managed_connections import (
-                create_managed_connections_router,
-            )
-
-            app.include_router(
-                create_managed_connections_router(
-                    managed_connections, auth_provider, self.permission_store
-                ),
-                prefix="/v1",
-                tags=["managed_connections"],
-            )
+        for part in _ordered_parts():
+            if part.install is not None:
+                part.install(self, app, stores)
 
     def add_frontend_features(self, features: dict[str, bool], flags: FeatureFlags) -> None:
         """Add what the web reads about the fork's features to *features*.
@@ -156,31 +140,35 @@ class ForkServer:
         """
         for feature in _WEB_FEATURES:
             features[feature.value] = flags.enabled(feature)
-        # The web shows the Central settings section while any of its settings is on.
-        features["central_settings"] = self.central_settings.any_enabled()
+        for part in _ordered_parts():
+            if part.add_frontend_features is not None:
+                part.add_frontend_features(self, features)
 
     async def seed_host_agents(self, connection: Any | None) -> None:
-        """Seed picker agents for the ACP agents a host advertises, before clients refetch.
+        """Seed picker agents for what a host advertises, before clients refetch.
 
         :param connection: The host's registry connection, or ``None`` once it is gone.
         """
-        from omnigent.server import fork_picker_agents
-
-        await fork_picker_agents.seed_for_connection(connection)
+        for part in _ordered_parts():
+            if part.seed_host_agents is not None:
+                await part.seed_host_agents(connection)
 
     def override_runner_ws_factory(self, runner_router: RunnerRouter) -> None:
         """Keep the local runner transport's terminal socket once startup set the tunnel's."""
-        from omnigent.server import windows_runner_transport
-
-        windows_runner_transport.override_runner_ws_factory(runner_router)
+        for part in _ordered_parts():
+            if part.override_runner_ws_factory is not None:
+                part.override_runner_ws_factory(runner_router)
 
     def host_connected(self, connection: Any | None) -> None:
-        """Send a newly connected host this server's central settings.
+        """Tell each part that a host connected.
 
         :param connection: The host's registry connection, or ``None`` when it already left.
         """
-        if connection is not None:
-            push_to_host(self.central_settings, connection)
+        if connection is None:
+            return
+        for part in _ordered_parts():
+            if part.host_connected is not None:
+                part.host_connected(self, connection)
 
 
 def prepare(
@@ -198,14 +186,10 @@ def prepare(
         ``{"schema_policy": "verify"}``.
     :raises ValueError: a central setting's config pin is invalid; the server does not start.
     """
-    from omnigent.stores.central_settings_store import CentralSettingsStore
-
-    store = (
-        CentralSettingsStore(permission_store.storage_location, **schema_kwargs)
-        if permission_store is not None
-        else None
-    )
-    central_settings = build_central_settings(
-        config=config, environ=os.environ, store=store, feature_enabled=feature_flags.enabled
-    )
+    central_settings = None
+    for part in _ordered_parts():
+        if part.build_settings is not None:
+            central_settings = part.build_settings(
+                config, feature_flags, permission_store, schema_kwargs
+            )
     return ForkServer(config, feature_flags, permission_store, central_settings)
