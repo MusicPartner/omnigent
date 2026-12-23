@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import os
 import sys
 import types
 import unittest
@@ -19,10 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import base64
 
-try:
-    import databricks.sdk.config as _sdk_config_mod
-except ImportError:
-    _sdk_config_mod = None
+import databricks.sdk.config as _sdk_config_mod
 
 from omnigent.inner.executor import (
     ExecutorConfig,
@@ -45,10 +41,6 @@ from omnigent.inner.openai_agents_sdk_executor import (
     _wrap_client_for_reasoning_models,
 )
 from omnigent.llms.errors import is_context_length_exceeded as _is_context_length_exceeded
-
-_requires_databricks_sdk = pytest.mark.skipif(
-    _sdk_config_mod is None, reason="databricks-sdk not installed"
-)
 
 
 def _run(coro):
@@ -1849,7 +1841,6 @@ class TestOpenAIAgentsSDKExecutor(unittest.TestCase):
 # requested workspace is ignored.
 
 
-@_requires_databricks_sdk
 def test_get_openai_client_profile_uses_callback_auth(monkeypatch):
     """Explicit ``profile`` uses httpx callback auth, not a static ``api_key``.
 
@@ -2336,7 +2327,6 @@ def test_get_openai_client_databricks_model_still_uses_ambient_auth(monkeypatch)
     )
 
 
-@_requires_databricks_sdk
 def test_get_openai_client_invalid_profile_raises_auth_error(monkeypatch):
     """An invalid profile raises ``DatabricksAuthError`` with login instructions.
 
@@ -2361,7 +2351,6 @@ def test_get_openai_client_invalid_profile_raises_auth_error(monkeypatch):
         _get_openai_async_client(profile="dogfood")
 
 
-@_requires_databricks_sdk
 def test_get_openai_client_invalid_profile_with_env_fallback_warns(monkeypatch, caplog):
     """Profile auth failure with OPENAI_BASE_URL available warns and falls through.
 
@@ -3760,8 +3749,7 @@ def test_gateway_turn_without_sh_reports_the_auth_failure(monkeypatch, tmp_path)
     The bearer-token hook launches the ucode auth command through ``sh``;
     native Windows has none, and the OpenAI SDK wraps the resulting
     ``FileNotFoundError`` into an opaque ``APIConnectionError``. The turn
-    may still fail, but not as "Connection error.". Windows refuses a missing
-    profile during construction, before a turn or HTTP request can start.
+    may still fail, but not as "Connection error.".
 
     :param monkeypatch: Pytest monkeypatch fixture.
     :param tmp_path: Empty directory used as the entire ``PATH``.
@@ -3791,37 +3779,27 @@ def test_gateway_turn_without_sh_reports_the_auth_failure(monkeypatch, tmp_path)
     with pytest.raises(FileNotFoundError):
         subprocess.run(["sh", "-c", "true"], check=False)
 
-    def make_executor() -> OpenAIAgentsSDKExecutor:
-        return OpenAIAgentsSDKExecutor(
-            model="databricks-gpt-6-astra",
-            gateway_host=f"http://127.0.0.1:{gateway.server_port}",
-            base_url_override=f"http://127.0.0.1:{gateway.server_port}/v1",
-            gateway_auth_command="printf %s mock-token",
-            retry_policy=RetryPolicy(max_retries=0),
-        )
-
+    executor = OpenAIAgentsSDKExecutor(
+        model="databricks-gpt-6-astra",
+        gateway_host=f"http://127.0.0.1:{gateway.server_port}",
+        base_url_override=f"http://127.0.0.1:{gateway.server_port}/v1",
+        gateway_auth_command="printf %s mock-token",
+        retry_policy=RetryPolicy(max_retries=0),
+    )
     try:
-        if os.name == "nt":
-            with pytest.raises(OSError, match=r"requires a Databricks profile.*no 'sh'"):
-                make_executor()
-            return
-        executor = make_executor()
-        try:
-            events = _run(
-                _collect(
-                    executor.run_turn(
-                        messages=[{"role": "user", "content": "hi"}],
-                        tools=[],
-                        system_prompt="",
-                        config=ExecutorConfig(),
-                    )
+        events = _run(
+            _collect(
+                executor.run_turn(
+                    messages=[{"role": "user", "content": "hi"}],
+                    tools=[],
+                    system_prompt="",
+                    config=ExecutorConfig(),
                 )
             )
-        finally:
-            _run(executor.close())
+        )
+        _run(executor.close())
     finally:
         gateway.shutdown()
-        gateway.server_close()
 
     errors = [e for e in events if isinstance(e, ExecutorError)]
     assert errors, f"expected the turn to report its failure, got {events!r}"

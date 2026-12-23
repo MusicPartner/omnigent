@@ -3113,6 +3113,52 @@ _FSDECODE_AT_IMPORT_MODULES = (
 )
 
 
+@contextlib.contextmanager
+def _databricks_sdk_stub_shim() -> Iterator[None]:
+    """Let a module import ``databricks.sdk.config`` where the SDK is not installed."""
+    try:
+        import databricks.sdk.config  # noqa: F401
+    except ImportError:
+        names = ("databricks", "databricks.sdk", "databricks.sdk.config")
+    else:
+        yield
+        return
+    saved = {name: sys.modules.get(name) for name in names}
+    stubs = {name: types.ModuleType(name) for name in names}
+    stubs["databricks"].sdk = stubs["databricks.sdk"]  # type: ignore[attr-defined]
+    stubs["databricks.sdk"].config = stubs["databricks.sdk.config"]  # type: ignore[attr-defined]
+    sys.modules.update(stubs)
+    try:
+        yield
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
+# Imports the Databricks SDK at module level; its tests that call it skip without the SDK.
+_OPENAI_AGENTS = "tests/inner/test_openai_agents_sdk_executor.py"
+_DATABRICKS_SDK_TESTS |= {
+    f"{_OPENAI_AGENTS}::{name}"
+    for name in (
+        "test_get_openai_client_profile_uses_callback_auth",
+        "test_get_openai_client_invalid_profile_raises_auth_error",
+        "test_get_openai_client_invalid_profile_with_env_fallback_warns",
+    )
+}
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_OPENAI_AGENTS}::test_gateway_turn_without_sh_reports_the_auth_failure",
+        "posix_only",
+        "without sh, Windows refuses a gateway with no Databricks profile at construction "
+        "(test_openai_agents_sdk_executor_fork.py)",
+    ),
+)
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, object, object]:
     """Import the listed modules with their POSIX ``os`` shim, so they collect on Windows."""
@@ -3125,6 +3171,8 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, o
         shim = windows_geteuid_shim
     elif relative in _FSDECODE_AT_IMPORT_MODULES:
         shim = _posix_fsdecode_shim
+    elif relative == _OPENAI_AGENTS:
+        shim = _databricks_sdk_stub_shim
     else:
         return (yield)
     with shim():
