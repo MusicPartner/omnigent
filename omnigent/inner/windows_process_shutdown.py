@@ -17,6 +17,8 @@ import psutil
 
 _logger = logging.getLogger(__name__)
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_PROCESS_TERMINATE = 0x0001
+_ERROR_ACCESS_DENIED = 5
 _EVENT_MODIFY_STATE = 0x0002
 _WAIT_OBJECT_0 = 0
 _INFINITE = 0xFFFFFFFF
@@ -127,6 +129,16 @@ class ShutdownListener:
 def install_shutdown_listener(callback: Callable[[], None]) -> ShutdownListener:
     """Register a console-independent shutdown callback for this Windows process."""
     return ShutdownListener(callback)
+
+
+def termination_denied(pid: int) -> bool:
+    """Whether this account is refused the right to terminate *pid*."""
+    kernel = _kernel32()
+    handle = kernel.OpenProcess(_PROCESS_TERMINATE, False, pid)
+    if handle:
+        kernel.CloseHandle(handle)
+        return False
+    return _windows_ctypes("get_last_error")() == _ERROR_ACCESS_DENIED
 
 
 def request_shutdown(pid: int, expected_create_time: float | None = None) -> bool:

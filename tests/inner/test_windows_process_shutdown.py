@@ -224,6 +224,17 @@ def test_public_stop_refuses_caller_and_ancestors() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires Windows process cleanup")
+def test_termination_is_denied_for_the_system_process_not_an_own_child() -> None:
+    process = _spawn("import time; print('ready', flush=True); time.sleep(30)")
+    try:
+        assert _ready(process) == "ready"
+        assert not shutdown.termination_denied(process.pid)
+        assert shutdown.termination_denied(4)  # PID 4 is the System process.
+    finally:
+        _cleanup(process)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows process cleanup")
 def test_public_stop_refuses_mismatched_creation_time() -> None:
     process = _spawn("import time; print('ready', flush=True); time.sleep(30)")
     try:
