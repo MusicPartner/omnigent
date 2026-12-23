@@ -10,6 +10,8 @@ import functools
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from omnigent._fork.copilot_modes import EXECUTION_ENV, EXECUTION_MODES, PERMISSION_MODES
 from omnigent._fork.patches import Patch, register
 from omnigent.runtime.launch_contributions import (
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
     from omnigent.entities import Conversation
     from omnigent.server.schemas import SessionCreateInput
     from omnigent.spec.types import AgentSpec
+    from omnigent.stores.permission_store import PermissionStore
 
 LABEL = "omnigent.unattended_harness"
 COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
@@ -378,22 +381,14 @@ _PERSON_SURFACES = frozenset({"web", "desktop", "ios", "android", "mobile"})
 # commands and scripts send the same User-Agent but not this header.
 VIEWER_HEADER = "x-omnigent-viewer"
 REPL_VIEWER = "repl"
-# Open streams per session of people who may answer its cards; a client that does not say what it
-# is does not count.
-_person_streams: dict[str, int] = {}
+# Who has each session open, and where their access is stored; a client that does not say what it
+# is does not count. A viewer is ``None`` without sign-in and for the user of a local server.
+_person_streams: dict[str, list[tuple[str | None, PermissionStore | None]]] = {}
 
 
-async def _may_answer_cards(request: Request, session_id: str, viewer: str | None) -> bool:
-    """Whether a person opened this stream who the resolve route would let answer a card.
-
-    *viewer* is ``None`` without sign-in and for the user of a local server, who may answer.
-    """
-    from omnigent.errors import OmnigentError
-    from omnigent.runtime import get_conversation_store
-    from omnigent.server.routes._auth_helpers import require_access_and_level
+def _opened_by_person(request: Request, viewer: str | None) -> bool:
     from omnigent.server.routes.client_credentials import configured_machine_sub
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
-    from omnigent.server.routes.sessions.routes_elicitations import ELICITATION_RESOLVE_LEVEL
     from omnigent.telemetry.surface import resolve_client_surface
 
     # Upstream tests stream with a request stand-in that has no headers.
@@ -405,36 +400,49 @@ async def _may_answer_cards(request: Request, session_id: str, viewer: str | Non
         return False
     if request_from_agent(request):
         return False
+    return viewer is None or viewer != configured_machine_sub()
+
+
+def _may_answer(viewer: str | None, permissions: PermissionStore | None, session_id: str) -> bool:
+    """Whether the resolve route lets *viewer* answer a card of the session now."""
+    from omnigent.errors import OmnigentError
+    from omnigent.runtime import get_conversation_store
+    from omnigent.server.routes._auth_helpers import require_access_and_level_sync
+    from omnigent.server.routes.sessions.routes_elicitations import ELICITATION_RESOLVE_LEVEL
+
     if viewer is None:
         return True
-    if viewer == configured_machine_sub():
-        return False
     try:
-        await require_access_and_level(
-            viewer,
-            session_id,
-            ELICITATION_RESOLVE_LEVEL,
-            request.app.state.permission_store,
-            get_conversation_store(),
+        require_access_and_level_sync(
+            viewer, session_id, ELICITATION_RESOLVE_LEVEL, permissions, get_conversation_store()
         )
     except OmnigentError:
         return False
     return True
 
 
+def _is_watched(session_id: str) -> bool:
+    """Whether a person who may answer the session's cards has it open."""
+    watchers = set(_person_streams.get(session_id, ()))
+    return any(_may_answer(viewer, permissions, session_id) for viewer, permissions in watchers)
+
+
 def _count_person_streams(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def stream(request: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
-        person = await _may_answer_cards(request, session_id, kwargs.get("viewer_user_id"))
-        if person:
-            _person_streams[session_id] = _person_streams.get(session_id, 0) + 1
+        viewer = kwargs.get("viewer_user_id")
+        watcher = None
+        if _opened_by_person(request, viewer):
+            # Without a viewer nothing is looked up, and upstream's stand-in has no app.
+            watcher = (viewer, viewer and request.app.state.permission_store)
+            _person_streams.setdefault(session_id, []).append(watcher)
         try:
             async with contextlib.aclosing(original(request, session_id, *args, **kwargs)) as live:
                 async for chunk in live:
                     yield chunk
         finally:
-            if person:
-                _person_streams[session_id] -= 1
+            if watcher:
+                _person_streams[session_id].remove(watcher)
                 if not _person_streams[session_id]:
                     del _person_streams[session_id]
 
@@ -512,8 +520,10 @@ async def _expire_when_unwatched(session_id: str, limit: asyncio.Timeout) -> Non
     last_seen = now()
     while now() - last_seen < UNWATCHED_CARD_SECONDS:
         await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
-        if _person_streams.get(session_id):
-            last_seen = now()
+        # A database that is busy for a moment must not end the watch: the card would stay.
+        with contextlib.suppress(SQLAlchemyError):
+            if await asyncio.to_thread(_is_watched, session_id):
+                last_seen = now()
     limit.reschedule(now())
 
 
@@ -603,7 +613,7 @@ class _UnattendedDisposition:
         from omnigent.server.routes._sessions.helpers import session_stream
 
         # A person who is watching gets the card; only an unwatched session rejects.
-        if _person_streams.get(session.id):
+        if _is_watched(session.id):
             _shown_to_watcher.set(True)
             return None
 

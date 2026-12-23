@@ -12,6 +12,7 @@ from starlette.datastructures import Headers
 from omnigent._fork import unattended
 from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_env
+from omnigent.entities import Conversation
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER, RUNNER_TUNNEL_TOKEN_HEADER
@@ -25,6 +26,8 @@ from omnigent.stores.conversation_store import SCHEDULED_TASK_RUN_LABEL_KEY
 from tests.server.helpers import create_test_agent, policy_tool_call_request
 
 LATE = "conv_" + "0" * 31 + "1"
+# The open stream of a person on a server without sign-in.
+PERSON = (None, None)
 
 
 @pytest.mark.parametrize(
@@ -656,7 +659,7 @@ async def test_a_person_who_is_watching_gets_the_card(
     policy.raise_for_status()
     gate = AsyncMock(return_value=False)
     stream = Mock()
-    monkeypatch.setattr(unattended, "_person_streams", {session_id: 1} if watched else {})
+    monkeypatch.setattr(unattended, "_person_streams", {session_id: [PERSON]} if watched else {})
     monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
     monkeypatch.setattr(helpers, "session_stream", stream)
     await client.post(
@@ -709,7 +712,7 @@ async def test_a_scheduled_runs_question_is_refused_unless_a_person_watches(
     policy.raise_for_status()
     gate = AsyncMock(return_value=False)
     stream = Mock()
-    monkeypatch.setattr(unattended, "_person_streams", {session_id: 1} if watched else {})
+    monkeypatch.setattr(unattended, "_person_streams", {session_id: [PERSON]} if watched else {})
     monkeypatch.setattr(routes_hooks, "_hold_native_ask_gate", gate)
     monkeypatch.setattr(helpers, "session_stream", stream)
     monkeypatch.setattr(orchestration, "_pending_policy_ask_writes", {})
@@ -738,6 +741,15 @@ async def test_a_scheduled_runs_question_is_refused_unless_a_person_watches(
     assert verdict["result"] == "POLICY_ACTION_DENY"
     assert verdict["reason"] == answer["error"]["message"]
     assert verdict["reason"] in stream.publish.call_args.args[1]["reason"]
+
+
+def _refused(session: Conversation) -> bool:
+    """Whether a question of *session* is refused now instead of shown as a card."""
+    from omnigent.runtime.tool_events import PolicyAsk
+
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, None)
+    return unattended._UnattendedDisposition().disposition(ask) is not None
 
 
 class _Stream:
@@ -792,24 +804,28 @@ async def test_only_a_stream_of_a_person_counts_as_a_person_watching(
     second = _stream_live_events(_Stream(headers), "conv_viewers")  # type: ignore[arg-type]
     for stream in (first, second):
         await anext(stream)
-    assert unattended._person_streams.get("conv_viewers", 0) == (2 if person else 0)
+    assert len(unattended._person_streams.get("conv_viewers", ())) == (2 if person else 0)
     await first.aclose()
-    assert unattended._person_streams.get("conv_viewers", 0) == (1 if person else 0)
+    assert len(unattended._person_streams.get("conv_viewers", ())) == (1 if person else 0)
     await second.aclose()
     assert unattended._person_streams == {}
 
 
 @pytest.mark.parametrize(
-    "viewer,level,counts",
+    "viewer,level,level_later,counts",
     [
-        ("reader@example.com", LEVEL_READ, False),
-        ("editor@example.com", LEVEL_EDIT, True),
-        ("owner@example.com", LEVEL_OWNER, True),
-        ("admin@example.com", None, True),
-        ("stranger@example.com", None, False),
-        ("machine@example.com", LEVEL_EDIT, False),
+        ("reader@example.com", LEVEL_READ, LEVEL_READ, False),
+        ("editor@example.com", LEVEL_EDIT, LEVEL_EDIT, True),
+        ("owner@example.com", LEVEL_OWNER, LEVEL_OWNER, True),
+        ("admin@example.com", None, None, True),
+        ("stranger@example.com", None, None, False),
+        ("machine@example.com", LEVEL_EDIT, LEVEL_EDIT, False),
         # A server without sign-in, and the user of a local one, pass no viewer.
-        (None, None, True),
+        (None, None, None, True),
+        # The access changes while the session stays open; only the current level counts.
+        ("upgraded@example.com", LEVEL_READ, LEVEL_EDIT, True),
+        ("downgraded@example.com", LEVEL_EDIT, LEVEL_READ, False),
+        ("revoked@example.com", LEVEL_EDIT, None, False),
     ],
 )
 async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
@@ -817,6 +833,7 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
     monkeypatch: pytest.MonkeyPatch,
     viewer: str | None,
     level: int | None,
+    level_later: int | None,
     counts: bool,
 ) -> None:
     from omnigent._fork import patches
@@ -827,7 +844,10 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
 
     monkeypatch.setenv("OMNIGENT_MACHINE_SUB", "machine@example.com")
     monkeypatch.setattr(unattended, "_person_streams", {})
-    session_id = get_conversation_store().create_conversation().id
+    session = get_conversation_store().create_conversation(
+        labels={SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}
+    )
+    session_id = session.id
     permissions = auth_app.state.permission_store
     if viewer:
         permissions.ensure_user(viewer, is_admin=viewer.startswith("admin"))
@@ -842,7 +862,11 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
         presence_root_id=session_id,
     )
     await anext(stream)
-    assert unattended._person_streams == ({session_id: 1} if counts else {})
+    if level_later:
+        permissions.grant(viewer, session_id, level_later)
+    elif level:
+        permissions.revoke(viewer, session_id)
+    assert _refused(session) is not counts
     await stream.aclose()
     assert unattended._person_streams == {}
 
@@ -949,7 +973,7 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
             "factory_params": {"gate_pushes": True},
         },
     )
-    monkeypatch.setattr(unattended, "_person_streams", {session_id: 1})
+    monkeypatch.setattr(unattended, "_person_streams", {session_id: [PERSON]})
     # The policy's own limit is a day: only the gate's bound ends the wait within the test.
     response = await asyncio.wait_for(
         policy_client.post(
@@ -992,7 +1016,7 @@ async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
         },
     )
     policy.raise_for_status()
-    watching = {session_id: 1}
+    watching = {session_id: [PERSON]}
     monkeypatch.setattr(unattended, "_person_streams", watching)
     evaluation = asyncio.create_task(
         policy_client.post(
@@ -1167,7 +1191,7 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
 
     stream = Mock()
     monkeypatch.setattr(helpers, "session_stream", stream)
-    monkeypatch.setattr(unattended, "_person_streams", {"conv_1": 1} if watched else {})
+    monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
     session = SimpleNamespace(id="conv_1", labels=labels)
     ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, ask_kind)  # type: ignore[arg-type]
