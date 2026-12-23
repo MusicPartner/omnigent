@@ -12,10 +12,9 @@ from omnigent.inner.git_ssh import (
     GitSshDenied,
     start_git_ssh_broker,
 )
-from tests.inner.test_git_ssh import (
-    _POSIX_IDENTITY_FILE,
-    _POSIX_KNOWN_HOSTS_FILE,
-)
+
+_POSIX_IDENTITY_FILE = "/sandbox/identity"
+_POSIX_KNOWN_HOSTS_FILE = "/sandbox/known_hosts"
 
 
 def test_git_ssh_broker_rejects_unsupported_platform_or_empty_bindings(
