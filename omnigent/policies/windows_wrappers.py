@@ -270,6 +270,10 @@ def _merge_powershell_reading(analysis: ShellAnalysis, powershell: ShellAnalysis
         found.extend(item for item in extra if item not in found)
 
 
+def _has_odd_quotes(command: str) -> bool:
+    return command.count("'") % 2 == 1 or command.count('"') % 2 == 1
+
+
 def _fold_analysis(
     verdict: _Verdict,
     evaluator: _Evaluator,
@@ -282,7 +286,9 @@ def _fold_analysis(
 ) -> _Verdict:
     text = _command_text(command)
     if analysis.commands:
-        derived = _derived_event(event, tool_name, {"command": " ; ".join(analysis.commands)})
+        # An open quote would hide the commands behind it.
+        commands = sorted(analysis.commands, key=_has_odd_quotes)
+        derived = _derived_event(event, tool_name, {"command": " ; ".join(commands)})
         verdict = _strictest(verdict, _annotated(evaluator(derived, *rest), text))
     if disk_deny_reason is not None and analysis.disk_destruction:
         statement = analysis.disk_destruction[0]

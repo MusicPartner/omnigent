@@ -1292,6 +1292,12 @@ def test_an_odd_text_with_a_push_in_it_is_refused(command: str) -> None:
     assert _decisions(command, "PowerShell")["push"] == "DENY"
 
 
+@pytest.mark.parametrize("options", ["-c", "-euo pipefail -c"])
+def test_an_odd_quote_in_a_nested_text_does_not_hide_the_next_command(options: str) -> None:
+    command = f'bash {options} "echo it\'s"; cmd //c "git push --force"'
+    assert _stops_a_push(command, "Bash")
+
+
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
 @pytest.mark.parametrize("wrapper", ["winpty", "winpty -Xallow-non-tty -Xplain", "winpty --"])
 @pytest.mark.parametrize(
