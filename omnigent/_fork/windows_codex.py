@@ -47,8 +47,8 @@ def _diagnostic_env(original: Any, module: Any) -> Any:
     return _app_server_leaf()._wrap_diagnostic_env(original)
 
 
-def _policy_hook_command(original: Any, module: Any) -> Any:
-    return _app_server_leaf()._wrap_policy_hook_command(module, original)
+def _policy_allow_cache(original: Any, module: Any) -> Any:
+    return _app_server_leaf()._wrap_policy_allow_cache(module, original)
 
 
 def _evaluation_request(original: Any, module: Any) -> Any:
@@ -117,12 +117,6 @@ for _attr, _factory, _fp, _why in (
         "prefer a native PowerShell on PATH",
     ),
     (
-        "_codex_policy_hook_command",
-        _policy_hook_command,
-        "5690177fa60a3dee",
-        "render the policy hook for Windows",
-    ),
-    (
         "_codex_route_turn_hook",
         _route_turn_hook,
         "e7ce68b149d3cad4",
@@ -136,6 +130,15 @@ for _attr, _factory, _fp, _why in (
     ),
 ):
     register(Patch(_APP_SERVER, _attr, _factory, _fp, _why))
+register(
+    Patch(
+        _APP_SERVER,
+        "policy_allow_cache",
+        _policy_allow_cache,
+        None,
+        "quote upstream's policy hook argv for Windows where POSIX wraps it in an sh guard",
+    )
+)
 register(
     Patch(
         _APP_SERVER,
