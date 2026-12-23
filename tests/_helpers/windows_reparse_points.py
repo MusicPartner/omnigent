@@ -59,10 +59,11 @@ def convert_to_junction(directory: Path, target: Path) -> None:
 
 
 @contextlib.contextmanager
-def batch_oplock(path: Path) -> Iterator[Callable[[], None]]:
-    """Hold a batch oplock on the file *path* and never answer Windows when it asks for it back.
+def held_oplock(path: Path, *, read_handle: bool = False) -> Iterator[Callable[[], None]]:
+    """Hold an oplock on the file *path* and never answer Windows when it asks for it back.
 
-    An open by anyone else then waits, unless it says it will not. Yields a call that lets go.
+    With the batch oplock an open by anyone else waits, unless it says it will not. With the
+    *read_handle* one the open succeeds, and the removal waits. Yields a call that lets go.
     """
     import msvcrt
     from ctypes import wintypes
@@ -88,14 +89,20 @@ def batch_oplock(path: Path) -> Iterator[Callable[[], None]]:
     release.callback(os.close, fd)
     # Windows writes to it until the handle is closed.
     pending = Overlapped()
+    code, request, answer = 0x00090008, None, None  # FSCTL_REQUEST_BATCH_OPLOCK
+    if read_handle:
+        code = 0x00090240  # FSCTL_REQUEST_OPLOCK
+        # Version, length, OPLOCK_LEVEL_CACHE_READ | _HANDLE, REQUEST_OPLOCK_INPUT_FLAG_REQUEST.
+        request = ctypes.create_string_buffer(struct.pack("<HHII", 1, 12, 1 | 2, 1), 12)
+        answer = ctypes.create_string_buffer(24)
     try:
         windows_reparse.kernel32().DeviceIoControl(
             wintypes.HANDLE(msvcrt.get_osfhandle(fd)),  # type: ignore[attr-defined]
-            0x00090008,  # FSCTL_REQUEST_BATCH_OPLOCK
-            None,
-            0,
-            None,
-            0,
+            code,
+            request,
+            len(request or b""),
+            answer,
+            len(answer or b""),
             None,
             ctypes.byref(pending),
         )

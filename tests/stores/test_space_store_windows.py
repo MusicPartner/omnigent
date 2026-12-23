@@ -18,7 +18,7 @@ from omnigent._fork import confined_fs
 from omnigent.spaces.documents import ImmutableDocumentStore
 from omnigent.stores.space_store import CorruptData, InvalidInput, NotFound, SpaceFiles
 from omnigent.stores.space_store.local import LocalSpaceFiles, LocalSpaceStore
-from tests._helpers.windows_reparse_points import batch_oplock, convert_to_junction
+from tests._helpers.windows_reparse_points import convert_to_junction, held_oplock
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows path and rename rules")
 
@@ -597,6 +597,50 @@ def test_emptying_the_trash_passes_over_a_file_in_use(store: LocalSpaceStore) ->
     assert list(trash.iterdir()) == []
 
 
+@pytest.mark.parametrize("operation", ["empty", "open the store", "delete another space"])
+def test_a_removal_whose_holder_does_not_let_go_ends_with_the_walk(
+    store: LocalSpaceStore, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """A reader may keep a file from being removed for as long as it likes."""
+    from omnigent import windows_resolve
+
+    monkeypatch.setattr(windows_resolve, "_TRASH_SECONDS", 0.5, raising=False)
+    space = store.create(ALICE, "Board")
+    trash = store._root / ".trash"
+    trash.mkdir(exist_ok=True)
+    for number in range(3):
+        (trash / f"{number}.json").write_text("{}")
+    call = {
+        "empty": store._empty_trash,
+        "open the store": lambda: LocalSpaceStore(str(store._root)),
+        "delete another space": lambda: store.delete(space.id),
+    }[operation]
+    failed: list[OSError] = []
+
+    def run() -> None:
+        try:
+            call()
+        except OSError as exc:
+            failed.append(exc)
+
+    with contextlib.ExitStack() as holders:
+        for number in range(1, 3):
+            holders.enter_context(held_oplock(trash / f"{number}.json", read_handle=True))
+        caller = threading.Thread(target=run, daemon=True)
+        caller.start()
+        caller.join(5)
+        waiting = caller.is_alive()
+        left = {entry.name for entry in trash.glob("*.json")}
+    caller.join(10)
+
+    assert not waiting
+    assert not failed
+    # One deadline for all: the second file is not tried any more, and both go next time.
+    assert left == {"1.json", "2.json"}
+    store._empty_trash()
+    assert list(trash.iterdir()) == []
+
+
 @pytest.mark.parametrize("released", [True, False])
 @pytest.mark.parametrize("operation", ["read", "rename", "delete tree", "delete space", "empty"])
 def test_a_file_whose_holder_does_not_let_go_ends_the_wait(
@@ -634,7 +678,7 @@ def test_a_file_whose_holder_does_not_let_go_ends_the_wait(
         except OSError as exc:
             failed.append(exc)
 
-    with batch_oplock(held) as release:
+    with held_oplock(held) as release:
         caller = threading.Thread(target=run, daemon=True)
         caller.start()
         if released:

@@ -13,6 +13,7 @@ import copy
 import functools
 import ntpath
 import os
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Self
@@ -231,8 +232,15 @@ def wrap_list_owned_page(original: Callable[..., Any], module: Any) -> Callable[
     return list_owned_page
 
 
+# How long one call empties the trash: whoever holds an oplock on a file can keep its removal
+# waiting, and Windows has no flag against that.
+_TRASH_SECONDS = 2.0
+
+
 def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[..., int]:
     """Empty the trash through handles, with upstream's bound on the entries looked at.
+
+    What is still there after :data:`_TRASH_SECONDS` stays for a later call.
 
     Whoever held a deleted folder open can swap a folder in the trash while it is walked; a
     link goes as the link, and a trash folder that is itself one is left alone.
@@ -241,6 +249,7 @@ def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[...,
         FILE_LIST_DIRECTORY,
         SHARE_ALL,
         LinkComponentError,
+        cancelled_after,
         delete_entry,
         hold_beneath,
         iter_directory,
@@ -251,13 +260,14 @@ def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[...,
     def _drain_trash(trash: Path, budget: int | None = None) -> int:
         left = module._TRASH_ENTRIES_PER_CALL if budget is None else budget
         removed = 0
+        deadline = time.perf_counter() + _TRASH_SECONDS
 
         def empty(directory: int) -> None:
             nonlocal left, removed
             listing = open_beneath(directory, "", FILE_LIST_DIRECTORY, share=SHARE_ALL)
             try:
                 for name in iter_directory(listing):
-                    if left <= 0:
+                    if left <= 0 or time.perf_counter() >= deadline:
                         return
                     left -= 1
                     # What is in use, or nested too deep to enter, stays for a later call.
@@ -267,11 +277,17 @@ def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[...,
             finally:
                 os.close(listing)
 
-        with (
-            contextlib.suppress(FileNotFoundError, NotADirectoryError, LinkComponentError),
-            hold_beneath(trash.parent, (trash.name,)) as held,
-        ):
-            empty(held)
+        try:
+            with (
+                contextlib.suppress(FileNotFoundError, NotADirectoryError, LinkComponentError),
+                hold_beneath(trash.parent, (trash.name,)) as held,
+                cancelled_after(_TRASH_SECONDS),
+            ):
+                empty(held)
+        except OSError:
+            # Any call that is under way at the deadline is cancelled, also a listing.
+            if time.perf_counter() < deadline:
+                raise
         return removed
 
     return _drain_trash
