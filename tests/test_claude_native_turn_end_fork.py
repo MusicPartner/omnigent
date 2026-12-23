@@ -79,6 +79,14 @@ def test_unmarked_text_holds_only_until_it_settles(tmp_path: Path) -> None:
     assert should_hold_idle(path, now=written + SETTLE_SECONDS + 0.5) is False
 
 
+def test_a_compaction_summary_is_not_an_open_prompt(tmp_path: Path) -> None:
+    summary = _user({"type": "text", "text": "This session is being continued"})
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL, {**summary, "isCompactSummary": True}])
+    written = path.stat().st_mtime
+    assert should_hold_idle(path, now=written + SETTLE_SECONDS - 1) is True
+    assert should_hold_idle(path, now=written + SETTLE_SECONDS + 1) is False
+
+
 def test_pending_tool_holds_idle(tmp_path: Path) -> None:
     path = _write(tmp_path / "t.jsonl", [_PROMPT, _TOOL_CALL])
     assert should_hold_idle(path, now=path.stat().st_mtime + 600) is True

@@ -85,6 +85,9 @@ def _classify(record: dict[str, object]) -> TurnState | None:
         return TurnState.ENDED if reason in _FINAL_STOP_REASONS else TurnState.SETTLING
     if "tool_result" in types:
         return TurnState.OPEN
+    if record.get("isCompactSummary") is True:
+        # Claude also compacts an idle session, where nothing answers the summary.
+        return TurnState.SETTLING
     text = "".join(str(block.get("text", "")) for block in blocks if block.get("type") == "text")
     if text.startswith("[Request interrupted"):
         return TurnState.ENDED
