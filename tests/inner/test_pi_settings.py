@@ -3,25 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
 
 from omnigent.inner.pi_settings import prepare_managed_pi_agent_dir
-
-
-def _readlink(path: Path) -> Path:
-    """``Path.readlink`` minus the extended-length prefix Windows adds to link targets."""
-    target = path.readlink()
-    if os.name == "nt" and str(target).startswith("\\\\?\\"):
-        return Path(str(target)[4:])
-    return target
-
-
-def _rooted(root: Path, posix_path: str) -> str:
-    """A rooted settings path as ``root / path`` rebases it (drive-qualified on Windows)."""
-    return posix_path if os.name == "posix" else str(root / posix_path)
 
 
 def test_prepare_managed_pi_agent_dir_copies_settings_and_symlinks_npm(
@@ -53,17 +39,9 @@ def test_prepare_managed_pi_agent_dir_copies_settings_and_symlinks_npm(
     )
 
     written = json.loads((managed / "settings.json").read_text(encoding="utf-8"))
-    assert written["extensions"] == [_rooted(global_agent, "/tmp/my-ext.ts")]
+    assert written["extensions"] == ["/tmp/my-ext.ts"]
     assert written["packages"] == ["npm:@foo/bar"]
     assert written["retry"] == {"maxRetries": 5}
-    probe = managed / "symlink-probe"
-    try:
-        probe.symlink_to(global_agent / "npm", target_is_directory=True)
-    except OSError as exc:
-        if os.name == "nt" and exc.winerror == 1314:
-            pytest.skip("Windows symlink creation requires Developer Mode or symlink privilege")
-        raise
-    probe.unlink()
     assert (managed / "npm").is_symlink()
     assert (managed / "npm").resolve() == (global_agent / "npm").resolve()
 
@@ -156,7 +134,7 @@ def test_prepare_managed_pi_agent_dir_links_only_supported_resources(tmp_path: P
         "AGENTS.md",
         "CLAUDE.md",
     ):
-        assert _readlink(managed / name) == global_agent / name
+        assert (managed / name).readlink() == global_agent / name
     for name in (
         "sessions",
         "auth.json",
@@ -187,8 +165,8 @@ def test_prepare_managed_pi_agent_dir_replaces_stale_links_on_reuse(tmp_path: Pa
 
     prepare_managed_pi_agent_dir(managed, global_agent_dir=global_agent)
 
-    assert _readlink(managed / "mcp.json") == global_agent / "mcp.json"
-    assert _readlink(managed / "mcp-auth.json") == global_agent / "mcp-auth.json"
+    assert (managed / "mcp.json").readlink() == global_agent / "mcp.json"
+    assert (managed / "mcp-auth.json").readlink() == global_agent / "mcp-auth.json"
     assert not (managed / "git").is_symlink() and not (managed / "git").exists()
     assert not (managed / "npm").is_symlink() and (managed / "npm").is_dir()
 
@@ -206,7 +184,7 @@ def test_prepare_managed_pi_agent_dir_keeps_links_resolving_to_the_source(tmp_pa
 
     prepare_managed_pi_agent_dir(managed, global_agent_dir=global_agent)
 
-    assert _readlink(managed / "AGENTS.md") == alias
+    assert (managed / "AGENTS.md").readlink() == alias
 
 
 @pytest.mark.parametrize("name", ["AGENTS.MD", "CLAUDE.MD"])
@@ -270,7 +248,7 @@ def test_relative_settings_keep_their_original_root(
     ]
     assert written["skills"] == [
         str(global_agent / "../shared-skills"),
-        _rooted(global_agent, "/absolute/skills"),
+        "/absolute/skills",
         "~/skills",
     ]
     assert written["packages"] == [
