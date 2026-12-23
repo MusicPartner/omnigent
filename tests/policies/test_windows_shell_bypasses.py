@@ -390,6 +390,16 @@ _PLAIN_DELETE = "Remove-Item C:\\Users -Recurse -Force"
         "[int] $x =RUN",
         "($a, $b) = RUN",
         "` RUN",
+        "foo -Recurse`\nRUN",
+        "foo -Recurse`;RUN",
+        "]#'\nRUN\n#'",
+        "1+@'\n'\n'@\nRUN",
+        ":a'\nRUN\n#'",
+        "<--% '\nRUN\n#'",
+        "foo $${ RUN }",
+        "$x.\na = RUN",
+        "foo & . RUN",
+        "$x[\n0\n] =RUN",
     ],
 )
 def test_a_command_is_seen_behind_every_form_that_powershell_ends(form: str, run: str) -> None:
@@ -415,6 +425,7 @@ def test_a_list_goes_on_behind_a_comma_at_the_line_end() -> None:
         ("$x?.Delete()", "ASK"),
         ("$x. Delete()", "ASK"),
         ("foo $x<#'#>\ngit status", "ASK"),  # a comment, or part of the word
+        (".1#'\ngit status\n#'", "ASK"),
         ("$x[0].Name.ToLower()", "ALLOW"),
         ("$x.ForEach({ $_.Name })", "ALLOW"),
         ("$x.Where({ $_.a -eq 1 }).Name", "ALLOW"),
@@ -444,6 +455,8 @@ def test_a_hidden_method_call_asks_and_everyday_text_does_not(command: str, expe
         ("foo a,\n b", "foo a,  b"),
         ("a |\nb", "a | b"),
         ("foo `\n b", "foo   b"),
+        ("foo a`\nb", "foo a`\nb"),
+        ("foo -a`\nb", "foo -a``\nb"),  # no escape in a parameter's name
         ("$h = @{a=foo; b=1}", "$h = @{a=\nfoo; b=1}"),
         ("${a'b}", "${a_b}"),
     ],
