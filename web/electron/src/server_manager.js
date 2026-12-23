@@ -37,7 +37,7 @@ const connectingHosts = new Map();
 /**
  * Every `omnigent host` child we have spawned and not yet seen exit — including
  * one still mid-connect, before it lands in `hostChildren` (the connect await
- * can take up to CONNECT_TIMEOUT_MS). `shutdown` stops this set so a quit
+ * can take up to CONNECT_TIMEOUT_MS). `shutdown` SIGTERMs this set so a quit
  * during a connect can't orphan the child. Entries self-remove on exit.
  */
 const spawnedHostChildren = new Set();
@@ -253,15 +253,13 @@ async function connectHost(cliCommand, serverUrl, key) {
 
   const spawned = await spawnHostChild(cliCommand, serverUrl);
   if (!spawned.ok) {
-    // Await cleanup so a failed connect cannot leave a live host behind.
-    // Windows uses native tree cleanup; POSIX escalates after a grace period.
-    // An already exited child needs no cleanup.
-    let cleanupError;
-    try {
-      await stopChild(spawned.child);
-    } catch (error) {
-      cleanupError = error instanceof Error ? error.message : String(error);
-    }
+    // Connect failed or timed out. Await the child's termination — escalating to
+    // SIGKILL after the grace period — rather than firing a single SIGTERM and
+    // moving on: a child that ignores or is slow to handle SIGTERM would keep
+    // running as a connected host while we report {ok:false}, leaving the
+    // machine hosting in contradiction to the state we return. stopChild is a
+    // no-op for a child that already exited (the common conflict/error case).
+    const cleanupError = await stopChild(spawned.child).catch(windowsStops.errorText);
     // The CLI refuses to start a second daemon for a target already served by
     // one (e.g. a local-mode daemon our pre-check couldn't match). That means a
     // host is in fact already connected — adopt it rather than report failure.
@@ -463,8 +461,8 @@ async function restartHost(cliCommand, serverUrl) {
 }
 
 /**
- * Stop an owned child and await exit. Windows uses native tree cleanup;
- * POSIX sends SIGTERM and escalates to SIGKILL after a grace period.
+ * SIGTERM a child, escalating to SIGKILL after a grace period, and resolve once
+ * it has actually exited.
  *
  * @param {import("child_process").ChildProcess} child
  * @returns {Promise<void>}
@@ -554,8 +552,8 @@ async function stopOwnedLocalServer(cliPath) {
 }
 
 /**
- * Tear down everything this app started: stop all host children and await their
- * exit, then stop an owned local server. Called from
+ * Tear down everything this app started: SIGTERM all host children (await their
+ * exit within the grace period), then stop an owned local server. Called from
  * the app's before-quit handler.
  *
  * @param {string | null} cliPath
@@ -569,28 +567,16 @@ async function shutdown(cliPath) {
   for (const child of spawnedHostChildren) {
     exits.push(stopChild(child));
   }
-  const results = await Promise.allSettled(exits);
+  // Windows tries every stop before it reports the ones that failed.
+  if (process.platform === "win32") {
+    const stopServer = cliPath && (() => stopOwnedLocalServer(cliPath));
+    const owned = [hostChildren, spawnedHostChildren];
+    return windowsStops.quit(exits, owned, stopServer, console);
+  }
+  await Promise.all(exits);
   hostChildren.clear();
   spawnedHostChildren.clear();
-  const failures = results
-    .filter((result) => result.status === "rejected")
-    .map((result) => result.reason);
-  if (cliPath) {
-    try {
-      const serverStop = await stopOwnedLocalServer(cliPath);
-      if (process.platform === "win32" && !serverStop.ok) {
-        failures.push(new Error("Local server shutdown failed"));
-      }
-    } catch (error) {
-      if (process.platform !== "win32") throw error;
-      failures.push(error);
-    }
-  }
-  if (failures.length) {
-    const error = new AggregateError(failures, "Desktop shutdown failed");
-    console.error(error);
-    throw error;
-  }
+  if (cliPath) await stopOwnedLocalServer(cliPath);
 }
 
 /**
