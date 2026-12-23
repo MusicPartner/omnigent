@@ -2065,6 +2065,40 @@ _CODEX_SYMLINK_TESTS = frozenset(
     )
 )
 
+# The signer lifecycle tests stage a Codex home too, and their fake signer answers with
+# /private paths, which Windows calls relative.
+_SIGNER_LIFECYCLE = "tests/inner/test_model_signer_lifecycle.py::"
+_CODEX_SESSION_HOME_TESTS |= {
+    f"{_SIGNER_LIFECYCLE}{name}"
+    for name in (
+        "test_signer_preflights_before_codex_state_and_worker_spawn",
+        "test_required_catalog_failure_stops_before_worker_preparation",
+        "test_signer_exit_before_worker_spawn_fails_startup",
+        "test_signer_exit_during_worker_spawn_tears_worker_down",
+        "test_signer_backed_home_excludes_host_credential_files",
+        "test_failure_after_signer_readiness_closes_signer_and_state",
+        "test_retry_uses_a_fresh_signer_after_failed_preflight",
+        "test_signer_exit_terminates_worker",
+        "test_signer_exit_escalates_to_kill_for_term_ignoring_worker",
+        "test_runner_close_terminates_worker_without_waiting_for_signer",
+        "test_cancelled_close_contains_worker_and_retains_incomplete_signer_cleanup",
+        "test_cancelled_start_reclaims_worker_prepared_in_background_thread",
+        "test_concurrent_close_during_spawn_reaps_returned_worker",
+    )
+}
+
+
+@pytest.fixture(autouse=True)
+def _signer_paths_have_a_drive(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Root the upstream fake signer's paths on the current drive."""
+    if os.name == "posix" or not _base_nodeid(request).startswith(_SIGNER_LIFECYCLE):
+        return
+    anchor = Path.cwd().anchor
+    monkeypatch.setattr(request.module, "Path", lambda *parts: Path(anchor, *parts))
+
+
 _DATABRICKS_EXECUTOR = "tests/inner/test_databricks_executor.py::"
 
 # Upstream tests that need the Databricks SDK, which the fork does not require everywhere.
