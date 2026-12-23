@@ -67,26 +67,25 @@ def build_pre_tool_use_hook(
         tool_name = hook_input.get("toolName") if isinstance(hook_input, dict) else None
         if not isinstance(tool_name, str) or tool_name in get_bridged_names():
             return None
-        call_id = hook_input.get("toolCallId")
-        first_sight = not evaluated.seen(call_id)
         decision = await evaluate_tool_call(
             get_evaluator(),
             evaluated,
-            call_id,
+            hook_input.get("toolCallId"),
             PolicyToolCall(*hook_policy_input(tool_name, hook_input.get("toolArgs"))),
             hook_input.get("workingDirectory"),
             "copilot",
         )
-        if first_sight and decision.action == "ask":
-            # Copilot then sends a permission request, which shows the approval card;
-            # this call id is already claimed, so the policy is not evaluated twice.
-            return {"permissionDecision": "ask", "permissionDecisionReason": decision.reason}
-        if decision.action != "deny":
+        if decision.action == "allow":
             return None
-        return {
-            "permissionDecision": "deny",
-            "permissionDecisionReason": f"Denied by Omnigent policy: {decision.reason}",
-        }
+        if decision.action == "deny":
+            return {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": f"Denied by Omnigent policy: {decision.reason}",
+            }
+        # An ask, or a repeated call id whose first evaluation still runs. Copilot then sends
+        # a permission request, which shows the approval card without a second evaluation.
+        reason = decision.reason or "Approval required by Omnigent policy"
+        return {"permissionDecision": "ask", "permissionDecisionReason": reason}
 
     return on_pre_tool_use
 

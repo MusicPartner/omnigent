@@ -249,5 +249,34 @@ async def test_policy_ask_hands_the_call_to_copilots_permission_request(
         _hook_input("bash", {"command": "echo one"}), {}
     )
 
-    assert output == {"permissionDecision": "ask", "permissionDecisionReason": "approve shell"}
+    ask = {"permissionDecision": "ask", "permissionDecisionReason": "approve shell"}
+    assert output == ask
+    # The same call id again: still an ask, and policies are not asked twice.
+    repeated = await executor._sdk.pre_tool_use_hook(
+        _hook_input("bash", {"command": "echo one"}), {}
+    )
+    assert repeated == ask
+    assert len(executor._policy_evaluator.seen) == 1
+    await executor.close()
+
+
+@pytest.mark.asyncio
+async def test_a_call_id_repeated_during_its_evaluation_asks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_copilot(monkeypatch)
+    executor = CopilotExecutor(github_token="fixture-token")
+    hook = executor._sdk.pre_tool_use_hook
+    payload = _hook_input("bash", {"command": "echo one"})
+    repeated: list[Any] = []
+
+    async def evaluate(_phase: str, _ctx: dict[str, Any]) -> Any:
+        repeated.append(await hook(payload, {}))
+        return _verdict("POLICY_ACTION_DENY", "blocked")
+
+    executor._policy_evaluator = evaluate
+    first = await hook(payload, {})
+
+    assert first["permissionDecision"] == "deny"
+    assert [output and output["permissionDecision"] for output in repeated] == ["ask"]
     await executor.close()

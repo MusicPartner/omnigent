@@ -395,8 +395,10 @@ async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
         executor._policy_evaluator = _recording_evaluator("POLICY_ACTION_ASK", "needs approval")
         hook = created["hooks"]["handlers"]["on_pre_tool_use"]
         # No reviewer is connected, so the ask is denied instead of left to the runtime.
-        denied = await hook(_hook_input("bash", {"command": "pwd"}), {})
-        assert denied["permissionDecision"] == "deny"
+        # The same call id again is denied too.
+        for _ in range(2):
+            denied = await hook(_hook_input("bash", {"command": "pwd"}), {})
+            assert denied["permissionDecision"] == "deny"
         executor._elicitation_handler = AsyncMock(return_value=True)
         allowed = await hook(_hook_input("bash", {"command": "ls"}, call_id="call-2"), {})
         assert allowed == {"permissionDecision": "allow"}

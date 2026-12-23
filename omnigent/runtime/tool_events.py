@@ -268,9 +268,6 @@ class EvaluatedToolCalls:
     def __init__(self) -> None:
         self._ids: OrderedDict[str, tuple[str, str]] = OrderedDict()
 
-    def seen(self, tool_call_id: object) -> bool:
-        return isinstance(tool_call_id, str) and tool_call_id in self._ids
-
     def claim(self, tool_call_id: object) -> tuple[str, str] | None:
         """Return a previous verdict (or pending marker), or claim the call for evaluation."""
         if not isinstance(tool_call_id, str) or not tool_call_id:

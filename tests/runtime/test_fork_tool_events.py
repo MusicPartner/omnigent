@@ -208,7 +208,11 @@ def test_the_bounded_cache_forgets_the_oldest_call(monkeypatch: pytest.MonkeyPat
     evaluated = EvaluatedToolCalls()
     for call_id in ("a", "b", "c"):
         evaluated.claim(call_id)
-    assert [evaluated.seen(call_id) for call_id in ("a", "b", "c")] == [False, True, True]
+    assert [evaluated.claim(call_id) is None for call_id in ("c", "b", "a")] == [
+        False,
+        False,
+        True,
+    ]
 
 
 async def test_the_port_names_a_call_by_its_vocabulary_then_the_dialect() -> None:
