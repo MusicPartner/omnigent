@@ -378,21 +378,54 @@ _PERSON_SURFACES = frozenset({"web", "desktop", "ios", "android", "mobile"})
 # commands and scripts send the same User-Agent but not this header.
 VIEWER_HEADER = "x-omnigent-viewer"
 REPL_VIEWER = "repl"
-# Open streams of such viewers per session; a client that does not say what it is does not count.
+# Open streams per session of people who may answer its cards; a client that does not say what it
+# is does not count.
 _person_streams: dict[str, int] = {}
+
+
+async def _may_answer_cards(request: Request, session_id: str, viewer: str | None) -> bool:
+    """Whether a person opened this stream who the resolve route would let answer a card.
+
+    *viewer* is ``None`` without sign-in and for the user of a local server, who may answer.
+    """
+    from omnigent.errors import OmnigentError
+    from omnigent.runtime import get_conversation_store
+    from omnigent.server.routes._auth_helpers import require_access_and_level
+    from omnigent.server.routes.client_credentials import configured_machine_sub
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+    from omnigent.server.routes.sessions.routes_elicitations import ELICITATION_RESOLVE_LEVEL
+    from omnigent.telemetry.surface import resolve_client_surface
+
+    # Upstream tests stream with a request stand-in that has no headers.
+    headers = getattr(request, "headers", {})
+    if (
+        headers.get(VIEWER_HEADER) != REPL_VIEWER
+        and resolve_client_surface(headers) not in _PERSON_SURFACES
+    ):
+        return False
+    if request_from_agent(request):
+        return False
+    if viewer is None:
+        return True
+    if viewer == configured_machine_sub():
+        return False
+    try:
+        await require_access_and_level(
+            viewer,
+            session_id,
+            ELICITATION_RESOLVE_LEVEL,
+            request.app.state.permission_store,
+            get_conversation_store(),
+        )
+    except OmnigentError:
+        return False
+    return True
 
 
 def _count_person_streams(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def stream(request: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
-        from omnigent.telemetry.surface import resolve_client_surface
-
-        # Upstream tests stream with a request stand-in that has no headers.
-        headers = getattr(request, "headers", {})
-        person = (
-            headers.get(VIEWER_HEADER) == REPL_VIEWER
-            or resolve_client_surface(headers) in _PERSON_SURFACES
-        )
+        person = await _may_answer_cards(request, session_id, kwargs.get("viewer_user_id"))
         if person:
             _person_streams[session_id] = _person_streams.get(session_id, 0) + 1
         try:
