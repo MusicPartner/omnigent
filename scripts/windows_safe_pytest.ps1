@@ -166,6 +166,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/test_workspace_runner_required.py',
     'tests/runtime/test_fork_question_tool_instruction.py',
     'tests/runtime/test_fork_tool_events.py',
+    'tests/runtime/harnesses/test_fork_tool_decisions.py',
     'tests/inner/test_fork_policy_names.py',
     'tests/runtime/test_fork_agent_cache_windows.py',
     'tests/server/test_fork_runner_wake.py',
