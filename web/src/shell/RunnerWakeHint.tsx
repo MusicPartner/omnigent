@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useWakeRunner } from "@/hooks/useWakeRunner";
 import { RunnerAsleepHint } from "./RunnerAsleepHint";
 
@@ -10,10 +11,15 @@ export function RunnerWakeHint({ conversationId }: { conversationId: string | un
 function SessionRunnerWakeHint({ conversationId }: { conversationId: string }) {
   const wake = useWakeRunner(conversationId);
   return (
-    <RunnerAsleepHint
-      onWake={() => wake.mutate()}
-      waking={wake.isPending}
-      wakeFailed={wake.isError}
-    />
+    <RunnerAsleepHint waking={wake.isPending} wakingTitle="Waking agent…">
+      <Button type="button" size="sm" variant="outline" onClick={() => wake.mutate()}>
+        Wake
+      </Button>
+      {wake.isError && (
+        <span role="alert" className="text-destructive">
+          Could not wake the agent.
+        </span>
+      )}
+    </RunnerAsleepHint>
   );
 }
