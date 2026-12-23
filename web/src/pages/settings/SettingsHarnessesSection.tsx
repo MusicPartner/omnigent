@@ -77,10 +77,7 @@ import { type SettingsControlProps, settingsControlProps } from "./search/settin
 import * as Details from "./ForkHarnessDetails";
 import * as Rows from "./ForkHarnessRows";
 import { copilotCardLabel, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
-import type { HarnessRow } from "@/lib/harnessRows";
-
-// The fork also lists SDK and ACP harnesses, so a row's shape comes from `HarnessRow`.
-type HarnessEntry = HarnessRow;
+import type { HarnessRow as HarnessEntry } from "@/lib/harnessRows";
 
 // The harness catalog, derived from the shared native-agent registry so this
 // list stays in step with the rest of the app; descriptions come from the Settings
@@ -155,7 +152,6 @@ export const SettingsHarnessesSection = () => {
   );
   const selectedHost =
     onlineHosts.find((h) => h.host_id === selectedHostId) ?? onlineHosts[0] ?? null;
-
   useRefreshHarnessAccounts(
     selectedHost?.host_id ?? null,
     canSetup && selectedHost?.harness_accounts_supported === true,
@@ -701,14 +697,11 @@ function HarnessCard({
       </p>
     </>
   );
-  // A version footer has buttons, which can't sit inside the card's link; an ACP card has no
-  // description to show.
   if (version || entry.kind === "acp") {
     return (
       <Rows.HarnessCardFrame
         entry={entry}
         host={host}
-        card={card}
         version={version}
         opensDetail={opensDetail}
         ready={status.ready}
@@ -778,7 +771,7 @@ function HarnessDetail({
   const mode = harnessFixMode(status.reason);
   const canFix = canSetup && !!host && !host.sandbox_provider;
   const details = Details.useDetails(entry, host, status, canFix, canSetup, credentialProblem);
-  const { acp, startup, missingExecutable } = details;
+  const { acp, missingExecutable } = details;
   const gateway = host?.gateway_inference?.[entry.harness] === true;
   const account = host?.harness_accounts?.[harnessAccountKey(entry.harness)];
   const presentedCredential = canSetup
@@ -797,11 +790,11 @@ function HarnessDetail({
         }
       : (details.forkCopy ?? presentedCredential);
   const { detail, credential: credentialEntry } = harnessRowEntries(entry);
-  const credentialAction = (name?: HarnessCredentialActionName | "signInSteps") => ({
+  const credentialAction = (name?: HarnessCredentialActionName) => ({
     label:
       name === undefined
         ? credentialEntry.parts.credentialAction
-        : credentialEntry.nameAlternatives.credentialAction[name]!,
+        : credentialEntry.nameAlternatives.credentialAction[name],
     control: settingsControlProps(
       credentialEntry,
       "credentialAction",
@@ -876,10 +869,7 @@ function HarnessDetail({
                   onClick: () => onFix(mode, "credentialAction"),
                 }
               : credentialProblem && canFix
-                ? {
-                    ...credentialAction(acp ? "signInSteps" : undefined),
-                    onClick: () => onFix(mode, "credentialAction"),
-                  }
+                ? { ...credentialAction(), onClick: () => onFix(mode, "credentialAction") }
                 : undefined
         }
       />
@@ -931,13 +921,7 @@ function HarnessDetail({
     return (
       <SettingsItem entry={detail}>
         {header}
-        <Details.AcpDetailTabs
-          host={host}
-          harness={entry.harness}
-          defaultTab={status.ready ? "mcps" : "settings"}
-          mcpCount={startup?.session_mcp_servers?.length}
-          settings={settings}
-        />
+        <Details.AcpDetailTabs host={host} entry={entry} status={status} settings={settings} />
       </SettingsItem>
     );
   }
@@ -1090,15 +1074,7 @@ function ReadyNotice({
   );
 }
 
-function StartupSettings({
-  host,
-  harness,
-  acp = false,
-}: {
-  host: Host;
-  harness: string;
-  acp?: boolean;
-}) {
+function StartupSettings({ host, harness, acp }: { host: Host; harness: string; acp?: boolean }) {
   const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
   const { update, missingClass, hiddenArgs } = Details.startupPresentation(host.name, acp, data);
   if (error instanceof ApiError && error.status === 404) return null;
