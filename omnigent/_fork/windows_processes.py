@@ -29,7 +29,7 @@ def _handle_remove_worktree(original: Any, module: Any) -> Any:
 
 def _owned_popen(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
-        return original
+        return passthrough(original)
     from omnigent.host import windows_owned_process
 
     return windows_owned_process.OwnedPopen
@@ -238,9 +238,9 @@ for _module, _attr, _factory, _fingerprint, _why in (
     ),
     (
         _WORKSPACE_RUNNER,
-        "_Popen",
+        "_start_child",
         _owned_popen,
-        None,
+        "feefd48a88197047",
         "start each search and Git child with overlapped pipes in a kill-on-close job",
     ),
     (

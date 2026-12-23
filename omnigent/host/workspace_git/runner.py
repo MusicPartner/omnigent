@@ -27,7 +27,7 @@ import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 # Git children running at once for the whole host, and for one repository.
 _HOST_CONCURRENCY = 4
@@ -443,8 +443,9 @@ async def _exit_of(pid: int) -> None:
     raise failure
 
 
-# Starts each child; the fork starts it in a kill-on-close job on Windows.
-_Popen = subprocess.Popen
+def _start_child(argv: Sequence[str], **options: Any) -> subprocess.Popen[bytes]:
+    """Start a child (the fork starts it in a kill-on-close job on Windows)."""
+    return subprocess.Popen(argv, **options)
 
 
 def _kill_group(pid: int) -> None:
@@ -529,7 +530,7 @@ async def start_owned_process(
     :param limit: The output stream's line-length limit, for ``readline``.
     :raises OSError: When the program can't start.
     """
-    process = _Popen(
+    process = _start_child(
         argv,
         cwd=cwd,
         env=env,
