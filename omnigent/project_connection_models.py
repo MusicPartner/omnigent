@@ -27,6 +27,20 @@ from omnigent.project_connections import (
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
 
+NO_CONNECTION_MODELS = (
+    "This project's connection offers no models for this harness: the gateway lists none "
+    "and none are saved. Add them under Settings > Model connections."
+)
+
+
+class _NoModels(list[dict[str, Any]]):
+    """No picker rows, because an enforced connection offers none."""
+
+
+def no_models_reason(options: Sequence[Mapping[str, Any]]) -> str | None:
+    """Why a project's connection left the picker empty, or ``None``."""
+    return NO_CONNECTION_MODELS if isinstance(options, _NoModels) else None
+
 
 def declared_models(connection: ProjectConnection) -> list[str]:
     """The model ids a connection lists, default first, without duplicates.
@@ -117,6 +131,16 @@ def project_model_options(
         declared = managed_model_ids(
             managed_connections, connection.connection_id, user_id=user_id, family=family or ""
         )
+        # An enforced connection never shows the host's catalog, whose names its gateway would
+        # get. A passthrough Claude or Codex keeps that catalog: it is the harness's own.
+        if not declared and connection.enforce:
+            managed = (
+                managed_connections.get(connection.connection_id, user_id=user_id)
+                if managed_connections is not None
+                else None
+            )
+            if family not in getattr(managed, "native_catalog_families", ()):
+                return _NoModels()
     else:
         declared = declared_models(connection)
     return restrict_model_options(options, declared)
