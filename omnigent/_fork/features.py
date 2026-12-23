@@ -6,6 +6,9 @@ fork-only feature, and must be removable without editing the others.
 the fork so a guard or a tool can read it without loading any topic module.
 
 ``infrastructure`` is the base every feature may import; edges to it need no ``depends``.
+It imports no feature itself. Two features that change the same upstream name each register
+their own patch layer, and a feature adds to a shared step by registering with it, so
+``depends`` holds only what a feature builds on.
 """
 
 from __future__ import annotations
@@ -104,7 +107,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/lib/windowsPathLinks*",
             "web/src/shell/hostPaths*",
         ),
-        depends=("policy_parity",),
+        depends=("policy_parity", "policy_rules", "upstream_fixes"),
     ),
     ForkFeature(
         id="copilot",
@@ -140,7 +143,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/shell/CopilotPermissionPickers.tsx",
             "web/src/shell/useCopilotPermission*",
         ),
-        depends=("policy_parity",),
+        depends=("policy_parity", "host_discovery", "windows"),
     ),
     ForkFeature(
         id="policy_parity",

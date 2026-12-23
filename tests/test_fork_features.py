@@ -5,9 +5,11 @@ from __future__ import annotations
 import ast
 import collections
 import graphlib
+import json
 import os
 import re
-import warnings
+import subprocess
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -183,52 +185,91 @@ def test_imported_names_resolve_relative_imports(tmp_path: Path, monkeypatch) ->
 
 
 @cache
-def _undeclared_edges() -> dict[tuple[str, str], list[tuple[str, str]]]:
-    paths = {
-        path.removesuffix(".py").replace("/", ".").removesuffix(".__init__"): path
+def _owned_modules() -> dict[str, str]:
+    """Each fork module's owner, by dotted name."""
+    return {
+        path.removesuffix(".py").replace("/", ".").removesuffix(".__init__"): _owners(path)[0]
         for path in _repo_files()
         if path.endswith(".py") and path.startswith("omnigent/") and len(_owners(path)) == 1
     }
-    owned = {module: _owners(path)[0] for module, path in paths.items()}
-    imports = {module: _imported_names(path) for module, path in paths.items()}
-    depends = {feature.id: feature.depends for feature in FEATURES}
-    return _cross_feature_edges(owned, imports, depends)
 
 
-def test_central_settings_framework_imports_only_the_windows_file_helper() -> None:
-    """Features register their settings with the framework; it imports none of them.
-
-    The state file's retry on a Windows sharing violation is the one recorded exception.
-    """
-    imported = {target for (source, target) in _undeclared_edges() if source == "central_settings"}
-    assert imported <= {"windows"}
-
-
-def test_policy_parity_imports_nothing_of_the_copilot_harness() -> None:
-    """The Copilot harness builds on the shared policy gate, never the other way round."""
-    assert ("policy_parity", "copilot") not in _undeclared_edges()
+@cache
+def _import_edges() -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """Every import between features, lazy and type-checking ones included."""
+    owned = _owned_modules()
+    imports = {}
+    for module in owned:
+        path = module.replace(".", "/")
+        path += ".py" if (_ROOT / f"{path}.py").is_file() else "/__init__.py"
+        imports[module] = _imported_names(path)
+    return _cross_feature_edges(owned, imports, {feature.id: () for feature in FEATURES})
 
 
-def test_secret_handling_imports_only_its_declared_dependencies() -> None:
-    """The fail-closed checks compose no other feature's wrapper."""
-    assert [target for source, target in _undeclared_edges() if source == "secrets"] == []
-
-
-def test_claude_usage_is_its_own_feature_with_declared_dependencies() -> None:
-    """Its two settings register with the central settings framework."""
-    assert _owners("omnigent/_fork/claude_usage.py") == ("claude_usage",)
-    assert [target for source, target in _undeclared_edges() if source == "claude_usage"] == []
-
-
-def test_report_undeclared_cross_feature_imports() -> None:
-    """Report only; each feature's edges become blocking once its dependencies are declared."""
-    edges = _undeclared_edges()
-    if not edges:
-        return
-    summary = "\n".join(
-        f"  {source} -> {target}: {len(found)} (e.g. {found[0][0]} imports {found[0][1]})"
-        for (source, target), found in edges.items()
+def test_features_import_exactly_what_they_declare() -> None:
+    """With the acyclic ``depends`` this also means that no two features import each other."""
+    declared = {(feature.id, name) for feature in FEATURES for name in feature.depends}
+    undeclared = {pair: found for pair, found in _import_edges().items() if pair not in declared}
+    assert undeclared == {}, (
+        "a feature imports one it does not declare; register with the shared step or add a "
+        "patch layer, or declare the dependency when it is one-way"
     )
-    message = f"undeclared cross-feature imports, {len(edges)} feature pairs:\n{summary}"
-    print(message)
-    warnings.warn(message, stacklevel=1)
+    assert declared - _import_edges().keys() == set(), "declared but never imported"
+
+
+def test_the_base_and_the_settings_framework_import_no_feature() -> None:
+    """Features register with them, so either can be proposed upstream on its own."""
+    depends = {feature.id: feature.depends for feature in FEATURES}
+    assert depends[_BASE_FEATURE] == depends["central_settings"] == ()
+
+
+# ``import omnigent`` loads every topic, so the package is a bare stand-in here.
+_LOAD_TOPICS = """
+import json, sys, types
+
+package = types.ModuleType("omnigent")
+package.__path__ = ["omnigent"]
+sys.modules["omnigent"] = package
+wanted = json.load(sys.stdin)
+
+
+class Absent:
+    def find_spec(self, name, path=None, target=None):
+        if name in wanted["absent"]:
+            raise ImportError(f"{name} belongs to a feature that is not declared")
+
+
+sys.meta_path.insert(0, Absent())
+from omnigent._fork import patches
+
+patches._TOPICS = wanted["topics"]
+patches._load_topics()
+print(len(patches.PATCHES))
+"""
+
+
+@pytest.mark.parametrize("feature", FEATURES, ids=lambda feature: feature.id)
+def test_a_feature_loads_with_only_its_declared_dependencies(feature: ForkFeature) -> None:
+    by_id = {each.id: each for each in FEATURES}
+    present = {_BASE_FEATURE}
+    pending = [feature.id]
+    while pending:
+        name = pending.pop()
+        present.add(name)
+        pending += by_id[name].depends
+    topics = {topic for name in present for topic in by_id[name].topics}
+    wanted = {
+        "topics": [topic for topic in patches._TOPICS if topic in topics],
+        "absent": [module for module, owner in _owned_modules().items() if owner not in present],
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", _LOAD_TOPICS],
+        input=json.dumps(wanted),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        cwd=_ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert int(result.stdout) > 0
