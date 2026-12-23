@@ -284,6 +284,7 @@ async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settin
         return DeliveredConnection(connection_id, _GATEWAY, "key-1", _MODELS)
 
     monkeypatch.setattr(project_connection_native, "fetch_managed_connection", fetch)
+    monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example")
     catalog = AsyncMock(return_value=[{"id": "another-model"}])
     monkeypatch.setattr(claude_main, "claude_launch_catalog", catalog)
     host_gateway = claude_main._provider_config_for_native_claude(
