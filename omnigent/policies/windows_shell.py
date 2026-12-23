@@ -17,7 +17,13 @@ import re
 import shlex
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+from omnigent.policies.windows_shell_text import (
+    RISKY_METHOD,
+    closing_bracket,
+    exact_powershell,
+)
 
 # Tools that run a shell command; a superset of the upstream SHELL_TOOLS on Windows.
 WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
@@ -56,6 +62,10 @@ _PREFIX_VALUE_OPTIONS = {
 }
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _POWERSHELL_HOSTS = frozenset({"powershell", "pwsh"})
+# A shell that may run a string of the text it is named in.
+_OTHER_SHELL = re.compile(
+    rf"\b(?:{'|'.join(sorted({'cmd', 'wsl'} | _POWERSHELL_HOSTS | _SHELL_INTERPRETERS))})\b", re.I
+)
 _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
 _GIT_PATH_OPTIONS = frozenset({"-C", "--git-dir", "--work-tree"})
 
@@ -105,17 +115,11 @@ _TEXT_HAZARDS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         # PowerShell method calls on a variable or a ``(...)`` expression that delete, move,
         # stop or run something.
-        re.compile(
-            r"(?:\$[\w:]+|\))(?:\.\w+)*\.(?:delete\w*|moveto|kill|start|invoke\w*"
-            r"|setaccesscontrol|encrypt|decrypt)\s*\(",
-            re.I,
-        ),
+        re.compile(rf"(?:\$[\w:]+|\))(?:\.\w+)*\.{RISKY_METHOD}\s*\(", re.I),
         "{match}() cannot be checked",
     ),
 )
-_RISKY_METHOD = re.compile(
-    r"^(?:delete\w*|moveto|kill|start|invoke\w*|setaccesscontrol|encrypt|decrypt)$", re.I
-)
+_RISKY_METHOD = re.compile(rf"^{RISKY_METHOD}$", re.I)
 _FOREACH_VERBS = frozenset({"%", "foreach-object", "foreach"})
 _ALIAS_VERBS = frozenset({"set-alias", "sal", "new-alias", "nal"})
 _ALIAS_SWITCHES = ("force", "passthru", "whatif", "confirm")
@@ -310,6 +314,8 @@ class ShellAnalysis:
     keep_drive: bool = False
     # Variables the command itself set to a literal, e.g. ``R="D:/repo"`` then ``"$R/x.exe"``.
     literals: dict[str, str] = field(default_factory=dict)
+    # Whether PowerShell text is read as :func:`exact_powershell` spells it; ``None``: both ways.
+    exact: bool | None = None
 
 
 def analyze_command(
@@ -557,7 +563,7 @@ def _split_with_pipes(
             if char == quote:
                 quote = None
             elif quote == '"' and single_quotes and char == "$" and following == "(":
-                end = _closing_bracket(text, index + 1)
+                end = closing_bracket(text, index + 1)
                 if embedded is not None:
                     embedded.append(text[index + 2 : end])
                 word.append(text[index : end + 1])
@@ -655,19 +661,6 @@ def _split_with_pipes(
     return statements
 
 
-def _closing_bracket(text: str, start: int) -> int:
-    """Return the index of the ``)`` closing the ``(`` at *start*, or the text's last index."""
-    depth = 0
-    for index in range(start, len(text)):
-        if text[index] == "(":
-            depth += 1
-        elif text[index] == ")":
-            depth -= 1
-            if depth == 0:
-                return index
-    return len(text) - 1
-
-
 def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
     """Collect single top-level literal assignments and mask their non-command RHS."""
     literals: _PowerShellLiterals = {}
@@ -735,6 +728,36 @@ def _analyze_text(
     if depth > _MAX_NESTING:
         analysis.unanalysable.append("the command nests shells too deeply")
         return
+    if escape != _POWERSHELL_ESCAPE or not emit_all or analysis.exact is False:
+        _read_text(text, escape, analysis, depth, emit_all)
+        return
+    exact, doubts = exact_powershell(
+        normalize_punctuation(text), unescape=_OTHER_SHELL.search(text) is not None
+    )
+    if analysis.exact:
+        _read_text(exact, escape, analysis, depth, emit_all)
+    else:
+        found = []
+        for spelling, is_exact in ((exact, True), (text, False)):  # the stricter one counts
+            reading = replace(
+                analysis, commands=[], unanalysable=[], disk_destruction=[], exact=is_exact
+            )
+            _read_text(spelling, escape, reading, depth, emit_all)
+            results = (reading.commands, reading.unanalysable, reading.disk_destruction)
+            if results not in found:
+                found.append(results)
+        for commands, unanalysable, disk_destruction in found:
+            analysis.commands.extend(commands)
+            analysis.unanalysable.extend(unanalysable)
+            analysis.disk_destruction.extend(disk_destruction)
+    for doubt in doubts:  # ``$f.Delete()`` is already reported with its receiver
+        if not any(reason.endswith(doubt) for reason in analysis.unanalysable):
+            analysis.unanalysable.append(doubt)
+
+
+def _read_text(
+    text: str, escape: str, analysis: ShellAnalysis, depth: int, emit_all: bool
+) -> None:
     forms = _PS_UNCERTAIN.search(text) is None
     if escape == _POWERSHELL_ESCAPE:
         text = normalize_punctuation(text)
