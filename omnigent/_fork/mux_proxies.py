@@ -36,7 +36,7 @@ MUX_PROXIED_MODULES: tuple[tuple[str, ProxiedLibrary], ...] = (
     ),
     *(
         (f"{_HARNESSES}.{name}_native.bridge", "subprocess")
-        for name in ("antigravity", "cursor", "devin", "goose", "kimi", "kiro", "qwen")
+        for name in ("antigravity", "cursor", "devin", "goose", "hermes", "kimi", "kiro", "qwen")
     ),
     (f"{_HARNESSES}.antigravity_native.rpc", "subprocess"),
     (f"{_HARNESSES}.codex_native.process_registry", "subprocess"),

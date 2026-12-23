@@ -110,7 +110,7 @@ _LEAF_LIMITS = {
     "harnesses/claude_native/status.py": 1,
     "harnesses/codex_native/app_server.py": 2,
     "harnesses/codex_native/main.py": 1,
-    "harnesses/hermes_native/bridge.py": 2,
+    "harnesses/hermes_native/bridge.py": 1,
     "harnesses/kimi_native/credentials.py": 1,
     "harnesses/opencode_native/main.py": 1,
     "host/connect.py": 1,
