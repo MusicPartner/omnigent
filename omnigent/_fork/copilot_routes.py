@@ -170,7 +170,6 @@ def wrap_acp_run_turn(
             pick = (config.model if config else None) or agent.default_model or agent.model
             model = route_model(route, pick)
             setattr(self, _WANTED_MODEL_ATTR, model)
-            self._managed_provider = route  # as on the Copilot SDK executor; its launches carry it
             proc = getattr(self, "_proc", None)
             running = proc is not None and proc.returncode is None
             if running and getattr(self, _SPAWNED_MODEL_ATTR, model) != model:
