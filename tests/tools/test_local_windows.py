@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -195,3 +197,28 @@ def test_local_tool_transport_preserves_platform_and_wrapper_selection(
     monkeypatch.setattr(tool, "_invoke_stdout", lambda *args, **kwargs: "stdout")
     monkeypatch.setattr(tool, "_invoke_subprocess", lambda *args, **kwargs: "fd3")
     assert tool.invoke(json.dumps({"value": "synthetic"}), tool_ctx) == expected
+
+
+def _run_runner_with_request(tool_path: Path, tool_name: str, arguments: dict) -> dict:
+    """The stdout-framed form of the helper in ``test_local.py``, which reads fd 3.
+
+    ``tests/_fork_platform_markers.py`` puts this one in its place on Windows.
+    """
+    runner = Path(__file__).parent.parent.parent / "omnigent" / "tools" / "_runner.py"
+    request = json.dumps(
+        {"module_path": str(tool_path), "tool_name": tool_name, "arguments": arguments}
+    ).encode()
+    completed = subprocess.run(
+        [sys.executable, str(runner)],
+        input=request,
+        capture_output=True,
+        env={**os.environ, "_AP_RESPONSE_MODE": "stdout"},
+        timeout=10,
+    )
+    records = [
+        line.removeprefix(b"__AP_RESPONSE__:")
+        for line in completed.stdout.splitlines()
+        if line.startswith(b"__AP_RESPONSE__:")
+    ]
+    assert len(records) == 1, (completed.stdout, completed.stderr)
+    return json.loads(records[0])
