@@ -41,8 +41,7 @@ const connectingHosts = new Map();
  * during a connect can't orphan the child. Entries self-remove on exit.
  */
 const spawnedHostChildren = new Set();
-const spawnedHostCommands = new WeakMap();
-const stoppingChildren = new WeakMap();
+const windowsStops = windowsHostShutdown.ownedHostStops();
 
 /** { url, port, pid } when this app started the local server; null otherwise. */
 let ownedLocalServer = null;
@@ -156,7 +155,7 @@ function spawnHostChild(cliCommand, serverUrl) {
     // Track from the instant it exists so `shutdown` can kill it even while the
     // connect is still in flight (not yet in hostChildren). Self-removes on exit.
     spawnedHostChildren.add(child);
-    spawnedHostCommands.set(child, { command: cliCommand, createdBeforeMs: Date.now() + 1 });
+    windowsStops.track(child, cliCommand);
     child.once("exit", () => spawnedHostChildren.delete(child));
     child.once("error", () => {
       if (!Number.isInteger(child.pid)) spawnedHostChildren.delete(child);
@@ -471,22 +470,7 @@ async function restartHost(cliCommand, serverUrl) {
  * @returns {Promise<void>}
  */
 function stopChild(child) {
-  if (process.platform === "win32") {
-    if (!child) return Promise.resolve();
-    const pending = stoppingChildren.get(child);
-    if (pending) return pending;
-    const owned = spawnedHostCommands.get(child);
-    const stopping = windowsHostShutdown.stopOwnedHost(
-      child,
-      owned?.command,
-      owned?.createdBeforeMs,
-    );
-    stoppingChildren.set(child, stopping);
-    // A rejected stop must not be replayed to every later caller.
-    const forget = () => stoppingChildren.delete(child);
-    stopping.then(forget, forget);
-    return stopping;
-  }
+  if (process.platform === "win32") return windowsStops.stop(child);
   return new Promise((resolve) => {
     if (!child || child.exitCode !== null) {
       resolve();

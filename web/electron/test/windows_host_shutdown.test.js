@@ -6,6 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
 const cli = require("../src/omnigent_cli");
+const { ownedHostStops } = require("../src/windows_host_shutdown");
 
 function helperFixture(execute, { shortTimeout = false } = {}) {
   const calls = [];
@@ -41,6 +42,24 @@ function helperFixture(execute, { shortTimeout = false } = {}) {
   );
   return { child, calls, errors, stop: module.exports.stopOwnedHost };
 }
+
+it("shares one stop per tracked child and never replays a finished one", async () => {
+  const calls = [];
+  const stops = ownedHostStops((child, command, createdBeforeMs) => {
+    calls.push({ child, command, createdBeforeMs });
+    return calls.length === 1 ? Promise.reject(new Error("did not exit")) : Promise.resolve();
+  });
+  const child = {};
+  stops.track(child, "omnigent");
+  const first = stops.stop(child);
+  assert.equal(stops.stop(child), first);
+  await assert.rejects(first, /did not exit/);
+  await stops.stop(child);
+  await stops.stop(null);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].command, "omnigent");
+  assert.ok(Number.isInteger(calls[0].createdBeforeMs));
+});
 
 it("invokes native shutdown without a shell using the original CLI descriptor", async () => {
   const fixture = helperFixture((child, calls, executable, args, options, callback) => {
