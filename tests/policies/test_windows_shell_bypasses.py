@@ -1326,6 +1326,34 @@ def test_a_redirected_read_keeps_its_decision(tool: str, command: str) -> None:
     assert set(_decisions(command, tool).values()) == {"ALLOW"}
 
 
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize(
+    "options",
+    ["-euo pipefail -c", "-eo pipefail -lc", "-euO extglob -c", "-ceuo pipefail", "-c -e --"],
+)
+@pytest.mark.parametrize(
+    ("command", "policy"),
+    [
+        ("git push --force origin main", "push"),
+        ("git push --force origin main", "dangerous command"),
+        ("rm -rf /etc", "dangerous command"),
+        ("cd D:/other", "directory"),
+    ],
+)
+def test_an_option_name_does_not_hide_the_text_of_a_shell(
+    options: str, command: str, policy: str, tool: str
+) -> None:
+    assert _decisions(f"bash {options} '{command}'", tool)[policy] == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["bash -euo pipefail -c 'ls | head'", "bash -euo pipefail a.sh -c 'git push --force'"],
+)
+def test_a_shell_with_an_option_name_that_runs_no_dangerous_text_is_allowed(command: str) -> None:
+    assert _decisions(command, "Bash")["dangerous command"] == "ALLOW"
+
+
 def test_a_nested_shell_does_not_answer_for_a_shell_that_reads_its_input() -> None:
     command = 'a | cmd /c cmd //c "git push"\\ 2>&1'
     assert _decisions(command, "Bash")["directory"] == "ASK"

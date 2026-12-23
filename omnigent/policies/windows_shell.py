@@ -293,6 +293,8 @@ _CMD_FLAGS = re.compile(r"^(?:/[sqfpa](?::\w+)?)+$", re.I)
 _CMD_RUN_FLAG = re.compile(r"^//?[ckr]", re.I)
 _CD_GLUED = re.compile(r"^(?P<verb>cd|chdir)(?=\.\.|[\\/])", re.I)
 _SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
+# ``-euo``: the name of a shell option follows, as behind a bare ``-o``.
+_SHELL_NAMED_OPTION = re.compile(r"([-+])([A-Za-z]+)([oO])")
 _DRIVE_ARGUMENT = re.compile(r"^[A-Za-z]:")
 _DRIVE_SWITCH = re.compile(r"^[A-Za-z]:$")
 
@@ -1772,15 +1774,20 @@ def _map_shell_interpreter(
     # Local import: the upstream module is patched by this fork's registry.
     from omnigent.policies.builtins.orchestration import _interpreter_command_string
 
-    parsed = _interpreter_command_string([name, *arguments])
+    split: list[str] = []
+    for argument in arguments:
+        named = _SHELL_NAMED_OPTION.fullmatch(argument)
+        split += [named[1] + named[2], named[1] + named[3]] if named else [argument]
+    parsed = _interpreter_command_string([name, *split])
     body, syntax_only = parsed if parsed is not None else (None, False)
     if body is not None and not syntax_only:  # else a script operand or ``-n``: nothing runs
         for index, token in enumerate(arguments[:-1]):
             if _SHELL_C_FLAG.fullmatch(token):
-                inner = arguments[index + 1 : index + 2]
-                for text in _command_texts(inner, "sh", analysis, depth, literals):
-                    _add_variable_arguments(text, analysis)
-                    _emit_posix_command(text, analysis, depth + 1)
+                # Options may stand between ``-c`` and its text.
+                for inner in dict.fromkeys((arguments[index + 1], body)):
+                    for text in _command_texts([inner], "sh", analysis, depth, literals):
+                        _add_variable_arguments(text, analysis)
+                        _emit_posix_command(text, analysis, depth + 1)
                 return
     analysis.commands.append(shlex.join([name, *arguments]))
 
