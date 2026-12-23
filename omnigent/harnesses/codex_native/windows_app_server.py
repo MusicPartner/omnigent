@@ -9,10 +9,11 @@ import os
 import shlex
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from omnigent.inner.codex_windows import native_codex_windows_sandbox
-from omnigent.inner.codex_windows_env import codex_hook_command_line, windows_hook_command
+from omnigent.inner.codex_windows_env import codex_hook_command_line
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 
@@ -52,22 +53,28 @@ def _wrap_diagnostic_env(original: Callable[..., Any]) -> Callable[..., Any]:
     return codex_app_server_diagnostic_env
 
 
-def _wrap_policy_hook_command(module: Any, original: Callable[..., str]) -> Callable[..., str]:
-    @functools.wraps(original)
-    def _codex_policy_hook_command(
-        bridge_dir: Path, python_executable: str | None, *args: Any, **kwargs: Any
-    ) -> str:
-        windows_command = windows_hook_command(
-            python_executable or module.sys.executable,
-            WINDOWS_POLICY_HOOK_MODULE,
-            "evaluate-policy",
-            bridge_dir,
-        )
-        if windows_command is not None:
-            return windows_command
-        return original(bridge_dir, python_executable, *args, **kwargs)
+def _wrap_policy_allow_cache(module: Any, original: Any) -> SimpleNamespace:
+    """
+    Stand in for ``app_server``'s ``policy_allow_cache`` so Windows only re-quotes the hook.
 
-    return _codex_policy_hook_command
+    ``_codex_policy_hook_command`` hands its ``shlex``-joined argv to
+    ``guarded_hook_command``, the module's one use there. That POSIX guard answers from
+    an open allow window without starting Python. It is a shortcut, not a check: without
+    it every event asks the server, so Windows runs the hook directly.
+    """
+
+    def guarded_hook_command(bridge_dir: Path, command: str) -> str:
+        if not native_shell.IS_WINDOWS:
+            return original.guarded_hook_command(bridge_dir, command)
+        python, *arguments = shlex.split(command)
+        arguments = [
+            WINDOWS_POLICY_HOOK_MODULE if item == module._POLICY_HOOK_MODULE else item
+            for item in arguments
+        ]
+        # ``-I`` ignores PYTHONUTF8; ``-X utf8`` keeps non-ASCII tool input intact.
+        return codex_hook_command_line([python, "-X", "utf8", *arguments])
+
+    return SimpleNamespace(guarded_hook_command=guarded_hook_command)
 
 
 def _wrap_route_turn_hook(

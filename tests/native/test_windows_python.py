@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent.harnesses.codex_native import app_server
 from omnigent.inner import codex_windows_env
 from omnigent.native import shell as native_shell
 from omnigent.native import windows_tool_observer
@@ -62,11 +63,11 @@ def test_the_windows_policy_hook_command_runs_pythonw(
     monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
     python = _interpreters(tmp_path, "python.exe", "pythonw.exe")
 
-    command = codex_windows_env.windows_hook_command(
+    command = app_server._codex_policy_hook_command(tmp_path, str(python))
+
+    assert command == codex_windows_env.windows_hook_command(
         str(python), _MODULE, "evaluate-policy", tmp_path
     )
-
-    assert command is not None
     assert "pythonw.exe -X utf8 -I -m " in command
     assert "python.exe" not in command
 
