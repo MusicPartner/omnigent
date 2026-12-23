@@ -49,6 +49,12 @@ _CMD = re.compile(
 )
 
 
+class Statement(list[str]):
+    """The words of one statement."""
+
+    piped = False  # it reads the output of a ``|``
+
+
 @dataclass
 class _Frame:
     """The statement being read, one per open ``$(``, backtick or ``(``."""
@@ -62,17 +68,22 @@ class _Frame:
     target: bool = False  # the next word is the target of a redirection
     leading: bool = True  # a keyword may stand here
     cases: int = 0  # open ``case`` commands, whose patterns end in ``)``
+    piped: bool = False  # the next statement reads the output of a ``|``
+    inner: bool = False  # inside a substitution
 
 
-def bash_statements(text: str) -> list[list[str]]:
+def bash_statements(text: str, embedded: list[str] | None = None) -> list[Statement]:
     """Return the words of every statement in Bash *text*, also of those in a substitution.
 
     Redirections with their targets, comments, here-document bodies and the reserved words
     before a command are left out. Quotes are removed; variables stay as they are written.
+
+    :param embedded: Receives the text of each outermost substitution but a quoted ``$(...)``,
+        which :mod:`omnigent.policies.windows_shell` finds itself.
     """
     from omnigent.policies.builtins._shell import HEREDOC_DELIMITER
 
-    statements: list[list[str]] = []
+    statements: list[Statement] = []
     frame = _Frame()
     outer: list[_Frame] = []
     heredocs: list[Heredoc] = []
@@ -84,7 +95,10 @@ def bash_statements(text: str) -> list[list[str]]:
 
     def end_statement() -> None:
         if frame.words:
-            statements.append(frame.words)
+            statement = Statement(frame.words)
+            statement.piped = frame.piped
+            statements.append(statement)
+            frame.piped = False
         frame.words, frame.target, frame.leading = [], False, True
 
     def end_word() -> None:
@@ -109,6 +123,13 @@ def bash_statements(text: str) -> list[list[str]]:
         closed, frame = frame, outer.pop()
         if closed.opened != "(":  # the raw text, unless every level would repeat it
             add(text[closed.start : end] if len(outer) < _DEEPEST else "$(...)")
+            if embedded is not None and not frame.inner:
+                if closed.opened != "$(" or not frame.double:
+                    embedded.append(
+                        text[closed.start + len(closed.opened) : end].removesuffix(
+                            "`" if closed.opened == "`" else ")"
+                        )
+                    )
 
     index = 0
     while index < len(text):
@@ -124,7 +145,10 @@ def bash_statements(text: str) -> list[list[str]]:
                 end_word()
                 end_statement()
             outer.append(frame)
-            frame = _Frame(opened=token[0], start=start)
+            piped, inner = frame.piped, frame.inner
+            frame = _Frame(opened=token[0], start=start, piped=piped, inner=inner)
+            if kind != "group":
+                frame.piped, frame.inner = False, True
         elif kind == "double":
             frame.double = not frame.double
             frame.quoted = True
@@ -160,6 +184,8 @@ def bash_statements(text: str) -> list[list[str]]:
                 end_substitution(index)
                 continue
             end_statement()
+            if token[0] == "|":
+                frame.piped = "|" not in (text[start - 1 : start], text[index : index + 1])
             if token[0] == "\n" and heredocs and not unclosed:
                 skipped = skip_heredoc_bodies(text, index, heredocs)
                 heredocs = []

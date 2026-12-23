@@ -427,6 +427,87 @@ def test_a_powershell_variable_in_an_argument_is_judged(command: str, expected: 
     assert _decisions(command)["push"] == expected
 
 
+@pytest.mark.parametrize(
+    "form",
+    [
+        "out=$({})",
+        "echo $({})",
+        "echo a$({} 2>&1)b",
+        "echo `{}`",
+        'echo "`{}`"',
+        "cat <({})",
+        "for a in 1; do x=$({}); done",
+        "x=$(echo $({}))",
+        "(x=$({}))",
+        "x=$(({}) )",
+    ],
+)
+def test_a_substitution_does_not_hide_a_command(form: str) -> None:
+    decisions = _decisions(form.format("git push --force origin main"), "Bash")
+    assert decisions["dangerous command"] == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "out=$(git status)",
+        "n=$((n + 1))",
+        "x=$(ls | wc -l)",
+        "for f in $(git ls-files); do x; done",
+    ],
+)
+def test_a_read_only_substitution_is_not_dangerous(command: str) -> None:
+    assert _decisions(command, "Bash")["dangerous command"] == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    "receiver",
+    [
+        "bash",
+        "sh",
+        "sudo bash",
+        "A=b /bin/bash -eu",
+        "bash -euo pipefail",
+        "bash -",
+        "bash /dev/stdin a",
+        "bash -s -- a",
+        "bash --norc 2>&1 | tail",
+        "tee x | sh > out.txt",
+        "{ bash; }",
+        "(bash)",
+        "pwsh 2>&1",
+        "sudo cmd",
+    ],
+)
+def test_text_sent_to_a_shell_asks(receiver: str) -> None:
+    decisions = _decisions(f"cat a.txt | {receiver}", "Bash")
+    assert set(decisions.values()) == {"ASK"}
+
+
+@pytest.mark.parametrize("receiver", ["bash", "sh", "bash 2>&1", "& bash -x"])
+def test_text_sent_to_a_shell_from_powershell_asks(receiver: str) -> None:
+    decisions = _decisions(f"'a' | {receiver}", "PowerShell")
+    assert set(decisions.values()) == {"ASK"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "yes | bash install.sh",
+        "yes | bash -x install.sh 2>&1",
+        "yes | bash -o pipefail install.sh",
+        "bash -s -- a < install.sh",
+        "yes || bash",
+        "cat a.txt | bash -n",
+        "cat a.txt | bash -c 'wc -l'",
+        "cat a.txt | bash --version",
+        "echo bash | cat",
+    ],
+)
+def test_a_shell_that_does_not_run_its_input_is_not_dangerous(command: str) -> None:
+    assert _decisions(command, "Bash")["dangerous command"] == "ALLOW"
+
+
 _CMD_PREFIXES = [
     "",
     "@",
