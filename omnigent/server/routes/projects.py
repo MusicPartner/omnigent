@@ -23,14 +23,13 @@ from fastapi import APIRouter, Query, Request
 
 from omnigent._fork.project_connection_routes import (
     plan_project_delete_sweep,
+    plan_project_patch_sweep,
     project_config_to_store,
-    sweep_patched_connections,
 )
 from omnigent.db.envelope import EnvelopeCipherUnavailableError, EnvelopeDecodeError
 from omnigent.entities import Project
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.factory.project_settings import factory_enabled, project_config_view
-from omnigent.project_connections import connections_enabled
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.server.routes._session_create_validation import (
@@ -224,9 +223,7 @@ def create_projects_router(
         """
         user_id = require_user(request, auth_provider)
         await _require_private_source(request, user_id)
-        config = await project_config_to_store(
-            request, project_store, project_id=None, user_id=user_id, config=body.config
-        )
+        body.config = await project_config_to_store(request, project_store, user_id, body.config)
         if body.factory_enabled:
             await _validate_factory_runtime(request, user_id, body.config)
         project = await asyncio.to_thread(
@@ -234,7 +231,7 @@ def create_projects_router(
             uuid.uuid4().hex,
             body.name,
             user_id,
-            config,
+            body.config,
         )
         # Push the change to the owner's other connected clients so their
         # sidebars pick up the new folder without a reload.
@@ -372,8 +369,8 @@ def create_projects_router(
         """
         user_id = require_user(request, auth_provider)
         await _require_private_source(request, user_id)
-        config = await project_config_to_store(
-            request, project_store, project_id=project_id, user_id=user_id, config=body.config
+        body.config = await project_config_to_store(
+            request, project_store, user_id, body.config, project_id
         )
         expected_runtime_config: dict[str, Any] | None = None
         if body.config is not None:
@@ -393,15 +390,13 @@ def create_projects_router(
                 ):
                     await _validate_factory_runtime(request, user_id, body.config)
                 expected_runtime_config = current.config
-        before = (
-            await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
-            if connections_enabled(request)
-            else None
+        sweep_sessions = await plan_project_patch_sweep(
+            request, conversation_store, project_store, project_id, user_id
         )
         update_kwargs: dict[str, Any] = {
             "user_id": user_id,
             "name": body.name,
-            "config": config,
+            "config": body.config,
         }
         if expected_runtime_config is not None:
             update_kwargs["expected_runtime_config"] = expected_runtime_config
@@ -414,16 +409,7 @@ def create_projects_router(
         announce_projects_changed(user_id)
         open_settings = _opens_settings(request, user_id)
         response = await asyncio.to_thread(_to_response_or_plain, project, open_settings)
-        await sweep_patched_connections(
-            request,
-            conversation_store=conversation_store,
-            project_store=project_store,
-            project_id=project_id,
-            old_config=before.config if before else None,
-            new_config=project.config,
-            response=response,
-        )
-        return response
+        return await sweep_sessions(project, response)
 
     @router.delete("/projects/{project_id}")
     async def delete_project(request: Request, project_id: str) -> dict[str, Any]:
@@ -464,11 +450,7 @@ def create_projects_router(
                             code=ErrorCode.CONFLICT,
                         )
             sweep_sessions = await plan_project_delete_sweep(
-                request,
-                conversation_store=conversation_store,
-                project_store=project_store,
-                project_id=project_id,
-                user_id=user_id,
+                request, conversation_store, project_store, project_id, user_id
             )
             deleted = await asyncio.to_thread(project_store.delete, project_id, user_id=user_id)
             if not deleted:
