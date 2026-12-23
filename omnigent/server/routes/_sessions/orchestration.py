@@ -16451,10 +16451,8 @@ async def _handle_mcp_tools_call(
                     credential_user,
                 ),
             )
-            from omnigent._fork.unattended import end_unwatched_card
-
             # Fork seam: a card shown because a person watched ends after the last one left.
-            end_unwatched_card(
+            unattended.end_unwatched_card(
                 conv, elicitation_id, conversation_store, agent_store, runner_router
             )
             # The client carries identifiers; reviewed arguments stay on the server.
