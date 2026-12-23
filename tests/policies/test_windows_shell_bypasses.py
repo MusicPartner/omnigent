@@ -111,6 +111,121 @@ def test_analyze_command_reads_hidden_commands(
     assert expected in analyze_command(command, powershell=powershell).commands
 
 
+def _strictest(command: str) -> str:
+    """The strictest PowerShell verdict of the push, directory and delete policies."""
+    event = _event("PowerShell", command)
+    verdicts = [
+        _result(github_policy(write_repos=[])(event)),
+        _result(block_working_dir_changes()(event)),
+        _result(_BLAST_DENY(event, {})),
+    ]
+    return max(verdicts, key=["ALLOW", "ASK", "DENY"].index)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gci | group Extension | Sort-Object @{e='Count';Descending=$true}",
+        "gci | Sort-Object @{e='Length';Descending=$true}, @{e='Name'}, Extension",
+        "gci | Sort-Object @{\n  e = 'Length' # size\n  Descending=$true\n}",
+        "gci | Select-Object Name,@{n='KB';e={$_.Length / 1KB}}",
+        "gci $(gl) | Sort-Object @{e='Length';Descending=$true}",
+        "gci | % { [pscustomobject]@{Name=$_.Name;Size=$_.Length} }",
+        "$h = [ordered]@{'a b'=$x;c=@{d='}';e=$true}}",
+        '$h = @{a=$x.Trim();b="Bearer $t"}',
+        "$h = @{a=(gci x)\nb=$true\nc=@('x','y');d=$x[0]}",
+        "$_.Substring(0,$_.Length)",
+        "$env:X.Substring(0,$n)",
+        "$_.Name.Substring(0,$_.Name.IndexOf('x'))",
+        "$_.Substring(0, [Math]::Min(250, $_.Length))",
+        "gc f.txt | % { $_.Trim().Substring(0,$n) }",
+        "Write-Output @{a=1} git push --force",  # only arguments
+    ],
+)
+def test_a_read_only_hashtable_or_nested_method_call_is_allowed(command: str) -> None:
+    assert _strictest(command) == "ALLOW"
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        # The value of an entry is a statement.
+        "$h = @{a=RUN}",
+        "$h = @{a=\nRUN}",
+        "$h = @{a=<# c #>RUN}",
+        "$h = @{'x=1'=RUN;b=$true}",
+        "$h = @{a=1\nb=RUN}",
+        "$h = @{a=$x=RUN}",
+        "$h = @{a=1 | RUN}",
+        "$h = @{a=@{b=RUN};c=$true}",
+        "[pscustomobject]@{a=$true;b=RUN}",
+        "$x.Foo(@{a=RUN})",
+        # Brackets, script blocks and strings, in a value and in a key.
+        "$h = @{a=(RUN);b=$true}",
+        "$h = @{a=$(RUN);b=$true}",
+        "$h = @{a=@(1,(RUN))}",
+        '$h = @{a="$(RUN)";b=$true}',
+        "$h = @{(RUN)=1}",
+        '$h = @{"$(RUN)"=$x}',
+        "gci | Sort-Object @{e={RUN};Descending=$true}",
+        "gci | Select-Object Name,@{n='x';e={RUN}}",
+        "gci | Select-Object Name,@{n=RUN}",
+        # Method arguments.
+        "$x.Foo(1,(RUN))",
+        "$x.Foo(1,{RUN})",
+        '$x.Foo(1,"$(RUN)")',
+        "$x.Foo($y.Bar($n,(RUN)))",
+        # What follows, also where a quoted, commented or missing bracket is not the end.
+        "$h = @{a='}';b=$true}; RUN",
+        "$h = @{a=1 # }\nb=$true}; RUN",
+        "$h = @{a=@'\n}\n'@;b=$true}; RUN",
+        "$h = @{a=1;b=$true; RUN",
+        "$h = @{a=1;b=$true}}; RUN",
+        "Write-Output @{a=1}\rRUN",
+        "$x.Foo($n,'a)'); RUN",
+        "$x.Foo($n\nRUN",
+        "x@{RUN}",
+        # ``rm =x`` looks like the next key, but the brackets before it are not what they seem.
+        "$h = @{a=1 |\nrm =x,C:\\Users -Recurse -Force}",
+        "$h = @{a=$x#{\n}\nrm =x,C:\\Users -Recurse -Force\n$y#}",
+        "$h = @{a=foo --% {\n}\nrm =x,C:\\Users -Recurse -Force\nfoo --% }",
+    ],
+)
+def test_a_command_in_or_after_a_hashtable_or_method_call_is_found(form: str) -> None:
+    assert _strictest(form.replace("RUN", "git push --force")) == "DENY"
+    assert _strictest(form.replace("RUN", "Remove-Item -Recurse -Force C:\\Users")) == "DENY"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "$h = @{a=& $x;b=1}",
+        "$h = @{a=. $x}",
+        "$h = @{a=gci x | Remove-Item}",
+        "$h = @{a=[Diagnostics.Process]::Start('c');b=1}",
+        "$h = @{a=$x.Delete();b=1}",
+        "$h = @{a=$sb.Invoke();b=1}",
+        "$h = @{a='function:cd';b=1}",
+        "$x.Foo(1,[IO.File]::Delete('f'))",
+        "$x.Foo(1,'function:cd')",
+        "$x.Foo(1,$y.Delete())",
+        "$x.Foo(1,$sb.Invoke())",
+        "$x.'Delete'(1,$n)",
+        "$x.Foo(1,$y.ForEach('Delete'))",
+        # No rule names ``$y[0].Delete()``; the question about its neighbour stays.
+        "$h = @{a=1;b=$true}; $y[0].Delete()",
+        # The hashtable may choose what the listing returns.
+        "gci x @{a=1} | Remove-Item",
+        "$h = @{a=1;b=$true",
+        "$h = @{a=1;b=$true;c=1",
+        "$h = @{a=@'\n}\n'@;b=$true}",
+        "$x.Foo(1,$n",
+    ],
+)
+def test_a_hashtable_or_method_call_that_hides_what_runs_asks(command: str) -> None:
+    assert _strictest(command) == "ASK"
+
+
 _CD_IN_WORK = block_working_dir_changes(allowed_dirs=["C:\\work"])
 
 

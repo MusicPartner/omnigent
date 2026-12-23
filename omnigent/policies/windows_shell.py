@@ -157,6 +157,14 @@ _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
 _PS_LITERAL_ARRAY = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*(?:,|\r?\n)\s*{_PS_QUOTED_LITERAL})*"
 # A git revision suffix such as the ``{u}`` of ``@{u}..HEAD`` or ``{1}`` of ``HEAD@{1}``.
 _GIT_REVISION_SUFFIX = re.compile(r"\{(?:u|upstream|push|-?\d+)\}")
+# A method called by its plain name on a variable; ``_TEXT_HAZARDS`` knows the risky names.
+# ``ForEach('Delete')`` calls the method it is given.
+_PS_PLAIN_METHOD = re.compile(r"\$[\w:]+(?:\.\w+(?:\$\(\.\.\.\))?)*\.(?!foreach\b)\w+", re.I)
+# A statement up to the ``{`` of the hashtable it starts with or assigns, e.g. ``$x = [a]@``.
+_PS_TABLE_STATEMENT = re.compile(r"(?:\$[\w:.]+ ?= ?)?(?:\[[\w.]+\])?@")
+# Spellings whose quotes, comments or line ends :func:`_split_with_pipes` may place elsewhere
+# than PowerShell: here-strings, glued comments, ``--%`` and a lone CR.
+_PS_UNCERTAIN = re.compile(r"@['\"]|[^\s;|&(){}]\#|--%|\r(?!\n)")
 _PS_LITERAL_ASSIGNMENT = re.compile(
     rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_ARRAY}\s*\)|{_PS_LITERAL_LIST})"
     r"(?=[ \t]*(?:[;\r\n}]|$)|[ \t]+#)"
@@ -379,6 +387,8 @@ class _Statement:
     :param level: How many argument subexpressions enclose it; a pipe feeds it the
         previous statement of the same level.
     :param only_string: It is one quoted string and nothing else.
+    :param entry_value: It is the value of a hashtable entry, e.g. ``git status`` in
+        ``@{a=git status}``.
     """
 
     tokens: list[str]
@@ -386,6 +396,7 @@ class _Statement:
     called: bool
     level: int
     only_string: bool
+    entry_value: bool
 
 
 @dataclass
@@ -398,6 +409,23 @@ class _Suspended:
     called: bool
 
 
+@dataclass
+class _Bracket:
+    """An open bracket in :func:`_split_with_pipes`.
+
+    :param closer: The character that closes it.
+    :param suspended: The statement it is an argument of; ``None`` for a grouping bracket.
+    :param method: It holds the arguments of a method.
+    :param entry: Where a hashtable's entry is: ``key``, ``value``, ``joined`` (after ``|`` or
+        ``&``) or ``rest``. Empty for other brackets.
+    """
+
+    closer: str
+    suspended: _Suspended | None = None
+    method: bool = False
+    entry: str = ""
+
+
 class _Splat(str):
     """An unquoted PowerShell ``@name`` argument."""
 
@@ -407,7 +435,12 @@ class _ComputedArgument(str):
 
 
 def _split_with_pipes(
-    text: str, *, escape: str, embedded: list[str] | None = None, powershell: bool = False
+    text: str,
+    *,
+    escape: str,
+    embedded: list[str] | None = None,
+    powershell: bool = False,
+    nested: bool = True,
 ) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
     and statements that follow a single ``&`` (PowerShell's call operator).
@@ -417,6 +450,14 @@ def _split_with_pipes(
     statements inside it are returned separately, one level deeper. So does the
     command after ``& (``: ``& (gcm git) push`` runs a computed command.
 
+    In PowerShell text a hashtable also stays in its statement, as ``@``. The value of each
+    entry, and each argument of ``$x.Method(a,b)``, is returned as a statement one level
+    deeper, so it is judged like the same text on its own.
+
+    :param nested: Read hashtables and method arguments that way. Text whose brackets or
+        quotes are uncertain is also read without it, which asks about more. So is text with
+        a call that no rule can name, e.g. ``$x[0].Delete()``: a question about its
+        neighbour may be the only one it gets.
     :param embedded: Receives the text of each ``$( ... )`` inside a double-quoted
         string, which PowerShell and POSIX shells run.
     """
@@ -431,8 +472,11 @@ def _split_with_pipes(
     in_braced_variable = False
     quote: str | None = None
     single_quotes = escape == _POWERSHELL_ESCAPE
-    # One entry per open ``(``: the paused statement, or ``None`` for a grouping bracket.
-    open_brackets: list[_Suspended | None] = []
+    nested = nested and powershell
+    in_strings: list[str] = []
+    unnamed_call = False
+    # Every open ``(``, and with ``nested`` every open ``{``.
+    open_brackets: list[_Bracket] = []
 
     def flush_word() -> None:
         nonlocal in_word, quoted_word, computed_word, only_string
@@ -451,36 +495,62 @@ def _split_with_pipes(
         nonlocal receives_pipe, called
         flush_word()
         if tokens:
-            level = sum(bracket is not None for bracket in open_brackets)
-            statements.append(_Statement(list(tokens), receives_pipe, called, level, only_string))
+            level = sum(bracket.suspended is not None for bracket in open_brackets)
+            entry = open_brackets[-1].entry if open_brackets else ""
+            statements.append(
+                _Statement(
+                    list(tokens), receives_pipe, called, level, only_string, entry == "value"
+                )
+            )
+            if entry:
+                open_brackets[-1].entry = "rest"
             tokens.clear()
             receives_pipe = False
             called = False
 
+    def open_argument(closer: str, *, method: bool = False, entry: str = "") -> None:
+        """Pause the statement while the bracket in its argument is split."""
+        nonlocal tokens, word, in_word, quoted_word, computed_word, receives_pipe, called
+        paused = _Suspended(tokens, word, receives_pipe, called)
+        open_brackets.append(_Bracket(closer, paused, method, entry))
+        tokens, word = [], []
+        in_word = receives_pipe = called = quoted_word = computed_word = False
+
     def close_bracket() -> None:
-        """Close the innermost ``(``, resuming its paused statement if it has one."""
+        """Close the innermost bracket, resuming its paused statement if it has one."""
         nonlocal tokens, word, in_word, computed_word, string_word, receives_pipe, called
         flush_statement()
-        suspended = open_brackets.pop()
+        bracket = open_brackets.pop()
+        suspended = bracket.suspended
         if suspended is None:
             return
         tokens, word = suspended.tokens, suspended.word
         receives_pipe, called = suspended.receives_pipe, suspended.called
-        word.append(_SUBEXPRESSION)
+        if bracket.closer == ")":  # a hashtable keeps its ``@``
+            word.append(_SUBEXPRESSION)
         in_word = computed_word = True
         string_word = False
+
+    def opens_hashtable() -> bool:
+        """Whether a ``{`` here belongs to the ``@`` before it; ``x@{`` is a script block."""
+        statement = " ".join([*tokens, "".join(word)])
+        return (
+            word == ["@"]
+            or word[-2:] == [",", "@"]
+            or _PS_TABLE_STATEMENT.fullmatch(statement) is not None
+        )
 
     index = 0
     while index < len(text):
         char = text[index]
         following = text[index + 1] if index + 1 < len(text) else ""
+        bracket = open_brackets[-1] if open_brackets else None
         if quote is not None:
             if char == quote:
                 quote = None
             elif quote == '"' and single_quotes and char == "$" and following == "(":
                 end = _closing_bracket(text, index + 1)
-                if embedded is not None:
-                    embedded.append(text[index + 2 : end])
+                in_strings.append(text[index + 2 : end])
                 word.append(text[index : end + 1])
                 computed_word = True
                 index = end
@@ -523,29 +593,54 @@ def _split_with_pipes(
             )
         ):
             # An argument subexpression: ``-Path (Join-Path ...)``, ``x,$(...)``.
+            method = (
+                nested
+                and not quoted_word
+                and _PS_PLAIN_METHOD.fullmatch("".join(word)) is not None
+            )
+            unnamed_call |= not method and bool(word) and word[-1] not in (",", "=", "$", "@")
             if word and word[-1] in "$@":
                 word.pop()
-            open_brackets.append(_Suspended(tokens, word, receives_pipe, called))
-            tokens, word = [], []
-            in_word = receives_pipe = called = quoted_word = computed_word = False
-        elif char == ")" and open_brackets:
+            open_argument(")", method=method)
+        elif char in ")}" and bracket is not None and bracket.closer == char:
             close_bracket()
+        elif char in ")}" and nested:
+            break  # it closes nothing: the brackets are uncertain
         elif char == "{" and word and word[-1].endswith("@") and not quoted_word:
             literal = powershell and not computed_word
             revision = _GIT_REVISION_SUFFIX.match(text, index) if literal else None
             if revision is not None:
                 word.append(revision[0])  # ``@{u}``, ``HEAD@{1}``: git reads them, nothing runs
                 index = revision.end() - 1
+            elif nested and opens_hashtable():
+                open_argument("}", entry="key")
             else:
                 computed_word = True  # ``@{a=1}`` is a hashtable, not a literal revision
                 flush_statement()
+                if nested:
+                    open_brackets.append(_Bracket("}"))
+        elif char == "=" and bracket is not None and bracket.entry == "key":
+            word.append(char)
+            in_word = True
+            string_word = quoted_word = False
+            flush_statement()
+            bracket.entry = "value"  # a statement of its own
+        elif char == "," and bracket is not None and bracket.method and not following.isspace():
+            flush_statement()  # after ``, `` the next argument is one of this statement
         elif char in _UNQUOTED_BREAKS:
-            if char == "(":
-                open_brackets.append(None)
             if char == "(" and word == ["$"]:
                 word.clear()
                 in_word = False
             flush_statement()
+            if bracket is not None and bracket.entry not in ("", "key"):
+                if char in "|&":
+                    bracket.entry = "joined"
+                elif char in "({":
+                    bracket.entry = "rest"
+                elif bracket.entry == "rest":
+                    bracket.entry = "key"
+            if char == "(" or (char == "{" and nested):
+                open_brackets.append(_Bracket(")" if char == "(" else "}"))
             previous = text[index - 1] if index else ""
             if char == "|" and following != "|" and previous != "|":
                 receives_pipe = True
@@ -558,6 +653,16 @@ def _split_with_pipes(
             in_word = True
             string_word = False
         index += 1
+    if nested and (
+        index < len(text) or open_brackets or unnamed_call or _PS_UNCERTAIN.search(text)
+    ):
+        flush_statement()
+        flat = _split_with_pipes(
+            text, escape=escape, embedded=embedded, powershell=powershell, nested=False
+        )
+        return [*statements, *flat]
+    if embedded is not None:
+        embedded.extend(in_strings)
     # An unclosed subexpression still leaves an unknown argument in its statement.
     while open_brackets:
         close_bracket()
@@ -689,7 +794,8 @@ def _analyze_text(
             tokens = ["&", *tokens]  # the call operator runs what follows
         if tokens and (powershell or not _remember_literal(tokens, analysis)):
             _map_statement(tokens, analysis, depth, emit_all, literals=literals)
-        sources[statement.level] = tokens
+        if not statement.entry_value:  # a pipe after an entry's value has an unknown source
+            sources[statement.level] = tokens
     for inner in embedded:
         if powershell:
             _analyze_text(inner, escape, analysis, depth + 1)
@@ -820,7 +926,8 @@ def _with_pipeline_targets(
     if name not in _REMOVE_VERBS or _remove_arguments(name, tokens[1:])[1]:
         return tokens
     source_name = _command_name(source[0])
-    if source_name not in _ENUMERATOR_VERBS:
+    hashtable = any(isinstance(token, _ComputedArgument) and "@" in token for token in source)
+    if source_name not in _ENUMERATOR_VERBS or hashtable:
         analysis.unanalysable.append(f"{tokens[0]} deletes what {source[0]} sends it")
         return tokens
     recursive, paths = _remove_arguments(
