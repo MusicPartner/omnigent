@@ -80,7 +80,7 @@ def test_shell_interpreter_heredoc_body_is_analysed_as_a_command(interpreter: st
         ("ssh host <<'EOF'\ncd /etc\nEOF", ["ssh host"]),
         (
             "while read l; do $l; done <<'EOF'\ngit push --force\nEOF",
-            ["while read l", "do $l", "done"],
+            ["while read l", "read l", "do $l", "$l", "done"],
         ),
         ("bash -c 'source /dev/stdin' <<'EOF'\ncd /etc\nEOF", ["bash -c 'source /dev/stdin'"]),
         ("git status <<'EOF'\nbody\nEOF", ["git status"]),

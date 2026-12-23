@@ -206,17 +206,37 @@ def is_shell_interpreter(tokens: list[str]) -> bool:
     return bool(tokens) and tokens[0].rsplit("/", 1)[-1] in SHELL_INTERPRETERS
 
 
+# Reserved words that a command follows: ``do git push`` runs ``git push``. ``time`` is a
+# wrapper above, except in ``time ! git push``.
+_RESERVED_WORDS = re.compile(r"\A(?:(?:do|then|else|elif|if|while|until|!|time(?=\s+!))\s+)+")
+# ``bash -n FILE`` and a ``find`` without an action run nothing, but the policies ask about them.
+_RUNS_NOTHING = re.compile(
+    r"(?:ba|z|da|k)?sh\s+-n\s+[^-+\s]|find\s(?!.*-(?:exec|ok|delete|f))", re.S
+)
+
+
 class UnsupportedShellSyntax(ValueError):
     """Unsupported syntax with fully delimited commands outside opaque regions."""
 
     def __init__(self, reason: str, completed_segments: list[str]) -> None:
         super().__init__(reason)
-        self.completed_segments = [seg.strip() for seg in completed_segments if seg.strip()]
+        self.completed_segments = _with_reserved_word_commands(completed_segments)
+
+
+def _with_reserved_word_commands(segments: list[str]) -> list[str]:
+    """Strip the segments, and add what runs behind ``do``, ``then`` or ``!`` after its own."""
+    found: list[str] = []
+    for segment in filter(None, map(str.strip, segments)):
+        found.append(segment)
+        command = _RESERVED_WORDS.sub("", segment)
+        if command != segment and not _RUNS_NOTHING.match(command):
+            found.append(command)
+    return found
 
 
 def split_command_segments(command: str) -> list[str]:
     """Separate commands, preserving completed segments in UnsupportedShellSyntax."""
-    return [seg.strip() for seg in _split_unquoted_operators(command) if seg.strip()]
+    return _with_reserved_word_commands(_split_unquoted_operators(command))
 
 
 _SEGMENT_OPERATOR_CHARS: frozenset[str] = frozenset(";|&\n()")

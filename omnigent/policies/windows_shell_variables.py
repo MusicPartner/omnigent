@@ -22,9 +22,9 @@ _IN_DOUBLE = re.compile(rf"\\.|{_REFERENCE}", re.S)
 _WORD = re.compile(r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*\}|[^\s'\"\\])+", re.S)
 _ASSIGNMENT = re.compile(r"(?P<name>[A-Za-z_]\w*)=(?P<value>.*)", re.S)
 _REDIRECTION = re.compile(r"[\d&]*[<>]+[&|]?")
-_KEYWORDS = frozenset(
-    {"if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done", "!", "time"}
-)
+# Bash words that a command follows.
+COMMAND_KEYWORDS = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "time"})
+_KEYWORDS = COMMAND_KEYWORDS | {"for", "fi", "done"}
 _ASSIGNING_COMMANDS = frozenset({"export", "local", "readonly"})
 # Commands and forms that set a variable without an assignment this module reads.
 _OTHER_WRITER = re.compile(
@@ -167,6 +167,12 @@ def variable_arguments(command: str) -> tuple[list[str], list[str]]:
         segments = _shell.split_command_segments(command)
     except _shell.UnsupportedShellSyntax as error:
         segments = error.completed_segments
+    # The splitter gives ``git push`` again behind ``do git push``.
+    segments = [
+        segment
+        for before, segment in zip(["", *segments], segments, strict=False)
+        if before == segment or _shell._RESERVED_WORDS.sub("", before) != segment
+    ]
     if sum(map(len, segments)) > _LONGEST_COMMAND:
         return _read_segments(command, segments, None)
     variables = _Variables()
