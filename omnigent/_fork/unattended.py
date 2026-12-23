@@ -446,7 +446,9 @@ _gate_started: contextvars.ContextVar[float] = contextvars.ContextVar("unattende
 def _start_gate_clock(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     def lock(*args: Any, **kwargs: Any) -> Any:
-        _gate_started.set(asyncio.get_running_loop().time())
+        # Outside a running loop nobody waits at the gate, so there is nothing to time.
+        with contextlib.suppress(RuntimeError):
+            _gate_started.set(asyncio.get_running_loop().time())
         return original(*args, **kwargs)
 
     return lock
