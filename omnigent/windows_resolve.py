@@ -181,6 +181,26 @@ def wrap_space_resolve(original: Callable[[Any, str], Path], module: Any) -> Any
     return _resolve
 
 
+def wrap_space_delete_tree(
+    original: Callable[[Any, str], None], module: Any
+) -> Callable[[Any, str], None]:
+    """Delete a link in the scope itself, as elsewhere, and not the folder it leads to."""
+
+    @functools.wraps(original)
+    def delete_tree(self: Any, path: str) -> None:
+        def _resolve(path: str) -> Path:
+            *parents, name = module.validate_relative_path(path)
+            if not _is_plain_name(name):
+                raise module.InvalidInput("Invalid space file path")
+            return (self._resolve("/".join(parents)) if parents else self._root) / name
+
+        files = copy.copy(self)
+        files._resolve = _resolve
+        original(files, path)
+
+    return delete_tree
+
+
 def wrap_drain_trash(original: Callable[..., int], module: Any) -> Callable[..., int]:
     """Empty the trash through handles, with upstream's bound on the entries looked at.
 
