@@ -22,6 +22,7 @@ from omnigent.inner.copilot_tool_hook import hook_policy_input
 from omnigent.inner.executor import Executor
 from omnigent.inner.tool_event_wrappers import permission_event
 from omnigent.runtime.tool_events import (
+    BridgePort,
     ToolCallEvent,
     apply_dialects,
     tool_event_port,
@@ -126,6 +127,34 @@ def test_vocabulary_names(
         call = apply_dialects(event, vocabulary.policy_call(event))
         assert call.name == expected
         assert call.arguments.items() >= arguments.items()
+
+
+@pytest.mark.parametrize(
+    "action",
+    [*(f"POLICY_ACTION_{name}" for name in ("ALLOW", "UNSPECIFIED", "ASK", "DENY", "NEW")), ""],
+)
+async def test_the_claude_vocabulary_states_what_the_executors_own_gate_answers(
+    action: str,
+) -> None:
+    async def evaluate(_phase: str, _data: dict[str, object]) -> SimpleNamespace:
+        return SimpleNamespace(action=action, reason="why")
+
+    cards: list[str] = []
+
+    async def elicit(name: str, _arguments: dict[str, object]) -> bool:
+        cards.append(name)
+        return True
+
+    executor = ClaudeSDKExecutor()
+    assert await executor._evaluate_tool_call_policy("Bash", _LS) is None  # no evaluator
+    executor._elicitation_handler = elicit  # type: ignore[assignment]
+    executor._policy_evaluator = evaluate  # type: ignore[assignment]
+    result = await executor._evaluate_tool_call_policy("Bash", _LS)
+    answer = "ask" if cards else "allow" if result is None else "deny"
+
+    port = BridgePort(SimpleNamespace(_policy_evaluator=evaluate))
+    event = ToolCallEvent("claude-sdk", None, "Bash", None, _LS, None, "pre_tool_hook")
+    assert (await port.pre_tool(event)).action == answer
 
 
 @pytest.mark.parametrize(
