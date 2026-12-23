@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from types import ModuleType
-from typing import Any
+from typing import Any, overload
 
 from fastapi import APIRouter, Request, Response
 from fastapi.routing import APIRoute
 
+from omnigent.entities import Project
 from omnigent.entities.conversation import Conversation
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_connections import (
@@ -97,46 +98,54 @@ async def sweep_dropped_binding(
     )
 
 
-async def sweep_patched_connections(
+async def plan_project_patch_sweep(
     request: Request,
-    *,
     conversation_store: ConversationStore | None,
     project_store: ProjectStore,
     project_id: str,
-    old_config: dict[str, Any] | None,
-    new_config: dict[str, Any] | None,
-    response: dict[str, Any],
-) -> None:
-    """Sweep the sessions of managed bindings a ``PATCH`` of the project's config dropped.
+    user_id: str | None,
+) -> Callable[[Project, dict[str, Any]], Coroutine[Any, Any, dict[str, Any]]]:
+    """Read the project before a ``PATCH``; the returned call sweeps the bindings it dropped.
 
-    Adds ``connection_sessions`` to *response* when any session was affected.
+    The call takes the updated project and the route's response, and returns the
+    response with ``connection_sessions`` added when any session was affected.
     """
-    if not connections_enabled(request):
-        return
-    try:
-        old, new = connections_from_config(old_config), connections_from_config(new_config)
-    except ProjectConnectionError:
-        return
-    total: SweepResult | None = None
-    for family in old:
-        sweep = await sweep_dropped_binding(
-            request,
-            conversation_store=conversation_store,
-            project_store=project_store,
-            project_id=project_id,
-            old_config=old_config,
-            family=family,
-            new=new.get(family),
-        )
-        if sweep is not None:
-            total = sweep if total is None else total + sweep
-    if total is not None:
-        response["connection_sessions"] = total.to_response()
+    before = (
+        await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        if connections_enabled(request)
+        else None
+    )
+    old_config = before.config if before is not None else None
+
+    async def sweep(project: Project, response: dict[str, Any]) -> dict[str, Any]:
+        if not connections_enabled(request):
+            return response
+        try:
+            old, new = connections_from_config(old_config), connections_from_config(project.config)
+        except ProjectConnectionError:
+            return response
+        total: SweepResult | None = None
+        for family in old:
+            swept = await sweep_dropped_binding(
+                request,
+                conversation_store=conversation_store,
+                project_store=project_store,
+                project_id=project_id,
+                old_config=old_config,
+                family=family,
+                new=new.get(family),
+            )
+            if swept is not None:
+                total = swept if total is None else total + swept
+        if total is not None:
+            response["connection_sessions"] = total.to_response()
+        return response
+
+    return sweep
 
 
 async def plan_project_delete_sweep(
     request: Request,
-    *,
     conversation_store: ConversationStore | None,
     project_store: ProjectStore,
     project_id: str,
@@ -182,13 +191,32 @@ async def plan_project_delete_sweep(
     return sweep
 
 
+@overload
 async def project_config_to_store(
     request: Request,
     project_store: ProjectStore,
-    *,
-    project_id: str | None,
+    user_id: str | None,
+    config: dict[str, Any],
+    project_id: str | None = None,
+) -> dict[str, Any]: ...
+
+
+@overload
+async def project_config_to_store(
+    request: Request,
+    project_store: ProjectStore,
+    user_id: str | None,
+    config: None,
+    project_id: str | None = None,
+) -> None: ...
+
+
+async def project_config_to_store(
+    request: Request,
+    project_store: ProjectStore,
     user_id: str | None,
     config: dict[str, Any] | None,
+    project_id: str | None = None,
 ) -> dict[str, Any] | None:
     """The config a project create or ``PATCH`` stores, with its connections checked.
 
@@ -200,9 +228,9 @@ async def project_config_to_store(
     is on, the connections are validated and every managed binding the request
     adds or changes must be one the caller may bind.
 
-    :param project_id: The project a ``PATCH`` changes; ``None`` for a create.
     :param user_id: The caller, who owns the project.
     :param config: The request's ``config``; ``None`` leaves the config unchanged.
+    :param project_id: The project a ``PATCH`` changes; ``None`` for a create.
     :raises ProjectConnectionError: On a malformed connection or an unbindable managed one.
     """
     if config is None:
