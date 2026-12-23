@@ -2137,6 +2137,51 @@ MARKER_ENTRIES = (
     ),
 )
 
+# tests/inner attachments: Windows stores them behind private ACLs, under its own default root.
+_ATTACHMENTS = "tests/inner/test_native_attachments.py::"
+_CODEX_SYMLINK_TESTS |= {
+    f"{_ATTACHMENTS}{name}"
+    for name in (
+        "test_materialize_cache_refuses_symlinked_destination",
+        "test_materialize_cache_refuses_symlinked_attachments_dir",
+    )
+}
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_ATTACHMENTS}test_resize_alias_copy_failure_leaves_no_partial_cache",
+        "posix_only",
+        "fails the copy through shutil.copyfile; Windows writes through a file handle "
+        "(test_windows_attachments.py has that variant)",
+    ),
+    MarkerEntry(
+        f"{_ATTACHMENTS}test_attachment_cache_defaults_to_omnigent_folder",
+        "posix_only",
+        "Windows keeps the default cache under LOCALAPPDATA (test_windows_attachments.py)",
+    ),
+)
+
+
+@pytest.fixture(autouse=True)
+def _private_tmp_path_for_attachment_tests(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Give the upstream attachment tests a directory without inherited ACL grants."""
+    if (
+        os.name != "nt"
+        or not _base_nodeid(request).startswith(_ATTACHMENTS)
+        or "tmp_path" not in request.fixturenames
+    ):
+        yield
+        return
+    from tests.inner.windows_private_job_launcher import private_test_directory
+
+    for path in private_test_directory.__wrapped__():
+        # Set before pytest fills the test's arguments, which then keeps this value.
+        request.node.funcargs["tmp_path"] = path
+        cwd = os.getcwd()
+        yield
+        # A test may still be inside the directory; Windows cannot remove it then.
+        os.chdir(cwd)
+
 
 _DATABRICKS_EXECUTOR = "tests/inner/test_databricks_executor.py::"
 

@@ -16,6 +16,7 @@ import pytest
 
 from omnigent.inner import native_attachments, windows_attachments
 from omnigent.inner import windows_exec_launcher as security_helpers
+from tests.inner.test_native_attachments import _PNG_B64
 from tests.inner.windows_private_job_launcher import private_test_directory
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows attachment filesystem APIs")
@@ -722,3 +723,39 @@ def test_windows_refusal_logs_no_payload_or_exception_locals(tmp_path, caplog, o
     assert all(record.exc_info is None for record in records)
     assert payload.decode("ascii") not in caplog.text
     assert encoded not in caplog.text
+
+
+def test_resize_alias_copy_failure_leaves_no_partial_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "photo.png"
+    path.write_bytes(base64.b64decode(_PNG_B64))
+    dimensions = {"width": 6000, "height": 4000}
+    write = windows_attachments._write_handle
+
+    def fail_write(kernel: object, handle: object, content: bytes) -> None:
+        write(kernel, handle, content[:8])
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(windows_attachments, "_write_handle", fail_write)
+        assert native_attachments.codex_resize_metadata_path(path, dimensions) == path
+    assert list(tmp_path.iterdir()) == [path]
+    alias = native_attachments.codex_resize_metadata_path(path, dimensions)
+    assert alias != path
+    assert alias.read_bytes() == path.read_bytes()
+    assert native_attachments.codex_resize_metadata_path(path, dimensions) == alias
+
+
+def test_attachment_cache_defaults_to_omnigent_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default storage location is independent of the working directory."""
+    monkeypatch.undo()  # this test wants the real data_dir
+    monkeypatch.delenv("OMNIGENT_DATA_DIR", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    # Windows keeps the cache out of ~/.omnigent, which Codex's sandbox may make writable.
+    root = tmp_path / "local" / "OmnigentPrivate"
+    cache = native_attachments.attachment_cache_dir(tmp_path / "bridge")
+    assert cache.parent == root / "attachments"
