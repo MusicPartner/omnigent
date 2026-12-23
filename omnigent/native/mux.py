@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from omnigent._platform import IS_WINDOWS
+
+if TYPE_CHECKING:
+    from omnigent.inner.terminal import TerminalInstance
 
 # Read only by mux_program(), so tests can pin the argv head without touching PATH lookup.
 _HOST_MUX_IS_WINDOWS = IS_WINDOWS
@@ -31,6 +36,35 @@ def mux_program() -> str:
     Every argv that drives a terminal multiplexer starts with this, never a literal.
     """
     return terminal_mux_program(windows=_HOST_MUX_IS_WINDOWS)
+
+
+def wrap_program_status(instance: TerminalInstance, command: list[str]) -> list[str]:
+    """Wrap a prepared pane command with the opt-in program-status observer.
+
+    Both multiplexer backends use it as ``_wrap_program_status``. Without relay support
+    (native Windows) the command runs unwrapped and the terminal reads no status.
+    """
+    if instance.program_status_app is None:
+        return command
+    from omnigent.terminals import program_status
+
+    if not program_status.program_status_relay_supported():
+        instance.program_status = None
+        return command
+
+    status_path = instance.private_dir / "program-status.json"
+    status_path.unlink(missing_ok=True)
+    instance.program_status = program_status.ProgramStatusReader(status_path)
+    return [
+        sys.executable,
+        str(Path(program_status.__file__)),
+        "--state-file",
+        str(status_path),
+        "--app",
+        instance.program_status_app,
+        "--",
+        *command,
+    ]
 
 
 def psmux_on_path() -> str | None:

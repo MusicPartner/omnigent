@@ -19,7 +19,6 @@ import shutil
 import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -35,7 +34,7 @@ from omnigent.cli_invocation import cli_invocation
 from omnigent.debug_logging import debug_event
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.native import owner_claim
-from omnigent.native.mux import mux_program
+from omnigent.native.mux import mux_program, wrap_program_status
 from omnigent.process_logging import redact_log_text
 from omnigent.runner.identity import strip_runner_auth_secrets
 from omnigent.util.tmux_compat import tmux_unavailable_reason
@@ -1822,29 +1821,7 @@ class TerminalInstance:
             conversation_link or "",
         )
 
-    def _wrap_program_status(self, command: list[str]) -> list[str]:
-        """Wrap the prepared command with the opt-in program-status observer."""
-        if self.program_status_app is None:
-            return command
-        from omnigent.terminals import program_status
-
-        if not program_status.program_status_relay_supported():
-            self.program_status = None
-            return command
-
-        status_path = self.private_dir / "program-status.json"
-        status_path.unlink(missing_ok=True)
-        self.program_status = program_status.ProgramStatusReader(status_path)
-        return [
-            sys.executable,
-            str(Path(program_status.__file__)),
-            "--state-file",
-            str(status_path),
-            "--app",
-            self.program_status_app,
-            "--",
-            *command,
-        ]
+    _wrap_program_status = wrap_program_status
 
     async def launch(self, *, cwd: Path | None = None) -> None:
         """Start the tmux session."""
