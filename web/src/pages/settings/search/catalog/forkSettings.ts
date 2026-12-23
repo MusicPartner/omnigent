@@ -1,0 +1,364 @@
+// Search entries for the fork's own settings: harness versions, the central settings and the model
+// connections. Each shows only while the server feature that renders it is on.
+
+import { BACKEND_LABELS, FAMILY_LABELS } from "@/lib/connectionsApi";
+import {
+  INFERENCE_KEY_LABEL,
+  MODEL_API_LABELS,
+  PASSTHROUGH_KEY_LABEL,
+  REPORTING_KEY_LABEL,
+} from "@/lib/connectionsForm";
+import {
+  CENTRAL_SETTING_HOST_FILTER_LABELS,
+  CENTRAL_SETTING_MODE_LABELS,
+  type CentralSetting,
+} from "@/lib/forkCentralSettings";
+
+import type { ForkSettingsFeatures } from "../useForkSettingsFeatures";
+import { harnessEntryFamily } from "./forkHarnessMembers";
+import { harnessName, NATIVE_HARNESS_IDS } from "./harnesses";
+import {
+  type SettingsAvailability,
+  type SettingsEntry,
+  settingsEntry,
+  settingsEntryFamily,
+} from "./types";
+
+function whileOn(feature: keyof ForkSettingsFeatures) {
+  return (availability: SettingsAvailability) => availability.forkFeatures?.[feature] === true;
+}
+
+/** The Harnesses page's check for newer versions, beside the machine it asks. */
+export const HARNESS_UPDATE_CHECK_ENTRY = settingsEntry({
+  id: "harness-update-check",
+  section: "harnesses",
+  label: "Check for updates",
+  description: "Look up the latest version of every harness installed on a machine.",
+  keywords: ["harness", "version", "upgrade", "latest"],
+  parts: { check: "Check for updates" },
+  nameAlternatives: { check: { checking: "Checking for updates" } },
+  available: whileOn("harnessVersions"),
+});
+
+/** The version line of each harness's card, which stands in for it on a machine without one. */
+export const HARNESS_VERSION_ENTRIES = harnessEntryFamily({
+  key: "harness-versions",
+  members: NATIVE_HARNESS_IDS,
+  build: (harness) => {
+    const name = harnessName(harness);
+    return settingsEntry({
+      id: `harness-${harness}-version`,
+      section: "harnesses",
+      label: `${name} version`,
+      description: `The ${name} version installed on a machine, and updating it.`,
+      keywords: ["harness", "update", "upgrade", "latest"],
+      parts: {
+        installed: "Installed version",
+        status: "Version status",
+        update: "Update",
+        updateAnyway: "Update anyway",
+      },
+      nameTemplates: {
+        installed: { before: "Installed " },
+        status: { before: "Needs ", variants: { newer: { before: "", after: " available" } } },
+        update: { before: "Update ", variants: { updating: { before: "Updating " } } },
+      },
+      presence: {
+        status: { states: ["outdated"] },
+        update: { states: ["can be updated"] },
+        updateAnyway: { states: ["sessions running"] },
+      },
+      revealedBy: `harness-${harness}`,
+      available: whileOn("harnessVersions"),
+    });
+  },
+});
+
+export type HarnessVersionEntry = ReturnType<typeof HARNESS_VERSION_ENTRIES.entry>;
+
+/** The Admin page's group of central settings; stands in for a setting this server doesn't offer. */
+export const CENTRAL_SETTINGS_ENTRY = settingsEntry({
+  id: "central-settings",
+  section: "admin",
+  label: "Central settings",
+  description:
+    "Set once for every host and agent. Hosts that cannot apply a setting are listed on its row.",
+  keywords: ["enforce", "policy", "hosts", "server"],
+  available: whileOn("centralSettings"),
+});
+
+type CentralSettingText = Pick<CentralSetting, "name" | "title" | "description" | "value_type">;
+
+function buildCentralSettingEntry({ name, title, description, value_type }: CentralSettingText) {
+  return settingsEntry({
+    id: `central-setting-${name}`,
+    section: "admin",
+    label: title,
+    description,
+    keywords: ["central settings", "enforce", "hosts"],
+    parts: {
+      mode: `${title} mode`,
+      value: value_type === "string_list" ? `${title} entries` : title,
+      save: "Save",
+      hosts: "Show all hosts",
+      search: "Search hosts by name",
+      status: "Host status",
+      previous: "Previous",
+      next: "Next",
+    },
+    partChoices: {
+      mode: Object.values(CENTRAL_SETTING_MODE_LABELS),
+      status: Object.values(CENTRAL_SETTING_HOST_FILTER_LABELS),
+    },
+    choiceTemplates: {
+      status: Object.fromEntries(
+        Object.values(CENTRAL_SETTING_HOST_FILTER_LABELS).map((label) => [
+          label,
+          { before: `${label} `, count: true as const },
+        ]),
+      ),
+    },
+    nameTemplates: { hosts: { before: "Show all ", after: " hosts" } },
+    presence: {
+      // A setting pinned by the server's configuration is shown, not edited.
+      mode: { states: ["editable"] },
+      value: { states: ["takes a value"] },
+      save: { states: ["editable"] },
+      search: { overlay: "hosts", states: ["long host list"] },
+      status: { overlay: "hosts", states: ["long host list"] },
+      previous: { overlay: "hosts", states: ["several pages of hosts"] },
+      next: { overlay: "hosts", states: ["several pages of hosts"] },
+    },
+    overlays: { value: {}, hosts: {} },
+    revealedBy: "central-settings",
+    available: whileOn("centralSettings"),
+  });
+}
+
+export type CentralSettingEntry = ReturnType<typeof buildCentralSettingEntry>;
+
+/** The central settings the server registers, as it titles them, by name. */
+const CENTRAL_SETTINGS = {
+  outbound_privacy: {
+    title: "Outbound privacy",
+    value_type: "bool",
+    description:
+      "Stop Omnigent usage telemetry and update checks on every host, and Claude Code, Codex and " +
+      "Copilot CLI telemetry and self-update traffic in every runner.",
+  },
+  acp_policy_all_tools: {
+    title: "Copilot CLI tool calls to policies",
+    value_type: "bool",
+    description: "Send every Copilot CLI (ACP) tool call to tool-call policies.",
+  },
+  azure_devops_server: {
+    title: "Azure DevOps Server hosts",
+    value_type: "string_list",
+    description: "On-premises Azure DevOps Server hosts that every runner recognizes.",
+  },
+  credentials_fail_closed: {
+    title: "Fail closed on unreadable credentials",
+    value_type: "bool",
+    description:
+      "Block a Cursor, Copilot or Antigravity session whose stored key cannot be read, instead " +
+      "of running it on an inherited key.",
+  },
+  request_secret: {
+    title: "Secret request tool",
+    value_type: "bool",
+    description: "Offer the request_secret tool to agents on every runner.",
+  },
+  claude_auto_compact_window: {
+    title: "Claude auto-compact after",
+    value_type: "number",
+    description: "How many tokens a Claude conversation reaches before it is summarized.",
+  },
+  claude_client_label: {
+    title: "Claude client label",
+    value_type: "text",
+    description: "The app name Claude SDK sessions report to Anthropic.",
+  },
+} as const satisfies Record<string, Omit<CentralSettingText, "name">>;
+
+export const CENTRAL_SETTING_ENTRIES = settingsEntryFamily({
+  key: "central-settings",
+  members: Object.keys(CENTRAL_SETTINGS) as (keyof typeof CENTRAL_SETTINGS)[],
+  build: (name): CentralSettingEntry =>
+    buildCentralSettingEntry({ name, ...CENTRAL_SETTINGS[name] }),
+});
+
+// Kept across renders: revealing a searched row runs again for a new entry object.
+const unlistedSettings = new Map<string, CentralSettingEntry>();
+
+/**
+ * The entry a central setting's row renders with: the catalog's, or for a setting this build
+ * doesn't know, or knows by another title, one made from what the server calls it.
+ */
+export function centralSettingEntry(setting: CentralSettingText): CentralSettingEntry {
+  const { name, title, description, value_type } = setting;
+  const listed = CENTRAL_SETTING_ENTRIES.members.find((member) => member === name);
+  if (listed && CENTRAL_SETTINGS[listed].title === title) {
+    return CENTRAL_SETTING_ENTRIES.entry(listed);
+  }
+  const key = JSON.stringify([name, title, description, value_type]);
+  let entry = unlistedSettings.get(key);
+  if (!entry) {
+    entry = buildCentralSettingEntry({ name, title, description, value_type });
+    unlistedSettings.set(key, entry);
+  }
+  return entry;
+}
+
+/** A part that shows for every connection while its form is open. */
+const FORM = { states: ["editing"] } as const;
+
+/** Settings > Model connections: the list, and the form that creates or edits a connection. */
+export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
+  id: "model-connections",
+  section: "harnesses",
+  path: "/settings/connections",
+  label: "Model connections",
+  description:
+    "Model gateway connections that projects can bind. Sessions use the stored key without ever seeing it.",
+  keywords: ["gateway", "provider", "api key", "litellm", "archestra", "passthrough"],
+  parts: {
+    new: "New connection",
+    name: "Name",
+    backend: "Backend",
+    url: "Gateway URL",
+    route: "Route",
+    agent: "Agent ID (optional)",
+    harnesses: "Harnesses",
+    limit: "Limit a harness to selected models",
+    shared: "Shared with everyone",
+    passthroughFor: "Use a passthrough key for",
+    passthroughKey: PASSTHROUGH_KEY_LABEL,
+    apiKey: INFERENCE_KEY_LABEL,
+    reporting: "Usage reporting (optional)",
+    budgetKey: REPORTING_KEY_LABEL,
+    replaceKey: "Replace key",
+    removeKey: "Remove key",
+    discover: "Discover models",
+    modelUse: "Harness uses a model",
+    modelDefault: "Harness default model",
+    modelId: "Model ID",
+    addModel: "Add model",
+    testModel: "Model to test",
+    testApi: "API to test",
+    sendTest: "Send test",
+    cancel: "Cancel",
+    save: "Save changes",
+  },
+  partChoices: {
+    backend: Object.values(BACKEND_LABELS),
+    harnesses: Object.values(FAMILY_LABELS),
+    passthroughFor: Object.values(FAMILY_LABELS),
+    testApi: Object.values(MODEL_API_LABELS),
+  },
+  nameAlternatives: {
+    removeKey: { keep: "Keep key" },
+    save: { create: "Create connection" },
+  },
+  nameTemplates: {
+    limit: { before: "Limit ", after: " to selected models" },
+    // The stored key's mask, which the disclosure shows beside its name.
+    reporting: { before: `Usage reporting (optional) ${REPORTING_KEY_LABEL} ` },
+    modelUse: {
+      before: "Harness uses ",
+      variants: {
+        claude: { before: `${FAMILY_LABELS.claude} uses ` },
+        codex: { before: `${FAMILY_LABELS.codex} uses ` },
+        copilot: { before: `${FAMILY_LABELS.copilot} uses ` },
+      },
+    },
+    modelDefault: {
+      before: "Harness default ",
+      variants: {
+        claude: { before: `${FAMILY_LABELS.claude} default ` },
+        codex: { before: `${FAMILY_LABELS.codex} default ` },
+        copilot: { before: `${FAMILY_LABELS.copilot} default ` },
+      },
+    },
+  },
+  // The form replaces the list, so search leads to the button that opens it.
+  reachedBy: {
+    name: "new",
+    backend: "new",
+    url: "new",
+    route: "new",
+    agent: "new",
+    harnesses: "new",
+    limit: "new",
+    shared: "new",
+    passthroughFor: "new",
+    passthroughKey: "new",
+    apiKey: "new",
+    reporting: "new",
+    budgetKey: "new",
+    replaceKey: "new",
+    removeKey: "new",
+    discover: "new",
+    modelUse: "new",
+    modelDefault: "new",
+    modelId: "new",
+    addModel: "new",
+    testModel: "new",
+    testApi: "new",
+    sendTest: "new",
+    cancel: "new",
+    save: "new",
+  },
+  presence: {
+    name: FORM,
+    backend: FORM,
+    url: FORM,
+    route: FORM,
+    agent: { states: ["editing an Archestra connection"] },
+    harnesses: FORM,
+    limit: { states: ["a harness uses the inference key"] },
+    shared: { states: ["creating as an admin"] },
+    passthroughFor: { states: ["passthrough offered"] },
+    passthroughKey: { states: ["entering the passthrough key"] },
+    apiKey: { states: ["entering the inference key"] },
+    reporting: { states: ["reporting key offered"] },
+    budgetKey: { states: ["entering the reporting key"] },
+    replaceKey: { states: ["a key is stored"] },
+    removeKey: { states: ["an optional key is stored"] },
+    discover: { states: ["a harness uses the inference key"] },
+    modelUse: { states: ["models listed"] },
+    modelDefault: { states: ["a harness uses a listed model"] },
+    modelId: FORM,
+    addModel: FORM,
+    testModel: { states: ["a harness uses the inference key"] },
+    testApi: { states: ["a harness uses the inference key"] },
+    sendTest: { states: ["a harness uses the inference key"] },
+    cancel: FORM,
+    save: FORM,
+  },
+  overlays: {
+    backend: {},
+    harnesses: {},
+    passthroughFor: {},
+    testModel: { runtimeChoices: {} },
+    testApi: {},
+  },
+  regions: {
+    connections: {
+      rowActions: { edit: "Edit", delete: "Delete" },
+      rowOverlays: {
+        delete: { rowActions: { cancel: "Cancel", confirm: "Delete connection" } },
+      },
+    },
+  },
+  focus: "new",
+  available: whileOn("modelConnections"),
+});
+
+/** Every entry of the fork's own settings, for the search index. */
+export const FORK_SETTINGS: readonly SettingsEntry[] = [
+  HARNESS_UPDATE_CHECK_ENTRY,
+  ...HARNESS_VERSION_ENTRIES.entries,
+  CENTRAL_SETTINGS_ENTRY,
+  ...CENTRAL_SETTING_ENTRIES.entries,
+  MODEL_CONNECTIONS_ENTRY,
+];

@@ -3,6 +3,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Host } from "@/hooks/useHosts";
@@ -53,6 +54,7 @@ function renderPage() {
     <QueryClientProvider client={client}>
       <ManagedConnectionsSettings />
     </QueryClientProvider>,
+    { wrapper: MemoryRouter },
   );
 }
 

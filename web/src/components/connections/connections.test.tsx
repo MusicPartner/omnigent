@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ManagedConnection } from "@/lib/connectionsApi";
@@ -52,7 +53,9 @@ const SHARED: ManagedConnection = { ...CONNECTION, id: "c2", name: "Org gateway"
 
 function renderWithClient(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>, {
+    wrapper: MemoryRouter,
+  });
 }
 
 beforeEach(() => {

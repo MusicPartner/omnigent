@@ -2,6 +2,8 @@
 import type * as PathModule from "node:path";
 import { expect, vi } from "vitest";
 
+import type * as SettingsCatalogModule from "@/pages/settings/search/catalog";
+
 // CI runs in UTC with the en-US locale; a developer's machine need not.
 process.env.TZ = "UTC";
 
@@ -51,6 +53,20 @@ for (const [prototype, method, localeIndex] of [
   const original = Reflect.get(prototype, method) as (...args: unknown[]) => unknown;
   Reflect.set(prototype, method, function (this: unknown, ...args: unknown[]) {
     return original.apply(this, withDefaultLocale(args, localeIndex));
+  });
+}
+
+// The Settings page audit renders the pages with the fork's server features off, so it can't show
+// the fork's own settings. `forkSettingsAudit.test.tsx` makes the same checks for those.
+if (expect.getState().testPath?.includes("settingsPageAudit")) {
+  vi.doMock("@/pages/settings/search/catalog", async (importOriginal) => {
+    const catalog = await importOriginal<typeof SettingsCatalogModule>();
+    const { FORK_SETTINGS } = await import("@/pages/settings/search/catalog/forkSettings");
+    const forkIds = new Set(FORK_SETTINGS.map((entry) => entry.id));
+    return {
+      ...catalog,
+      SETTINGS_ENTRIES: catalog.SETTINGS_ENTRIES.filter((entry) => !forkIds.has(entry.id)),
+    };
   });
 }
 

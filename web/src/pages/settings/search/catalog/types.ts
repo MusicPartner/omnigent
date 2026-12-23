@@ -3,6 +3,7 @@
 
 import type { ShortcutId } from "@/lib/shortcuts/registry";
 import type { SettingsSectionId } from "@/shell/settingsNav";
+import type { ForkSettingsFeatures } from "../useForkSettingsFeatures";
 
 /** A dialog or popover that one of an entry's parts opens. */
 export interface SettingsOverlayPart {
@@ -200,6 +201,8 @@ export interface SettingsAvailability {
   proactiveAgent: boolean;
   /** Pull Requests v2 shows here: the tabs sidebar with `pull_requests_v2` on. */
   pullRequestsV2: boolean;
+  /** Which of the fork's own settings the server turns on. */
+  forkFeatures?: ForkSettingsFeatures;
 }
 
 export interface SettingsEntry {
@@ -255,6 +258,8 @@ export interface SettingsEntry {
    * its tab list's static choices, such as a page's Plugins tab for a plugin's own page.
    */
   revealedBy?: string | SettingsRevealedByChoice;
+  /** The path of the page the row lives on, for a page outside its section's own. */
+  path?: string;
   /** The harness details page the row lives on: /settings/harnesses/<harness>. */
   harness?: string;
   /**

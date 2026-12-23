@@ -76,6 +76,15 @@ import {
 } from "@/lib/connectionsForm";
 import { type Host, useHosts } from "@/hooks/useHosts";
 import { connectionModeCopy } from "@/lib/forkCopilotAccount";
+import { MODEL_CONNECTIONS_ENTRY } from "@/pages/settings/search/catalog/forkSettings";
+import { settingsControlProps } from "@/pages/settings/search/settingsControl";
+import { SettingsItem } from "@/pages/settings/search/SettingsItem";
+import {
+  SettingsDataRegion,
+  settingsOverlayProps,
+  SettingsOwner,
+  settingsRowOverlayProps,
+} from "@/pages/settings/search/settingsOwnership";
 import { HarnessMultiSelect } from "./HarnessMultiSelect";
 import { ConnectionWarning, ManagedConnectionModels } from "./ManagedConnectionModels";
 
@@ -119,6 +128,7 @@ function Row({
  */
 export function SecretField({
   id,
+  part,
   label,
   hint,
   masked,
@@ -128,6 +138,7 @@ export function SecretField({
   removed = false,
 }: {
   id: string;
+  part: "passthroughKey" | "apiKey" | "budgetKey";
   label: string;
   hint?: string;
   /** The stored key's mask, or `null` when none is stored (or on create). */
@@ -145,6 +156,7 @@ export function SecretField({
       {showInput ? (
         <div className="flex items-center gap-2">
           <Input
+            {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, part)}
             id={id}
             type="password"
             autoComplete="off"
@@ -154,6 +166,7 @@ export function SecretField({
           />
           {masked !== null && (
             <Button
+              {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "cancel")}
               type="button"
               variant="ghost"
               size="sm"
@@ -174,11 +187,27 @@ export function SecretField({
           >
             {masked}
           </code>
-          <Button type="button" variant="outline" size="sm" onClick={() => setReplacing(true)}>
+          <Button
+            {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "replaceKey")}
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setReplacing(true)}
+          >
             Replace key
           </Button>
           {onRemove && (
-            <Button type="button" variant="outline" size="sm" onClick={() => onRemove(!removed)}>
+            <Button
+              {...settingsControlProps(
+                MODEL_CONNECTIONS_ENTRY,
+                "removeKey",
+                removed ? { alternative: "keep" } : undefined,
+              )}
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onRemove(!removed)}
+            >
               {removed ? "Keep key" : "Remove key"}
             </Button>
           )}
@@ -256,7 +285,12 @@ function ManagedConnectionForm({
             hint="How this connection is listed when you bind it to a project."
             htmlFor="mc-name"
           >
-            <Input id="mc-name" value={draft.name} onChange={(e) => set("name", e.target.value)} />
+            <Input
+              {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "name")}
+              id="mc-name"
+              value={draft.name}
+              onChange={(e) => set("name", e.target.value)}
+            />
           </Row>
           <div className="grid gap-4 sm:grid-cols-[12rem_1fr]">
             <Row label="Backend" htmlFor="mc-backend">
@@ -264,10 +298,14 @@ function ManagedConnectionForm({
                 value={draft.backend}
                 onValueChange={(v) => setDraft((prev) => withBackend(prev, v as ConnectionBackend))}
               >
-                <SelectTrigger id="mc-backend" className="w-full">
+                <SelectTrigger
+                  {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "backend")}
+                  id="mc-backend"
+                  className="w-full"
+                >
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent {...settingsOverlayProps(MODEL_CONNECTIONS_ENTRY, "backend")}>
                   {CONNECTION_BACKENDS.map((backend) => (
                     <SelectItem key={backend} value={backend}>
                       {BACKEND_LABELS[backend]}
@@ -278,6 +316,7 @@ function ManagedConnectionForm({
             </Row>
             <Row label="Gateway URL" htmlFor="mc-url">
               <Input
+                {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "url")}
                 id="mc-url"
                 placeholder="https://gateway.example.com"
                 value={draft.gatewayUrl}
@@ -305,6 +344,7 @@ function ManagedConnectionForm({
               htmlFor="mc-route"
             >
               <Input
+                {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "route")}
                 id="mc-route"
                 value={draft.route}
                 onChange={(e) => set("route", e.target.value)}
@@ -317,6 +357,7 @@ function ManagedConnectionForm({
                 htmlFor="mc-agent"
               >
                 <Input
+                  {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "agent")}
                   id="mc-agent"
                   value={draft.agentId}
                   onChange={(e) => set("agentId", e.target.value)}
@@ -334,13 +375,15 @@ function ManagedConnectionForm({
             hint="Which harnesses a project may use this connection with. Copilot covers the Copilot SDK and the Copilot CLI agent."
             htmlFor="mc-harnesses"
           >
-            <HarnessMultiSelect
-              id="mc-harnesses"
-              options={CONNECTION_FAMILIES}
-              value={draft.harnesses}
-              onChange={(harnesses) => setDraft((prev) => withHarnesses(prev, harnesses))}
-              emptyLabel="Pick at least one"
-            />
+            <SettingsOwner entry={MODEL_CONNECTIONS_ENTRY} part="harnesses">
+              <HarnessMultiSelect
+                id="mc-harnesses"
+                options={CONNECTION_FAMILIES}
+                value={draft.harnesses}
+                onChange={(harnesses) => setDraft((prev) => withHarnesses(prev, harnesses))}
+                emptyLabel="Pick at least one"
+              />
+            </SettingsOwner>
           </Row>
           {inferenceFamilies.map((family) => (
             <Row
@@ -351,7 +394,9 @@ function ManagedConnectionForm({
             >
               <Switch
                 id={`mc-allowlist-${family}`}
-                aria-label={`Limit ${FAMILY_LABELS[family]} to selected models`}
+                {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "limit", {
+                  runtime: FAMILY_LABELS[family],
+                })}
                 checked={draft.modelAllowlists?.includes(family) ?? false}
                 onCheckedChange={(checked) => {
                   const selected = draft.modelAllowlists ?? [];
@@ -372,7 +417,7 @@ function ManagedConnectionForm({
                 </span>
               </span>
               <Switch
-                aria-label="Shared with everyone"
+                {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "shared")}
                 checked={draft.shared}
                 onCheckedChange={(checked) => setDraft((prev) => withShared(prev, checked))}
               />
@@ -388,18 +433,23 @@ function ManagedConnectionForm({
               hint="These harnesses keep the user's own sign-in; the gateway only receives the passthrough key."
               htmlFor="mc-passthrough-families"
             >
-              <HarnessMultiSelect
-                id="mc-passthrough-families"
-                options={draft.harnesses}
-                value={passthroughFamilies}
-                onChange={(families) => setDraft((prev) => withPassthroughFamilies(prev, families))}
-                emptyLabel="None"
-              />
+              <SettingsOwner entry={MODEL_CONNECTIONS_ENTRY} part="passthroughFor">
+                <HarnessMultiSelect
+                  id="mc-passthrough-families"
+                  options={draft.harnesses}
+                  value={passthroughFamilies}
+                  onChange={(families) =>
+                    setDraft((prev) => withPassthroughFamilies(prev, families))
+                  }
+                  emptyLabel="None"
+                />
+              </SettingsOwner>
             </Row>
           )}
           {passthroughFamilies.length > 0 && (
             <SecretField
               id="mc-passthrough-key"
+              part="passthroughKey"
               label={PASSTHROUGH_KEY_LABEL}
               hint={keysReset ? moved : passthroughKeyHint(passthroughFamilies)}
               masked={stored.passthroughKey}
@@ -411,6 +461,7 @@ function ManagedConnectionForm({
           {(inferenceFamilies.length > 0 || stored.apiKey) && (
             <SecretField
               id="mc-api-key"
+              part="apiKey"
               label={INFERENCE_KEY_LABEL}
               hint={keysReset ? moved : inferenceKeyHint(inferenceFamilies)}
               masked={stored.apiKey}
@@ -424,7 +475,12 @@ function ManagedConnectionForm({
           )}
           {reportingKeyShown(draft, storedBudgetKey) && (
             <details className="flex flex-col" data-testid="mc-reporting">
-              <summary className="cursor-pointer font-medium text-ui">
+              <summary
+                {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "reporting", {
+                  runtime: storedBudgetKey ?? "",
+                })}
+                className="cursor-pointer font-medium text-ui"
+              >
                 Usage reporting (optional)
                 {storedBudgetKey && (
                   <span className="ml-2 font-normal text-muted-foreground text-sm">
@@ -435,6 +491,7 @@ function ManagedConnectionForm({
               <div className="mt-3">
                 <SecretField
                   id="mc-budget-key"
+                  part="budgetKey"
                   label={REPORTING_KEY_LABEL}
                   hint={
                     reportingKeyApplies(draft) ? reportingKeyHint(draft.backend) : UNUSED_KEY_HINT
@@ -467,10 +524,25 @@ function ManagedConnectionForm({
       )}
       {/* The form's last element, in the page flow: nothing renders below the actions. */}
       <div className="flex justify-end gap-2 border-border border-t pt-4" data-testid="mc-actions">
-        <Button type="button" variant="ghost" onClick={onDone} disabled={pending}>
+        <Button
+          {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "cancel")}
+          type="button"
+          variant="ghost"
+          onClick={onDone}
+          disabled={pending}
+        >
           Cancel
         </Button>
-        <Button type="submit" loading={pending} disabled={problem !== null}>
+        <Button
+          {...settingsControlProps(
+            MODEL_CONNECTIONS_ENTRY,
+            "save",
+            connection ? undefined : { alternative: "create" },
+          )}
+          type="submit"
+          loading={pending}
+          disabled={problem !== null}
+        >
           {connection ? "Save changes" : "Create connection"}
         </Button>
       </div>
@@ -528,10 +600,22 @@ function ConnectionRow({
       </div>
       {canChange && (
         <div className="flex shrink-0 gap-1">
-          <Button type="button" variant="ghost" size="xs" onClick={onEdit}>
+          <Button
+            data-settings-row-action="edit"
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={onEdit}
+          >
             <PencilIcon /> Edit
           </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => setConfirming(true)}>
+          <Button
+            data-settings-row-action="delete"
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setConfirming(true)}
+          >
             <Trash2Icon /> Delete
           </Button>
         </div>
@@ -542,7 +626,9 @@ function ConnectionRow({
           if (!open && !remove.isPending) setConfirming(false);
         }}
       >
-        <DialogContent>
+        <DialogContent
+          {...settingsRowOverlayProps(MODEL_CONNECTIONS_ENTRY, "connections", "delete")}
+        >
           <DialogHeader>
             <DialogTitle>Delete {connection.name}?</DialogTitle>
             <DialogDescription>
@@ -551,6 +637,7 @@ function ConnectionRow({
           </DialogHeader>
           <DialogFooter>
             <Button
+              data-settings-row-action="cancel"
               type="button"
               variant="ghost"
               onClick={() => setConfirming(false)}
@@ -559,6 +646,7 @@ function ConnectionRow({
               Cancel
             </Button>
             <Button
+              data-settings-row-action="confirm"
               type="button"
               variant="destructive"
               loading={remove.isPending}
@@ -620,7 +708,7 @@ export function ManagedConnectionsSettings() {
     );
   } else if (editing !== null) {
     return (
-      <div data-testid="settings-connections">
+      <SettingsItem entry={MODEL_CONNECTIONS_ENTRY} data-testid="settings-connections">
         <h1 className="text-2xl font-medium">
           {editing === "new" ? "New connection" : `Edit ${editing.name}`}
         </h1>
@@ -632,7 +720,7 @@ export function ManagedConnectionsSettings() {
             onDone={() => setEditing(null)}
           />
         </div>
-      </div>
+      </SettingsItem>
     );
   } else if (data && data.length === 0) {
     body = (
@@ -642,27 +730,28 @@ export function ManagedConnectionsSettings() {
     );
   } else {
     body = (
-      <ul className="divide-y divide-border">
-        {(data ?? []).map((connection) => (
-          <ConnectionRow
-            key={connection.id}
-            connection={connection}
-            hosts={hosts}
-            canChange={connection.scope === "personal" || canShare}
-            onEdit={() => setEditing(connection)}
-          />
-        ))}
-      </ul>
+      <SettingsDataRegion entry={MODEL_CONNECTIONS_ENTRY} region="connections">
+        <ul className="divide-y divide-border">
+          {(data ?? []).map((connection) => (
+            <ConnectionRow
+              key={connection.id}
+              connection={connection}
+              hosts={hosts}
+              canChange={connection.scope === "personal" || canShare}
+              onEdit={() => setEditing(connection)}
+            />
+          ))}
+        </ul>
+      </SettingsDataRegion>
     );
   }
   const ready = Boolean(data);
 
   return (
-    <div data-testid="settings-connections">
-      <h1 className="text-2xl font-medium">Model connections</h1>
+    <SettingsItem entry={MODEL_CONNECTIONS_ENTRY} data-testid="settings-connections">
+      <h1 className="text-2xl font-medium">{MODEL_CONNECTIONS_ENTRY.label}</h1>
       <p className="mt-1 text-sm text-muted-foreground max-md:hidden">
-        Model gateway connections that projects can bind. Sessions use the stored key without ever
-        seeing it.
+        {MODEL_CONNECTIONS_ENTRY.description}
       </p>
       <div className="mt-6">
         <SettingsGroup title="Gateway connections">
@@ -670,7 +759,12 @@ export function ManagedConnectionsSettings() {
             {body}
             {ready && (
               <div>
-                <Button type="button" size="sm" onClick={() => setEditing("new")}>
+                <Button
+                  {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "new")}
+                  type="button"
+                  size="sm"
+                  onClick={() => setEditing("new")}
+                >
                   <PlusIcon className="ui-icon" />
                   New connection
                 </Button>
@@ -679,6 +773,6 @@ export function ManagedConnectionsSettings() {
           </div>
         </SettingsGroup>
       </div>
-    </div>
+    </SettingsItem>
   );
 }

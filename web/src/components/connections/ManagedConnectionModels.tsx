@@ -28,6 +28,7 @@ import type {
 } from "@/lib/connectionsApi";
 import {
   type DraftModel,
+  MODEL_API_LABELS,
   addDraftModel,
   autoModelWarning,
   harnessNames,
@@ -35,13 +36,12 @@ import {
   setDefaultModel,
   toggleModelHarness,
 } from "@/lib/connectionsForm";
-
-/** The API names a model's wire API and a test show; a model's wire API is one of the first two. */
-const API_LABELS: Record<ModelTestApi, string> = {
-  responses: "Responses API",
-  chat: "Chat API",
-  messages: "Anthropic Messages (Claude Code)",
-};
+import { MODEL_CONNECTIONS_ENTRY } from "@/pages/settings/search/catalog/forkSettings";
+import { settingsControlProps } from "@/pages/settings/search/settingsControl";
+import {
+  settingsOverlayProps,
+  settingsRuntimeChoiceProps,
+} from "@/pages/settings/search/settingsOwnership";
 
 const ARCHESTRA_KEY_HINT =
   " The inference API key must be a virtual chat key with providers or subscriptions mapped to " +
@@ -78,7 +78,7 @@ export function describeTestResult(result: ModelTestResult, backend: ConnectionB
         ? backend === "archestra"
           ? `This route does not serve the Anthropic Messages API that Claude Code needs; Claude needs a route such as /v1/anthropic with a key mapped to an Anthropic provider (${result.path}).${detail}`
           : `This route does not exist on the gateway: ${result.path}. It does not answer Anthropic Messages there, so Claude Code cannot use this route.${detail}`
-        : `This route does not exist on the gateway: ${result.path}. It does not serve the ${API_LABELS[result.api]} there.${detail}`;
+        : `This route does not exist on the gateway: ${result.path}. It does not serve the ${MODEL_API_LABELS[result.api]} there.${detail}`;
     case "unreachable":
       return result.error ?? "The gateway could not be reached.";
     default:
@@ -142,30 +142,41 @@ function ModelTest({
       </p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
         <Select value={modelId} onValueChange={pickModel} disabled={models.length === 0}>
-          <SelectTrigger aria-label="Model to test" className="w-full">
+          <SelectTrigger
+            {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "testModel")}
+            className="w-full"
+          >
             <SelectValue placeholder={models.length === 0 ? "No models yet" : "Choose a model"} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent {...settingsOverlayProps(MODEL_CONNECTIONS_ENTRY, "testModel")}>
             {models.map((model) => (
-              <SelectItem key={model.id} value={model.id}>
+              <SelectItem
+                {...settingsRuntimeChoiceProps(MODEL_CONNECTIONS_ENTRY, "testModel")}
+                key={model.id}
+                value={model.id}
+              >
                 {model.id}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <Select value={api} onValueChange={(value) => setApi(value as ModelTestApi)}>
-          <SelectTrigger aria-label="API to test" className="w-full">
+          <SelectTrigger
+            {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "testApi")}
+            className="w-full"
+          >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
-            {(Object.keys(API_LABELS) as ModelTestApi[]).map((key) => (
+          <SelectContent {...settingsOverlayProps(MODEL_CONNECTIONS_ENTRY, "testApi")}>
+            {(Object.keys(MODEL_API_LABELS) as ModelTestApi[]).map((key) => (
               <SelectItem key={key} value={key}>
-                {API_LABELS[key]}
+                {MODEL_API_LABELS[key]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <Button
+          {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "sendTest")}
           type="button"
           variant="outline"
           size="sm"
@@ -287,6 +298,7 @@ export function ManagedConnectionModels({
                   the harness's limit to use only the selected models and their chosen default.
                 </p>
                 <Button
+                  {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "discover")}
                   type="button"
                   variant="outline"
                   size="sm"
@@ -382,10 +394,9 @@ export function ManagedConnectionModels({
                           )}
                         </td>
                         <td className="py-1.5 pr-3 text-sm">
-                          {wireApi ? API_LABELS[wireApi] : "Not reported"}
+                          {wireApi ? MODEL_API_LABELS[wireApi] : "Not reported"}
                         </td>
                         {harnesses.map((family) => {
-                          const label = harnessNames([family]);
                           const used = row.harnesses.includes(family);
                           // This harness's own key listed models, and this one is not among
                           // them: another harness's key found it, so it cannot be chosen here.
@@ -399,7 +410,10 @@ export function ManagedConnectionModels({
                             <td key={family} className="py-1.5 pr-3">
                               <div className="flex items-center gap-2">
                                 <Checkbox
-                                  aria-label={`${label} uses ${row.id}`}
+                                  {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "modelUse", {
+                                    runtime: row.id,
+                                    variant: family,
+                                  })}
                                   checked={used}
                                   disabled={notServed}
                                   onCheckedChange={(checked) =>
@@ -412,10 +426,17 @@ export function ManagedConnectionModels({
                                 {used && (
                                   <label className="flex items-center gap-1 text-sm">
                                     <input
+                                      {...settingsControlProps(
+                                        MODEL_CONNECTIONS_ENTRY,
+                                        "modelDefault",
+                                        {
+                                          runtime: row.id,
+                                          variant: family,
+                                        },
+                                      )}
                                       type="radio"
                                       className="accent-primary"
                                       name={`mc-default-${family}`}
-                                      aria-label={`${label} default ${row.id}`}
                                       checked={row.defaults.includes(family)}
                                       onChange={() =>
                                         onChange(setDefaultModel(models, row.id, family))
@@ -438,12 +459,13 @@ export function ManagedConnectionModels({
           <div className="flex items-center gap-2">
             <Input
               id="mc-add-model"
-              aria-label="Model ID"
+              {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "modelId")}
               placeholder="Add a model ID by hand"
               value={newModel}
               onChange={(e) => setNewModel(e.target.value)}
             />
             <Button
+              {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "addModel")}
               type="button"
               variant="outline"
               size="sm"

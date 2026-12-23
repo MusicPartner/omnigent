@@ -157,8 +157,8 @@ export const HARNESS_CARD_ENTRIES = settingsEntryFamily({
  */
 export function harnessOfSettingsEntry(entry: SettingsEntry): string | undefined {
   if (entry.harness !== undefined) return entry.harness;
-  return HARNESS_CARD_ENTRIES.members.find(
-    (harness) => HARNESS_CARD_ENTRIES.entry(harness).id === entry.id,
+  return HARNESS_CARD_ENTRIES.members.find((harness) =>
+    [entry.id, entry.revealedBy].includes(HARNESS_CARD_ENTRIES.entry(harness).id),
   );
 }
 

@@ -142,7 +142,7 @@ export function settingsRevealPart(entry: SettingsEntry, part?: string): string 
 export function settingsItemPath(entry: SettingsEntry, part?: string): string {
   const page =
     entry.harness === undefined
-      ? settingsSectionPath(entry.section)
+      ? (entry.path ?? settingsSectionPath(entry.section))
       : `${settingsSectionPath(entry.section)}/${encodeURIComponent(entry.harness)}`;
   // Each segment is encoded alone, so an encoded separator can't be mistaken for one.
   const id = encodeURIComponent(entry.id);

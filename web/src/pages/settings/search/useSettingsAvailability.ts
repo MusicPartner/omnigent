@@ -17,6 +17,7 @@ import { usePaneCorners } from "@/shell/useFloatingPanes";
 import { usePullRequestsV2 } from "@/lib/workspaceSurfaces";
 
 import type { SettingsAvailability } from "./catalog/types";
+import { useForkSettingsFeatures } from "./useForkSettingsFeatures";
 
 export function useSettingsAvailability(): SettingsAvailability {
   const info = useServerInfo();
@@ -53,6 +54,7 @@ export function useSettingsAvailability(): SettingsAvailability {
   const proactiveAgent = loaded?.proactive_agent_available === true;
   const floatingPanes = usePaneCorners().available;
   const pullRequestsV2 = usePullRequestsV2();
+  const forkFeatures = useForkSettingsFeatures();
   return useMemo(
     () => ({
       globalShortcut,
@@ -71,6 +73,7 @@ export function useSettingsAvailability(): SettingsAvailability {
       proactiveAgent,
       floatingPanes,
       pullRequestsV2,
+      forkFeatures,
     }),
     [
       globalShortcut,
@@ -90,6 +93,7 @@ export function useSettingsAvailability(): SettingsAvailability {
       proactiveAgent,
       floatingPanes,
       pullRequestsV2,
+      forkFeatures,
     ],
   );
 }

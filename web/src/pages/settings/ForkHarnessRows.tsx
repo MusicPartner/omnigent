@@ -136,10 +136,12 @@ export function HarnessCardFrame({
   descriptionId: string;
   children: ReactNode;
 }) {
-  const { card } = harnessRowEntries(entry);
+  const { card, version: versionEntry } = harnessRowEntries(entry);
   // A row the host doesn't report has no installed version to show.
   const footer =
-    version && !rowUnreported(entry, host) ? <HarnessVersionFooter version={version} /> : null;
+    version && !rowUnreported(entry, host) ? (
+      <HarnessVersionFooter version={version} entry={versionEntry} />
+    ) : null;
   const className =
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
   // The grid cell wraps the card so search can reveal it; the card still fills the cell's height.

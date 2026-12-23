@@ -46,8 +46,11 @@ export function harnessEntryFamily<const Member extends string, const Entry exte
         ...(parts?.credentialAction !== undefined && {
           parts: { ...parts, credentialAction: ACP_CREDENTIAL_ACTION },
         }),
-        ...(typeof revealedBy === "object" && {
-          revealedBy: { ...revealedBy, entry: harnessEntryKey(revealedBy.entry) },
+        ...(revealedBy !== undefined && {
+          revealedBy:
+            typeof revealedBy === "string"
+              ? harnessEntryKey(revealedBy)
+              : { ...revealedBy, entry: harnessEntryKey(revealedBy.entry) },
         }),
       };
     },

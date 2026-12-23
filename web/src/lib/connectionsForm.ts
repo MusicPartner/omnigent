@@ -12,6 +12,7 @@ import {
   type ManagedConnectionCreate,
   type ManagedConnectionModel,
   type ManagedConnectionPatch,
+  type ModelTestApi,
   type ProjectConnectionBody,
 } from "./connectionsApi";
 
@@ -198,6 +199,13 @@ export function mergeDiscovery(
 export const PASSTHROUGH_KEY_LABEL = "Passthrough key";
 export const INFERENCE_KEY_LABEL = "Inference API key";
 export const REPORTING_KEY_LABEL = "Reporting API key";
+
+/** The API names a model's wire API and a test show; a model's wire API is one of the first two. */
+export const MODEL_API_LABELS: Record<ModelTestApi, string> = {
+  responses: "Responses API",
+  chat: "Chat API",
+  messages: "Anthropic Messages (Claude Code)",
+};
 
 /** Harness names for display, such as "Claude, Codex". */
 export function harnessNames(families: readonly ConnectionFamily[]): string {

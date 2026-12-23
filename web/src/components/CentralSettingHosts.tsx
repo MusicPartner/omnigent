@@ -33,6 +33,9 @@ import {
   type CentralSettingHostFilter,
   type CentralSettingHostGroup,
 } from "@/lib/forkCentralSettings";
+import type { CentralSettingEntry } from "@/pages/settings/search/catalog/forkSettings";
+import { settingsControlProps } from "@/pages/settings/search/settingsControl";
+import { settingsOverlayProps } from "@/pages/settings/search/settingsOwnership";
 
 const FILTERS: CentralSettingHostFilter[] = ["all", "applies", "unsupported"];
 
@@ -63,7 +66,13 @@ function HostGroupLine({ group }: { group: CentralSettingHostGroup }) {
  * grouped by reason, and a dialog that pages through every host. Hosts that cannot apply are
  * fetched in one page, so the inline part stays the same size however many hosts connect.
  */
-export function CentralSettingHostSummary({ setting }: { setting: CentralSetting }) {
+export function CentralSettingHostSummary({
+  setting,
+  entry,
+}: {
+  setting: CentralSetting;
+  entry: CentralSettingEntry;
+}) {
   const [open, setOpen] = useState(false);
   const summary = setting.host_summary;
   const namesInline = summary.total <= CENTRAL_SETTING_INLINE_HOST_LIMIT;
@@ -117,12 +126,20 @@ export function CentralSettingHostSummary({ setting }: { setting: CentralSetting
       )}
       {!namesInline && (
         <div>
-          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+          <Button
+            {...settingsControlProps(entry, "hosts", { runtime: String(summary.total) })}
+            variant="outline"
+            size="sm"
+            onClick={() => setOpen(true)}
+          >
             Show all {summary.total} hosts
           </Button>
           <Dialog open={open} onOpenChange={setOpen}>
-            <DialogContent className="flex max-h-[min(85vh,40rem)] flex-col overflow-hidden sm:max-w-lg">
-              <CentralSettingHostsList setting={setting} />
+            <DialogContent
+              {...settingsOverlayProps(entry, "hosts")}
+              className="flex max-h-[min(85vh,40rem)] flex-col overflow-hidden sm:max-w-lg"
+            >
+              <CentralSettingHostsList setting={setting} entry={entry} />
             </DialogContent>
           </Dialog>
         </div>
@@ -160,7 +177,13 @@ function HostRow({ host }: { host: CentralSettingHost }) {
  * The full host list for one setting: a header and filters that stay put, a scrolling list of
  * rows, and a footer with the range and the pager.
  */
-function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
+function CentralSettingHostsList({
+  setting,
+  entry,
+}: {
+  setting: CentralSetting;
+  entry: CentralSettingEntry;
+}) {
   const [status, setStatus] = useState<CentralSettingHostFilter>("all");
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -197,7 +220,7 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
         <div className="flex shrink-0 flex-col gap-3">
           <Input
             type="search"
-            aria-label="Search hosts by name"
+            {...settingsControlProps(entry, "search")}
             placeholder="Search by name"
             value={query}
             onChange={(event) => {
@@ -206,7 +229,7 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
             }}
           />
           <Tabs value={status} onValueChange={chooseStatus}>
-            <TabsList aria-label="Host status">
+            <TabsList {...settingsControlProps(entry, "status")}>
               {FILTERS.map((filter) => (
                 <TabsTrigger key={filter} value={filter}>
                   {CENTRAL_SETTING_HOST_FILTER_LABELS[filter]}{" "}
@@ -240,6 +263,7 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
         {pagerShown && (
           <div className="flex gap-2">
             <Button
+              {...settingsControlProps(entry, "previous")}
               variant="outline"
               size="sm"
               disabled={offset === 0 || isPlaceholderData}
@@ -248,6 +272,7 @@ function CentralSettingHostsList({ setting }: { setting: CentralSetting }) {
               Previous
             </Button>
             <Button
+              {...settingsControlProps(entry, "next")}
               variant="outline"
               size="sm"
               disabled={offset + pageSize >= total || isPlaceholderData}

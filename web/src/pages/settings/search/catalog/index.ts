@@ -9,6 +9,7 @@ import { APPEARANCE_SETTINGS } from "./appearance";
 import { ARCHIVED_SETTINGS } from "./archived";
 import { CLI_SETTINGS } from "./cli";
 import { CUSTOM_AGENTS_SETTINGS } from "./customAgents";
+import { FORK_SETTINGS } from "./forkSettings";
 import { GENERAL_SETTINGS } from "./general";
 import { GIT_SETTINGS } from "./git";
 import { HARNESS_SETTINGS } from "./harnesses";
@@ -43,7 +44,10 @@ export const SECTION_CATALOGS: Readonly<Record<SettingsSectionId, readonly Setti
   updates: UPDATES_SETTINGS,
 };
 
-export const SETTINGS_ENTRIES: readonly SettingsEntry[] = Object.values(SECTION_CATALOGS).flat();
+export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
+  ...Object.values(SECTION_CATALOGS).flat(),
+  ...FORK_SETTINGS,
+];
 
 const ENTRIES_BY_ID = new Map(SETTINGS_ENTRIES.map((entry) => [entry.id, entry]));
 

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { HarnessVersions } from "@/hooks/useHarnessReport";
@@ -9,13 +10,17 @@ import {
   HarnessVersionFooter,
   HarnessVersionWarning,
 } from "@/pages/settings/HarnessVersionInfo";
+import { HARNESS_VERSION_ENTRIES } from "@/pages/settings/search/catalog/forkSettings";
 
 afterEach(() => cleanup());
 
 const CHECKED_AT = "2026-12-16T22:47:03+00:00";
+const ENTRY = HARNESS_VERSION_ENTRIES.entry("codex-native");
 
 function renderWithTooltips(ui: ReactElement) {
-  return render(<TooltipProvider delayDuration={0}>{ui}</TooltipProvider>);
+  return render(<TooltipProvider delayDuration={0}>{ui}</TooltipProvider>, {
+    wrapper: MemoryRouter,
+  });
 }
 
 function row(overrides: Partial<HarnessReportRow> = {}): HarnessReportRow {
@@ -61,7 +66,7 @@ function versions(overrides: Partial<HarnessVersions> = {}): HarnessVersions {
 
 describe("HarnessVersionFooter, one case per footer state", () => {
   it("not checked, meets minimum: Installed on the left, Supported on the right", () => {
-    renderWithTooltips(<HarnessVersionFooter version={view()} />);
+    renderWithTooltips(<HarnessVersionFooter entry={ENTRY} version={view()} />);
     expect(screen.getByText("Installed 2.1.349")).toBeTruthy();
     expect(screen.getByText("Supported")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
@@ -70,6 +75,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("below minimum: a warning pill with the short label, and Update when the host allows it", () => {
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({
             installed_version: "0.120.0",
@@ -88,6 +94,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("checked and current: Latest in success tone", () => {
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({ latest_version: "2.1.349", latest_checked_at: CHECKED_AT }),
         })}
@@ -102,6 +109,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
     (canUpdate) => {
       renderWithTooltips(
         <HarnessVersionFooter
+          entry={ENTRY}
           version={view({
             row: row({
               status: "update-available",
@@ -121,6 +129,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("check failed for this harness: a muted Couldn't check, and no badge", () => {
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({ latest_error: "URLError", latest_checked_at: CHECKED_AT }),
         })}
@@ -133,6 +142,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("keeps Needs X+ for a below-minimum harness whose check failed, not Couldn't check", () => {
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({
             installed_version: "0.120.0",
@@ -149,12 +159,13 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   });
 
   it("gives Supported and Latest the same green as the Configured label", () => {
-    const { unmount } = renderWithTooltips(<HarnessVersionFooter version={view()} />);
+    const { unmount } = renderWithTooltips(<HarnessVersionFooter entry={ENTRY} version={view()} />);
     const supportedClass = screen.getByText("Supported").parentElement?.className ?? "";
     expect(supportedClass).toContain("text-green-600 dark:text-green-400");
     unmount();
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({ row: row({ latest_version: "2.1.349", latest_checked_at: CHECKED_AT }) })}
       />,
     );
@@ -165,6 +176,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("renders nothing for an uninstalled harness", () => {
     const { container } = renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({ status: "missing", installed_version: null }),
         })}
@@ -176,6 +188,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("gives the installed version a focusable tooltip with the full detail", async () => {
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({ latest_version: "2.1.349", latest_checked_at: CHECKED_AT }),
         })}
@@ -188,7 +201,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   });
 
   it("gives an unchecked row the not-checked wording in its tooltip", async () => {
-    renderWithTooltips(<HarnessVersionFooter version={view()} />);
+    renderWithTooltips(<HarnessVersionFooter entry={ENTRY} version={view()} />);
     fireEvent.focus(screen.getByText("Installed 2.1.349"));
     expect((await screen.findByRole("tooltip")).textContent).toBe(
       "Installed 2.1.349 · minimum 2.1.161 · not checked for newer versions",
@@ -199,6 +212,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
     const onUpdate = vi.fn();
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({ status: "too-old", minimum_version: "0.137.0", can_update: true }),
           onUpdate,
@@ -213,6 +227,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("disables the action and labels it while the update runs", () => {
     renderWithTooltips(
       <HarnessVersionFooter
+        entry={ENTRY}
         version={view({
           row: row({ status: "too-old", minimum_version: "0.137.0", can_update: true }),
           updating: true,
@@ -226,7 +241,10 @@ describe("HarnessVersionFooter, one case per footer state", () => {
   it("offers Update anyway when sessions are running, and reports the count", () => {
     const onUpdateAnyway = vi.fn();
     renderWithTooltips(
-      <HarnessVersionFooter version={view({ busy: { runningSessions: 2 }, onUpdateAnyway })} />,
+      <HarnessVersionFooter
+        entry={ENTRY}
+        version={view({ busy: { runningSessions: 2 }, onUpdateAnyway })}
+      />,
     );
     expect(screen.getByRole("alert").textContent).toContain("2 sessions are running");
     fireEvent.click(screen.getByRole("button", { name: "Update anyway" }));
@@ -235,7 +253,10 @@ describe("HarnessVersionFooter, one case per footer state", () => {
 
   it("shows a failed update once, in plain words", () => {
     renderWithTooltips(
-      <HarnessVersionFooter version={view({ failure: "the installer exited with 1" })} />,
+      <HarnessVersionFooter
+        entry={ENTRY}
+        version={view({ failure: "the installer exited with 1" })}
+      />,
     );
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.getByRole("alert").textContent).toBe(

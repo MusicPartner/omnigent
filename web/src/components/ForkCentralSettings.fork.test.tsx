@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useCentralSettingHosts,
@@ -127,7 +128,7 @@ afterEach(cleanup);
 describe("ForkCentralSettings", () => {
   it("renders one row per setting with title, description and mode control", () => {
     mockSettings([boolSetting(), listSetting]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(screen.getByTestId("settings-group-central-settings")).toBeInTheDocument();
     expect(
       row("outbound_privacy").getByText("Turn off telemetry and update checks."),
@@ -139,7 +140,7 @@ describe("ForkCentralSettings", () => {
 
   it("shows only on, not a switch, when Enforced can only turn the setting on", () => {
     mockSettings([onlyOnSetting]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("credentials_fail_closed").getByRole("switch")).toBeVisible();
 
     fireEvent.click(row("credentials_fail_closed").getByRole("radio", { name: "Enforced" }));
@@ -155,14 +156,14 @@ describe("ForkCentralSettings", () => {
 
   it("keeps a normal switch for a setting whose allowed values are both", () => {
     mockSettings([secretSetting]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     fireEvent.click(row("request_secret").getByRole("radio", { name: "Enforced" }));
     expect(row("request_secret").getByRole("switch", { name: "Request secrets" })).toBeVisible();
   });
 
   it("saves a toggled switch with the chosen mode", () => {
     mockSettings([boolSetting()]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     const save = row("outbound_privacy").getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
 
@@ -177,7 +178,7 @@ describe("ForkCentralSettings", () => {
 
   it("saves edited list entries, one per line, without blank lines", () => {
     mockSettings([listSetting]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     fireEvent.change(row("azure_devops_hosts").getByRole("textbox"), {
       target: { value: " a.example.com \n\n b.example.com " },
     });
@@ -193,7 +194,7 @@ describe("ForkCentralSettings", () => {
     [textSetting, "sdk", "sdk"],
   ])("prefills and saves the field of $name once Enforced is chosen", (setting, typed, value) => {
     mockSettings([setting]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row(setting.name).queryByRole("textbox")).toBeNull();
     expect(row(setting.name).getByText(/^Nothing is enforced/)).toBeVisible();
     fireEvent.click(row(setting.name).getByRole("radio", { name: "Enforced" }));
@@ -209,13 +210,13 @@ describe("ForkCentralSettings", () => {
 
   it("shows a number's unit and limits beside its field", () => {
     mockSettings([{ ...numberSetting, mode: "enforced" }]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("example_number").getByText("tokens, at least 100,000")).toBeVisible();
   });
 
   it("offers a text setting's allowed values as a choice", () => {
     mockSettings([{ ...choiceSetting, mode: "enforced" }]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     const choice = row("example_choice").getByRole("combobox", { name: "Example choice" });
     expect(choice).toHaveTextContent("low");
     fireEvent.click(choice);
@@ -232,7 +233,7 @@ describe("ForkCentralSettings", () => {
     [textSetting, "Enforced · cli"],
   ])("shows a pinned $name read-only", (setting, text) => {
     mockSettings([{ ...setting, pinned: true, mode: "enforced" }]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(
@@ -242,7 +243,7 @@ describe("ForkCentralSettings", () => {
 
   it("shows no value for a number the server configuration leaves to hosts", () => {
     mockSettings([{ ...numberSetting, pinned: true }]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("example_number").getByText(/Nothing is enforced/)).toBeVisible();
     expect(row("example_number").queryByText(/200,000/)).toBeNull();
   });
@@ -257,7 +258,7 @@ describe("ForkCentralSettings", () => {
         mode: "enforced",
       }),
     ]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(
@@ -307,7 +308,7 @@ describe("ForkCentralSettings", () => {
         },
       }),
     ]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
     expect(within(hosts).getByText("Applies on 98 of 100 hosts · 2 cannot apply")).toBeVisible();
     const failure = within(hosts).getByRole("listitem");
@@ -342,7 +343,7 @@ describe("ForkCentralSettings", () => {
         host_summary: { total: 2, applies: 0, unsupported: 2, exceptions: [], exceptions_total: 2 },
       }),
     ]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
     expect(within(hosts).getByRole("listitem")).toHaveTextContent(
       "Build host and Build host: Runs an older client",
@@ -358,7 +359,7 @@ describe("ForkCentralSettings", () => {
         host_summary: { total: 3, applies: 3, unsupported: 0, exceptions: [], exceptions_total: 0 },
       }),
     ]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("outbound_privacy").getByText("Applies on all 3 hosts")).toBeVisible();
     expect(row("outbound_privacy").queryByRole("listitem")).toBeNull();
     expect(row("outbound_privacy").queryByText(/more$/)).toBeNull();
@@ -366,13 +367,13 @@ describe("ForkCentralSettings", () => {
 
   it("says when no host is connected", () => {
     mockSettings([boolSetting()]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("outbound_privacy").getByText("No hosts connected.")).toBeVisible();
   });
 
   it("words the timing note so it does not repeat the hosts line, and notes a stricter host", () => {
     mockSettings([listSetting, boolSetting({ stricter_locally: true })]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(
       row("azure_devops_hosts").getByText("Takes effect when a session starts or is resumed."),
     ).toBeVisible();
@@ -394,7 +395,7 @@ describe("ForkCentralSettings", () => {
       error: new Error("This setting is pinned by the server configuration."),
     } as never);
     mockSettings([boolSetting()]);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("outbound_privacy").getByRole("alert")).toHaveTextContent("pinned by the server");
   });
 
@@ -404,7 +405,7 @@ describe("ForkCentralSettings", () => {
       error: new Error("503 Service Unavailable"),
       isLoading: false,
     } as never);
-    render(<ForkCentralSettings />);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(screen.getByRole("alert")).toHaveTextContent("503 Service Unavailable");
   });
 });

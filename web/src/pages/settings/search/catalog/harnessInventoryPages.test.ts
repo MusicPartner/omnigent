@@ -9,6 +9,8 @@ import {
   harnessInventoryPage,
 } from "./harnesses";
 
+import { SETTINGS_ENTRIES } from ".";
+
 type Row = Parameters<typeof harnessRowEntries>[0];
 
 const GROK: Row = { harness: "acp:grok", name: "Grok", description: "" };
@@ -22,7 +24,7 @@ describe("harnessRowEntries", () => {
       expect(entries.card).toBe(HARNESS_CARD_ENTRIES.entry(harness));
       expect(entries.detail).toBe(HARNESS_DETAIL_ENTRIES.entry(harness));
       expect(entries.credential).toBe(HARNESS_CREDENTIAL_ENTRIES.entry(harness));
-      for (const entry of Object.values(entries)) expect(HARNESS_SETTINGS).toContain(entry);
+      for (const entry of Object.values(entries)) expect(SETTINGS_ENTRIES).toContain(entry);
     },
   );
 

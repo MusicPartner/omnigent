@@ -11,6 +11,12 @@ import {
   type HarnessVersionRight,
   type HarnessVersionView,
 } from "@/lib/harnessReport";
+import {
+  HARNESS_UPDATE_CHECK_ENTRY,
+  type HarnessVersionEntry,
+} from "./search/catalog/forkSettings";
+import { settingsControlProps } from "./search/settingsControl";
+import { SettingsItem } from "./search/SettingsItem";
 
 /** Colour per tone. Success is the same green the harness card's "Configured" uses. */
 const TONE_CLASS: Record<HarnessVersionRight["tone"], string> = {
@@ -27,21 +33,26 @@ const TONE_CLASS: Record<HarnessVersionRight["tone"], string> = {
  */
 export function HarnessVersionCheck({ versions }: { versions: HarnessVersions }) {
   if (!versions.enabled || versions.hidden) return null;
-  const label = versions.checking ? "Checking for updates" : "Check for updates";
+  const checkProps = settingsControlProps(
+    HARNESS_UPDATE_CHECK_ENTRY,
+    "check",
+    versions.checking ? { alternative: "checking" } : undefined,
+  );
+  const label = checkProps["aria-label"];
   const stateText = versions.checking
     ? "Checking…"
     : versions.checkedAt !== null
       ? `Checked ${formatCheckedTime(versions.checkedAt)}`
       : "Not checked for updates";
   return (
-    <>
+    <SettingsItem entry={HARNESS_UPDATE_CHECK_ENTRY} className="flex items-center gap-2">
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
+            {...checkProps}
             variant="ghost"
             size="sm"
             className="h-8 px-2"
-            aria-label={label}
             disabled={versions.checking}
             onClick={versions.checkForUpdates}
           >
@@ -58,7 +69,7 @@ export function HarnessVersionCheck({ versions }: { versions: HarnessVersions })
       <span className="min-w-44 text-right text-xs whitespace-nowrap text-muted-foreground">
         {stateText}
       </span>
-    </>
+    </SettingsItem>
   );
 }
 
@@ -78,25 +89,45 @@ export function HarnessVersionWarning({ versions }: { versions: HarnessVersions 
  * one status on the right, and the installed version on the left with a tooltip.
  * The row wraps rather than overflowing. Renders nothing for an uninstalled harness.
  */
-export function HarnessVersionFooter({ version }: { version: HarnessVersionView }) {
+export function HarnessVersionFooter({
+  version,
+  entry,
+}: {
+  version: HarnessVersionView;
+  entry: HarnessVersionEntry;
+}) {
   const { row } = version;
   const status = harnessVersionStatus(row);
   if (status === null) return null;
   const hasNotice = version.busy !== null || version.failure !== null;
   return (
-    <div className="mt-auto flex min-w-0 flex-col gap-2 text-xs">
+    <SettingsItem entry={entry} className="mt-auto flex min-w-0 flex-col gap-2 text-xs">
       {/* At least the Update button's height, so a pill row and a text row are the same height. */}
       <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <Tooltip>
           <TooltipTrigger asChild>
-            <span tabIndex={0} className="min-w-0 truncate tabular-nums text-muted-foreground">
+            <span
+              {...settingsControlProps(entry, "installed", {
+                runtime: row.installed_version ?? "version unknown",
+              })}
+              tabIndex={0}
+              className="min-w-0 truncate tabular-nums text-muted-foreground"
+            >
               {status.installed}
             </span>
           </TooltipTrigger>
           <TooltipContent>{status.tooltip}</TooltipContent>
         </Tooltip>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
-          <RightStatus right={status.right} />
+          <RightStatus
+            right={status.right}
+            entry={entry}
+            name={
+              status.state === "newer"
+                ? { runtime: row.latest_version ?? "", variant: "newer" }
+                : { runtime: row.minimum_version !== null ? `${row.minimum_version}+` : "update" }
+            }
+          />
           {status.state === "newer" && !row.can_update && (
             <span className="text-muted-foreground">Update manually on this machine</span>
           )}
@@ -107,7 +138,10 @@ export function HarnessVersionFooter({ version }: { version: HarnessVersionView 
                   size="xs"
                   variant="outline"
                   className="shrink-0 px-1.5 @[520px]:px-2"
-                  aria-label={`${version.updating ? "Updating" : "Update"} ${row.display}`}
+                  {...settingsControlProps(entry, "update", {
+                    runtime: row.display,
+                    variant: version.updating ? "updating" : undefined,
+                  })}
                   disabled={version.updating}
                   onClick={runWithoutFollowingLink(version.onUpdate)}
                 >
@@ -122,13 +156,22 @@ export function HarnessVersionFooter({ version }: { version: HarnessVersionView 
           ) : null}
         </div>
       </div>
-      {hasNotice ? <HarnessVersionNotice version={version} /> : null}
-    </div>
+      {hasNotice ? <HarnessVersionNotice version={version} entry={entry} /> : null}
+    </SettingsItem>
   );
 }
 
 /** The right-hand status: a pill for attention states, plain text with an icon otherwise. */
-function RightStatus({ right }: { right: HarnessVersionRight }) {
+function RightStatus({
+  right,
+  entry,
+  name,
+}: {
+  right: HarnessVersionRight;
+  entry: HarnessVersionEntry;
+  /** What a pill's text says around the version, as the entry's name template has it. */
+  name: { runtime: string; variant?: "newer" };
+}) {
   const icon =
     right.icon === "check" ? (
       <CheckIcon className="size-3 shrink-0" aria-hidden />
@@ -138,6 +181,7 @@ function RightStatus({ right }: { right: HarnessVersionRight }) {
   if (right.pill) {
     return (
       <Badge
+        {...settingsControlProps(entry, "status", { ...name, runtime: name.runtime })}
         variant="outline"
         tabIndex={0}
         className={cn("min-w-0 max-w-full shrink gap-1 text-xs", TONE_CLASS[right.tone])}
@@ -156,13 +200,20 @@ function RightStatus({ right }: { right: HarnessVersionRight }) {
 }
 
 /** Shown in the footer only after a refused update or a failed one. */
-function HarnessVersionNotice({ version }: { version: HarnessVersionView }) {
+function HarnessVersionNotice({
+  version,
+  entry,
+}: {
+  version: HarnessVersionView;
+  entry: HarnessVersionEntry;
+}) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       {version.busy !== null ? (
         <span role="alert" className="flex flex-wrap items-center gap-2 text-muted-foreground">
           {sessionsRunningCopy(version.busy.runningSessions)}
           <Button
+            {...settingsControlProps(entry, "updateAnyway")}
             size="xs"
             variant="outline"
             onClick={runWithoutFollowingLink(version.onUpdateAnyway)}

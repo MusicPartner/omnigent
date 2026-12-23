@@ -1,0 +1,120 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import { SETTINGS_ENTRIES } from "./catalog";
+import {
+  CENTRAL_SETTING_ENTRIES,
+  centralSettingEntry,
+  FORK_SETTINGS,
+  HARNESS_VERSION_ENTRIES,
+  MODEL_CONNECTIONS_ENTRY,
+} from "./catalog/forkSettings";
+import { harnessOfSettingsEntry } from "./catalog/harnesses";
+import type { SettingsAvailability } from "./catalog/types";
+import { settingsItemPath } from "./settingsControl";
+import { searchSettings, settingsSearchTargets } from "./settingsSearchIndex";
+import type { ForkSettingsFeatures } from "./useForkSettingsFeatures";
+
+const FORK_PACKAGE = join(dirname(fileURLToPath(import.meta.url)), "../../../../../omnigent/_fork");
+const SECTIONS = [
+  { id: "admin", label: "Admin" },
+  { id: "harnesses", label: "Harnesses" },
+] as const;
+
+function found(query: string, forkFeatures: Partial<ForkSettingsFeatures>): string[] {
+  const availability = {
+    adminView: true,
+    integrationProviders: {},
+    forkFeatures: {
+      centralSettings: false,
+      modelConnections: false,
+      harnessVersions: false,
+      ...forkFeatures,
+    },
+  } as unknown as SettingsAvailability;
+  const targets = settingsSearchTargets(SETTINGS_ENTRIES, SECTIONS, availability);
+  return searchSettings(query, targets).map((result) => result.target.key);
+}
+
+describe("the fork's settings in Settings search", () => {
+  it.each([
+    ["Check for updates", "harnessVersions", "harness-update-check"],
+    ["Codex version", "harnessVersions", "harness-codex-native-version"],
+    ["GitHub Copilot CLI version", "harnessVersions", "harness-acp-copilot-cli-version"],
+    ["Outbound privacy", "centralSettings", "central-setting-outbound_privacy"],
+    ["Central settings", "centralSettings", "central-settings"],
+    ["Model connections", "modelConnections", "model-connections"],
+    ["Gateway URL", "modelConnections", "model-connections:url"],
+    ["New connection", "modelConnections", "model-connections:new"],
+  ] as const)("finds %s only while the server offers it", (query, feature, key) => {
+    expect(found(query, { [feature]: true })).toContain(key);
+    expect(found(query, {})).not.toContain(key);
+  });
+
+  it("leads a model connections result to that page, outside the Harnesses page", () => {
+    expect(settingsItemPath(MODEL_CONNECTIONS_ENTRY, "new")).toBe(
+      "/settings/connections#model-connections:new",
+    );
+  });
+
+  it("leads each harness's version to its card, and hides it with a harness that isn't offered", () => {
+    for (const harness of HARNESS_VERSION_ENTRIES.members) {
+      const entry = HARNESS_VERSION_ENTRIES.entry(harness);
+      expect(harnessOfSettingsEntry(entry)).toBe(harness);
+      expect(SETTINGS_ENTRIES.map(({ id }) => id)).toContain(entry.revealedBy);
+    }
+  });
+
+  it("gives every entry an id of its own that a settings hash can hold", () => {
+    const ids = FORK_SETTINGS.map((entry) => entry.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.filter((id) => id.includes(":"))).toEqual([]);
+  });
+});
+
+describe("centralSettingEntry", () => {
+  const known = {
+    name: "outbound_privacy",
+    title: "Outbound privacy",
+    description: "From the server.",
+    value_type: "bool",
+  } as const;
+
+  it("is the catalog's entry for a setting this build knows", () => {
+    expect(centralSettingEntry(known)).toBe(CENTRAL_SETTING_ENTRIES.entry("outbound_privacy"));
+  });
+
+  it("is named by the server for an unknown or retitled setting, and stays the same object", () => {
+    for (const setting of [
+      { ...known, name: "newer_setting", title: "Newer setting" },
+      { ...known, title: "Privacy" },
+    ]) {
+      const entry = centralSettingEntry(setting);
+      expect(entry).toMatchObject({
+        id: `central-setting-${setting.name}`,
+        label: setting.title,
+        description: "From the server.",
+        parts: { value: setting.title, mode: `${setting.title} mode` },
+      });
+      expect(centralSettingEntry({ ...setting })).toBe(entry);
+    }
+  });
+});
+
+it("titles the central settings as the server registers them", () => {
+  const registered = readdirSync(FORK_PACKAGE, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".py"))
+    .flatMap((file) =>
+      [
+        ...readFileSync(join(FORK_PACKAGE, file), "utf8").matchAll(
+          /\bCentralSetting\(\s*name=[^,]+,\s*title="([^"]+)"/g,
+        ),
+      ].map((match) => match[1]),
+    );
+  expect(registered.length).toBeGreaterThan(0);
+  expect(CENTRAL_SETTING_ENTRIES.entries.map((entry) => entry.label).toSorted()).toEqual(
+    registered.toSorted(),
+  );
+});

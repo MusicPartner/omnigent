@@ -29,6 +29,14 @@ import {
   type CentralSetting,
   type CentralSettingDraft,
 } from "@/lib/forkCentralSettings";
+import {
+  CENTRAL_SETTINGS_ENTRY,
+  type CentralSettingEntry,
+  centralSettingEntry,
+} from "@/pages/settings/search/catalog/forkSettings";
+import { settingsControlProps } from "@/pages/settings/search/settingsControl";
+import { SettingsItem } from "@/pages/settings/search/SettingsItem";
+import { settingsOverlayProps } from "@/pages/settings/search/settingsOwnership";
 
 export { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 
@@ -36,40 +44,46 @@ export { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 export function ForkCentralSettings() {
   const { data: settings, error, isLoading } = useCentralSettings();
   return (
-    <SettingsGroup
-      title="Central settings"
-      testId="settings-group-central-settings"
-      // The Admin page stacks its groups without a gap.
-      className="mt-6"
-      contentClassName="flex flex-col gap-4"
-    >
-      <p className="text-sm text-muted-foreground">
-        Set once for every host and agent. Hosts that cannot apply a setting are listed on its row.
-      </p>
-      {isLoading && <p className="text-sm text-muted-foreground">Loading...</p>}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error.message}
-        </p>
-      )}
-      {settings?.length === 0 && (
-        <p className="text-sm text-muted-foreground">No central settings are available.</p>
-      )}
-      {settings?.map((setting) => (
-        <CentralSettingRow key={centralSettingStateKey(setting)} setting={setting} />
-      ))}
-    </SettingsGroup>
+    <SettingsItem entry={CENTRAL_SETTINGS_ENTRY}>
+      <SettingsGroup
+        title={CENTRAL_SETTINGS_ENTRY.label}
+        testId="settings-group-central-settings"
+        // The Admin page stacks its groups without a gap.
+        className="mt-6"
+        contentClassName="flex flex-col gap-4"
+      >
+        <p className="text-sm text-muted-foreground">{CENTRAL_SETTINGS_ENTRY.description}</p>
+        {isLoading && <p className="text-sm text-muted-foreground">Loading...</p>}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error.message}
+          </p>
+        )}
+        {settings?.length === 0 && (
+          <p className="text-sm text-muted-foreground">No central settings are available.</p>
+        )}
+        {settings?.map((setting) => (
+          <CentralSettingRow
+            key={centralSettingStateKey(setting)}
+            setting={setting}
+            entry={centralSettingEntry(setting)}
+          />
+        ))}
+      </SettingsGroup>
+    </SettingsItem>
   );
 }
 
 /** The edit control for a setting's value type. */
 function CentralSettingField({
   setting,
+  entry,
   draft,
   onChange,
   disabled,
 }: {
   setting: CentralSetting;
+  entry: CentralSettingEntry;
   draft: CentralSettingDraft;
   onChange: (draft: CentralSettingDraft) => void;
   disabled: boolean;
@@ -86,7 +100,7 @@ function CentralSettingField({
       return (
         <div className="flex items-center gap-3 text-sm">
           <Switch
-            aria-label={setting.title}
+            {...settingsControlProps(entry, "value")}
             checked={draft.boolValue}
             onCheckedChange={(boolValue) => onChange({ ...draft, boolValue })}
             disabled={disabled}
@@ -97,7 +111,7 @@ function CentralSettingField({
     case "string_list":
       return (
         <Textarea
-          aria-label={`${setting.title} entries`}
+          {...settingsControlProps(entry, "value")}
           placeholder="One entry per line"
           rows={4}
           value={draft.text}
@@ -109,7 +123,7 @@ function CentralSettingField({
       return (
         <div className="flex items-center gap-3 text-sm">
           <Input
-            aria-label={setting.title}
+            {...settingsControlProps(entry, "value")}
             inputMode="numeric"
             className="w-40"
             value={draft.text}
@@ -122,7 +136,7 @@ function CentralSettingField({
     case "text":
       return setting.allowed_values === null ? (
         <Input
-          aria-label={setting.title}
+          {...settingsControlProps(entry, "value")}
           maxLength={setting.max_length}
           value={draft.text}
           onChange={(event) => setText(event.target.value)}
@@ -130,10 +144,10 @@ function CentralSettingField({
         />
       ) : (
         <Select value={draft.text} onValueChange={setText} disabled={disabled}>
-          <SelectTrigger aria-label={setting.title} className="w-full md:w-64">
+          <SelectTrigger {...settingsControlProps(entry, "value")} className="w-full md:w-64">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent {...settingsOverlayProps(entry, "value")}>
             {setting.allowed_values.map((choice) => (
               <SelectItem key={choice} value={choice}>
                 {choice}
@@ -145,7 +159,13 @@ function CentralSettingField({
   }
 }
 
-function CentralSettingRow({ setting }: { setting: CentralSetting }) {
+function CentralSettingRow({
+  setting,
+  entry,
+}: {
+  setting: CentralSetting;
+  entry: CentralSettingEntry;
+}) {
   const save = useSaveCentralSetting();
   const [draft, setDraft] = useState<CentralSettingDraft>(() => centralSettingDraft(setting));
   const dirty = centralSettingDirty(setting, draft);
@@ -156,8 +176,9 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
   }
 
   return (
-    <div
-      className="flex flex-col gap-3 border-t border-border pt-4"
+    <SettingsItem
+      entry={entry}
+      className="flex flex-col gap-3 rounded-none border-t border-border pt-4"
       data-testid={`central-setting-${setting.name}`}
     >
       <div className="flex flex-col gap-1">
@@ -184,7 +205,7 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
       ) : (
         <div className="flex flex-col gap-3">
           <RadioGroupSegmented
-            aria-label={`${setting.title} mode`}
+            {...settingsControlProps(entry, "mode")}
             value={draft.mode}
             onValueChange={chooseMode}
             disabled={save.isPending}
@@ -198,12 +219,14 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
           </RadioGroupSegmented>
           <CentralSettingField
             setting={setting}
+            entry={entry}
             draft={draft}
             onChange={setDraft}
             disabled={save.isPending}
           />
           <div className="flex items-center gap-3">
             <Button
+              {...settingsControlProps(entry, "save")}
               size="sm"
               disabled={!dirty || save.isPending}
               onClick={() =>
@@ -220,7 +243,7 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
           )}
         </div>
       )}
-      <CentralSettingHostSummary setting={setting} />
+      <CentralSettingHostSummary setting={setting} entry={entry} />
       <p className="text-xs text-muted-foreground">
         {setting.applies === "new_sessions"
           ? "Takes effect when a session starts or is resumed."
@@ -231,6 +254,6 @@ function CentralSettingRow({ setting }: { setting: CentralSetting }) {
           A host may keep this stricter locally, but cannot loosen an enforced value.
         </p>
       )}
-    </div>
+    </SettingsItem>
   );
 }

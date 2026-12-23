@@ -2,6 +2,7 @@
 
 import type { HarnessRow } from "@/lib/harnessRows";
 import { harnessEntryKey } from "./forkHarnessMembers";
+import { HARNESS_VERSION_ENTRIES, type HarnessVersionEntry } from "./forkSettings";
 import {
   HARNESS_CARD_ENTRIES,
   HARNESS_CREDENTIAL_ENTRIES,
@@ -41,11 +42,12 @@ function entryForRow<Entry extends SettingsEntry>(template: Entry, row: EntryRow
   };
 }
 
-/** The settings entries of one harness's row: its card, its page and its Credential card. */
+/** The settings entries of one harness's row: its card and version line, its page and credential. */
 export interface HarnessRowEntries {
   card: ReturnType<typeof HARNESS_CARD_ENTRIES.entry>;
   detail: HarnessDetailEntry;
   credential: HarnessCredentialEntry;
+  version: HarnessVersionEntry;
 }
 
 type EntryRow = Pick<HarnessRow, "harness" | "name" | "description">;
@@ -61,6 +63,7 @@ export function harnessRowEntries(row: EntryRow): HarnessRowEntries {
     card: HARNESS_CARD_ENTRIES.entry(member),
     detail: HARNESS_DETAIL_ENTRIES.entry(member),
     credential: HARNESS_CREDENTIAL_ENTRIES.entry(member),
+    version: HARNESS_VERSION_ENTRIES.entry(member),
   };
   if (member === row.harness) return catalog;
   const key = JSON.stringify([row.harness, row.name, row.description]);
@@ -70,6 +73,7 @@ export function harnessRowEntries(row: EntryRow): HarnessRowEntries {
       card: { ...entryForRow(catalog.card, row), description: row.description },
       detail: entryForRow(catalog.detail, row),
       credential: entryForRow(catalog.credential, row),
+      version: entryForRow(catalog.version, row),
     };
     customRowEntries.set(key, entries);
   }

@@ -1,4 +1,5 @@
-// A dropdown of checkboxes for choosing several harnesses; the closed button names the choice.
+// A dropdown of checkboxes for choosing several harnesses; the closed button shows the choice, and
+// takes its name from the `SettingsOwner` around it.
 
 import { ChevronDownIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { type ConnectionFamily, FAMILY_LABELS } from "@/lib/connectionsApi";
 import { harnessNames } from "@/lib/connectionsForm";
+import {
+  SETTINGS_NO_TOOLTIP,
+  useSettingsOwnership,
+} from "@/pages/settings/search/settingsOwnership";
 
 export function HarnessMultiSelect({
   id,
@@ -26,10 +31,12 @@ export function HarnessMultiSelect({
   /** Shown on the closed button while nothing is ticked. */
   emptyLabel?: string;
 }) {
+  const owned = useSettingsOwnership();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          {...owned.control(SETTINGS_NO_TOOLTIP)}
           id={id}
           type="button"
           variant="outline"
@@ -39,7 +46,7 @@ export function HarnessMultiSelect({
           <ChevronDownIcon className="ui-icon shrink-0 opacity-60" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent {...owned.overlay()} align="start">
         {options.map((family) => (
           <DropdownMenuCheckboxItem
             key={family}
