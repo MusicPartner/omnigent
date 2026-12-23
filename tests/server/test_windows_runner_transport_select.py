@@ -2,9 +2,43 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from fastapi.testclient import TestClient
+
+from omnigent.runtime import _globals, get_runner_router, get_runner_ws_factory
+from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server import windows_runner_transport as wrt
+from omnigent.server.app import create_app
+from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
+from omnigent.stores.artifact_store.local import LocalArtifactStore
+from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
+
+
+def test_create_app_routes_runners_over_the_configured_transport(
+    runtime_init: None, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(wrt.RUNNER_TCP_BASE_URL_ENV, "http://127.0.0.1:9876")
+    # create_app and its startup set these process globals; restore them afterwards.
+    monkeypatch.setattr(_globals, "_runner_router", None)
+    monkeypatch.setattr(_globals, "_runner_ws_factory", None)
+    artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
+    app = create_app(
+        agent_store=SqlAlchemyAgentStore(db_uri),
+        file_store=SqlAlchemyFileStore(db_uri),
+        conversation_store=SqlAlchemyConversationStore(db_uri),
+        artifact_store=artifact_store,
+        agent_cache=AgentCache(artifact_store=artifact_store, cache_dir=tmp_path / "cache"),
+    )
+
+    with TestClient(app):
+        router = get_runner_router()
+        client = router._client_for_runner("runner_a")
+        assert str(client.base_url) == "http://127.0.0.1:9876"
+        assert get_runner_ws_factory() is router._local_runner_ws_factory
 
 
 def test_select_without_env_leaves_router_untouched(monkeypatch) -> None:
