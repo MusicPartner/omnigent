@@ -15,28 +15,103 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Every topic module of the patch registry with the feature that owns it, in the order
+# they load, which is the order their patches apply.
+_TOPIC_OWNERS = {
+    "windows_shutdown": "windows",
+    "windows_codex": "windows",
+    "windows_cli_text": "windows",
+    "windows_launch": "windows",
+    "windows_terminals": "windows",
+    "windows_prerequisites": "windows",
+    "windows_claude_bridge": "windows",
+    "claude_native_bridge_fixes": "upstream_fixes",
+    "windows_os_env": "windows",
+    "windows_host_cli": "windows",
+    "windows_host_service": "windows",
+    "windows_runner": "windows",
+    "windows_cursor_bridge": "windows",
+    "copilot_login": "copilot",
+    "windows_misc": "windows",
+    "windows_text_encoding": "windows",
+    "windows_links": "windows",
+    "windows_policies": "windows",
+    "push_target": "policy_rules",
+    "windows_path_fixes": "windows",
+    "windows_locks_and_secrets": "windows",
+    "windows_daemon_locks": "windows",
+    "windows_processes": "windows",
+    "picker_agents": "host_discovery",
+    "windows_server_sessions": "windows",
+    "server_sessions": "upstream_fixes",
+    "codex_sdk_policy": "policy_parity",
+    "acp_copilot_policy": "policy_parity",
+    "copilot_cli": "copilot",
+    "copilot_acp_effort": "copilot",
+    "copilot_sdk": "copilot",
+    "unattended": "unattended",
+    "windows_atomic_writes": "windows",
+    "windows_attachments": "windows",
+    "codex_sdk_question": "policy_parity",
+    "acp_question": "policy_parity",
+    "tool_events": "policy_parity",
+    "windows_claude_diagnostics": "windows",
+    "windows_pi_plugin_commands": "windows",
+    "windows_pi_skill_sources": "windows",
+    "windows_harness_cli": "windows",
+    "copilot_harness_install": "copilot",
+    "acp_copilot_file_mentions": "copilot",
+    "features_command": "infrastructure",
+    "azure_devops_settings": "azure_devops",
+    "server_runner_settings": "central_settings",
+    "central_settings.host": "central_settings",
+    "signin_expiry": "secrets",
+    "project_connections_topic": "connections",
+    "rotation": "connections",
+    "harness_connections": "connections",
+    "launch_stages": "infrastructure",
+    "process_logging_quiet_http": "upstream_fixes",
+    "mux_proxies": "windows",
+    "credentials_fail_closed": "secrets",
+    "outbound_privacy": "outbound_privacy",
+    "claude_usage": "claude_usage",
+    "pii_categories": "policy_rules",
+    "windows_copilot_gateway": "windows",
+    "acp_launch_settings": "host_discovery",
+    "harness_startup_copilot": "copilot",
+    "host_frames": "harness_versions",
+    "copilot_inventory": "copilot",
+    "copilot_account_probe": "copilot",
+    "request_secret": "secrets",
+    "azure_devops_server": "azure_devops",
+    "azure_devops_mcp": "azure_devops",
+    "azure_devops_cli_login": "azure_devops",
+    "loop_guard_polling": "policy_rules",
+    "claude_resume_transcript": "upstream_fixes",
+}
+TOPICS = {f"omnigent._fork.{name}": owner for name, owner in _TOPIC_OWNERS.items()}
+
 
 @dataclass(frozen=True)
 class ForkFeature:
     """One fork feature.
 
-    ``flags`` are release flags from ``omnigent/server/feature_flags.py``. ``topics`` are
-    entries of ``omnigent._fork.patches._TOPICS``. ``paths`` are repo-relative globs of the
-    files the feature owns; a file named in full belongs to that feature, whatever globs match
-    it. ``depends`` lists the features it may import from.
+    ``flags`` are release flags from ``omnigent/server/feature_flags.py``. ``paths`` are
+    repo-relative globs of the files the feature owns; a file named in full belongs to that
+    feature, whatever globs match it. ``depends`` lists the features it may import from.
     """
 
     id: str
     title: str
     upstream_pr: bool
     flags: tuple[str, ...] = ()
-    topics: tuple[str, ...] = ()
     paths: tuple[str, ...] = ()
     depends: tuple[str, ...] = ()
 
-
-def _topics(*names: str) -> tuple[str, ...]:
-    return tuple(f"omnigent._fork.{name}" for name in names)
+    @property
+    def topics(self) -> tuple[str, ...]:
+        """The feature's entries of :data:`TOPICS`."""
+        return tuple(topic for topic, owner in TOPICS.items() if owner == self.id)
 
 
 FEATURES: tuple[ForkFeature, ...] = (
@@ -45,37 +120,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Native Windows support",
         upstream_pr=True,
         flags=("runner_pool",),
-        topics=_topics(
-            "windows_shutdown",
-            "windows_codex",
-            "windows_cli_text",
-            "windows_launch",
-            "windows_terminals",
-            "windows_prerequisites",
-            "windows_claude_bridge",
-            "windows_os_env",
-            "windows_host_cli",
-            "windows_host_service",
-            "windows_runner",
-            "windows_cursor_bridge",
-            "windows_misc",
-            "windows_text_encoding",
-            "windows_links",
-            "windows_policies",
-            "windows_path_fixes",
-            "windows_locks_and_secrets",
-            "windows_daemon_locks",
-            "windows_processes",
-            "windows_atomic_writes",
-            "windows_attachments",
-            "windows_claude_diagnostics",
-            "windows_server_sessions",
-            "windows_pi_plugin_commands",
-            "windows_pi_skill_sources",
-            "windows_harness_cli",
-            "windows_copilot_gateway",
-            "mux_proxies",
-        ),
         paths=(
             "omnigent/**/windows_*.py",
             "omnigent/_fork/confined_fs.py",
@@ -113,17 +157,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="copilot",
         title="GitHub Copilot harness",
         upstream_pr=True,
-        topics=_topics(
-            "acp_copilot_file_mentions",
-            "copilot_acp_effort",
-            "copilot_cli",
-            "copilot_login",
-            "copilot_sdk",
-            "copilot_harness_install",
-            "harness_startup_copilot",
-            "copilot_inventory",
-            "copilot_account_probe",
-        ),
         paths=(
             "omnigent/_fork/acp_copilot_file_mentions.py",
             "omnigent/_fork/copilot_*.py",
@@ -150,13 +183,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Policy and question support across harnesses",
         upstream_pr=True,
         flags=("acp_policy_all_tools",),
-        topics=_topics(
-            "codex_sdk_policy",
-            "acp_copilot_policy",
-            "codex_sdk_question",
-            "acp_question",
-            "tool_events",
-        ),
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
             "omnigent/_fork/acp_question.py",
@@ -185,7 +211,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="host_discovery",
         title="Host-discovered harnesses and models",
         upstream_pr=True,
-        topics=_topics("picker_agents", "acp_launch_settings"),
         paths=(
             "omnigent/_fork/acp_launch_settings.py",
             "omnigent/_fork/host_inventory.py",
@@ -202,12 +227,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Azure DevOps Server",
         upstream_pr=True,
         flags=("azure_devops_server",),
-        topics=_topics(
-            "azure_devops_settings",
-            "azure_devops_server",
-            "azure_devops_mcp",
-            "azure_devops_cli_login",
-        ),
         paths=(
             "omnigent/_fork/azure_devops_*.py",
             "omnigent/git_providers/azure_devops_server.py",
@@ -224,7 +243,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="central_settings",
         title="Central settings framework",
         upstream_pr=True,
-        topics=_topics("server_runner_settings", "central_settings.host"),
         paths=(
             "omnigent/_fork/central_settings/*.py",
             "omnigent/_fork/server_runner_settings.py",
@@ -240,7 +258,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Outbound privacy",
         upstream_pr=True,
         flags=("outbound_privacy",),
-        topics=_topics("outbound_privacy"),
         paths=(
             "omnigent/_fork/outbound_privacy.py",
             "web/src/lib/outboundPrivacy*",
@@ -252,7 +269,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Secret handling",
         upstream_pr=True,
         flags=("request_secret", "credentials_fail_closed"),
-        topics=_topics("signin_expiry", "credentials_fail_closed", "request_secret"),
         paths=(
             "omnigent/_fork/credentials_fail_closed.py",
             "omnigent/_fork/request_secret.py",
@@ -269,7 +285,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="harness_versions",
         title="Harness versions and updates",
         upstream_pr=True,
-        topics=_topics("host_frames"),
         paths=(
             "omnigent/_fork/harness_version_sources.py",
             "omnigent/_fork/host_frames.py",
@@ -293,7 +308,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Unattended sessions",
         upstream_pr=True,
         flags=("unattended_sessions",),
-        topics=_topics("unattended"),
         paths=(
             "omnigent/_fork/unattended.py",
             "omnigent/inner/acp_policy_feedback.py",
@@ -305,7 +319,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Managed LLM connections",
         upstream_pr=False,
         flags=("project_connections", "connection_attribution_headers"),
-        topics=_topics("project_connections_topic", "rotation", "harness_connections"),
         paths=(
             "omnigent/_fork/harness_connections.py",
             "omnigent/_fork/project_connection*.py",
@@ -338,7 +351,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="claude_usage",
         title="Claude usage settings",
         upstream_pr=True,
-        topics=_topics("claude_usage"),
         paths=("omnigent/_fork/claude_usage.py",),
         depends=("central_settings",),
     ),
@@ -346,7 +358,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="policy_rules",
         title="Fixes to the built-in policies and the shell reading they share",
         upstream_pr=True,
-        topics=_topics("push_target", "pii_categories", "loop_guard_polling"),
         paths=(
             "omnigent/_fork/loop_guard_polling.py",
             "omnigent/_fork/pii_categories.py",
@@ -359,12 +370,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="upstream_fixes",
         title="Small platform-neutral fixes",
         upstream_pr=True,
-        topics=_topics(
-            "claude_native_bridge_fixes",
-            "server_sessions",
-            "process_logging_quiet_http",
-            "claude_resume_transcript",
-        ),
         paths=(
             "omnigent/_fork/claude_native_bridge_fixes.py",
             "omnigent/_fork/claude_native_turn_end.py",
@@ -393,7 +398,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="infrastructure",
         title="Patch registry, guards, flag registry, CI and release tooling",
         upstream_pr=False,
-        topics=_topics("features_command", "launch_stages"),
         paths=(
             "omnigent/_fork/__init__.py",
             "omnigent/_fork/feature_definitions.py",
