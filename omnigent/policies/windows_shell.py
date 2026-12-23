@@ -157,6 +157,50 @@ _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
 _PS_LITERAL_ARRAY = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*(?:,|\r?\n)\s*{_PS_QUOTED_LITERAL})*"
 # A git revision suffix such as the ``{u}`` of ``@{u}..HEAD`` or ``{1}`` of ``HEAD@{1}``.
 _GIT_REVISION_SUFFIX = re.compile(r"\{(?:u|upstream|push|-?\d+)\}")
+
+# PowerShell forms that cannot run a command, matched whole or not at all: a hashtable of plain
+# values and the arguments of a method. No pattern backtracks into a part it has matched.
+_PS_STRING = r"'[^'\r\n]*+'"
+_PS_VALUE = (
+    rf"(?>-?\d++(?:\.\d++)?+|{_PS_STRING}|\"(?:[^\"$\r\n]|\$(?!\())*+\"|\$\w++(?:\.\w++)*+"
+    r"|\{[ ]?\$_\.\w++[ ]?\})"
+)
+# A listing's name is no key: the old reading takes it for the source of a pipe.
+_PS_KEY = rf"(?!'?(?:{'|'.join(sorted(_ENUMERATOR_VERBS))})\b)(?:\w++|{_PS_STRING})"
+# ``ForEach('Delete')`` calls the method it is given.
+_PS_METHOD = r"\$\w++(?:\.\w++)++(?<!\.foreach)"
+
+
+def _ps_table(value: str) -> str:
+    """Pattern of a hashtable whose values match *value*."""
+    entry = rf"{_PS_KEY}[ \t]*+=[ \t]*+{value}[ \t]*+(?:[;\r\n][\s;]*+|(?=\}}))"
+    return rf"(?:\[(?:pscustomobject|ordered)\])?@\{{[\s;]*+(?:{entry})*+\}}"
+
+
+def _ps_arguments(value: str) -> str:
+    """Pattern of a method's ``( ... )`` whose arguments match *value*."""
+    return rf"\([ \t]*+(?:{value}[ \t]*+(?:,[ \t]*+{value}[ \t]*+)*+)?+\)"
+
+
+_PS_CALL = rf"(?:{_PS_METHOD}|\[(?:System\.)?Math\]::\w++){_ps_arguments(_PS_VALUE)}"
+_PS_PLAIN_TABLE = re.compile(_ps_table(rf"(?>{_PS_VALUE}|{_ps_table(_PS_VALUE)})"), re.I | re.A)
+_PS_PLAIN_METHOD = re.compile(_PS_METHOD, re.I | re.A)
+_PS_PLAIN_ARGUMENTS = re.compile(_ps_arguments(rf"(?>{_PS_CALL}|{_PS_VALUE})"), re.I | re.A)
+_PS_FORM_LIMIT = 4000
+# Only switches may follow a form: the old reading looks for a command behind ``-x``.
+_PS_FORM_END = re.compile(
+    r"[ \t]*+,[ \t]*+[@A-Za-z]|(?:[ \t]++-[A-Za-z]++)*+[ \t]*+(?:\Z|[\r\n;|)}])"
+)
+# Where ``[ordered]@{`` is a hashtable. As an argument it is a word and a script block.
+_PS_CAST_START = re.compile(r"(?:\A|[\n;{(])[ \t]*+(?:\$\w++[ \t]*+=[ \t]*+)?\Z")
+# Text in which PowerShell may see a quote, comment, line end or argument where
+# :func:`_split_with_pipes` does not. In a ``switch`` body ``[ordered]@{`` starts a clause.
+# A static call may be one that only a question about its neighbour stops.
+_PS_UNCERTAIN = re.compile(
+    r"[^ \t\n]\#|`|@['\"]|--%|\r(?!\n)|\$\{|\bswitch\b|(?<![\[.]Math)\]\s*::"
+    r"|[\u2018-\u201e\u2013-\u2015]",
+    re.I,
+)
 _PS_LITERAL_ASSIGNMENT = re.compile(
     rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_ARRAY}\s*\)|{_PS_LITERAL_LIST})"
     r"(?=[ \t]*(?:[;\r\n}]|$)|[ \t]+#)"
@@ -407,7 +451,12 @@ class _ComputedArgument(str):
 
 
 def _split_with_pipes(
-    text: str, *, escape: str, embedded: list[str] | None = None, powershell: bool = False
+    text: str,
+    *,
+    escape: str,
+    embedded: list[str] | None = None,
+    powershell: bool = False,
+    forms: bool = False,
 ) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
     and statements that follow a single ``&`` (PowerShell's call operator).
@@ -419,6 +468,9 @@ def _split_with_pipes(
 
     :param embedded: Receives the text of each ``$( ... )`` inside a double-quoted
         string, which PowerShell and POSIX shells run.
+    :param forms: Read each :data:`_PS_PLAIN_TABLE` and :data:`_PS_PLAIN_ARGUMENTS` as one
+        computed argument. Text with any other hashtable is read without: it may hold a
+        command that only a question about its neighbour stops.
     """
     statements: list[_Statement] = []
     receives_pipe = False
@@ -470,6 +522,31 @@ def _split_with_pipes(
         in_word = computed_word = True
         string_word = False
 
+    def plain_form() -> re.Match[str] | None:
+        """Match the form that cannot run a command and starts at *index*."""
+        pattern = _PS_PLAIN_ARGUMENTS if char == "(" else _PS_PLAIN_TABLE
+        form = pattern.match(text, index, index + _PS_FORM_LIMIT)
+        if (
+            form is None
+            or in_braced_variable
+            or "function:" in form[0].lower()
+            or _PS_FORM_END.match(text, form.end()) is None
+        ):
+            return None
+        before = text[index - 1 : index]
+        if char == "(":
+            method = _PS_PLAIN_METHOD.fullmatch("".join(word))
+            starts = method is not None and not quoted_word
+        elif tokens and _command_name(tokens[0]) in _ENUMERATOR_VERBS:
+            return None  # the table may choose what the listing sends on
+        elif char == "@":
+            starts = before in " \t\n(;{|" or (before == "," and not quoted_word)
+        else:  # after ``foo a,`` and a line break the arguments go on
+            goes_on = bool(statements) and statements[-1].tokens[-1].endswith(",")
+            start = _PS_CAST_START.search(text, max(0, index - 200), index)
+            starts = start is not None and not goes_on
+        return form if starts else None
+
     index = 0
     while index < len(text):
         char = text[index]
@@ -489,6 +566,11 @@ def _split_with_pipes(
                 index += 1
             else:
                 word.append(char)
+        elif forms and char in "@[(" and (form := plain_form()) is not None:
+            word.append(_SUBEXPRESSION if char == "(" else form[0].partition("{")[0])
+            in_word = computed_word = True
+            string_word = False
+            index = form.end() - 1
         elif char == '"' or (char == "'" and single_quotes):
             quote = char
             string_word = string_word or not in_word
@@ -536,6 +618,10 @@ def _split_with_pipes(
             if revision is not None:
                 word.append(revision[0])  # ``@{u}``, ``HEAD@{1}``: git reads them, nothing runs
                 index = revision.end() - 1
+            elif forms:
+                return _split_with_pipes(
+                    text, escape=escape, embedded=embedded, powershell=powershell
+                )
             else:
                 computed_word = True  # ``@{a=1}`` is a hashtable, not a literal revision
                 flush_statement()
@@ -645,6 +731,7 @@ def _analyze_text(
     if depth > _MAX_NESTING:
         analysis.unanalysable.append("the command nests shells too deeply")
         return
+    forms = _PS_UNCERTAIN.search(text) is None
     if escape == _POWERSHELL_ESCAPE:
         text = normalize_punctuation(text)
     # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
@@ -662,7 +749,7 @@ def _analyze_text(
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
     for statement in _split_with_pipes(
-        text, escape=escape, embedded=embedded, powershell=powershell
+        text, escape=escape, embedded=embedded, powershell=powershell, forms=forms and powershell
     ):
         tokens = statement.tokens
         if (

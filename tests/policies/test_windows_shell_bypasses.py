@@ -6,11 +6,13 @@ shaped like the policy engine delivers them.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
 
 from omnigent._fork import patches
+from omnigent.policies import windows_shell
 from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
 from omnigent.policies.builtins.working_dir import block_working_dir_changes
@@ -109,6 +111,163 @@ def test_analyze_command_reads_hidden_commands(
     command: str, powershell: bool, expected: str
 ) -> None:
     assert expected in analyze_command(command, powershell=powershell).commands
+
+
+_POLICIES = {
+    "push": github_policy(write_repos=[]),
+    "directory": block_working_dir_changes(),
+    "delete": lambda event: blast_radius()(event, {}),
+    "dangerous command": lambda event: _BLAST_DENY(event, {}),
+}
+
+
+def _decisions(command: str) -> dict[str, str]:
+    """Each policy's decision about a PowerShell command."""
+    event = _event("PowerShell", command)
+    return {name: _result(policy(event)) for name, policy in _POLICIES.items()}
+
+
+def _decisions_without_forms(command: str) -> dict[str, str]:
+    """The decisions when no hashtable or method call is read as one argument."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(windows_shell, "_PS_UNCERTAIN", re.compile(""))
+        return _decisions(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gci | group Extension | Sort-Object @{e='Count';Descending=$true}",
+        "gci | Sort-Object @{e={$_.Length};Descending=$true}, @{e='Name'} | select -First 5",
+        "gci | Sort-Object @{e='Length'\n  Descending=$true\n} -Unique",
+        "gci | Select-Object Name,@{n='x';e=$true}",
+        "gci | % { [pscustomobject]@{Name=$_.Name;Size=$_.Length} }",
+        "$h = [ordered]@{'a b'=$x;c=@{d='}';e=$true}}",
+        '$h = @{a=-1.5;b="Bearer $t"}',
+        "$_.Substring(0,[Math]::Min(250,$_.Length))",
+        "$a = $_.Name.Substring(0,$_.Name.IndexOf('x'))",
+        "if ($s.StartsWith($a,$b)) { gc f.txt | % { $_.Substring(0,$n) } }",
+    ],
+)
+def test_a_read_only_hashtable_or_method_call_is_allowed(command: str) -> None:
+    assert set(_decisions(command).values()) == {"ALLOW"}
+    assert "ASK" in _decisions_without_forms(command).values()
+
+
+_PUSH = "git -c k=v push --force origin main"
+_DELETE = "Remove-Item k=v,C:\\Users -Recurse -Force"
+
+
+@pytest.mark.parametrize("run", [_PUSH, _DELETE])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "$h = @{a=\ngci C:\\Users -Recurse | Remove-Item -Force}",
+        "$h = @{gci = gci C:\\Users -Recurse | Remove-Item -Force}",
+        "$h = @{a = $x =\n RUN}",
+        "$h = @{a = $x +=\n RUN}",
+        "ForEach-Object -InputObject @{a=1}{ RUN }",
+        "Measure-Command @{a=1}{ RUN }",
+        "ForEach-Object -InputObject '$'{ @{b=1}; RUN }",
+        'ForEach-Object -InputObject "$"{ @{b=1}; RUN }',
+        "ForEach-Object -InputObject $${ @{b=1}; RUN }",
+        "ForEach-Object -InputObject `${ @{b=1}; RUN }",
+        "$x.Foo(1)# @{\nRUN\n$y.Foo(1)#}",
+        "foo (1)# @{\nRUN\nfoo (1)#}",
+        "$h = @{a=1}#'\nRUN\n$h = @{a=1}#'",
+        "$x = @{a=1}RUN",
+        "ForEach-Object -InputObject '$'{ @{b=1}; git push}",
+        # Not a hashtable but a script block or a later line, which runs ``cd``.
+        "switch (1) { [ordered]@{cd = 'C:\\x'} }",
+        "foo a,\n[ordered]@{cd = 'C:\\x'}",
+        "foo a `\r\n[ordered]@{cd = 'C:\\x'}",
+        "foo {x} [ordered]@{cd = 'C:\\x'}",
+        "foo [ordered]@{cd = 'C:\\x'}",
+        "foo x@{cd = 'C:\\x'}",
+        "foo { $x# @{a=1\ncd = 'C:\\x'\n}",
+        "foo { bar --% @{a=1\ncd = 'C:\\x'\n}",
+        # The quotes are out of step: what looks like the string of ``a`` runs ``cd``.
+        "${a'b}; foo '} @{b=$true;a='; cd C:\\x; foo '};'",
+        # Spellings that no form may hold.
+        "$h = @{a=1;\rb=$true}",
+        "$h = @{a=\u2018x\u2019;b=$true}",
+        "foo @'\n'; @{a=1;b=$true}\n'@",
+        "foo @{a=1} -x:[Diagnostics.Process]::Start('c')",
+        "foo @{a=1} -x cd C:\\x",
+        # Only the question about ``1,$n`` or ``b=$true`` stops the command beside it.
+        "$h = @{a=$x.Foo(1,$n);b=Start-Process calc}",
+        "$h = @{a=1;b=$true}; $h = @{a=Start-Process calc}",
+        "$h = $x.Foo($y.Foo(1,$n)), [Diagnostics.Process]::Start('c')",
+        # What the table or the string tells a later stage or a call.
+        "gci x @{a=1} | Remove-Item",
+        "@{gci = 'C:\\Users'} | Remove-Item",
+        "$h = @{a='function:cd';b=$true}",
+        "$x.ForEach('Delete',$n)",
+        "$x.'Delete'(1,$n)",
+        "$x.Foo(1,[IO.File]::Delete('f'))",
+        "$h = @{" + "a=$true;" * 600 + "}",  # longer than a form may be
+    ],
+)
+def test_a_form_that_may_run_a_command_is_judged_as_before(form: str, run: str) -> None:
+    command = form.replace("RUN", run)
+    assert _decisions(command) == _decisions_without_forms(command)
+
+
+@pytest.mark.parametrize(
+    "slot",
+    [
+        "$h = @{SLOT = 1}",
+        "$h = @{SLOT}",
+        "$h = @{a=SLOT}",
+        "$h = @{a = 1; b = SLOT}",
+        "$h = @{a=1\nSLOT\nc=1}",
+        "$h = @{a=@{b=SLOT}}",
+        "$h = @{a={ SLOT }}",
+        "$h = [ordered]@{a=SLOT}",
+        "[pscustomobject]@{a=1;b=SLOT}",
+        "$x.Foo(SLOT)",
+        "$x.Foo(1, SLOT)",
+        "$x.Foo(1,[Math]::Min(1,SLOT))",
+        "$h = @{a=1}SLOT",
+        "$h = @{a=1} SLOT",
+        "$h = @{a=1};SLOT",
+        "$h = @{a=1}\nSLOT",
+        "foo @{a=1},SLOT",
+        "foo @{a=1} | SLOT",
+        "foo { @{a=1} }SLOT",
+        "$x.Foo(1)SLOT",
+        "SLOT @{a=1}",
+        "SLOT\n[ordered]@{a=1}",
+    ],
+)
+def test_no_slot_of_a_form_hides_a_command(slot: str) -> None:
+    payloads = [
+        run
+        for command in (_PUSH, _DELETE, "gci C:\\Users -Recurse | Remove-Item", "cd C:\\x")
+        for run in (
+            command,
+            f"$y = {command}",
+            f"$y =\n{command}",
+            f"1\n{command}",
+            f"1; {command}",
+            f"1 | {command}",
+            f"1 # }}'\n{command}",
+            f"1# }}\n{command}\n1#",
+            f"'x' {command}",
+            f"'\n{command}\n'",
+            f"'}}';{command}",
+            f'"$({command})"',
+            f"({command})",
+            f"$({command})",
+            f"{{ {command} }}",
+            f"& {{ {command} }}",
+            f"@{{b={command}}}",
+            f"@'\n'}}\n'@\n{command}",
+        )
+    ]
+    for payload in payloads:
+        command = slot.replace("SLOT", payload)
+        assert _decisions(command) == _decisions_without_forms(command), command
 
 
 _CD_IN_WORK = block_working_dir_changes(allowed_dirs=["C:\\work"])
