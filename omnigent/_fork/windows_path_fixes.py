@@ -106,14 +106,6 @@ def _drain_trash(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_drain_trash(original)
 
 
-def _read_space_json(original: Any, module: Any) -> Any:
-    if sys.platform != "win32":
-        return passthrough(original)
-    from omnigent import windows_resolve
-
-    return windows_resolve.wrap_read_space_json(original, module)
-
-
 def _workspace_relative_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -186,13 +178,6 @@ _PATCHES = [
         _drain_trash,
         "3ae1be0cf3dc5ce5",
         "never empty the folder a redirected trash folder leads to",
-    ),
-    (
-        "omnigent.stores.space_store.local",
-        "LocalSpaceFiles.read_json",
-        _read_space_json,
-        "d1ebe91f61e3c828",
-        "report a directory read as a file as corrupt data, not as PermissionError",
     ),
     (
         "omnigent.server.app",
