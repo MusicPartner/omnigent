@@ -150,15 +150,10 @@ async function fetchMcpServers(
 
 type PluginWire = Omit<InventoryPlugin, "id"> & { id?: string | null; marketplace: string };
 
-async function fetchPlugins(
-  hostId: string,
-  signal: AbortSignal,
-  suffix: string,
-): Promise<PluginWire[]> {
-  const response = await authenticatedFetch(
-    `/v1/hosts/${encodeURIComponent(hostId)}/plugins${suffix}`,
-    { signal },
-  );
+async function fetchPlugins(hostId: string, signal: AbortSignal, q = ""): Promise<PluginWire[]> {
+  const response = await authenticatedFetch(`/v1/hosts/${encodeURIComponent(hostId)}/plugins${q}`, {
+    signal,
+  });
   if (!response.ok)
     throw new ApiError(`${response.status} ${response.statusText}`, response.status, null);
   const body = (await response.json()) as { plugins?: PluginWire[] };
