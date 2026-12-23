@@ -72,7 +72,7 @@ from omnigent.onboarding.harness_install import (
     ui_install_key,
     ui_installable_harnesses,
 )
-from omnigent.project_connections import connections_enabled
+from omnigent.project_connection_models import with_project_models
 from omnigent.runner.identity import token_bound_runner_id
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.agent_session_scope import require_session_scope
@@ -1245,31 +1245,21 @@ def create_hosts_router(
         models = result.get("models")
         routable = result.get("routable_models")
         error = result.get("error")
-        model_rows = (
-            [model for model in models if isinstance(model, dict)]
-            if isinstance(models, list)
-            else []
-        )
-        if project_id is not None and connections_enabled(request):
-            from omnigent.project_connection_models import project_model_options_for_session
-
-            model_rows = await asyncio.to_thread(
-                project_model_options_for_session,
-                getattr(request.app.state, "project_store", None),
-                project_id=project_id,
-                user_id=user_id,
-                harness=canonicalize_harness(harness) or harness,
-                options=model_rows,
-                managed_connections=getattr(request.app.state, "managed_connections_store", None),
-            )
-        return HostModelOptionsResponse(
-            models=model_rows,
+        response = HostModelOptionsResponse(
+            models=(
+                [model for model in models if isinstance(model, dict)]
+                if isinstance(models, list)
+                else []
+            ),
             # Every id the harness's endpoint routes: the picker names one
             # row per model, while a launch takes an exact id.
             routable_models=(
                 [m for m in routable if isinstance(m, str)] if isinstance(routable, list) else []
             ),
             error=error if isinstance(error, str) and error else None,
+        )
+        return await with_project_models(
+            request, response, project_id, user_id, canonicalize_harness(harness) or harness
         )
 
     @router.post("/hosts/{host_id}/runners")

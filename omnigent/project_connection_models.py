@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from fastapi import Request
 
@@ -154,6 +154,41 @@ def project_model_options_for_session(
         managed_connections=managed_connections,
         user_id=user_id,
     )
+
+
+class _ModelListing(Protocol):
+    models: list[dict[str, Any]]
+
+
+async def with_project_models[Listing: _ModelListing](
+    request: Request,
+    listing: Listing,
+    project_id: str | None,
+    user_id: str | None,
+    harness: str,
+) -> Listing:
+    """Limit a pre-launch model listing to the models of *project_id*'s connection.
+
+    *listing* is returned as it is without a project or while the feature is off.
+
+    :param request: The incoming request.
+    :param listing: The host's answer; its ``models`` are replaced, default first.
+    :param project_id: The project the new session would join, or ``None``.
+    :param user_id: The requesting user, who must own the project.
+    :param harness: The canonical harness, e.g. ``"codex-native"``.
+    """
+    if project_id is not None and connections_enabled(request):
+        state = request.app.state
+        listing.models = await asyncio.to_thread(
+            project_model_options_for_session,
+            getattr(state, "project_store", None),
+            project_id=project_id,
+            user_id=user_id,
+            harness=harness,
+            options=listing.models,
+            managed_connections=getattr(state, "managed_connections_store", None),
+        )
+    return listing
 
 
 async def narrow_model_options_for_project(

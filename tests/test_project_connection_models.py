@@ -16,6 +16,7 @@ from omnigent.project_connection_models import (
     project_model_options,
     project_model_options_for_session,
     restrict_model_options,
+    with_project_models,
 )
 from omnigent.project_connections import ProjectConnectionError, parse_connection
 from omnigent.server.auth import LEVEL_OWNER
@@ -142,3 +143,31 @@ async def test_session_options_use_the_session_owners_project() -> None:
     conv = cast("Conversation", SimpleNamespace(id="s", project_id="p"))
     rows = await narrow_model_options_for_project(request, conv, "viewer", "codex-native", ROWS)
     assert rows == [{**ROWS[2], "isDefault": True}]
+
+
+@pytest.mark.parametrize(
+    ("features", "project_id", "user_id", "expected"),
+    [
+        ("project_connections", "p", "owner", [{**ROWS[2], "isDefault": True}]),
+        ("project_connections", "p", "other", ROWS),
+        ("project_connections", None, "owner", ROWS),
+        ("", "p", "owner", ROWS),
+    ],
+    ids=["own-project", "not-the-owner", "no-project", "feature-off"],
+)
+async def test_a_host_listing_follows_the_new_sessions_project(
+    features: str, project_id: str | None, user_id: str, expected: list[dict[str, str]]
+) -> None:
+    state = SimpleNamespace(
+        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
+        project_store=_Store(
+            {"connections": {"codex": {"codex_profile": "t", "models": ["haiku"]}}}
+        ),
+    )
+    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
+    listing = SimpleNamespace(models=list(ROWS))
+
+    answered = await with_project_models(request, listing, project_id, user_id, "codex-native")
+
+    assert answered is listing
+    assert answered.models == expected
