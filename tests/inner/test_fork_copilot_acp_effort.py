@@ -1,7 +1,10 @@
-"""Copilot ACP effort is scoped and applied before prompt on a live session."""
+"""Copilot ACP effort is scoped and applied before prompt on a live session.
+
+Covers ``omnigent._fork.copilot_acp_effort``.
+"""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -16,6 +19,7 @@ from omnigent.inner.executor import (
     TurnComplete,
 )
 from omnigent.server.routes import harnesses
+from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.util.reasoning_effort import validate_effort_for_harness
 
 
@@ -200,3 +204,43 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
             ("legacy_model", "auto"),
             ("prompt", "medium"),
         ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("curated", [False, True])
+async def test_live_effort_updates_keep_the_picker_model_scope(monkeypatch, curated):
+    from omnigent.server.schemas import NativeModelOption
+
+    session_id = "session"
+    pushed = {}
+    rows = [
+        {"id": model, "displayName": model, "isDefault": False} for model in ("first", "second")
+    ]
+    curated_rows = rows[:1] if curated else []
+    monkeypatch.setattr(helpers, "_pushed_model_options_cache", pushed)
+    monkeypatch.setattr(orchestration, "_pushed_model_options_cache", pushed)
+    monkeypatch.setattr(orchestration, "_model_options_cache", {session_id: curated_rows})
+    monkeypatch.setattr(helpers, "_resolve_harness", lambda _: "acp:copilot-cli")
+    published = MagicMock()
+    monkeypatch.setattr(helpers, "_publish_model_options", published)
+    conv = SimpleNamespace(labels={})
+
+    helpers._persist_external_model_options(
+        session_id, conv, SimpleNamespace(data={"models": rows})
+    )
+    for index, value in enumerate(("high", "low")):
+        reported = [dict(row) for row in rows]
+        reported[index]["supportedReasoningEfforts"] = [{"reasoningEffort": value}]
+        helpers._persist_external_model_options(
+            session_id, conv, SimpleNamespace(data={"models": reported})
+        )
+        options = await orchestration._fetch_model_options(
+            None, session_id, conv, harness="acp:copilot-cli"
+        )
+        assert [row["id"] for row in options] == [row["id"] for row in (curated_rows or rows)]
+        assert {
+            row.id: [option.reasoningEffort for option in row.supportedReasoningEfforts]
+            for row in map(NativeModelOption.model_validate, options)
+            if row.supportedReasoningEfforts
+        } == ({rows[index]["id"]: [value]} if not curated or index == 0 else {})
+    assert published.call_count == 3

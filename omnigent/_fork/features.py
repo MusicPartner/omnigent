@@ -445,7 +445,7 @@ MIXED_TOPICS: dict[str, tuple[str, ...]] = {
     "omnigent._fork.picker_agents": ("copilot",),
     # Its ``run_turn`` wrapper also applies the policy hook's tamper check.
     "omnigent._fork.copilot_cli": ("policy_parity",),
-    "omnigent._fork.harness_startup_copilot": ("host_discovery", "policy_parity"),
-    "omnigent._fork.host_frames": ("copilot",),
+    # It forwards the relay switch, and the question tool is served on that relay.
+    "omnigent._fork.acp_launch_settings": ("policy_parity",),
     "omnigent._fork.process_logging_quiet_http": ("windows",),
 }

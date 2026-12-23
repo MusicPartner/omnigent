@@ -1,4 +1,4 @@
-"""Launch settings for the Copilot SDK and Copilot CLI (ACP) harnesses, unit and route level."""
+"""Copilot launch settings (``omnigent._fork.harness_startup_copilot``), unit and route level."""
 
 from __future__ import annotations
 

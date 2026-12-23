@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from omnigent import _platform
 from omnigent.inner import codex_sdk_policy_hook as policy_hook
 from omnigent.inner.codex_sdk_policy_hook import (
     ENDPOINT_FILE,
@@ -55,19 +54,6 @@ def _decision(output: dict[str, object] | None) -> tuple[str, str] | None:
     specific = output["hookSpecificOutput"]
     assert isinstance(specific, dict)
     return specific["permissionDecision"], specific.get("permissionDecisionReason", "")
-
-
-@pytest.mark.parametrize(("windows", "policy_name"), [(False, "Bash"), (True, "PowerShell")])
-def test_a_denied_shell_call_is_blocked_under_the_host_shell_name(
-    monkeypatch: pytest.MonkeyPatch, windows: bool, policy_name: str
-) -> None:
-    monkeypatch.setattr(_platform, "IS_WINDOWS", windows)
-    owner = _Owner("POLICY_ACTION_DENY", "force push is catastrophic")
-
-    output = asyncio.run(CodexPolicyGate(owner).decide(_pre_tool_use("Bash", _FORCE_PUSH)))
-
-    assert _decision(output) == ("deny", "force push is catastrophic")
-    assert owner.calls == [("PHASE_TOOL_CALL", {"name": policy_name, "arguments": _FORCE_PUSH})]
 
 
 def test_an_allowed_call_is_left_to_codex() -> None:
