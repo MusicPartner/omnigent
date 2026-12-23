@@ -1187,6 +1187,26 @@ def test_a_wrapper_does_not_hide_a_nested_command(form: str, nested: str) -> Non
     assert _stops_a_push(form.format(nested), "Bash")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sh -c 'git push -f''",
+        'sh -c "git push -f""',
+        "pwsh -c 'git push --force'@'\n\n'@",
+        "pwsh -c 'git push --force'@'\n}",
+        "pwsh -c 'git push --force'`n'origin'",
+        "cmd //c x /c git push -f",
+        "bash --% -c 'git push -f'",
+        "git --% push '--force' origin main",
+        "bash -c 'echo it''s'; git push -f",
+        'bash -c "echo ""a"; git push -f',
+        'pwsh -c "git push --force"@"\n\n"@',
+    ],
+)
+def test_an_odd_text_with_a_push_in_it_is_refused(command: str) -> None:
+    assert _decisions(command, "PowerShell")["push"] == "DENY"
+
+
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
 @pytest.mark.parametrize("wrapper", ["winpty", "winpty -Xallow-non-tty -Xplain", "winpty --"])
 @pytest.mark.parametrize(
