@@ -524,13 +524,11 @@ function PluginPage({
             entry={mcpEntry}
             servers={mcps}
             unavailableReason={
-              !inspectsTools
-                ? undefined
-                : plugin.enabled === false
-                  ? "This plugin is disabled. Enable it in Claude Code to inspect MCP tools."
-                  : plugin.marketplace !== undefined && !plugin.mcp_entries
-                    ? `Update ${host.name} to inspect installed plugin MCP tools.`
-                    : undefined
+              inspectsTools && plugin.enabled === false
+                ? "This plugin is disabled. Enable it in Claude Code to inspect MCP tools."
+                : inspectsTools && plugin.marketplace !== undefined && !plugin.mcp_entries
+                  ? `Update ${host.name} to inspect installed plugin MCP tools.`
+                  : undefined
             }
           />
         </TabsContent>
@@ -680,13 +678,9 @@ function McpSwitch({
   enabled: boolean | null | undefined;
   mutation: ReturnType<typeof useSetMcpServerEnabled>;
 }) {
+  if (!hasMcpServerSwitch(entry)) return null;
   const harness = server.harness;
-  if (
-    !hasMcpServerSwitch(entry) ||
-    (harness !== "claude" && harness !== "codex") ||
-    enabled === null ||
-    enabled === undefined
-  )
+  if ((harness !== "claude" && harness !== "codex") || enabled === null || enabled === undefined)
     return null;
   return (
     <Tooltip>
