@@ -6,7 +6,7 @@ import {
   TERMINAL_FILES_PER_GESTURE,
   type TerminalFileSent,
 } from "./terminalFilesApi";
-import { terminalStagedPathsInput } from "./terminalPathWord";
+import { terminalStagedPathsInput } from "./forkTerminalPathWord";
 
 /** Sends one file; see `sendTerminalFile`. */
 export type TerminalFileSender = (

@@ -4,7 +4,7 @@
 import { attachmentFilename } from "./attachments";
 import type { UploadProgressListener } from "./host";
 import { authenticatedFetch } from "./identity";
-import { isWindowsAbsolutePath } from "./terminalPathWord";
+import { isWindowsAbsolutePath } from "./forkTerminalPathWord";
 
 /** At most this many files are sent for one drop or paste, one after another. */
 export const TERMINAL_FILES_PER_GESTURE = 10;

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   isWindowsAbsolutePath,
-  terminalPathsInput,
   terminalStagedPathsInput,
   windowsTerminalPathWord,
-} from "./terminalPathWord";
+} from "./forkTerminalPathWord";
+import { terminalPathsInput } from "./terminalPathWord";
 
 const STAGED = "C:\\Users\\example\\AppData\\Local\\omnigent-terminal-files\\k1\\d1";
 

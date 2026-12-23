@@ -148,6 +148,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/workspace_runner_required.py",
             "omnigent/resources/windows_launcher/*",
             "dev/windows_launcher/*",
+            "web/src/lib/forkTerminalPathWord*",
             "web/src/lib/windowsPathLinks*",
             "web/src/shell/hostPaths*",
         ),
