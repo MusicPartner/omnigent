@@ -2265,6 +2265,46 @@ def _posix_identity_paths_for_git_ssh_parser_tests(request: pytest.FixtureReques
     request.node.funcargs["tmp_path"] = PurePosixPath("/sandbox")
 
 
+# tests/inner Pi settings: Windows link targets carry an extended-length prefix, and a rooted
+# settings path gets the agent directory's drive (test_pi_settings_fork.py).
+_PI_SETTINGS = "tests/inner/test_pi_settings.py::"
+_PI_READLINK_TESTS = frozenset(
+    f"{_PI_SETTINGS}test_prepare_managed_pi_agent_dir_{name}"
+    for name in (
+        "links_only_supported_resources",
+        "replaces_stale_links_on_reuse",
+        "keeps_links_resolving_to_the_source",
+    )
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"{_PI_SETTINGS}{name}",
+            "posix_only",
+            "expects a rooted settings path unchanged; Windows adds the drive",
+        )
+        for name in (
+            "test_prepare_managed_pi_agent_dir_copies_settings_and_symlinks_npm",
+            "test_relative_settings_keep_their_original_root",
+        )
+    ),
+)
+
+
+@pytest.fixture(autouse=True)
+def _plain_link_targets_for_pi_settings_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read links back without the ``\\\\?\\`` prefix Windows stores on them."""
+    if os.name != "nt" or _base_nodeid(request) not in _PI_READLINK_TESTS:
+        return
+    readlink = Path.readlink
+    monkeypatch.setattr(
+        Path, "readlink", lambda self: Path(str(readlink(self)).removeprefix("\\\\?\\"))
+    )
+
+
 # tests/inner ACP executor: test_acp_executor_windows.py has the fork's versions of these.
 _ACP_EXECUTOR = "tests/inner/test_acp_executor.py::"
 MARKER_ENTRIES = (
