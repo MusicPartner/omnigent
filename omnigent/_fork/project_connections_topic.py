@@ -15,6 +15,8 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
     from omnigent.project_connections import project_required_from_config
 
     app.state.project_store = stores.project_store
+    # Where a child session's project is found: in its parent's row.
+    app.state.conversation_store = stores.conversation_store
     app.state.project_required = project_required_from_config(server.config)
     # The host credential broker looks stores up as ``<provider>_store``.
     connections = stores.managed_connections

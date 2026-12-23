@@ -751,6 +751,43 @@ def _refuse_unroutable_harness(
         )
 
 
+_MAX_PARENTS = 16
+
+
+def project_lineage(conversation_store: Any, conversation: Any) -> list[Any]:
+    """*conversation* and the parents read to find its project, which the last one holds.
+
+    A child session is filed in no project and belongs to its parent's. A parent
+    is followed only while it has the child's owner, so the child gets nothing
+    its parent lacks.
+    """
+
+    def owner(session: Any) -> str | None:
+        return conversation_store.get_session_owner(session.id, owner_only=True)
+
+    lineage = [conversation]
+    while lineage[-1].project_id is None and len(lineage) <= _MAX_PARENTS:
+        parent_id = lineage[-1].parent_conversation_id
+        parent = conversation_store.get_conversation(parent_id) if parent_id else None
+        if parent is None or owner(parent) != owner(conversation):
+            break
+        lineage.append(parent)
+    return lineage
+
+
+def session_project_id(conversation_store: Any, conversation: Any) -> str | None:
+    """The project *conversation* belongs to: its own, else its parent's, else ``None``."""
+    return project_lineage(conversation_store, conversation)[-1].project_id
+
+
+def inherited_project_id(conversation_store: Any, parent_session_id: str | None) -> str | None:
+    """The project a new child of *parent_session_id* belongs to; ``None`` without one."""
+    if conversation_store is None or parent_session_id is None:
+        return None
+    parent = conversation_store.get_conversation(parent_session_id)
+    return session_project_id(conversation_store, parent) if parent is not None else None
+
+
 def connection_for_new_session(
     *,
     enabled: bool,
@@ -832,7 +869,6 @@ async def apply_project_connection_at_create(
     selected_harness: str | None,
     validated_launch_args: list[str] | None,
     logger: logging.Logger,
-    parent_project_id: str | None = None,
 ) -> tuple[list[str] | None, dict[str, str]]:
     """Apply the project's connection to a new session created through the JSON route.
 
@@ -843,7 +879,6 @@ async def apply_project_connection_at_create(
     :param own_spec: The agent's own spec, or ``None``.
     :param selected_harness: The session's harness, e.g. ``"codex-native"``.
     :param validated_launch_args: The launch args so far.
-    :param parent_project_id: The parent session's project, used when *project_id* is ``None``.
     :returns: The launch args to persist and the routing labels to stamp on the session.
     :raises ProjectConnectionError: When the project is required and none was named, or enforce
         cannot be satisfied.
@@ -864,16 +899,18 @@ async def apply_project_connection_at_create(
         except (OSError, ValueError, RuntimeError, KeyError, AttributeError, ImportError):
             # An unreadable spec cannot declare executor.auth; the connection applies.
             logger.warning("create: spec load for project connection failed", exc_info=True)
+    sessions = getattr(request.app.state, "conversation_store", None)
     return await asyncio.to_thread(
-        connection_for_new_session,
-        enabled=True,
-        required=project_required(request),
-        project_store=project_store,
-        project_id=project_id,
-        parent_project_id=parent_project_id,
-        is_child=parent_session_id is not None,
-        user_id=user_id,
-        harness=namespaced_harness(selected_harness, spec.executor if spec else None),
-        executor_auth=spec.executor.auth if spec else None,
-        launch_args=validated_launch_args,
+        lambda: connection_for_new_session(
+            enabled=True,
+            required=project_required(request),
+            project_store=project_store,
+            project_id=project_id,
+            parent_project_id=inherited_project_id(sessions, parent_session_id),
+            is_child=parent_session_id is not None,
+            user_id=user_id,
+            harness=namespaced_harness(selected_harness, spec.executor if spec else None),
+            executor_auth=spec.executor.auth if spec else None,
+            launch_args=validated_launch_args,
+        )
     )

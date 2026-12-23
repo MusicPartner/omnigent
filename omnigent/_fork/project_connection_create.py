@@ -24,6 +24,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     connection_for_new_session,
     connections_enabled_in,
+    inherited_project_id,
     namespaced_harness,
     project_required_in,
     require_project_if_configured,
@@ -110,7 +111,7 @@ def bind_upload_connection(
     )
 
 
-def apply_upload_connection(metadata: Any) -> Any:
+def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
     """Return *metadata* with the project connection applied to its launch args and labels.
 
     Unchanged when the route recorded no connection inputs (feature off, or a
@@ -128,7 +129,13 @@ def apply_upload_connection(metadata: Any) -> Any:
         required=False,
         project_store=getattr(upload.app_state, "project_store", None),
         project_id=upload.project_id,
-        parent_project_id=upload.parent_project_id,
+        # A parent that is itself a child is filed nowhere: look further up.
+        parent_project_id=upload.parent_project_id
+        or (
+            inherited_project_id(conversation_store, metadata.parent_session_id)
+            if upload.is_child
+            else None
+        ),
         is_child=upload.is_child,
         user_id=upload.user_id,
         harness=upload.harness,
@@ -147,7 +154,8 @@ def wrap_persist_uploaded_agent(original: Any, _module: Any) -> Any:
 
     @functools.wraps(original)
     def persist(conversation_store: Any, metadata: Any, *args: Any, **kwargs: Any) -> Any:
-        return original(conversation_store, apply_upload_connection(metadata), *args, **kwargs)
+        metadata = apply_upload_connection(metadata, conversation_store)
+        return original(conversation_store, metadata, *args, **kwargs)
 
     return persist
 
@@ -163,7 +171,7 @@ def wrap_persist_stored_bundle(original: Any, module: Any) -> Any:
         conversation_store: Any, artifact_store: Any, metadata: Any, *args: Any, **kwargs: Any
     ) -> Any:
         try:
-            metadata = apply_upload_connection(metadata)
+            metadata = apply_upload_connection(metadata, conversation_store)
         except ProjectConnectionError:
             location = kwargs.get("agent_bundle_location")
             if location is not None:

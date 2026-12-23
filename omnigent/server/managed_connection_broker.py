@@ -19,7 +19,7 @@ from fastapi import Request
 
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.managed_connections import STORE_PROVIDER, ManagedConnections, attribution_headers
-from omnigent.project_connections import connections_enabled
+from omnigent.project_connections import connections_enabled, session_project_id
 
 #: Legacy timeout retained for callers that tune discovery. Delivery reads only stored data.
 _DISCOVERY_WAIT_S = 8.0
@@ -96,7 +96,9 @@ async def resolve_managed_connection(
             conversation = store.session_store.get_conversation(session_id)
             payload["headers"] = attribution_headers(
                 connection.backend,
-                project_id=conversation.project_id if conversation else None,
+                project_id=session_project_id(store.session_store, conversation)
+                if conversation
+                else None,
                 session_id=session_id,
             )
         return payload

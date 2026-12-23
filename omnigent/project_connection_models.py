@@ -22,6 +22,7 @@ from omnigent.project_connections import (
     connections_enabled,
     connections_from_config,
     harness_family,
+    session_project_id,
 )
 
 if TYPE_CHECKING:
@@ -191,7 +192,7 @@ async def narrow_model_options_for_project(
 
     Projects belong to the session's owner, so a collaborator viewing the
     session sees the same models as the owner. Returns *options* unchanged
-    while the feature is off or the session has no project.
+    while the feature is off or neither the session nor its parent has a project.
 
     :param request: The incoming request.
     :param conv: The session's conversation.
@@ -199,7 +200,8 @@ async def narrow_model_options_for_project(
     :param harness: The session's harness, e.g. ``"codex-native"``.
     :param options: The harness's own picker rows.
     """
-    if conv.project_id is None or not connections_enabled(request):
+    unfiled = conv.project_id is None and not getattr(conv, "parent_conversation_id", None)
+    if unfiled or not connections_enabled(request):
         return [dict(option) for option in options]
     from omnigent.server.routes._auth_helpers import get_session_owner_id
 
@@ -209,7 +211,7 @@ async def narrow_model_options_for_project(
         owner = get_session_owner_id(conv.id, getattr(state, "permission_store", None))
         return project_model_options_for_session(
             getattr(state, "project_store", None),
-            project_id=conv.project_id,
+            project_id=session_project_id(getattr(state, "conversation_store", None), conv),
             user_id=owner if owner is not None else viewer_id,
             harness=harness,
             options=options,

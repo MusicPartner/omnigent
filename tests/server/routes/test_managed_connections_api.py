@@ -296,6 +296,17 @@ async def test_a_personal_host_runner_fetches_its_own_sessions_key(
         assert vended.json()["api_key"] == KEY and vended.json()["connected"] is True
         assert vended.headers["cache-control"] == "no-store"
 
+        # A sub-agent has no project or host of its own; it runs on its parent's runner.
+        assert service.session_store is not None
+        child = service.session_store.create_conversation(
+            kind="sub_agent",
+            parent_conversation_id=session,
+            runner_id=token_bound_runner_id(BINDING),
+            labels={"omnigent.project_connection": "claude+isolated"},
+        )
+        SqlAlchemyPermissionStore(db_uri).grant("alice", child.id, 4)
+        assert (await ask(alice, child.id)).json()["connected"] is True
+
         # Another user, or another runner's token, gets nothing.
         assert (await ask(bob, session)).status_code == 403
         assert (await ask(alice, session, token="other-binding")).status_code == 403
