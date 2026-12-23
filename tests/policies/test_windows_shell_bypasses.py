@@ -19,6 +19,10 @@ from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
 from omnigent.policies.builtins.working_dir import block_working_dir_changes
 from omnigent.policies.windows_shell import analyze_command
+from omnigent.policies.windows_shell_redirections import (
+    bash_statements,
+    without_redirections,
+)
 from omnigent.policies.windows_shell_text import (
     closing_bracket,
     exact_powershell,
@@ -756,3 +760,205 @@ def test_split_command_segments_adds_the_command_behind_reserved_words() -> None
 def test_a_negated_reader_of_a_heredoc_still_asks() -> None:
     command = "bash -c '! cat' <<'EOF'\nx\nEOF"
     assert _result(github_policy()(_event("Bash", command))) == "ASK"
+
+
+_NESTED = ['pwsh -c "git push --force"', 'cmd //c "git push --force"']
+_POLICIES_THAT_STOP_A_PUSH = ("push", "dangerous command")
+
+
+def _stops_a_push(command: str, tool: str) -> bool:
+    decisions = _decisions(command, tool)
+    return all(decisions[policy] == "DENY" for policy in _POLICIES_THAT_STOP_A_PUSH)
+
+
+@pytest.mark.parametrize("nested", _NESTED)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "{} 2>&1",
+        "{} 2>&1 | tail -5",
+        "{} > out.txt",
+        "{} >out.txt 2>&1",
+        "{}>out.txt",
+        "{} >> 'a b.txt'",
+        "{} 2>/dev/null || true",
+        "{} &> out.txt",
+        "{} &>> out.txt",
+        "{} < in.txt",
+        "{} <<< 'x y'",
+        "{} > >(tee out.txt)",
+        "{} > $(date +%F).log",
+        "{} 3>&1 1>&2 2>&3",
+        "2>&1 {}",
+        "> out.txt {}",
+        "for a in 1; do {} 2>&1; done",
+        "x=$({} 2>&1)",
+        "x=`{} 2>&1`",
+        'echo "$({} 2>&1)"',
+        "bash -c '{} 2>&1'",
+        "{} \\\n  2>&1",
+        "cat > f <<'EOF'\nit's\nEOF\n{} 2>&1",
+        "echo a # it's\n{} 2>&1",
+    ],
+)
+def test_a_redirection_in_bash_does_not_hide_a_nested_command(form: str, nested: str) -> None:
+    assert _stops_a_push(form.format(nested), "Bash")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'pwsh 2>&1 -c "git push --force"',
+        'pwsh -c 2>&1 "git push --force"',
+        'pwsh -NoProfile >out.txt -Command "git push --force" 2>&1',
+        'cmd > out.txt //c "git push --force"',
+        "wsl bash -c 'pwsh -c \"git push --force\" 2>&1'",
+        "pwsh -c \"cmd /c 'git push --force' 2>&1\"",
+        "pwsh -c \"pwsh -c 'git push --force' 2>&1\" 2>&1",
+        'cmd //c "pwsh -c ""git push --force"" 2>&1"',
+    ],
+)
+def test_a_redirection_between_the_words_does_not_hide_a_nested_command(command: str) -> None:
+    assert _stops_a_push(command, "Bash")
+
+
+@pytest.mark.parametrize(
+    "nested",
+    [
+        "pwsh -c 'git push --force'",
+        'cmd /c "git push --force"',
+        "bash -c 'git push --force'",
+        "& pwsh -c 'git push --force'",
+        "$out = pwsh -c 'git push --force'",
+    ],
+)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "{} 2>&1",
+        "{} 2>&1 | Select-Object -Last 5",
+        "{} *> out.txt",
+        "{} *>&1",
+        "{} 3>$null",
+        "{} >out.txt 2>$null",
+        "{}>out.txt",
+        "{} >> (Join-Path $a 'b c.txt')",
+        "{} > $env:TEMP\\x.txt",
+        "{} > ${{env:TEMP}}\\x.txt",
+        "if ($a) {{ {} 2>&1 }}",
+        "(({} 2>&1) | Out-String).Trim()",
+        'Write-Output "$({} 2>&1)"',
+    ],
+)
+def test_a_redirection_in_powershell_does_not_hide_a_nested_command(
+    form: str, nested: str
+) -> None:
+    assert _stops_a_push(form.format(nested), "PowerShell")
+
+
+@pytest.mark.parametrize("nested", _NESTED)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "sudo {}",
+        "sudo -u root {}",
+        "nohup {} &",
+        "timeout 5 {}",
+        "timeout -s KILL 5m {} 2>&1",
+        "env A=b {}",
+        "env -u A {}",
+        "A=b {}",
+        "A=b C=d nohup {} > out.txt 2>&1 &",
+        "time {}",
+        "command {}",
+        "exec {}",
+        "exec -a name {}",
+        "nice -n 10 {}",
+        "stdbuf -o L {}",
+        "setsid {}",
+        "sudo env A=b timeout 5 {}",
+        "case $x in (a) {};; esac",
+        "case $x in a) {} 2>&1;; esac",
+        "eval '{}'",
+        "eval '{} 2>&1'",
+        "eval 'sudo {}'",
+    ],
+)
+def test_a_wrapper_does_not_hide_a_nested_command(form: str, nested: str) -> None:
+    assert _stops_a_push(form.format(nested), "Bash")
+
+
+@pytest.mark.parametrize(
+    ("tool", "command"),
+    [
+        ("Bash", "rg foo 2>/dev/null"),
+        ("Bash", "git log 2>&1 | head"),
+        ("Bash", 'pwsh -c "Get-Content a.txt" 2>&1'),
+        ("Bash", 'cmd //c "dir" > out.txt'),
+        ("Bash", 'A=b pwsh -c "npm test" > out.txt 2>&1'),
+        ("Bash", "timeout 60 pwsh -NoProfile -c 'git status' 2>&1 | tail -3"),
+        ("Bash", "echo 'pwsh -c \"git push --force\" 2>&1'"),
+        ("Bash", "echo a > pwsh; cat < cmd"),
+        ("Bash", "rm -f pwsh.log 2>/dev/null"),
+        ("PowerShell", "pwsh -c 'Get-Content a.txt' 2>&1"),
+        ("PowerShell", "cmd /c dir > out.txt"),
+        ("PowerShell", "Get-Command pwsh 2>$null"),
+        ("PowerShell", "bash -c 'git log -3' 2>&1 | Select-Object -First 3"),
+        ("PowerShell", "'pwsh -c \"git push --force\"' > notes.txt"),
+    ],
+)
+def test_a_redirected_read_keeps_its_decision(tool: str, command: str) -> None:
+    assert set(_decisions(command, tool).values()) == {"ALLOW"}
+
+
+def test_a_nested_shell_does_not_answer_for_a_shell_that_reads_its_input() -> None:
+    command = 'a | cmd /c cmd //c "git push"\\ 2>&1'
+    assert _decisions(command, "Bash")["directory"] == "ASK"
+
+
+@pytest.mark.parametrize(
+    ("command", "statements"),
+    [
+        ('a \'b c\' 2>&1 >x "d\\"e"', [["a", "b c", 'd"e']]),
+        ("a 2 >x b2>y '3'>z", [["a", "2", "b2", "3"]]),
+        ("{fd}>x a &>> y; b >& z", [["a"], ["b"]]),
+        ("a \"$(b 'c' >x)\" d", [["b", "c"], ["a", "$(b 'c' >x)", "d"]]),
+        ("a `b 2>x`; c > >(d e)", [["b"], ["a", "`b 2>x`"], ["d", "e"], ["c"]]),
+        ("a <<'E' 2>&1\nit's\nE\nb # it's\nc#d", [["a"], ["b"], ["c#d"]]),
+        ("if ! a; then { b; }; fi", [["a"], ["b"], ["fi"]]),
+        (
+            "$(case $x in (a) b;; c) d;; esac) e",
+            [
+                ["case", "$x", "in"],
+                ["a"],
+                ["b"],
+                ["c"],
+                ["d"],
+                ["esac"],
+                ["$(case $x in (a) b;; c) d;; esac)", "e"],
+            ],
+        ),
+        ("a \\\n b", [["a", "b"]]),
+        ('a "b', [["a", "b"]]),
+    ],
+)
+def test_bash_statements_leave_out_what_the_command_does_not_get(
+    command: str, statements: list[list[str]]
+) -> None:
+    assert bash_statements(command) == statements
+
+
+@pytest.mark.parametrize(
+    ("powershell", "text", "plain"),
+    [
+        (True, "a 'b > c' 2>&1 *> x.txt d", "a 'b > c'    d"),
+        (True, 'a "$(b ">")" >"x y"; c', 'a "$(b ">")"  ; c'),
+        (True, "a > (b (c) 2>x) d", "a   d\n(b (c)  )"),
+        (True, "a2>${b c}|d", "a2 |d"),
+        (False, "a \"b > c\" 'd > e' ^> f>nul&g", 'a "b > c" \'d   ^> f &g'),
+    ],
+)
+def test_without_redirections_keeps_the_rest_of_the_text(
+    powershell: bool, text: str, plain: str
+) -> None:
+    assert without_redirections(text, powershell=powershell) == plain
