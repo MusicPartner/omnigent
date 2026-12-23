@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -132,6 +133,79 @@ def test_a_file_that_disappears_during_the_copy_is_left_out(
     target = prepare_claude_config_dir(tmp_path / "private", source)
 
     assert sorted(p.name for p in (target / "plugins").iterdir()) == ["installed.json"]
+
+
+def test_a_relaunch_removes_what_the_user_deleted_and_keeps_the_sessions_files(
+    tmp_path: Path,
+) -> None:
+    source = _user_claude_dir(tmp_path)
+    for name in ("agents/reviewer.md", "skills/audit/SKILL.md", "skills/keep/SKILL.md"):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text("mine", encoding="utf-8")
+    target = prepare_claude_config_dir(tmp_path / "private", source)
+    # What the session writes itself, also inside carried folders.
+    session_files = (
+        "history.jsonl",
+        ".credentials.json",
+        "projects/p/transcript.jsonl",
+        "commands/from-session.md",
+        "plugins/cache/entry.json",
+    )
+    for name in session_files:
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text("session", encoding="utf-8")
+
+    for name in ("commands", "agents", "skills/audit"):
+        shutil.rmtree(source / name)
+    for name in ("plugins/installed.json", "CLAUDE.md", "settings.json"):
+        (source / name).unlink()
+    prepare_claude_config_dir(target, source)
+
+    for name in ("commands/review.md", "agents", "skills/audit", "plugins/installed.json"):
+        assert not (target / name).exists(), name
+    assert not (target / "CLAUDE.md").exists()
+    assert not (target / "settings.json").exists()
+    assert (target / "skills" / "keep" / "SKILL.md").is_file()
+    for name in session_files:
+        assert (target / name).read_text(encoding="utf-8") == "session", name
+
+
+def test_settings_the_session_wrote_itself_stay(tmp_path: Path) -> None:
+    target = prepare_claude_config_dir(tmp_path / "private", tmp_path / "absent")
+    (target / "settings.json").write_text("{}", encoding="utf-8")
+
+    prepare_claude_config_dir(target, tmp_path / "absent")
+
+    assert (target / "settings.json").is_file()
+
+
+def test_removing_a_deleted_entry_never_leaves_the_private_dir(tmp_path: Path) -> None:
+    source = _user_claude_dir(tmp_path)
+    target = prepare_claude_config_dir(tmp_path / "private", source)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "review.md").write_text("mine", encoding="utf-8")
+    # The session swapped a carried folder for a link and edited the list of copies.
+    shutil.rmtree(target / "commands")
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(target / "commands"))
+    else:
+        (target / "commands").symlink_to(outside, target_is_directory=True)
+    listing = target / ".omnigent-carried.json"
+    carried = json.loads(listing.read_text(encoding="utf-8"))
+    carried["files"] += [
+        "../outside/review.md",
+        "commands/../../outside/review.md",
+        str(outside / "review.md"),
+    ]
+    listing.write_text(json.dumps(carried), encoding="utf-8")
+    shutil.rmtree(source / "commands")
+
+    prepare_claude_config_dir(target, source)
+
+    assert (outside / "review.md").read_text(encoding="utf-8") == "mine"
 
 
 def test_missing_user_config_gives_an_empty_private_dir(tmp_path: Path) -> None:
