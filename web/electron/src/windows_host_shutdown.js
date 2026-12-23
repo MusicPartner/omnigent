@@ -74,4 +74,30 @@ async function stopOwnedHost(child, command, createdBeforeMs) {
   }
 }
 
-module.exports = { stopOwnedHost };
+/**
+ * Stops for the host children the desktop spawned: each child's spawn command is
+ * remembered, and overlapping callers share one stop.
+ */
+function ownedHostStops(stopHost = stopOwnedHost) {
+  const spawned = new WeakMap();
+  const stopping = new WeakMap();
+  return {
+    track(child, command) {
+      spawned.set(child, { command, createdBeforeMs: Date.now() + 1 });
+    },
+    stop(child) {
+      if (!child) return Promise.resolve();
+      const pending = stopping.get(child);
+      if (pending) return pending;
+      const owned = spawned.get(child);
+      const stop = stopHost(child, owned?.command, owned?.createdBeforeMs);
+      stopping.set(child, stop);
+      // A rejected stop must not be replayed to every later caller.
+      const forget = () => stopping.delete(child);
+      stop.then(forget, forget);
+      return stop;
+    },
+  };
+}
+
+module.exports = { stopOwnedHost, ownedHostStops };

@@ -10,6 +10,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const cli = require("../src/omnigent_cli");
+const { ownedHostStops } = require("../src/windows_host_shutdown");
 
 const SERVER = "https://app.example.com";
 
@@ -55,7 +56,7 @@ function windowsManager({
     require(name) {
       if (name === "./omnigent_cli") return managerCli;
       if (name === "./windows_host_shutdown") {
-        return {
+        const fakeNative = {
           stopOwnedHost(child, ownCommand, createdBeforeMs) {
             if (rejectStop) {
               requests.push({ child, command: ownCommand, createdBeforeMs });
@@ -74,6 +75,7 @@ function windowsManager({
             return promise;
           },
         };
+        return { ownedHostStops: () => ownedHostStops(fakeNative.stopOwnedHost) };
       }
       if (name === "child_process") {
         return {
