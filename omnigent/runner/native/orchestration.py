@@ -10732,7 +10732,6 @@ async def _auto_create_claude_terminal(
     _harness_cfg = load_effective_config(workspace=workspace)
     launch_command = resolve_harness_command("claude-native", default="claude", cfg=_harness_cfg)
     claude_terminal_env_unset = _claude_terminal_env_unset(claude_config)
-    claude_terminal_env_unset = launch_metadata.plan.env_unset(claude_terminal_env_unset)
 
     def claude_terminal_spec(
         args: Sequence[str], env: dict[str, str], **extra: Any
@@ -10847,7 +10846,6 @@ async def _auto_create_claude_terminal(
             ),
             **claude_terminal_relay_env(bridge_dir),
             **claude_auto_memory_env,
-            **await launch_metadata.plan.terminal_env(bridge_dir),
         },
         scrollback=50000,
         # Keep the private tmux server alive if the `claude` CLI exits (e.g. a
@@ -10859,6 +10857,7 @@ async def _auto_create_claude_terminal(
         # the watcher reports the exit deterministically via `#{pane_dead}`.
         keep_alive_after_exit=True,
     )
+    env_spec = await launch_metadata.plan.terminal(env_spec, bridge_dir)
     # Seed trust and onboarding in the config selected by the terminal's launch environment.
     try:
         from omnigent.mcp_inheritance import resolve_mcp_inheritance

@@ -40,8 +40,12 @@ class LaunchStage(StrEnum):
     # The worker starting the vendor CLI: an ACP agent, the Copilot SDK runtime, a Claude or
     # Codex SDK worker.
     AGENT_PROCESS = "agent_process"
-    # The runner starting a native terminal or app-server.
+    # Upstream's builders for a native terminal or app-server. The CLI, background titles and
+    # model discovery call them too, so there is no session.
     NATIVE_LAUNCH = "native_launch"
+    # The runner starting a session's native terminal or app-server, over what the builders
+    # made: with the session's labels and route.
+    NATIVE_SESSION = "native_session"
 
 
 @dataclass(frozen=True)
@@ -54,7 +58,7 @@ class LaunchRequest:
     requested_harness: str
     """The harness as requested, e.g. ``"acp:copilot-cli"``."""
     session_id: str | None
-    env: Mapping[str, str] | None
+    env: Mapping[str, str] | None = field(repr=False)
     """The environment composed so far (read-only); ``None`` when the harness has none."""
     spec: AgentSpec | None = None
     """``WORKER_SPAWN`` only."""
@@ -62,9 +66,11 @@ class LaunchRequest:
     """``WORKER_SPAWN`` only: the session's pick, else the agent's own model; ``None`` when
     neither names one and ``env`` holds at most a default."""
     labels: Mapping[str, str] | None = None
-    """The session's labels: the caller's at ``WORKER_START``, else the init envelope's."""
+    """The session's labels: the caller's at ``WORKER_START`` and ``NATIVE_SESSION``, else the
+    init envelope's."""
     route: PreparedRoute | None = None
-    """The session's route from :func:`prepare_session`; filled in by :func:`compose_native`."""
+    """The route a native launch prepared for itself, else the session's from
+    :func:`prepare_session`, which :func:`compose_native` fills in."""
     executor: Any = None
     """``AGENT_PROCESS`` only: the executor that starts the process, for contributors that
     read its configured command or keep per-launch state on it."""
@@ -74,8 +80,8 @@ class LaunchRequest:
 class LaunchContribution:
     """What one contributor adds to a launch."""
 
-    env: Mapping[str, str] = field(default_factory=dict)
-    """Set after ``env_unset`` is removed."""
+    env: Mapping[str, str] = field(default_factory=dict, repr=False)
+    """Set after ``env_unset`` is removed; can hold a key."""
     env_unset: frozenset[str] = frozenset()
     """Names removed first (every letter case on Windows)."""
     config_overrides: tuple[str, ...] = ()
@@ -92,7 +98,7 @@ class LaunchContribution:
 class NativeLaunchPlan:
     """The folded contributions of one launch."""
 
-    env: dict[str, str] | None
+    env: dict[str, str] | None = field(repr=False)
     """The composed environment, ``None`` when there was none and nobody contributed one."""
     env_unset: frozenset[str] = frozenset()
     """Every name a contributor removed; a native launch also removes them from the
@@ -222,7 +228,7 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
         request = dataclasses.replace(
             request,
             labels=state.labels if request.labels is None else request.labels,
-            route=state.route,
+            route=request.route or state.route,
         )
     unset: set[str] = set()
     args: list[str] = []

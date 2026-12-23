@@ -39,15 +39,20 @@ class ManagedConnectionRoutes:
 register_route_source(ManagedConnectionRoutes())
 
 
-def _spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
+def _contribution(request: LaunchRequest) -> LaunchContribution | None:
     from omnigent.runner import harness_connection
 
+    if request.stage is LaunchStage.NATIVE_SESSION:
+        return harness_connection.native_contribution(request)
     return harness_connection.spawn_contribution(request)
 
 
 register_launch_contributor(
     LaunchContributor(
-        "managed-connection", 200, frozenset({LaunchStage.WORKER_SPAWN}), _spawn_contribution
+        "managed-connection",
+        200,
+        frozenset({LaunchStage.WORKER_SPAWN, LaunchStage.NATIVE_SESSION}),
+        _contribution,
     )
 )
 

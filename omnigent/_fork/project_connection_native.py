@@ -29,7 +29,6 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     _load_settings_value,
-    ambient_credentials_to_strip,
     merge_claude_settings,
     split_routing_label,
     split_settings_args,
@@ -39,18 +38,23 @@ from omnigent.runner.managed_connection_delivery import (
     BROKER_PROVIDER,
     CODEX_PROVIDER_ID,
     DeliveredConnection,
-    claude_env,
     claude_model_for,
     claude_settings_env,
     codex_config_overrides,
-    codex_env,
     fetch_managed_connection,
     pin_claude_settings_env,
 )
-from omnigent.runtime.launch_contributions import route_request
+from omnigent.runtime.launch_contributions import (
+    LaunchRequest,
+    LaunchStage,
+    NativeLaunchPlan,
+    compose_native,
+    route_request,
+)
 
 if TYPE_CHECKING:
     from omnigent.harnesses.codex_native.app_server import NativeCodexLaunch
+    from omnigent.inner.datamodel import TerminalEnvSpec
 
 # Log calls that report a failed native terminal start with a stack.
 _START_FAILURE_LOGGERS = frozenset({"_launch_native_terminal", "_ensure_native_terminal"})
@@ -114,6 +118,21 @@ class _ConnectionLaunchPlan:
         )
         return delivered_connection(self._route, connection_id)
 
+    def _compose(self, env: Mapping[str, str]) -> NativeLaunchPlan:
+        """Compose what the registered features add to this session's launch over *env*."""
+        harness = f"{self.family}-native"
+        return compose_native(
+            LaunchRequest(
+                LaunchStage.NATIVE_SESSION,
+                harness,
+                harness,
+                self._session_id,
+                env,
+                labels=self._labels,
+                route=self._route,
+            )
+        )
+
 
 class ClaudeLaunchPlan(_ConnectionLaunchPlan):
     """A native Claude launch's project connection."""
@@ -122,7 +141,6 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
 
     def __init__(self, session_id: str = "", labels: object = None) -> None:
         super().__init__(session_id, labels)
-        self._env: dict[str, str] = {}
         self._settings_env: dict[str, str] = {}
         self._settings_pinned = False
 
@@ -136,7 +154,6 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         if not self.managed:
             return upstream_model
         delivered = await self._fetch()
-        self._env = claude_env(delivered)
         self._settings_env = claude_settings_env(delivered)
         return claude_model_for(delivered, requested)
 
@@ -168,28 +185,14 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         pin_claude_settings_env(claude_args, self._settings_env)
         return claude_args
 
-    def env_unset(self, upstream: list[str]) -> list[str]:
-        """*upstream* plus the family's ambient credentials the connection replaces.
+    async def terminal(self, spec: TerminalEnvSpec, bridge_dir: Path) -> TerminalEnvSpec:
+        """*spec* with the environment this session's launch contributors compose over it.
 
-        The connection's own variables stay: a removal wins over the value the launch sets.
-        A subscription connection keeps its login token variable.
+        An isolated session also gets its own config directory without the user's sign-in
+        (their settings and MCP servers carry over); a subscription connection keeps the
+        host's.
 
-        :param upstream: The names upstream strips from the terminal's environment.
-        """
-        ambient = [
-            name
-            for name in ambient_credentials_to_strip(self._project_connection)
-            if not (self._subscription and name == "CLAUDE_CODE_OAUTH_TOKEN")
-        ]
-        return [name for name in (*upstream, *ambient) if name not in self._env]
-
-    async def terminal_env(self, bridge_dir: Path) -> dict[str, str]:
-        """The environment the connection adds to the Claude terminal.
-
-        A project-routed session gets its own config directory without the user's
-        sign-in (their settings and MCP servers carry over); a subscription
-        connection keeps the host's. Then the managed gateway and key.
-
+        :param spec: The Claude terminal upstream built.
         :param bridge_dir: The session's bridge directory.
         :raises RuntimeError: When a routed launch skipped :meth:`pin_settings`.
         """
@@ -202,7 +205,14 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
             if isolated and not self._subscription
             else {}
         )
-        return {**config_dir, **self._env}
+        # The terminal removes ``env_unset`` last, so a name a contributor set must leave it.
+        kept = {name: value for name, value in spec.env.items() if name not in spec.env_unset}
+        composed = self._compose({**kept, **config_dir})
+        env = composed.env or {}
+        unset = dict.fromkeys((*spec.env_unset, *sorted(composed.env_unset)))
+        return dataclasses.replace(
+            spec, env=env, env_unset=[name for name in unset if name not in env]
+        )
 
 
 def _keep_last_settings(claude_args: list[str]) -> list[str]:
@@ -266,20 +276,16 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
         return codex_config_overrides(await self._fetch(), model_pick=model_pick)
 
     def apply_env(self, app_server: Any) -> None:
-        """Strip the family's ambient credentials from the app-server and add the key.
+        """Give the app-server the environment this session's launch contributors compose.
 
         :param app_server: The built Codex app-server, before it starts.
         """
-        for name in ambient_credentials_to_strip(self._project_connection):
-            app_server.env.pop(name, None)
+        app_server.env = self._compose(app_server.env).env
         # A connection on own login needs the Codex login the isolated home links to.
         app_server.drop_credential_files = (
             split_routing_label(self._project_connection) == ("codex", True)
             and not self._subscription
         )
-        if self.managed:
-            connection_id = self.routing[MANAGED_CONNECTION_LABEL_KEY]
-            app_server.env.update(codex_env(delivered_connection(self._route, connection_id)))
 
 
 class _RefusalLogFilter(logging.Filter):
