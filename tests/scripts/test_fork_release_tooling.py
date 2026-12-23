@@ -1205,7 +1205,9 @@ def test_bundle_installer_pins_uv_psmux_and_dependency_constraints() -> None:
 
 
 def test_docker_publish_image_tag_is_required_without_a_default() -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/docker-build.yml").read_text("utf-8"))
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/fork-docker-build.yml").read_text("utf-8")
+    )
     image_tag = workflow[True]["workflow_dispatch"]["inputs"]["image_tag"]
     assert image_tag["required"] is True
     assert "default" not in image_tag

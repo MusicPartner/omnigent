@@ -86,6 +86,7 @@
     "duplicate-prs.yml",
     "finalize-release.yml",
     "flake-stress.yml",
+    "fork-docker-build.yml",
     "fork-housekeeping.yml",
     "fork-release-ci.yml",
     "github-release.yml",
