@@ -95,22 +95,22 @@ _TABLE: dict[str, tuple[Callable[[], Any], _Gate, str]] = {
     "copilot": (
         lambda: CopilotExecutor(github_token="t"),
         _copilot,
-        "adA DDD adD adA RRR adA adA adA adA",
+        "adA DDD adD DDD RRR adA adA DDD DDD",
     ),
     "copilot bypassPermissions": (
         lambda: CopilotExecutor(github_token="t"),
         _copilot,
-        "AAA DDD adD adA RRR AAA AAA AAA AAA",
+        "AAA DDD adD DDD RRR AAA AAA DDD DDD",
     ),
     "copilot manual": (
         lambda: CopilotExecutor(github_token="t"),
         _copilot,
-        "adD DDD adD adD RRR adD adD adD adD",
+        "adD DDD adD DDD RRR adD adD DDD DDD",
     ),
     "copilot-hook": (
         lambda: CopilotExecutor(github_token="t"),
         _copilot_hook,
-        "AAA DDD CCC AAA DDD AAA AAA AAA AAA",
+        "AAA DDD CCC DDD DDD AAA AAA DDD DDD",
     ),
     "acp": (_acp_executor, _acp, "axA DDD axD axA axA axA axA axA axA"),
     "acp bypassPermissions": (_acp_bypass, _acp, "AAA DDD axD AAA AAA AAA AAA AAA AAA"),
@@ -201,7 +201,12 @@ async def test_tool_decisions(harness: str, monkeypatch: pytest.MonkeyPatch) -> 
         ),
         ("ASK", "why", "why", "why"),
         ("ASK", None, "Approval required by Omnigent policy", "blocked by policy"),
-        ("UNKNOWN", None, "Denied by Omnigent policy (POLICY_ACTION_UNKNOWN).", None),
+        (
+            "UNKNOWN",
+            None,
+            "Denied by Omnigent policy (POLICY_ACTION_UNKNOWN).",
+            "Denied by Omnigent policy: blocked by policy",
+        ),
         (
             "error",
             None,

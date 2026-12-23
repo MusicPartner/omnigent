@@ -53,4 +53,5 @@ def resolve_on_path(name: str) -> str | None:
     """Resolve *name* on PATH only; Windows otherwise searches the current directory first."""
     ignore_current_directory()
     found = shutil.which(name)
-    return found if found and os.path.isabs(found) else None
+    # A relative PATH entry such as ``.`` is the current directory again.
+    return None if found and IS_WINDOWS and not os.path.isabs(found) else found
