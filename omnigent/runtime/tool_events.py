@@ -94,6 +94,11 @@ class ToolDecision:
     data: Mapping[str, object] | None = None  # what the verdict carries besides its reason
     verdict: str = field(default="", compare=False)  # the action policies named, if any
 
+    @property
+    def settled(self) -> bool:
+        """Policies named an allow or a deny this version knows; no vocabulary filled it in."""
+        return _ACTIONS.get(self.verdict) in ("allow", "deny")
+
 
 @dataclass(frozen=True)
 class PermissionDecision:

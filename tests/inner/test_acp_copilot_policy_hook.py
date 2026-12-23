@@ -266,6 +266,29 @@ async def test_read_only_call_policy_asks_goes_to_the_user_once(hook_file: Path)
     assert allowed is True and len(calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("action", "settled"),
+    [
+        ("POLICY_ACTION_ALLOW", True),
+        ("POLICY_ACTION_UNSPECIFIED", True),
+        ("POLICY_ACTION_DENY", False),
+        *((action, None) for action in ("POLICY_ACTION_FUTURE", "deny", "allow", "pending", "")),
+    ],
+)
+async def test_only_a_verdict_this_version_knows_settles_a_read_only_call_without_a_card(
+    hook_file: Path, action: str, settled: bool | None
+) -> None:
+    for person in (True, False):
+        ex, calls = _executor(action, hook_file, ask=person)
+        allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a"}))
+        assert allowed is (person if settled is None else settled)
+        assert len(calls) == 1
+    # With nobody to ask, a call that policies did not settle is refused.
+    ex, _ = _executor(action, hook_file)
+    allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a"}))
+    assert allowed is bool(settled)
+
+
 async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied(hook_file: Path) -> None:
     ex, _ = _executor("POLICY_ACTION_ASK", hook_file)
     assert await ex._decide_permission(_request("read", "view", {"path": "a"})) == (False, None)
