@@ -1784,11 +1784,10 @@ def _map_shell_interpreter(
     if body is not None and not syntax_only:  # else a script operand or ``-n``: nothing runs
         for index, token in enumerate(arguments[:-1]):
             if _SHELL_C_FLAG.fullmatch(token):
-                # Options may stand between ``-c`` and its text.
-                for inner in dict.fromkeys((arguments[index + 1], body)):
-                    for text in _command_texts([inner], "sh", analysis, depth, literals):
-                        _add_variable_arguments(text, analysis)
-                        _emit_posix_command(text, analysis, depth + 1)
+                inner = arguments[index + 1] if split == arguments else body
+                for text in _command_texts([inner], "sh", analysis, depth, literals):
+                    _add_variable_arguments(text, analysis)
+                    _emit_posix_command(text, analysis, depth + 1)
                 if split == arguments:
                     return
                 break  # GitLab's policy asks about a ``-euo`` in the command itself

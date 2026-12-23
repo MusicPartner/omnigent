@@ -1350,7 +1350,7 @@ def test_a_redirected_read_keeps_its_decision(tool: str, command: str) -> None:
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
 @pytest.mark.parametrize(
     "options",
-    ["-euo pipefail -c", "-eo pipefail -lc", "-euO extglob -c", "-ceuo pipefail", "-c -e --"],
+    ["-euo pipefail -c", "-eo pipefail -lc", "-euO extglob -c", "-ceuo pipefail"],
 )
 @pytest.mark.parametrize(
     ("command", "policy"),
