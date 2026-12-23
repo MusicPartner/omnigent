@@ -30,6 +30,7 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
 )
+from omnigent.runner.harness_connection import SOURCE_ID
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     CODEX_PROVIDER_ID,
@@ -235,20 +236,30 @@ async def test_a_routed_launch_without_the_pin_gets_no_terminal_env(fetched: lis
         await _terminal(launch, Path("unused"))
 
 
-async def test_a_routed_launch_without_the_connections_contributor_is_refused(
-    fetched: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "change",
+    [{"stages": frozenset({LaunchStage.WORKER_SPAWN})}, {"contribute": lambda request: None}],
+    ids=["registered-without-the-stage", "contributes-nothing"],
+)
+async def test_a_routed_launch_that_keeps_the_hosts_credentials_is_refused(
+    change: dict[str, Any], fetched: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The gateway is already pinned, so the host's own credentials must not follow it."""
-    monkeypatch.setattr(project_connection_native, "launch_contributors", tuple)
+    contributors = tuple(
+        dataclasses.replace(item, **change) if item.id == SOURCE_ID else item
+        for item in lc.launch_contributors()
+    )
+    assert contributors != lc.launch_contributors()
+    monkeypatch.setattr(lc, "launch_contributors", lambda: contributors)
     claude = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
     await claude.launch_model(None, None)
     claude.pin_settings(["--settings", str(_empty_settings(tmp_path))])
     codex = CodexLaunchPlan("conv_1", _labels("codex", "conn-1"))
     await codex.config_overrides(None)
 
-    with pytest.raises(RuntimeError, match="contributor"):
+    with pytest.raises(RuntimeError, match="host's own credentials"):
         await _terminal(claude, tmp_path)
-    with pytest.raises(RuntimeError, match="contributor"):
+    with pytest.raises(RuntimeError, match="host's own credentials"):
         codex.apply_env(SimpleNamespace(env={}))
     assert await _terminal(ClaudeLaunchPlan("conv_1", {}), tmp_path) == ({}, [])
 

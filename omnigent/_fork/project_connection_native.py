@@ -29,15 +29,12 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     _load_settings_value,
+    ambient_credentials_to_strip,
     merge_claude_settings,
     split_routing_label,
     split_settings_args,
 )
-from omnigent.runner.harness_connection import (
-    SOURCE_ID,
-    delivered_connection,
-    prepare_connection,
-)
+from omnigent.runner.harness_connection import delivered_connection, prepare_connection
 from omnigent.runner.managed_connection_delivery import (
     BROKER_PROVIDER,
     CODEX_PROVIDER_ID,
@@ -53,7 +50,6 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     NativeLaunchPlan,
     compose_native,
-    launch_contributors,
     route_request,
 )
 
@@ -126,13 +122,10 @@ class _ConnectionLaunchPlan:
     def _compose(self, env: Mapping[str, str]) -> NativeLaunchPlan:
         """Compose what the registered features add to this session's launch over *env*.
 
-        :raises RuntimeError: When nothing would put a routed launch on its connection.
+        :raises RuntimeError: When a routed launch would keep the host's own credentials.
         """
-        if self.routing and all(item.id != SOURCE_ID for item in launch_contributors()):
-            # Fail closed: the launch would send the host's own credentials to the gateway.
-            raise RuntimeError("A routed native launch needs the managed connection contributor.")
         harness = f"{self.family}-native"
-        return compose_native(
+        plan = compose_native(
             LaunchRequest(
                 LaunchStage.NATIVE_SESSION,
                 harness,
@@ -143,6 +136,11 @@ class _ConnectionLaunchPlan:
                 route=self._route,
             )
         )
+        credentials = ambient_credentials_to_strip(self.family)
+        if self.routing and plan.env_unset.isdisjoint(credentials):
+            # Fail closed: the launch would send the host's own credentials to the gateway.
+            raise RuntimeError("A routed native launch must remove the host's own credentials.")
+        return plan
 
 
 class ClaudeLaunchPlan(_ConnectionLaunchPlan):
