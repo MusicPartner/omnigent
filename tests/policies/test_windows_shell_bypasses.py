@@ -358,13 +358,22 @@ def test_read_only_os_denies_apply_patch_through_a_shell(command: str) -> None:
     assert _result(read_only_os()(_event("Bash", command), {})) == "DENY"
 
 
-@pytest.mark.parametrize("text", ["a;(" * 16_000, "]" * 100_000], ids=["nested", "closing"])
-def test_repeated_brackets_are_read_in_linear_time(text: str) -> None:
+@pytest.mark.parametrize(
+    ("powershell", "text"),
+    [
+        pytest.param(True, "a;(" * 16_000, id="nested brackets"),
+        pytest.param(True, "]" * 100_000, id="closing brackets"),
+        pytest.param(True, '$x."' + "$" * 100_000, id="unclosed computed method"),
+        pytest.param(True, "$a," * 33_000, id="variable list"),
+        pytest.param(True, ". " * 50_000, id="dots"),
+        pytest.param(False, "git " + "${" * 50_000, id="unclosed variables"),
+        pytest.param(False, "if " * 33_000 + "git $f", id="keywords"),
+    ],
+)
+def test_a_long_repeated_text_is_read_in_linear_time(powershell: bool, text: str) -> None:
     start = time.perf_counter()
-    analyze_command(text, powershell=True)
-    assert (
-        time.perf_counter() - start < 15
-    )  # half a minute when each statement counts its brackets
+    analyze_command(text, powershell=powershell)
+    assert time.perf_counter() - start < 15  # each took far longer when read in quadratic time
 
 
 _PLAIN_PUSH = "git push --force origin main"

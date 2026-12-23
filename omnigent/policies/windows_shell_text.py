@@ -37,7 +37,7 @@ _IN_STRING = re.compile(rf"{_ESCAPE}|{_BRACED}|(?P<plain>[^\"`$\n]++|[\s\S])", r
 # name that ``ForEach`` is given.
 _HIDDEN_CALL = re.compile(
     rf"(?:\.|::)\s*+(?:(?P<quote>['\"]?){RISKY_METHOD}(?P=quote)|\$\{{?\w++\}}?"
-    r"|\"[^\"\n]*\$[^\"\n]*\"|\([^()\n]*\))\("
+    r"|\"[^\"$\n]*+\$[^\"\n]*+\"|\([^()\n]*\))\("
     r"|\.\s*+foreach\((?!\s*[{\[])",
     re.I,
 )
