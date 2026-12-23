@@ -235,6 +235,24 @@ async def test_a_routed_launch_without_the_pin_gets_no_terminal_env(fetched: lis
         await _terminal(launch, Path("unused"))
 
 
+async def test_a_routed_launch_without_the_connections_contributor_is_refused(
+    fetched: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway is already pinned, so the host's own credentials must not follow it."""
+    monkeypatch.setattr(project_connection_native, "launch_contributors", tuple)
+    claude = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
+    await claude.launch_model(None, None)
+    claude.pin_settings(["--settings", str(_empty_settings(tmp_path))])
+    codex = CodexLaunchPlan("conv_1", _labels("codex", "conn-1"))
+    await codex.config_overrides(None)
+
+    with pytest.raises(RuntimeError, match="contributor"):
+        await _terminal(claude, tmp_path)
+    with pytest.raises(RuntimeError, match="contributor"):
+        codex.apply_env(SimpleNamespace(env={}))
+    assert await _terminal(ClaudeLaunchPlan("conv_1", {}), tmp_path) == ({}, [])
+
+
 async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settings(
     tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
