@@ -356,10 +356,10 @@ describe("usage reporting", () => {
 });
 
 describe("models and test", () => {
-  it("says a passthrough harness uses its own default model and keeps Discover for the others", async () => {
+  it("says a passthrough harness uses its own model list and keeps Discover for the others", async () => {
     await openForm(MIXED);
     expect(screen.getByTestId("mc-passthrough-models")).toHaveTextContent(
-      "Claude, Codex on passthrough: uses its own default model, or add names by hand",
+      "Claude, Codex on passthrough: uses its own model list",
     );
     expect(screen.getByRole("button", { name: "Discover models" })).toBeEnabled();
     expect(screen.getByTestId("mc-test-group")).toBeInTheDocument();
@@ -368,7 +368,7 @@ describe("models and test", () => {
   it("says Copilot on passthrough needs a model name", async () => {
     await openForm({ ...MIXED, passthrough_families: ["claude", "copilot"] });
     const note = screen.getByTestId("mc-passthrough-models");
-    expect(note).toHaveTextContent("Claude on passthrough: uses its own default model");
+    expect(note).toHaveTextContent("Claude on passthrough: uses its own model list");
     expect(note).toHaveTextContent("Copilot on passthrough needs at least one model name below");
   });
 
