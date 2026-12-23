@@ -15,7 +15,7 @@ import json
 import os
 import shutil
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,8 @@ _CLAUDE_CARRIED_ENTRIES = (
     "plugins",
     "keybindings.json",
 )
+# What an earlier launch copied here, as paths below the private directory.
+_CARRIED_LIST = ".omnigent-carried.json"
 # Settings that run a program to obtain a credential, or pin the login.
 _CLAUDE_SETTINGS_CREDENTIAL_KEYS = (
     "apiKeyHelper",
@@ -93,16 +95,47 @@ def default_claude_config_source() -> Path:
     return Path(configured).expanduser() if configured else Path.home() / ".claude"
 
 
+def _remove_file(path: str | Path) -> None:
+    """Delete a file or a link itself; a missing one is fine."""
+    with contextlib.suppress(FileNotFoundError):
+        try:
+            os.unlink(path)
+        except PermissionError:
+            # Windows does not delete a read-only file, such as a Git object.
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+            os.unlink(path)
+
+
+def _remove_carried(target: Path, names: Iterable[str]) -> None:
+    """Delete earlier copies from *target*, never through a link that leads out of it.
+
+    The session can write the list of copies, so each name is checked.
+    """
+    root = os.path.realpath(target)
+    for name in names:
+        parts = Path(name).parts
+        if (
+            not parts
+            or parts[0] not in (*_CLAUDE_CARRIED_ENTRIES, "settings.json")
+            or ".." in parts
+        ):
+            continue
+        path = target.joinpath(*parts)
+        expected = os.path.join(root, *parts[:-1])
+        if os.path.normcase(os.path.realpath(path.parent)) != os.path.normcase(expected):
+            continue
+        if path.is_file() or path.is_symlink():
+            _remove_file(path)
+        for folder in path.parents[: len(parts) - 1]:
+            # Fails, and so stays, while anything is left in it.
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+
+
 def _copy_carried(source: str, target: str) -> str:
     """Copy one file into a config directory that a launch may already have filled."""
     # Replaced, not written through: the old file can be a link to one outside the directory.
-    with contextlib.suppress(FileNotFoundError):
-        try:
-            os.unlink(target)
-        except PermissionError:
-            # Windows does not delete a read-only file, such as a Git object.
-            os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
-            os.unlink(target)
+    _remove_file(target)
     try:
         return shutil.copy2(source, target)
     except FileNotFoundError:
@@ -120,12 +153,27 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
     the user-level MCP servers. Never copies ``.credentials.json`` or the account
     in ``.claude.json``. State Claude wrote into *target* (trust, onboarding) is kept.
 
+    The files copied are listed in *target*; a later call removes those whose
+    source is gone, and no other file.
+
     :param target: The private directory, e.g. ``<bridge_dir>/claude-config``.
     :param source: The user's Claude config directory.
     :returns: *target*.
     """
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
     protect_private_path(target, directory=True)
+    listing = target / _CARRIED_LIST
+    listed = _read_json_object(listing).get("files")
+    earlier = (
+        {name for name in listed if isinstance(name, str)} if isinstance(listed, list) else set()
+    )
+    copied = {name for name in earlier if (source / name).is_file()}
+    _remove_carried(target, earlier - copied)
+
+    def copy_listed(entry: str, destination: str) -> str:
+        copied.add(Path(destination).relative_to(target).as_posix())
+        return _copy_carried(entry, destination)
+
     for name in _CLAUDE_CARRIED_ENTRIES:
         entry = source / name
         if entry.is_dir():
@@ -134,13 +182,17 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
                 target / name,
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns(*_CLAUDE_CREDENTIAL_FILES),
-                copy_function=_copy_carried,
+                copy_function=copy_listed,
             )
         elif entry.is_file():
-            _copy_carried(str(entry), str(target / name))
+            copy_listed(str(entry), str(target / name))
     settings = _read_json_object(source / "settings.json")
     if settings:
         _write_private_json(target / "settings.json", _without_credentials(settings))
+        copied.add("settings.json")
+    _remove_file(listing)
+    if copied:
+        _write_private_json(listing, {"files": sorted(copied)})
     # Claude keeps the user-level state beside the config dir, or in the home directory.
     global_source = source / ".claude.json"
     if os.environ.get("CLAUDE_CONFIG_DIR") is None and source == Path.home() / ".claude":
