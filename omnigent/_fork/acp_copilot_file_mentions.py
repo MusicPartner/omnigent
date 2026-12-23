@@ -21,7 +21,7 @@ _FIELD = "workspace_file_mentions"
 
 
 def _is_copilot(command: object) -> bool:
-    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
+    from omnigent.inner.copilot_cli_agent import is_copilot_command
 
     return isinstance(command, str) and is_copilot_command(command.strip())
 

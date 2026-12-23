@@ -27,9 +27,9 @@ from omnigent._fork.copilot_modes import (
 from omnigent.inner import acp_assisted
 from omnigent.inner.acp_copilot_policy_hook import (
     HookUnavailableError,
-    is_copilot_command,
     require_gate,
 )
+from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.inner.executor import ExecutorError, ExecutorEvent, TurnComplete
 from omnigent.runtime.launch_contributions import LaunchContribution, LaunchRequest
 

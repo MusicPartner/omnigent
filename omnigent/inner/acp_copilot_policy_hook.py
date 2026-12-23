@@ -34,7 +34,6 @@ import functools
 import json
 import logging
 import os
-import shlex
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
@@ -43,6 +42,8 @@ from typing import Any
 import psutil
 
 from omnigent.inner import acp_policy_server_setting as server_setting
+from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
+from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
@@ -118,27 +119,6 @@ def hook_file_content(wait: bool = False) -> str:
         "timeoutSec": _HOOK_WAIT_SECONDS if wait else _HOOK_TIMEOUT_SECONDS,
     }
     return json.dumps({"version": 1, "hooks": {"preToolUse": [entry]}}, indent=2) + "\n"
-
-
-def is_copilot_command(command: str) -> bool:
-    """Whether *command* launches the Copilot CLI, e.g. ``copilot --acp``."""
-    try:
-        argv = shlex.split(command, posix=os.name != "nt")
-    except ValueError:
-        return False
-    if not argv:
-        return False
-    name = argv[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return name in ("copilot", "copilot.exe", "copilot.cmd", "copilot.bat")
-
-
-def drives_copilot_cli(executor: Any) -> bool:
-    """Whether an ACP *executor*'s agent is the Copilot CLI.
-
-    Read without a default: a renamed field must fail the launch, since a session taken for
-    another agent runs without its route, policy hook and privacy switch.
-    """
-    return is_copilot_command(executor._config.command)
 
 
 def opted_in(environ: Mapping[str, str] | None = None) -> bool:
@@ -325,7 +305,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     before = request.env or {}
     env = dict(before)
     hook_path = None
-    if drives_copilot_cli(executor):
+    if is_copilot_command(executor._config.command):
         # A gated session's lease is taken before the file is written and the previous one
         # is dropped last.
         wait = getattr(executor, _HOOK_WAIT_ATTR, False)

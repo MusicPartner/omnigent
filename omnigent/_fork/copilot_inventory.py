@@ -25,8 +25,8 @@ from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from omnigent._fork.outbound_privacy import COPILOT_PRIVACY_ENV
 from omnigent._fork.patches import Patch, register
+from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 
 if TYPE_CHECKING:
     from omnigent.host.mcp_inventory import (

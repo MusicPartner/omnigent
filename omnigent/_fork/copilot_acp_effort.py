@@ -133,7 +133,7 @@ class _Effort:
 
 
 def _initialize(original: Callable, _module: ModuleType):
-    from omnigent.inner.acp_copilot_policy_hook import is_copilot_command
+    from omnigent.inner.copilot_cli_agent import is_copilot_command
 
     def init(self: Any, *args: Any, **kwargs: Any) -> None:
         original(self, *args, **kwargs)
