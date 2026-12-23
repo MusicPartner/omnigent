@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from omnigent import _platform
 from omnigent.inner import codex_sdk_policy_hook as policy_hook
 from omnigent.inner.codex_sdk_policy_hook import (
     ENDPOINT_FILE,
@@ -19,7 +20,6 @@ from omnigent.inner.codex_sdk_policy_hook import (
     attach_policy_owner,
     trust_policy_hooks,
 )
-from omnigent.native import shell as native_shell
 
 _FORCE_PUSH = {"command": "git push --force origin HEAD:main"}
 _REACHABLE_WORKER = SimpleNamespace(sandboxed=False, allow_network=True, close=lambda: None)
@@ -61,7 +61,7 @@ def _decision(output: dict[str, object] | None) -> tuple[str, str] | None:
 def test_a_denied_shell_call_is_blocked_under_the_host_shell_name(
     monkeypatch: pytest.MonkeyPatch, windows: bool, policy_name: str
 ) -> None:
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", windows)
+    monkeypatch.setattr(_platform, "IS_WINDOWS", windows)
     owner = _Owner("POLICY_ACTION_DENY", "force push is catastrophic")
 
     output = asyncio.run(CodexPolicyGate(owner).decide(_pre_tool_use("Bash", _FORCE_PUSH)))

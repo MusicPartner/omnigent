@@ -20,8 +20,12 @@ from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 from omnigent.inner.copilot_executor import CopilotExecutor
 from omnigent.inner.copilot_tool_hook import hook_policy_input
 from omnigent.inner.executor import Executor
-from omnigent.native import shell as native_shell
-from omnigent.runtime.tool_events import ToolCallEvent, vocabulary_for, vocabulary_of
+from omnigent.runtime.tool_events import (
+    ToolCallEvent,
+    apply_dialects,
+    vocabulary_for,
+    vocabulary_of,
+)
 from tests.inner.test_copilot_executor import _perm_request
 from tests.inner.test_copilot_executor_windows import permission_policy_input
 
@@ -61,7 +65,7 @@ async def test_policy_names_per_harness(monkeypatch: pytest.MonkeyPatch, is_wind
 async def test_policy_names_of_the_codex_sdk(
     monkeypatch: pytest.MonkeyPatch, is_windows: bool
 ) -> None:
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", is_windows)
+    monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
     seen: list[tuple[str, object]] = []
 
     async def evaluate(phase: str, data: dict[str, Any]) -> SimpleNamespace:
@@ -115,8 +119,7 @@ def test_vocabulary_names(
     event = ToolCallEvent(harness, "c", vendor_name, None, arguments, None, source)
     for is_windows, expected in ((True, windows), (False, posix)):
         monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
-        monkeypatch.setattr(native_shell, "IS_WINDOWS", is_windows)
-        call = vocabulary.policy_call(event)
+        call = apply_dialects(event, vocabulary.policy_call(event))
         assert call.name == expected
         assert call.arguments.items() >= arguments.items()
 

@@ -333,6 +333,18 @@ async def test_the_port_forwards_questions() -> None:
         (True, _event(), PolicyToolCall("shell", {}), "PowerShell"),
         (False, _event(), PolicyToolCall("shell", {}), "shell"),
         (True, _event(vendor_kind="read"), PolicyToolCall("view", {}), "view"),
+        *(
+            (is_windows, _event(harness=harness), PolicyToolCall(name, {}), expected)
+            for harness in ("codex", "codex-native")
+            for is_windows, name, expected in (
+                (True, "Bash", "PowerShell"),
+                (False, "Bash", "Bash"),
+                (True, "shell", "shell"),
+                (True, "apply_patch", "apply_patch"),
+            )
+        ),
+        # Claude Code on Windows has a real Bash next to its PowerShell tool.
+        (True, _event(harness="claude-sdk"), PolicyToolCall("Bash", {}), "Bash"),
         (
             True,
             _event(harness="acp", vendor_kind="execute"),

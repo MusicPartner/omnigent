@@ -24,15 +24,10 @@ class _Acp(ToolVocabulary):
 
 class _Codex(ToolVocabulary):
     def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
-        """Codex reports its shell as ``Bash``; on Windows that shell is PowerShell."""
-        from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
-
-        named = as_powershell_calls({"event": {"data": {"name": event.vendor_name}}})
-        arguments = event.arguments  # a freeform tool sends text instead of an object
-        return PolicyToolCall(
-            named["event"]["data"]["name"],
-            dict(arguments) if isinstance(arguments, Mapping) else arguments,
-        )
+        """A freeform tool such as ``apply_patch`` may send text instead of an object."""
+        if isinstance(event.arguments, Mapping):
+            return super().policy_call(event)
+        return PolicyToolCall(event.vendor_name, event.arguments)
 
     def exposes_question_tool(self, executor: object) -> bool:  # noqa: ARG002
         """Codex has ``request_user_input``; its threads start with it enabled."""
