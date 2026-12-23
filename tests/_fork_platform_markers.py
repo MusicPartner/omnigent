@@ -1458,12 +1458,6 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "uses a #!/bin/sh script as the genie binary, which Windows cannot run",
     ),
     MarkerEntry(
-        "tests/inner/test_acp_executor.py::test_extract_tool_call_prefers_title",
-        "posix_only",
-        "Windows names an ACP execute request PowerShell "
-        "(covered by tests/inner/test_acp_executor_windows.py)",
-    ),
-    MarkerEntry(
         "tests/inner/test_copilot_executor.py::test_permission_policy_deny_rejects_native_tool",
         "posix_only",
         "Windows names a Copilot shell request PowerShell "

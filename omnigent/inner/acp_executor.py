@@ -1327,7 +1327,7 @@ class AcpExecutor(Executor):
                 verdict = await policy_eval(
                     "PHASE_TOOL_CALL", {"name": tool_name, "arguments": tool_input}
                 )
-                action = acp_policy_feedback.permission_action(params, verdict)
+                action = getattr(verdict, "action", None)
             except Exception as exc:  # noqa: BLE001 — fail open to elicitation
                 logger.warning("acp TOOL_CALL policy eval failed for %s: %s", tool_name, exc)
                 action = None

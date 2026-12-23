@@ -17,7 +17,7 @@ import logging
 import secrets
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ class PolicyToolCall:
 class ToolDecision:
     action: PolicyAction
     reason: str
-    data: Mapping[str, object] | None = None  # ALLOW with a substituted payload
+    data: Mapping[str, object] | None = None  # what the verdict carries besides its reason
     verdict: str = field(default="", compare=False)  # the action policies named, if any
 
 
@@ -104,6 +104,7 @@ class PermissionDecision:
     feedback: str | None = None
     cancel_turn: bool = True
     declined: bool = False  # a person refused the card
+    policy_refusal: ToolDecision | None = None  # the policy answer that refused the call
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,9 @@ class ToolVocabulary:
     on_unknown: PolicyAction = "pending"  # an action this version does not know
     on_empty: PolicyAction = "allow"  # a verdict that names no action
     default_reason: str = "blocked by policy"
+    # ``False``: a permission request whose evaluation failed gets ``on_error``, as a pre-tool
+    # call does. ``True``: it raises, and the harness answers with its own error path.
+    permission_error_raises: bool = True
 
     def policy_call(self, event: ToolCallEvent) -> PolicyToolCall:
         return PolicyToolCall(event.vendor_name, dict(event.arguments))
@@ -148,7 +152,9 @@ class ToolEventPort(Protocol):
     """What an executor calls. Fails closed with no active turn."""
 
     async def pre_tool(self, event: ToolCallEvent) -> ToolDecision: ...
-    async def permission(self, event: ToolCallEvent) -> PermissionDecision: ...
+    async def permission(
+        self, event: ToolCallEvent, reviewer: _Reviewer | None = None
+    ) -> PermissionDecision: ...
     async def ask_question(
         self, tool_input: Mapping[str, object]
     ) -> Mapping[str, object] | str: ...
@@ -309,7 +315,7 @@ async def _evaluate_once(
     action = getattr(verdict, "action", "") or ""
     reason = getattr(verdict, "reason", "") or vocabulary.default_reason
     evaluated.record(call_id, action, reason)
-    return _decision(vocabulary, action, reason)
+    return _decision(vocabulary, action, reason, getattr(verdict, "data", None))
 
 
 async def evaluate_tool_call(
@@ -366,25 +372,31 @@ class BridgePort:
             event.harness,
         )
 
-    async def permission(self, event: ToolCallEvent) -> PermissionDecision:
+    async def permission(
+        self, event: ToolCallEvent, reviewer: _Reviewer | None = None
+    ) -> PermissionDecision:
         """Decide a permission request by policy, then the mode, then a person.
 
-        A failed evaluation raises, so the harness answers it with its own error path.
+        *reviewer* is the harness's own card; without one the executor's yes/no bridge asks.
         """
         vocabulary = _vocabulary(event.harness)
         call = self.policy_call(event)
-        policy = await _evaluate_once(
-            self._evaluate, self.evaluated, event.call_id, call, event.cwd, vocabulary
-        )
+        if vocabulary.permission_error_raises:
+            policy = await _evaluate_once(
+                self._evaluate, self.evaluated, event.call_id, call, event.cwd, vocabulary
+            )
+        else:
+            policy = await self.pre_tool(event)
         if policy.action == "deny":
-            return _refusal(f"Denied by Omnigent policy: {policy.reason}")
+            refusal = _refusal(f"Denied by Omnigent policy: {policy.reason}")
+            return replace(refusal, policy_refusal=policy)
         bypass = event.permission_mode == "bypassPermissions" and not event.managed_approval
         if bypass and policy.action == "allow":
             logger.info(
                 "%s permission allowed (bypassPermissions): tool=%s", event.harness, call.name
             )
             return PermissionDecision("approve_once")
-        reviewer: _Reviewer | None = getattr(self._executor, "_elicitation_handler", None)
+        reviewer = reviewer or getattr(self._executor, "_elicitation_handler", None)
         if reviewer is not None:
             if await reviewer(call.name, call.arguments):
                 return PermissionDecision("approve_once")

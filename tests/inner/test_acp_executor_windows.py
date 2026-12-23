@@ -15,6 +15,13 @@ import pytest
 from omnigent.inner import acp_executor
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.executor import ExecutorError, TurnComplete
+from omnigent.inner.tool_event_wrappers import permission_event
+from omnigent.runtime.tool_events import PolicyToolCall, tool_event_port
+
+
+def _policy_call(executor: AcpExecutor, params: dict[str, object]) -> PolicyToolCall:
+    """The permission request as policies and the approval card see it."""
+    return tool_event_port(executor).policy_call(permission_event(executor, params))
 
 
 def test_command_argv_preserves_windows_path_backslashes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,9 +65,9 @@ def test_execute_requests_are_named_for_the_windows_shell(
     ex = AcpExecutor(AcpAgentConfig(command="x"))
     raw_input = {"command": "Remove-Item -Recurse x"}
 
-    name, args = ex._extract_tool_call({"toolCall": {**tool_call, "rawInput": raw_input}})
+    call = _policy_call(ex, {"toolCall": {**tool_call, "rawInput": raw_input}})
 
-    assert (name, args) == (expected, raw_input)
+    assert (call.name, call.arguments) == (expected, raw_input)
 
 
 def test_a_recursive_delete_from_an_acp_agent_is_denied(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -70,11 +77,12 @@ def test_a_recursive_delete_from_an_acp_agent_is_denied(monkeypatch: pytest.Monk
     monkeypatch.setattr(_platform, "IS_WINDOWS", True)
     ex = AcpExecutor(AcpAgentConfig(command="x"))
     command = "Remove-Item -Recurse -Force C:\\"
-    name, args = ex._extract_tool_call(
-        {"toolCall": {"title": command, "kind": "execute", "rawInput": {"command": command}}}
+    call = _policy_call(
+        ex, {"toolCall": {"title": command, "kind": "execute", "rawInput": {"command": command}}}
     )
 
-    verdict = blast_radius()({"type": "tool_call", "data": {"name": name, "arguments": args}}, {})
+    data = {"name": call.name, "arguments": call.arguments}
+    verdict = blast_radius()({"type": "tool_call", "data": data}, {})
 
     assert verdict is not None and verdict["result"] == "DENY"
 

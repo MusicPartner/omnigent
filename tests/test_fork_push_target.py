@@ -67,7 +67,7 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
     from functools import partial
 
     from omnigent.harnesses.codex_native.windows_hook_dialect import as_powershell_calls
-    from omnigent.inner.acp_executor import AcpExecutor
+    from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
     from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
     from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
     from omnigent.inner.copilot_tool_hook import EvaluatedToolCalls, build_pre_tool_use_hook
@@ -91,6 +91,8 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
     adapter = SimpleNamespace(_executor=executor, _current_ctx=relay)
     executor._policy_evaluator = partial(ExecutorAdapter._stable_policy_evaluator, adapter)
     executor._elicitation_handler = executor._elicitation_choice_handler = None
+    if harness == "acp":
+        executor._config = AcpAgentConfig(command="agent")
     if harness == "claude":
         options = SimpleNamespace()
         executor._install_bash_policy_hook(SimpleNamespace(HookMatcher=SimpleNamespace), options)
