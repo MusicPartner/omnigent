@@ -326,6 +326,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/cli_project.py",
             "omnigent/gateway_discovery.py",
             "omnigent/inner/sdk_connection_handoff.py",
+            "omnigent/managed_connection_store.py",
             "omnigent/managed_connections.py",
             "omnigent/project_binding.py",
             "omnigent/project_config_isolation.py",

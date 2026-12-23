@@ -47,6 +47,8 @@ from omnigent.gateway_models import (
     passthrough_capable_families,
     served_over_messages,
 )
+from omnigent.managed_connection_store import STORE_PROVIDER as STORE_PROVIDER
+from omnigent.managed_connection_store import ManagedConnectionStore
 from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 
 if TYPE_CHECKING:
@@ -55,8 +57,6 @@ if TYPE_CHECKING:
     from omnigent.gateway_discovery import GatewayPolicy, GatewayTarget, ModelTestApi
     from omnigent.project_connections import ProjectConnection
 
-#: Credential-store provider key for these rows, and the broker provider segment.
-STORE_PROVIDER = "managed_connections"
 #: Owner of shared connections; no real account uses it.
 SHARED_OWNER = "__omnigent_shared__"
 LOCAL_OWNER = "local"
@@ -859,7 +859,9 @@ class ManagedConnections:
     def __init__(self, store: CredentialStore) -> None:
         from omnigent.gateway_discovery import GatewayPolicy
 
+        #: The raw store, for tests that write rows as an older release stored them.
         self._store = store
+        self._rows = ManagedConnectionStore(store)
         #: Set by the app; lets the broker check a session's project binds a connection.
         self.project_store: Any | None = None
         #: Set by the app; the conversation store, to find a session's host and project.
@@ -970,7 +972,7 @@ class ManagedConnections:
         self, connection_id: str, owner: str, *, with_secret: bool
     ) -> tuple[ManagedConnection, dict[str, Any]] | None:
         """The connection and, with *with_secret*, its keys in the current form."""
-        row = self._store.get(owner, STORE_PROVIDER, account_id=connection_id, with_secret=True)
+        row = self._rows.read(owner, connection_id)
         if row is None:
             return None
         entity = self._entity(
@@ -995,10 +997,7 @@ class ManagedConnections:
 
     def list(self, *, user_id: str | None) -> list[ManagedConnection]:
         """Connections visible to *user_id*: their own and the shared ones."""
-        owners = {_owner_key(user_id), SHARED_OWNER}
-        rows = [
-            row for row in self._store.list_all(provider=STORE_PROVIDER) if row.user_id in owners
-        ]
+        rows = self._rows.owned_by({_owner_key(user_id), SHARED_OWNER})
         found = [self._read(row.account_id, row.user_id, with_secret=False) for row in rows]
         return sorted(
             (entry[0] for entry in found if entry is not None),
@@ -1038,13 +1037,7 @@ class ManagedConnections:
             )
         owner = SHARED_OWNER if shared else _owner_key(user_id)
         connection_id = uuid.uuid4().hex
-        row = self._store.upsert(
-            owner,
-            STORE_PROVIDER,
-            secret=secret,
-            metadata=_jsonable(fields),
-            account_id=connection_id,
-        )
+        row = self._rows.save(owner, connection_id, keys=secret, metadata=_jsonable(fields))
         return self._entity(
             connection_id, owner, row.metadata, secret, row.created_at, row.updated_at
         )
@@ -1106,8 +1099,7 @@ class ManagedConnections:
         _require_keys(secret, _Families.of(harnesses, passthrough))
         _require_copilot_model(passthrough, fields.get("models", current.models))
         owner = SHARED_OWNER if current.shared else _owner_key(current.owner)
-        row = self._store.get(owner, STORE_PROVIDER, account_id=connection_id)
-        metadata = {**(row.metadata if row else {}), **_jsonable(fields)}
+        metadata = {**self._rows.metadata(owner, connection_id), **_jsonable(fields)}
         # ``passthrough_families`` and the keys are now stored in the current form.
         metadata.pop("auth_mode", None)
         if any(k in body for k in SECRET_FIELDS) or any(
@@ -1115,9 +1107,7 @@ class ManagedConnections:
             for k in ("backend", "route", "gateway_url", "harnesses", "passthrough_families")
         ):
             metadata.pop("catalog", None)
-        saved = self._store.upsert(
-            owner, STORE_PROVIDER, secret=secret, metadata=metadata, account_id=connection_id
-        )
+        saved = self._rows.save(owner, connection_id, keys=secret, metadata=metadata)
         return self._entity(
             connection_id, owner, saved.metadata, secret, saved.created_at, saved.updated_at
         )
@@ -1129,7 +1119,7 @@ class ManagedConnections:
             return False
         self._require_writable(found[0], is_admin=is_admin)
         owner = SHARED_OWNER if found[0].shared else _owner_key(found[0].owner)
-        return self._store.delete(owner, STORE_PROVIDER, account_id=connection_id)
+        return self._rows.delete(owner, connection_id)
 
     @staticmethod
     def _require_writable(connection: ManagedConnection, *, is_admin: bool) -> None:
@@ -1348,8 +1338,7 @@ class ManagedConnections:
             if current != connection:
                 # Someone saved a selection meanwhile; theirs stands.
                 return current
-            row = self._store.get(owner, STORE_PROVIDER, account_id=connection.id)
-            metadata: dict[str, Any] = dict(row.metadata if row else {})
+            metadata = self._rows.metadata(owner, connection.id)
             if discovered is not None:
                 metadata["catalog"], _ = _auto_models(discovered, connection.inference_families)
             elif (
@@ -1362,9 +1351,7 @@ class ManagedConnections:
                 metadata.pop("auto_models", None)
             else:
                 metadata["auto_models"] = status
-            saved = self._store.upsert(
-                owner, STORE_PROVIDER, secret=secret, metadata=metadata, account_id=connection.id
-            )
+            saved = self._rows.save(owner, connection.id, keys=secret, metadata=metadata)
         return self._entity(
             connection.id, owner, saved.metadata, secret, saved.created_at, saved.updated_at
         )
