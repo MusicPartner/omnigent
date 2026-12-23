@@ -95,6 +95,21 @@ async def test_a_routed_session_gets_the_provider_handoff_on_every_spawn() -> No
     assert harness_env("s1", "claude-sdk") == {}
 
 
+@pytest.mark.parametrize(
+    ("spawn_env", "expected"),
+    [(None, ""), ({"HARNESS_ACP_MODEL": "gateway-model"}, "gateway-model")],
+    ids=["inherited-from-the-host", "chosen-for-the-session"],
+)
+def test_a_routed_acp_agent_gets_only_a_chosen_model(
+    spawn_env: dict[str, str] | None, expected: str
+) -> None:
+    """A host's own ``HARNESS_ACP_MODEL`` never names a model to the gateway."""
+    route_session("s1", "copilot", CID, DELIVERED)
+    env = {"HARNESS_ACP_MODEL": "host-model", **(spawn_env or {})}
+    env.update(harness_env("s1", "acp", spawn_env))
+    assert env["HARNESS_ACP_MODEL"] == expected
+
+
 async def test_an_unfetched_key_refuses_the_spawn_with_the_reason() -> None:
     note_session_labels("s1", ROUTED)
     # A routed session whose route was never prepared is refused too.
