@@ -129,6 +129,10 @@ from omnigent.runner.bounded_queue import (
 )
 from omnigent.runner.chrome_browser import register_chrome_browser_routes
 from omnigent.runner.codex.goal import CodexGoalRunner
+from omnigent.runner.fork_approval_delivery import (
+    pane_waits_on_approval,
+    report_undeliverable_verdict,
+)
 from omnigent.runner.journal_tools import (
     answer_arrives_as_message,
     cancel_session_questions,
@@ -5165,44 +5169,6 @@ def create_runner_app(
     def _is_native_harness(conv_id: str) -> bool:
         return is_native_harness(_session_harness_name(conv_id))
 
-    def _report_undelivered_verdict(conv_id: str, elicitation_id: object) -> None:
-        """Log a verdict nothing can receive and, while its turn runs, flag the session."""
-        _logger.warning(
-            "approval verdict for session %s card %s cannot be delivered: the process "
-            "that asked is gone",
-            conv_id,
-            elicitation_id,
-            extra={"session_id": conv_id},
-        )
-        # A late click on an old card must not fail a turn that already finished.
-        if not _session_turn_running(conv_id):
-            return
-        _publish_turn_status(
-            conv_id,
-            "failed",
-            error={
-                "code": "approval_verdict_undelivered",
-                "message": (
-                    "Your answer arrived after the agent process that asked had stopped, "
-                    "so it could not be delivered. Send a message to continue."
-                ),
-            },
-        )
-
-    def _approval_verdict_is_undeliverable(conv_id: str) -> bool:
-        """Whether no live process remains to receive an approval verdict for this session.
-
-        A native session has no harness subprocess by design: Codex native verdicts reach
-        the app-server through its forwarder's hook wait, so only the forwarder's absence
-        strands them. Other native harnesses are left alone.
-        """
-        harness = _session_harness_name(conv_id)
-        if harness == _CODEX_NATIVE_HARNESS:
-            from omnigent.harnesses.codex_native.forwarder import forwarder_is_running
-
-            return not forwarder_is_running(conv_id)
-        return not is_native_harness(harness)
-
     async def _codex_native_bridge_state_and_dir_for_session(
         conv_id: str,
         *,
@@ -9996,12 +9962,14 @@ def create_runner_app(
         try:
             harness_client = await process_manager.get_client(conversation_id, "any")
         except NoLiveHarnessError:
-            if (
-                body_type == "approval"
-                and not runner_owned_approval
-                and _approval_verdict_is_undeliverable(conversation_id)
-            ):
-                _report_undelivered_verdict(conversation_id, body.get("elicitation_id"))
+            if body_type == "approval" and not runner_owned_approval:
+                report_undeliverable_verdict(
+                    conversation_id,
+                    body.get("elicitation_id"),
+                    harness=_session_harness_name(conversation_id),
+                    turn_running=_session_turn_running(conversation_id),
+                    publish_turn_status=_publish_turn_status,
+                )
             return JSONResponse(
                 status_code=409,
                 content={
@@ -11038,26 +11006,6 @@ def create_runner_app(
             resource_registry.note_external_session_status(conv_id, status)
             return False
 
-        async def _server_has_pending_elicitation(conv_id: str) -> bool:
-            """Whether the server lists an unanswered approval or question for the session.
-
-            Only Claude's hook leaves a marker the busy check reads; the other native
-            harnesses wait in a forwarder or reader that the reap tears down with the
-            pane, so a verdict given afterwards has nothing left to receive it.
-
-            :param conv_id: Session/conversation id, e.g. ``"conv_abc123"``.
-            :returns: ``True`` when a card is pending, or when the server cannot be asked.
-            """
-            try:
-                # custom-lint: disable-next=server-call-retry -- a failed read keeps the pane
-                resp = await server_client.get(
-                    f"/v1/sessions/{conv_id}", params=_SESSION_METADATA_PARAMS, timeout=10.0
-                )
-                body = resp.json() if resp.status_code == 200 else None
-            except Exception:  # noqa: BLE001 - any failure to ask the server keeps the pane
-                return True
-            return isinstance(body, dict) and bool(body.get("pending_elicitations"))
-
         async def _native_pane_is_busy(pane: PaneRef) -> bool:
             conv_id = pane.conversation_id
             if await _native_pane_busy_without_shell(pane):
@@ -11152,12 +11100,7 @@ def create_runner_app(
                         extra={"session_id": conv_id},
                     )
                     return
-                if await _server_has_pending_elicitation(conv_id):
-                    _logger.info(
-                        "native pane reaper: conversation %s waits on an approval; leaving it",
-                        conv_id,
-                        extra={"session_id": conv_id},
-                    )
+                if await pane_waits_on_approval(server_client, conv_id, _SESSION_METADATA_PARAMS):
                     return
                 try:
                     await resource_registry.close_terminal(conv_id, pane.terminal_id)
