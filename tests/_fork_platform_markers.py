@@ -2183,6 +2183,44 @@ def _private_tmp_path_for_attachment_tests(request: pytest.FixtureRequest) -> It
         os.chdir(cwd)
 
 
+# tests/inner copy-on-write: the upstream tests drive the Linux backend with fakes, which also
+# need the parts of ``os`` that only Linux has.
+_COPY_ON_WRITE = "tests/inner/test_copy_on_write.py::"
+_CODEX_SYMLINK_TESTS |= {f"{_COPY_ON_WRITE}test_resolved_alias_conflict_is_rejected"}
+
+
+class _PosixOsView:
+    """``os`` as the bwrap backend sees it on Linux."""
+
+    name = "posix"
+
+    def __getattr__(self, attribute: str) -> object:
+        return getattr(os, attribute)
+
+
+class _LinuxKeeperOsView(_PosixOsView):
+    """Plus a kernel release and namespace inodes for the faked mount keeper."""
+
+    def uname(self) -> types.SimpleNamespace:
+        return types.SimpleNamespace(release="6.8.0")
+
+    def stat(self, path: object, *args: object, **kwargs: object) -> object:
+        if str(path).startswith("/proc/") and "/ns/" in str(path):
+            return types.SimpleNamespace(st_ino=456)
+        return os.stat(path, *args, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def _linux_os_for_copy_on_write_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Show the sandbox modules a Linux ``os`` while these tests run on Windows."""
+    if sys.platform != "win32" or not _base_nodeid(request).startswith(_COPY_ON_WRITE):
+        return
+    monkeypatch.setattr("omnigent.inner.bwrap_sandbox.os", _PosixOsView())
+    monkeypatch.setattr("omnigent.sandbox.copy_on_write.os", _LinuxKeeperOsView())
+
+
 _DATABRICKS_EXECUTOR = "tests/inner/test_databricks_executor.py::"
 
 # Upstream tests that need the Databricks SDK, which the fork does not require everywhere.
