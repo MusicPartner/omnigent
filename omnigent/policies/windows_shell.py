@@ -157,14 +157,50 @@ _PS_LITERAL_LIST = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*,\s*{_PS_QUOTED_LITERAL})*"
 _PS_LITERAL_ARRAY = rf"{_PS_QUOTED_LITERAL}(?:[ \t]*(?:,|\r?\n)\s*{_PS_QUOTED_LITERAL})*"
 # A git revision suffix such as the ``{u}`` of ``@{u}..HEAD`` or ``{1}`` of ``HEAD@{1}``.
 _GIT_REVISION_SUFFIX = re.compile(r"\{(?:u|upstream|push|-?\d+)\}")
-# A method called by its plain name on a variable; ``_TEXT_HAZARDS`` knows the risky names.
+
+# PowerShell forms that cannot run a command, matched whole or not at all: a hashtable of plain
+# values and the arguments of a method. No pattern backtracks into a part it has matched.
+_PS_STRING = r"'[^'\r\n]*+'"
+_PS_VALUE = (
+    rf"(?>-?\d++(?:\.\d++)?+|{_PS_STRING}|\"(?:[^\"$\r\n]|\$(?!\())*+\"|\$\w++(?:\.\w++)*+"
+    r"|\{[ ]?\$_\.\w++[ ]?\})"
+)
+# A listing's name is no key: the old reading takes it for the source of a pipe.
+_PS_KEY = rf"(?!'?(?:{'|'.join(sorted(_ENUMERATOR_VERBS))})\b)(?:\w++|{_PS_STRING})"
 # ``ForEach('Delete')`` calls the method it is given.
-_PS_PLAIN_METHOD = re.compile(r"\$[\w:]+(?:\.\w+(?:\$\(\.\.\.\))?)*\.(?!foreach\b)\w+", re.I)
-# A statement up to the ``{`` of the hashtable it starts with or assigns, e.g. ``$x = [a]@``.
-_PS_TABLE_STATEMENT = re.compile(r"(?:\$[\w:.]+ ?= ?)?(?:\[[\w.]+\])?@")
-# Spellings whose quotes, comments or line ends :func:`_split_with_pipes` may place elsewhere
-# than PowerShell: here-strings, glued comments, ``--%`` and a lone CR.
-_PS_UNCERTAIN = re.compile(r"@['\"]|[^\s;|&(){}]\#|--%|\r(?!\n)")
+_PS_METHOD = r"\$\w++(?:\.\w++)++(?<!\.foreach)"
+
+
+def _ps_table(value: str) -> str:
+    """Pattern of a hashtable whose values match *value*."""
+    entry = rf"{_PS_KEY}[ \t]*+=[ \t]*+{value}[ \t]*+(?:[;\r\n][\s;]*+|(?=\}}))"
+    return rf"(?:\[(?:pscustomobject|ordered)\])?@\{{[\s;]*+(?:{entry})*+\}}"
+
+
+def _ps_arguments(value: str) -> str:
+    """Pattern of a method's ``( ... )`` whose arguments match *value*."""
+    return rf"\([ \t]*+(?:{value}[ \t]*+(?:,[ \t]*+{value}[ \t]*+)*+)?+\)"
+
+
+_PS_CALL = rf"(?:{_PS_METHOD}|\[(?:System\.)?Math\]::\w++){_ps_arguments(_PS_VALUE)}"
+_PS_PLAIN_TABLE = re.compile(_ps_table(rf"(?>{_PS_VALUE}|{_ps_table(_PS_VALUE)})"), re.I | re.A)
+_PS_PLAIN_METHOD = re.compile(_PS_METHOD, re.I | re.A)
+_PS_PLAIN_ARGUMENTS = re.compile(_ps_arguments(rf"(?>{_PS_CALL}|{_PS_VALUE})"), re.I | re.A)
+_PS_FORM_LIMIT = 4000
+# Only switches may follow a form: the old reading looks for a command behind ``-x``.
+_PS_FORM_END = re.compile(
+    r"[ \t]*+,[ \t]*+[@A-Za-z]|(?:[ \t]++-[A-Za-z]++)*+[ \t]*+(?:\Z|[\r\n;|)}])"
+)
+# Where ``[ordered]@{`` is a hashtable. As an argument it is a word and a script block.
+_PS_CAST_START = re.compile(r"(?:\A|[\n;{(])[ \t]*+(?:\$\w++[ \t]*+=[ \t]*+)?\Z")
+# Text in which PowerShell may see a quote, comment, line end or argument where
+# :func:`_split_with_pipes` does not. In a ``switch`` body ``[ordered]@{`` starts a clause.
+# A static call may be one that only a question about its neighbour stops.
+_PS_UNCERTAIN = re.compile(
+    r"[^ \t\n]\#|`|@['\"]|--%|\r(?!\n)|\$\{|\bswitch\b|(?<![\[.]Math)\]\s*::"
+    r"|[\u2018-\u201e\u2013-\u2015]",
+    re.I,
+)
 _PS_LITERAL_ASSIGNMENT = re.compile(
     rf"[ \t]*=[ \t]*(?P<value>@\(\s*{_PS_LITERAL_ARRAY}\s*\)|{_PS_LITERAL_LIST})"
     r"(?=[ \t]*(?:[;\r\n}]|$)|[ \t]+#)"
@@ -387,8 +423,6 @@ class _Statement:
     :param level: How many argument subexpressions enclose it; a pipe feeds it the
         previous statement of the same level.
     :param only_string: It is one quoted string and nothing else.
-    :param entry_value: It is the value of a hashtable entry, e.g. ``git status`` in
-        ``@{a=git status}``.
     """
 
     tokens: list[str]
@@ -396,7 +430,6 @@ class _Statement:
     called: bool
     level: int
     only_string: bool
-    entry_value: bool
 
 
 @dataclass
@@ -407,23 +440,6 @@ class _Suspended:
     word: list[str]
     receives_pipe: bool
     called: bool
-
-
-@dataclass
-class _Bracket:
-    """An open bracket in :func:`_split_with_pipes`.
-
-    :param closer: The character that closes it.
-    :param suspended: The statement it is an argument of; ``None`` for a grouping bracket.
-    :param method: It holds the arguments of a method.
-    :param entry: Where a hashtable's entry is: ``key``, ``value``, ``joined`` (after ``|`` or
-        ``&``) or ``rest``. Empty for other brackets.
-    """
-
-    closer: str
-    suspended: _Suspended | None = None
-    method: bool = False
-    entry: str = ""
 
 
 class _Splat(str):
@@ -440,7 +456,7 @@ def _split_with_pipes(
     escape: str,
     embedded: list[str] | None = None,
     powershell: bool = False,
-    nested: bool = True,
+    forms: bool = False,
 ) -> list[_Statement]:
     """Like :func:`split_statements`, flagging statements that read a single ``|``'s output
     and statements that follow a single ``&`` (PowerShell's call operator).
@@ -450,16 +466,11 @@ def _split_with_pipes(
     statements inside it are returned separately, one level deeper. So does the
     command after ``& (``: ``& (gcm git) push`` runs a computed command.
 
-    In PowerShell text a hashtable also stays in its statement, as ``@``. The value of each
-    entry, and each argument of ``$x.Method(a,b)``, is returned as a statement one level
-    deeper, so it is judged like the same text on its own.
-
-    :param nested: Read hashtables and method arguments that way. Text whose brackets or
-        quotes are uncertain is also read without it, which asks about more. So is text with
-        a call that no rule can name, e.g. ``$x[0].Delete()``: a question about its
-        neighbour may be the only one it gets.
     :param embedded: Receives the text of each ``$( ... )`` inside a double-quoted
         string, which PowerShell and POSIX shells run.
+    :param forms: Read each :data:`_PS_PLAIN_TABLE` and :data:`_PS_PLAIN_ARGUMENTS` as one
+        computed argument. Text with any other hashtable is read without: it may hold a
+        command that only a question about its neighbour stops.
     """
     statements: list[_Statement] = []
     receives_pipe = False
@@ -472,11 +483,8 @@ def _split_with_pipes(
     in_braced_variable = False
     quote: str | None = None
     single_quotes = escape == _POWERSHELL_ESCAPE
-    nested = nested and powershell
-    in_strings: list[str] = []
-    unnamed_call = False
-    # Every open ``(``, and with ``nested`` every open ``{``.
-    open_brackets: list[_Bracket] = []
+    # One entry per open ``(``: the paused statement, or ``None`` for a grouping bracket.
+    open_brackets: list[_Suspended | None] = []
 
     def flush_word() -> None:
         nonlocal in_word, quoted_word, computed_word, only_string
@@ -495,62 +503,61 @@ def _split_with_pipes(
         nonlocal receives_pipe, called
         flush_word()
         if tokens:
-            level = sum(bracket.suspended is not None for bracket in open_brackets)
-            entry = open_brackets[-1].entry if open_brackets else ""
-            statements.append(
-                _Statement(
-                    list(tokens), receives_pipe, called, level, only_string, entry == "value"
-                )
-            )
-            if entry:
-                open_brackets[-1].entry = "rest"
+            level = sum(bracket is not None for bracket in open_brackets)
+            statements.append(_Statement(list(tokens), receives_pipe, called, level, only_string))
             tokens.clear()
             receives_pipe = False
             called = False
 
-    def open_argument(closer: str, *, method: bool = False, entry: str = "") -> None:
-        """Pause the statement while the bracket in its argument is split."""
-        nonlocal tokens, word, in_word, quoted_word, computed_word, receives_pipe, called
-        paused = _Suspended(tokens, word, receives_pipe, called)
-        open_brackets.append(_Bracket(closer, paused, method, entry))
-        tokens, word = [], []
-        in_word = receives_pipe = called = quoted_word = computed_word = False
-
     def close_bracket() -> None:
-        """Close the innermost bracket, resuming its paused statement if it has one."""
+        """Close the innermost ``(``, resuming its paused statement if it has one."""
         nonlocal tokens, word, in_word, computed_word, string_word, receives_pipe, called
         flush_statement()
-        bracket = open_brackets.pop()
-        suspended = bracket.suspended
+        suspended = open_brackets.pop()
         if suspended is None:
             return
         tokens, word = suspended.tokens, suspended.word
         receives_pipe, called = suspended.receives_pipe, suspended.called
-        if bracket.closer == ")":  # a hashtable keeps its ``@``
-            word.append(_SUBEXPRESSION)
+        word.append(_SUBEXPRESSION)
         in_word = computed_word = True
         string_word = False
 
-    def opens_hashtable() -> bool:
-        """Whether a ``{`` here belongs to the ``@`` before it; ``x@{`` is a script block."""
-        statement = " ".join([*tokens, "".join(word)])
-        return (
-            word == ["@"]
-            or word[-2:] == [",", "@"]
-            or _PS_TABLE_STATEMENT.fullmatch(statement) is not None
-        )
+    def plain_form() -> re.Match[str] | None:
+        """Match the form that cannot run a command and starts at *index*."""
+        pattern = _PS_PLAIN_ARGUMENTS if char == "(" else _PS_PLAIN_TABLE
+        form = pattern.match(text, index, index + _PS_FORM_LIMIT)
+        if (
+            form is None
+            or in_braced_variable
+            or "function:" in form[0].lower()
+            or _PS_FORM_END.match(text, form.end()) is None
+        ):
+            return None
+        before = text[index - 1 : index]
+        if char == "(":
+            method = _PS_PLAIN_METHOD.fullmatch("".join(word))
+            starts = method is not None and not quoted_word
+        elif tokens and _command_name(tokens[0]) in _ENUMERATOR_VERBS:
+            return None  # the table may choose what the listing sends on
+        elif char == "@":
+            starts = before in " \t\n(;{|" or (before == "," and not quoted_word)
+        else:  # after ``foo a,`` and a line break the arguments go on
+            goes_on = bool(statements) and statements[-1].tokens[-1].endswith(",")
+            start = _PS_CAST_START.search(text, max(0, index - 200), index)
+            starts = start is not None and not goes_on
+        return form if starts else None
 
     index = 0
     while index < len(text):
         char = text[index]
         following = text[index + 1] if index + 1 < len(text) else ""
-        bracket = open_brackets[-1] if open_brackets else None
         if quote is not None:
             if char == quote:
                 quote = None
             elif quote == '"' and single_quotes and char == "$" and following == "(":
                 end = _closing_bracket(text, index + 1)
-                in_strings.append(text[index + 2 : end])
+                if embedded is not None:
+                    embedded.append(text[index + 2 : end])
                 word.append(text[index : end + 1])
                 computed_word = True
                 index = end
@@ -559,6 +566,11 @@ def _split_with_pipes(
                 index += 1
             else:
                 word.append(char)
+        elif forms and char in "@[(" and (form := plain_form()) is not None:
+            word.append(_SUBEXPRESSION if char == "(" else form[0].partition("{")[0])
+            in_word = computed_word = True
+            string_word = False
+            index = form.end() - 1
         elif char == '"' or (char == "'" and single_quotes):
             quote = char
             string_word = string_word or not in_word
@@ -593,54 +605,33 @@ def _split_with_pipes(
             )
         ):
             # An argument subexpression: ``-Path (Join-Path ...)``, ``x,$(...)``.
-            method = (
-                nested
-                and not quoted_word
-                and _PS_PLAIN_METHOD.fullmatch("".join(word)) is not None
-            )
-            unnamed_call |= not method and bool(word) and word[-1] not in (",", "=", "$", "@")
             if word and word[-1] in "$@":
                 word.pop()
-            open_argument(")", method=method)
-        elif char in ")}" and bracket is not None and bracket.closer == char:
+            open_brackets.append(_Suspended(tokens, word, receives_pipe, called))
+            tokens, word = [], []
+            in_word = receives_pipe = called = quoted_word = computed_word = False
+        elif char == ")" and open_brackets:
             close_bracket()
-        elif char in ")}" and nested:
-            break  # it closes nothing: the brackets are uncertain
         elif char == "{" and word and word[-1].endswith("@") and not quoted_word:
             literal = powershell and not computed_word
             revision = _GIT_REVISION_SUFFIX.match(text, index) if literal else None
             if revision is not None:
                 word.append(revision[0])  # ``@{u}``, ``HEAD@{1}``: git reads them, nothing runs
                 index = revision.end() - 1
-            elif nested and opens_hashtable():
-                open_argument("}", entry="key")
+            elif forms:
+                return _split_with_pipes(
+                    text, escape=escape, embedded=embedded, powershell=powershell
+                )
             else:
                 computed_word = True  # ``@{a=1}`` is a hashtable, not a literal revision
                 flush_statement()
-                if nested:
-                    open_brackets.append(_Bracket("}"))
-        elif char == "=" and bracket is not None and bracket.entry == "key":
-            word.append(char)
-            in_word = True
-            string_word = quoted_word = False
-            flush_statement()
-            bracket.entry = "value"  # a statement of its own
-        elif char == "," and bracket is not None and bracket.method and not following.isspace():
-            flush_statement()  # after ``, `` the next argument is one of this statement
         elif char in _UNQUOTED_BREAKS:
+            if char == "(":
+                open_brackets.append(None)
             if char == "(" and word == ["$"]:
                 word.clear()
                 in_word = False
             flush_statement()
-            if bracket is not None and bracket.entry not in ("", "key"):
-                if char in "|&":
-                    bracket.entry = "joined"
-                elif char in "({":
-                    bracket.entry = "rest"
-                elif bracket.entry == "rest":
-                    bracket.entry = "key"
-            if char == "(" or (char == "{" and nested):
-                open_brackets.append(_Bracket(")" if char == "(" else "}"))
             previous = text[index - 1] if index else ""
             if char == "|" and following != "|" and previous != "|":
                 receives_pipe = True
@@ -653,16 +644,6 @@ def _split_with_pipes(
             in_word = True
             string_word = False
         index += 1
-    if nested and (
-        index < len(text) or open_brackets or unnamed_call or _PS_UNCERTAIN.search(text)
-    ):
-        flush_statement()
-        flat = _split_with_pipes(
-            text, escape=escape, embedded=embedded, powershell=powershell, nested=False
-        )
-        return [*statements, *flat]
-    if embedded is not None:
-        embedded.extend(in_strings)
     # An unclosed subexpression still leaves an unknown argument in its statement.
     while open_brackets:
         close_bracket()
@@ -750,6 +731,7 @@ def _analyze_text(
     if depth > _MAX_NESTING:
         analysis.unanalysable.append("the command nests shells too deeply")
         return
+    forms = _PS_UNCERTAIN.search(text) is None
     if escape == _POWERSHELL_ESCAPE:
         text = normalize_punctuation(text)
     # PowerShell text (a PowerShell tool, or pwsh -Command); bash and cmd read ``$x`` differently.
@@ -767,7 +749,7 @@ def _analyze_text(
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
     for statement in _split_with_pipes(
-        text, escape=escape, embedded=embedded, powershell=powershell
+        text, escape=escape, embedded=embedded, powershell=powershell, forms=forms and powershell
     ):
         tokens = statement.tokens
         if (
@@ -794,8 +776,7 @@ def _analyze_text(
             tokens = ["&", *tokens]  # the call operator runs what follows
         if tokens and (powershell or not _remember_literal(tokens, analysis)):
             _map_statement(tokens, analysis, depth, emit_all, literals=literals)
-        if not statement.entry_value:  # a pipe after an entry's value has an unknown source
-            sources[statement.level] = tokens
+        sources[statement.level] = tokens
     for inner in embedded:
         if powershell:
             _analyze_text(inner, escape, analysis, depth + 1)
@@ -926,8 +907,7 @@ def _with_pipeline_targets(
     if name not in _REMOVE_VERBS or _remove_arguments(name, tokens[1:])[1]:
         return tokens
     source_name = _command_name(source[0])
-    hashtable = any(isinstance(token, _ComputedArgument) and "@" in token for token in source)
-    if source_name not in _ENUMERATOR_VERBS or hashtable:
+    if source_name not in _ENUMERATOR_VERBS:
         analysis.unanalysable.append(f"{tokens[0]} deletes what {source[0]} sends it")
         return tokens
     recursive, paths = _remove_arguments(
