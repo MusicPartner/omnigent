@@ -82,6 +82,20 @@ describe("the Copilot family", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    [{}, []],
+    [{ "claude-native": true }, ["claude"]],
+    [{ "claude-native": false }, ["claude"]],
+    [{ "claude-native": "needs-auth" }, ["claude"]],
+    [{ "claude-native": "binary-missing" }, []],
+    [{ copilot: "binary-missing", "acp:copilot-cli": false }, ["copilot"]],
+    [{ copilot: "needs-auth", "acp:copilot-cli": "binary-missing" }, ["copilot"]],
+    [{ copilot: "binary-missing", "acp:copilot-cli": "binary-missing" }, []],
+  ] as const)("reads installation from any id of a family: %j", (configured, installed) => {
+    const host: Host = { ...HOST, configured_harnesses: configured };
+    expect(installedHarnesses(host, ["claude", "copilot"])).toEqual(installed);
+  });
+
   it("lists one shared inventory for the Copilot family, read under the copilot id", async () => {
     serve({
       "skills:copilot:~": { skills: [{ name: "triage", description: "Sort issues" }] },
