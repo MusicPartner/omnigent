@@ -135,6 +135,9 @@ def test_parent_death_watch_survives_a_failing_liveness_probe(
             raise result
         return result
 
+    # A good probe clears the pause that an earlier test's failures left behind.
+    monkeypatch.setattr(_entry, "_parent_process_is_alive", lambda _pid: True)
+    _entry._parent_is_orphaned(123456)
     monkeypatch.setattr(_entry, "_parent_process_is_alive", parent_alive)
     monkeypatch.setattr(windows_entry, "_snapshot_children", lambda _failure: None)
     monkeypatch.setattr(_entry.time, "sleep", lambda duration: events.append(("sleep", duration)))

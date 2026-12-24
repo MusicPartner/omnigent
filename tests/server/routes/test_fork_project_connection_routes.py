@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest_asyncio
 
+from omnigent.planes.routes import iter_effective_routes
 from tests.server.routes.test_project_connections_api import _app
 
 _PATH = "/v1/projects/{project_id}/connections/{family}"
@@ -16,7 +17,8 @@ _PATH = "/v1/projects/{project_id}/connections/{family}"
 def test_app_carries_the_connection_routes_tagged_as_projects(
     db_uri: str, tmp_path: Path, runtime_init: None
 ) -> None:
-    routes = [r for r in _app(db_uri, tmp_path, "").routes if getattr(r, "path", "") == _PATH]
+    app = _app(db_uri, tmp_path, "")
+    routes = [r for r in iter_effective_routes(app.routes) if r.path == _PATH]
 
     assert {method for route in routes for method in route.methods} == {"PUT", "DELETE"}
     assert {tag for route in routes for tag in route.tags} == {"projects"}

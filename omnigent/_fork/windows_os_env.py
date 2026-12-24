@@ -171,7 +171,7 @@ register(
         _OS_ENV,
         "_handle_helper_request",
         _launch_operation,
-        "75203a5d1e64b185",
+        "6bd5c95f9247fe5b",
         "run a launch request's argv with the shell operation's limits, without the shell",
     )
 )

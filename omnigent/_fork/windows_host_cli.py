@@ -83,7 +83,7 @@ register(
         "omnigent.cli",
         "_build_host_daemon_env",
         _daemon_env,
-        "4f2c833afbbc2b30",
+        "a9825c9e2fd97f7c",
         "default detached Windows daemons to UTF-8 stdio",
     )
 )
@@ -110,7 +110,7 @@ register(
         _LOCAL_SERVER,
         "stop_local_omnigent_server",
         _stop_local_server,
-        "bd3ed3cf7cb62af5",
+        "72fce684dca16d62",
         "pin the pidfile-tracked server to the pidfile age on Windows",
     )
 )

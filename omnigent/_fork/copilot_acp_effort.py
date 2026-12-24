@@ -275,7 +275,7 @@ register(
         _EXECUTOR,
         "AcpExecutor.__init__",
         _initialize,
-        "80593be8fd9335b0",
+        "4b9ef169bfd98fb2",
         "scope effort state to Copilot CLI executors",
     )
 )
@@ -284,7 +284,7 @@ register(
         _EXECUTOR,
         "AcpExecutor._reset_session_state",
         _reset,
-        "a88f5d8bce3981a3",
+        "403c537741a7dca7",
         "forget effort defaults on session reset",
     )
 )

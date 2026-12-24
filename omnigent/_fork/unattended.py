@@ -319,7 +319,7 @@ register(
         "omnigent.server.scheduled.fire",
         "run_copy_dropped_label_keys",
         wrap_run_copy_dropped_label_keys,
-        "8b405896e9210c16",
+        "da9c0fbe6b89cd06",
         "a run copied from a source session keeps only a person's stricter review",
         layer=1,
     )
@@ -376,7 +376,7 @@ register(
         "omnigent.runner.session_init_protocol",
         "build_runner_session_init_payload",
         wrap_session_init_payload,
-        "adb1b5817486585d",
+        "62a75617d90ee5e4",
         "a runner session starts without the loose modes once their flag is off",
         layer=1,
     )
@@ -471,7 +471,7 @@ register(
         "omnigent.server.routes._sessions.helpers",
         "_stream_live_events",
         _count_person_streams,
-        "36c80b599c19356a",
+        "7675ff19ea902cae",
         "an approval card is shown only to a person who is watching the session",
     )
 )
@@ -656,7 +656,7 @@ register(
         "omnigent.server.routes._sessions.orchestration",
         "_hold_native_ask_gate_impl",
         _bound_ask_hold,
-        "c915c17aa83ddd5d",
+        "98ca0e629cd47d6b",
         "a card nobody can answer any more expires, so a late accept applies nothing",
     )
 )

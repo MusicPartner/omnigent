@@ -307,8 +307,9 @@ async def test_a_policy_cannot_write_a_review_label(db_uri: str, key: str) -> No
             label_defs={key: LabelDef(initial="allow-all")},
             conversation_store=store,
         )
-    # The exemption for a /clear successor drops the label too; it never writes it.
-    engine.apply_label_writes({key: "allow-all", CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "b1"})
+    # The exemption for a /clear successor is the session route's, not a policy's.
+    with pytest.raises(OmnigentError):
+        engine.apply_label_writes({key: "allow-all", CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "b1"})
     assert not {key, "other"} & store.get_conversation(session.id).labels.keys()
 
 

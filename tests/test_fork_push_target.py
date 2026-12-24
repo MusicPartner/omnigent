@@ -87,13 +87,15 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
     policy = github_policy(write_repos=["example/allowed"], write_branches=["b", "main"])
     relay = AsyncMock()
     relay.evaluate_policy.return_value = SimpleNamespace(action="POLICY_ACTION_ALLOW")
-    executor = object.__new__(ClaudeSDKExecutor if harness == "claude" else AcpExecutor)
+    executor = (
+        object.__new__(ClaudeSDKExecutor)
+        if harness == "claude"
+        else AcpExecutor(AcpAgentConfig(command="agent"))
+    )
     executor._cwd = str(start)
     adapter = SimpleNamespace(_executor=executor, _current_ctx=relay)
     executor._policy_evaluator = partial(ExecutorAdapter._stable_policy_evaluator, adapter)
     executor._elicitation_handler = executor._elicitation_choice_handler = None
-    if harness == "acp":
-        executor._config = AcpAgentConfig(command="agent")
     if harness == "claude":
         options = SimpleNamespace()
         executor._install_bash_policy_hook(SimpleNamespace(HookMatcher=SimpleNamespace), options)
@@ -127,7 +129,7 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
                 await hook(call, None)
             else:
                 await executor._decide_permission(
-                    {"toolCall": {"title": "PowerShell", "rawInput": args}}
+                    {"toolCall": {"title": "PowerShell", "kind": "execute", "rawInput": args}}
                 )
             relay.evaluate_policy.assert_awaited_once()
             data = relay.evaluate_policy.await_args.args[2]

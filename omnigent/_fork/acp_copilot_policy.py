@@ -73,7 +73,7 @@ register(
         _EXECUTOR,
         "AcpExecutor._decide_permission",
         _decide_permission,
-        "61e72a6ceda6f709",
+        "a3866af3211d9632",
         "decide an ACP permission request by the tool-event port; policy settles read-only calls",
     )
 )

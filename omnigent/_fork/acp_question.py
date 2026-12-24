@@ -31,7 +31,7 @@ register(
         _EXECUTOR,
         "AcpExecutor._session_mcp_servers",
         _session_mcp_servers,
-        "8bc303b2cb627083",
+        "f0b33a7870357c0b",
         "serve the ask_user_question tool on the Omnigent MCP relay",
     )
 )

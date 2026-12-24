@@ -62,7 +62,7 @@ register(
         "omnigent.server.routes.sessions.routes_events",
         "_maybe_wake_stale_resumable_managed_sandbox",
         _rotate_before_dispatch,
-        "bbce55ba95c7b04a",
+        "186df9d2ab1b89c3",
         "Relaunch idle sessions that finished a turn on an old managed key.",
     )
 )

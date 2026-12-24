@@ -166,7 +166,7 @@ register(
         "omnigent.host.connect",
         "HostProcess._handle_model_options",
         _acp_model_options,
-        "b35c480cb74c3a90",
+        "60746351dcb2b5be",
         "list the models an acp:<slug> agent advertises instead of failing as unsupported",
     )
 )

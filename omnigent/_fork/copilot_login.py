@@ -65,7 +65,7 @@ register(
         "omnigent.host.connect",
         "HostProcess._handle_model_options",
         _copilot_model_options,
-        "b35c480cb74c3a90",
+        "60746351dcb2b5be",
         "list the Copilot account's models in the launch picker instead of failing as unsupported",
         layer=1,
     )

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from omnigent.managed_connections import ManagedConnections
+from omnigent.planes.routes import iter_effective_routes, original_route
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.feature_flags import Feature, resolve_feature_flags
@@ -42,10 +43,10 @@ def test_no_two_routes_share_a_method_and_path_with_every_feature_on(
     )
 
     routes = Counter[tuple[str, str]]()
-    for route in app.routes:
-        if isinstance(route, APIRoute):
+    for route in iter_effective_routes(app.routes):
+        if isinstance(original_route(route), APIRoute):
             routes.update((method, route.path) for method in route.methods)
-        elif isinstance(route, APIWebSocketRoute):
+        elif isinstance(original_route(route), APIWebSocketRoute):
             routes[("WEBSOCKET", route.path)] += 1
 
     assert routes[("GET", "/v1/managed-connections")] == 1

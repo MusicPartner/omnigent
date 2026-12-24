@@ -103,7 +103,7 @@ register(
         "omnigent.inner.claude_sdk_harness",
         "_build_claude_sdk_executor",
         _build_claude_sdk_executor,
-        "fac059d0e414a32b",
+        "8065a0f4e1853b89",
         "run a Claude SDK session on its project's managed connection",
     )
 )

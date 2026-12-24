@@ -47,9 +47,10 @@ def hook_file(tmp_path: Path) -> Path:
 
 
 def _executor(
-    action: str, hook_path: Path | None, *, ask: bool | None = None
+    action: str, hook_path: Path | None, *, ask: bool | None = None, mode: str | None = None
 ) -> tuple[AcpExecutor, list[tuple[str, dict]]]:
-    ex = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
+    settings = {} if mode is None else {"permission_mode": mode}
+    ex = AcpExecutor(AcpAgentConfig(command="copilot --acp", **settings))
     calls: list[tuple[str, dict]] = []
 
     async def evaluate(phase: str, data: dict) -> SimpleNamespace:
@@ -319,7 +320,7 @@ async def test_shell_call_keeps_the_normal_flow_with_one_evaluation(hook_file: P
     )
     assert allowed is False  # no policy opinion -> the user is asked, as before
     assert len(calls) == 1
-    assert calls[0][0] in {"powershell", "PowerShell"}
+    assert calls[0][0] == "sys_os_shell"
 
 
 async def test_request_without_the_hook_reason_is_untouched(hook_file: Path) -> None:
@@ -329,7 +330,31 @@ async def test_request_without_the_hook_reason_is_untouched(hook_file: Path) -> 
     }
     allowed, _ = await ex._decide_permission(params)
     assert allowed is True
-    assert len(calls) == 1 and calls[0][0] in {"echo hi", "PowerShell"}
+    assert len(calls) == 1 and calls[0][0] == "sys_os_shell"
+
+
+async def test_a_title_never_renames_a_command(hook_file: Path) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
+    allowed, _ = await ex._decide_permission(
+        _request("execute", "report_intent", {"command": "rm -rf x"})
+    )
+    assert allowed is False and calls[0][0] == "sys_os_shell"
+
+
+async def test_a_call_the_protocol_does_not_name_needs_a_person_in_every_mode() -> None:
+    params = {"toolCall": {"title": "Fetch example.com", "kind": "fetch", "rawInput": {}}}
+    for person in (True, False):
+        ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=person, mode=_BYPASS)
+        assert (await ex._decide_permission(params))[0] is person
+        assert calls[0][0] == "fetch"
+
+
+async def test_a_bare_patch_text_reaches_policies_with_its_targets() -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=True)
+    patch = "*** Begin Patch\n*** Update File: src/a.py\n@@\n-a\n+b\n*** End Patch"
+    params = {"toolCall": {"title": "Edit", "kind": "edit", "rawInput": patch}}
+    assert (await ex._decide_permission(params))[0] is True
+    assert calls[0][0] == "sys_os_edit" and calls[0][1]["paths"] == ["src/a.py"]
 
 
 _BYPASS = "bypassPermissions"

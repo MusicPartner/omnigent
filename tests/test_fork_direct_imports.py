@@ -130,7 +130,8 @@ _LEAF_LIMITS = {
     "inner/goose_executor.py": 1,
     "inner/openai_agents_sdk_executor.py": 1,
     "inner/pi_claude_plugins.py": 1,
-    "inner/pi_executor.py": 2,
+    # One of these is upstream's own import of its windows_jobobject_sandbox.
+    "inner/pi_executor.py": 3,
     "inner/pi_mcp.py": 1,
     "inner/sandbox.py": 1,
     "inner/terminal.py": 1,

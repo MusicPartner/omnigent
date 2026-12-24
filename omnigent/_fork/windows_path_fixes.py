@@ -212,7 +212,7 @@ _PATCHES = [
         "omnigent.stores.space_store.local",
         "LocalSpaceFiles.delete_tree",
         _space_delete_tree,
-        "589145f196ddeabf",
+        "d881984101d5b32e",
         "delete a junction inside the scope itself, not the folder it leads to",
     ),
     (

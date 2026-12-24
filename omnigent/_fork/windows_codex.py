@@ -121,7 +121,7 @@ register(
         _APP_SERVER,
         "CodexNativeAppServer._spawn_app_server_process",
         _app_server_hidden_console,
-        "fbb5f4a9bbb96b1c",
+        "b236ef03aff3f51b",
         "give the app-server a hidden console so the cmd.exe running each hook opens no window",
     )
 )
@@ -157,7 +157,7 @@ register(
         "omnigent.harnesses.codex_native.hook",
         "hook_payload_to_evaluation_request",
         _evaluation_request,
-        "6d81bc0744824058",
+        "7be3b408b01a1707",
         "report Codex shell calls on Windows as PowerShell",
     )
 )

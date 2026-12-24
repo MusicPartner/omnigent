@@ -100,7 +100,7 @@ for _module, _name, _factory, _fingerprint, _reason in (
         _SERVICE,
         "enable_user_host_service",
         _enable,
-        "c1b0cc6ac3c4a055",
+        "9a05ff4ce422d8ef",
         "install the host as a logon entry in the user's Run key on Windows",
     ),
     (

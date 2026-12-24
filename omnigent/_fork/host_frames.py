@@ -282,7 +282,7 @@ register(
         "omnigent.host.frames",
         "encode_host_frame",
         _encode,
-        "5c53f20a77b4bc61",
+        "3b6192a395b03aac",
         "Harness reports and updates.",
     )
 )
@@ -291,7 +291,7 @@ register(
         "omnigent.host.frames",
         "_decode_known_host_frame",
         _decode,
-        "e80836e8842b55f4",
+        "932d75144c2e4865",
         "Harness reports and updates.",
     )
 )

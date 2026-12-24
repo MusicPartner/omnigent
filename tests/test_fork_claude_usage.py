@@ -94,10 +94,14 @@ async def _sdk_settings() -> dict[str, Any]:
 
 
 def _native_settings(root: Path) -> dict[str, Any]:
-    """The ``--settings`` a claude-native terminal starts the CLI with."""
+    """The ``--settings`` a claude-native terminal starts the CLI with, without upstream's env."""
     bridge.augment_claude_args((), bridge_dir=root / "bridge")
     path = root / "bridge" / bridge._INVOCATION_SETTINGS_FILE
-    return json.loads(path.read_text(encoding="utf-8"))
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    pinned = settings.pop("env", {})
+    if own := {name: pinned[name] for name in pinned.keys() - set(bridge._CLAUDE_HOOK_ENV_PINS)}:
+        settings["env"] = own
+    return settings
 
 
 async def test_nothing_configured_changes_no_launch(tmp_path: Path) -> None:

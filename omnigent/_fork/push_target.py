@@ -170,7 +170,7 @@ register(
         "omnigent.server.routes._sessions.helpers",
         "_build_evaluation_context",
         _context,
-        "ff3c947a1156e842",
+        "c3c891764e3e92ed",
         "preserve the host push target outside tool arguments",
     )
 )
@@ -181,7 +181,7 @@ register(
         "omnigent.native.native_policy_hook",
         "hook_payload_to_evaluation_request",
         _native,
-        "6d81bc0744824058",
+        "7be3b408b01a1707",
         "resolve push aliases in the native hook cwd; send what UTF-8 cannot carry as ?",
     )
 )
@@ -190,7 +190,7 @@ register(
         "omnigent.runtime.harnesses._executor_adapter",
         "ExecutorAdapter._stable_policy_evaluator",
         _sdk,
-        "ff89959da1e88029",
+        "670e4a3bbace4a6e",
         "resolve push aliases only in the SDK hook's reported cwd",
     )
 )

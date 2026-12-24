@@ -166,6 +166,85 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "needs a real tmux",
     ),
     MarkerEntry(
+        "tests/inner/test_terminal_start_dir_format.py"
+        "::test_launch_directory_is_not_a_tmux_format",
+        "posix_only",
+        "drives the tmux launch; Windows panes launch through PsmuxTerminalInstance, which "
+        "passes the folder as an argument that psmux does not expand",
+    ),
+    MarkerEntry(
+        "tests/inner/test_os_env.py::test_file_readers_refuse_unresolved_components",
+        "posix_only",
+        "expects the symlink-loop message; Windows resolves the link and refuses the path "
+        "as outside the workspace",
+    ),
+    MarkerEntry(
+        "tests/host/test_local_server_listen_fd.py"
+        "::ListenerTest::test_bind_loopback_listener_listens_before_returning",
+        "posix_only",
+        "Windows cannot hand a listening socket to a child, so nothing there uses this listener",
+    ),
+    MarkerEntry(
+        "tests/host/test_local_server_listen_fd.py"
+        "::ListenerTest::test_inherited_listener_without_so_acceptconn_listens",
+        "posix_only",
+        "Windows cannot hand a listening socket to a child, so nothing there uses this listener",
+    ),
+    MarkerEntry(
+        "tests/host/test_local_server_reuse_owner.py::test_no_listener_is_not_ours",
+        "posix_only",
+        "compares POSIX user ids",
+    ),
+    MarkerEntry(
+        "tests/host/test_local_server_reuse_owner.py"
+        "::test_ensure_refuses_a_second_server_when_the_listener_is_unverifiable",
+        "posix_only",
+        "Windows has no listener owner to read: upstream keeps the health probe there",
+    ),
+    MarkerEntry(
+        "tests/host/test_cli_host.py"
+        "::test_local_host_background_keeps_pending_daemon_while_server_answers",
+        "posix_only",
+        "Windows has no listener owner to read; the message then names no URL",
+    ),
+    *(
+        MarkerEntry(
+            f"tests/server/scheduled/test_session_triggers.py::{name}",
+            "posix_only",
+            "Windows' monotonic clock moves in 15.6 ms steps before Python 3.13: a list read in "
+            "the tick of an invalidation is read once more",
+        )
+        for name in (
+            "test_cached_triggers_are_validated_once_for_repeated_unrelated_events",
+            "test_cached_trigger_candidates_refresh_after_an_edit",
+        )
+    ),
+    *(
+        MarkerEntry(f"tests/runtime/test_filesystem_registry.py::{name}", "posix_only", reason)
+        for reason, names in {
+            "creates a file name Windows does not allow": (
+                "test_git_list_changed_files_reads_whole_tree_in_the_cached_untracked_mode",
+                "test_git_list_changed_files_ignores_untracked_files_config",
+                "test_git_list_changed_files_expands_new_dirs_in_subdir_workspace",
+                "test_git_list_changed_files_lists_new_dirs_whose_names_are_not_utf8",
+                "test_git_list_changed_files_renames_across_a_skip_dir_show_the_visible_side",
+            ),
+            "its fixture deletes a read-only Git object, which Windows refuses": (
+                "test_list_tracked_files_disables_fetch",
+                "test_change_reads_disable_fetch",
+                "test_operator_switch_lets_reads_fetch_again",
+                "test_the_transport_restriction_alone_stops_the_fetch",
+            ),
+        }.items()
+        for name in names
+    ),
+    MarkerEntry(
+        "tests/stores/test_space_store.py"
+        "::test_a_delete_succeeds_when_its_deadline_passes_after_it_commits",
+        "posix_only",
+        "hooks os.replace, which the link-safe replace on Windows does not call",
+    ),
+    MarkerEntry(
         "tests/inner/test_terminal_probe_diagnostics.py"
         "::test_unavailable_error_retains_both_probes_before_cleanup",
         "posix_only",
@@ -2400,6 +2479,34 @@ MARKER_ENTRIES = (
         "looks for str(path) in a message that quotes it with repr, which doubles Windows "
         "backslashes",
     ),
+    *(
+        MarkerEntry(
+            f"{_ACP_EXECUTOR}{name}",
+            "posix_only",
+            "expects /etc/... unchanged; Windows resolves it on the working drive "
+            "(test_acp_executor_windows.py)",
+        )
+        for name in (
+            "test_location_and_diff_content_targets_are_collected",
+            "test_move_destination_is_policy_checked",
+            "test_changes_map_move_destinations_are_checked",
+            "test_apply_patch_markers_are_policy_checked",
+            "test_content_diff_blocks_are_targets",
+            "test_rename_only_diffs_are_targets",
+            "test_copy_and_diff_git_headers_are_targets",
+            "test_absolute_read_target_is_checked_like_any_path",
+            "test_bare_request_resolves_locations_from_the_announcement",
+            "test_request_and_announcement_targets_never_erase_each_other",
+            "test_repeated_announcements_do_not_duplicate_cached_targets",
+        )
+    ),
+    MarkerEntry(
+        "tests/inner/test_proc_and_platform.py::"
+        "test_cli_fallback_dirs_skip_drive_root_dirs_on_windows[True]",
+        "posix_only",
+        "Windows also probes the user's %APPDATA% and %LOCALAPPDATA% install folders "
+        "(tests/onboarding/test_fork_harness_cli.py)",
+    ),
 )
 
 
@@ -3182,6 +3289,30 @@ MARKER_ENTRIES = (
         "posix_only",
         "its transcript writer opens the file in text mode, so Windows writes CRLF",
     ),
+    MarkerEntry(
+        f"{_CN_BRIDGE}"
+        "test_read_transcript_items_from_offset_stops_before_a_record_past_its_byte_limit",
+        "posix_only",
+        "its transcript writer opens the file in text mode, so Windows writes CRLF",
+    ),
+    *(
+        MarkerEntry(
+            f"tests/harnesses/claude_native/{name}",
+            "posix_only",
+            "expects the POSIX hook command or a /tmp bridge folder; Windows runs argv hooks "
+            "(test_claude_native_windows_hooks.py, test_windows_hook_transport.py)",
+        )
+        for name in (
+            "test_caller_settings.py::test_merge_preserves_config_guard_with_caller_settings",
+            "test_claude_native_router_hook_settings.py::"
+            "test_an_older_hook_without_instructions_update_never_blocks_the_prompt",
+            "test_config_edit_guard.py::test_settings_guard_edits_to_live_loaded_claude_config",
+            "test_config_edit_guard.py::test_every_hook_command_sets_its_own_path",
+            "test_config_edit_guard.py::test_user_status_line_keeps_the_session_path",
+            "test_config_edit_guard.py::test_plugin_dir_bundles_are_denied",
+            "test_config_edit_guard.py::test_no_bundle_adds_no_plugin_rule",
+        )
+    ),
     # test_claude_native.py: terminals, pty and the POSIX env wrapper.
     *(
         MarkerEntry(f"{_CN_MAIN}{name}", "posix_only", _CN_PTY)
@@ -3191,6 +3322,8 @@ MARKER_ENTRIES = (
             "test_read_fd_removes_reader_when_cancelled",
             "test_read_fd_removes_reader_after_reading",
             "test_attach_local_terminal_closes_ws_when_terminal_probe_reports_gone",
+            "test_attach_local_terminal_drains_output_before_relay_close",
+            "test_attach_local_terminal_propagates_relay_close_during_offline_probe",
             "test_attach_local_terminal_surfaces_terminal_probe_errors",
             "test_resume_workspace_action_tty_down_enter_selects_move",
             "test_resume_workspace_action_tty_escape_leaves",
@@ -3888,8 +4021,6 @@ MARKER_ENTRIES = (
         for name in (
             "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
             "test_gateway_close_reaps_a_refresh_no_request_awaits",
-            "test_gateway_helper_failure_is_bounded_and_redacted"
-            "[printf secret; printf secret >&2; exit 1-command failed]",
             "test_gateway_refresh_before_turn_outlasts_the_bridge_deadline",
             "test_gateway_refresh_falls_back_only_for_a_slow_helper",
             "test_gateway_refresh_reuses_process_and_fails_closed",
@@ -6647,6 +6778,35 @@ MARKER_ENTRIES = (
             "test_host_setup_hint_preserves_saved_credential_error",
             "harnesses/antigravity_native/test_antigravity_native_credentials.py::"
             "test_host_setup_hint_falls_back_for_unexpected_credential_error",
+        )
+    ),
+)
+
+
+_HOST_TOOLS = "tests/tools/builtins/test_host_tool_isolation.py::"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_HOST_TOOLS}test_isolation_applies_to_sandboxed_agents_only[os_env2-True]",
+        "posix_only",
+        "expects a default sandbox that confines writes; the Windows default does not",
+    ),
+    *(
+        MarkerEntry(f"{_HOST_TOOLS}{name}", "posix_only", _WINDOWS_EXPANDUSER)
+        for name in (
+            "test_declared_cwd_of_an_unisolated_server_is_resolved_not_enforced",
+            "test_declared_cwd_of_an_isolated_server_expands_home_and_falls_back_privately",
+        )
+    ),
+    *(
+        MarkerEntry(
+            f"{_HOST_TOOLS}{name}",
+            "posix_only",
+            "checks POSIX mode bits; on Windows the user's profile ACL protects the folder",
+        )
+        for name in (
+            "test_declared_uv_project_gets_a_runner_owned_environment",
+            "test_uv_environments_root_falls_back_when_shared",
         )
     ),
 )

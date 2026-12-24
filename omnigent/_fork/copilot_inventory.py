@@ -374,8 +374,8 @@ def _decode_families(original: Callable[..., HostFrame], module: Any) -> Any:
 
 
 for _attr, _factory, _fingerprint in (
-    ("encode_host_frame", _encode_families, "5c53f20a77b4bc61"),
-    ("_decode_known_host_frame", _decode_families, "e80836e8842b55f4"),
+    ("encode_host_frame", _encode_families, "3b6192a395b03aac"),
+    ("_decode_known_host_frame", _decode_families, "932d75144c2e4865"),
 ):
     register(
         Patch(
