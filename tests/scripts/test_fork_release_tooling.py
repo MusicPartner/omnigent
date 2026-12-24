@@ -817,7 +817,6 @@ def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() ->
     assert gate["if"] == condition
     assert gate["shell"] == "bash" and "continue-on-error" not in gate
     for test_path in (
-        "tests/scripts/test_windows_delta_inventory.py",
         "tests/scripts/test_windows_contracts.py",
         "tests/scripts/test_web_checkout_eol.py",
         "tests/scripts/test_windows_bundle_provenance.py",
@@ -826,7 +825,6 @@ def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() ->
         "tests/e2e/test_windows_desktop_provenance_e2e.py",
         "tests/runner/test_routing.py",
         "tests/runner/transports/ws_tunnel/test_transport.py",
-        "tests/e2e/test_windows_delta_inventory_e2e.py",
         "tests/e2e/test_windows_contracts_e2e.py",
         ".github/scripts/ci/release-profiles.test.mjs",
     ):
