@@ -57,6 +57,7 @@ from omnigent.gateway_models import (
     wire_api_for,
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
+from omnigent.models.claude_model_vocabulary import ALIAS_MODEL_ENV_VARS
 from omnigent.project_connections import ProjectConnectionError, split_settings_args
 from omnigent.runner.identity import (
     RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR,
@@ -333,8 +334,9 @@ def claude_custom_headers(connection: DeliveredConnection) -> str:
 def claude_env(connection: DeliveredConnection) -> dict[str, str]:
     """Environment that points Claude Code at the gateway with the project's key.
 
-    ``ANTHROPIC_API_KEY`` is set empty so no other key wins; every model tier maps
-    to the connection's default Claude model, the one the gateway is known to serve.
+    ``ANTHROPIC_API_KEY`` is set empty so no other key wins; each short model
+    name maps to the model the connection offers for it, as at launch, and a tier it does
+    not offer to its default Claude model.
 
     A subscription connection delivers no token: Claude Code keeps its own claude.ai
     login (any token variable would switch it to per-token billing) and the person's
@@ -352,9 +354,12 @@ def claude_env(connection: DeliveredConnection) -> dict[str, str]:
     model = _model_id(connection)
     if model:
         env["ANTHROPIC_MODEL"] = model
-        for tier in ("OPUS", "SONNET", "HAIKU"):
-            env[f"ANTHROPIC_DEFAULT_{tier}_MODEL"] = model
-        env["ANTHROPIC_SMALL_FAST_MODEL"] = model
+        offered = models_for_family(connection.models, "claude")
+        for alias, variable in ALIAS_MODEL_ENV_VARS.items():
+            served = offered_claude_name(offered, alias)
+            if served or alias != "fable":
+                env[variable] = served or model
+        env["ANTHROPIC_SMALL_FAST_MODEL"] = env[ALIAS_MODEL_ENV_VARS["haiku"]]
     return env
 
 

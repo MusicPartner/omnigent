@@ -189,6 +189,29 @@ def test_claude_env_routes_every_tier_through_the_default_model_with_an_empty_ap
     assert "ANTHROPIC_MODEL" not in claude_env(_connection(()))
 
 
+def test_claude_env_points_each_short_name_at_the_model_a_launch_with_it_gets() -> None:
+    connection = _connection(
+        (
+            {"id": "gw/claude-haiku-5-5", "default": True},
+            {"id": "gw/claude-opus-4-8"},
+            {"id": "gw/claude-opus-5-5"},
+        )
+    )
+    env = claude_env(connection)
+    assert env["ANTHROPIC_MODEL"] == env["ANTHROPIC_SMALL_FAST_MODEL"] == "gw/claude-haiku-5-5"
+    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "gw/claude-haiku-5-5"
+    assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == claude_model_for(connection, "opus")
+    assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "gw/claude-opus-5-5"
+    # The connection offers no Sonnet, so a sub-agent asking for one still gets a served model.
+    assert env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "gw/claude-haiku-5-5"
+    assert "ANTHROPIC_DEFAULT_FABLE_MODEL" not in env
+
+
+def test_claude_env_names_an_offered_fable_model() -> None:
+    env = claude_env(_connection((*MODELS, {"id": "gw/claude-fable-5-2"})))
+    assert env["ANTHROPIC_DEFAULT_FABLE_MODEL"] == "gw/claude-fable-5-2"
+
+
 def test_claude_settings_env_pins_the_endpoint_and_switches_without_the_key() -> None:
     env = claude_settings_env(_connection())
     assert KEY not in env.values()
