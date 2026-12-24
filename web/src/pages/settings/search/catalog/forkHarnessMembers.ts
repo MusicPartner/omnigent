@@ -13,10 +13,11 @@ export const CATALOG_HARNESSES = [
   { harness: "acp:copilot-cli", displayName: FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"] },
 ] as const;
 
-/** The Copilot harnesses' search descriptions; the CLI's card shows none. */
+/** What each Copilot harness's card and search result say. */
 export const FORK_HARNESS_DESCRIPTIONS = {
   copilot: COPILOT_SDK_ROW.description,
-  "acp:copilot-cli": "GitHub’s coding agent, run through its own command-line tool.",
+  "acp:copilot-cli":
+    "GitHub’s coding agent in its own CLI. Lets you pick another model mid-session.",
 } as const;
 
 /**

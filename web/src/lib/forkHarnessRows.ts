@@ -9,7 +9,7 @@ import type { NativeModelOption } from "@/lib/types";
 export const COPILOT_SDK_ROW: HarnessRow = {
   harness: "copilot",
   name: "GitHub Copilot SDK",
-  description: "GitHub’s coding agent, run through the Copilot SDK.",
+  description: "GitHub’s coding agent through its SDK. Shows session cost on a GitHub account.",
   agentName: "copilot",
   kind: "sdk",
 };

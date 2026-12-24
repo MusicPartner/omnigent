@@ -414,6 +414,7 @@ describe("Harnesses grid", () => {
     const acp = within(screen.getByTestId("harness-acp-rows"));
     expect(acp.getByText(/Coding agents you can run through Omnigent/)).toBeTruthy();
     expect(acp.queryByText(/Agent Client Protocol/)).toBeNull();
+    expect(acp.getByText(/GitHub’s coding agent in its own CLI/)).toBeTruthy();
     const grok = within(acp.getByTestId("harness-card-grok"));
     expect(grok.getByText("Configured").parentElement).toHaveTextContent(
       "Configured · person@example.test · plus",

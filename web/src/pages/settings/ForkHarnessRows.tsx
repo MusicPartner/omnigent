@@ -6,6 +6,7 @@ import type { Host } from "@/hooks/useHosts";
 
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { harnessStatus } from "@/lib/harnessFix";
+import { FORK_HARNESS_DESCRIPTIONS } from "./search/catalog/forkHarnessMembers";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
@@ -16,6 +17,8 @@ import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
 import { FORK_ACP_ALWAYS_IDS, FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
 import { copilotSignInStatus, type SignInStatus } from "@/lib/forkCopilotAccount";
+
+const CLI = "acp:copilot-cli";
 
 /** A row on the selected host, as the status text reads it. */
 export interface StatusRow {
@@ -69,7 +72,10 @@ export function useHarnessRows(
           labels: harnessLabels,
           displayNames: FORK_ACP_DISPLAY_NAMES,
           alwaysIds: FORK_ACP_ALWAYS_IDS,
-        }).map((row) => ({ ...row, description: "" })),
+        }).map((row) => ({
+          ...row,
+          description: row.harness === CLI ? FORK_HARNESS_DESCRIPTIONS[CLI] : "",
+        })),
       ].filter((row) => !curatedOut.has(row.harness)),
     [native, sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
   );
@@ -115,7 +121,7 @@ export function HarnessGrid({
 
 /**
  * The card of a row with a version footer, whose buttons can't sit inside the card's link, and
- * of an ACP row, which has no description to show.
+ * of an ACP row, which may have no description to show.
  */
 export function HarnessCardFrame({
   entry,

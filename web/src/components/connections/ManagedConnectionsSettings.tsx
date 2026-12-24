@@ -702,8 +702,8 @@ export function ManagedConnectionsSettings() {
     body = (
       <p className="text-muted-foreground text-sm" data-testid="connections-unavailable">
         Managed connections are not available on this server. The server operator must configure a
-        credential cipher (the key that encrypts stored credentials) before connections can be
-        created.
+        credential cipher, which encrypts stored credentials, before connections can be created: set{" "}
+        <code>OMNIGENT_CREDENTIAL_CIPHER</code> and the key it needs.
       </p>
     );
   } else if (editing !== null) {

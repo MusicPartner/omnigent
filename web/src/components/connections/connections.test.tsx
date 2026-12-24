@@ -79,7 +79,7 @@ describe("ManagedConnectionsSettings", () => {
     api.listManagedConnections.mockResolvedValue(null);
     renderWithClient(<ManagedConnectionsSettings />);
     expect(await screen.findByTestId("connections-unavailable")).toHaveTextContent(
-      /credential cipher/,
+      /credential cipher.*OMNIGENT_CREDENTIAL_CIPHER/,
     );
     expect(screen.queryByRole("button", { name: /new connection/i })).toBeNull();
   });

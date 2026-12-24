@@ -48,6 +48,7 @@ describe("the fork's settings in Settings search", () => {
     ["Model connections", "modelConnections", "model-connections"],
     ["Gateway URL", "modelConnections", "model-connections:url"],
     ["New connection", "modelConnections", "model-connections:new"],
+    ["billing", "modelConnections", "model-connections"],
   ] as const)("finds %s only while the server offers it", (query, feature, key) => {
     expect(found(query, { [feature]: true })).toContain(key);
     expect(found(query, {})).not.toContain(key);
