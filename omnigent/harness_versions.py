@@ -26,17 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx
-from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from omnigent import update_check
-from omnigent.harness_install_spec import (
-    GITHUB_RELEASE,
-    NPM_REGISTRY,
-    PYPI_PROJECT,
-    LatestVersionSource,
-)
+from omnigent.harness_install_spec import LatestVersionSource
 
 STATUS_OK = "ok"
 STATUS_UPDATE_AVAILABLE = "update-available"
@@ -57,10 +50,9 @@ LATEST_VERSION_MAX_WORKERS = 4
 
 _MAX_REGISTRY_RESPONSE_BYTES = 1024 * 1024
 _LEADING_SEMVER_RE = re.compile(r"^(\d+\.\d+\.\d+)")
-_GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _NPM_DEFAULT_REGISTRY = "https://registry.npmjs.org"
 
-FetchLatestVersion = Callable[[LatestVersionSource, float], str | None]
+FetchLatestVersion = Callable[[LatestVersionSource, float], str]
 
 
 def parse_version(text: str | None) -> Version | None:
@@ -152,45 +144,29 @@ def npm_registry_base() -> str:
 
 
 def latest_version_url(source: LatestVersionSource) -> str:
-    """Return the registry URL that answers for *source*'s newest version.
-
-    PyPI sources are not JSON URLs; they are read through the package index
-    (see :func:`fetch_latest_version_for_source`).
+    """Return the npm registry URL that answers for *source*'s newest version.
 
     :param source: The source, e.g. ``LatestVersionSource("npm", "@openai/codex")``.
     :returns: An ``https`` (or the configured ``http``) URL, e.g.
         ``"https://registry.npmjs.org/@openai%2Fcodex/latest"``.
-    :raises ValueError: If the source kind is unknown or has no JSON endpoint, a
-        GitHub name is not ``owner/repo``, or the npm registry is not an HTTP URL.
+    :raises ValueError: If the npm registry is not an HTTP URL.
     """
-    if source.kind == NPM_REGISTRY:
-        registry = npm_registry_base()
-        if not registry.startswith(("https://", "http://")):
-            raise ValueError("npm registry must be an http(s) URL")
-        return f"{registry}/{source.name.replace('/', '%2F')}/latest"
-    if source.kind == GITHUB_RELEASE:
-        if _GITHUB_REPO_RE.match(source.name) is None:
-            raise ValueError(f"github release source must be owner/repo, not {source.name!r}")
-        return f"https://api.github.com/repos/{source.name}/releases/latest"
-    raise ValueError(f"unknown latest-version source kind {source.kind!r}")
+    registry = npm_registry_base()
+    if not registry.startswith(("https://", "http://")):
+        raise ValueError("npm registry must be an http(s) URL")
+    return f"{registry}/{source.name.replace('/', '%2F')}/latest"
 
 
-def latest_version_from_payload(source: LatestVersionSource, payload: object) -> str | None:
+def latest_version_from_payload(payload: object) -> str | None:
     """Read the newest version out of a registry response.
 
-    :param source: The source the payload was fetched for.
     :param payload: The decoded JSON body, e.g. the npm ``latest`` manifest.
     :returns: The version string, or ``None`` when the payload has none or it
         does not parse as a version.
     """
     if not isinstance(payload, Mapping):
         return None
-    version: object = None
-    if source.kind == NPM_REGISTRY:
-        version = payload.get("version")
-    elif source.kind == GITHUB_RELEASE:
-        tag = payload.get("tag_name")
-        version = tag.removeprefix("v") if isinstance(tag, str) else None
+    version = payload.get("version")
     if not isinstance(version, str) or parse_version(version) is None:
         return None
     return version
@@ -221,49 +197,17 @@ def update_checks_disabled() -> bool:
     return bool(os.environ.get(update_check._ENV_SKIP))
 
 
-def index_latest_version(project: str, *, timeout: float) -> str | None:
-    """Return the newest non-prerelease version of *project* on the configured index.
-
-    Uses the same index resolution as ``update_check.fetch_latest_version``, but
-    lets network and HTTP errors propagate so the caller can report them.
-
-    :param project: The distribution name, e.g. ``"omnigent-kimi"``.
-    :param timeout: Per-request timeout in seconds.
-    :returns: The newest version string, or ``None`` when the index lists none.
-    :raises httpx.HTTPError: On connection failure, timeout, or a non-2xx status.
-    """
-    response = httpx.get(
-        f"{update_check._resolve_index_url()}/{canonicalize_name(project)}/",
-        headers={"Accept": update_check._SIMPLE_JSON_ACCEPT},
-        timeout=timeout,
-        follow_redirects=True,
-    )
-    response.raise_for_status()
-    versions = [
-        version
-        for version in update_check._parse_simple_versions(response)
-        if not (version.is_prerelease or version.is_devrelease)
-    ]
-    return str(max(versions)) if versions else None
-
-
-def fetch_latest_version_for_source(source: LatestVersionSource, timeout_s: float) -> str | None:
+def fetch_latest_version_for_source(source: LatestVersionSource, timeout_s: float) -> str:
     """Ask the registry *source* names for its newest version.
-
-    PyPI goes through the configured package index (``OMNIGENT_INDEX_URL``,
-    uv/pip config, or pypi.org); npm and GitHub use their JSON endpoints.
 
     :param source: The registry to ask.
     :param timeout_s: Seconds before the request is abandoned.
-    :returns: The version string, e.g. ``"2.1.170"``, or ``None`` when the index
-        lists no release.
+    :returns: The version string, e.g. ``"2.1.170"``.
     :raises OSError: On network or HTTP failure.
     :raises ValueError: When the response has no usable version.
     """
-    if source.kind == PYPI_PROJECT:
-        return index_latest_version(source.name, timeout=timeout_s)
     payload = fetch_registry_json(latest_version_url(source), timeout_s)
-    version = latest_version_from_payload(source, payload)
+    version = latest_version_from_payload(payload)
     if version is None:
         raise ValueError("registry response has no usable version")
     return version
@@ -343,10 +287,8 @@ class LatestVersionClient:
             return LatestVersionLookup(cached.version, cached.error, cached.checked_at)
         try:
             version = self._fetch_version(source, self._timeout_s)
-            if version is None:
-                raise ValueError("registry response has no usable version")
             fresh = _CachedLatestVersion(version, None, now + self._ttl_s, time.time())
-        except (OSError, ValueError, TypeError, httpx.HTTPError) as exc:
+        except (OSError, ValueError, TypeError) as exc:
             # Offline-tolerant: keep the last good version and back off before retrying.
             previous = cached.version if cached is not None else None
             fresh = _CachedLatestVersion(

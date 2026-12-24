@@ -8,9 +8,7 @@ import pytest
 
 from omnigent.harness_install_spec import (
     NPM_REGISTRY,
-    PYPI_PROJECT,
     HarnessInstallSpec,
-    HarnessVersionSource,
     LatestVersionSource,
 )
 from omnigent.harness_versions import LatestVersionClient
@@ -66,7 +64,6 @@ def two_harness_host(monkeypatch: pytest.MonkeyPatch) -> _Host:
     host = _Host({"anthropic": "2.1.160", "openai": "0.160.0", "cursor": None})
     monkeypatch.setattr(harness_report, "_all_harness_install", _specs)
     monkeypatch.setattr(harness_report, "harness_cli_version_probe", host.probe)
-    monkeypatch.setattr(harness_report, "harness_version_sources", dict)
     return host
 
 
@@ -107,46 +104,6 @@ def test_report_never_offers_update_for_a_spec_that_is_not_ui_updatable(
     rows = _rows_by_harness(_client({"@openai/codex": "0.170.0"}))
     assert rows["codex"].status == "update-available"
     assert rows["codex"].can_update is False
-
-
-def test_report_includes_sdk_and_pip_extra_harnesses(
-    two_harness_host: _Host, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        harness_report,
-        "harness_version_sources",
-        lambda: {
-            "packaging-extra": HarnessVersionSource(
-                display="Packaging extra",
-                distribution="packaging",
-                latest=LatestVersionSource(PYPI_PROJECT, "packaging"),
-            ),
-            "absent-extra": HarnessVersionSource(
-                display="Absent extra", distribution="omnigent-not-installed-here"
-            ),
-        },
-    )
-    rows = _rows_by_harness(_client({"packaging": "999.0.0"}))
-    extra = rows["packaging-extra"]
-    assert extra.installed_version is not None
-    assert extra.latest_version == "999.0.0"
-    assert extra.status == "update-available"
-    assert extra.can_update is False
-    assert rows["absent-extra"].status == "missing"
-
-
-def test_report_ignores_a_plugin_version_source_that_names_a_cli_row(
-    two_harness_host: _Host, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # "codex" is the report id of the core openai row, so this source must not shadow it.
-    monkeypatch.setattr(
-        harness_report,
-        "harness_version_sources",
-        lambda: {"codex": HarnessVersionSource(display="Impostor", distribution="packaging")},
-    )
-    rows = harness_report.build_harness_report(_client(), check_latest=False)
-    assert [row.display for row in rows].count("Impostor") == 0
-    assert [row.harness for row in rows].count("codex") == 1
 
 
 def test_report_does_no_registry_traffic_unless_the_latest_check_is_requested(
