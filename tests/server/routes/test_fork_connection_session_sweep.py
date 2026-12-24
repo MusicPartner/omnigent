@@ -648,14 +648,17 @@ async def test_binding_a_connection_again_takes_the_stopped_sessions_along(
     )
 
 
+@pytest.mark.parametrize("target_binds", ["another", "the same", "none"])
 async def test_a_session_moved_to_another_project_leaves_the_runner_with_the_old_key(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
     ended_runners: list[str],
     db_uri: str,
+    target_binds: str,
 ) -> None:
     app, service = app_and_service
     app.state.host_registry = object()
-    assert service.session_store is not None
+    store = service.session_store
+    assert store is not None
     async with _as(app, "alice") as alice:
         one, two = [
             (
@@ -666,7 +669,11 @@ async def test_a_session_moved_to_another_project_leaves_the_runner_with_the_old
             for name in ("one", "two")
         ]
         source = await _bound_project(alice, one)
-        target = await _bound_project(alice, two, name="target")
+        if target_binds == "none":
+            target = (await alice.post("/v1/projects", json={"name": "target"})).json()["id"]
+        else:
+            bound = two if target_binds == "another" else one
+            target = await _bound_project(alice, bound, name="target")
         session = _session(
             service,
             db_uri,
@@ -675,10 +682,19 @@ async def test_a_session_moved_to_another_project_leaves_the_runner_with_the_old
             connection_id=one,
             agent_id=builtin_agent_id("claude-native-ui"),
         )
+        child = store.create_conversation(
+            kind="sub_agent",
+            parent_conversation_id=session,
+            runner_id="runner-1",
+            labels=dict(store.get_conversation(session).labels),
+        ).id
 
         moved = await alice.patch(f"/v1/sessions/{session}", json={"project_id": target})
 
     assert moved.status_code == 200, moved.text
-    labels = service.session_store.get_conversation(session).labels
-    assert labels[MANAGED_CONNECTION_LABEL_KEY] == two
-    assert labels[STALE_RUNNER_LABEL] == "runner-1"
+    expected = two if target_binds == "another" else one
+    for moved_id in (session, child):
+        labels = store.get_conversation(moved_id).labels
+        assert labels[MANAGED_CONNECTION_LABEL_KEY] == expected
+        assert (PROJECT_CONNECTION_NOTE_LABEL_KEY in labels) == (target_binds == "none")
+    assert store.get_conversation(session).labels[STALE_RUNNER_LABEL] == "runner-1"

@@ -14,8 +14,12 @@ from typing import Any
 
 from omnigent._fork.project_connection_launch import server_enabled
 from omnigent.project_binding import rebind_session_project, refuse_move_into_enforcing_project
-from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY, connections_enabled
-from omnigent.server.connection_session_sweep import replace_at_next_turn
+from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
+    connections_enabled,
+)
+from omnigent.server.connection_session_sweep import managed_sessions_under, replace_at_next_turn
 
 
 def refuse_unrouted_move(
@@ -62,7 +66,7 @@ async def move_session(
     user_id: str | None,
     project_id: str | None,
 ) -> bool:
-    """File a session's family under a project and rebind each member to its connection.
+    """File a session's family, and rebind each member and its sub-agents to the connection.
 
     :param request: The request, for the server's ``project_connections`` flag.
     :param user_id: The person moving the session.
@@ -79,16 +83,25 @@ async def move_session(
         conversation_store.set_conversation_project, session_id, project_id or None
     )
     for member in members if filed else []:
-        outcome = await asyncio.to_thread(
-            rebind_session_project,
-            conversation_store,
-            project_store,
-            session_id=member.id,
-            user_id=user_id,
-            previous_project_id=member.project_id,
-            new_project_id=project_id or None,
-        )
-        if outcome is not None and outcome.managed_connection_id is not None:
-            # Its harness still holds the previous connection's address and key.
-            await replace_at_next_turn(member, conversation_store)
+        moved = {member.id: member}
+        for conversation in await asyncio.to_thread(
+            managed_sessions_under, conversation_store, [member.id]
+        ):
+            moved.setdefault(conversation.id, conversation)
+        for conversation in moved.values():
+            await asyncio.to_thread(
+                rebind_session_project,
+                conversation_store,
+                project_store,
+                session_id=conversation.id,
+                user_id=user_id,
+                previous_project_id=member.project_id,
+                new_project_id=project_id or None,
+            )
+            if (
+                member.project_id != (project_id or None)
+                and MANAGED_CONNECTION_LABEL_KEY in conversation.labels
+            ):
+                # Its harness still holds the previous project's key and usage tag.
+                await replace_at_next_turn(conversation, conversation_store)
     return filed

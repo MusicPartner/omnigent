@@ -173,8 +173,8 @@ async def prepare_session(session_id: str, harness: str | None) -> None:
     """Ask the route sources for the session's route at init; the first answer wins.
 
     Each init asks anew, unless a fetch is running or a turn made one for it. A source
-    that cannot deliver its route answers with a refusal, which every spawn of the
-    session then raises; nothing here raises.
+    that cannot deliver its route answers with a refusal, which every spawn raises until
+    a later turn gets another answer; nothing here raises.
 
     :param session_id: The session being initialized.
     :param harness: Its canonical harness, or ``None`` when the caller does not know it.

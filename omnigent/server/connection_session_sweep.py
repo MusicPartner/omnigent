@@ -26,7 +26,7 @@ from enum import StrEnum
 from itertools import batched
 from typing import Any
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 
 from omnigent.db.db_models import (
     SqlConversation,
@@ -40,6 +40,7 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
+    connection_owner,
     connections_from_config,
     session_project_id,
     split_routing_label,
@@ -173,22 +174,13 @@ def sessions_on_connection(
         after = ids[-1]
 
 
-def _managed_sessions_in_project(conversation_store: Any, project_id: str) -> list[Conversation]:
-    """Sessions of *project_id*, sub-agents included, with a managed connection's label."""
+def managed_sessions_under(conversation_store: Any, session_ids: list[str]) -> list[Conversation]:
+    """*session_ids* and their sub-agents, those with a managed connection's label."""
     if not isinstance(conversation_store, SqlAlchemyConversationStore):
         return []
-    with conversation_store._session("select_project_session_ids") as session:
-        roots = list(
-            session.scalars(
-                select(SqlConversationMetadata.id).where(
-                    SqlConversationMetadata.workspace_id == current_workspace_id(),
-                    SqlConversationMetadata.project_id == project_id,
-                )
-            )
-        )
     found: list[Conversation] = []
-    for batch in batched(roots, _ID_PAGE):
-        with conversation_store._conv_session("select_managed_project_sessions") as session:
+    for batch in batched(session_ids, _ID_PAGE):
+        with conversation_store._conv_session("select_managed_sessions_under") as session:
             ids = list(
                 session.scalars(
                     select(SqlConversationLabel.conversation_id)
@@ -202,12 +194,31 @@ def _managed_sessions_in_project(conversation_store: Any, project_id: str) -> li
                     .where(
                         SqlConversationLabel.workspace_id == current_workspace_id(),
                         SqlConversationLabel.key == MANAGED_CONNECTION_LABEL_KEY,
-                        SqlConversation.root_conversation_id.in_(batch),
+                        or_(
+                            SqlConversation.id.in_(batch),
+                            SqlConversation.root_conversation_id.in_(batch),
+                        ),
                     )
                 )
             )
         found.extend(conversation_store.get_conversations(ids).values())
     return found
+
+
+def _managed_sessions_in_project(conversation_store: Any, project_id: str) -> list[Conversation]:
+    """Sessions of *project_id*, sub-agents included, with a managed connection's label."""
+    if not isinstance(conversation_store, SqlAlchemyConversationStore):
+        return []
+    with conversation_store._session("select_project_session_ids") as session:
+        filed = list(
+            session.scalars(
+                select(SqlConversationMetadata.id).where(
+                    SqlConversationMetadata.workspace_id == current_workspace_id(),
+                    SqlConversationMetadata.project_id == project_id,
+                )
+            )
+        )
+    return managed_sessions_under(conversation_store, filed)
 
 
 async def rebind_waiting_sessions(
@@ -228,9 +239,7 @@ async def rebind_waiting_sessions(
             conversation_store,
             project_store,
             session_id=conversation.id,
-            user_id=await asyncio.to_thread(
-                conversation_store.get_session_owner, conversation.id, owner_only=True
-            ),
+            user_id=await asyncio.to_thread(connection_owner, conversation_store, conversation),
             previous_project_id=project_id,
             new_project_id=project_id,
         )

@@ -17,6 +17,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import os
 import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -255,7 +256,10 @@ def _carry_resumed_transcript(claude_args: Sequence[str], config_dir: Path) -> N
     target = config_dir / "projects" / source.parent.name / source.name
     if not target.exists():
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        shutil.copy2(source, target)
+        # Replaced in one step: Claude would resume half a copy, and later starts would keep it.
+        partial = target.with_name(f"{target.name}.tmp")
+        shutil.copy2(source, partial)
+        os.replace(partial, target)
 
 
 def _keep_last_settings(claude_args: list[str]) -> list[str]:

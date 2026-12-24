@@ -54,17 +54,13 @@ def _require_bindable(
         raise ProjectConnectionError(f"The managed connection does not allow {family} sessions")
 
 
-def _dropped_managed_binding(
-    old_config: dict[str, Any] | None, family: str, new: ProjectConnection | None
-) -> ProjectConnection | None:
-    """The managed binding a change removed or replaced, or ``None``."""
+def _managed_binding(config: dict[str, Any] | None, family: str) -> ProjectConnection | None:
+    """The managed binding *config* has for *family*, or ``None``."""
     try:
-        old = connections_from_config(old_config).get(family)
+        binding = connections_from_config(config).get(family)
     except ProjectConnectionError:
         return None
-    if old is None or not old.managed:
-        return None
-    return old if new is None or new.connection_id != old.connection_id else None
+    return binding if binding is not None and binding.managed else None
 
 
 async def sweep_dropped_binding(
@@ -88,10 +84,12 @@ async def sweep_dropped_binding(
     """
     if conversation_store is None:
         return None
-    dropped = _dropped_managed_binding(old_config, family, new)
+    dropped = _managed_binding(old_config, family)
     if dropped is None:
         if new is not None and new.managed:
             await rebind_waiting_sessions(conversation_store, project_store, project_id, family)
+        return None
+    if new is not None and new.connection_id == dropped.connection_id:
         return None
     return await apply_connection_change(
         ConnectionChange.UNBOUND if new is None else ConnectionChange.REPLACED,
