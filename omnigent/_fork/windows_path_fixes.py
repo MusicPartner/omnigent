@@ -48,6 +48,12 @@ def _bedrock_shell(original: Any, module: Any) -> Any:
     return _fixes().wrap_bedrock_auth_shell(original, module)
 
 
+def _model_listing_shell(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    return _fixes().wrap_model_listing_shell(original)
+
+
 def _latest_cli_link(original: Any, module: Any) -> Any:
     return _fixes().wrap_update_latest_link(original)
 
@@ -271,6 +277,13 @@ _PATCHES = [
         _bedrock_shell,
         "ae363fee7e310a0f",
         "run a Bedrock auth_command through the Windows shell, not /bin/sh",
+    ),
+    (
+        "omnigent.models.model_catalog",
+        "default_shell_argv",
+        _model_listing_shell,
+        "86f9adf1110c66ab",
+        "keep the quotes of a provider auth_command that lists models",
     ),
     (
         "omnigent.cli_diagnostics",

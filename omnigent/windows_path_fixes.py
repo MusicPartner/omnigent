@@ -193,6 +193,18 @@ def _windows_shell_argv(argv: list[str]) -> list[str] | str:
     return argv
 
 
+def wrap_model_listing_shell(
+    original: Callable[[str], list[str]],
+) -> Callable[[str], list[str] | str]:
+    """Hand cmd the model catalog's ``auth_command`` the way a Bedrock one runs."""
+
+    @functools.wraps(original)
+    def default_shell_argv(command: str) -> list[str] | str:
+        return _windows_shell_argv(["/bin/sh", "-c", command])
+
+    return default_shell_argv
+
+
 def _windows_git_hooks_path(argv: list[str]) -> list[str]:
     return [_windows_hooks_path_setting(item) for item in argv]
 

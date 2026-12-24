@@ -190,6 +190,18 @@ def test_an_auth_command_ignores_a_program_in_the_workspace(
     assert mint(r".\get-token b").strip() == "workspace-b"
 
 
+@windows_only
+@pytest.mark.parametrize("command", ['"{}" a', '"{}" "a"', '"{}" a | findstr "minted"'])
+def test_model_listing_auth_command_may_quote_its_program_path(
+    command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = tmp_path / "Program Files" / "get token.cmd"
+    tool.parent.mkdir()
+    tool.write_text("@echo minted-%~1\n", encoding="utf-8")
+    monkeypatch.delenv(NO_CWD_SEARCH, raising=False)
+    assert _mint_for_model_listing(command.format(tool)).strip() == "minted-a"
+
+
 def test_the_default_shell_argv_is_upstreams_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", False)
     argv = _platform.default_shell_argv("mint-token")

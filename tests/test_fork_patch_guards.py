@@ -443,6 +443,7 @@ def _count_calls(module_name: str, pattern: str) -> int:
             1,
             "policy_allow_cache",
         ),
+        ("omnigent.models.model_catalog", r"default_shell_argv\(", 1, "default_shell_argv"),
     ],
 )
 def test_module_proxy_call_sites_are_pinned(
