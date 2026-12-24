@@ -115,26 +115,8 @@ def _wheel_identity(
                             "lf_normalized_sha256": hashlib.sha256(source).hexdigest(),
                         }
                     )
-            native_root = "omnigent/resources/windows_launcher/"
-            native = json.loads(_read_member(archive, native_root + "manifest.json"))
-            if not isinstance(native, dict):
-                raise ProvenanceError("Native resource manifest must be an object")
-            filename = native["filename"]
-            if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", filename):
-                raise ProvenanceError("Invalid native resource filename")
-            asset_digest = hashlib.sha256(
-                _read_member(archive, native_root + filename, 16 * 1024 * 1024)
-            ).hexdigest()
-            if asset_digest != native["sha256"]:
-                raise ProvenanceError("Native resource digest mismatch")
             identity["embedded_commit_sha"] = embedded_commit
             identity["source_fingerprints"] = fingerprints
-            identity["native_resource"] = {
-                "filename": filename,
-                "sha256": asset_digest,
-                "release_approved": native.get("release_approved"),
-                "signing": native.get("signing"),
-            }
     return identity
 
 

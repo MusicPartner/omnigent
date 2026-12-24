@@ -10,20 +10,21 @@ import tempfile
 from collections.abc import Callable
 
 _ENV_MARKER = "# omnigent-launcher-env-v1:"
-# Unset and ``auto`` both mean the native launcher; ``cmd`` is an explicit opt-in.
+# Only ``cmd`` starts anything; the other known values are refused with the reason.
 _SELECTORS = frozenset({"", "auto", "native", "native-dev", "cmd"})
 _CMD_REFUSED = (
     "Windows launcher: the native exec launcher is unavailable and the .cmd launcher "
     "forwards arguments through cmd.exe, which would interpret metacharacters. Set "
     "OMNIGENT_WINDOWS_EXEC_LAUNCHER=cmd only if every forwarded argument is trusted"
 )
+_NO_SIGNED_LAUNCHER = " (Windows launcher: native asset release signing/review gate is unresolved)"
 
 
 def wrap_exec_launcher(create: Callable[..., str]) -> Callable[..., str]:
-    """Return ``create`` with Windows native (default) or ``.cmd`` launchers on ``nt``.
+    """Return ``create`` with ``.cmd`` launchers on ``nt``.
 
-    The ``.cmd`` flavour needs ``OMNIGENT_WINDOWS_EXEC_LAUNCHER=cmd``; an
-    unavailable native launcher fails closed instead of falling back to it.
+    They need ``OMNIGENT_WINDOWS_EXEC_LAUNCHER=cmd``: cmd.exe interprets
+    metacharacters in forwarded arguments (``&``, ``|``, ``>``).
 
     The upstream function still validates the policy and renders the launcher
     source; the result is re-emitted in a form ``CreateProcess`` can run.
@@ -46,28 +47,10 @@ def wrap_exec_launcher(create: Callable[..., str]) -> Callable[..., str]:
         selector = os.environ.get("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "")
         if selector not in _SELECTORS:
             raise OSError(f"Windows launcher: unknown OMNIGENT_WINDOWS_EXEC_LAUNCHER {selector!r}")
-        native = selector != "cmd"
-        if native and snapshot:
-            # The native launcher cannot carry an environment snapshot yet; the
-            # ``.cmd`` flavour must be chosen explicitly for that case.
+        if selector != "cmd":
             with contextlib.suppress(OSError):
                 os.unlink(path)
-            raise OSError(_CMD_REFUSED)
-        if native:
-            from omnigent.inner import windows_exec_launcher
-
-            with contextlib.suppress(OSError):
-                os.unlink(path)
-            sandbox = args[1] if len(args) > 1 else kwargs["sandbox"]
-            active = bool(getattr(sandbox, "active", False))
-            try:
-                return windows_exec_launcher.create_native_exec_launcher(
-                    inline, interpreter, active=active
-                )
-            except OSError as error:
-                # Never fall back to ``.cmd``: cmd.exe would interpret
-                # metacharacters in forwarded arguments (``&``, ``|``, ``>``).
-                raise OSError(f"{_CMD_REFUSED} ({error})") from error
+            raise OSError(_CMD_REFUSED if snapshot else _CMD_REFUSED + _NO_SIGNED_LAUNCHER)
         fd, cmd_path = tempfile.mkstemp(prefix="omnigent-sandbox-", suffix=".cmd")
         if snapshot:
             inline = inline.replace(repr(path), repr(cmd_path))

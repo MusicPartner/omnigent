@@ -369,8 +369,6 @@ test = [
     "pytest>=7.0",
     # PEP 517 frontend used by the standalone-package artifact checks.
     "build>=1.2",
-    # Windows prototype regressions read distlib's native console stub.
-    "distlib>=0.4; sys_platform == 'win32'",
     # These clients are optional product capabilities, but their tests import
     # and execute the real packages against mocks.
     "hindsight-client>=0.4.0",
@@ -503,7 +501,6 @@ include = ["omnigent*"]
 "omnigent.resources.pi_gateway" = ["*.js"]
 "omnigent.resources.chrome_browser" = ["*.mjs"]
 "omnigent.resources.scripts" = ["*.sh"]
-"omnigent.resources.windows_launcher" = ["private_job_launcher-x64.exe", "manifest.json"]
 "omnigent.resources.skills" = ["*/SKILL.md", "*/references/*", "*/scripts/*"]
 # include UI assets in build, plus the static API-only landing page served
 # at "/" when no web UI bundle is present

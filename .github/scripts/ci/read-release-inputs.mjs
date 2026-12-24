@@ -33,11 +33,8 @@ const RELEASE_SHA_FIELDS = [
 const ENVIRONMENT_FIELDS = [
   ...RELEASE_SHA_FIELDS,
   "CONTRACT_TESTS",
-  "WINDOWS_LAUNCHER_TOOLSET_VERSION",
-  "WINDOWS_SDK_VERSION",
 ];
 const SAFE_CONTRACT_TARGET = /^[A-Za-z0-9_./:-]+$/;
-const SAFE_TOOLCHAIN_VERSION = /^\d+(?:\.\d+)+$/;
 
 export class ReleaseInputsError extends Error {}
 
@@ -74,19 +71,6 @@ export function validateReleaseInputs(inputs) {
     throw new ReleaseInputsError(
       "CONTRACT_TESTS must be an ordered array of literal pytest targets.",
     );
-  }
-  for (const field of [
-    "WINDOWS_LAUNCHER_TOOLSET_VERSION",
-    "WINDOWS_SDK_VERSION",
-  ]) {
-    if (
-      typeof inputs[field] !== "string" ||
-      !SAFE_TOOLCHAIN_VERSION.test(inputs[field])
-    ) {
-      throw new ReleaseInputsError(
-        `Release input ${field} must be a dotted numeric version.`,
-      );
-    }
   }
   return inputs;
 }
