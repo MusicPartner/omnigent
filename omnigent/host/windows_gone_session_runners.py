@@ -5,7 +5,9 @@ runner that delete never reaches (its binding moved, or the server saw it offlin
 for the full idle timeout and keeps its memory, its psmux servers and, on Windows, its
 folder. The host therefore asks the server about each tracked runner's session every few
 minutes and stops a runner whose session answered 404 on two consecutive sweeps while the
-server's health check passed.
+server's health check passed and the runner itself was offline there. A runner that is
+online may serve another session (Claude ``/clear``, a fork or a side chat share the
+runner), so it is left to its idle timeout.
 """
 
 from __future__ import annotations
@@ -72,18 +74,46 @@ def probe_gone_sessions(
         return None
 
 
+def probe_offline_runners(
+    server_url: str, headers: Mapping[str, str], runner_ids: Iterable[str]
+) -> set[str]:
+    """Return the runners the server clearly answered are offline. Blocking.
+
+    :param server_url: Server base URL, e.g. ``"https://omnigent.example.com"``.
+    :param headers: The host's authenticated request headers.
+    :param runner_ids: Runners to look up, e.g. ``["runner_abc123"]``.
+    :returns: The offline runners; a failed or unreadable answer is not offline.
+    """
+    from omnigent.util.tls import client_ssl_context
+
+    offline: set[str] = set()
+    try:
+        with httpx.Client(
+            headers=dict(headers), timeout=_PROBE_TIMEOUT_S, verify=client_ssl_context()
+        ) as client:
+            for runner_id in runner_ids:
+                response = client.get(  # custom-lint: disable=server-call-retry -- next sweep asks
+                    f"{server_url}/v1/runners/{quote(runner_id, safe='')}/status"
+                )
+                if response.status_code == 200 and response.json().get("online") is False:
+                    offline.add(runner_id)
+    except (httpx.HTTPError, ValueError):
+        _logger.info("Runner status lookup failed; keeping the runners", exc_info=True)
+    return offline
+
+
 async def sweep_once(
     host: HostProcess,
     suspects: frozenset[str],
     *,
     probe: Callable[..., set[str] | None] = probe_gone_sessions,
 ) -> frozenset[str]:
-    """Stop runners whose session was gone on this and the previous sweep.
+    """Stop offline runners whose session was gone on this and the previous sweep.
 
     :param host: The connected host process.
-    :param suspects: Runner ids whose session answered 404 on the previous sweep.
+    :param suspects: Runner ids that were offline without a session on the previous sweep.
     :param probe: Blocking session probe, injectable for tests.
-    :returns: Runner ids whose session answered 404 now for the first time.
+    :returns: Runner ids that are offline without a session now for the first time.
     """
     tracked = {
         runner_id: handle.session_id
@@ -98,7 +128,12 @@ async def sweep_once(
     )
     if gone_sessions is None:
         return frozenset()
-    gone = frozenset(rid for rid, session_id in tracked.items() if session_id in gone_sessions)
+    without_session = sorted(rid for rid, sid in tracked.items() if sid in gone_sessions)
+    if not without_session:
+        return frozenset()
+    gone = frozenset(
+        await asyncio.to_thread(probe_offline_runners, host._server_url, headers, without_session)
+    )
     for runner_id in sorted(gone & suspects):
         session_id = tracked[runner_id]
         async with host._runner_lifecycle_lock:

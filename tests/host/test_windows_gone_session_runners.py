@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +39,36 @@ def _handle(session_id: str, tmp_path: Path) -> _RunnerHandle:
     return _RunnerHandle(proc=object(), log_path=tmp_path / "runner.log", session_id=session_id)  # type: ignore[arg-type]
 
 
-async def test_runner_stops_after_two_sweeps_find_its_session_gone(tmp_path: Path) -> None:
+def _runner_status(status: int, **body: Any) -> Callable[[httpx.Request], httpx.Response]:
+    """A healthy server without the session, answering the runner status as given."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200)
+        if request.url.path == "/v1/sessions/conv_gone":
+            return httpx.Response(404)
+        assert re.fullmatch(r"/v1/runners/runner_\w+/status", request.url.path)
+        return httpx.Response(status, **body)
+
+    return answer
+
+
+def _serve(
+    monkeypatch: pytest.MonkeyPatch, answer: Callable[[httpx.Request], httpx.Response]
+) -> None:
+    real_client = httpx.Client
+
+    def client(**kwargs: Any) -> httpx.Client:
+        kwargs.pop("verify")
+        return real_client(transport=httpx.MockTransport(answer), **kwargs)
+
+    monkeypatch.setattr(sweep.httpx, "Client", client)
+
+
+async def test_runner_stops_after_two_sweeps_find_its_session_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(monkeypatch, _runner_status(200, json={"online": False}))
     gone, live = _handle("conv_gone", tmp_path), _handle("conv_live", tmp_path)
     host: Any = _Host({"runner_gone": gone, "runner_live": live})
     probed: list[list[str]] = []
@@ -58,6 +89,41 @@ async def test_runner_stops_after_two_sweeps_find_its_session_gone(tmp_path: Pat
     assert gone.stop_requested
     assert host.stopped == [(gone.proc, "runner_stopped")]
     assert probed == [["conv_gone", "conv_live"], ["conv_gone", "conv_live"]]
+
+
+async def test_runner_that_still_serves_another_session_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # After Claude `/clear` the new session uses the runner launched for the deleted one.
+    _serve(monkeypatch, _runner_status(200, json={"online": True}))
+    handle = _handle("conv_gone", tmp_path)
+    host: Any = _Host({"runner_shared": handle})
+
+    suspects = await sweep.sweep_once(host, frozenset())
+    suspects = await sweep.sweep_once(host, suspects)
+    await asyncio.gather(*list(host._runner_stop_tasks))
+
+    assert suspects == frozenset()
+    assert host._runners == {"runner_shared": handle}
+    assert host.stopped == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "offline"),
+    [
+        (_runner_status(200, json={"online": False}), {"runner_a"}),
+        (_runner_status(404, json={"detail": "Not Found"}), set()),
+        (_runner_status(429), set()),
+        (_runner_status(200, text="<html>sign in</html>"), set()),
+    ],
+)
+def test_only_a_clear_offline_answer_counts_as_offline(
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Callable[[httpx.Request], httpx.Response],
+    offline: set[str],
+) -> None:
+    _serve(monkeypatch, answer)
+    assert sweep.probe_offline_runners(_SERVER, {}, ["runner_a"]) == offline
 
 
 async def test_sweeps_start_at_once_and_survive_a_failed_sweep(
@@ -104,13 +170,7 @@ def test_probe_reports_missing_sessions_only_from_a_healthy_server(
             return httpx.Response(health["status"])
         return httpx.Response(404 if request.url.path.endswith("/conv_gone") else 200)
 
-    real_client = httpx.Client
-
-    def client(**kwargs: Any) -> httpx.Client:
-        kwargs.pop("verify")
-        return real_client(transport=httpx.MockTransport(answer), **kwargs)
-
-    monkeypatch.setattr(sweep.httpx, "Client", client)
+    _serve(monkeypatch, answer)
     headers = {"Authorization": "Bearer host-token"}
     assert sweep.probe_gone_sessions(_SERVER, headers, ["conv_gone", "conv_live"]) == {"conv_gone"}
     assert requests[1].url.path == "/v1/sessions/conv_gone"
@@ -132,13 +192,7 @@ def test_a_rate_limited_server_skips_the_sweep_without_waiting(
         asked.append(request.url.path)
         return httpx.Response(429, headers={"retry-after": "60"})
 
-    real_client = httpx.Client
-
-    def client(**kwargs: Any) -> httpx.Client:
-        kwargs.pop("verify")
-        return real_client(transport=httpx.MockTransport(answer), **kwargs)
-
-    monkeypatch.setattr(sweep.httpx, "Client", client)
+    _serve(monkeypatch, answer)
     headers = {"Authorization": "Bearer host-token"}
     # No session reads as gone, and the sweep stops at the first 429.
     assert sweep.probe_gone_sessions(_SERVER, headers, ["conv_a", "conv_b", "conv_c"]) is None
