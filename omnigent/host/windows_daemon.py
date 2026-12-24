@@ -9,6 +9,7 @@ module end, so the upstream function bodies stay untouched.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import subprocess
 from collections.abc import Callable
@@ -29,6 +30,7 @@ def cleanup_runners(upstream: Callable[[Any], None]) -> Callable[[Any], None]:
     :returns: A method that closes every runner process tree on Windows.
     """
 
+    @functools.wraps(upstream)
     def _cleanup_runners(self: Any) -> None:
         if not IS_WINDOWS:
             upstream(self)
@@ -36,9 +38,11 @@ def cleanup_runners(upstream: Callable[[Any], None]) -> Callable[[Any], None]:
         from omnigent.inner.windows_process_shutdown import stop_processes
 
         processes: list[subprocess.Popen[bytes]] = []
-        for handle in self._runners.values():
+        for runner_id, handle in self._runners.items():
             if not isinstance(handle.proc, subprocess.Popen):
                 raise RuntimeError("Windows runner shutdown requires direct process handles")
+            if handle.proc.poll() is None:
+                _logger.info("Terminating runner %s on shutdown", runner_id)
             processes.append(handle.proc)
         if not stop_processes(processes):
             _logger.error("Runner process trees did not stop during host shutdown")
@@ -120,6 +124,7 @@ def stop_spawned_host_daemon_process(
     :returns: A function that closes the spawned daemon tree on Windows.
     """
 
+    @functools.wraps(upstream)
     def _stop(spawned: Any, **kwargs: Any) -> None:
         if not cli_module.IS_WINDOWS:
             upstream(spawned, **kwargs)
@@ -146,6 +151,7 @@ def terminate_daemon(upstream: Callable[..., str], *, cli_module: Any) -> Callab
     :returns: A function that pins the daemon's creation time before stopping it.
     """
 
+    @functools.wraps(upstream)
     def _terminate(record: Any, *, force: bool, **kwargs: Any) -> str:
         cli = cli_module
         if not cli.IS_WINDOWS:
@@ -168,11 +174,18 @@ def terminate_daemon(upstream: Callable[..., str], *, cli_module: Any) -> Callab
                 )
             cli._delete_daemon_record(record)
             return cli._STOP_DROPPED_STALE
-        from omnigent.inner.windows_process_shutdown import stop_process
+        from omnigent.inner.windows_process_shutdown import stop_process, termination_denied
 
         if stop_process(record.pid, expected_create_time=birth, grace_seconds=35.0, force=force):
             cli._delete_daemon_record(record)
             return cli._STOP_TERMINATED
+        if termination_denied(record.pid):
+            # Still our recorded daemon, often one started as administrator: keep its record.
+            raise click.ClickException(
+                f"Windows does not let this account stop daemon {record.pid} for "
+                f"{cli._host_display_url(record.target)!r}. Stop it from an administrator "
+                "terminal, or from the account that started it."
+            )
         raise click.ClickException(
             f"Daemon {record.pid} for {cli._host_display_url(record.target)!r} did not exit; "
             "retry with --force."
