@@ -221,7 +221,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   path: "/settings/connections",
   label: "Model connections",
   description:
-    "Model gateway connections that projects can bind. Sessions use the stored key without ever seeing it. Bind one to a project, and the usage of that project’s sessions is booked on it.",
+    "Model gateway connections that projects can bind. Bind one to a project, and the usage of that project’s sessions is booked on it.",
   keywords: [
     "gateway",
     "provider",

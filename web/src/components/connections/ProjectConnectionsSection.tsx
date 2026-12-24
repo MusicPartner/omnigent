@@ -257,7 +257,7 @@ function FamilyConnection({
             </p>
           )}
           <p className="text-muted-foreground text-sm">
-            Models come from the connection; sessions use its key without seeing it.
+            Models come from the connection; sessions use its key, which their agent can read.
           </p>
         </>
       )}
