@@ -67,7 +67,12 @@ test("manifest matches the independently frozen e1714 release inputs", () => {
     V026_PLATFORM_MARKER_BASELINE_SHA,
     ...inputs
   } = manifest;
-  assert.deepEqual(inputs, fixture.inputs);
+  const {
+    WINDOWS_LAUNCHER_TOOLSET_VERSION: _launcherToolset,
+    WINDOWS_SDK_VERSION: _launcherSdk,
+    ...frozenInputs
+  } = fixture.inputs;
+  assert.deepEqual(inputs, frozenInputs);
   assert.equal(V023_ISOLATION_SOURCE_SHA, "06b3c4e2d816e2609a746ad51f816c3ae486a7b5");
   assert.equal(
     V023_PLATFORM_MARKER_BASELINE_SHA,
@@ -122,8 +127,6 @@ test("schema-1 legacy staging remains an exact two-file stage with ordered input
           `V026_ISOLATION_SOURCE_SHA=${manifest.V026_ISOLATION_SOURCE_SHA}`,
           `V026_PLATFORM_MARKER_BASELINE_SHA=${manifest.V026_PLATFORM_MARKER_BASELINE_SHA}`,
           `CONTRACT_TESTS=${fixture.inputs.CONTRACT_TESTS.join(" ")}`,
-          `WINDOWS_LAUNCHER_TOOLSET_VERSION=${fixture.inputs.WINDOWS_LAUNCHER_TOOLSET_VERSION}`,
-          `WINDOWS_SDK_VERSION=${fixture.inputs.WINDOWS_SDK_VERSION}`,
           "",
         ].join("\n"),
       );
@@ -168,8 +171,6 @@ test("legacy CLI keeps the original --stage and --github-env invocation", () => 
         `V026_ISOLATION_SOURCE_SHA=${manifest.V026_ISOLATION_SOURCE_SHA}`,
         `V026_PLATFORM_MARKER_BASELINE_SHA=${manifest.V026_PLATFORM_MARKER_BASELINE_SHA}`,
         `CONTRACT_TESTS=${fixture.inputs.CONTRACT_TESTS.join(" ")}`,
-        `WINDOWS_LAUNCHER_TOOLSET_VERSION=${fixture.inputs.WINDOWS_LAUNCHER_TOOLSET_VERSION}`,
-        `WINDOWS_SDK_VERSION=${fixture.inputs.WINDOWS_SDK_VERSION}`,
         "",
       ].join("\n"),
     );
@@ -458,7 +459,7 @@ test("an invalid copied profile leaves the stage and GitHub environment untouche
   });
 });
 
-test("manifest validation rejects malformed pins, targets, toolchains, and unknown fields", () => {
+test("manifest validation rejects malformed pins, targets, and unknown fields", () => {
     const invalidCases = [
       [{ ...manifest, CHARACTERIZATION_SHA: "a07520" }, /CHARACTERIZATION_SHA/],
       [
@@ -468,7 +469,6 @@ test("manifest validation rejects malformed pins, targets, toolchains, and unkno
         },
         /literal pytest targets/,
       ],
-      [{ ...manifest, WINDOWS_SDK_VERSION: "latest" }, /WINDOWS_SDK_VERSION/],
       [{ ...manifest, extra: "ignored?" }, /unknown fields/],
       [{ ...manifest, CONTRACT_TESTS: [] }, /ordered array/],
     ];

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import zipfile
 from pathlib import Path
 
@@ -14,7 +13,6 @@ VERSION = "0.20.0"
 def make_bundle(root: Path, *, version: str = VERSION, commit: str = SOURCE_SHA) -> Path:
     wheels = root / "wheels"
     wheels.mkdir(parents=True)
-    asset = b"synthetic native resource"
     for name in ("omnigent", "omnigent-client", "omnigent-ui-sdk"):
         filename = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
         with zipfile.ZipFile(wheels / filename, "w") as archive:
@@ -24,18 +22,6 @@ def make_bundle(root: Path, *, version: str = VERSION, commit: str = SOURCE_SHA)
             )
             if name == "omnigent":
                 archive.writestr("omnigent/_build_info.py", f"COMMIT_SHA: str = {commit!r}\n")
-                archive.writestr(
-                    "omnigent/resources/windows_launcher/manifest.json",
-                    json.dumps(
-                        {
-                            "filename": "launcher.exe",
-                            "sha256": hashlib.sha256(asset).hexdigest(),
-                            "release_approved": False,
-                            "signing": {"status": "unsigned"},
-                        }
-                    ),
-                )
-                archive.writestr("omnigent/resources/windows_launcher/launcher.exe", asset)
     (root / "install.ps1").write_bytes(b"synthetic installer\r\n")
     write_checksums(root)
     return root

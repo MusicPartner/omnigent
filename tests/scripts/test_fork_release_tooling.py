@@ -512,7 +512,6 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Focused Windows release regressions",
         "Broader Windows unit sweep",
         "Audit reconciled test symbols and platform marker owners",
-        "Build optional native launcher candidate",
         "Assert bundled web UI, native asset and console entry points",
         "Assemble Windows bundle",
         "Select the source-matched baseline implementation",
@@ -527,6 +526,13 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         "Claude chat paste routing and failure safety",
         # Adds --extra copilot: the Copilot mode tests need the SDK types.
         "Install focused test and lint dependencies",
+        # These ran the native launcher, which is gone.
+        "psmux terminal backend tests",
+        "Smoke-install built wheels like upstream",
+    }
+    removed_steps = {
+        "Native launcher lifecycle and runtime candidate",
+        "Build optional native launcher candidate",
     }
     expected_additions = {
         "terminal-preparation-contracts": [
@@ -638,7 +644,9 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             }
         assert baseline_env == candidate_env, (job_name, "env")
 
-        old_steps = baseline_job["steps"]
+        old_steps = [
+            step for step in baseline_job["steps"] if step.get("name") not in removed_steps
+        ]
         moved_names = {name for names in split_lanes.values() for name in names}
         if job_name == "windows-native":
             old_steps = [step for step in old_steps if step["name"] not in moved_names]
@@ -655,6 +663,8 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
             new_step = new_by_name[name]
             for key in ("uses", "if", "with", "shell", "env", "working-directory", "id"):
                 expected = old_step.get(key)
+                if name == "psmux terminal backend tests" and key == "env":
+                    expected = None
                 if (job_name, name) in windows_pnpm_steps and key in ("uses", "with"):
                     expected = windows_pnpm_setup[key]
                 if name == "Upload baseline and candidate contract evidence" and key == "with":
@@ -734,18 +744,6 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         assert manifest[key] == original_inputs[key] == release_fixture["inputs"][key]
     assert manifest["CONTRACT_TESTS"] == original_inputs["CONTRACT_TESTS"].split()
     assert manifest["CONTRACT_TESTS"] == release_fixture["inputs"]["CONTRACT_TESTS"]
-    launcher_command = baseline_workflow["jobs"]["build-windows-artifact"]["steps"]
-    launcher_step = next(
-        step
-        for step in launcher_command
-        if step.get("name") == "Build optional native launcher candidate"
-    )
-    pins = re.search(r"--toolset-version ([0-9.]+).*--sdk-version ([0-9.]+)", launcher_step["run"])
-    assert pins is not None
-    assert manifest["WINDOWS_LAUNCHER_TOOLSET_VERSION"] == pins.group(1)
-    assert pins.group(1) == release_fixture["inputs"]["WINDOWS_LAUNCHER_TOOLSET_VERSION"]
-    assert manifest["WINDOWS_SDK_VERSION"] == pins.group(2)
-    assert pins.group(2) == release_fixture["inputs"]["WINDOWS_SDK_VERSION"]
     terminal_steps = baseline_workflow["jobs"]["terminal-preparation-contracts"]["steps"]
     checkout_index = next(
         i
@@ -797,12 +795,6 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         'test "$(git rev-parse HEAD)" = "$baseline"\n'
         'echo "Baseline source: $baseline"\n'
     )
-    candidate_launcher_step = next(
-        step
-        for step in candidate_workflow["jobs"]["build-windows-artifact"]["steps"]
-        if step.get("name") == "Build optional native launcher candidate"
-    )
-    assert "WINDOWS_LAUNCHER_TOOLSET_VERSION" in candidate_launcher_step["run"]
 
 
 def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() -> None:
@@ -1043,19 +1035,8 @@ def test_audit_keeps_gateway_failure_cases_exact_and_portable() -> None:
         _audit.audit_source_pair(gateway["path"], baseline, changed, fixture)
 
 
-def _write_wheel(path: Path, *, include_ui: bool = True, valid_digest: bool = True) -> bytes:
-    asset = b"pinned launcher resource bytes"
-    digest = hashlib.sha256(asset if valid_digest else b"other bytes").hexdigest()
-    manifest = json.dumps(
-        {
-            "filename": "private_job_launcher-x64.exe",
-            "sha256": digest,
-            "build": {"reproducible_verified": True},
-        }
-    )
+def _write_wheel(path: Path, *, include_ui: bool = True) -> None:
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("omnigent/resources/windows_launcher/manifest.json", manifest)
-        archive.writestr("omnigent/resources/windows_launcher/private_job_launcher-x64.exe", asset)
         if include_ui:
             archive.writestr("omnigent/server/static/web-ui/index.html", "<main />")
             archive.writestr("omnigent/server/static/web-ui/app.js", "boot()")
@@ -1063,10 +1044,9 @@ def _write_wheel(path: Path, *, include_ui: bool = True, valid_digest: bool = Tr
             "omnigent-0.20.0.dist-info/entry_points.txt",
             "[console_scripts]\nomni = omnigent.cli:main\nomnigent = omnigent.cli:main\n",
         )
-    return asset
 
 
-def test_wheel_verifier_preserves_resource_ui_and_console_entrypoint_checks(
+def test_wheel_verifier_preserves_ui_and_console_entrypoint_checks(
     tmp_path: Path,
 ) -> None:
     fixture = json.loads(WINDOWS_FIXTURE.read_text(encoding="utf-8"))
@@ -1080,22 +1060,9 @@ def test_wheel_verifier_preserves_resource_ui_and_console_entrypoint_checks(
     ) == str(wheel)
 
 
-@pytest.mark.parametrize(
-    ("include_ui", "valid_digest", "failure"),
-    [
-        (False, True, "web UI bundle missing"),
-        (True, False, "native asset digest mismatch"),
-    ],
-)
-def test_wheel_verifier_rejects_existing_resource_and_ui_failures(
-    tmp_path: Path, include_ui: bool, valid_digest: bool, failure: str
-) -> None:
-    _write_wheel(
-        tmp_path / "omnigent-0.20.0-py3-none-any.whl",
-        include_ui=include_ui,
-        valid_digest=valid_digest,
-    )
-    with pytest.raises(_wheel_verifier.WheelVerificationError, match=failure):
+def test_wheel_verifier_rejects_a_missing_web_ui(tmp_path: Path) -> None:
+    _write_wheel(tmp_path / "omnigent-0.20.0-py3-none-any.whl", include_ui=False)
+    with pytest.raises(_wheel_verifier.WheelVerificationError, match="web UI bundle missing"):
         _wheel_verifier.verify_wheel(
             tmp_path,
             expected_version="0.20.0",

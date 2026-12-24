@@ -367,21 +367,12 @@ jobs:
           tests/harnesses/claude_native/test_claude_native_windows.py
           tests/harnesses/claude_native/test_claude_native_status.py
           tests/test_native_shell.py
-          dev/windows_launcher/build.py
-          dev/windows_launcher/package.py
-          dev/windows_launcher/smoke.py
-          omnigent/inner/windows_exec_launcher.py
           omnigent/inner/windows_attachments.py
           omnigent/inner/native_attachments.py
           tests/inner/test_windows_attachments.py
           tests/inner/test_windows_attachments_bytes.py
           tests/inner/test_native_attachments.py
-          tests/inner/test_windows_exec_launcher_runtime.py
-          tests/scripts/test_windows_launcher_packaging.py
           tests/scripts/test_install_windows_bundle_ps1.py
-          tests/terminals/test_windows_native_launcher_psmux.py
-          tests/inner/windows_private_job_launcher.py
-          tests/inner/test_windows_private_job_launcher.py
 
       - name: Focused integration tests
         run: >-
@@ -699,7 +690,6 @@ jobs:
           tests/harnesses/claude_native/test_windows_hook_transport.py
           tests/test_native_resume_hint.py
           tests/test_native_cost_popup.py
-          tests/scripts/test_windows_launcher_packaging.py
           tests/scripts/test_install_windows_bundle_ps1.py
           tests/git_providers/test_azure_devops_server.py
           tests/harnesses/claude_native/test_claude_native_fallbacks.py
@@ -879,15 +869,6 @@ jobs:
           tests/runtime/test_process_manager.py
           -p no:cacheprovider -q
 
-      - name: Native launcher lifecycle and runtime candidate
-        env:
-          OMNIGENT_TEST_PRIVATE_JOB_LAUNCHER: "1"
-        run: >-
-          uv run pytest tests/inner/test_windows_private_job_launcher.py
-          tests/inner/test_windows_exec_launcher_runtime.py
-          tests/scripts/test_windows_launcher_packaging.py
-          -n 0 -p no:cacheprovider -q
-
       - name: Install psmux
         shell: pwsh
         run: |
@@ -950,11 +931,8 @@ jobs:
           -n 0 -p no:cacheprovider -q
 
       - name: psmux terminal backend tests
-        env:
-          OMNIGENT_TEST_PRIVATE_JOB_LAUNCHER: "1"
         run: >-
           uv run pytest
-          tests/terminals/test_windows_native_launcher_psmux.py
           tests/terminals/test_windows_psmux.py::test_windows_psmux_backend_launch_send_read_close
           tests/terminals/test_windows_psmux.py::test_windows_psmux_backend_strips_runner_auth_secrets
           tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity
@@ -1526,13 +1504,6 @@ jobs:
           pnpm install --frozen-lockfile --filter web
           pnpm --filter web run build
 
-      - name: Build optional native launcher candidate
-        shell: pwsh
-        run: >-
-          python -m dev.windows_launcher.package
-          --toolset-version $env:WINDOWS_LAUNCHER_TOOLSET_VERSION
-          --sdk-version $env:WINDOWS_SDK_VERSION
-
       - name: Build core and lockstep SDK distributions
         shell: pwsh
         run: |
@@ -1581,8 +1552,6 @@ jobs:
           & $omnigent --version
           if ($LASTEXITCODE -ne 0) { throw "omnigent.exe --version failed" }
           & $python -c "import omnigent; import omnigent.server.app; print('wheel import smoke OK')"
-          & $python -I dev/windows_launcher/smoke.py --require-installed
-          if ($LASTEXITCODE -ne 0) { throw "installed native launcher smoke failed" }
 
       - name: Assemble Windows bundle
         shell: pwsh

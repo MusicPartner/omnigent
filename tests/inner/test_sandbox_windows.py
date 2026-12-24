@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent.inner import windows_sandbox_launcher
 from omnigent.inner.sandbox import SandboxPolicy, create_exec_launcher
 
 
@@ -46,33 +47,40 @@ def test_posix_launcher_is_unchanged() -> None:
         os.unlink(path)
 
 
-@pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")
-def test_default_launcher_refuses_cmd_when_native_is_unavailable(
+_REFUSED = (
+    "Windows launcher: the native exec launcher is unavailable and the .cmd launcher "
+    "forwards arguments through cmd.exe, which would interpret metacharacters. Set "
+    "OMNIGENT_WINDOWS_EXEC_LAUNCHER=cmd only if every forwarded argument is trusted"
+)
+_UNSIGNED = " (Windows launcher: native asset release signing/review gate is unresolved)"
+
+
+@pytest.mark.parametrize("selector", [None, "", "auto", "native", "native-dev"])
+@pytest.mark.parametrize(
+    ("snapshot", "message"), [("", _REFUSED + _UNSIGNED), ("{}", _REFUSED)], ids=["plain", "env"]
+)
+def test_launcher_is_refused_unless_cmd_is_chosen(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    selector: str | None,
+    snapshot: str,
+    message: str,
 ) -> None:
-    """A missing native launcher must not silently fall back to cmd.exe forwarding."""
-    from omnigent.inner import windows_exec_launcher
-
-    def unavailable(*_args: object, **_kwargs: object) -> str:
-        raise OSError("asset missing")
-
-    monkeypatch.delenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", raising=False)
-    monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.setattr(windows_exec_launcher, "create_native_exec_launcher", unavailable)
-    with pytest.raises(OSError, match="metacharacters"):
-        create_exec_launcher("target", _policy())
-
-
-@pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")
-def test_default_launcher_is_the_native_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    from omnigent.inner import windows_exec_launcher
-
-    monkeypatch.delenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", raising=False)
-    monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.setattr(
-        windows_exec_launcher, "create_native_exec_launcher", lambda *_a, **_k: "native.exe"
-    )
-    assert create_exec_launcher("target", _policy()) == "native.exe"
+    """cmd.exe forwarding needs an explicit choice; a refusal leaves no file behind."""
+    rendered = tmp_path / "launcher.py"
+    line = f"# omnigent-launcher-env-v1:{snapshot}\n" if snapshot else ""
+    rendered.write_text(f"#!python\npass\n{line}", encoding="utf-8")
+    if selector is None:
+        monkeypatch.delenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", raising=False)
+    else:
+        monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", selector)
+    create = windows_sandbox_launcher.wrap_exec_launcher(lambda: str(rendered))
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "name", "nt")
+        with pytest.raises(OSError) as refusal:
+            create()
+    assert str(refusal.value) == message
+    assert not rendered.exists()
 
 
 @pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")

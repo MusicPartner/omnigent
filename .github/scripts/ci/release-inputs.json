@@ -30,7 +30,5 @@
     "tests/inner/test_terminal.py::test_apply_utf8_locale_default_corrects_pinned_non_utf8_lc_all",
     "tests/inner/test_terminal.py::test_apply_utf8_locale_default_noop_on_windows",
     "tests/terminals/test_windows_psmux.py::test_psmux_launch_uses_isolated_absolute_python_wrapper"
-  ],
-  "WINDOWS_LAUNCHER_TOOLSET_VERSION": "14.44.35207",
-  "WINDOWS_SDK_VERSION": "10.0.26100.0"
+  ]
 }

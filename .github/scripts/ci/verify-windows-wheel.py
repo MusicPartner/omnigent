@@ -5,9 +5,7 @@ from __future__ import annotations
 import argparse
 import configparser
 import glob
-import hashlib
 import io
-import json
 import re
 import sys
 import zipfile
@@ -31,13 +29,6 @@ def verify_wheel(dist_directory: Path, *, expected_version: str, source_sha: str
     try:
         with zipfile.ZipFile(wheel) as archive:
             names = archive.namelist()
-            native = "omnigent/resources/windows_launcher/"
-            manifest = json.loads(archive.read(native + "manifest.json"))
-            asset = archive.read(native + manifest["filename"])
-            if hashlib.sha256(asset).hexdigest() != manifest["sha256"]:
-                raise WheelVerificationError("native asset digest mismatch")
-            if not manifest["build"]["reproducible_verified"]:
-                raise WheelVerificationError("native asset lacks reproducible build evidence")
             ui = [name for name in names if "server/static/web-ui/" in name]
             has_index = any(name.endswith("server/static/web-ui/index.html") for name in ui)
             entry_files = [name for name in names if name.endswith(".dist-info/entry_points.txt")]

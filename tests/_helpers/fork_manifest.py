@@ -11,7 +11,7 @@ from pathlib import Path
 from omnigent._fork.features import FEATURES
 
 ROOT = Path(__file__).resolve().parents[2]
-_SCAN_DIRS = ("omnigent", "web/src", "dev/fork", "dev/windows_launcher")
+_SCAN_DIRS = ("omnigent", "web/src", "dev/fork")
 _SKIPPED_DIRS = {"__pycache__", "node_modules"}
 
 

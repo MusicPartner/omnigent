@@ -1996,8 +1996,8 @@ def _posix_mux_program_for_upstream_tests(
 
 
 # Upstream tests of the exec launcher's own mechanics (env pruning, markers, hardlink and
-# workspace rules). Without the native asset (W-066/W-067) the launcher fails closed (W-106),
-# so these opt into the .cmd launcher; tests of the default selection are not listed.
+# workspace rules). Windows refuses a launcher nobody chose, so these opt into the .cmd
+# launcher; tests of that refusal are not listed.
 _CMD_LAUNCHER_MECHANICS_TESTS = (
     "tests/inner/test_launcher_integrity.py::",
     "tests/inner/test_sandbox.py::test_exec_launcher_",

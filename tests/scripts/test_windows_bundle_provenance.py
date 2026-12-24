@@ -26,15 +26,13 @@ CHECKER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECKER)
 
 
-def test_inspection_binds_actual_metadata_commit_resource_and_all_files(tmp_path: Path) -> None:
+def test_inspection_binds_actual_metadata_commit_and_all_files(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path / "bundle")
     report = CHECKER.inspect_bundle(bundle, expected_version=VERSION, source_sha=SOURCE_SHA)
     assert len(report["wheels"]) == 3
     assert len(report["files"]) == 5
     core = next(wheel for wheel in report["wheels"] if wheel["name"] == "omnigent")
     assert core["embedded_commit_sha"] == SOURCE_SHA
-    assert core["native_resource"]["release_approved"] is False
-    assert core["native_resource"]["signing"] == {"status": "unsigned"}
     assert "not-trusted-attestation" in report["source_basis"]
 
 
@@ -111,10 +109,6 @@ def test_record_then_verify_detects_installer_tamper_without_overwriting_record(
     [
         ("omnigent/_build_info.py", b"COMMIT_SHA = str('untrusted')\n"),
         ("omnigent/_build_info.py", None),
-        ("omnigent/resources/windows_launcher/manifest.json", b"not-json"),
-        ("omnigent/resources/windows_launcher/manifest.json", b"[]"),
-        ("omnigent/resources/windows_launcher/manifest.json", b"{}"),
-        ("omnigent/resources/windows_launcher/launcher.exe", b"wrong bytes"),
         (
             "omnigent-0.20.0.dist-info/METADATA",
             b"Name: omnigent\nName: other\nVersion: 0.20.0\n",
