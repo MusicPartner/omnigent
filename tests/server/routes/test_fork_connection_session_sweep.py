@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -12,6 +14,8 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
 )
+from omnigent.server import connection_session_sweep
+from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes import sessions as sessions_facade
 from omnigent.stores.host_store import HostStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
@@ -544,3 +548,147 @@ async def test_unbinding_one_family_leaves_the_other_familys_session_alone(
     assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
     assert ended_runners == []
     assert cleared.status_code == 200, cleared.text
+
+
+@pytest.mark.parametrize("has_runner", [True, False])
+async def test_an_archived_session_is_passed_over_only_when_no_runner_can_hold_the_old_key(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    db_uri: str,
+    has_runner: bool,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    store = service.session_store
+    assert store is not None
+    async with _as(app, "root") as client:
+        connection = (await client.post("/v1/managed-connections", json=BODY)).json()["id"]
+        project = await _bound_project(client, connection)
+        session = _session(
+            service, db_uri, owner="root", project_id=project, connection_id=connection
+        )
+        if not has_runner:
+            store.clear_runner_id(session, expected_binding=store.get_conversation(session))
+        # Nothing was heard from the runner: that alone does not prove that it ended.
+        store.update_conversation(session, archived=True)
+        reads: list[str] = []
+        read = store.get_conversation
+        monkeypatch.setattr(
+            store,
+            "get_conversation",
+            lambda sid, **kwargs: reads.append(sid) or read(sid, **kwargs),
+        )
+
+        changed = await client.patch(
+            f"/v1/managed-connections/{connection}", json={"api_key": "sk-live-new-key-123456"}
+        )
+
+    assert ended_runners == ([session] if has_runner else [])
+    assert reads == ([session] if has_runner else [])
+    assert changed.json()["sessions"] == {
+        "affected": 1,
+        "restarted": int(has_runner),
+        "stopped": 0,
+        "kept_running": int(not has_runner),
+    }
+    # The runner a later start launches asks for the key, and gets the new one.
+    store.update_conversation(session, archived=False)
+    store.set_runner_id(session, "runner-2")
+    delivered = await resolve_managed_connection(
+        "root", store=service, session_id=session, connection_id=connection, host_id=HOST
+    )
+    assert delivered and delivered["api_key"] == "sk-live-new-key-123456"
+
+
+async def test_slow_stops_overlap_up_to_a_limit_in_the_order_of_the_sessions(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    db_uri: str,
+) -> None:
+    limit = 3
+    monkeypatch.setattr(connection_session_sweep, "_STOPS_AT_ONCE", limit)
+    app, service = app_and_service
+    app.state.host_registry = object()
+    told: list[str] = []
+    running = most = 0
+
+    async def stop(session_id: str, *_args: object, **_kwargs: object) -> bool:
+        nonlocal running, most
+        told.append(session_id)
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.2)
+        running -= 1
+        if len(told) > 1 and session_id == told[1]:
+            raise RuntimeError("host connection lost")
+        return session_id != told[0]
+
+    monkeypatch.setattr(sessions_facade, "_stop_session_host_runner", stop)
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        project = await _bound_project(alice, connection)
+        sessions = sorted(
+            _session(service, db_uri, owner="alice", project_id=project, connection_id=connection)
+            for _ in range(7)
+        )
+
+        deleted = await alice.delete(f"/v1/managed-connections/{connection}")
+
+    assert told == sessions
+    assert most == limit
+    assert deleted.json()["sessions"] == {
+        "affected": 7,
+        "restarted": 0,
+        "stopped": 5,
+        "kept_running": 2,
+    }
+    # Only a session whose stop succeeded says that it was stopped.
+    assert service.session_store is not None
+    noted = [
+        PROJECT_CONNECTION_NOTE_LABEL_KEY in service.session_store.get_conversation(sid).labels
+        for sid in sessions
+    ]
+    assert noted == [False, False, True, True, True, True, True]
+
+
+async def test_a_key_of_several_families_lists_the_sessions_once(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    lists: list[str] = []
+    list_ids = connection_session_sweep.session_ids_on_connection
+
+    def counted(store: object, connection_id: str, **kwargs: str | None) -> list[str]:
+        lists.append(connection_id)
+        return list_ids(store, connection_id, **kwargs)
+
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post(
+                "/v1/managed-connections", json={**BODY, "harnesses": ["claude", "codex"]}
+            )
+        ).json()["id"]
+        project = await _two_family_project(alice, connection, codex_enforce=True)
+        session = _session(
+            service, db_uri, owner="alice", project_id=project, connection_id=connection
+        )
+        monkeypatch.setattr(connection_session_sweep, "session_ids_on_connection", counted)
+        monkeypatch.setattr(
+            "omnigent.server.routes.managed_connections.families_to_restart",
+            lambda *_args: {"claude", "codex"},
+        )
+
+        changed = await alice.patch(
+            f"/v1/managed-connections/{connection}", json={"api_key": "sk-live-new-key-123456"}
+        )
+
+    assert lists == [connection]
+    assert ended_runners == [session]
+    assert changed.json()["sessions"]["restarted"] == 1

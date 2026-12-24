@@ -39,6 +39,7 @@ from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConver
 
 _logger = logging.getLogger(__name__)
 _ID_PAGE = 500
+_STOPS_AT_ONCE = 10  # a host that does not answer holds each one for seconds
 STALE_RUNNER_LABEL = "omnigent.connection_stale_runner"
 
 
@@ -239,70 +240,18 @@ async def apply_connection_change(
             sessions_on_connection, conversation_store, connection_id, project_id=project_id
         )
     affected = restarted = stopped = kept = relabelled = 0
-    for conversation in sessions:
-        if family is not None:
-            session_family, _ = split_routing_label(
-                conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY)
-            )
-            if session_family not in (None, family):
-                continue
-        owner = await asyncio.to_thread(
-            conversation_store.get_session_owner, conversation.id, owner_only=True
-        )
-        moved = False
-        if change is ConnectionChange.REPLACED:
-            outcome = await asyncio.to_thread(
-                rebind_session_project,
-                conversation_store,
-                project_store,
-                session_id=conversation.id,
-                user_id=owner,
-                previous_project_id=project_id,
-                new_project_id=project_id,
-            )
-            if outcome is not None and outcome.note is None and not outcome.managed_connection_id:
-                continue  # another family's binding still uses this connection
-            moved = outcome is not None and outcome.managed_connection_id is not None
-        affected += 1
-        stop = (
-            not moved
-            and change is not ConnectionChange.KEY_CHANGED
-            and (
-                enforced
-                if enforced is not None
-                else await asyncio.to_thread(
-                    _enforced, conversation, conversation_store, project_store, owner
-                )
-            )
-        )
-        relabelled += moved
-        if not stop and change in _DROPPED:
-            await asyncio.to_thread(_clear_routing, conversation_store, conversation)
-        # A turn may have started since the sessions were listed.
-        current = await asyncio.to_thread(conversation_store.get_conversation, conversation.id)
-        if current is not None:
-            conversation = current
-        if not stop and conversation.live_status not in (None, "idle"):
-            if (
-                change is ConnectionChange.KEY_CHANGED
-                and conversation.host_id
-                and conversation.runner_id
-            ):
-                await asyncio.to_thread(
-                    conversation_store.set_labels,
-                    conversation.id,
-                    {STALE_RUNNER_LABEL: conversation.runner_id},
-                )
-            kept += 1
-            continue
+    key_changed = change is ConnectionChange.KEY_CHANGED
+    reads_project = change is ConnectionChange.REPLACED or (not key_changed and enforced is None)
+    ending: dict[asyncio.Task[bool], bool] = {}  # and whether the session is stopped for good
+
+    async def end(conversation: Conversation, stop: bool) -> bool:
         try:
             ended = await _end_runner(conversation, host_registry)
         except Exception:
             _logger.warning(
                 "Could not end the runner of session %s", conversation.id, exc_info=True
             )
-            kept += 1
-            continue
+            return False
         if stop and ended:
             # A stop that failed leaves no note: the session was not stopped.
             await asyncio.to_thread(
@@ -310,7 +259,88 @@ async def apply_connection_change(
                 conversation.id,
                 {PROJECT_CONNECTION_NOTE_LABEL_KEY: _STOP_NOTES[change]},
             )
-        if not ended:
+        return ended
+
+    try:
+        for conversation in sessions:
+            if family is not None:
+                session_family, _ = split_routing_label(
+                    conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY)
+                )
+                if session_family not in (None, family):
+                    continue
+            if (
+                key_changed
+                and conversation.archived
+                and not (conversation.host_id and conversation.runner_id)
+            ):
+                # No runner of its own holds the old key; one started later fetches the new key.
+                affected += 1
+                kept += 1
+                continue
+            owner = (
+                await asyncio.to_thread(
+                    conversation_store.get_session_owner, conversation.id, owner_only=True
+                )
+                if reads_project
+                else None
+            )
+            moved = False
+            if change is ConnectionChange.REPLACED:
+                outcome = await asyncio.to_thread(
+                    rebind_session_project,
+                    conversation_store,
+                    project_store,
+                    session_id=conversation.id,
+                    user_id=owner,
+                    previous_project_id=project_id,
+                    new_project_id=project_id,
+                )
+                if (
+                    outcome is not None
+                    and outcome.note is None
+                    and not outcome.managed_connection_id
+                ):
+                    continue  # another family's binding still uses this connection
+                moved = outcome is not None and outcome.managed_connection_id is not None
+            affected += 1
+            stop = (
+                not moved
+                and not key_changed
+                and (
+                    enforced
+                    if enforced is not None
+                    else await asyncio.to_thread(
+                        _enforced, conversation, conversation_store, project_store, owner
+                    )
+                )
+            )
+            relabelled += moved
+            if not stop and change in _DROPPED:
+                await asyncio.to_thread(_clear_routing, conversation_store, conversation)
+            running = [task for task in ending if not task.done()]
+            if len(running) >= _STOPS_AT_ONCE:
+                await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            # A turn may have started since the sessions were listed.
+            current = await asyncio.to_thread(conversation_store.get_conversation, conversation.id)
+            if current is not None:
+                conversation = current
+            if not stop and conversation.live_status not in (None, "idle"):
+                if key_changed and conversation.host_id and conversation.runner_id:
+                    await asyncio.to_thread(
+                        conversation_store.set_labels,
+                        conversation.id,
+                        {STALE_RUNNER_LABEL: conversation.runner_id},
+                    )
+                kept += 1
+                continue
+            ending[asyncio.create_task(end(conversation, stop))] = stop
+            await asyncio.sleep(0)  # the host is told before the next session is read
+    finally:
+        if ending:
+            await asyncio.wait(ending)
+    for task, stop in ending.items():
+        if not task.result():
             kept += 1
         elif stop:
             stopped += 1

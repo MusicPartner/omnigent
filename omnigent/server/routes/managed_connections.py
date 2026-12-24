@@ -40,6 +40,7 @@ from omnigent.server.connection_session_sweep import (
     ConnectionChange,
     SweepResult,
     apply_connection_change,
+    sessions_on_connection,
 )
 from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes._auth_helpers import require_user
@@ -153,6 +154,11 @@ def create_managed_connections_router(
         :param families: Only sessions of these harness families; ``None`` covers all.
         """
         total = SweepResult()
+        sessions = None
+        if families is not None and len(families) > 1:  # one list for all of them
+            sessions = await asyncio.to_thread(
+                sessions_on_connection, connections.session_store, connection_id
+            )
         for family in [None] if families is None else sorted(families):
             total += await apply_connection_change(
                 change,
@@ -161,6 +167,7 @@ def create_managed_connections_router(
                 host_registry=getattr(request.app.state, "host_registry", None),
                 connection_id=connection_id,
                 family=family,
+                sessions=sessions,
             )
         return total.to_response()
 
