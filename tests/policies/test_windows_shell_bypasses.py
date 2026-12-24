@@ -147,6 +147,8 @@ def _decisions_without_forms(command: str) -> dict[str, str]:
     """The decisions when no hashtable or method call is read as one argument."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(windows_shell, "_PS_UNCERTAIN", re.compile(""))
+        # A reading made with the other pattern must not be remembered.
+        patch.setattr(windows_shell, "_read_command", windows_shell._read_command.__wrapped__)
         return _decisions(command)
 
 

@@ -155,6 +155,7 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/policies/test_blast_radius_indirect_deletes.py',
     'tests/policies/test_windows_shell_posix_parity.py',
     'tests/policies/test_windows_shell_bypasses.py',
+    'tests/policies/test_windows_shell_remembered.py',
     'tests/policies/test_worktree_guard_native_writes.py',
     'tests/policies/test_worktree_guard_workspace_root.py',
     'tests/runtime/policies/test_ask_reason_repeats.py',
