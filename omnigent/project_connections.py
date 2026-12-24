@@ -758,6 +758,21 @@ def _refuse_unroutable_harness(
 _MAX_PARENTS = 16
 
 
+def connection_owner(conversation_store: Any, conversation: Any) -> str | None:
+    """The owner whose connections *conversation* may use, or ``None``.
+
+    A sub-agent starts before its own owner is stored. Until then its parent's counts,
+    when both run on one runner: that runner can already ask for the parent's key.
+    """
+    owner: str | None = conversation_store.get_session_owner(conversation.id, owner_only=True)
+    if owner is not None or not conversation.runner_id or not conversation.parent_conversation_id:
+        return owner
+    parent = conversation_store.get_conversation(conversation.parent_conversation_id)
+    if parent is None or parent.runner_id != conversation.runner_id:
+        return None
+    return conversation_store.get_session_owner(parent.id, owner_only=True)
+
+
 def project_lineage(conversation_store: Any, conversation: Any) -> list[Any]:
     """*conversation* and the parents read to find its project, which the last one holds.
 
@@ -767,7 +782,7 @@ def project_lineage(conversation_store: Any, conversation: Any) -> list[Any]:
     """
 
     def owner(session: Any) -> str | None:
-        return conversation_store.get_session_owner(session.id, owner_only=True)
+        return connection_owner(conversation_store, session)
 
     lineage = [conversation]
     while lineage[-1].project_id is None and len(lineage) <= _MAX_PARENTS:

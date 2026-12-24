@@ -888,6 +888,7 @@ class ManagedConnections:
             return None
         from omnigent.project_connections import (
             PROJECT_CONNECTION_LABEL_KEY,
+            connection_owner,
             connections_from_config,
             project_lineage,
             split_routing_label,
@@ -897,7 +898,7 @@ class ManagedConnections:
         conversation = self.session_store.get_conversation(session_id)
         if conversation is None:
             return None
-        if self.session_store.get_session_owner(session_id, owner_only=True) != user_id:
+        if connection_owner(self.session_store, conversation) != user_id:
             return None
         lineage = project_lineage(self.session_store, conversation)
         # A sub-agent has no host of its own: it runs on the one its parent is bound to.

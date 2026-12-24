@@ -354,8 +354,18 @@ async def test_a_personal_host_runner_fetches_its_own_sessions_key(
             runner_id=token_bound_runner_id(BINDING),
             labels={"omnigent.project_connection": "claude+isolated"},
         )
+        # It starts before its owner is stored: the parent's owner may ask, nobody else.
+        assert (await ask(alice, child.id)).json()["connected"] is True
+        assert (await ask(bob, child.id)).status_code == 403
         SqlAlchemyPermissionStore(db_uri).grant("alice", child.id, 4)
         assert (await ask(alice, child.id)).json()["connected"] is True
+        elsewhere = service.session_store.create_conversation(
+            kind="sub_agent",
+            parent_conversation_id=session,
+            runner_id=token_bound_runner_id("other-binding"),
+            labels={"omnigent.project_connection": "claude+isolated"},
+        )
+        assert (await ask(alice, elsewhere.id, token="other-binding")).status_code == 403
 
         # Another user, or another runner's token, gets nothing.
         assert (await ask(bob, session)).status_code == 403
