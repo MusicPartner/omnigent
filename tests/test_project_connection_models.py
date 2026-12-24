@@ -11,11 +11,13 @@ import pytest
 from fastapi import Request
 
 from omnigent.project_connection_models import (
+    NO_CONNECTION_MODELS,
     declared_models,
     narrow_model_options_for_project,
     project_model_options,
     project_model_options_for_session,
     restrict_model_options,
+    snapshot_model_options,
     with_project_models,
 )
 from omnigent.project_connections import ProjectConnectionError, parse_connection
@@ -143,6 +145,40 @@ async def test_session_options_use_the_session_owners_project() -> None:
     conv = cast("Conversation", SimpleNamespace(id="s", project_id="p"))
     rows = await narrow_model_options_for_project(request, conv, "viewer", "codex-native", ROWS)
     assert rows == [{**ROWS[2], "isDefault": True}]
+
+
+@pytest.mark.parametrize(
+    ("with_request", "enforce", "models", "expected"),
+    [
+        (False, True, [], (ROWS, None)),
+        (True, True, ["haiku"], ([{**ROWS[2], "isDefault": True}], None)),
+        (True, True, [], ([], NO_CONNECTION_MODELS)),
+        # Not enforced: the host's own access stays allowed, and so does its catalog.
+        (True, False, [], (ROWS, None)),
+    ],
+    ids=["no-request", "connection-models", "connection-without-models", "not-enforced"],
+)
+async def test_a_snapshot_says_why_a_connection_left_no_models(
+    with_request: bool,
+    enforce: bool,
+    models: list[str],
+    expected: tuple[list[dict[str, str]], str | None],
+) -> None:
+    binding = {"source": "managed", "connection_id": "a" * 32, "enforce": enforce}
+    offered = [{"id": model, "harnesses": ["codex"]} for model in models]
+    state = SimpleNamespace(
+        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
+        project_store=_Store({"connections": {"codex": binding}}),
+        managed_connections_store=SimpleNamespace(
+            get=lambda _id, user_id: SimpleNamespace(effective_models=lambda: offered)
+        ),
+    )
+    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
+    conv = cast("Conversation", SimpleNamespace(id="s", project_id="p"))
+    answer = await snapshot_model_options(
+        request if with_request else None, conv, "owner", "codex-native", ROWS
+    )
+    assert answer == expected
 
 
 @pytest.mark.parametrize(

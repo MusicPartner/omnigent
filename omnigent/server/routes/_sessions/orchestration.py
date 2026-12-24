@@ -17464,18 +17464,13 @@ async def _get_session_snapshot(
             harness=harness,
             agent_cache=agent_cache,
         )
-        if request is not None:
-            from omnigent.project_connection_models import (
-                narrow_model_options_for_project,
-                no_models_reason,
-            )
+        from omnigent.project_connection_models import snapshot_model_options
 
-            model_options = await narrow_model_options_for_project(
-                request, conv, viewer_id, harness, model_options
-            )
-            # The web asks the host for its own list unless the server decides the models.
-            inference_error = no_models_reason(model_options)
-            inference_configured = inference_error is not None
+        model_options, inference_error = await snapshot_model_options(
+            request, conv, viewer_id, harness, model_options
+        )
+        # The web asks the host for its own list unless the server decides the models.
+        inference_configured = inference_error is not None
     permission_store = (
         getattr(request.app.state, "permission_store", None) if request is not None else None
     )
