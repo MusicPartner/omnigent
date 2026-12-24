@@ -21,6 +21,7 @@ from pathlib import Path
 # symlinks and junctions, not placeholders such as cloud files.
 _NAME_SURROGATE = 0x2000_0000
 _SEQUENCE_FIELDS = os.stat_result.n_sequence_fields
+_UINT64_MASK = 2**64 - 1
 
 
 def is_link(found: os.stat_result) -> bool:
@@ -37,11 +38,15 @@ def as_link(found: os.stat_result) -> os.stat_result:
     if stat.S_ISLNK(found.st_mode):
         return found
     mode = stat.S_IFLNK | stat.S_IMODE(found.st_mode)
+    return _replaced(found, mode=mode, inode=found.st_ino)
+
+
+def _replaced(found: os.stat_result, *, mode: int, inode: int) -> os.stat_result:
     names = [name for name in dir(found) if name.startswith("st_")]
     extra = {name: getattr(found, name) for name in names}
     for name in ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size"):
         extra.pop(name, None)
-    return os.stat_result((mode, *tuple(found)[1:_SEQUENCE_FIELDS]), extra)
+    return os.stat_result((mode, inode, *tuple(found)[2:_SEQUENCE_FIELDS]), extra)
 
 
 def wrap_lstat_beneath(
@@ -64,5 +69,25 @@ def wrap_lstat_beneath(
         except OSError:
             return None
         return as_link(leaf) if is_reparse_stat(leaf) else leaf
+
+    return lstat_beneath
+
+
+def wrap_listed_lstat_beneath(
+    original: Callable[[Path, str], os.stat_result | None],
+) -> Callable[[Path, str], os.stat_result | None]:
+    """:func:`wrap_lstat_beneath` for the change list, whose message holds a 64-bit file id.
+
+    ReFS (Dev Drive) ids have 128 bits, so both halves are folded into one.
+    """
+    lookup = wrap_lstat_beneath(original)
+
+    @functools.wraps(original)
+    def lstat_beneath(root: Path, rel: str) -> os.stat_result | None:
+        found = lookup(root, rel)
+        if found is None or found.st_ino <= _UINT64_MASK:
+            return found
+        inode = (found.st_ino >> 64) ^ (found.st_ino & _UINT64_MASK)
+        return _replaced(found, mode=found.st_mode, inode=inode)
 
     return lstat_beneath

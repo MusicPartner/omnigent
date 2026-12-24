@@ -529,3 +529,27 @@ def test_windows_list_skips_unreadable_entries(
     assert first.has_more is True
     assert [entry["name"] for entry in last.data] == ["d.txt"]
     assert last.has_more is False
+
+
+@windows_only
+def test_a_changed_file_on_a_refs_drive_is_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import windows_reparse, windows_workspace_links
+    from omnigent.host.workspace_git import working_copy
+
+    (tmp_path / "file.txt").write_text("text")
+    real_stat = windows_reparse.resolved_stat
+    file_ids = iter([(5 << 64) | 7, (6 << 64) | 7])
+
+    def refs_stat(path: Path, **options: Any) -> os.stat_result:
+        found = real_stat(path, **options)
+        return windows_workspace_links._replaced(found, mode=found.st_mode, inode=next(file_ids))
+
+    monkeypatch.setattr(windows_reparse, "resolved_stat", refs_stat)
+    first = working_copy.working_metadata(tmp_path, "file.txt")
+    second = working_copy.working_metadata(tmp_path, "file.txt")
+
+    assert first is not None and second is not None
+    assert first.size == 4 and first.modified_unix_nanos == second.modified_unix_nanos
+    assert first.inode != second.inode

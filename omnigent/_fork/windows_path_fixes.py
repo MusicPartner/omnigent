@@ -142,6 +142,14 @@ def _workspace_lstat_beneath(original: Any, module: Any) -> Any:
     return windows_workspace_links.wrap_lstat_beneath(original)
 
 
+def _listed_lstat_beneath(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_workspace_links
+
+    return windows_workspace_links.wrap_listed_lstat_beneath(original)
+
+
 def _git_fixed_configuration(original: Any, module: Any) -> Any:
     return _fixes().git_fixed_configuration(original)
 
@@ -379,9 +387,9 @@ _PATCHES = [
     (
         "omnigent.host.workspace_git.working_copy",
         "lstat_beneath",
-        _workspace_lstat_beneath,
+        _listed_lstat_beneath,
         "96c8e7d0d493d3cf",
-        _HOST_WORKSPACE_LINK_REASON,
+        "refuse junctions, and list changes on ReFS drives, whose file ids exceed 64 bits",
     ),
     (
         "omnigent.host.workspace_git.snapshot_capture",
