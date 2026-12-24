@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections import deque
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from omnigent._fork import patches
@@ -18,6 +22,7 @@ patches.install()
 
 from omnigent.inner import request_secret_tool  # noqa: E402
 from omnigent.inner.executor import Executor  # noqa: E402
+from omnigent.native.owner_claim import read_owner_claim  # noqa: E402
 from omnigent.runtime import pending_elicitations  # noqa: E402
 from omnigent.runtime.harnesses import _executor_adapter  # noqa: E402
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter  # noqa: E402
@@ -150,6 +155,21 @@ async def test_refused_call_never_shows_the_card(
 
 
 @pytest.mark.asyncio
+async def test_a_failed_policy_check_blocks_the_card(
+    secrets_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _TurnContext(ElicitationResult(action="accept", content={"value": SECRET}))
+
+    async def fail(*_args: Any) -> Any:
+        raise RuntimeError("evaluation failed")
+
+    monkeypatch.setattr(ctx, "evaluate_policy", fail)
+    result = await _adapter(ctx)._stable_tool_executor("request_secret", ARGS, call_id="call_6")
+    assert result == {"result": "request_secret was blocked: policy check failed"}
+    assert ctx.asked == []
+
+
+@pytest.mark.asyncio
 async def test_call_without_an_id_claims_the_observed_one(secrets_root: Path) -> None:
     ctx = _TurnContext(ElicitationResult(action="decline"))
     adapter = _adapter(ctx)
@@ -198,6 +218,108 @@ def test_store_secret_replaces_the_file_per_session(secrets_root: Path) -> None:
     if sys.platform != "win32":
         assert os.stat(first).st_mode & 0o777 == 0o600
         assert os.stat(first.parent).st_mode & 0o777 == 0o700
+
+
+def _use_temp_folder(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Point this process's first use at *folder*, with nothing left for its real exit."""
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    monkeypatch.setattr(request_secret_tool, "_root", None)
+    monkeypatch.setattr(request_secret_tool.atexit, "register", lambda *_args: None)
+
+
+@pytest.mark.asyncio
+async def test_shutdown_removes_only_the_adapters_own_secrets(secrets_root: Path) -> None:
+    ctx = _TurnContext(ElicitationResult(action="accept", content={"value": SECRET}))
+    adapter = _adapter(ctx)
+    await adapter._stable_tool_executor("request_secret", ARGS, call_id="call_5")
+    [own] = list(secrets_root.rglob(NAME))
+    other = request_secret_tool.store_secret("conv_other", NAME, "other")
+
+    await adapter.on_shutdown()
+
+    assert not own.parent.exists()
+    assert other.read_text(encoding="utf-8") == "other"
+
+
+def test_first_use_removes_the_secrets_of_a_killed_process_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = (
+        "import sys, tempfile, time\n"
+        "import omnigent\n"
+        "from omnigent.inner import request_secret_tool as tool\n"
+        "tempfile.tempdir = sys.argv[1]\n"
+        "print(tool.store_secret('conv_child', 'EXAMPLE_API_KEY', 'fake'), flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    _use_temp_folder(monkeypatch, tmp_path)
+    unclaimed = tmp_path / "omnigent-secrets-unclaimed"
+    unclaimed.mkdir()
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)], stdout=subprocess.PIPE, text=True
+    ) as child:
+        try:
+            assert child.stdout is not None
+            left = Path(child.stdout.readline().strip())
+            assert left.read_text(encoding="utf-8") == "fake"
+            request_secret_tool.store_secret("conv_a", NAME, "one")
+            assert left.exists(), "the owner still runs"
+            # A venv's python.exe can be a launcher; the claim names the real process.
+            claim = read_owner_claim(left.parent.parent)
+            assert claim is not None
+            owner = psutil.Process(claim.pid)
+            owner.kill()
+            owner.wait(timeout=30)
+        finally:
+            child.kill()
+    assert left.exists(), "a killed process cleans up nothing itself"
+
+    monkeypatch.setattr(request_secret_tool, "_root", None)
+    kept = request_secret_tool.store_secret("conv_b", NAME, "two")
+
+    assert not left.parent.parent.exists()
+    assert kept.exists() and unclaimed.exists()
+    assert len(list(tmp_path.glob("omnigent-secrets-*/*/EXAMPLE_API_KEY"))) == 2
+
+
+def test_a_linked_root_is_not_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "elsewhere"
+    (target / "folder").mkdir(parents=True)
+    # A claim that proves its owner gone, so only the link keeps the target safe.
+    (target / "owner.pid").write_text("4242\npid_ns=none\n", encoding="utf-8")
+    monkeypatch.setattr("omnigent.native.owner_claim.owner_is_gone", lambda *_a, **_k: True)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    link = temp / "omnigent-secrets-link"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+    _use_temp_folder(monkeypatch, temp)
+    removed: list[Path] = []
+    monkeypatch.setattr(shutil, "rmtree", lambda path, **_kwargs: removed.append(path))
+
+    request_secret_tool.store_secret("conv_a", NAME, "one")
+
+    assert removed == []
+
+
+def test_a_locked_secret_keeps_the_owner_claim_for_the_next_try(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_temp_folder(monkeypatch, tmp_path)
+    path = request_secret_tool.store_secret("conv_a", NAME, "one")
+    root = path.parent.parent
+    tried: list[Path] = []
+    with monkeypatch.context() as locked:
+        locked.setattr(shutil, "rmtree", lambda path, **_kwargs: tried.append(path))
+        request_secret_tool._remove_root(root)
+    assert tried == [path.parent], "the root and its claim are left alone"
+
+    request_secret_tool._remove_root(root)
+    assert not root.exists()
 
 
 def _publish_card(session_id: str, elicitation_id: str, params: dict[str, Any]) -> None:

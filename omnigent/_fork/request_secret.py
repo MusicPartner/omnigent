@@ -30,6 +30,12 @@ def _stable_tool_executor(original: Any, module: Any) -> Any:
     return request_secret_tool.wrap_stable_tool_executor(original)
 
 
+def _on_shutdown(original: Any, module: Any) -> Any:
+    from omnigent.inner import request_secret_tool
+
+    return request_secret_tool.wrap_on_shutdown(original)
+
+
 def _resolve_elicitation(original: Any, module: Any) -> Any:
     from omnigent.server import fork_request_secret
 
@@ -56,6 +62,15 @@ register(
 )
 register(
     Patch(
+        _ADAPTER,
+        "ExecutorAdapter.on_shutdown",
+        _on_shutdown,
+        "c1c051116cf98756",
+        "remove a session's request_secret files when its adapter shuts down",
+    )
+)
+register(
+    Patch(
         "omnigent.server.routes._sessions.orchestration",
         "_resolve_elicitation",
         _resolve_elicitation,
@@ -67,7 +82,11 @@ registry.register(
     registry.CentralSetting(
         name="request_secret",
         title="Secret request tool",
-        description="Offer the request_secret tool to agents on every runner.",
+        description=(
+            "Offer the request_secret tool to agents on every runner. The typed "
+            "value is kept in a file until the agent process stops; any other process of the "
+            "same user can read that file."
+        ),
         feature=Feature.REQUEST_SECRET,
         default_value=False,
         allowed_values=(True, False),

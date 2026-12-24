@@ -166,7 +166,9 @@ const CENTRAL_SETTINGS = {
   request_secret: {
     title: "Secret request tool",
     value_type: "bool",
-    description: "Offer the request_secret tool to agents on every runner.",
+    description:
+      "Offer the request_secret tool to agents on every runner. The typed value is kept in " +
+      "a file until the agent process stops; any other process of the same user can read that file.",
   },
   claude_auto_compact_window: {
     title: "Claude auto-compact after",

@@ -8,6 +8,9 @@ and returns a result that names the variable and the file, never the value.
 The CLIs behind SDK harnesses keep the environment they started with, so the
 secret cannot become a variable of their shells mid-session; the result tells
 the agent how to set the variable from the file in the command that needs it.
+The file goes when the adapter shuts down. A process that was killed leaves it, and the
+next process to store a secret removes it. While it exists, any process of the same user
+can read it.
 
 The adapter answers the call itself, in the harness process, through the same
 ``ctx.elicit`` path as the question card; the runner never dispatches it. The
@@ -30,6 +33,7 @@ import secrets
 import shutil
 import tempfile
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -110,17 +114,50 @@ def with_tool_spec(schemas: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 # ── Secret files ──────────────────────────────────────
 
+_ROOT_PREFIX = "omnigent-secrets-"
 _root: Path | None = None
+# The session folders each adapter wrote to; they go when it shuts down.
+_adapter_folders: weakref.WeakKeyDictionary[Any, set[Path]] = weakref.WeakKeyDictionary()
 
 
 def _secrets_root() -> Path:
     """This process's private secrets folder, removed when the process exits."""
     global _root
     if _root is None:
+        from omnigent.native import owner_claim
+
+        _remove_abandoned_roots()
         # mkdtemp makes it owner-only on POSIX; Windows temp folders are per user.
-        _root = Path(tempfile.mkdtemp(prefix="omnigent-secrets-"))
-        atexit.register(shutil.rmtree, _root, True)
+        root = Path(tempfile.mkdtemp(prefix=_ROOT_PREFIX))
+        owner_claim.write_owner_claim(root)
+        atexit.register(_remove_root, root)
+        _root = root
     return _root
+
+
+def _remove_root(root: Path) -> None:
+    """Remove *root*, its owner claim last, so a locked secret is tried again later."""
+    from omnigent.native.owner_claim import OWNER_PID_FILENAME
+
+    with contextlib.suppress(OSError):
+        for entry in root.iterdir():
+            if entry.name != OWNER_PID_FILENAME:
+                shutil.rmtree(entry, ignore_errors=True)
+        if [entry.name for entry in root.iterdir()] == [OWNER_PID_FILENAME]:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def _remove_abandoned_roots() -> None:
+    """Remove the roots of processes that are proven gone; keep any other."""
+    from omnigent.inner.terminal import _process_alive
+    from omnigent.native import owner_claim
+
+    for root in Path(tempfile.gettempdir()).glob(f"{_ROOT_PREFIX}*"):
+        if root.is_symlink() or root.is_junction():
+            continue
+        claim = owner_claim.read_owner_claim(root)
+        if claim is not None and owner_claim.owner_is_gone(claim, process_alive=_process_alive):
+            _remove_root(root)
 
 
 def store_secret(session_key: str, name: str, value: str) -> Path:
@@ -208,12 +245,12 @@ async def _outcome(adapter: Any, ctx: Any, args: dict[str, Any]) -> str:
         verdict = await adapter._stable_policy_evaluator(
             "PHASE_TOOL_CALL", {"name": REQUEST_SECRET_TOOL, "arguments": args}
         )
-    except Exception as exc:  # noqa: BLE001 - the card itself asks the user's consent
+    except Exception as exc:  # noqa: BLE001 - a tool call fails closed
         logger.warning("request_secret: policy evaluation failed: %s", type(exc).__name__)
-    else:
-        if getattr(verdict, "action", None) == "POLICY_ACTION_DENY":
-            reason = getattr(verdict, "reason", None) or "blocked by policy"
-            return f"request_secret was blocked: {reason}"
+        return "request_secret was blocked: policy check failed"
+    if getattr(verdict, "action", None) == "POLICY_ACTION_DENY":
+        reason = getattr(verdict, "reason", None) or "blocked by policy"
+        return f"request_secret was blocked: {reason}"
     elicitation_id = f"elicit_{secrets.token_hex(16)}"
     result = await ctx.elicit(elicitation_id, secret_card(name, purpose))
     content = result.content if result.action == "accept" else None
@@ -221,6 +258,7 @@ async def _outcome(adapter: Any, ctx: Any, args: dict[str, Any]) -> str:
     if not isinstance(value, str) or not value:
         return f"The user did not provide {name}. Do not ask for it in chat."
     path = store_secret(str(ctx.session_id or adapter._session_key), name, value)
+    _adapter_folders.setdefault(adapter, set()).add(path.parent)
     return provided_message(name, path)
 
 
@@ -298,6 +336,22 @@ def wrap_stable_tool_executor(original: ToolExecutor) -> ToolExecutor:
         return await original(self, tool_name, args, call_id=call_id)
 
     return _stable_tool_executor
+
+
+def wrap_on_shutdown(
+    original: Callable[[Any], Awaitable[None]],
+) -> Callable[[Any], Awaitable[None]]:
+    """Remove the adapter's secret files once its executor is closed."""
+
+    @functools.wraps(original)
+    async def on_shutdown(self: Any) -> None:
+        try:
+            await original(self)
+        finally:
+            for folder in _adapter_folders.pop(self, set()):
+                shutil.rmtree(folder, ignore_errors=True)
+
+    return on_shutdown
 
 
 def wrap_normalize_tool_schemas(
