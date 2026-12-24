@@ -40,7 +40,12 @@ def download_cli():
 
 
 @pytest.mark.parametrize("sdk", ["stand-in", "installed"])
-def test_cached_runtime_without_its_alias_is_missing_until_installed(monkeypatch, tmp_path, sdk):
+@pytest.mark.parametrize(
+    "prepare", [install.install_copilot_sdk_for_host, install.cache_copilot_runtime]
+)
+def test_cached_runtime_without_its_alias_is_missing_until_prepared(
+    monkeypatch, tmp_path, prepare, sdk
+):
     if sdk == "installed":
         cache = pytest.importorskip("copilot._cli_download")
     else:
@@ -66,7 +71,7 @@ def test_cached_runtime_without_its_alias_is_missing_until_installed(monkeypatch
         (bundle / name).write_bytes(b"example")
 
     assert install.fork_readiness({"copilot": True}) == {"copilot": HARNESS_BINARY_MISSING}
-    assert install.install_copilot_sdk_for_host().installed
+    prepare()
     assert install.fork_readiness({"copilot": True}) == {"copilot": True}
     assert (bundle / cache.get_cli_binary_name()).read_bytes() == b"example"
 

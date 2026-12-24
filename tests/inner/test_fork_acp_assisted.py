@@ -28,7 +28,13 @@ def executor(mode: str = "assisted") -> AcpExecutor:
 
 @pytest.mark.parametrize(
     "version,accepted",
-    [("1.0.104", False), ("unknown", False), ("1.0.128", False), ("1.0.129", True)],
+    [
+        ("1.0.104", False),
+        ("unknown", False),
+        ("1.0.128", False),
+        ("1.0.129", True),
+        ("1.0.130-2", True),
+    ],
 )
 def test_version_floor(version: str, accepted: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(

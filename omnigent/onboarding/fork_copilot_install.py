@@ -46,6 +46,8 @@ _COPILOT_CLI_MANUAL_HINT = (
 # Both subprocesses must finish inside the server's 420 s reply window.
 _WEB_INSTALL_TIMEOUT_S = 300.0
 _WEB_RUNTIME_TIMEOUT_S = 100.0
+# download_cli reuses the pinned runtime cache and adds the copilot.exe entry the readiness
+# check needs; `-m copilot download-runtime` caches only the runtime.
 _RUNTIME_COMMAND = [
     sys.executable,
     "-P",
@@ -71,9 +73,7 @@ def cache_copilot_runtime() -> None:
     the current directory from shadowing the installed package.
     """
     try:
-        subprocess.run(
-            [sys.executable, "-P", "-m", "copilot", "download-runtime"], check=False, timeout=600
-        )
+        subprocess.run(_RUNTIME_COMMAND, check=False, timeout=600)
     except (OSError, subprocess.TimeoutExpired):
         return
 
@@ -208,8 +208,6 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
             return HarnessInstallResult(
                 False, "installing the Copilot SDK did not complete; see the host log"
             )
-        # download_cli reuses the pinned runtime cache and adds the copilot.exe entry the
-        # readiness gate needs; `-m copilot download-runtime` caches only the runtime.
         try:
             subprocess.run(
                 _RUNTIME_COMMAND,

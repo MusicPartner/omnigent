@@ -68,7 +68,7 @@ def check_version(binary: str) -> None:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise HookUnavailableError(message) from exc
-    version = re.search(r"\b(\d+)\.(\d+)\.(\d+)(?=\.?\s|\.?$)", result.stdout)
+    version = re.search(r"\b(\d+)\.(\d+)\.(\d+)(?:-\d+)?(?=\.?\s|\.?$)", result.stdout)
     if not version or tuple(map(int, version.groups())) < _MIN_VERSION:
         raise HookUnavailableError(message)
 

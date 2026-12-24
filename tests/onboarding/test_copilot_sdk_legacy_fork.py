@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 
 from omnigent import cli_config
-from omnigent.onboarding import copilot_auth, copilot_sdk_distribution, extra_install
+from omnigent.onboarding import (
+    copilot_auth,
+    copilot_sdk_distribution,
+    extra_install,
+    fork_copilot_install,
+)
 from omnigent.onboarding.copilot_auth import copilot_sdk_installed, install_copilot_sdk
 
 
@@ -117,5 +122,5 @@ def test_install_copilot_sdk_runs_command_then_rechecks(
     assert install_copilot_sdk() is True
     assert calls == [
         [extra_install.sys.executable, "-P", "-m", "pip", "install", "omnigent[copilot]"],
-        [extra_install.sys.executable, "-P", "-m", "copilot", "download-runtime"],
+        fork_copilot_install._RUNTIME_COMMAND,
     ]
