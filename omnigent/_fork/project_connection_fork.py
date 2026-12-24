@@ -118,3 +118,53 @@ async def fork_connection(
         labels=labels,
         launch_args=routed_args if routed_args != launch_args else None,
     )
+
+
+async def connect_fork(
+    *,
+    request: Any,
+    project_store: Any,
+    project_id: str | None,
+    user_id: str | None,
+    source: Any,
+    switching_agent: bool,
+    base_agent: Any,
+    agent_cache: Any,
+    continuation_harness: str | None,
+    copy_model_settings: bool,
+    launch_args: tuple[list[str] | None, bool],
+    dropped_label_keys: frozenset[str],
+    extra_labels: dict[str, str],
+) -> tuple[frozenset[str], list[str] | None, bool]:
+    """Give a fork its project's connection, merged into what the fork route already chose.
+
+    :param source: The session being forked.
+    :param continuation_harness: The harness a continuation keeps, or ``None``.
+    :param copy_model_settings: Whether the fork copies the source's model settings.
+    :param launch_args: The route's launch args and whether they override the source's.
+    :param dropped_label_keys: Source labels the route already drops.
+    :param extra_labels: The labels to stamp on the fork; the routing labels are added in place.
+    :returns: The labels to drop, the launch args, and whether those override the source's.
+    :raises ProjectConnectionError: When enforce cannot be satisfied for the fork.
+    """
+    override, override_set = launch_args
+    if override_set:
+        started_with = override
+    else:
+        started_with = None if switching_agent else source.terminal_launch_args
+    connection = await fork_connection(
+        request=request,
+        project_store=project_store,
+        project_id=project_id,
+        user_id=user_id,
+        source_labels=source.labels,
+        switching_agent=switching_agent,
+        base_agent=base_agent,
+        agent_cache=agent_cache,
+        harness=fork_harness(continuation_harness, source.harness_override, copy_model_settings),
+        launch_args=started_with,
+    )
+    extra_labels.update(connection.labels or {})
+    if connection.launch_args is not None:
+        override, override_set = connection.launch_args, True
+    return dropped_label_keys | connection.dropped_label_keys, override, override_set
