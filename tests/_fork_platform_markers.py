@@ -6576,3 +6576,13 @@ def _openapi_drift_test_ignores_fork_places(
         dump, "generate_spec", lambda: without_fork_openapi_places(generate(), upstream)
     )
     monkeypatch.setattr(request.module, "_load_dump_openapi_module", lambda: dump)
+
+
+@pytest.fixture(autouse=True)
+def _fake_acp_agent_is_ascii(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream writes the fake agent in the ANSI code page; Python reads the file as UTF-8."""
+    if sys.platform == "win32" and _base_nodeid(request).startswith(_ACP_EXECUTOR):
+        agent = request.module._FAKE_ACP_AGENT.replace("\N{EM DASH}", "-")
+        monkeypatch.setattr(request.module, "_FAKE_ACP_AGENT", agent)
