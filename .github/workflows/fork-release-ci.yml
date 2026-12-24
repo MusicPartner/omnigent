@@ -1188,6 +1188,7 @@ jobs:
           tests/runner/test_fork_p79_windows.py
           tests/runner/test_claude_terminal_launch_env_windows.py
           tests/inner/test_os_env_delete_windows.py
+          tests/inner/test_os_env_windows_encoding.py
           tests/tools/test_upload_file_windows.py
           tests/server/routes/test_mcp_declined_retry_fork.py
           tests/server/routes/test_workspace_inherited_host_authorization.py
