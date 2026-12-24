@@ -6,6 +6,7 @@ import {
   windowsTerminalPathWord,
 } from "./forkTerminalPathWord";
 import { terminalPathsInput } from "./terminalPathWord";
+import { stageTerminalFiles } from "./terminalFileStaging";
 
 const STAGED = "C:\\Users\\example\\AppData\\Local\\omnigent-terminal-files\\k1\\d1";
 
@@ -76,6 +77,23 @@ describe("windowsTerminalPathWord", () => {
     ["nothing", ""],
   ])("refuses %s", (_case, path) => {
     expect(windowsTerminalPathWord(path)).toBeNull();
+  });
+});
+
+// The same words go to every terminal of a Windows host, a shell's or an agent CLI's.
+describe("a file dropped on a Windows host's terminal", () => {
+  it.each([
+    ["a plain name", "shot.png", `${STAGED}\\shot.png `],
+    ["spaces", "my shot.png", `"${STAGED}\\my shot.png" `],
+    ["an ampersand and an apostrophe", "R&D o'brien.png", `"${STAGED}\\R&D o'brien.png" `],
+    ["letters outside ASCII", "räksmörgås.png", `"${STAGED}\\räksmörgås.png" `],
+  ])("is typed as one word for %s", async (_case, name, input) => {
+    const outcome = await stageTerminalFiles([new File(["x"], name)], {
+      send: async (file) => ({ ok: true, path: `${STAGED}\\${file.name}` }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toEqual({ kind: "type", input });
   });
 });
 

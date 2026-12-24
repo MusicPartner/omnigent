@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import logging
 import os
@@ -67,6 +68,36 @@ def _dacl(path: Path) -> str:
         return sddl
     finally:
         kernel32.LocalFree(descriptor)
+
+
+# The web terminal types a staged path bare when every character is literal, else quoted.
+@pytest.mark.parametrize(
+    ("name", "typed"),
+    [
+        ("shot.png", "{}"),
+        ("my shot.png", '"{}"'),
+        ("R&D o'brien.png", '"{}"'),
+        ("räksmörgås.png", '"{}"'),
+    ],
+)
+def test_a_dropped_name_is_one_powershell_argument(
+    anchor: Path,  # noqa: F811
+    name: str,
+    typed: str,
+) -> None:
+    path = _staging().stage(_area(anchor), name, b"png")
+    assert path.name == name
+    script = (
+        "function one { if ($args.Count -eq 1 -and (Test-Path -LiteralPath $args[0])) "
+        f"{{ exit 0 }}; exit 1 }}\none {typed.format(path)}"
+    )
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
 
 
 def test_stages_an_owner_only_file_and_removes_it(anchor: Path) -> None:  # noqa: F811
