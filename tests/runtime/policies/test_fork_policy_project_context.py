@@ -9,9 +9,10 @@ import pytest
 
 from omnigent.policies.function import FunctionPolicy, _build_event
 from omnigent.policies.types import EvaluationContext, PolicyResult
-from omnigent.runtime.policies.builder import _project_ref
+from omnigent.runtime.policies.builder import _project_ref, build_policy_engine
 from omnigent.runtime.policies.engine import PolicyEngine
 from omnigent.spec.types import (
+    AgentSpec,
     FunctionPolicySpec,
     FunctionRef,
     Phase,
@@ -89,3 +90,34 @@ def test_store_resolves_a_conversations_project_name(
     conversation_store.set_conversation_project(conv.id, project_id)
     ref = conversation_store.get_project_ref(conv.id)
     assert ref is not None and ref["name"] == "Team A"
+
+
+def _deny_outside_team_a(event: dict[str, Any]) -> dict[str, str]:
+    project = event["context"]["project"]
+    return {"result": "ALLOW" if project and project["name"] == "Team A" else "DENY"}
+
+
+@pytest.mark.asyncio
+async def test_a_built_engine_gives_the_policy_the_sessions_project(
+    conversation_store: SqlAlchemyConversationStore, db_uri: str
+) -> None:
+    project_id = "3f0c1d52-8a4e-4b7a-9a1c-2d5e6f708192"
+    SqlAlchemyProjectStore(db_uri).create(project_id, "Team A", user_id=None)
+    filed, unfiled = (conversation_store.create_conversation().id for _ in range(2))
+    conversation_store.set_conversation_project(filed, project_id)
+    policy = FunctionPolicySpec(
+        name="team_a_only", on=None, function=FunctionRef(path=f"{__name__}._deny_outside_team_a")
+    )
+
+    async def verdict(session_id: str) -> PolicyAction:
+        engine = build_policy_engine(
+            spec=AgentSpec(spec_version=1),
+            conversation_id=session_id,
+            conversation_store=conversation_store,
+            default_policies=[policy],
+        )
+        context = EvaluationContext(phase=Phase.REQUEST, content="hi")
+        return (await engine.evaluate(context)).action
+
+    assert await verdict(filed) == PolicyAction.ALLOW
+    assert await verdict(unfiled) == PolicyAction.DENY

@@ -494,6 +494,7 @@ jobs:
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_subagent_recording.py
           tests/test_fork_push_target.py
+          tests/server/test_fork_push_target_entry_points.py
           tests/test_fork_patch_guards.py
           tests/test_fork_features.py
           tests/test_fork_feature_tests.py
@@ -1147,6 +1148,7 @@ jobs:
           tests/runner/test_app_pane_reaper_target.py
           tests/test_fork_subagent_recording.py
           tests/test_fork_push_target.py
+          tests/server/test_fork_push_target_entry_points.py
           tests/test_fork_patch_guards.py
           tests/test_fork_features.py
           tests/test_fork_feature_tests.py
