@@ -76,15 +76,16 @@ def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Non
         SECRET_ENV,
         FAIL_CLOSED_ENV,
         "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
+        "RUNNER_SERVER_URL",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "state"))
     state.configure_server(None)
-    state._applied = None
+    state._applied = state._server_address = None
     runner_settings._pending.clear()
     yield
     state.configure_server(None)
-    state._applied = None
+    state._applied = state._server_address = None
     runner_settings._pending.clear()
 
 
@@ -380,6 +381,60 @@ def test_a_reconnect_forgets_kept_values_until_the_server_sends_them_again() -> 
 def test_a_connect_writes_nothing_when_no_value_was_kept() -> None:
     host.wrap_encode_frame(_HostProcess._encode_frame, _Hello)(_HostProcess(), _Hello())
     assert not state._applied_path().exists()
+
+
+# two servers on one machine
+
+SERVER_A = "https://a.example.com"
+SERVER_B = "https://b.example.com"
+
+
+def _new_process(monkeypatch: pytest.MonkeyPatch, runner_of: str | None = None) -> None:
+    """Forget what this process knows; a runner is told its host's server."""
+    state._applied = None
+    state._server_address = None
+    if runner_of is None:
+        monkeypatch.delenv("RUNNER_SERVER_URL", raising=False)
+    else:
+        monkeypatch.setenv("RUNNER_SERVER_URL", runner_of)
+
+
+def _connect_and_receive(server_url: str, settings: dict[str, Any]) -> None:
+    """A host of *server_url* says hello and gets that server's frame."""
+    encode = host.wrap_encode_frame(lambda _self, _frame: "", _Hello)
+    encode(SimpleNamespace(_server_url=server_url), _Hello())
+    host.apply_frame_text(_settings_frame(settings))
+
+
+def test_each_server_keeps_its_own_values_on_one_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _connect_and_receive(SERVER_A, {"outbound_privacy": True})
+    _new_process(monkeypatch)  # the second host
+    _connect_and_receive(SERVER_B, {})
+
+    _new_process(monkeypatch, runner_of=SERVER_A)
+    assert state.central_value("outbound_privacy") is True
+    _new_process(monkeypatch, runner_of=SERVER_B)
+    assert state.central_value("outbound_privacy") is None
+    # A process that knows no server, as an older client, reads the last push as before.
+    _new_process(monkeypatch)
+    assert state.central_value("outbound_privacy") is None
+
+
+def test_the_shared_file_becomes_the_first_connected_servers_values_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state.apply_host_values({"outbound_privacy": True})  # written before this update
+
+    _new_process(monkeypatch)
+    state.use_server(SERVER_A + "/")
+    assert state.central_value("outbound_privacy") is True
+    _new_process(monkeypatch)
+    state.use_server(SERVER_B)
+    assert state.central_value("outbound_privacy") is None
+    _new_process(monkeypatch)
+    assert state.central_value("outbound_privacy") is True
 
 
 def test_the_host_process_hooks_sit_on_its_hello_and_connection_frame_methods() -> None:
