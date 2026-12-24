@@ -12,7 +12,8 @@ import psutil
 import pytest
 
 from omnigent.host.connect import HostModelOptionsFrame
-from omnigent.inner import acp_models
+from omnigent.inner import acp_copilot_policy_hook, acp_models
+from omnigent.inner.acp_executor import AcpAgentConfig
 from omnigent.onboarding.acp_auth import AcpAgentEntry
 from tests.host.test_connect import _cleanup_host, _make_host_process
 
@@ -175,3 +176,17 @@ async def test_handler_serves_acp_rows_and_falls_back(monkeypatch: pytest.Monkey
     assert missing.status == "failed"
     assert "unsupported" in (missing.error or "")
     _cleanup_host(host)
+
+
+def test_listing_copilot_models_needs_no_policy_and_leaves_the_hook_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hook = acp_copilot_policy_hook.ensure_hook_file(tmp_path, False)
+    assert hook is not None
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    config = AcpAgentConfig(command="copilot --acp")
+    for features in ("acp_policy_all_tools", ""):
+        monkeypatch.setenv("OMNIGENT_FEATURES", features)
+        env = acp_models._probe_executor_class()(config)._build_spawn_env()
+        assert env["COPILOT_HOME"] == str(tmp_path)
+        assert hook.is_file()

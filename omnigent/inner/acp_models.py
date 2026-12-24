@@ -97,6 +97,8 @@ def _probe_executor_class() -> type:
     class _ProbeExecutor(AcpExecutor):
         """Executor that keeps the raw model advertisement from ``session/new``."""
 
+        # Sends no prompt, so there is no tool call to ask a policy about.
+        only_lists_models = True
         raw_models: object = None
         raw_options: object = None
 
