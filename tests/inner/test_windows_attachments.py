@@ -15,16 +15,16 @@ from pathlib import Path
 import pytest
 
 from omnigent.inner import native_attachments, windows_attachments
-from omnigent.inner import windows_exec_launcher as security_helpers
+from tests._helpers.private_directory import private_directory
 from tests.inner.test_native_attachments import _PNG_B64
-from tests.inner.windows_private_job_launcher import private_test_directory
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows attachment filesystem APIs")
 
 
 @pytest.fixture
 def tmp_path():
-    yield from private_test_directory.__wrapped__()
+    with private_directory() as path:
+        yield path
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +61,7 @@ def _symlink(path: Path, target: Path) -> None:
 
 
 def _assert_private(path: Path, *, expected_owner: str | None = None) -> None:
-    kernel, security = security_helpers._windows()
+    kernel, security = windows_attachments._windows()
     descriptor, owner, dacl = (ctypes.wintypes.LPVOID() for _ in range(3))
     security.GetNamedSecurityInfoW.argtypes = [
         ctypes.wintypes.LPWSTR,
@@ -88,8 +88,8 @@ def _assert_private(path: Path, *, expected_owner: str | None = None) -> None:
         == 0
     )
     try:
-        user = security_helpers._current_user_sid(kernel, security)
-        assert security_helpers._sid_text(kernel, security, owner) == (expected_owner or user)
+        user = windows_attachments._current_user(kernel, security)
+        assert windows_attachments._sid_text(kernel, security, owner) == (expected_owner or user)
         control, revision = ctypes.wintypes.WORD(), ctypes.wintypes.DWORD()
         assert security.GetSecurityDescriptorControl(
             descriptor, ctypes.byref(control), ctypes.byref(revision)
@@ -106,7 +106,7 @@ def _assert_private(path: Path, *, expected_owner: str | None = None) -> None:
             assert ctypes.c_ubyte.from_address(ace.value + 1).value & 0x10 == 0
             expected = 0x1F01FF if path.is_dir() else 0x1F01DF
             assert ctypes.wintypes.DWORD.from_address(ace.value + 4).value == expected
-            trustees.add(security_helpers._sid_text(kernel, security, ace.value + 8))
+            trustees.add(windows_attachments._sid_text(kernel, security, ace.value + 8))
         assert trustees == {user, "S-1-5-18"}
     finally:
         kernel.LocalFree(descriptor)
@@ -415,7 +415,7 @@ def test_file_handle_blocks_leaf_replacement_during_write(tmp_path, monkeypatch)
 def test_uploaded_file_denies_native_execute_access(tmp_path, filename):
     path = windows_attachments.materialize_attachment(tmp_path / "cache", filename, b"attachment")
     assert path is not None
-    kernel, _security = security_helpers._windows()
+    kernel, _security = windows_attachments._windows()
     handle = kernel.CreateFileW(str(path), 0x20, 7, None, 3, 0x00200000, None)
     try:
         assert handle == ctypes.c_void_p(-1).value
@@ -475,7 +475,7 @@ def test_foreign_reparse_mutation_rights_on_ancestor_are_refused(tmp_path, right
 
 
 def _set_junction_by_handle(path: Path, target: Path, access: int = 0x40000000) -> None:
-    kernel, _security = security_helpers._windows()
+    kernel, _security = windows_attachments._windows()
     kernel.DeviceIoControl.argtypes = [
         ctypes.wintypes.HANDLE,
         ctypes.wintypes.DWORD,
@@ -624,7 +624,7 @@ def test_attribute_only_mutation_before_relative_create_cannot_redirect_bytes(
 
 
 def _trusted_existing_owner(path: Path) -> str:
-    kernel, security = security_helpers._windows()
+    kernel, security = windows_attachments._windows()
     handle = kernel.CreateFileW(str(path), 0x20000, 7, None, 3, 0x02200000, None)
     assert handle != ctypes.c_void_p(-1).value
     descriptor, owner = ctypes.wintypes.LPVOID(), ctypes.wintypes.LPVOID()
@@ -643,8 +643,8 @@ def _trusted_existing_owner(path: Path) -> str:
             == 0
         )
         try:
-            actual = security_helpers._sid_text(kernel, security, owner)
-            user = security_helpers._current_user_sid(kernel, security)
+            actual = windows_attachments._sid_text(kernel, security, owner)
+            user = windows_attachments._current_user(kernel, security)
             assert actual in {user, "S-1-5-18", "S-1-5-32-544"}
             return actual
         finally:
@@ -654,7 +654,7 @@ def _trusted_existing_owner(path: Path) -> str:
 
 
 def _acl_trustees(path: Path) -> set[str]:
-    kernel, security = security_helpers._windows()
+    kernel, security = windows_attachments._windows()
     handle = kernel.CreateFileW(str(path), 0x20000, 7, None, 3, 0x02200000, None)
     assert handle != ctypes.c_void_p(-1).value
     descriptor, owner, dacl = (ctypes.wintypes.LPVOID() for _ in range(3))
@@ -679,7 +679,7 @@ def _acl_trustees(path: Path) -> set[str]:
                 ace = ctypes.wintypes.LPVOID()
                 assert security.GetAce(dacl, index, ctypes.byref(ace))
                 assert ace.value is not None
-                trustees.add(security_helpers._sid_text(kernel, security, ace.value + 8))
+                trustees.add(windows_attachments._sid_text(kernel, security, ace.value + 8))
             return trustees
         finally:
             kernel.LocalFree(descriptor)

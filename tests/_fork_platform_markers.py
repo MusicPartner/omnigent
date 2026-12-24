@@ -2182,9 +2182,9 @@ def _private_tmp_path_for_attachment_tests(request: pytest.FixtureRequest) -> It
     ):
         yield
         return
-    from tests.inner.windows_private_job_launcher import private_test_directory
+    from tests._helpers.private_directory import private_directory
 
-    for path in private_test_directory.__wrapped__():
+    with private_directory() as path:
         # Set before pytest fills the test's arguments, which then keeps this value.
         request.node.funcargs["tmp_path"] = path
         cwd = os.getcwd()
