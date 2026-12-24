@@ -109,27 +109,26 @@ def _remove_file(path: str | Path) -> None:
 def _remove_carried(target: Path, names: Iterable[str]) -> None:
     """Delete earlier copies from *target*, never through a link that leads out of it.
 
-    The session can write the list of copies, so each name is checked.
+    The session can write the list of copies and swap a folder for a link meanwhile, so
+    each folder is held open on the way down.
     """
-    root = os.path.realpath(target)
+    from omnigent.inner.os_env import _delete_beneath
+
     for name in names:
         parts = Path(name).parts
         if (
             not parts
             or parts[0] not in (*_CLAUDE_CARRIED_ENTRIES, "settings.json")
             or ".." in parts
+            or target.joinpath(*parts).is_dir()
         ):
             continue
-        path = target.joinpath(*parts)
-        expected = os.path.join(root, *parts[:-1])
-        if os.path.normcase(os.path.realpath(path.parent)) != os.path.normcase(expected):
-            continue
-        if path.is_file() or path.is_symlink():
-            _remove_file(path)
-        for folder in path.parents[: len(parts) - 1]:
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+            _delete_beneath(target, parts[:-1], parts[-1], recursive=False)
+        for depth in range(len(parts) - 1, 0, -1):
             # Fails, and so stays, while anything is left in it.
             with contextlib.suppress(OSError):
-                folder.rmdir()
+                _delete_beneath(target, parts[: depth - 1], parts[depth - 1], recursive=False)
 
 
 def _copy_carried(source: str, target: str) -> str:

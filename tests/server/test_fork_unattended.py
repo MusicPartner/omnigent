@@ -1,6 +1,7 @@
 """Unattended sessions decline approval requests without parking the harness."""
 
 import asyncio
+import contextvars
 import dataclasses
 import json
 from typing import Any
@@ -1282,10 +1283,14 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     session = SimpleNamespace(id="conv_1", labels=labels, root_conversation_id="conv_1")
     ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, ask_kind)  # type: ignore[arg-type]
 
-    result = unattended._UnattendedDisposition().disposition(ask)
+    context = contextvars.copy_context()
+    # An earlier question in the same task got a card.
+    context.run(unattended._shown_to_watcher.set, True)
+    result = context.run(unattended._UnattendedDisposition().disposition, ask)
 
     assert result == (AskDisposition(*expected) if expected else None)
     assert stream.publish.called is bool(expected)
+    assert context[unattended._shown_to_watcher] is watched
 
 
 @pytest.mark.parametrize("opened", ["parent", "root"])

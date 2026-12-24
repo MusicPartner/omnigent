@@ -683,6 +683,7 @@ class _UnattendedDisposition:
         """Reject without applying any of the ASK's deferred writes or interrupting the turn."""
         from omnigent.server.feature_flags import Feature
 
+        _shown_to_watcher.set(False)
         if not ask.flags.enabled(Feature.UNATTENDED_SESSIONS):
             return None
         session = ask.session
