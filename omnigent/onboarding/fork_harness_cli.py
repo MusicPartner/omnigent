@@ -41,8 +41,6 @@ _POWERSHELL_PREFIX = (
     "-Command",
 )
 
-_PATHEXT_FALLBACK = ".COM;.EXE;.BAT;.CMD"
-
 
 def _opencode_windows_install_script() -> str:
     """PowerShell form of the upstream OpenCode ``bash -c`` installer.
@@ -146,44 +144,6 @@ def wrap_cli_fallback_dirs(original: Callable[[], tuple[Path, ...]], module: Any
         return (*dirs, *(d for d in extra if d not in dirs))
 
     return _cli_fallback_dirs
-
-
-def _pathext() -> tuple[str, ...]:
-    raw = os.environ.get("PATHEXT") or _PATHEXT_FALLBACK
-    return tuple(e.lower() for e in raw.split(";") if e)
-
-
-def _with_executable_extension(directory: Path, name: str) -> str | None:
-    for ext in _pathext():
-        candidate = directory / f"{name}{ext}"
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
-def wrap_resolve_cli_binary(original: Callable[..., str | None], module: Any):
-    """On Windows, resolve fallback-folder hits to the runnable ``.exe``/``.cmd``.
-
-    The upstream ladder joins the bare name, which finds npm's extensionless
-    shell shim (not runnable by CreateProcess) or nothing for ``claude.exe``.
-    """
-
-    def resolve_cli_binary(name: str, **kwargs: Any) -> str | None:
-        found = original(name, **kwargs)
-        if not _platform.IS_WINDOWS:
-            return found
-        if found is None:
-            for directory in module._cli_fallback_dirs():
-                hit = _with_executable_extension(directory, name)
-                if hit is not None:
-                    return hit
-            return None
-        path = Path(found)
-        if path.suffix.lower() in _pathext():
-            return found
-        return _with_executable_extension(path.parent, path.name) or found
-
-    return resolve_cli_binary
 
 
 # Windows cmd.exe exit code for "command not found".

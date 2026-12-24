@@ -275,7 +275,7 @@ def test_working_dir_policy_keeps_allowed_dirs_and_posix_verdicts() -> None:
     assert _result(_CD(_event("PowerShell", command="Get-ChildItem"))) == "ALLOW"
 
 
-def test_ask_on_os_tools_covers_powershell_shells_and_apply_patch() -> None:
+def test_ask_on_os_tools_covers_powershell_shells() -> None:
     for tool in (
         "PowerShell",
         "powershell",
@@ -287,11 +287,6 @@ def test_ask_on_os_tools_covers_powershell_shells_and_apply_patch() -> None:
         verdict = ask_on_os_tools(_event(tool, command="ls"))
         assert verdict["result"] == "ASK"
         assert f"call {tool}('ls')" in verdict["reason"]
-    for tool in ("apply_patch", "ApplyPatch"):
-        patch = _patch("*** Update File: src/a.py", "@@", "-a", "+b")
-        verdict = ask_on_os_tools(_event(tool, command=patch))
-        assert verdict["result"] == "ASK"
-        assert f"call {tool}('src/a.py')" in verdict["reason"]
     assert ask_on_os_tools(_event("Bash", command="ls"))["result"] == "ASK"
     assert ask_on_os_tools(_event("not_a_tool"))["result"] == "ALLOW"
 
@@ -300,7 +295,6 @@ def test_read_only_os_denies_apply_patch() -> None:
     evaluate = read_only_os()
     patch = _patch("*** Add File: new.py", "+x")
     assert evaluate(_event("apply_patch", command=patch), {})["result"] == "DENY"
-    assert evaluate(_event("ApplyPatch", changes=[{"path": "a.py"}]), {})["result"] == "DENY"
     assert evaluate(_event("Write", file_path="a.py"), {})["result"] == "DENY"
     assert evaluate(_event("Bash", command="ls"), {})["result"] == "ALLOW"
 

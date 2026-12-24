@@ -1,4 +1,4 @@
-"""Windows hooks for the Pi executor: shim argv, gateway auth runner, helper quoting."""
+"""Windows hooks for the Pi executor: shim argv, helper quoting."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from typing import Any
 from omnigent.native.shell import shell_join
 
 from .pi_windows import windows_pi_spawn_argv
-from .pi_windows_auth import fetch_shell_command_token_windows
 
 
 def pi_spawn_argv(pi_path: str, env: Mapping[str, str], namespace: Mapping[str, Any]) -> list[str]:
@@ -33,23 +32,6 @@ def pi_spawn_argv(pi_path: str, env: Mapping[str, str], namespace: Mapping[str, 
 def gateway_api_key(auth_client: object) -> str:
     """Render the ``apiKey`` shell command that runs the gateway auth client."""
     return "!" + shell_join(["node", str(auth_client)])
-
-
-def wrap_fetch_shell_command_token(module: Any, original: Any) -> Any:
-    """Run the gateway auth helper without ``sh``/``killpg`` when on Windows."""
-
-    async def _fetch_shell_command_token(command: str, *, timeout_s: float | None = None) -> str:
-        if not module.IS_WINDOWS:
-            return await original(command, timeout_s=timeout_s)
-        return await fetch_shell_command_token_windows(
-            command,
-            timeout_s=module._GATEWAY_AUTH_TIMEOUT_S if timeout_s is None else timeout_s,
-            error_type=module._GatewayAuthError,
-            timeout_error_type=module._GatewayAuthTimeout,
-        )
-
-    _fetch_shell_command_token.__doc__ = getattr(original, "__doc__", None)
-    return _fetch_shell_command_token
 
 
 def wrap_read_bytes_refusing_links(module: Any, original: Any) -> Any:

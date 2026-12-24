@@ -16,7 +16,8 @@ from typing import Any
 from omnigent import _platform
 from omnigent.windows_exec import path_only_cmd_argv
 
-from .windows_static_key import env_var_name, static_key
+from .model_credential import static_printf_secret
+from .windows_static_key import env_var_name
 
 
 def auth_command_argv(auth_command: str) -> list[str]:
@@ -29,7 +30,7 @@ def auth_command_argv(auth_command: str) -> list[str]:
     if env_var is not None:
         reader = f"import os, sys; sys.stdout.write(os.environ.get({env_var!r}, ''))"
         return [sys.executable, "-I", "-c", reader]
-    key = static_key(auth_command)
+    key = static_printf_secret(auth_command)
     if key is not None:
         return [sys.executable, "-I", "-c", f"import sys; sys.stdout.write({key!r})"]
     return path_only_cmd_argv(auth_command)

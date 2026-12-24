@@ -109,6 +109,18 @@ def test_os_shell_dialect_is_unknown_until_recorded() -> None:
     assert windows_host_dialect.os_shell_runs_powershell(event)
 
 
+@pytest.mark.usefixtures("server_side")
+@pytest.mark.parametrize("tool", sorted(windows_host_dialect.HOST_SHELL_TOOLS))
+def test_a_windows_hosts_own_shell_commands_are_read_as_windows_commands(tool: str) -> None:
+    windows_host_dialect.record("conv_1", True)
+    event = {
+        "type": "tool_call",
+        "data": {"name": tool, "arguments": {"command": "rd /s /q C:\\"}},
+        "context": {"conversation_id": "conv_1"},
+    }
+    assert blast_radius()(event, {})["result"] == "DENY"
+
+
 class _Registry:
     def __init__(self, capabilities: list[str]) -> None:
         self._connection = types.SimpleNamespace(

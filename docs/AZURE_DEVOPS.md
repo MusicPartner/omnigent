@@ -160,8 +160,6 @@ credential itself. With the feature on, the host uses the first of:
    `dev.azure.com` and to Servers this host lists in its own
    `OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS`.
 3. `AZURE_DEVOPS_EXT_PAT`, only for a Server this host lists itself.
-4. `OMNIGENT_AZURE_DEVOPS_SERVER_PAT`, for any configured Server. Deprecated: it logs a
-   warning once and will be removed in 0.27.0.
 
 Steps 1 and 2 also apply to Azure DevOps Services repositories, before the sources in
 [Sign in on the host](#sign-in-on-the-host). The azure-devops extension stores a

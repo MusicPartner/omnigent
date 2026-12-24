@@ -15,7 +15,8 @@ import pytest
 
 from omnigent.inner import copilot_executor, pi_windows_auth, windows_codex_auth
 from omnigent.inner import copilot_gateway_windows as guard
-from omnigent.inner.windows_static_key import env_var_name, static_key
+from omnigent.inner.model_credential import static_printf_secret
+from omnigent.inner.windows_static_key import env_var_name
 from omnigent.native.shell import shell_join
 from omnigent.windows_exec import path_only_cmd_argv
 
@@ -82,7 +83,7 @@ def test_other_platforms_keep_the_default_databricks_provider(
     ],
 )
 def test_static_key_reads_only_the_generated_form(command: str, key: str | None) -> None:
-    assert static_key(command) == key
+    assert static_printf_secret(command) == key
 
 
 @pytest.mark.parametrize(

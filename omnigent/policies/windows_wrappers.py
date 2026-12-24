@@ -16,9 +16,10 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from omnigent.policies.builtins._shell import SHELL_TOOLS
+from omnigent.policies.builtins.safety import CODEX_NATIVE_WRITE_TOOLS, apply_patch_targets
 from omnigent.policies.session_workspace import relative_path_inside, workspace_root
 from omnigent.policies.windows_host_dialect import (
-    OS_SHELL_TOOL,
+    HOST_SHELL_TOOLS,
     os_shell_dialect,
     os_shell_runs_powershell,
 )
@@ -40,7 +41,7 @@ _Evaluator = Callable[..., Any]
 _WINDOWS_DIR = re.compile(r"^[A-Za-z]:(?:[/\\]|$)|\\")
 _DRIVE_LETTER = re.compile(r"^([A-Za-z]):")
 _RANK = {"DENY": 3, "ASK": 2, "ALLOW": 1}
-_PATCH_TOOL_NAMES = frozenset({"apply_patch", "applypatch"})
+_PATCH_PROGRAMS = frozenset({"apply_patch", "applypatch"})
 _PATCH_PATH_LINE = re.compile(
     r"^[ \t]*\*\*\*\s+(?:Add File|Update File|Delete File|Move to):\s*(?P<path>.+?)\s*$", re.M
 )
@@ -48,7 +49,6 @@ _PATCH_PATH_LINE = re.compile(
 _SHELL_PATCH_HEAD = re.compile(
     r"(?:^|[;&|(\n])\s*(?:\S*[\\/])?apply_?patch(?:\.exe)?(?=\s|<|$)", re.I
 )
-_PATCH_TEXT_KEYS = ("command", "input", "patch", "diff")
 # ``git reset --hard @{u}`` discards commits like ``reset --hard origin/main``, which the
 # upstream ``blast_radius`` rule does not see behind ``@{``. PowerShell keeps asking, as
 # before ``@{u}`` was read as a revision; the Bash verdict is left as upstream gives it.
@@ -94,34 +94,8 @@ def shell_command(arguments: Mapping[str, Any]) -> str | list[str] | None:  # ty
     return None
 
 
-def patch_paths(arguments: Mapping[str, Any]) -> list[str]:  # type: ignore[explicit-any]
-    """Return the file paths an ``apply_patch`` call touches."""
-    paths: list[str] = []
-    for key in _PATCH_TEXT_KEYS:
-        text = arguments.get(key)
-        if isinstance(text, str):
-            paths.extend(match.group("path") for match in _PATCH_PATH_LINE.finditer(text))
-    changes = arguments.get("changes")
-    entries = changes.items() if isinstance(changes, dict) else enumerate(changes or [])
-    for key, change in entries:
-        if isinstance(key, str):
-            paths.append(key)
-        if isinstance(change, dict):
-            kind = change.get("kind")
-            for candidate in (
-                change.get("path"),
-                kind.get("move_path") if isinstance(kind, dict) else None,
-            ):
-                if isinstance(candidate, str):
-                    paths.append(candidate)
-    paths.extend(
-        value for key in ("path", "file_path") if isinstance(value := arguments.get(key), str)
-    )
-    return list(dict.fromkeys(paths))
-
-
-def _is_patch_tool(name: str) -> bool:
-    return name.lower() in _PATCH_TOOL_NAMES
+def _is_patch_program(name: str) -> bool:
+    return name.lower() in _PATCH_PROGRAMS
 
 
 # The patch guard has historically recognised this spelling on non-PowerShell tools too.
@@ -142,7 +116,7 @@ def _shell_patch_text(arguments: Mapping[str, Any], *, powershell: bool) -> str 
         return "\n".join(parts)
     if powershell:
         statements = analyze_command(command, powershell=True).commands
-        if any(_is_patch_tool(statement.partition(" ")[0]) for statement in statements):
+        if any(_is_patch_program(statement.partition(" ")[0]) for statement in statements):
             return "\n".join(parts)
     for part in parts:
         program = _LEGACY_PATCH_PROGRAM.match(part)
@@ -151,27 +125,19 @@ def _shell_patch_text(arguments: Mapping[str, Any], *, powershell: bool) -> str 
     return None
 
 
-def _patch_write_events(event: Mapping[str, Any]) -> list[_Event] | None:  # type: ignore[explicit-any]
-    """Derive one ``Write`` event per path of an ``apply_patch`` call or shell statement."""
+def _shell_patch_paths(event: Mapping[str, Any]) -> list[str] | None:  # type: ignore[explicit-any]
+    """Return the paths of a shell statement that runs ``apply_patch``, or ``None``."""
     call = _tool_call(event)
-    if call is None:
+    if call is None or call[0] not in SHELL_TOOLS | WINDOWS_SHELL_TOOLS:
         return None
-    if _is_patch_tool(call[0]):
-        paths = patch_paths(call[1])
-    elif call[0] in SHELL_TOOLS | WINDOWS_SHELL_TOOLS:
-        powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or (
-            call[0] == OS_SHELL_TOOL and os_shell_runs_powershell(event)
-        )
-        text = _shell_patch_text(call[1], powershell=powershell)
-        if text is None:
-            return None
-        paths = list(dict.fromkeys(m.group("path") for m in _PATCH_PATH_LINE.finditer(text)))
-    else:
+    powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or (
+        call[0] in HOST_SHELL_TOOLS and os_shell_runs_powershell(event)
+    )
+    text = _shell_patch_text(call[1], powershell=powershell)
+    if text is None:
         return None
-    return [
-        _derived_event(event, "Write", {"file_path": path})
-        for path in paths or [_UNKNOWN_PATCH_PATH]
-    ]
+    paths = list(dict.fromkeys(m.group("path") for m in _PATCH_PATH_LINE.finditer(text)))
+    return paths or [_UNKNOWN_PATCH_PATH]
 
 
 def _annotated(verdict: _Verdict, command: str) -> _Verdict:
@@ -217,7 +183,7 @@ def _shell_evaluator(
         command = shell_command(call[1])
         if tool_name is None or command is None:
             return verdict
-        dialect = os_shell_dialect(event) if call[0] == OS_SHELL_TOOL else None
+        dialect = os_shell_dialect(event) if call[0] in HOST_SHELL_TOOLS else None
         powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or dialect is True
 
         def analyze(as_powershell: bool) -> ShellAnalysis:
@@ -231,7 +197,7 @@ def _shell_evaluator(
 
         try:
             analysis = analyze(powershell)
-            if call[0] == OS_SHELL_TOOL and dialect is None and uses_powershell_syntax(command):
+            if call[0] in HOST_SHELL_TOOLS and dialect is None and uses_powershell_syntax(command):
                 # Unknown host shell and PowerShell syntax: read it both ways, the stricter wins.
                 _merge_powershell_reading(analysis, analyze(True))
         except Exception:  # an analysis bug must not let the command through unchecked
@@ -421,17 +387,16 @@ def wrap_working_dir_gate(factory: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def wrap_read_only_os(factory: Callable[..., Any]) -> Callable[..., Any]:
-    """Make ``read_only_os`` deny ``apply_patch`` like any native write."""
+    """Make ``read_only_os`` deny ``apply_patch`` run by a shell like the tool of that name."""
 
     def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
         del options
 
         @functools.wraps(evaluator)
         def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
-            verdict = evaluator(event, *rest)
-            for derived in _patch_write_events(event) or []:
-                verdict = _strictest(verdict, evaluator(derived, *rest))
-            return verdict
+            if _shell_patch_paths(event) is not None:
+                event = _derived_event(event, "Write", {})
+            return evaluator(event, *rest)
 
         return wrapped
 
@@ -464,6 +429,11 @@ def _workspace_relative_paths(event: _Event, arguments: dict[str, Any]) -> dict[
     return converted
 
 
+def _spelled(event: _Event, path: str) -> str:  # type: ignore[explicit-any]
+    """Spell one path as ``worktree_guard`` expects it: relative when inside the workspace."""
+    return str(_forward_slash_paths(_workspace_relative_paths(event, {"path": path}))["path"])
+
+
 def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
     """Make ``worktree_guard`` accept in-tree ``\\`` paths and gate patch and shell writes.
 
@@ -476,32 +446,23 @@ def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
 
         @functools.wraps(evaluator)
         def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
-            patch_events = _patch_write_events(event)
-            if patch_events is not None:
-                verdict: _Verdict = evaluator(event, *rest)
-                for derived in patch_events:
-                    arguments = _forward_slash_paths(
-                        _workspace_relative_paths(event, derived["data"]["arguments"])
-                    )
-                    verdict = _strictest(
-                        verdict,
-                        evaluator(_derived_event(derived, "Write", arguments), *rest),
-                    )
-                return verdict
             call = _tool_call(event)
             if call is None:
                 return evaluator(event, *rest)
+            if call[0] in CODEX_NATIVE_WRITE_TOOLS:
+                targets = apply_patch_targets(event["data"].get("arguments"))
+                if not targets:
+                    return evaluator(event, *rest)
+                changes = [{"path": _spelled(event, path)} for path in targets]
+                return evaluator(_derived_event(event, call[0], {"changes": changes}), *rest)
             command = (
                 shell_command(call[1]) if call[0] in SHELL_TOOLS | WINDOWS_SHELL_TOOLS else None
             )
             if command is not None:
                 # A shell write (redirection, Set-Content, cp) is judged like a Write tool.
                 verdict = evaluator(event, *rest)
-                for path in shell_write_targets(command):
-                    arguments = _forward_slash_paths(
-                        _workspace_relative_paths(event, {"path": path})
-                    )
-                    write = _derived_event(event, "Write", arguments)
+                for path in _shell_patch_paths(event) or shell_write_targets(command):
+                    write = _derived_event(event, "Write", {"path": _spelled(event, path)})
                     verdict = _strictest(verdict, evaluator(write, *rest))
                 return verdict
             arguments = _forward_slash_paths(_workspace_relative_paths(event, call[1]))
@@ -513,7 +474,7 @@ def wrap_worktree_guard(factory: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def wrap_ask_on_os_tools(evaluator: _Evaluator) -> _Evaluator:
-    """Make ``ask_on_os_tools`` ASK for PowerShell-family shells and ``apply_patch``."""
+    """Make ``ask_on_os_tools`` ASK for PowerShell-family shells."""
 
     @functools.wraps(evaluator)
     def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
@@ -521,16 +482,12 @@ def wrap_ask_on_os_tools(evaluator: _Evaluator) -> _Evaluator:
         if call is None:
             return evaluator(event, *rest)
         name, arguments = call
-        if _is_patch_tool(name):
-            preview = ", ".join(patch_paths(arguments))
-            aliased = _derived_event(event, "Write", {"file_path": preview})
-        elif name in WINDOWS_SHELL_TOOLS - SHELL_TOOLS:
-            command = shell_command(arguments)
-            aliased = _derived_event(
-                event, "Bash", {"command": "" if command is None else _command_text(command)}
-            )
-        else:
+        if name not in WINDOWS_SHELL_TOOLS - SHELL_TOOLS:
             return evaluator(event, *rest)
+        command = shell_command(arguments)
+        aliased = _derived_event(
+            event, "Bash", {"command": "" if command is None else _command_text(command)}
+        )
         verdict = evaluator(aliased, *rest)
         if verdict is not None and isinstance(verdict.get("reason"), str):
             reason = verdict["reason"].replace(
@@ -568,7 +525,7 @@ def wrap_shell_alias(factory: Callable[..., Any]) -> Callable[..., Any]:
             call = _tool_call(event)
             if call is None or not (
                 call[0] in WINDOWS_SHELL_TOOLS
-                or (call[0] == OS_SHELL_TOOL and os_shell_runs_powershell(event))
+                or (call[0] in HOST_SHELL_TOOLS and os_shell_runs_powershell(event))
             ):
                 return verdict
             command = shell_command(call[1])

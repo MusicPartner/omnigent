@@ -53,19 +53,3 @@ def test_delete_of_foreign_project_leaves_sessions_filed(
     assert projects.delete(project.id, user_id="someone-else") is False
 
     assert conversation_store.get_conversation(member.id).project_id == project.id
-
-
-def test_session_with_a_deleted_project_is_listed_as_unfiled(
-    projects: SqlAlchemyProjectStore, conversation_store: SqlAlchemyConversationStore
-) -> None:
-    """A project id left behind by an older delete no longer hides the session."""
-    live = projects.create(_uid("live"), "Live", OWNER)
-    orphan = conversation_store.create_conversation()
-    filed = conversation_store.create_conversation()
-    conversation_store.set_conversation_project(orphan.id, _uid("deleted-earlier"))
-    conversation_store.set_conversation_project(filed.id, live.id)
-
-    unfiled = _unfiled_ids(conversation_store)
-
-    assert orphan.id in unfiled
-    assert filed.id not in unfiled

@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlparse, urlsplit
 
@@ -38,8 +37,6 @@ _SERVICE_PREFIX = "azdevops-cli:"
 _DEFAULT_SERVICE = "azdevops-cli: default"
 _USERNAME = "Personal Access Token"
 _SERVICES_ORIGIN = "https://dev.azure.com"
-# A PAT for Azure DevOps Server only, set on the host. @deprecated, remove in 0.27.0.
-_SERVER_PAT_ENV = "OMNIGENT_AZURE_DEVOPS_SERVER_PAT"
 
 
 def normalize_url_for_key(url: str) -> str:
@@ -99,38 +96,18 @@ def _default_allowed(repo: AzureRepo | None) -> bool:
     return _listed_by_this_host(urlsplit(repo.base_url).netloc)
 
 
-@functools.cache
-def _warn_server_pat_deprecated() -> None:
-    """Log once that ``OMNIGENT_AZURE_DEVOPS_SERVER_PAT`` is deprecated."""
-    _logger.warning(
-        "%s is deprecated and will be removed in 0.27.0; run "
-        "'az devops login --organization <url>' on this host instead",
-        _SERVER_PAT_ENV,
-    )
-
-
 def resolve_server_token(authority: str) -> AzureToken | None:
     """Return the personal access token for the Azure DevOps Server at *authority*, or ``None``.
 
     Entra tokens never apply to Server. ``AZURE_DEVOPS_EXT_PAT`` (also the Services PAT)
     goes only to a Server this machine lists in its own
     ``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS``, never to one only the Omnigent server named.
-    The deprecated ``OMNIGENT_AZURE_DEVOPS_SERVER_PAT`` is the last fallback, for any
-    configured Server host.
 
     :param authority: The Server's ``host[:port]``, e.g. ``"tfs.example.com"``.
     """
-    from omnigent.runner.azure_devops_client import AzureToken, _token_from_env
+    from omnigent.runner.azure_devops_client import _token_from_env
 
-    token = _token_from_env() if _listed_by_this_host(authority) else None
-    if token is not None:
-        return token
-    # @deprecated, remove in 0.27.0: ``az devops login`` replaces the Server-only PAT.
-    server_pat = os.environ.get(_SERVER_PAT_ENV, "").strip()
-    if not server_pat:
-        return None
-    _warn_server_pat_deprecated()
-    return AzureToken(server_pat, "pat")
+    return _token_from_env() if _listed_by_this_host(authority) else None
 
 
 def cli_login_token(repo: AzureRepo | None) -> AzureToken | None:

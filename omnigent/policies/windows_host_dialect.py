@@ -1,6 +1,7 @@
 """Which shell dialect a session's built-in OS shell (``sys_os_shell``) runs.
 
-Windows hosts run it in PowerShell (see ``omnigent.inner.windows_os_shell``), but the
+Windows hosts run it in PowerShell (see ``omnigent.inner.windows_os_shell``) and a watch
+(``sys_watch_set``) in cmd, which the PowerShell reading covers, but the
 policy server cannot see a host's platform. The server records, per session, whether
 the host advertised :data:`CAP_OS_SHELL_POWERSHELL` for a local OS environment; the
 shell policies then analyse ``sys_os_shell`` text as PowerShell. A session with no
@@ -17,7 +18,8 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 CAP_OS_SHELL_POWERSHELL = "fork_os_shell_powershell"
-OS_SHELL_TOOL = "sys_os_shell"
+# Built-in tools whose command runs in the host's own shell, not in bash everywhere.
+HOST_SHELL_TOOLS = frozenset({"sys_os_shell", "sys_watch_set", "mcp__omnigent__sys_watch_set"})
 _MAX_SESSIONS = 4096
 _sessions: dict[str, bool | Callable[[], bool]] = {}
 

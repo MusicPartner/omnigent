@@ -28,12 +28,6 @@ def _fallback_dirs(original: Any, module: Any) -> Any:
     return fork_harness_cli.wrap_cli_fallback_dirs(original, module)
 
 
-def _resolve_cli(original: Any, module: Any) -> Any:
-    from omnigent.onboarding import fork_harness_cli
-
-    return fork_harness_cli.wrap_resolve_cli_binary(original, module)
-
-
 def _run_isolated(original: Any, module: Any) -> Any:
     from omnigent.onboarding import fork_harness_cli
 
@@ -98,15 +92,8 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _PLATFORM,
         "_cli_fallback_dirs",
         _fallback_dirs,
-        "9bf1f46a9ec67663",
+        "31689aed107ad754",
         "probe the Windows install folders of vendor installers and npm",
-    ),
-    (
-        _PLATFORM,
-        "resolve_cli_binary",
-        _resolve_cli,
-        "335b84889416a431",
-        "resolve fallback-folder hits to the runnable .exe or .cmd on Windows",
     ),
     (
         _INSTALL,

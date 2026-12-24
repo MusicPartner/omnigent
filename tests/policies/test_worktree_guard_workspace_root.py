@@ -258,22 +258,6 @@ def test_patch_and_shell_writes_use_the_workspace(
     assert _verdict(_WINDOWS_ROOT, tool, **arguments) == expected
 
 
-def test_acp_string_raw_input_is_patch_text() -> None:
-    """An ACP agent that sends a bare patch string keeps it as ``input`` for the policies."""
-    from omnigent.inner.tool_event_wrappers import patch_text_call
-
-    params = {"toolCall": {"title": "apply_patch", "rawInput": "*** Begin Patch"}}
-    assert patch_text_call(params, ("apply_patch", {})) == (
-        "apply_patch",
-        {"input": "*** Begin Patch"},
-    )
-    assert patch_text_call(params, ("apply_patch", {"path": "a"})) == (
-        "apply_patch",
-        {"path": "a"},
-    )
-    assert patch_text_call({"toolCall": {"rawInput": ""}}, ("x", {})) == ("x", {})
-
-
 def test_only_ascii_letters_fold_case() -> None:
     """NTFS keeps a non-ASCII look-alike apart: the Kelvin sign is not ``k``."""
     root = "Q:\\work\\repo"

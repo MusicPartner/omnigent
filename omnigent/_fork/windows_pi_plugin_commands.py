@@ -1,4 +1,4 @@
-"""Pi on Windows: plugin commands as a generated extension, the executor's token helper."""
+"""Pi on Windows: plugin commands as a generated extension."""
 
 # ruff: noqa: ARG001
 
@@ -8,23 +8,9 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
-from omnigent._fork.patches import Patch, register, replaces_upstream
+from omnigent._fork.patches import Patch, register
 
 _MODULE = "omnigent.inner.pi_claude_plugins"
-_PI = "omnigent.inner.pi_executor"
-
-
-def _is_windows(original: Any, module: Any) -> bool:
-    from omnigent._platform import IS_WINDOWS
-
-    return IS_WINDOWS
-
-
-@replaces_upstream
-def _fetch_token(original: Any, module: Any) -> Any:
-    from omnigent.inner import windows_pi
-
-    return windows_pi.wrap_fetch_shell_command_token(module, original)
 
 
 def _read_plugin_bytes(original: Any, module: Any) -> Any:
@@ -103,25 +89,6 @@ register(
         _add_resources,
         "09ac853c157870cc",
         "register Claude plugin commands through a generated Pi extension",
-    )
-)
-register(
-    Patch(
-        _PI,
-        "IS_WINDOWS",
-        _is_windows,
-        None,
-        "expose the host platform flag the Pi Windows hooks read",
-        create=True,
-    )
-)
-register(
-    Patch(
-        _PI,
-        "_fetch_shell_command_token",
-        _fetch_token,
-        "e98061079c07106a",
-        "run the gateway auth helper without sh/killpg on Windows",
     )
 )
 register(

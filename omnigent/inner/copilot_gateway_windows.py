@@ -9,8 +9,9 @@ from typing import Any
 
 from omnigent._platform import IS_WINDOWS
 
+from .model_credential import static_printf_secret
 from .pi_windows_auth import run_auth_command_windows
-from .windows_static_key import env_var_name, static_key
+from .windows_static_key import env_var_name
 
 GATEWAY_UNSUPPORTED = (
     "Copilot through the Databricks AI Gateway is not supported on Windows; "
@@ -47,7 +48,7 @@ def wrap_mint_gateway_token(module: Any, original: Callable[..., Any]) -> Callab
             return await original(command, **kwargs)
         source = kwargs.get("source", module._DATABRICKS_TOKEN_SOURCE)
         fix = kwargs.get("fix", module._DATABRICKS_TOKEN_FIX)
-        token = static_key(command)
+        token = static_printf_secret(command)
         env_var = env_var_name(command)
         if env_var is not None:
             token = os.environ.get(env_var, "").strip()

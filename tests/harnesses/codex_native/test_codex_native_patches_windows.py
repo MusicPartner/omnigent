@@ -1,8 +1,7 @@
-"""Fork wrappers for codex-native entry points, Pi auth and the model catalog store."""
+"""Fork wrappers for codex-native entry points and the model catalog store."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -11,13 +10,11 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent.harnesses.codex_native import bridge, process_registry
-from omnigent.inner import pi_executor
 from omnigent.models import model_catalog_store
 
 _NAMES = (
     (bridge, "codex_mcp_config_overrides"),
     (process_registry, "reap_codex_native_processes_for_state_dir"),
-    (pi_executor, "_fetch_shell_command_token"),
 )
 
 
@@ -66,24 +63,3 @@ def test_write_catalog_persists_utf8_without_leftovers(
     stored = json.loads(target.read_text(encoding="utf-8"))
     assert stored["models"] == rows
     assert [p.name for p in target.parent.iterdir()] == [target.name]
-
-
-def test_pi_token_fetch_dispatches_on_platform_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    from omnigent.inner import windows_pi
-
-    async def _posix(command: str, *, timeout_s: float | None = None) -> str:
-        return "posix"
-
-    seen: list[tuple[str, float]] = []
-
-    async def _windows(command: str, *, timeout_s: float, **_: Any) -> str:
-        seen.append((command, timeout_s))
-        return "windows"
-
-    monkeypatch.setattr(windows_pi, "fetch_shell_command_token_windows", _windows)
-    wrapped = windows_pi.wrap_fetch_shell_command_token(pi_executor, _posix)
-    monkeypatch.setattr(pi_executor, "IS_WINDOWS", False)
-    assert asyncio.run(wrapped("cmd")) == "posix"
-    monkeypatch.setattr(pi_executor, "IS_WINDOWS", True)
-    assert asyncio.run(wrapped("cmd")) == "windows"
-    assert seen == [("cmd", pi_executor._GATEWAY_AUTH_TIMEOUT_S)]

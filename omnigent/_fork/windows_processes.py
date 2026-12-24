@@ -107,7 +107,6 @@ def _installed_shells(original: Any, module: Any) -> Any:
 _SESSION_FOLDERS = (
     "TEMP",
     "TMP",
-    "PROGRAMDATA",
     "PROGRAMFILES",
     "PROGRAMFILES(X86)",
     "PROGRAMW6432",

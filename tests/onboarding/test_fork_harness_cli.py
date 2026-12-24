@@ -196,27 +196,6 @@ def test_fallback_dirs_add_windows_folders_only_on_windows(monkeypatch, tmp_path
     assert tmp_path / "Roaming" / "npm" not in _platform._cli_fallback_dirs()
 
 
-def test_resolve_prefers_runnable_extension_over_npm_shim(monkeypatch, tmp_path):
-    npm = tmp_path / "npm"
-    npm.mkdir()
-    (npm / "codex").write_text("#!/bin/sh\n")
-    (npm / "codex.cmd").write_text("@echo off\n")
-    _set_windows(monkeypatch, True)
-    monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
-    monkeypatch.setattr(_platform, "_cli_fallback_dirs", lambda: (npm,))
-    resolved = _platform.resolve_cli_binary("codex", which=lambda name: None)
-    assert resolved is not None and Path(resolved).name == "codex.cmd"
-
-
-def test_resolve_finds_exe_that_the_bare_name_misses(monkeypatch, tmp_path):
-    (tmp_path / "claude.exe").write_text("")
-    _set_windows(monkeypatch, True)
-    monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
-    monkeypatch.setattr(_platform, "_cli_fallback_dirs", lambda: (tmp_path,))
-    resolved = _platform.resolve_cli_binary("claude", which=lambda name: None)
-    assert resolved is not None and Path(resolved).name == "claude.exe"
-
-
 # --- probe timeout ----------------------------------------------------------
 
 

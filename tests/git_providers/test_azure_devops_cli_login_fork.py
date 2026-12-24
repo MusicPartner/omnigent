@@ -16,11 +16,10 @@ from omnigent._fork import patches
 from omnigent.git_providers import reset_for_tests
 from omnigent.git_providers.azure_devops import AzureRepo
 from omnigent.git_providers.azure_devops_server_config import STAMP_ENV_VAR
-from omnigent.runner import azure_devops_cli_login, azure_devops_client
+from omnigent.runner import azure_devops_client
 from omnigent.runner.azure_devops_cli_login import (
     normalize_url_for_key,
     organization_url,
-    resolve_server_token,
 )
 from omnigent.runner.azure_devops_client import AzureToken
 from omnigent.runner.git_providers import azure_devops as provider
@@ -66,8 +65,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeKeyring]:
     monkeypatch.setenv("OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS", "devops.example.com/tfs")
     monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
     monkeypatch.delenv(STAMP_ENV_VAR, raising=False)
-    for name in ("AZURE_DEVOPS_EXT_PAT", "OMNIGENT_AZURE_DEVOPS_SERVER_PAT"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("AZURE_DEVOPS_EXT_PAT", raising=False)
     # Never read a token file or run az on the test machine.
     monkeypatch.setattr(azure_devops_client, "_token_from_file", lambda: None)
     monkeypatch.setattr(azure_devops_client, "_cached_az_token", lambda: None)
@@ -171,20 +169,3 @@ def test_a_failing_backend_falls_through_and_the_value_stays_out_of_logs(
     assert token == AzureToken("stored-secret-value", "pat")
     assert "stored-secret-value" not in repr(token)
     assert "stored-secret-value" not in caplog.text
-
-
-def test_the_server_only_pat_is_a_deprecated_last_fallback(
-    store: FakeKeyring, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    azure_devops_cli_login._warn_server_pat_deprecated.cache_clear()
-    monkeypatch.setenv("OMNIGENT_AZURE_DEVOPS_SERVER_PAT", "server-secret")
-    with caplog.at_level(logging.WARNING):
-        assert resolve_server_token("stamped.example.com") == AzureToken("server-secret", "pat")
-        assert resolve_server_token("stamped.example.com") == AzureToken("server-secret", "pat")
-    warnings = [r for r in caplog.records if "OMNIGENT_AZURE_DEVOPS_SERVER_PAT" in r.message]
-    assert len(warnings) == 1
-    assert "az devops login" in warnings[0].message
-    assert "server-secret" not in caplog.text
-    # A stored az devops login PAT wins over it.
-    store.set_password("azdevops-cli:https://stamped.example.com/coll", USERNAME, "coll-pat")
-    assert provider._token(STAMPED_REPO) == AzureToken("coll-pat", "pat")
