@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from omnigent.harnesses.claude_native import bridge, windows_hooks
+from omnigent.harnesses.claude_native import bridge, message_display_hook, windows_hooks
 from omnigent.native import native_cost_popup
 from omnigent.native.shell import shell_join
 
@@ -145,13 +145,7 @@ def test_windows_generated_hooks_keep_literal_args_and_canonical_options(
     assert settings["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"] == 86400
     assert len(settings["hooks"]["UserPromptSubmit"]) == 3
     message = settings["hooks"]["MessageDisplay"][0]["hooks"][0]
-    assert message["args"][:5] == [
-        "-X",
-        "utf8",
-        "-I",
-        "-m",
-        "omnigent.harnesses.claude_native.message_display_hook",
-    ]
+    assert message["args"][:4] == ["-X", "utf8", "-I", message_display_hook.__file__]
     assert "args" not in settings["statusLine"]
 
 
@@ -192,16 +186,24 @@ def test_stderr_transport_appends_without_changing_stdio_or_exit(
     )
 
 
-def test_direct_message_hook_keeps_utf8_stdin(tmp_path: Path) -> None:
-    parts = [
-        sys.executable,
-        "-I",
-        "-m",
-        "omnigent.harnesses.claude_native.message_display_hook",
-        "--bridge-dir",
-        str(tmp_path),
-    ]
-    settings = windows_hooks.command_hook(parts)
+@pytest.mark.parametrize("client", ["installed", "in another folder"])
+def test_direct_message_hook_keeps_utf8_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str
+) -> None:
+    monkeypatch.setattr(bridge, "IS_WINDOWS", True)
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
+    monkeypatch.setattr(bridge, "_TRUSTED_PARENT", tmp_path)
+    if client == "in another folder":
+        # Alone there, with a space in the path: it needs nothing from the package.
+        script = tmp_path / "client \u00c5 2" / "message_display_hook.py"
+        script.parent.mkdir()
+        shutil.copyfile(message_display_hook.__file__, script)
+        (script.parent / "json.py").write_text("raise SystemExit(3)", encoding="utf-8")
+        monkeypatch.setattr(windows_hooks, "_MESSAGE_DISPLAY_SCRIPT", script)
+    tmp_path = tmp_path / "bridge space"
+    tmp_path.mkdir()
+    hooks = bridge.build_hook_settings(tmp_path, python_executable=sys.executable)["hooks"]
+    settings = hooks["MessageDisplay"][0]["hooks"][0]
     delta = 'literal \u00c5 \u65e5 "quoted" ; %PATH%'
     payload = json.dumps({"message_id": "message", "delta": delta}, ensure_ascii=False)
     result = subprocess.run(

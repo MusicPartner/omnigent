@@ -32,7 +32,9 @@ _STATUS_LINE_PREFIX = "p=$(cat); printf '%s' \"$p\" > "
 _STATUS_LINE_CHAIN = "; printf '%s' \"$p\" | (\n"
 _STATUS_LINE_CHAIN_END = "\n)"
 _MESSAGE_DISPLAY_PREFIX = "p=$(cat | tr -d"
-_MESSAGE_DISPLAY_MODULE = "omnigent.harnesses.claude_native.message_display_hook"
+# Claude waits for this hook at every text chunk. Run as a file it needs the standard
+# library only; ``-m`` would import the omnigent package first.
+_MESSAGE_DISPLAY_SCRIPT = Path(__file__).with_name("message_display_hook.py")
 # The managed-memory permission hook is a curl call to this relay path with no Python form.
 _MEMORY_PERMISSION_MODULE = "omnigent.harnesses.claude_native.memory_permission_hook"
 # POSIX-shell constructs that have no Windows transport.
@@ -189,7 +191,7 @@ def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) 
     command = _strip_posix_guards(command)
     extras = {key: value for key, value in entry.items() if key not in ("type", "command")}
     if command.startswith(_MESSAGE_DISPLAY_PREFIX):
-        parts = [python, "-I", "-m", _MESSAGE_DISPLAY_MODULE, "--bridge-dir", str(bridge_dir)]
+        parts = [python, "-I", str(_MESSAGE_DISPLAY_SCRIPT), "--bridge-dir", str(bridge_dir)]
         return {**command_hook(parts), **extras}
     if _MEMORY_PERMISSION_RELAY_PATH in command:
         parts = [python, "-I", "-m", _MEMORY_PERMISSION_MODULE, "--bridge-dir", str(bridge_dir)]
