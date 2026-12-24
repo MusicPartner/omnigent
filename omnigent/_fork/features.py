@@ -362,6 +362,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         paths=(
             "omnigent/_fork/loop_guard_polling.py",
             "omnigent/_fork/pii_categories.py",
+            "omnigent/_fork/policy_project.py",
             "omnigent/_fork/push_target.py",
             "omnigent/policies/session_workspace.py",
             "omnigent/policies/shell_heredoc.py",

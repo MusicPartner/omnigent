@@ -26,6 +26,7 @@ from typing import Any, TypeVar
 
 import cachetools
 
+from omnigent._fork.policy_project import project_ref as _project_ref
 from omnigent.db.workspace_cache import WorkspaceScopedCache
 from omnigent.entities import Conversation
 from omnigent.entities import Policy as StoredPolicy
@@ -1026,30 +1027,8 @@ def build_policy_engine(
         conversation_store=conversation_store,
         root_conversation_id=root_conversation_id,
         llm_client=llm_client,
-        project=_project_ref(conversation_store, conv),
+        project=_project_ref(conversation_store, conv, all_policy_specs),
     )
-
-
-def _project_ref(
-    conversation_store: ConversationStore, conv: Conversation | None
-) -> dict[str, str] | None:
-    """The conversation's project as ``{"id", "name"}`` for the policy context.
-
-    :param conversation_store: The store; one without project lookup yields ``None``.
-    :param conv: The conversation row, or ``None``.
-    """
-    if conv is None or not conv.project_id:
-        return None
-    lookup = getattr(conversation_store, "get_project_ref", None)
-    if lookup is None:
-        return None
-    try:
-        ref = lookup(conv.id)
-    except Exception:
-        # A project lookup must never break policy evaluation.
-        _logger.warning("project lookup for policy context failed", exc_info=True)
-        return None
-    return ref if isinstance(ref, dict) else None
 
 
 def _resolve_server_llm_connection(
