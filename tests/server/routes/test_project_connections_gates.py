@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 
 from omnigent.db.utils import builtin_agent_id
+from omnigent.native.bridge_labels import CODEX_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
@@ -213,6 +214,25 @@ async def test_clients_cannot_set_the_routing_labels(
         )
     assert seeded.status_code == 400 and "server-owned" in seeded.text
     assert patched.status_code == 400 and "server-owned" in patched.text
+
+
+async def test_a_native_clear_successor_takes_its_routing_from_the_project(
+    make_client: Callable[[str, bool], httpx.AsyncClient],
+) -> None:
+    """``/clear`` copies every label of the old session, the server-owned ones included."""
+    copied = {
+        ROUTING_LABEL: "claude",
+        MANAGED_CONNECTION_LABEL_KEY: "old",
+        CODEX_NATIVE_BRIDGE_ID_LABEL_KEY: "b1",
+    }
+    async with make_client("project_connections", False) as client:
+        successor = await client.post(
+            "/v1/sessions", json={"agent_id": AGENT_ID, "labels": copied}
+        )
+    assert successor.status_code == 201, successor.text
+    labels = successor.json()["labels"]
+    assert labels[CODEX_NATIVE_BRIDGE_ID_LABEL_KEY] == "b1"
+    assert not {ROUTING_LABEL, MANAGED_CONNECTION_LABEL_KEY} & labels.keys()
 
 
 async def test_patch_with_the_feature_off_keeps_stored_connections(

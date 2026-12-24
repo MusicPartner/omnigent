@@ -258,8 +258,18 @@ def wrap_reject_server_reserved_label_seed(original: Any, _module: Any) -> Any:
     """Clients cannot set the routing labels: the server writes them at creation."""
 
     @functools.wraps(original)
-    def reject(labels: dict[str, str] | None, *args: Any, **kwargs: Any) -> None:
-        original(labels, *args, **kwargs)
+    def reject(labels: dict[str, str] | None, *, at_creation: bool = False) -> None:
+        from omnigent.native.bridge_labels import (
+            CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
+            CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
+        )
+
+        original(labels, at_creation=at_creation)
+        bridges = {CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY, CODEX_NATIVE_BRIDGE_ID_LABEL_KEY}
+        if at_creation and labels and not bridges.isdisjoint(labels):
+            # A native /clear copies its predecessor's labels; the project sets these anew.
+            for key in ROUTING_LABEL_KEYS:
+                labels.pop(key, None)
         _refuse_routing_labels(labels)
 
     return reject
