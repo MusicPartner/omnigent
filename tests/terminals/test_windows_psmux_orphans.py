@@ -253,6 +253,35 @@ async def test_windows_psmux_sweep_reaps_crashed_owner_and_spares_foreign(
 
 
 @pytest.mark.parametrize(
+    ("list_panes", "exists"),
+    [
+        ((1, b"psmux: no server running on C:/t/psmux.sock"), False),
+        ((1, b"psmux: connection timed out"), None),
+        ((0, b""), None),
+    ],
+)
+def test_silent_has_session_failure_is_settled_by_list_panes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    list_panes: tuple[int, bytes],
+    exists: bool | None,
+) -> None:
+    """psmux's has-session exits 1 without a reason, for a dead and for a busy server."""
+    import omnigent.cli  # noqa: F401  (installs the fork patches)
+
+    instance, _ = _backend(monkeypatch).create("shell", "s1", _spec(tmp_path))
+    monkeypatch.setattr(terminal_mod, "IS_WINDOWS", True)
+
+    def run(cmd: list[str], **_: Any) -> SimpleNamespace:
+        returncode, stderr = (1, b"") if "has-session" in cmd else list_panes
+        return SimpleNamespace(returncode=returncode, stdout=b"", stderr=stderr)
+
+    monkeypatch.setattr(terminal_mod.subprocess, "run", run)
+
+    assert instance._tmux_session_exists_sync() is exists
+
+
+@pytest.mark.parametrize(
     ("detail", "gone"),
     [
         ("psmux: no server running on session 'omnigent-claude-main-1'", True),

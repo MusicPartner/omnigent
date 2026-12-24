@@ -256,6 +256,18 @@ class PsmuxTerminalInstance(TerminalInstance):
         del fields
         return False
 
+    def _tmux_session_exists_sync(self) -> bool | None:
+        """Ask ``list-panes`` too: psmux's ``has-session`` fails without saying why."""
+        exists = super()._tmux_session_exists_sync()
+        if exists is None:
+            try:
+                self._tmux_output_sync("list-panes", "-t", self.tmux_target)
+            except terminal_module._TmuxTargetGoneError:
+                return False
+            except RuntimeError:
+                return None
+        return exists
+
     async def close(self) -> None:
         """Kill the server even after ``running`` dropped; the socket is never a file."""
         if not self.running:
