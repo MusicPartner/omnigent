@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 INSTALLER = Path(__file__).resolve().parents[2] / "scripts" / "install_oss.ps1"
+pytestmark = pytest.mark.windows_only
 PWSH = shutil.which("pwsh") or shutil.which("powershell")
 _STRIP_ENV = ("DATABRICKS_TOKEN", "ANTHROPIC_API_KEY", "CODEX", "CLAUDE_CODE")
 

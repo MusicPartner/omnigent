@@ -57,6 +57,7 @@ def test_windows_shells_prefer_native_and_skip_wsl_bash(
     assert default() == "powershell"
 
 
+@pytest.mark.windows_only
 def test_windows_shells_offer_git_bash_last(
     windows: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

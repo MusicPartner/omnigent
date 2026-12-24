@@ -18,7 +18,10 @@ from tests.scripts.test_install_windows_bundle_ps1 import PWSH, run_ps
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "scripts" / "install_windows_bundle.ps1"
 STATE_SCRIPT = ROOT / "scripts" / "windows_bundle_state.ps1"
-pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell is not available")
+pytestmark = [
+    pytest.mark.windows_only,
+    pytest.mark.skipif(PWSH is None, reason="PowerShell is not available"),
+]
 
 
 def _run_installer(

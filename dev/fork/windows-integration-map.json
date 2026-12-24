@@ -173,7 +173,7 @@
       "ownership": "CI selection and tests own collection/execution evidence; skipped cases remain explicit",
       "shared_caller": ["scripts/windows_safe_pytest.ps1", ".github/workflows/fork-release-ci.yml"],
       "windows_leaf": null,
-      "test_support": [".github/scripts/ci/release-test-groups.test.mjs", "tests/scripts/test_fork_release_tooling.py", "tests/scripts/test_windows_contracts.py"],
+      "test_support": ["tests/scripts/test_fork_release_tooling.py", "tests/scripts/test_windows_contracts.py"],
       "status": "local",
       "disposition": "REVIEW"
     },

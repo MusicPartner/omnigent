@@ -14,7 +14,10 @@ from tests.scripts.test_install_windows_bundle_ps1 import run_ps
 
 STATE_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "windows_bundle_state.ps1"
 PWSH = shutil.which("pwsh") or shutil.which("powershell")
-pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell is not available")
+pytestmark = [
+    pytest.mark.windows_only,
+    pytest.mark.skipif(PWSH is None, reason="PowerShell is not available"),
+]
 
 
 def run_state(snippet: str, tmp_path: Path, **extra_env: str) -> object:
