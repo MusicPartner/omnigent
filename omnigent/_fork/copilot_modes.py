@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import logging
 import os
@@ -134,6 +133,8 @@ def guard_hook(
         return _deny("Denied via approval UI")
 
     async def guarded(hook_input: Any, invocation: Any) -> dict[str, str] | None:
+        import asyncio
+
         try:
             async with asyncio.timeout(acp_copilot_policy_hook.GATE_REVIEW_SECONDS):
                 return await decide(hook_input, invocation)

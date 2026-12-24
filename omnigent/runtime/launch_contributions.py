@@ -11,12 +11,12 @@ The runtime also owns each session's labels and prepared route (:class:`SessionL
 session's route at init, and every composition for that session sees it. A turn that
 arrives before the init has it waits in :func:`session_route_ready` for the same fetch.
 
-Standard library only at import, so topic modules import it cheaply.
+Standard library only at import, and ``asyncio`` only on use: every hook process imports the
+topic modules, and it adds about 40 ms to each on Windows.
 """
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import functools
 import os
@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING, Any
 from omnigent.model_routes import PreparedRoute, RouteRequest, route_sources, sign_in_adapter
 
 if TYPE_CHECKING:
+    import asyncio
+
     from omnigent.spec.types import AgentSpec
 
 
@@ -159,6 +161,8 @@ async def _fetch_route(state: SessionLaunchState, request: RouteRequest) -> None
 def _preparing(
     state: SessionLaunchState, session_id: str, harness: str | None
 ) -> asyncio.Task[None]:
+    import asyncio
+
     if state.preparing is None:
         request = route_request(session_id, harness, state.labels)
         state.preparing = asyncio.create_task(_fetch_route(state, request))
@@ -175,6 +179,8 @@ async def prepare_session(session_id: str, harness: str | None) -> None:
     :param session_id: The session being initialized.
     :param harness: Its canonical harness, or ``None`` when the caller does not know it.
     """
+    import asyncio
+
     state = _sessions.get(session_id)
     if state is None:
         return
@@ -191,6 +197,8 @@ async def session_route_ready(session_id: str, harness: str | None) -> None:
     for the init's fetch, or starts it for both; a session without a connection
     gets no answer from any source and does not wait.
     """
+    import asyncio
+
     state = _sessions.get(session_id)
     if state is None:
         return

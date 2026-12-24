@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import contextvars
 import dataclasses
@@ -27,6 +26,8 @@ from omnigent.runtime.tool_events import (
 )
 
 if TYPE_CHECKING:
+    import asyncio
+
     from fastapi import Request
 
     from omnigent.entities import Conversation
@@ -503,6 +504,8 @@ _gate_started: contextvars.ContextVar[float] = contextvars.ContextVar("unattende
 def _start_gate_clock(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     def lock(*args: Any, **kwargs: Any) -> Any:
+        import asyncio
+
         # Outside a running loop nobody waits at the gate, so there is nothing to time.
         with contextlib.suppress(RuntimeError):
             _gate_started.set(asyncio.get_running_loop().time())
@@ -533,6 +536,8 @@ _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
 
 async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool:
     """Wait until everybody has been gone for the limit; ``False`` if the card closed first."""
+    import asyncio
+
     from sqlalchemy.exc import SQLAlchemyError
 
     now = asyncio.get_running_loop().time
@@ -549,6 +554,8 @@ async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool
 
 
 async def _expire_when_unwatched(session_id: str, limit: asyncio.Timeout) -> None:
+    import asyncio
+
     # The hold cancels this task once its card closed.
     await _until_unwatched(session_id, lambda: True)
     limit.reschedule(asyncio.get_running_loop().time())
@@ -566,6 +573,7 @@ def end_unwatched_card(
     runner_router: RunnerRouter | None,
 ) -> None:
     """End an MCP call's card, which the runner waits for, once nobody who may answer watches."""
+    import asyncio
 
     async def end() -> None:
         from omnigent.runtime import pending_elicitations
@@ -594,6 +602,8 @@ def end_unwatched_card(
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
+        import asyncio
+
         from omnigent.errors import ElicitationDeclinedError
         from omnigent.server.feature_flags import FeatureFlags
         from omnigent.spec.types import Phase

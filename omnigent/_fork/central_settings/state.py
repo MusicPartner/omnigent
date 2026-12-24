@@ -8,7 +8,6 @@ server stamped into its environment at launch.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -199,6 +198,8 @@ class CentralSettings:
 
         The store queries only when its cache time has passed or a setting was saved.
         """
+        import asyncio
+
         if self._store is not None:
             await asyncio.to_thread(self._store.read_all)
 

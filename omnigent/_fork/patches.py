@@ -107,7 +107,7 @@ def register(patch: Patch) -> Patch:
     with _registry_lock:
         position = len(PATCHES)
         for index, existing in enumerate(PATCHES):
-            if existing.key != patch.key:
+            if existing.attr != patch.attr or existing.module != patch.module:
                 continue
             if existing.layer < patch.layer:
                 position = index + 1

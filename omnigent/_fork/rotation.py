@@ -1,6 +1,5 @@
 """Retire a runner that finished its turn on a superseded connection key."""
 
-import asyncio
 from functools import wraps
 from typing import Any
 
@@ -10,6 +9,8 @@ from omnigent._fork.patches import Patch, register
 def _rotate_before_dispatch(original: Any, module: Any) -> Any:
     @wraps(original)
     async def wake(*, session_id, conv, app_state, conversation_store, **kwargs):
+        import asyncio
+
         from omnigent.server.connection_session_sweep import STALE_RUNNER_LABEL, _end_runner
 
         if await original(

@@ -5,7 +5,6 @@ Never on the server, which has neither the folder nor its Git configuration.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import os
 import re
@@ -94,6 +93,8 @@ def _native(original: Any, _module: Any) -> Any:
 def _sdk(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     async def evaluate(self: Any, phase: str, data: dict[str, Any]) -> Any:
+        import asyncio
+
         if phase == "PHASE_TOOL_CALL" and "_hook_cwd" in data:
             data = data.copy()
             cwd = data.pop("_hook_cwd")

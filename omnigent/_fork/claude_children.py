@@ -6,7 +6,6 @@ at no cost. Without that zero the server would price them and count the spend tw
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import json
 import logging
@@ -79,6 +78,8 @@ async def observe_child(
     entry: SubagentEntry, result: TranscriptReadResult, transcript_path: Path
 ) -> SubagentEntry:
     """*entry* with the child's effort and usage, reread only after a new assistant record."""
+    import asyncio
+
     if result.latest_model is None:
         return entry
     effort, usage = await asyncio.to_thread(_read_child, transcript_path)
