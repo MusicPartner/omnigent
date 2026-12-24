@@ -85,6 +85,36 @@ async def test_send_user_image_as_inline_attachment(
         assert received == [("sdk-session-1", image), ("sdk-session-1", None)]
 
 
+async def test_attached_files_reach_the_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="done")]])
+    message = _user("")
+    message["content"] = [
+        {"type": "input_text", "text": "Read these."},
+        {"type": "input_file", "filename": "a.csv", "file_data": "data:text/csv;base64,YSxi"},
+        {
+            "type": "input_file",
+            "filename": "b.pdf",
+            "file_data": "data:application/pdf;base64,QQ==",
+        },
+    ]
+    expected = (
+        "Read these.\n--- attached file: a.csv ---\na,b\n--- end of a.csv ---\n"
+        "[attached file: b.pdf]"
+    )
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([message], [], "")]
+        recreate = ExecutorConfig(extra={"reasoning_effort": "high"})
+        history = [message, {"role": "assistant", "content": "done"}, _user("next")]
+        _ = [event async for event in executor.run_turn(history, [], "", recreate)]
+    finally:
+        await executor.close()
+
+    first, replayed = state["sent"]
+    assert first == expected
+    assert f"user: {expected}\nassistant: done\nuser: next" in replayed
+
+
 @pytest.mark.parametrize("action", ["accept", "decline", "cancel"])
 async def test_parallel_permissions_only_resolve_the_answered_call(
     monkeypatch: pytest.MonkeyPatch, action: str

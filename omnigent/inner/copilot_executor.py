@@ -794,6 +794,7 @@ class CopilotExecutor(Executor):
             yield ExecutorError(message=f"Failed to start copilot-sdk session: {exc}")
             return
 
+        messages = copilot_sdk_session.with_file_text(messages)
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
         attachments = copilot_sdk_session.image_attachments(messages, cold=is_first_turn)
         if not prompt and not attachments:

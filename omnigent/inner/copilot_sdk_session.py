@@ -444,6 +444,23 @@ def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[s
     return {"providers": [named], "models": models, "default_provider": _BYOK_PROVIDER_NAME}
 
 
+def with_file_text(messages: list[Message]) -> list[Message]:
+    """Put attached files into the message text, as the ACP path does; images stay as they are."""
+    from omnigent.inner.acp_executor import AcpExecutor
+
+    folded: list[Message] = []
+    for message in messages:
+        parts = message.get("content")
+        if isinstance(parts, list) and any(
+            isinstance(part, dict) and part.get("type") == "input_file" for part in parts
+        ):
+            text = {"type": "input_text", "text": AcpExecutor._text_from_blocks(parts)}
+            images = [p for p in parts if isinstance(p, dict) and p.get("type") == "input_image"]
+            message = {**message, "content": [text, *images]}
+        folded.append(message)
+    return folded
+
+
 def image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment]:
     """Attach user images from the same turns the prompt is replaying."""
     from omnigent.llms.adapters._content import parse_data_uri
