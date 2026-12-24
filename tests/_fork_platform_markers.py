@@ -5558,7 +5558,7 @@ MARKER_ENTRIES = (
     ),
     MarkerEntry(
         "tests/stores/test_project_store.py::test_delete_factory_project_keeps_default_sql",
-        "posix_only",
+        "skip",
         "the fork unfiles a deleted project's conversations first "
         "(tests/stores/test_fork_project_delete_unfiles.py)",
     ),
