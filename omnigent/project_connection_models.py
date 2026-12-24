@@ -38,11 +38,6 @@ class _NoModels(list[dict[str, Any]]):
     """No picker rows, because an enforced connection offers none."""
 
 
-def no_models_reason(options: Sequence[Mapping[str, Any]]) -> str | None:
-    """Why a project's connection left the picker empty, or ``None``."""
-    return NO_CONNECTION_MODELS if isinstance(options, _NoModels) else None
-
-
 def declared_models(connection: ProjectConnection) -> list[str]:
     """The model ids a connection lists, default first, without duplicates.
 
@@ -254,3 +249,23 @@ async def narrow_model_options_for_project(
         )
 
     return await asyncio.to_thread(narrowed)
+
+
+async def snapshot_model_options(
+    request: Request | None,
+    conv: Conversation,
+    viewer_id: str | None,
+    harness: str | None,
+    options: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], str | None]:
+    """A session's picker rows, and why its project's connection left none.
+
+    Takes what :func:`narrow_model_options_for_project` takes.
+
+    :param request: The incoming request; without one the rows stay as they are.
+    :returns: The rows, and the reason they are empty or ``None``.
+    """
+    if request is None:
+        return options, None
+    rows = await narrow_model_options_for_project(request, conv, viewer_id, harness, options)
+    return rows, NO_CONNECTION_MODELS if isinstance(rows, _NoModels) else None
