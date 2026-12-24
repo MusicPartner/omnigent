@@ -1,13 +1,74 @@
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 from types import SimpleNamespace
 
 import pytest
 
+from omnigent.harness_availability import HARNESS_BINARY_MISSING
 from omnigent.onboarding import copilot_auth
 from omnigent.onboarding import fork_copilot_install as install
+
+# SDK 2's cache contract, for hosts without the SDK: the runtime command and the
+# readiness lookup run against these files. ``installed`` checks it against the SDK.
+_STAND_IN_CACHE = """
+import os, shutil, sys
+from pathlib import Path
+
+EXE = ".exe" if sys.platform == "win32" else ""
+
+def get_runtime_platform():
+    return "stand-in"
+
+def get_cli_binary_name():
+    return "copilot" + EXE
+
+def _bundle():
+    return Path(os.environ["COPILOT_CLI_EXTRACT_DIR"], "prebuilds", get_runtime_platform())
+
+def get_cached_cli_path():
+    names = [get_cli_binary_name(), "copilot-runtime" + EXE, "runtime.node"]
+    paths = [_bundle() / name for name in [*names, ".hostless-runtime-assets-v2"]]
+    complete = all(path.is_file() and path.stat().st_size for path in paths)
+    return str(paths[0]) if complete else None
+
+def download_cli():
+    shutil.copyfile(_bundle() / ("copilot-runtime" + EXE), _bundle() / get_cli_binary_name())
+"""
+
+
+@pytest.mark.parametrize("sdk", ["stand-in", "installed"])
+def test_cached_runtime_without_its_alias_is_missing_until_installed(monkeypatch, tmp_path, sdk):
+    if sdk == "installed":
+        cache = pytest.importorskip("copilot._cli_download")
+    else:
+        package = tmp_path / "sdk" / "copilot"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "_cli_download.py").write_text(_STAND_IN_CACHE, encoding="utf-8")
+        monkeypatch.setenv("PYTHONPATH", str(package.parent))
+        spec = importlib.util.spec_from_file_location(
+            "copilot._cli_download", package / "_cli_download.py"
+        )
+        cache = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cache)
+        monkeypatch.setitem(sys.modules, "copilot._cli_download", cache)
+    monkeypatch.setenv("COPILOT_CLI_EXTRACT_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("COPILOT_SKIP_CLI_DOWNLOAD", "1")
+    monkeypatch.setattr(install, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(install, "copilot_legacy_sdk_installed", lambda: False)
+    bundle = tmp_path / "cache" / "prebuilds" / cache.get_runtime_platform()
+    bundle.mkdir(parents=True)
+    wrapper = "copilot-runtime.exe" if sys.platform == "win32" else "copilot-runtime"
+    for name in (wrapper, "runtime.node", ".hostless-runtime-assets-v2"):
+        (bundle / name).write_bytes(b"example")
+
+    assert install.fork_readiness({"copilot": True}) == {"copilot": HARNESS_BINARY_MISSING}
+    assert install.install_copilot_sdk_for_host().installed
+    assert install.fork_readiness({"copilot": True}) == {"copilot": True}
+    assert (bundle / cache.get_cli_binary_name()).read_bytes() == b"example"
 
 
 @pytest.mark.parametrize("case", ["cold", "warm", "offline-package", "offline-runtime"])
@@ -46,8 +107,6 @@ def test_explicit_sdk_install(monkeypatch, case):
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: present)
     monkeypatch.setattr(install, "copilot_install_command", lambda: package)
     monkeypatch.setattr(subprocess, "run", run)
-
-    from omnigent.harness_availability import HARNESS_BINARY_MISSING
 
     monkeypatch.setitem(
         sys.modules,
