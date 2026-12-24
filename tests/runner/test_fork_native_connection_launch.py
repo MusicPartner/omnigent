@@ -70,7 +70,8 @@ KEY_MISSING = {"problem": "connection_key_missing", "enforced": True}
 
 UNREACHABLE = (
     "The project's managed connection cannot be used: the server is unreachable (ConnectError). "
-    "The project enforces it, so the session was not started on another credential."
+    "Check this host's connection to the server, then start the session again. "
+    "The session was not started on another credential."
 )
 NOT_FETCHED = "The project's managed connection was not fetched for this session; start it again."
 NO_SERVER = "The project's managed connection cannot be used: the runner has no server URL."
