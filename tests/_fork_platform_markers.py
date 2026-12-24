@@ -6576,3 +6576,39 @@ def _openapi_drift_test_ignores_fork_places(
         dump, "generate_spec", lambda: without_fork_openapi_places(generate(), upstream)
     )
     monkeypatch.setattr(request.module, "_load_dump_openapi_module", lambda: dump)
+
+
+# The refusal of a gated native harness names the Windows gate, not a vendor installer
+# (tests/onboarding/test_native_psmux_readiness.py covers both platforms).
+_GATED_HINT = (
+    "asserts the install or sign-in hint of a native harness that Windows refuses by design; "
+    "the fork's hint says so instead"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(f"tests/{name}", "posix_only", _GATED_HINT)
+        for name in (
+            "onboarding/test_harness_install.py::"
+            "test_setup_hint_for_native_cursor_points_at_vendor_installer",
+            "onboarding/test_harness_install.py::"
+            "test_setup_hint_for_native_kiro_points_at_vendor_installer",
+            *(
+                "onboarding/test_harness_install.py::"
+                f"test_harness_setup_hint_antigravity_surfaces_sign_in[{spelling}]"
+                for spelling in (
+                    "antigravity-native",
+                    "native-antigravity",
+                    "agy-native",
+                    "native-agy",
+                )
+            ),
+            "host/test_connect.py::"
+            "test_handle_launch_native_cursor_message_points_at_cursor_installer",
+            "harnesses/antigravity_native/test_antigravity_native_credentials.py::"
+            "test_host_setup_hint_preserves_saved_credential_error",
+            "harnesses/antigravity_native/test_antigravity_native_credentials.py::"
+            "test_host_setup_hint_falls_back_for_unexpected_credential_error",
+        )
+    ),
+)
