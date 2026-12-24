@@ -33,8 +33,8 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
-from omnigent._fork import project_connection_fork
 from omnigent._fork.project_connection_create import bind_upload_connection
+from omnigent._fork.project_connection_fork import connect_fork
 from omnigent._fork.project_connection_move import move_session, refuse_unrouted_move
 from omnigent.codex_approval_modes import (
     CODEX_NATIVE_PERMISSION_VALUES,
@@ -6797,28 +6797,21 @@ def register_core_routes(
             await _check_requested_host_id(request, body.host_id, user_id)
 
         # The fork takes the project's connection for its own harness, not its source's.
-        connection = await project_connection_fork.fork_connection(
+        dropped_label_keys, override_launch_args, launch_args_set = await connect_fork(
             request=request,
             project_store=project_store,
             project_id=fork_project_id,
             user_id=user_id,
-            source_labels=source.labels,
+            source=source,
             switching_agent=switching_agent,
             base_agent=base_agent,
             agent_cache=agent_cache,
-            harness=project_connection_fork.fork_harness(
-                continuation_harness, source.harness_override, copy_model_settings
-            ),
-            launch_args=(
-                override_launch_args
-                if launch_args_set
-                else (None if switching_agent else source.terminal_launch_args)
-            ),
+            continuation_harness=continuation_harness,
+            copy_model_settings=copy_model_settings,
+            launch_args=(override_launch_args, launch_args_set),
+            dropped_label_keys=dropped_label_keys,
+            extra_labels=extra_labels,
         )
-        dropped_label_keys |= connection.dropped_label_keys
-        extra_labels.update(connection.labels or {})
-        if connection.launch_args is not None:
-            override_launch_args, launch_args_set = connection.launch_args, True
 
         if validate_only:
             return None
