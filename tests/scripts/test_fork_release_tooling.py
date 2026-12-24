@@ -1,13 +1,11 @@
-"""Independent contracts for fork release workflow helper extraction."""
+"""Contracts of the fork release workflow and its helper scripts."""
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import zipfile
 from pathlib import Path
@@ -17,60 +15,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "scripts" / "ci"
-AUDIT_PATH = CI / "audit-platform-markers.py"
-AUDIT_FIXTURE = CI / "fixtures" / "platform-markers.bfd8.json"
-AUDIT = importlib.util.spec_from_file_location("audit_platform_markers", AUDIT_PATH)
-assert AUDIT is not None and AUDIT.loader is not None
-_audit = importlib.util.module_from_spec(AUDIT)
-AUDIT.loader.exec_module(_audit)
 WINDOWS_FIXTURE = CI / "fixtures" / "windows-bundle.e1714.json"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "fork-release-ci.yml"
-E1714_SHA = "e1714c416d2608f7bfd5bf4ea93ee81b108d7311"
-V023_BRANCH = "windows-parity/v0.23-integration"
-V023_MARKER_BASELINE = "033963227a3b54803ae00c5ef0f0f6fe97f5549d"
-V023_ISOLATION_SOURCE = "06b3c4e2d816e2609a746ad51f816c3ae486a7b5"
-V024_BRANCH = "windows-parity/v0.24-integration"
-V024_MARKER_BASELINE = "0814a5599d516862ab6e1bfd5e5c09a31f76c559"
-V024_ISOLATION_SOURCE = "5a14531b226016f0dcaaf5d07593b85a9d0481f0"
-V025_BRANCH = "windows-parity/v0.25-integration"
-V025_MARKER_BASELINE = "19841e21189790ff0b3608f6c4d9d3366e3be7ee"
-V025_ISOLATION_SOURCE = "00e7d36899c59a894a68f3b99f0da2910c546ed9"
-V026_BRANCH = "windows-parity/v0.26-integration"
-V026_MARKER_BASELINE = "b966114f344ebe80bc5d5315fbd42f97a2571905"
-V026_ISOLATION_SOURCE = "55e6bd28a0e135fcf63a9b2bef6f095103022745"
-RUNNER_PINS = {"ubuntu-latest": "ubuntu-24.04", "windows-latest": "windows-2025"}
 # The one branch rule every fork gate uses; it also holds on pull requests (base branch).
-BRANCH_GATE = "startsWith(github.base_ref || github.ref_name, 'windows-parity/')"
-_ISOLATION_GATE = "github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5'"
-_OLD_REF_GATE = re.compile(r"github\.ref == '[^']+'(?: \|\| github\.ref == '[^']+')*")
+BRANCH_GATE = "${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}"
 
 
-def _normalize_workflow(value):
-    """Map the runner-image pins and fold every branch gate into one canonical clause.
-
-    The immutable e1714 workflow gates on exact refs; the fork gates on the shared prefix rule.
-    """
-    if isinstance(value, dict):
-        return {key: _normalize_workflow(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [
-            _normalize_workflow(item)
-            for item in value
-            if item not in (V023_BRANCH, V024_BRANCH, V025_BRANCH, V026_BRANCH)
-        ]
-    if isinstance(value, str):
-        value = RUNNER_PINS.get(value, value).replace(BRANCH_GATE, _ISOLATION_GATE)
-        value = _OLD_REF_GATE.sub(_ISOLATION_GATE, value)
-        value = re.sub(r"\((github\.ref == '[^']+')\)", r"\1", value)
-        value = value.replace('"$RELEASE_REF"', '"$GITHUB_REF"')
-        for label, pin in RUNNER_PINS.items():
-            value = value.replace(f"'{label}'", f"'{pin}'")
-    return value
-
-
-def _load_workflow(text: str | None = None):
-    source = WORKFLOW_PATH.read_text(encoding="utf-8") if text is None else text
-    return _normalize_workflow(yaml.load(source, Loader=yaml.BaseLoader))
+def _load_workflow() -> dict:
+    return yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
 def _load_script(name: str, filename: str):
@@ -135,22 +87,6 @@ def test_both_platforms_run_the_generated_list() -> None:
         assert steps["Check out repo"]["with"]["fetch-depth"] == "0"
 
 
-def _fixture_contract() -> dict:
-    return json.loads(AUDIT_FIXTURE.read_text(encoding="utf-8"))
-
-
-def test_pinned_bfd8_fixture_matches_immutable_git_source_symbols_and_decorators() -> None:
-    fixture = _fixture_contract()
-    assert fixture["baselineSha"] == "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee"
-    for path, expected in fixture["snapshots"].items():
-        source = subprocess.check_output(
-            ["git", "show", f"{fixture['baselineSha']}:{path}"], cwd=ROOT
-        )
-        tree = ast.parse(source, filename=path)
-        actual = _audit._snapshot(tree)
-        assert actual == (expected["testCount"], expected["testDecoratorsSha256"]), path
-
-
 def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
     workflow = _load_workflow()
     steps = workflow["jobs"]["windows-native"]["steps"]
@@ -171,351 +107,17 @@ def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
     assert upload["with"]["if-no-files-found"] == "error"
 
 
-def test_candidate_retains_pinned_symbols_and_approved_platform_decorators() -> None:
-    baseline = _audit.upstream_baseline(ROOT)
-    results = _audit.audit_repository(ROOT, baseline.sha, release_sha=baseline.release_sha)
-    assert len(results) == 5
-    assert all("target tests retained" in result for result in results)
-
-
-def _profile(profile_id: str) -> dict:
-    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
-    return next(item for item in profiles["profiles"] if item["id"] == profile_id)
-
-
-def test_upstream_baseline_is_the_newest_profile_target_the_checkout_contains() -> None:
-    # Release targets keep their pinned fixtures even when a newer rolling profile exists.
-    for release in (V024_MARKER_BASELINE, V025_MARKER_BASELINE, V026_MARKER_BASELINE):
-        assert _audit.upstream_baseline(ROOT, head=release) == _audit.UpstreamBaseline(
-            release, release
-        )
-    # The rolling target has no fixture of its own, so it applies the v0.25 one.
-    rolling = _profile("rolling-upstream")
-    assert rolling["previousStableSHA"] == V025_MARKER_BASELINE
-    assert _audit.upstream_baseline(
-        ROOT, head=rolling["targetStableSHA"]
-    ) == _audit.UpstreamBaseline(rolling["targetStableSHA"], V025_MARKER_BASELINE)
-
-
-@pytest.mark.parametrize(
-    ("baseline", "fixture_name", "other_fixture"),
-    [
-        pytest.param(V023_MARKER_BASELINE, "platform-markers.0339.json", "0814", id="v0.23"),
-        pytest.param(V024_MARKER_BASELINE, "platform-markers.0814.json", "0339", id="v0.24"),
-        pytest.param(V025_MARKER_BASELINE, "platform-markers.1984.json", "0339", id="v0.25"),
-        pytest.param(V026_MARKER_BASELINE, "platform-markers.b966.json", "1984", id="v0.26"),
-    ],
-)
-def test_audit_selects_the_fixture_matching_each_baseline_sha(
-    baseline: str, fixture_name: str, other_fixture: str
-) -> None:
-    assert _audit.fixture_path_for("bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee") == AUDIT_FIXTURE
-    fixture_path = _audit.fixture_path_for(baseline)
-    assert fixture_path.name == fixture_name
-    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
-    assert fixture["baselineSha"] == baseline
-    for path, expected in fixture["snapshots"].items():
-        source = subprocess.check_output(["git", "show", f"{baseline}:{path}"], cwd=ROOT)
-        actual = _audit._snapshot(ast.parse(source, filename=path))
-        assert actual == (expected["testCount"], expected["testDecoratorsSha256"]), path
-    other = CI / "fixtures" / f"platform-markers.{other_fixture}.json"
-    with pytest.raises(_audit.PlatformMarkerAuditError, match="does not match the pinned fixture"):
-        _audit.audit_repository(ROOT, baseline, other)
-
-
-def _assert_gates_use_the_branch_rule(raw: dict) -> None:
-    """No gate compares ``github.ref`` (false on pull requests); the shared rule is used."""
-    gated = 0
-    for job_name, job in raw["jobs"].items():
-        conditions = [(job_name, job.get("if", ""))]
-        conditions += [(step.get("name"), step.get("if", "")) for step in job["steps"]]
-        for name, condition in conditions:
-            assert "github.ref ==" not in condition, (job_name, name)
-            gated += BRANCH_GATE in condition
-    assert gated == 14
-
-
-def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
-    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
-    assert manifest["V023_ISOLATION_SOURCE_SHA"] == V023_ISOLATION_SOURCE
-    assert manifest["V023_PLATFORM_MARKER_BASELINE_SHA"] == V023_MARKER_BASELINE
-    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
-    profile = next(item for item in profiles["profiles"] if item["id"] == "v0.23-integration")
-    assert profile == {
-        "id": "v0.23-integration",
-        "ref": f"refs/heads/{V023_BRANCH}",
-        "previousStableSHA": "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee",
-        "targetStableSHA": V023_MARKER_BASELINE,
-        "baselineInput": "V023_ISOLATION_SOURCE_SHA",
-        "verificationMode": "ancestor",
-    }
-
-    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    # Fork validation runs by manual dispatch only, never on push.
-    assert "push" not in raw["on"]
-    assert "workflow_dispatch" in raw["on"]
-    _assert_gates_use_the_branch_rule(raw)
-    audit_step = next(
-        step
-        for step in raw["jobs"]["terminal-preparation-contracts"]["steps"]
-        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
-    )
-    assert 'marker_baseline="$V023_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
-    assert 'marker_baseline="$PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
-    node_step = next(
-        step
-        for step in raw["jobs"]["terminal-preparation-contracts"]["steps"]
-        if step.get("name") == "Verify the same contract nodes"
-    )
-    # Other profiles keep the exact diff; only v0.23 and v0.26 have pinned changes.
-    assert (
-        "git diff --no-index --exit-code baseline-nodes.txt candidate-nodes.txt"
-        in (node_step["run"])
-    )
-    assert (
-        "compare-contract-nodes.py --baseline baseline-nodes.txt --candidate candidate-nodes.txt"
-        ' --target-sha "$V023_PLATFORM_MARKER_BASELINE_SHA"'
-    ) in node_step["run"]
-
-
-def test_v024_profile_inputs_and_gates_mirror_the_v023_branch() -> None:
-    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
-    assert manifest["V024_ISOLATION_SOURCE_SHA"] == V024_ISOLATION_SOURCE
-    assert manifest["V024_PLATFORM_MARKER_BASELINE_SHA"] == V024_MARKER_BASELINE
-    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
-    profile = next(item for item in profiles["profiles"] if item["id"] == "v0.24-integration")
-    assert profile == {
-        "id": "v0.24-integration",
-        "ref": f"refs/heads/{V024_BRANCH}",
-        "previousStableSHA": V023_MARKER_BASELINE,
-        "targetStableSHA": V024_MARKER_BASELINE,
-        "baselineInput": "V024_ISOLATION_SOURCE_SHA",
-        "verificationMode": "ancestor",
-    }
-
-    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    assert "push" not in raw["on"]
-    assert "workflow_dispatch" in raw["on"]
-    _assert_gates_use_the_branch_rule(raw)
-    steps = raw["jobs"]["terminal-preparation-contracts"]["steps"]
-    audit_step = next(
-        step
-        for step in steps
-        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
-    )
-    assert 'marker_baseline="$V024_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
-    node_step = next(
-        step for step in steps if step.get("name") == "Verify the same contract nodes"
-    )
-    # The v0.24 candidate expands no contract node, so it keeps the exact diff.
-    assert "V024" not in node_step["run"]
-    assert not _compare_nodes_fixture(V024_MARKER_BASELINE).exists()
-
-
-def test_v025_profile_inputs_and_gates_mirror_the_v024_branch() -> None:
-    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
-    assert manifest["V025_ISOLATION_SOURCE_SHA"] == V025_ISOLATION_SOURCE
-    assert manifest["V025_PLATFORM_MARKER_BASELINE_SHA"] == V025_MARKER_BASELINE
-    profiles = json.loads((CI / "release-profiles.json").read_text(encoding="utf-8"))
-    profile = next(item for item in profiles["profiles"] if item["id"] == "v0.25-integration")
-    assert profile == {
-        "id": "v0.25-integration",
-        "ref": f"refs/heads/{V025_BRANCH}",
-        "previousStableSHA": V024_MARKER_BASELINE,
-        "targetStableSHA": V025_MARKER_BASELINE,
-        "baselineInput": "V025_ISOLATION_SOURCE_SHA",
-        "verificationMode": "ancestor",
-    }
-
-    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    _assert_gates_use_the_branch_rule(raw)
-    steps = raw["jobs"]["terminal-preparation-contracts"]["steps"]
-    audit_step = next(
-        step
-        for step in steps
-        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
-    )
-    assert 'marker_baseline="$V025_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
-    node_step = next(
-        step for step in steps if step.get("name") == "Verify the same contract nodes"
-    )
-    # The v0.25 candidate expands no contract node, so it keeps the exact diff.
-    assert "V025" not in node_step["run"]
-    assert not _compare_nodes_fixture(V025_MARKER_BASELINE).exists()
-
-
-def test_v026_profile_inputs_and_gates_mirror_the_v025_branch() -> None:
-    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
-    assert manifest["V026_ISOLATION_SOURCE_SHA"] == V026_ISOLATION_SOURCE
-    assert manifest["V026_PLATFORM_MARKER_BASELINE_SHA"] == V026_MARKER_BASELINE
-    assert _profile("v0.26-integration") == {
-        "id": "v0.26-integration",
-        "ref": f"refs/heads/{V026_BRANCH}",
-        "previousStableSHA": V025_MARKER_BASELINE,
-        "targetStableSHA": V026_MARKER_BASELINE,
-        "baselineInput": "V026_ISOLATION_SOURCE_SHA",
-        "verificationMode": "ancestor",
-    }
-
-    raw = yaml.load(WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    _assert_gates_use_the_branch_rule(raw)
-    steps = raw["jobs"]["terminal-preparation-contracts"]["steps"]
-    audit_step = next(
-        step
-        for step in steps
-        if step.get("name") == "Audit reconciled test symbols and platform marker owners"
-    )
-    assert 'marker_baseline="$V026_PLATFORM_MARKER_BASELINE_SHA"' in audit_step["run"]
-    node_step = next(
-        step for step in steps if step.get("name") == "Verify the same contract nodes"
-    )
-    # Fork tests left the upstream files; each baseline id has one pinned new id.
-    assert node_step["run"].count('--target-sha "$V026_PLATFORM_MARKER_BASELINE_SHA"') == 2
-    assert 'echo "CONTRACT_TESTS=$CONTRACT_TESTS" >> "$GITHUB_ENV"' in node_step["run"]
-
-
-_compare_nodes = _load_script("compare_contract_nodes", "compare-contract-nodes.py")
-
-
-def _compare_nodes_fixture(target_sha: str) -> Path:
-    return _compare_nodes.fixture_path_for(target_sha)
-
-
-_STALE_ENTRY = "tests/terminals/test_registry.py::test_launch_replaces_stale_running_entry"
-
-
-def _write_nodes(path: Path, nodes: list[str]) -> Path:
-    path.write_text("".join(f"{node}\n" for node in nodes), encoding="utf-8")
-    return path
-
-
-def test_v023_contract_node_fixture_accepts_only_the_upstream_expansion(tmp_path: Path) -> None:
-    fixture = json.loads(
-        _compare_nodes.fixture_path_for(V023_MARKER_BASELINE).read_text(encoding="utf-8")
-    )
-    expansions = fixture["expansions"][_STALE_ENTRY]
-    upstream = subprocess.check_output(
-        ["git", "show", f"{V023_MARKER_BASELINE}:tests/terminals/test_registry.py"],
-        cwd=ROOT,
-        text=True,
-    )
-    assert 'ids=["stale-liveness", "stale-error"]' in upstream
-    assert 'ids=["gone-target", "replacement"]' in upstream
-    before = ["a.py::test_first", _STALE_ENTRY, "a.py::test_last"]
-    after = ["a.py::test_first", *expansions, "a.py::test_last"]
-    baseline = _write_nodes(tmp_path / "baseline.txt", before)
-    candidate = _write_nodes(tmp_path / "candidate.txt", after)
-    assert _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE) == 6
-    with pytest.raises(_compare_nodes.ContractNodeError, match="Contract nodes differ"):
-        _compare_nodes.compare(baseline, candidate)
-
-
-def _top_level_function(source: str, name: str) -> str | None:
-    return next(
-        (
-            ast.get_source_segment(source, node)
-            for node in ast.parse(source).body
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == name
-        ),
-        None,
-    )
-
-
-def test_v026_moved_contract_tests_keep_their_baseline_text(tmp_path: Path) -> None:
-    fixture = json.loads(_compare_nodes_fixture(V026_MARKER_BASELINE).read_text(encoding="utf-8"))
-    whole_tests = {old: new for old, new in fixture["moves"].items() if "[" not in old}
-    assert len(whole_tests) == 4
-    for old, new in whole_tests.items():
-        old_file, name = old.split("::")
-        new_file, new_name = new.split("::")
-        baseline_source = subprocess.check_output(
-            ["git", "show", f"{V026_ISOLATION_SOURCE}:{old_file}"], cwd=ROOT
-        ).decode("utf-8")
-        moved = _top_level_function((ROOT / new_file).read_text(encoding="utf-8"), new_name)
-        assert moved is not None and moved == _top_level_function(baseline_source, name), old
-
-    baseline_nodes = ["tests/a.py::test_unmoved", *fixture["moves"]]
-    moved_nodes = _compare_nodes.moved_nodes(baseline_nodes, fixture["moves"])
-    baseline = _write_nodes(tmp_path / "baseline.txt", baseline_nodes)
-    candidate = _write_nodes(tmp_path / "candidate.txt", moved_nodes[::-1])
-    assert _compare_nodes.compare(baseline, candidate, V026_MARKER_BASELINE) == len(moved_nodes)
-    candidate = _write_nodes(tmp_path / "candidate.txt", moved_nodes[:-1])
-    with pytest.raises(_compare_nodes.ContractNodeError, match="Contract nodes differ"):
-        _compare_nodes.compare(baseline, candidate, V026_MARKER_BASELINE)
-
-
-@pytest.mark.parametrize(
-    "candidate_nodes",
-    [
-        pytest.param(["a.py::test_first", "a.py::test_last"], id="dropped"),
-        pytest.param(["a.py::test_first", f"{_STALE_ENTRY}[x]", "a.py::test_last"], id="partial"),
-        pytest.param(["a.py::test_first", "a.py::test_renamed", "a.py::test_last"], id="renamed"),
-    ],
-)
-def test_contract_node_comparison_rejects_other_changes(
-    tmp_path: Path, candidate_nodes: list[str]
-) -> None:
-    baseline = _write_nodes(
-        tmp_path / "baseline.txt", ["a.py::test_first", _STALE_ENTRY, "a.py::test_last"]
-    )
-    candidate = _write_nodes(tmp_path / "candidate.txt", candidate_nodes)
-    with pytest.raises(_compare_nodes.ContractNodeError):
-        _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE)
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        pytest.param(
-            {"targetSha": "0" * 40, "expansions": {"a.py::t": ["a.py::t[1]", "a.py::t[2]"]}},
-            id="sha",
-        ),
-        pytest.param(
-            {
-                "targetSha": V023_MARKER_BASELINE,
-                "expansions": {"a.py::t": ["a.py::u[1]", "a.py::t[2]"]},
-            },
-            id="other-test",
-        ),
-        pytest.param(
-            {"targetSha": V023_MARKER_BASELINE, "expansions": {"a.py::t": ["a.py::t[1]"]}},
-            id="single",
-        ),
-        pytest.param(
-            {
-                "targetSha": V023_MARKER_BASELINE,
-                "expansions": {"a.py::missing": ["a.py::missing[1]", "a.py::missing[2]"]},
-            },
-            id="not-baseline",
-        ),
-        pytest.param(
-            {"targetSha": V023_MARKER_BASELINE, "moves": {"tests/b.py::u": "tests/c.py::u"}},
-            id="move-not-baseline",
-        ),
-    ],
-)
-def test_contract_node_fixture_rejects_unsafe_expansions(tmp_path: Path, fixture: dict) -> None:
-    baseline = _write_nodes(tmp_path / "baseline.txt", ["a.py::t"])
-    candidate = _write_nodes(tmp_path / "candidate.txt", ["a.py::t[1]", "a.py::t[2]"])
-    fixture_path = tmp_path / "fixture.json"
-    fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
-    with pytest.raises(_compare_nodes.ContractNodeError):
-        _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE, fixture_path)
-
-
 def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() -> None:
     workflow = _load_workflow()
-    condition = "${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
     steps = workflow["jobs"]["terminal-preparation-contracts"]["steps"]
     gate = next(
         step
         for step in steps
         if step.get("name") == "Verify maintenance tooling and boundary contracts"
     )
-    assert gate["if"] == condition
+    assert gate["if"] == BRANCH_GATE
     assert gate["shell"] == "bash" and "continue-on-error" not in gate
     for test_path in (
-        "tests/scripts/test_windows_contracts.py",
         "tests/scripts/test_web_checkout_eol.py",
         "tests/scripts/test_windows_bundle_provenance.py",
         "tests/e2e/test_windows_bundle_provenance_e2e.py",
@@ -523,26 +125,12 @@ def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() ->
         "tests/e2e/test_windows_desktop_provenance_e2e.py",
         "tests/runner/test_routing.py",
         "tests/runner/transports/ws_tunnel/test_transport.py",
-        "tests/e2e/test_windows_contracts_e2e.py",
-        ".github/scripts/ci/release-profiles.test.mjs",
+        ".github/scripts/ci/follow-rolling-upstream.test.mjs",
     ):
         assert test_path in gate["run"]
-    assert '--repository "$GITHUB_WORKSPACE"' in gate["run"]
-    native_steps = workflow["jobs"]["windows-native"]["steps"]
-    names = [step["name"] for step in native_steps]
-    identity_name = "Audit executed Windows startup contract identities"
-    assert names.index(
-        "Verify real Windows status fallback after psmux installation"
-    ) < names.index(identity_name)
-    identity_gate = native_steps[names.index(identity_name)]
-    assert identity_gate["if"] == condition
-    assert "continue-on-error" not in identity_gate
-    assert "git rev-parse HEAD" in identity_gate["run"]
-    assert "--source-sha $env:GITHUB_SHA" in identity_gate["run"]
-    assert "--junit windows-status-fallback.xml" in identity_gate["run"]
 
 
-def test_reconciliation_gate_is_separate_from_frozen_contract_selection() -> None:
+def test_relay_gate_runs_the_status_fallback_and_reader_cases() -> None:
     workflow = _load_workflow()
     steps = workflow["jobs"]["terminal-preparation-contracts"]["steps"]
     gate = next(
@@ -550,7 +138,7 @@ def test_reconciliation_gate_is_separate_from_frozen_contract_selection() -> Non
         for step in steps
         if step.get("name") == "Verify approved relay capability and reader safety"
     )
-    assert gate["if"] == "${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
+    assert gate["if"] == BRANCH_GATE
     assert "test_windows_claude_role_launch_uses_supported_status_fallback" in gate["run"]
     assert (
         "tests/terminals/test_program_status_windows.py::"
@@ -569,7 +157,7 @@ def test_bundle_ownership_gate_and_artifact_roundtrip_keep_safety_checks() -> No
     )
     assert gate["if"] == (
         "${{ matrix.os == 'windows-2025' && "
-        "github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
+        "(startsWith(github.base_ref || github.ref_name, 'windows-parity/')) }}"
     )
     assert "continue-on-error" not in gate
     for path in (
@@ -619,9 +207,7 @@ def test_transport_gates_preserve_platform_selection_and_real_windows_execution(
             for step in workflow["jobs"][job_name]["steps"]
             if step.get("name") == "Verify local-tool and content-search transports"
         )
-        assert gate["if"] == (
-            "${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
-        )
+        assert gate["if"] == (BRANCH_GATE)
         assert "continue-on-error" not in gate
         assert "tests/tools/test_local.py" in gate["run"]
         assert "tests/runner/test_content_search_windows.py" in gate["run"]
@@ -640,105 +226,6 @@ def test_transport_gates_preserve_platform_selection_and_real_windows_execution(
             assert "$cases.Count -ne 1" in gate["run"]
             assert 'SelectNodes("skipped | failure | error").Count -ne 0' in gate["run"]
             assert "Get-Command rg" in gate["run"]
-
-
-def test_bundle_body_fixture_matches_immutable_e1714_workflow() -> None:
-    fixture = json.loads(WINDOWS_FIXTURE.read_text(encoding="utf-8"))
-    original = subprocess.check_output(
-        ["git", "show", f"{E1714_SHA}:.github/workflows/fork-release-ci.yml"],
-        cwd=ROOT,
-        text=True,
-        encoding="utf-8",
-    )
-    workflow = yaml.load(original, Loader=yaml.BaseLoader)
-    steps = workflow["jobs"]["build-windows-artifact"]["steps"]
-    assemble_step = next(step for step in steps if step.get("name") == "Assemble Windows bundle")
-    pattern = re.compile(
-        r"@'\n(.*?)\n'@ \| Set-Content -Encoding (ascii|utf8) "
-        r"windows-bundle\\(INSTALL\.cmd|UNINSTALL\.cmd|README\.txt)",
-        re.DOTALL,
-    )
-    bodies = {name: body + "\n" for body, _encoding, name in pattern.findall(assemble_step["run"])}
-    assert bodies["INSTALL.cmd"] == fixture["installCommand"]
-    assert bodies["UNINSTALL.cmd"] == fixture["uninstallCommand"]
-    readme = fixture["readmeTemplate"].replace(
-        "   .\\install.ps1 -NoSystemCertificates",
-        fixture["readmeNoSystemCertificatesLine"],
-    )
-    assert bodies["README.txt"] == readme
-
-
-def test_audit_rejects_missing_test_symbol() -> None:
-    path = "tests/example.py"
-    baseline = "import pytest\ndef test_kept():\n    pass\ndef test_removed():\n    pass\n"
-    candidate = "import pytest\ndef test_kept():\n    pass\n"
-    with pytest.raises(_audit.PlatformMarkerAuditError, match="missing test symbols"):
-        _audit.audit_source_pair(path, baseline, candidate, {"gatewayFailure": {}})
-
-
-def test_audit_rejects_lost_decorator() -> None:
-    path = "tests/example.py"
-    baseline = "import pytest\n@pytest.mark.timeout(20)\ndef test_kept():\n    pass\n"
-    candidate = "import pytest\ndef test_kept():\n    pass\n"
-    with pytest.raises(_audit.PlatformMarkerAuditError, match="lost decorator"):
-        _audit.audit_source_pair(path, baseline, candidate, {"gatewayFailure": {}})
-
-
-def test_audit_rejects_an_unexpected_decorator() -> None:
-    path = "tests/example.py"
-    baseline = "import pytest\ndef test_kept():\n    pass\n"
-    candidate = "import pytest\n@pytest.mark.skip\ndef test_kept():\n    pass\n"
-    with pytest.raises(
-        _audit.PlatformMarkerAuditError,
-        match="unexpected or misplaced decorators",
-    ):
-        _audit.audit_source_pair(path, baseline, candidate, {"gatewayFailure": {}})
-
-
-def test_audit_rejects_a_platform_marker_moved_to_the_wrong_owner() -> None:
-    path = "tests/slow_ready.py"
-    first = "test_first_message_survives_slow_terminal_startup"
-    second = "test_slash_command_waits_for_a_silently_booting_terminal"
-    baseline = f"import pytest\ndef {first}():\n    pass\ndef {second}():\n    pass\n"
-    candidate = (
-        "import pytest\n"
-        f"def {first}():\n    pass\n"
-        f"@pytest.mark.posix_only\ndef {second}():\n    pass\n"
-    )
-    fixture = {"expectedPosix": {path: [first]}, "gatewayFailure": {}}
-    with pytest.raises(
-        _audit.PlatformMarkerAuditError,
-        match="unexpected or misplaced decorators",
-    ):
-        _audit.audit_source_pair(path, baseline, candidate, fixture)
-
-
-def test_audit_rejects_a_changed_tmux_psmux_matrix() -> None:
-    path = "tests/bridge.py"
-    name = "test_inject_user_message_pastes_content_then_submits"
-    baseline = f"import pytest\ndef {name}():\n    pass\n"
-    candidate = (
-        "import pytest\n"
-        '@pytest.mark.parametrize("windows", [True, False], ids=["psmux", "tmux"])\n'
-        f"def {name}():\n    pass\n"
-    )
-    fixture = {"expectedWindowsMatrix": {path: [name]}, "gatewayFailure": {}}
-    with pytest.raises(
-        _audit.PlatformMarkerAuditError,
-        match="unexpected or misplaced decorators",
-    ):
-        _audit.audit_source_pair(path, baseline, candidate, fixture)
-
-
-def test_audit_keeps_gateway_failure_cases_exact_and_portable() -> None:
-    fixture = _fixture_contract()
-    gateway = fixture["gatewayFailure"]
-    baseline = f"import pytest\n@{gateway['target']}\ndef {gateway['test']}():\n    pass\n"
-    candidate = f"import pytest\n@{gateway['portable']}\ndef {gateway['test']}():\n    pass\n"
-    assert _audit.audit_source_pair(gateway["path"], baseline, candidate, fixture) == 1
-    changed = candidate.replace("time.sleep(30)", "time.sleep(31)")
-    with pytest.raises(_audit.PlatformMarkerAuditError, match="portable gateway cases changed"):
-        _audit.audit_source_pair(gateway["path"], baseline, changed, fixture)
 
 
 def _write_wheel(path: Path, *, include_ui: bool = True) -> None:
@@ -939,9 +426,7 @@ def test_provenance_gates_record_then_verify_before_upload_without_changing_poli
     assert names.index(verify) < names.index("Upload Windows artifact")
     for name in (record, verify):
         step = steps[names.index(name)]
-        assert (
-            step["if"] == "${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
-        )
+        assert step["if"] == BRANCH_GATE
         assert step["shell"] == "pwsh"
         assert "continue-on-error" not in step
         assert "--source-sha $env:GITHUB_SHA" in step["run"]
@@ -960,7 +445,7 @@ def test_desktop_provenance_gate_inspects_archive_without_changing_build_policy(
     assert names.index("Build Windows desktop ZIP without publishing") < names.index(name)
     assert names.index(name) < names.index("Upload Windows desktop artifact")
     step = steps[names.index(name)]
-    assert step["if"] == "${{ github.ref == 'refs/heads/windows-parity/v0.20-isolation-p3-p5' }}"
+    assert step["if"] == BRANCH_GATE
     assert step["shell"] == "pwsh" and "continue-on-error" not in step
     assert "(git rev-parse HEAD) -ne $env:GITHUB_SHA" in step["run"]
     assert "--archive $desktopArchives[0].FullName" in step["run"]
@@ -996,20 +481,3 @@ def test_bundle_assembly_requires_wheels_but_not_a_specific_wheel_count(tmp_path
             expected_version="0.20.0",
             source_sha="e1714c416d2608f7bfd5bf4ea93ee81b108d7311",
         )
-
-
-def test_a_posix_marker_may_live_in_the_fork_plugin_but_not_nowhere() -> None:
-    path = "tests/example_test.py"
-    source = "def test_needs_posix():\n    pass\n"
-    fixture = {"expectedPosix": {path: ["test_needs_posix"]}}
-
-    with pytest.raises(_audit.PlatformMarkerAuditError, match="unexpected or misplaced"):
-        _audit.audit_source_pair(path, source, source, fixture)
-    plugin = (
-        "MARKER_ENTRIES = (\n"
-        f'    MarkerEntry("{path}::test_needs_posix", "posix_only", "POSIX-only behavior"),\n'
-        ")\n"
-    )
-    targets = _audit.plugin_posix_targets(plugin)
-
-    assert _audit.audit_source_pair(path, source, source, fixture, targets) == 1

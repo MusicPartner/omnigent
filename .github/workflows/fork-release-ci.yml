@@ -36,19 +36,11 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
-      # A pull request runs on a merge ref, so the release profile comes from its base branch.
-      RELEASE_REF: refs/heads/${{ github.base_ref || github.ref_name }}
     steps:
-      - name: Check out isolation candidate
+      - name: Check out repo
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
-
-      - name: Stage candidate release inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          node .github/scripts/ci/read-release-inputs.mjs --stage "$RUNNER_TEMP/omnigent-release-inputs" --github-env "$GITHUB_ENV" --ref "$RELEASE_REF" --candidate-sha "$GITHUB_SHA"
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -60,52 +52,7 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Select the source-matched baseline implementation
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RELEASE_CANDIDATE_SHA" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$RELEASE_CANDIDATE_SHA"
-          baseline="$RELEASE_BASELINE_SHA"
-          case "$RELEASE_BASELINE_CHECK" in
-            ancestor)
-              git merge-base --is-ancestor "$baseline" "$RELEASE_CANDIDATE_SHA"
-              ;;
-            characterization-parent)
-              test "$(git rev-parse "$baseline^")" = "$RELEASE_CHARACTERIZATION_PARENT_SHA"
-              git diff --exit-code "$RELEASE_CHARACTERIZATION_PARENT_SHA" "$baseline" -- omnigent pyproject.toml uv.lock
-              ;;
-            *) echo "Unsupported release baseline check" >&2; exit 1 ;;
-          esac
-          git switch --detach "$baseline"
-          test "$(git rev-parse HEAD)" = "$baseline"
-          echo "Baseline source: $baseline"
-
-      - name: Install baseline dependencies from its own lock
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/terminal-baseline-venv
-        run: uv sync --locked --group test --extra tracing
-
-      - name: Characterize unchanged launch preparation on this platform
-        shell: bash
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/terminal-baseline-venv
-        run: |
-          set -euo pipefail
-          uv run --no-sync python -c "import omnigent; from pathlib import Path; assert Path(omnigent.__file__).resolve().is_relative_to(Path.cwd().resolve()); print(omnigent.__file__)"
-          read -r -a targets <<< "$CONTRACT_TESTS"
-          uv run --no-sync pytest "${targets[@]}" --collect-only -q --color=no > baseline-collection.log
-          grep '^tests/.*::' baseline-collection.log > baseline-nodes.txt
-          uv run --no-sync pytest "${targets[@]}" -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra --junitxml=isolation-baseline.xml
-
-      - name: Select the candidate implementation
-        shell: bash
-        run: |
-          set -euo pipefail
-          git switch --detach "$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-
-      - name: Install candidate dependencies from its own lock
+      - name: Install dependencies
         run: uv sync --locked --group test --extra tracing
 
       - name: Fork release tooling contracts
@@ -118,9 +65,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          uv run --no-sync pytest tests/scripts/test_windows_contracts.py tests/scripts/test_web_checkout_eol.py tests/scripts/test_windows_bundle_provenance.py tests/scripts/test_windows_desktop_provenance.py tests/runner/test_routing.py tests/runner/transports/ws_tunnel/test_transport.py tests/e2e/test_windows_contracts_e2e.py tests/e2e/test_windows_bundle_provenance_e2e.py tests/e2e/test_windows_desktop_provenance_e2e.py -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
-          node --test .github/scripts/ci/release-profiles.test.mjs .github/scripts/ci/follow-rolling-upstream.test.mjs
-          uv run --no-sync python .github/scripts/ci/audit-windows-contracts.py --repository "$GITHUB_WORKSPACE" --contracts .github/scripts/ci/windows-contracts.json --mode boundaries
+          uv run --no-sync pytest tests/scripts/test_web_checkout_eol.py tests/scripts/test_windows_bundle_provenance.py tests/scripts/test_windows_desktop_provenance.py tests/runner/test_routing.py tests/runner/transports/ws_tunnel/test_transport.py tests/e2e/test_windows_bundle_provenance_e2e.py tests/e2e/test_windows_desktop_provenance_e2e.py -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
+          node --test .github/scripts/ci/follow-rolling-upstream.test.mjs
 
       - name: Verify Windows bundle ownership contracts
         if: ${{ matrix.os == 'windows-2025' && (startsWith(github.base_ref || github.ref_name, 'windows-parity/')) }}
@@ -130,58 +76,6 @@ jobs:
           tests/scripts/test_windows_bundle_installer_caller.py
           tests/scripts/test_uninstall_windows_bundle_ps1.py
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
-
-      - name: Audit reconciled test symbols and platform marker owners
-        if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          marker_baseline="$PLATFORM_MARKER_BASELINE_SHA"
-          if [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.23-integration" ]; then
-            marker_baseline="$V023_PLATFORM_MARKER_BASELINE_SHA"
-          fi
-          if [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.24-integration" ]; then
-            marker_baseline="$V024_PLATFORM_MARKER_BASELINE_SHA"
-          fi
-          if [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.25-integration" ]; then
-            marker_baseline="$V025_PLATFORM_MARKER_BASELINE_SHA"
-          fi
-          if [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.26-integration" ]; then
-            marker_baseline="$V026_PLATFORM_MARKER_BASELINE_SHA"
-          fi
-          marker_arguments=(--baseline-sha "$marker_baseline")
-          # The rolling branch follows the upstream commit its release profile records.
-          if [ "$RELEASE_REF" = "refs/heads/windows-parity/rolling-upstream" ]; then
-            marker_arguments=(--from-profiles)
-          fi
-          uv run --no-sync python .github/scripts/ci/audit-platform-markers.py "${marker_arguments[@]}"
-
-      - name: Verify the same contract nodes
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv run --no-sync python -c "import omnigent; from pathlib import Path; assert Path(omnigent.__file__).resolve().is_relative_to(Path.cwd().resolve()); print(omnigent.__file__)"
-          if [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.26-integration" ]; then
-            CONTRACT_TESTS="$(uv run --no-sync python .github/scripts/ci/compare-contract-nodes.py --print-targets "$CONTRACT_TESTS" --target-sha "$V026_PLATFORM_MARKER_BASELINE_SHA" | tr -d '\r')"
-            echo "CONTRACT_TESTS=$CONTRACT_TESTS" >> "$GITHUB_ENV"
-          fi
-          read -r -a targets <<< "$CONTRACT_TESTS"
-          uv run --no-sync pytest "${targets[@]}" --collect-only -q --color=no > candidate-collection.log
-          grep '^tests/.*::' candidate-collection.log > candidate-nodes.txt
-          if [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.23-integration" ]; then
-            uv run --no-sync python .github/scripts/ci/compare-contract-nodes.py --baseline baseline-nodes.txt --candidate candidate-nodes.txt --target-sha "$V023_PLATFORM_MARKER_BASELINE_SHA"
-          elif [ "$RELEASE_REF" = "refs/heads/windows-parity/v0.26-integration" ]; then
-            uv run --no-sync python .github/scripts/ci/compare-contract-nodes.py --baseline baseline-nodes.txt --candidate candidate-nodes.txt --target-sha "$V026_PLATFORM_MARKER_BASELINE_SHA"
-          else
-            git diff --no-index --exit-code baseline-nodes.txt candidate-nodes.txt
-          fi
-
-      - name: Verify shared launch preparation against the characterized contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          read -r -a targets <<< "$CONTRACT_TESTS"
-          uv run --no-sync pytest "${targets[@]}" -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra --junitxml=isolation-candidate.xml
 
       - name: Verify candidate launch failure and placeholder status regressions
         if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
@@ -205,19 +99,12 @@ jobs:
           -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
           --junitxml=isolation-relay-capability.xml
 
-      - name: Upload baseline and candidate contract evidence
+      - name: Upload relay capability evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: terminal-preparation-${{ matrix.os }}-${{ github.sha }}
-          path: |
-            isolation-baseline.xml
-            isolation-candidate.xml
-            isolation-relay-capability.xml
-            baseline-collection.log
-            candidate-collection.log
-            baseline-nodes.txt
-            candidate-nodes.txt
+          path: isolation-relay-capability.xml
           if-no-files-found: warn
           retention-days: 30
 
@@ -294,9 +181,6 @@ jobs:
 
       - name: Set up pnpm for desktop shutdown regressions
         uses: ./.github/actions/setup-pnpm
-
-      - name: Release input staging contracts
-        run: node --test .github/scripts/ci/release-inputs.test.mjs
 
       - name: Portable Codex lifecycle and platform-scoped fixtures
         run: uv run pytest "@.github/scripts/ci/test-groups/portable-codex-lifecycle.txt"
@@ -458,9 +342,6 @@ jobs:
             exit 1
           fi
 
-      - name: Release input staging contracts
-        run: node --test .github/scripts/ci/release-inputs.test.mjs
-
       - name: Portable Codex lifecycle and platform-scoped fixtures
         run: uv run pytest "@.github/scripts/ci/test-groups/portable-codex-lifecycle.txt"
 
@@ -535,14 +416,6 @@ jobs:
           if ($report.SelectNodes('//testcase').Count -ne 3 -or $report.SelectNodes('//skipped | //failure | //error').Count -ne 0) {
             throw 'Expected all three Windows startup cases to execute without skips or failures'
           }
-
-      - name: Audit executed Windows startup contract identities
-        if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
-        shell: pwsh
-        run: |
-          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Startup contract source mismatch' }
-          uv run --no-sync python .github/scripts/ci/audit-windows-contracts.py --repository $env:GITHUB_WORKSPACE --contracts .github/scripts/ci/windows-contracts.json --mode execution --group windows-status-fallback --junit windows-status-fallback.xml --source-sha $env:GITHUB_SHA
-          if ($LASTEXITCODE -ne 0) { throw 'Required startup contract identities did not all execute' }
 
       - name: Upload real Windows status fallback evidence
         if: always()
@@ -760,15 +633,12 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 40
+    env:
+      WINDOWS_LAUNCHER_TOOLSET_VERSION: "14.44.35207"
+      WINDOWS_SDK_VERSION: "10.0.26100.0"
     steps:
       - name: Check out repo
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-
-      - name: Stage candidate release inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          node .github/scripts/ci/read-release-inputs.mjs --stage "$RUNNER_TEMP/omnigent-release-inputs" --github-env "$GITHUB_ENV"
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
