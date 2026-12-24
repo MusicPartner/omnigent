@@ -7,6 +7,7 @@ import functools
 import gc
 import importlib
 import importlib.util
+import inspect
 import re
 import sys
 import types
@@ -226,6 +227,37 @@ def test_a_wrapper_that_never_calls_its_target_is_marked() -> None:
         f"{unmarked} never call upstream's code: decorate the factory with "
         "patches.replaces_upstream, so that whoever updates the fingerprint is told"
     )
+
+
+def _refused_arguments(wrapper: Any, original: Any) -> list[str]:
+    """Parameters of *original* that a call to *wrapper* could not pass."""
+    parameter = inspect.Parameter
+    positional = (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+    taken = inspect.signature(wrapper, follow_wrapped=False).parameters
+    kinds = [taken_parameter.kind for taken_parameter in taken.values()]
+    slots = sum(kind in positional for kind in kinds)
+    refused = []
+    for index, (name, wanted) in enumerate(inspect.signature(original).parameters.items()):
+        by_place = wanted.kind in positional and (
+            index < slots or parameter.VAR_POSITIONAL in kinds
+        )
+        variadic = wanted.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
+        if not (variadic or by_place or name in taken or parameter.VAR_KEYWORD in kinds):
+            refused.append(name)
+    return refused
+
+
+def test_wrappers_take_every_argument_upstream_takes() -> None:
+    """A parameter upstream adds raises ``TypeError`` in a wrapper that lists its own."""
+    refused = {}
+    for patch in _GUARDED:
+        original = patches.original_of(patch)
+        if not inspect.isfunction(original):
+            continue
+        wrapper = patch.factory(original, importlib.import_module(patch.module))
+        if inspect.isfunction(wrapper) and (names := _refused_arguments(wrapper, original)):
+            refused[patch.layer_key] = names
+    assert not refused, "take these arguments, or forward *args and **kwargs"
 
 
 def test_reaching_the_original_is_not_a_mention_of_it() -> None:
@@ -622,7 +654,7 @@ def _count_calls(module_name: str, pattern: str) -> int:
         ("omnigent.harnesses.claude_native.main", r'shutil\.which\("tmux"\)', 2, "shutil"),
         ("omnigent.native.native_cost_popup", r"shlex\.join\(", 2, "shlex"),
         ("omnigent.inner.os_env", r"shutil\.which\(", 2, "shutil"),
-        ("omnigent.inner.acp_executor", r"shlex\.\w+\(", 1, "shlex"),
+        ("omnigent.inner.acp_executor", r"shlex\.\w+\(", 2, "shlex"),
         ("omnigent.inner.claude_model_access", r"os\.O_NOFOLLOW", 1, "os"),
         ("omnigent.harnesses.claude_native.diagnostics", r"dir_fd=", 5, "os"),
         ("omnigent.harnesses.claude_native.diagnostics", r"os\.close\(", 11, "os"),

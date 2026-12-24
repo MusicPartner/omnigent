@@ -13,6 +13,7 @@ from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.scheduled import fire, source_session
 
 CODEX_PROJECT = {"connections": {"codex": {"codex_profile": "team-a"}}}
+CLAUDE_PROJECT = {"connections": {"claude": {"claude_settings": "C:/team/settings.json"}}}
 
 
 class _Projects:
@@ -56,23 +57,25 @@ def test_required_project_refuses_only_top_level_sessions_while_on() -> None:
 
 
 def _fire_deps(features: str, *, project_required: bool = False) -> SimpleNamespace:
-    spec = SimpleNamespace(
-        executor=SimpleNamespace(config={"harness": "codex-native"}, type="omnigent", auth=None)
-    )
-    agent = SimpleNamespace(id="ag", bundle_location="ag/b", operator_authored=False)
     return SimpleNamespace(
         app_state=SimpleNamespace(
             feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
             project_required=project_required,
         ),
-        agent_store=SimpleNamespace(get=lambda _id: agent),
-        agent_cache=SimpleNamespace(load=lambda *_a, **_k: SimpleNamespace(spec=spec)),
-        project_store=_Projects({"p": CODEX_PROJECT}),
+        project_store=_Projects({"p": CODEX_PROJECT, "c": CLAUDE_PROJECT}),
         single_user_owner=None,
     )
 
 
-async def _no_permission_mode(_deps: Any, _task: Any) -> tuple[list[str] | None, dict[str, str]]:
+def _fire_agent(harness: str = "codex-native") -> dict[str, Any]:
+    """What the fire path resolved about the task's agent."""
+    executor = SimpleNamespace(config={"harness": harness}, type="omnigent", auth=None)
+    return {"agent": None, "harness": harness, "executor": executor, "source": None}
+
+
+async def _no_permission_mode(
+    _deps: Any, _task: Any, **_agent: Any
+) -> tuple[list[str] | None, dict[str, str]]:
     return None, {"omnigent.permission": "kept"}
 
 
@@ -80,25 +83,48 @@ async def test_scheduled_run_follows_the_project_connection() -> None:
     launch_options = project_connection_create.wrap_scheduled_launch_options(
         _no_permission_mode, fire
     )
-    task = SimpleNamespace(id="t", agent_id="ag", user_id="owner", project_id="p")
+    task = SimpleNamespace(
+        id="t", agent_id="ag", user_id="owner", project_id="p", permission_mode=None
+    )
 
-    args, labels = await launch_options(_fire_deps("project_connections"), task)
+    args, labels = await launch_options(_fire_deps("project_connections"), task, **_fire_agent())
     assert args == ["--profile", "team-a"]
     assert labels == {
         "omnigent.permission": "kept",
         "omnigent.project_connection": "codex+isolated",
     }
     # Off: upstream's answer, untouched.
-    assert await launch_options(_fire_deps(""), task) == (None, {"omnigent.permission": "kept"})
+    assert await launch_options(_fire_deps(""), task, **_fire_agent()) == (
+        None,
+        {"omnigent.permission": "kept"},
+    )
+
+
+async def test_scheduled_claude_run_remembers_its_mode_beside_a_connection() -> None:
+    launch_options = project_connection_create.wrap_scheduled_launch_options(
+        fire._permission_mode_launch_options.__wrapped__, fire
+    )
+    task = SimpleNamespace(
+        id="t", agent_id="ag", user_id="owner", project_id="c", permission_mode="acceptEdits"
+    )
+    args, labels = await launch_options(
+        _fire_deps("project_connections"), task, **_fire_agent("claude-native")
+    )
+    assert args == ["--permission-mode", "acceptEdits", "--settings", "C:/team/settings.json"]
+    assert labels["omnigent.claude_native.launch_permission_mode"] == "acceptEdits"
 
 
 async def test_scheduled_run_without_a_required_project_fails_the_fire() -> None:
     launch_options = project_connection_create.wrap_scheduled_launch_options(
         _no_permission_mode, fire
     )
-    task = SimpleNamespace(id="t", agent_id="ag", user_id="owner", project_id=None)
+    task = SimpleNamespace(
+        id="t", agent_id="ag", user_id="owner", project_id=None, permission_mode=None
+    )
     with pytest.raises(fire._CannotLaunchScheduledFire) as raised:
-        await launch_options(_fire_deps("project_connections", project_required=True), task)
+        await launch_options(
+            _fire_deps("project_connections", project_required=True), task, **_fire_agent()
+        )
     assert raised.value.error_code == "project_connection_refused"
 
 

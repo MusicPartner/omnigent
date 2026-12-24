@@ -82,14 +82,18 @@ def test_other_platforms_keep_git_arguments(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_git_runner_patch_rewrites_worktree_add(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(create, "IS_WINDOWS", True)
-    seen: list[list[str]] = []
+    seen: list[tuple[list[str], dict[str, str] | None]] = []
     monkeypatch.setattr(
-        windows_text_encoding, "git_text_run", lambda args, cwd, timeout: seen.append(args)
+        windows_text_encoding,
+        "git_text_run",
+        lambda args, cwd, timeout, env: seen.append((args, env)),
     )
     windows_text_encoding_topic._exec_git(None, None)(
-        ["worktree", "add", "wt"], cwd="/repo", timeout=1.0
+        ["worktree", "add", "wt"], cwd="/repo", timeout=1.0, extra_env={"GIT_X": "1"}
     )
-    assert seen == [["-c", "core.longpaths=true", "worktree", "add", "--quiet", "wt"]]
+    assert seen == [
+        (["-c", "core.longpaths=true", "worktree", "add", "--quiet", "wt"], {"GIT_X": "1"})
+    ]
 
 
 def test_failed_create_deletes_the_branch_it_made() -> None:

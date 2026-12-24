@@ -186,12 +186,12 @@ def wrap_paste_and_submit(original: Callable[..., None], bridge: Any) -> Callabl
 
     @functools.wraps(original)
     def _paste_and_submit(
-        bridge_dir: Path, socket_path: str, tmux_target: str, *, text: str, needle: str
+        bridge_dir: Path, socket_path: str, tmux_target: str, **delivery: str
     ) -> None:
         key = str(bridge_dir)
         note_prompt_submitted(key, bridge.read_transcript_path(bridge_dir))
         try:
-            original(bridge_dir, socket_path, tmux_target, text=text, needle=needle)
+            original(bridge_dir, socket_path, tmux_target, **delivery)
         except BaseException:
             clear_prompt_submitted(key)
             raise

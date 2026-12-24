@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Iterable
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -136,7 +138,7 @@ register(
         _FIRE,
         "_permission_mode_launch_options",
         _scheduled_launch_options,
-        "c2d94f0513010b85",
+        "d7414c53f7f052b6",
         "scheduled runs follow the project connection",
     )
 )
@@ -145,7 +147,7 @@ register(
         _FIRE,
         "run_copy_dropped_label_keys",
         _run_copy_dropped_label_keys,
-        "8b405896e9210c16",
+        "da9c0fbe6b89cd06",
         "a run copied from a source session drops the source's routing labels",
     )
 )
@@ -162,7 +164,7 @@ register(
         "omnigent.server.routes.imports",
         "resolve_project_session_create",
         _import_project_resolution,
-        "ba29019b9f91d2c8",
+        "5001bf75bc5a3a91",
         "an import into a project that enforces a connection is refused like a move",
     )
 )
@@ -180,7 +182,7 @@ register(
         "omnigent.runner.session_init_protocol",
         "build_runner_session_init_payload",
         _session_init_payload,
-        "adb1b5817486585d",
+        "62a75617d90ee5e4",
         "routed sessions launch as upstream while project connections are off",
     )
 )
@@ -198,40 +200,30 @@ register(
         "omnigent.server.routes._sessions.helpers",
         "_reject_server_reserved_label_seed",
         _reject_reserved_labels,
-        "49cbb3a44703496c",
+        "c098f28538e8effd",
         "the project connection labels are server-owned",
     )
 )
 
 
-def _policy_label_writes(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_create
+def _reject_policy_label_writes(original: Any, module: Any) -> Any:
+    # Imported per call: every `omni` command loads this module, and the import brings FastAPI.
+    @functools.wraps(original)
+    def reject(keys: Iterable[str]) -> None:
+        from omnigent._fork import project_connection_create
 
-    return project_connection_create.wrap_apply_label_writes(original, module)
+        project_connection_create.wrap_reject_policy_label_writes(original, module)(keys)
 
-
-def _agent_label_seeds(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_create
-
-    return project_connection_create.wrap_seed_and_load_labels(original, module)
+    return reject
 
 
 register(
     Patch(
-        "omnigent.runtime.policies.engine",
-        "PolicyEngine.apply_label_writes",
-        _policy_label_writes,
-        "8ec76c39702f2879",
-        "a policy cannot take a session off its project's connection",
-    )
-)
-register(
-    Patch(
-        "omnigent.runtime.policies.builder",
-        "_seed_and_load_labels",
-        _agent_label_seeds,
-        "ded194a92525d6f1",
-        "an agent's label definitions cannot seed the project connection labels",
+        "omnigent.policy_label_guard",
+        "reject_policy_label_writes",
+        _reject_policy_label_writes,
+        "240b7d34a9573641",
+        "neither a policy nor an agent's label definitions touch the project connection labels",
     )
 )
 
@@ -264,7 +256,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_load_legacy_claude_launch_metadata",
         _load_legacy_claude_launch_metadata,
-        "bec32e70f0af6549",
+        "c6f748666ce945ff",
         "a snapshot read ignores routing the server reports off",
     )
 )
@@ -289,7 +281,7 @@ register(
         _NATIVE_ORCHESTRATION,
         "_native_terminal_start_error_payload",
         _native_terminal_start_error_payload,
-        "509942eab0ef2847",
+        "7985b3d0a92ae7b2",
         "a refused project connection shows its own message as the start failure, logged "
         "once without a stack",
     )

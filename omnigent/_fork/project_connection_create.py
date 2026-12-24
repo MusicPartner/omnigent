@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -29,6 +29,7 @@ from omnigent.project_connections import (
     project_required_in,
     require_project_if_configured,
 )
+from omnigent.server.feature_flags import deployment_gate_enabled
 
 _logger = logging.getLogger(__name__)
 
@@ -189,38 +190,51 @@ def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
     """
 
     @functools.wraps(original)
-    async def launch_options(deps: Any, task: Any) -> tuple[list[str] | None, dict[str, str]]:
-        launch_args, labels = await original(deps, task)
-        if not connections_enabled_in(deps.app_state):
+    async def launch_options(
+        deps: Any, task: Any, *, harness: str | None, executor: Any, **kwargs: Any
+    ) -> tuple[list[str] | None, dict[str, str]]:
+        launch_args, labels = await original(
+            deps, task, harness=harness, executor=executor, **kwargs
+        )
+        if not deployment_gate_enabled(
+            lambda: connections_enabled_in(deps.app_state), "project_connections"
+        ):
             return launch_args, labels
         try:
-            routed_args, routing = await scheduled_connection(deps, task, launch_args)
+            routed_args, routing = await scheduled_connection(
+                deps, task, launch_args, harness=harness, executor=executor
+            )
         except ProjectConnectionError as exc:
             raise module._CannotLaunchScheduledFire(
                 exc.message, error_code="project_connection_refused"
             ) from exc
+        mode = task.permission_mode
+        if (
+            launch_args == ["--permission-mode", mode]
+            and mode in module._CLAUDE_NATIVE_OWNER_PERMISSION_MODES
+        ):
+            # Upstream records the launch mode only when no other argument follows it.
+            routing = {**routing, module._CLAUDE_NATIVE_LAUNCH_PERMISSION_MODE_LABEL_KEY: mode}
         return routed_args, {**labels, **routing}
 
     return launch_options
 
 
 async def scheduled_connection(
-    deps: Any, task: Any, launch_args: list[str] | None
+    deps: Any, task: Any, launch_args: list[str] | None, *, harness: str | None, executor: Any
 ) -> tuple[list[str] | None, dict[str, str]]:
     """Resolve a scheduled run's project connection, as its owner.
 
     :param deps: The fire path's ``FireDeps``.
     :param task: The ``ScheduledTask`` being fired.
     :param launch_args: The run's launch args so far.
+    :param harness: The task agent's harness, as the fire path resolved it.
+    :param executor: The task agent's executor spec, or ``None``.
     :raises ProjectConnectionError: When a project is required and the task has none,
         or enforce cannot be satisfied.
     """
     import asyncio
 
-    from omnigent.server.scheduled.harness_settings import _scheduled_agent_executor
-
-    agent = await asyncio.to_thread(deps.agent_store.get, task.agent_id)
-    harness, executor = await _scheduled_agent_executor(agent, deps.agent_cache)
     owner = task.user_id if task.user_id is not None else deps.single_user_owner
     return await asyncio.to_thread(
         connection_for_new_session,
@@ -247,8 +261,8 @@ def wrap_run_copy_dropped_label_keys(original: Any, _module: Any) -> Any:
     return dropped
 
 
-def _refuse_routing_labels(labels: Mapping[str, Any] | None) -> None:
-    if labels and ROUTING_LABEL_KEYS & labels.keys():
+def _refuse_routing_labels(labels: Iterable[str] | None) -> None:
+    if labels and not ROUTING_LABEL_KEYS.isdisjoint(labels):
         raise OmnigentError(
             "Project connection labels are server-owned", code=ErrorCode.INVALID_INPUT
         )
@@ -275,23 +289,13 @@ def wrap_reject_server_reserved_label_seed(original: Any, _module: Any) -> Any:
     return reject
 
 
-def wrap_apply_label_writes(original: Any, _module: Any) -> Any:
-    """A policy cannot rewrite the routing labels and so take a session off its connection."""
+def wrap_reject_policy_label_writes(original: Any, _module: Any) -> Any:
+    """No policy or agent bundle can take a session off its connection through a label."""
 
     @functools.wraps(original)
-    def apply_label_writes(self: Any, set_labels: dict[str, str]) -> None:
-        _refuse_routing_labels(set_labels)
-        original(self, set_labels)
+    def reject(keys: Iterable[str]) -> None:
+        present = set(keys)
+        original(present)
+        _refuse_routing_labels(present)
 
-    return apply_label_writes
-
-
-def wrap_seed_and_load_labels(original: Any, _module: Any) -> Any:
-    """An agent's label definitions cannot seed the routing labels."""
-
-    @functools.wraps(original)
-    def seed_and_load(*, label_defs: Mapping[str, Any], **kwargs: Any) -> dict[str, str]:
-        _refuse_routing_labels(label_defs)
-        return original(label_defs=label_defs, **kwargs)
-
-    return seed_and_load
+    return reject

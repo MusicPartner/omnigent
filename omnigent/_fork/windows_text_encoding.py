@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import functools
+from collections.abc import Mapping
 from typing import Any
 
 from omnigent._fork.patches import Patch, register, replaces_upstream
@@ -22,9 +23,11 @@ def _exec_git(original: Any, module: Any) -> Any:
     from omnigent import windows_text_encoding
     from omnigent.host import windows_worktree_create
 
-    def exec_git(args: list[str], *, cwd: str, timeout: float) -> Any:
+    def exec_git(
+        args: list[str], *, cwd: str, timeout: float, extra_env: Mapping[str, str] | None = None
+    ) -> Any:
         return windows_text_encoding.git_text_run(
-            windows_worktree_create.checkout_args(args), cwd, timeout
+            windows_worktree_create.checkout_args(args), cwd, timeout, extra_env
         )
 
     return exec_git
@@ -143,7 +146,7 @@ register(
         _PROC,
         "run_isolated",
         _console_run_isolated,
-        "16a5162473daa173",
+        "dff18932b97cbbf1",
         "decode shell output as UTF-8, then the console OEM code page, then cp1252",
     )
 )
@@ -196,7 +199,7 @@ register(
         _WORKSPACE_FS,
         "WorkspaceReader.diff",
         _reader_diff,
-        "c698a5932f5a5ddc",
+        "8122598282ee16c6",
         "decode the changed file's after-text as cp1252 instead of U+FFFD; answer 503 "
         "when the session's runner is needed",
     )
@@ -215,7 +218,7 @@ register(
         _REGISTRY,
         "GitFilesystemRegistry.get_baseline",
         _git_baseline,
-        "0960c12984b06eb5",
+        "be804a8b33b07a2a",
         "decode a cp1252 file's committed baseline instead of U+FFFD",
     )
 )
@@ -233,7 +236,7 @@ register(
         "omnigent.host.git_worktree",
         "_exec_git",
         _exec_git,
-        "57c65922ddf8e79e",
+        "fef99917977b9aa9",
         "decode git output as UTF-8 so non-ASCII paths survive a cp1252 locale, and "
         "create worktrees with core.longpaths and without git's progress output",
     )

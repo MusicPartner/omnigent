@@ -30,18 +30,20 @@ def wrap_resolve_elicitation(
     """Resolve as usual, then drop a secret card's verdict from the tombstones."""
 
     @functools.wraps(original)
-    async def _resolve_elicitation(session_id: str, data: dict[str, Any], *args: Any) -> None:
+    async def _resolve_elicitation(
+        session_id: str, data: dict[str, Any], *args: Any, **kwargs: Any
+    ) -> None:
         elicitation_id = data.get("elicitation_id") if isinstance(data, dict) else None
         # Checked first: resolving drains the pending entry that marks the card.
         if not isinstance(elicitation_id, str) or not is_pending_secret(
             session_id, elicitation_id
         ):
-            await original(session_id, data, *args)
+            await original(session_id, data, *args, **kwargs)
             return
         from omnigent.server._elicitation_registry import _harness_pre_resolved_elicitations
 
         try:
-            await original(session_id, data, *args)
+            await original(session_id, data, *args, **kwargs)
         finally:
             _harness_pre_resolved_elicitations.pop(elicitation_id, None)
 
