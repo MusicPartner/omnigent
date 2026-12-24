@@ -164,11 +164,15 @@ def wrap_encode_frame(original: Any, hello_type: type) -> Any:
     """Forget the kept values as each connect's hello is encoded; the server sends them again.
 
     A reconnect after the server turned a flag off gets no frame, so nothing stale applies.
+    The host names its server first, so the values are kept apart from another server's.
     """
 
     @functools.wraps(original)
     def _encode_frame(self: Any, frame: Any) -> str:
         if isinstance(frame, hello_type):
+            server_url = getattr(self, "_server_url", None)
+            if server_url:
+                state.use_server(server_url)
             forget_kept_values()
         return original(self, frame)
 

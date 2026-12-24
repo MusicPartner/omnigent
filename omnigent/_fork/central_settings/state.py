@@ -1,13 +1,15 @@
 """What each process applies for a central setting, and the server's own view of them.
 
 The server builds a :class:`CentralSettings` when the app is built and registers it with
-:func:`configure_server`. A host keeps the values the server pushed in a small file under the
-state directory, so the next CLI or host start applies them too. A runner reads the value the
-server stamped into its environment at launch.
+:func:`configure_server`. A host keeps the values the server pushed in small files under the
+state directory, so the next CLI or host start applies them too: one file per server, which the
+host and its runners read, and the shared file of earlier releases, which a process that knows
+no server reads. A runner reads the value the server stamped into its environment at launch.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SECTION = "central_settings"
 APPLIED_FILE_NAME = "central_settings.json"
+APPLIED_DIR_NAME = "central_settings"
 
 
 SOURCE_SERVER_CONFIG = "Set by the server configuration"
@@ -274,6 +277,7 @@ def _describe(mode: str, value: object) -> str:
 
 _server: CentralSettings | None = None
 _applied: dict[str, Any] | None = None
+_server_address: str | None = None
 
 
 def build_central_settings(
@@ -329,7 +333,10 @@ def applied_values() -> Mapping[str, Any]:
     """The values this host or CLI kept from the server, read from the state file once."""
     global _applied
     if _applied is None:
-        _applied = _read_applied_file()
+        own = _server_path()
+        # Once servers keep their own files, one without a file has no values: the shared
+        # file is then another server's.
+        _applied = _read_applied_file(own if own is not None and own.parent.exists() else None)
     return _applied
 
 
@@ -338,7 +345,22 @@ def apply_host_values(values: Mapping[str, Any]) -> None:
     global _applied
     kept = {name: value for name, value in values.items() if _host_delivered(name)}
     _applied = kept
+    own = _server_path()
+    if own is not None:
+        _write_applied_file(kept, own)
     _write_applied_file(kept)
+
+
+def use_server(server_url: str) -> None:
+    """Keep and read the values of the server at *server_url*: a host names its own.
+
+    The first server named on this machine takes the shared file over as its own values.
+    """
+    global _applied, _server_address
+    _server_address, _applied = server_url.rstrip("/"), None
+    own = _server_path()
+    if own is not None and not own.parent.exists() and _applied_path().exists():
+        _write_applied_file(_read_applied_file(), own)
 
 
 def _host_delivered(name: str) -> bool:
@@ -352,14 +374,24 @@ def _applied_path() -> Path:
     return state_dir() / APPLIED_FILE_NAME
 
 
+def _server_path() -> Path | None:
+    """This process's server's file; a runner has the address from its host."""
+    address = _server_address or os.environ.get("RUNNER_SERVER_URL", "").rstrip("/")
+    if not address:
+        return None
+    name = hashlib.sha256(address.encode("utf-8")).hexdigest()[:16]
+    return _applied_path().parent / APPLIED_DIR_NAME / f"{name}.json"
+
+
 @windows_file_locks.wrap_retry_on_sharing_violation
 def _read_applied_text(path: Path) -> str:
     """Read the file, waiting out a writer replacing it on Windows."""
     return path.read_text(encoding="utf-8")
 
 
-def _read_applied_file() -> dict[str, Any]:
-    path = _applied_path()
+def _read_applied_file(path: Path | None = None) -> dict[str, Any]:
+    """Read *path*, or the shared file."""
+    path = path or _applied_path()
     try:
         payload = json.loads(_read_applied_text(path))
     except FileNotFoundError:
@@ -382,8 +414,9 @@ def _read_applied_file() -> dict[str, Any]:
     return kept
 
 
-def _write_applied_file(values: Mapping[str, Any]) -> None:
-    path = _applied_path()
+def _write_applied_file(values: Mapping[str, Any], path: Path | None = None) -> None:
+    """Write *values* to *path*, or to the shared file."""
+    path = path or _applied_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         windows_file_locks.write_json_with_retry(
