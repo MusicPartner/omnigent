@@ -174,6 +174,47 @@ _PUSH = "git -c k=v push --force origin main"
 _DELETE = "Remove-Item k=v,C:\\Users -Recurse -Force"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "[int]$n = 5",
+        "[int] $n = 5",
+        "gps | % { $line = [string]$_.CommandLine; $line }",
+        "[string[]]$names = gci -Name",
+        "[void]$list.Add(1)",
+        "$ids = [Collections.Generic.List[string]]$x",
+    ],
+)
+def test_a_typed_variable_is_allowed(command: str) -> None:
+    assert set(_decisions(command).values()) == {"ALLOW"}
+
+
+@pytest.mark.parametrize("run", [_PUSH, _DELETE, "cd C:\\x"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "[string]$x = RUN",
+        "[string] $x = RUN",
+        "$x = [string]$(RUN)",
+        "[string]$(RUN)",
+        "[string]$x; RUN",
+        "[int[]][object]$x = RUN",
+    ],
+)
+def test_a_type_does_not_hide_a_command(form: str, run: str) -> None:
+    command = form.replace("RUN", run)
+    assert _decisions(command) == _decisions(re.sub(r"(\[[a-z\[\]]+\])+ ?(?=\$)", "", command))
+    assert _decisions(command) != _decisions("$x")
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["$s = [scriptblock]$x; & $s", "& ([scriptblock]$x)", ". ([string]$x)", "[string]$x | iex"],
+)
+def test_a_typed_value_that_runs_is_still_asked_about(command: str) -> None:
+    assert "ASK" in _decisions(command).values()
+
+
 @pytest.mark.parametrize("run", [_PUSH, _DELETE])
 @pytest.mark.parametrize(
     "form",
@@ -367,6 +408,7 @@ def test_read_only_os_denies_apply_patch_through_a_shell(command: str) -> None:
         pytest.param(True, '$x."' + "$" * 100_000, id="unclosed computed method"),
         pytest.param(True, "$a," * 33_000, id="variable list"),
         pytest.param(True, ". " * 50_000, id="dots"),
+        pytest.param(True, "[a[" + "][a[" * 25_000, id="types"),
         pytest.param(False, "git " + "${" * 50_000, id="unclosed variables"),
         pytest.param(False, "if " * 33_000 + "git $f", id="keywords"),
         pytest.param(False, "$(" * 50_000, id="substitutions"),

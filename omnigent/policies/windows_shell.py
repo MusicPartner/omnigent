@@ -175,6 +175,8 @@ _CMD_GLUED_SWITCHES = re.compile(r"^(?P<verb>rd|rmdir|del|erase|cd|chdir)(?P<swi
 # ``robocopy SRC DST /MIR`` deletes what DST holds beyond SRC; ``/MOVE`` deletes SRC.
 _ROBOCOPY_PURGE = frozenset({"/mir", "/purge"})
 _ROBOCOPY_MOVE = frozenset({"/move", "/mov"})
+# One or more types, e.g. ``[string]``, ``[int[]]`` or ``[List[string]]``.
+_POWERSHELL_CAST = re.compile(r"(?:\[[\w.`+]+(?:\[[\w.`+,]*\])?\])+")
 # PowerShell assignment operators: ``=``, ``+=``, ``??=`` and friends.
 _POWERSHELL_ASSIGNMENT = re.compile(r"^(?:[-+*/%]|\?\?)?=")
 # A literal value that a later statement may use as its command: no expansion or substitution.
@@ -1172,6 +1174,16 @@ def _variable_texts(
     return known
 
 
+def _without_cast(tokens: list[str]) -> list[str]:
+    """Drop the type in front of a PowerShell variable: ``[int]$n = 5`` reads as ``$n = 5``."""
+    cast = _POWERSHELL_CAST.match(tokens[0])
+    if cast is None:
+        return tokens
+    rest = tokens[0][cast.end() :]
+    bare = [rest, *tokens[1:]] if rest else tokens[1:]
+    return bare if bare and bare[0].startswith("$") else tokens
+
+
 def _powershell_assigned_value(tokens: list[str]) -> list[str] | None:
     """Return the value tokens of a PowerShell ``$x = ...`` statement, or ``None``."""
     start = 0
@@ -1348,6 +1360,8 @@ def _map_statement(
         # ``."git" push`` dot-sources the quoted name; ``.\x.ps1`` stays a path.
         invoked = True
         tokens = [tokens[0][1:], *tokens[1:]]
+    if powershell and not invoked:
+        tokens = _without_cast(tokens)
     if powershell and not invoked and tokens[0].startswith("$"):
         # A PowerShell statement that starts with a variable is an expression, not a
         # command; only an assignment's value can run one (``$x = Remove-Item ...``).
