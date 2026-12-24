@@ -35,7 +35,9 @@ def wrap_registry_init(original: Callable[..., None]) -> Callable[..., None]:
     return __init__
 
 
-def _session_runs_powershell(kwargs: dict[str, Any]) -> bool:  # type: ignore[explicit-any]
+def _session_runs_powershell(  # type: ignore[explicit-any]
+    kwargs: dict[str, Any],
+) -> bool | Callable[[], bool]:
     spec = kwargs.get("spec")
     os_env = getattr(spec, "os_env", None)
     if os_env is None or getattr(os_env, "type", None) != _LOCAL_OS_ENV:
@@ -47,11 +49,25 @@ def _session_runs_powershell(kwargs: dict[str, Any]) -> bool:  # type: ignore[ex
 
     store = kwargs["conversation_store"]
     conversation = kwargs.get("conversation") or store.get_conversation(kwargs["conversation_id"])
-    host_id = routing_host_id(conversation, store) if conversation is not None else None
-    connection = registry.get(host_id) if host_id else None
-    if connection is None:
+    if conversation is None:
         return False
-    return windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
+
+    def runs_powershell() -> bool:
+        try:
+            host_id = routing_host_id(conversation, store)
+            connection = registry.get(host_id) if host_id else None
+        except Exception:  # a lookup failure keeps the bash/cmd analysis
+            _logger.warning("Could not tell the session's shell dialect", exc_info=True)
+            return False
+        return (
+            connection is not None
+            and windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
+        )
+
+    # A sub-agent has no host of its own: finding it reads its ancestors, which only a
+    # policy that judges a shell call needs.
+    own_host = getattr(conversation, "host_id", "") is not None
+    return runs_powershell() if own_host else runs_powershell
 
 
 def _session_workspace(kwargs: dict[str, Any]) -> str | None:  # type: ignore[explicit-any]
