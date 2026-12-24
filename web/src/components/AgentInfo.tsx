@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ModelValueCombobox } from "@/components/ModelValueCombobox";
+import { SessionConnectionNote } from "@/components/connections/SessionConnectionNote";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { capitalizeAgentName } from "@/lib/agentLabels";
 import { coercePolicyParams } from "@/lib/policyParams";
@@ -1490,6 +1491,7 @@ export function AgentInfoContent({
             )}
           </div>
         )}
+      {sessionId && <SessionConnectionNote sessionId={sessionId} />}
       <McpServersSection
         sessionId={sessionId}
         servers={servers}
