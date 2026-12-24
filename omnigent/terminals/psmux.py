@@ -19,7 +19,7 @@ import tempfile
 import time
 from asyncio import wait_for
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner import terminal as terminal_module
@@ -192,11 +192,18 @@ def _warm_spawner_pid(cmdline: list[str]) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _serves_omnigent_terminal(environ: Mapping[str, str]) -> bool:
+    """Whether a psmux server's ``-S`` path, kept in its environment, is one of our sockets."""
+    socket_path = PureWindowsPath(environ.get("PSMUX_SOCKET_PATH", ""))
+    return socket_path.parent.name.startswith(terminal_module._TERMINAL_DIR_PREFIX)
+
+
 def reap_orphaned_warm_servers() -> int:
-    """Kill psmux ``__warm__`` spare servers whose spawning server has exited.
+    """Kill Omnigent's psmux ``__warm__`` spare servers whose spawning server has exited.
 
     psmux pre-starts one spare per server for fast new windows; when the server dies (a
-    killed host or session) the spare is left running with nothing to serve.
+    killed host or session) the spare is left running with nothing to serve. The user's own
+    spares are left alone: a new session takes one over without changing its command line.
 
     :returns: The number of spares killed.
     """
@@ -209,6 +216,8 @@ def reap_orphaned_warm_servers() -> int:
         if spawner is None or psutil.pid_exists(spawner):
             continue
         try:
+            if not _serves_omnigent_terminal(process.environ()):
+                continue
             process.kill()
         except psutil.Error:
             continue

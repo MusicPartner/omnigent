@@ -138,7 +138,9 @@ def test_warm_spare_spawner_pid_is_read_from_its_command_line() -> None:
     assert _warm_spawner_pid(["psmux.exe", "server", "-s", "__warm__", "--spawner"]) is None
 
 
-def test_only_spares_with_an_exited_spawner_are_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_own_spares_with_an_exited_spawner_are_killed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import psutil
 
     from omnigent.terminals import psmux
@@ -146,17 +148,28 @@ def test_only_spares_with_an_exited_spawner_are_killed(monkeypatch: pytest.Monke
     killed: list[int] = []
 
     class _Process:
-        def __init__(self, pid: int, cmdline: list[str]) -> None:
+        def __init__(self, pid: int, cmdline: list[str], socket: str | None = None) -> None:
             self.pid = pid
             self.info = {"name": "psmux.exe", "cmdline": cmdline}
+            self._socket = socket
+
+        def environ(self) -> dict[str, str]:
+            return {"PSMUX_SOCKET_PATH": self._socket} if self._socket else {}
 
         def kill(self) -> None:
             killed.append(self.pid)
 
+    def spare(spawner: int, *namespace: str) -> list[str]:
+        return ["psmux.exe", "server", "-s", "__warm__", *namespace, "--spawner", f"{spawner}:9"]
+
+    own_socket = r"C:\Temp\omnigent-terminal-ab12\psmux.sock"
     processes = [
-        _Process(1, ["psmux.exe", "server", "-s", "__warm__", "--spawner", "100:9"]),
-        _Process(2, ["psmux.exe", "server", "-s", "__warm__", "--spawner", "200:9"]),
-        _Process(3, ["psmux.exe", "server", "-s", "omnigent-claude-main-1"]),
+        _Process(1, spare(100, "-L", "sock-1aa6cbfb9938fb31"), own_socket),
+        _Process(2, spare(200, "-L", "sock-1aa6cbfb9938fb31"), own_socket),
+        _Process(3, ["psmux.exe", "server", "-s", "omnigent-claude-main-1"], own_socket),
+        # The user's own servers: a new session takes over the spare and keeps its command line.
+        _Process(4, spare(100)),
+        _Process(5, spare(100, "-L", "sock-9f00cbfb9938fb31"), r"C:\work\psmux.sock"),
     ]
     monkeypatch.setattr(psutil, "process_iter", lambda attrs: processes)
     monkeypatch.setattr(psutil, "pid_exists", lambda pid: pid == 200)
