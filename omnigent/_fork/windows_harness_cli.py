@@ -40,7 +40,20 @@ def _run_isolated(original: Any, module: Any) -> Any:
     return fork_harness_cli.wrap_run_isolated(original, module)
 
 
+def _setup_hint(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_harness_setup_hint(original)
+
+
 for _module, _attr, _factory, _fingerprint, _why in (
+    (
+        _INSTALL,
+        "harness_setup_hint",
+        _setup_hint,
+        "6196f7ce55ffbb31",
+        "say why Windows cannot run a native harness instead of suggesting an install",
+    ),
     (
         _INSTALL,
         "harness_install_command",

@@ -76,6 +76,43 @@ def test_codex_spellings_probe_the_program_once(windows, present, native_ready, 
     assert result["codex-native"] is result["native-codex"] is native_ready
 
 
+@pytest.mark.parametrize(
+    ("windows", "present", "harness", "reason"),
+    [
+        (True, True, "cursor-native", "not available on Windows yet"),
+        (True, False, "native-cursor", "not available on Windows yet"),
+        (True, False, "claude-native", "psmux was not found"),
+        (True, True, "claude-native", None),
+        (True, False, "claude-sdk", None),
+        (False, True, "cursor-native", None),
+    ],
+    ids=["gated", "gated-no-psmux", "no-psmux", "ready-host", "sdk", "posix"],
+)
+def test_the_refusal_text_names_why_windows_cannot_run_a_native_harness(
+    windows, present, harness, reason, monkeypatch
+):
+    from omnigent.native import windows_harness_gate as gate
+    from omnigent.onboarding import harness_install
+
+    monkeypatch.setattr(gate, "IS_WINDOWS", windows)
+    monkeypatch.setattr(psmux, "native_terminal_supported", lambda: present)
+    hinted = harness_install.harness_setup_hint
+    upstream = getattr(hinted, "__wrapped__", hinted)
+
+    hint = hinted(harness)
+
+    # The host's launch refusal holds this name by import.
+    from omnigent.host import connect
+
+    assert connect.harness_setup_hint is hinted
+    if reason is None:
+        assert hint == upstream(harness)
+    else:
+        assert reason in hint
+        # It is a clause that callers continue after "— " or ": ".
+        assert not hint.endswith(".")
+
+
 def test_readiness_refresh_observes_psmux_install_without_restart(monkeypatch):
     import omnigent.harnesses.codex_native.main as codex
 

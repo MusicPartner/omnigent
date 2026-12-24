@@ -6,6 +6,9 @@ psmux is installed is a separate check, ``omnigent.terminals.psmux.native_termin
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
+
 from omnigent._platform import IS_WINDOWS
 
 # Bridges that paste with an untargeted ``load-buffer``; psmux buffers belong to
@@ -49,6 +52,39 @@ def native_harness_unavailable_reason(harness: str, *, windows: bool | None = No
             "deliver to the wrong pane. Use an SDK harness or the web UI."
         )
     return None
+
+
+def wrap_harness_setup_hint(
+    original: Callable[[str | None], str],
+) -> Callable[[str | None], str]:
+    """Name why Windows cannot run a native harness where upstream suggests an install.
+
+    Readiness answers a bare ``False`` for both reasons below, so the launch refusal would
+    otherwise tell the user to install a CLI that may well be there.
+
+    :param original: Upstream's ``harness_setup_hint``.
+    """
+
+    @functools.wraps(original)
+    def harness_setup_hint(harness: str | None) -> str:
+        from omnigent.harness_aliases import NATIVE_HARNESSES, canonicalize_harness
+
+        canonical = canonicalize_harness(harness)
+        if IS_WINDOWS and canonical is not None and canonical in NATIVE_HARNESSES:
+            reason = native_harness_unavailable_reason(canonical, windows=True)
+            if reason:
+                return reason.rstrip(".")
+            from omnigent.cli_invocation import cli_invocation
+            from omnigent.terminals.psmux import native_terminal_supported
+
+            if not native_terminal_supported():
+                return (
+                    "psmux was not found on PATH: run "
+                    f"`{cli_invocation(name='omni')} prerequisites --fix` on that machine"
+                )
+        return original(harness)
+
+    return harness_setup_hint
 
 
 def ensure_native_harness_available(harness: str) -> None:
