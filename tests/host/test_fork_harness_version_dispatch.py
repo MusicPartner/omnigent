@@ -42,7 +42,6 @@ async def test_version_dispatch_replies_and_refreshes_only_after_successful_upda
         return {}
 
     monkeypatch.setattr(harness_report, "_all_harness_install", install_specs)
-    monkeypatch.setattr(harness_report, "harness_version_sources", dict)
     monkeypatch.setattr(harness_update, "updatable_install_key", lambda harness: harness)
     monkeypatch.setattr(harness_update, "harness_cli_version_probe", lambda _key: (True, "1.0"))
     monkeypatch.setattr(

@@ -5,15 +5,12 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-import httpx
 import pytest
 from packaging.version import Version
 
 from omnigent import harness_versions
 from omnigent.harness_install_spec import (
-    GITHUB_RELEASE,
     NPM_REGISTRY,
-    PYPI_PROJECT,
     HarnessInstallSpec,
     LatestVersionSource,
 )
@@ -26,7 +23,6 @@ from omnigent.harness_versions import (
     LatestVersionClient,
     cached_latest_versions_by_source,
     classify_harness_version,
-    fetch_latest_version_for_source,
     latest_version_from_payload,
     latest_version_url,
     latest_versions_by_source,
@@ -131,21 +127,12 @@ def test_npm_registry_base_defaults_to_npmjs_without_config() -> None:
     assert npm_registry_base() == "https://registry.npmjs.org"
 
 
-def test_latest_version_url_per_registry_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_latest_version_url_escapes_a_scoped_package(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("npm_config_registry", "https://registry.example.test")
     assert (
         latest_version_url(LatestVersionSource(NPM_REGISTRY, "@openai/codex"))
         == "https://registry.example.test/@openai%2Fcodex/latest"
     )
-    assert (
-        latest_version_url(LatestVersionSource(GITHUB_RELEASE, "owner/repo"))
-        == "https://api.github.com/repos/owner/repo/releases/latest"
-    )
-
-
-def test_latest_version_url_rejects_malformed_github_name() -> None:
-    with pytest.raises(ValueError, match="owner/repo"):
-        latest_version_url(LatestVersionSource(GITHUB_RELEASE, "not-a-repo"))
 
 
 def test_latest_version_url_rejects_a_non_http_npm_registry(
@@ -157,55 +144,15 @@ def test_latest_version_url_rejects_a_non_http_npm_registry(
 
 
 @pytest.mark.parametrize(
-    ("source", "payload", "expected"),
+    ("payload", "expected"),
     [
-        (LatestVersionSource(NPM_REGISTRY, "x"), {"version": "1.2.3"}, "1.2.3"),
-        (LatestVersionSource(GITHUB_RELEASE, "o/r"), {"tag_name": "v7.8.9"}, "7.8.9"),
-        (LatestVersionSource(NPM_REGISTRY, "x"), {"version": "garbage"}, None),
-        (LatestVersionSource(NPM_REGISTRY, "x"), ["not", "a", "mapping"], None),
+        ({"version": "1.2.3"}, "1.2.3"),
+        ({"version": "garbage"}, None),
+        (["not", "a", "mapping"], None),
     ],
 )
-def test_latest_version_from_payload(source, payload, expected) -> None:
-    assert latest_version_from_payload(source, payload) == expected
-
-
-def test_pypi_latest_version_is_read_through_the_package_index(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[tuple[str, float]] = []
-
-    def fake_index_latest(project: str, *, timeout: float) -> str | None:
-        calls.append((project, timeout))
-        return "4.5.6"
-
-    monkeypatch.setattr(harness_versions, "index_latest_version", fake_index_latest)
-    source = LatestVersionSource(PYPI_PROJECT, "omnigent-kimi")
-    assert fetch_latest_version_for_source(source, 2.5) == "4.5.6"
-    assert calls == [("omnigent-kimi", 2.5)]
-
-
-@pytest.mark.parametrize(
-    ("versions", "expected"),
-    [(["1.0.0", "1.2.0", "1.3.0rc1", "1.3.0.dev1"], "1.2.0"), (["2.0.0a1"], None), ([], None)],
-)
-def test_index_latest_version_asks_the_configured_index_and_skips_prereleases(
-    monkeypatch: pytest.MonkeyPatch, versions: list[str], expected: str | None
-) -> None:
-    monkeypatch.setenv("OMNIGENT_INDEX_URL", "https://index.example.com/simple")
-    requested: list[tuple[str, float]] = []
-
-    def fake_get(url: str, **kwargs: object) -> httpx.Response:
-        requested.append((url, kwargs["timeout"]))
-        return httpx.Response(
-            200,
-            json={"versions": versions},
-            headers={"content-type": "application/vnd.pypi.simple.v1+json"},
-            request=httpx.Request("GET", url),
-        )
-
-    monkeypatch.setattr(httpx, "get", fake_get)
-    assert harness_versions.index_latest_version("Omnigent_Kimi", timeout=2.5) == expected
-    assert requested == [("https://index.example.com/simple/omnigent-kimi/", 2.5)]
+def test_latest_version_from_payload(payload, expected) -> None:
+    assert latest_version_from_payload(payload) == expected
 
 
 def test_install_spec_derives_npm_source_only_when_unpinned() -> None:
@@ -283,22 +230,6 @@ def test_client_reports_failure_without_a_prior_version() -> None:
     lookup = client.lookup(NPM_CODEX)
     assert lookup.version is None
     assert lookup.error == "ValueError"
-
-
-def test_client_treats_a_source_without_a_version_as_a_failure() -> None:
-    client = LatestVersionClient(fetch_version=_FakeLatestFetch([None]), clock=_Clock())
-    lookup = client.lookup(NPM_CODEX)
-    assert lookup.version is None
-    assert lookup.error == "ValueError"
-
-
-def test_client_records_a_transport_error_by_class_name() -> None:
-    import httpx
-
-    client = LatestVersionClient(
-        fetch_version=_FakeLatestFetch([httpx.ConnectError("refused")]), clock=_Clock()
-    )
-    assert client.lookup(NPM_CODEX).error == "ConnectError"
 
 
 def test_client_does_not_fetch_when_update_checks_are_disabled(

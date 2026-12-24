@@ -45,7 +45,7 @@ from omnigent.harness_capabilities import (
     ModelFamily,
     Resume,
 )
-from omnigent.harness_install_spec import HarnessInstallSpec, HarnessVersionSource
+from omnigent.harness_install_spec import HarnessInstallSpec
 
 _logger = logging.getLogger(__name__)
 
@@ -127,7 +127,6 @@ class HarnessContribution:
     native_agents: tuple[NativeCodingAgent, ...] = ()
     native_providers: tuple[NativeHarnessProvider, ...] = ()
     install_specs: dict[str, HarnessInstallSpec] = field(default_factory=dict)
-    version_sources: dict[str, HarnessVersionSource] = field(default_factory=dict)
     sign_in_adapters: dict[str, str] = field(default_factory=dict)
     harness_install_keys: dict[str, str] = field(default_factory=dict)
     model_env_keys: dict[str, str] = field(default_factory=dict)
@@ -1291,11 +1290,6 @@ def background_title_generators() -> dict[str, BackgroundTitleGeneratorSpec]:
 def install_specs() -> dict[str, HarnessInstallSpec]:
     """Return plugin-provided install specs."""
     return _merge_dict(lambda contribution: contribution.install_specs)
-
-
-def harness_version_sources() -> dict[str, HarnessVersionSource]:
-    """Return plugin-provided version reporting, keyed like :func:`install_specs`."""
-    return _merge_dict(lambda contribution: contribution.version_sources)
 
 
 def harness_sign_in_adapters() -> dict[str, str]:

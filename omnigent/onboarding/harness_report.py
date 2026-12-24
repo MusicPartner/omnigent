@@ -1,7 +1,6 @@
 """Per-harness installed-versus-latest report for one host.
 
-Each row covers one CLI harness (from its install spec) or one SDK or pip-extra
-harness (from its :class:`~omnigent.harness_install_spec.HarnessVersionSource`).
+Each row covers one CLI harness, from its install spec.
 The host answers ``GET /v1/hosts/{id}/harnesses/report`` with these rows, and
 the update action is offered only for a row :func:`build_harness_report` marks
 ``can_update``.
@@ -9,15 +8,12 @@ the update action is offered only for a row :func:`build_harness_report` marks
 
 from __future__ import annotations
 
-import importlib.metadata
-import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from omnigent.harness_install_spec import HarnessVersionSource, LatestVersionSource
-from omnigent.harness_plugins import harness_version_sources
+from omnigent.harness_install_spec import LatestVersionSource
 from omnigent.harness_versions import (
     LATEST_VERSION_MAX_WORKERS,
     STATUS_TOO_OLD,
@@ -34,8 +30,6 @@ from omnigent.onboarding.harness_install import (
     _UI_INSTALLABLE_HARNESS_TO_KEY,
     _all_harness_install,
 )
-
-_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -157,59 +151,12 @@ def _probe_cli_harness(install_key: str) -> _ProbedHarness:
     )
 
 
-def _probe_distribution_harness(key: str, source: HarnessVersionSource) -> _ProbedHarness:
-    """Read one SDK or pip-extra harness's installed distribution version.
-
-    A source with no distribution is reported as present with an unknown version,
-    so it reads as "unknown" rather than "missing".
-    """
-    installed: str | None = None
-    binary_present = True
-    if source.distribution is not None:
-        try:
-            installed = importlib.metadata.version(source.distribution)
-        except importlib.metadata.PackageNotFoundError:
-            binary_present = False
-    return _ProbedHarness(
-        harness=key,
-        display=source.display,
-        binary_present=binary_present,
-        installed_version=installed,
-        minimum_version=None,
-        latest_source=source.latest,
-        updatable=False,
-    )
-
-
-def _unambiguous_version_sources() -> dict[str, HarnessVersionSource]:
-    """Return plugin version sources whose key does not name a CLI row.
-
-    A plugin key equal to a CLI row id would give two rows one identifier, so such
-    a source is dropped with a warning and the CLI row keeps the id.
-    """
-    cli_row_ids = {_report_id_for_install_key(key) for key in _all_harness_install()}
-    sources: dict[str, HarnessVersionSource] = {}
-    for key, source in harness_version_sources().items():
-        if key in cli_row_ids:
-            _logger.warning("ignoring harness version source %r: it names a CLI row", key)
-            continue
-        sources[key] = source
-    return sources
-
-
-def _probe_all(
-    install_keys: list[str], version_sources: dict[str, HarnessVersionSource]
-) -> list[_ProbedHarness]:
+def _probe_all(install_keys: list[str]) -> list[_ProbedHarness]:
     """Probe every harness with a bounded pool, so hung CLIs do not run back to back."""
     with ThreadPoolExecutor(
         max_workers=LATEST_VERSION_MAX_WORKERS, thread_name_prefix="harness-report-probe"
     ) as executor:
-        cli_futures = [executor.submit(_probe_cli_harness, key) for key in install_keys]
-        distribution_futures = [
-            executor.submit(_probe_distribution_harness, key, source)
-            for key, source in version_sources.items()
-        ]
-        return [future.result() for future in cli_futures + distribution_futures]
+        return list(executor.map(_probe_cli_harness, install_keys))
 
 
 def _utc_iso(epoch_seconds: float) -> str:
@@ -235,8 +182,8 @@ def build_harness_report(
         ``HarnessReportRow(harness="claude", display="Claude", ...)``.
     """
     resolved_client = client or default_latest_version_client()
-    probed = _probe_all(sorted(_all_harness_install()), _unambiguous_version_sources())
-    # Index-keyed so a plugin key can never collide with a CLI row's id.
+    probed = _probe_all(sorted(_all_harness_install()))
+    # Index-keyed: a plugin's install key can equal the id another row reports.
     sources = {str(index): harness.latest_source for index, harness in enumerate(probed)}
     lookups: dict[str, LatestVersionLookup | None] = (
         latest_versions_by_source(sources, resolved_client)
