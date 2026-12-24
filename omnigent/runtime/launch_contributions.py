@@ -190,19 +190,39 @@ async def prepare_session(session_id: str, harness: str | None) -> None:
     await asyncio.shield(_preparing(state, session_id, harness))
 
 
-async def session_route_ready(session_id: str, harness: str | None) -> None:
+async def _note_stored_labels(session_id: str, server_client: Any) -> None:
+    """Record the session's labels from the server, unless an init brings them meanwhile."""
+    from omnigent.runner.native.orchestration import _fetch_native_launch_snapshot
+
+    snapshot = await _fetch_native_launch_snapshot(
+        server_client=server_client, session_id=session_id, runtime_label="session"
+    )
+    if session_id not in _sessions:
+        note_session_labels(session_id, snapshot.get("labels"))
+
+
+async def session_route_ready(session_id: str, harness: str | None, server_client: Any) -> None:
     """Wait for the route before a turn builds its spawn environment.
 
     A message can arrive while the session's init is still running. The turn waits
     for the init's fetch, or starts it for both; a session without a connection
     gets no answer from any source and does not wait.
+
+    A turn can also arrive with no init at all: it failed, or the runner forgot the session.
+    The labels then come from the server, for a harness that a source can route.
+
+    :raises Exception: When they cannot be read: the session may have a route, and the turn
+        would run on the host's own login.
     """
     import asyncio
 
     state = _sessions.get(session_id)
     if state is None:
-        return
-    if state.preparing is None:
+        if not any(source.can_route(harness) for source in route_sources()):
+            return
+        await _note_stored_labels(session_id, server_client)
+        state = _sessions[session_id]
+    elif state.preparing is None:
         state.fetched_for_turn = True
     await asyncio.shield(_preparing(state, session_id, harness))
 

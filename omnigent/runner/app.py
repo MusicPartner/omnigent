@@ -7230,7 +7230,7 @@ def create_runner_app(
             )
         _raw_per_request_instructions = cast(str | None, msg_body.get("instructions"))
         if cached_spec is not None:
-            await session_route_ready(conv, harness_name)  # the init may still be fetching it
+            await session_route_ready(conv, harness_name, server_client)  # init may fetch it
             spawn_env = _build_spawn_env_from_spec(
                 cached_spec,
                 cast(str, raw_harness),

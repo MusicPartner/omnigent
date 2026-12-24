@@ -872,3 +872,81 @@ async def test_a_message_during_session_init_starts_on_the_sessions_connection(
             assert all(_handed_over(env) == bool(family) for *_, env in manager.get_client_calls)
 
     assert fetched == ([CID] if family else [])
+
+
+@pytest.mark.parametrize(
+    ("harness", "family", "session_status", "feature_on", "outcome"),
+    [
+        ("claude-sdk", "claude", 200, True, "routed"),
+        ("codex", "codex", 200, True, "routed"),
+        ("copilot", "copilot", 200, True, "routed"),
+        ("acp:copilot-cli", "copilot", 200, True, "routed"),
+        ("claude-sdk", "claude", 200, False, "own login"),
+        ("claude-sdk", None, 200, True, "own login"),
+        ("claude-sdk", "claude", 404, True, "refused"),
+        # No connection serves this harness, so its labels are never asked for.
+        ("pi", None, 404, True, "own login"),
+    ],
+)
+async def test_a_message_without_a_session_init_never_leaves_the_sessions_connection(
+    harness: str,
+    family: str | None,
+    session_status: int,
+    feature_on: bool,
+    outcome: str,
+    host_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    agents = [{"name": "Copilot CLI", "command": "copilot --acp"}]
+    host_config.write_text(yaml.safe_dump({"acp": {"agents": agents}}))
+    session_id, agent_id = uuid.uuid4().hex, uuid.uuid4().hex
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/info":
+            return httpx.Response(200, json={"features": {"project_connections": feature_on}})
+        if request.url.path == f"/v1/sessions/{session_id}":
+            labels = routed_labels(family, CID) if family else {}
+            body = {"id": session_id, "agent_id": agent_id, "created_at": 1, "labels": labels}
+            return httpx.Response(session_status, json=body if session_status == 200 else {})
+        return httpx.Response(200, json={})
+
+    async def fetch(connection_id: str, **kwargs: Any) -> DeliveredConnection:
+        return DELIVERED if family == "copilot" else SDK_DELIVERED
+
+    async def resolve(agent_id: str, session_id: str | None = None) -> AgentSpec:
+        executor = ExecutorSpec(type="omnigent", config={"harness": harness})
+        return AgentSpec(spec_version=1, name="agent", instructions="Help.", executor=executor)
+
+    monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example.com")
+    monkeypatch.setattr(
+        harness_connection,
+        "prepare_route",
+        partial(harness_connection.prepare_route, fetch=fetch),
+    )
+    harness_client = _ScriptedHarnessClient([])
+    manager = _FakeProcessManager(harness_client)
+    message = {
+        "type": "message",
+        "role": "user",
+        "agent_id": agent_id,
+        "content": [{"type": "input_text", "text": "hello"}],
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://server.example.com"
+    ) as server_client:
+        app = runner_app.create_runner_app(
+            process_manager=manager,  # type: ignore[arg-type]
+            spec_resolver=resolve,
+            server_client=server_client,
+            resource_registry=SessionResourceRegistry(terminal_registry=None),
+        )
+        async with _runner_client(app) as client:
+            await client.post(f"/v1/sessions/{session_id}/events", json=message)
+            if outcome == "refused":
+                await _until(lambda: f"turn setup failed for {session_id}" in caplog.text)
+            else:
+                await _until(lambda: harness_client.posted_bodies)
+
+    handed_over = [_handed_over(env) for *_, env in manager.get_client_calls]
+    assert handed_over == ([] if outcome == "refused" else [outcome == "routed"])

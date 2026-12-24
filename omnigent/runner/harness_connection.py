@@ -133,6 +133,11 @@ def _runs_family(family: str, harness: str | None, *, unknown: bool = False) -> 
     return (canonicalize_harness(harness) or harness) in _FAMILY_HARNESSES[family]
 
 
+def runs_managed(harness: str | None) -> bool:
+    """Whether a session of *harness* gets its managed connection at its spawn."""
+    return any(_runs_family(family, harness) for family in _FAMILY_HARNESSES)
+
+
 def connection_route(
     family: str,
     connection_id: str,

@@ -86,6 +86,10 @@ class RouteSource(Protocol):
     @property
     def id(self) -> str: ...
 
+    def can_route(self, harness: str | None) -> bool:
+        """Whether this source has routes for sessions of *harness*, a canonical id."""
+        ...
+
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:
         """The session's route, or ``None`` when this source does not route it. Never raises."""
         ...
