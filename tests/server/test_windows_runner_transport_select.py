@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,10 +20,15 @@ from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 
 
 def test_create_app_routes_runners_over_the_configured_transport(
-    runtime_init: None, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runtime_init: None,
+    db_uri: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv(wrt.RUNNER_TCP_BASE_URL_ENV, "http://127.0.0.1:9876")
     # create_app and its startup set these process globals; restore them afterwards.
+    caplog.set_level(logging.INFO, logger="omnigent")
     monkeypatch.setattr(_globals, "_runner_router", None)
     monkeypatch.setattr(_globals, "_runner_ws_factory", None)
     artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
