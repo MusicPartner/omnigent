@@ -448,10 +448,8 @@ async def started_manager() -> AsyncIterator[HarnessProcessManager]:
     spawned subprocesses are reaped before the test ends.
     """
     import shutil
-    import uuid
 
-    short_parent = Path(f"/tmp/oa-rtest-{uuid.uuid4().hex[:8]}")
-    short_parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    short_parent = Path(tempfile.mkdtemp(prefix="oa-rtest-", dir="/tmp"))
     # Inject the test-only harness module into the registry. We
     # mutate the dict directly per the registry's documented test-
     # injection pattern; restore on teardown to avoid leaking into

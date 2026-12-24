@@ -25,6 +25,7 @@ import asyncio
 import json
 import logging
 import shutil
+import tempfile
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -66,8 +67,7 @@ async def spawn_failing_manager() -> AsyncIterator[HarnessProcessManager]:
     :returns: Async iterator yielding the started manager; shuts it down
         and removes its instance dir on teardown.
     """
-    short_parent = Path(f"/tmp/oa-rtest-{uuid.uuid4().hex[:8]}")
-    short_parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    short_parent = Path(tempfile.mkdtemp(prefix="oa-rtest-", dir="/tmp"))
     mgr = HarnessProcessManager(tmp_parent=short_parent)
     await mgr.start()
     try:
