@@ -7,6 +7,8 @@ would keep using the old key. This module finds those sessions (their
 launches a new one that fetches the current key, or is refused when none is left.
 
 * A changed key restarts idle sessions; a session mid-turn finishes on its old key.
+* A runner that keeps running (mid-turn, or its host is offline) is marked, and the
+  session's next turn starts a new one.
 * A deleted or unbound connection stops every affected session whose project
   enforces it, with a note on the session; others restart without it.
 * A project that swaps the connection for another managed one relabels its sessions to
@@ -40,6 +42,8 @@ from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConver
 _logger = logging.getLogger(__name__)
 _ID_PAGE = 500
 STALE_RUNNER_LABEL = "omnigent.connection_stale_runner"
+#: Statuses of a session with no turn in progress; a turn that failed is over.
+RESTING_STATUSES = (None, "idle", "failed")
 
 
 class ConnectionChange(StrEnum):
@@ -204,6 +208,16 @@ async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
     )
 
 
+async def _replace_at_next_turn(conversation: Conversation, conversation_store: Any) -> None:
+    """Mark the runner behind *conversation*, so the next turn starts a new one."""
+    if conversation.host_id and conversation.runner_id:
+        await asyncio.to_thread(
+            conversation_store.set_labels,
+            conversation.id,
+            {STALE_RUNNER_LABEL: conversation.runner_id},
+        )
+
+
 async def apply_connection_change(
     change: ConnectionChange,
     *,
@@ -282,17 +296,8 @@ async def apply_connection_change(
         current = await asyncio.to_thread(conversation_store.get_conversation, conversation.id)
         if current is not None:
             conversation = current
-        if not stop and conversation.live_status not in (None, "idle"):
-            if (
-                change is ConnectionChange.KEY_CHANGED
-                and conversation.host_id
-                and conversation.runner_id
-            ):
-                await asyncio.to_thread(
-                    conversation_store.set_labels,
-                    conversation.id,
-                    {STALE_RUNNER_LABEL: conversation.runner_id},
-                )
+        if not stop and conversation.live_status not in RESTING_STATUSES:
+            await _replace_at_next_turn(conversation, conversation_store)
             kept += 1
             continue
         try:
@@ -301,6 +306,7 @@ async def apply_connection_change(
             _logger.warning(
                 "Could not end the runner of session %s", conversation.id, exc_info=True
             )
+            await _replace_at_next_turn(conversation, conversation_store)
             kept += 1
             continue
         if stop and ended:
@@ -311,6 +317,7 @@ async def apply_connection_change(
                 {PROJECT_CONNECTION_NOTE_LABEL_KEY: _STOP_NOTES[change]},
             )
         if not ended:
+            await _replace_at_next_turn(conversation, conversation_store)
             kept += 1
         elif stop:
             stopped += 1

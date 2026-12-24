@@ -1,4 +1,4 @@
-"""Retire a runner that finished its turn on a superseded connection key."""
+"""Retire a runner that finished its turn on a superseded connection or key."""
 
 from functools import wraps
 from typing import Any
@@ -11,7 +11,11 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
     async def wake(*, session_id, conv, app_state, conversation_store, **kwargs):
         import asyncio
 
-        from omnigent.server.connection_session_sweep import STALE_RUNNER_LABEL, _end_runner
+        from omnigent.server.connection_session_sweep import (
+            RESTING_STATUSES,
+            STALE_RUNNER_LABEL,
+            _end_runner,
+        )
 
         if await original(
             session_id=session_id,
@@ -25,10 +29,8 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
         if not stale:
             return False
         if stale == conv.runner_id:
-            if module._session_status_cache.get(session_id, conv.live_status) not in (
-                None,
-                "idle",
-            ):
+            status = module._session_status_cache.get(session_id, conv.live_status)
+            if status not in RESTING_STATUSES:
                 return False
             # Unpin first so even a reconnecting tunnel cannot take the next turn.
             try:

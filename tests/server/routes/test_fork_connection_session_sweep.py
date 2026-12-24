@@ -12,6 +12,7 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
 )
+from omnigent.server.connection_session_sweep import STALE_RUNNER_LABEL
 from omnigent.server.routes import sessions as sessions_facade
 from omnigent.stores.host_store import HostStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
@@ -113,6 +114,62 @@ async def test_a_changed_key_restarts_idle_sessions_and_leaves_busy_ones(
     }
     assert ended_runners == [idle]
     assert busy not in ended_runners
+
+
+async def test_a_changed_key_reaches_a_session_whose_last_turn_failed(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        project = await _bound_project(alice, connection)
+        failed = _session(
+            service,
+            db_uri,
+            owner="alice",
+            project_id=project,
+            connection_id=connection,
+            status="failed",
+        )
+        changed = await alice.patch(
+            f"/v1/managed-connections/{connection}", json={"api_key": "sk-live-new-key-123456"}
+        )
+
+    assert changed.json()["sessions"]["restarted"] == 1
+    assert ended_runners == [failed]
+
+
+async def test_a_busy_session_leaves_a_deleted_connection_at_its_next_turn(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        relaxed = await _bound_project(alice, connection, enforce=False)
+        busy = _session(
+            service,
+            db_uri,
+            owner="alice",
+            project_id=relaxed,
+            connection_id=connection,
+            status="running",
+        )
+        deleted = await alice.delete(f"/v1/managed-connections/{connection}")
+
+    assert deleted.json()["sessions"]["kept_running"] == 1
+    assert ended_runners == []
+    assert service.session_store is not None
+    assert service.session_store.get_conversation(busy).labels[STALE_RUNNER_LABEL] == "runner-1"
 
 
 async def test_a_deleted_connection_stops_sessions_where_enforced_and_restarts_the_rest(
@@ -297,6 +354,8 @@ async def test_a_session_whose_runner_cannot_be_ended_is_counted_as_kept_running
     assert service.session_store is not None
     labels = service.session_store.get_conversation(session).labels
     assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
+    # When its host is back, the next turn does not use that runner again.
+    assert labels[STALE_RUNNER_LABEL] == "runner-1"
 
 
 async def test_a_web_style_save_that_changes_nothing_does_not_restart_sessions(

@@ -36,10 +36,12 @@ async def test_save_keeps_current_runner(
         assert "sessions" not in response.json()
 
 
+@pytest.mark.parametrize("resting", ["idle", "failed"])
 async def test_next_turn_after_reconnect_replaces_busy_runner_once(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
     ended_runners: list[str],  # noqa: F811
     db_uri: str,
+    resting: str,
 ) -> None:
     from omnigent._fork import patches, rotation  # noqa: F401
     from omnigent.server.managed_connection_broker import resolve_managed_connection
@@ -65,7 +67,7 @@ async def test_next_turn_after_reconnect_replaces_busy_runner_once(
 
     patches.apply_to(routes_events)
     store = SqlAlchemyConversationStore(db_uri)
-    for status, expected in [("running", False), ("idle", True), ("idle", False)]:
+    for status, expected in [("running", False), (resting, True), ("idle", False)]:
         store.set_session_live_status(sid, status)
         conv = store.get_conversation(sid)
         assert conv is not None
