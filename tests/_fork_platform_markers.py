@@ -6622,3 +6622,22 @@ MARKER_ENTRIES = (
         )
     ),
 )
+
+
+@pytest.fixture(autouse=True)
+def _windows_attachment_write_follows_the_test_fake(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream fails the POSIX cache write; Windows writes through its own placement."""
+    if os.name != "nt" or _base_nodeid(request) != (
+        "tests/inner/test_codex_native_executor.py::"
+        "test_failed_text_attachment_spill_preserves_original_for_native_refusal"
+    ):
+        return
+    from omnigent.inner import native_attachments, windows_attachments
+
+    monkeypatch.setattr(
+        windows_attachments,
+        "_place",
+        lambda *args, **kwargs: native_attachments._place_no_follow(*args, **kwargs),
+    )
