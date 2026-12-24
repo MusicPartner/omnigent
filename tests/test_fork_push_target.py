@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from omnigent.native.native_policy_hook import hook_payload_to_evaluation_request
@@ -171,3 +172,15 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
         git("config", key, _BLOCKED)
         assert await check(push) == "ALLOW"
         git("config", "--unset", key)
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "UserPromptSubmit"])
+def test_a_character_that_cannot_be_sent_does_not_end_the_native_hook(event: str) -> None:
+    """A lone surrogate stops the HTTP client, and Claude runs a call whose hook crashed."""
+    text = "echo \ud800; git push --force"
+    payload = {"tool_name": "Bash", "tool_input": {"command": text}, "prompt": text}
+
+    request = hook_payload_to_evaluation_request(event, payload)
+
+    sent = httpx.Request("POST", "http://127.0.0.1/", json=request).content.decode()
+    assert "echo ?; git push --force" in sent
