@@ -133,6 +133,8 @@ def install_shutdown_listener(callback: Callable[[], None]) -> ShutdownListener:
 
 def termination_denied(pid: int) -> bool:
     """Whether this account is refused the right to terminate *pid*."""
+    if sys.platform != "win32":
+        return False
     kernel = _kernel32()
     handle = kernel.OpenProcess(_PROCESS_TERMINATE, False, pid)
     if handle:

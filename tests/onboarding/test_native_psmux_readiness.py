@@ -61,6 +61,7 @@ def test_codex_spellings_probe_the_program_once(windows, present, native_ready, 
     probes = []
     monkeypatch.setattr(readiness, "IS_WINDOWS", windows)
     monkeypatch.setattr(readiness, "native_terminal_supported", lambda: present)
+    monkeypatch.setattr(readiness, "tmux_unavailable_reason", lambda: None)
     monkeypatch.setattr(codex, "_codex_auth_unavailable_reason", lambda: probes.append(1))
     original = readiness._harness_availability
     monkeypatch.setattr(
