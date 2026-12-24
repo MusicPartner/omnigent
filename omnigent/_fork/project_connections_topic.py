@@ -151,6 +151,23 @@ register(
 )
 
 
+def _import_project_resolution(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_move
+
+    return project_connection_move.wrap_import_project_resolution(original, module)
+
+
+register(
+    Patch(
+        "omnigent.server.routes.imports",
+        "resolve_project_session_create",
+        _import_project_resolution,
+        "ba29019b9f91d2c8",
+        "an import into a project that enforces a connection is refused like a move",
+    )
+)
+
+
 def _session_init_payload(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_launch
 

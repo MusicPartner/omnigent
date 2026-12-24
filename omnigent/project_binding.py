@@ -94,7 +94,7 @@ def refuse_move_into_enforcing_project(
         return
     if any(connection.enforce for connection in _connections(new_config).values()):
         raise ProjectConnectionError(
-            "The new project enforces a model connection, and this session started without "
+            "The project enforces a model connection, and this session started without "
             "it, so it would keep running on its own credentials. Start a new session in "
             "the project instead."
         )

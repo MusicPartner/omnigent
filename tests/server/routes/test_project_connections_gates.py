@@ -96,6 +96,43 @@ async def test_project_change_rebinds_a_routed_session_only_while_on(
     assert (NOTE_LABEL in labels) is noted
 
 
+@pytest.mark.parametrize(
+    ("features", "enforce", "status"),
+    [("project_connections", True, 400), ("project_connections", False, 201), ("", True, 201)],
+)
+async def test_an_import_into_an_enforcing_project_is_refused_like_a_move(
+    make_client: Callable[[str, bool], httpx.AsyncClient],
+    db_uri: str,
+    features: str,
+    enforce: bool,
+    status: int,
+) -> None:
+    connection = {"codex_profile": "team-a", "enforce": enforce}
+    async with make_client(features, False) as client:
+        SqlAlchemyAgentStore(db_uri).create(
+            builtin_agent_id("codex-native-ui"), "codex-native-ui", "builtin://codex-native-ui"
+        )
+        project = await client.post(
+            "/v1/projects", json={"name": "p", "config": {"connections": {"codex": connection}}}
+        )
+        item = {
+            "type": "message",
+            "response_id": "codex:turn-1",
+            "data": {"role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+        }
+        body = {"source": "codex", "external_session_id": "local-1", "items": [item]}
+        imported = await client.post(
+            "/v1/imports", json={**body, "project_id": project.json()["id"]}
+        )
+    assert imported.status_code == status, imported.text
+    stored = SqlAlchemyConversationStore(db_uri).find_conversation_by_external_session_id(
+        "local-1"
+    )
+    assert (stored is None) is (status == 400)
+    if status == 400:
+        assert "project enforces a model connection" in imported.text
+
+
 CODEX_NATIVE_BUNDLE = bundle_files(
     {
         "config.yaml": (

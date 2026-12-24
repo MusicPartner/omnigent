@@ -1,6 +1,6 @@
 """A session filed under another project follows that project's connection.
 
-An enforcing project refuses an unrouted session before anything is written.
+An enforcing project refuses an unrouted session, moved or imported, before anything is written.
 After the move the session's connection is rebound; the new launch args take
 effect when its harness next starts, and only for a compatible connection.
 """
@@ -8,9 +8,11 @@ effect when its harness next starts, and only for a compatible connection.
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from omnigent._fork.project_connection_launch import server_enabled
 from omnigent.project_binding import rebind_session_project, refuse_move_into_enforcing_project
 from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY, connections_enabled
 
@@ -34,6 +36,21 @@ def refuse_unrouted_move(
             routing_label_value=member.labels.get(PROJECT_CONNECTION_LABEL_KEY),
             new_config=new_config,
         )
+
+
+def wrap_import_project_resolution(original: Any, _module: Any) -> Any:
+    """Refuse importing a session into an enforcing project: it is unrouted, as in a move."""
+
+    @functools.wraps(original)
+    async def resolve(**kwargs: Any) -> Any:
+        resolved = await original(**kwargs)
+        if server_enabled() and resolved.project is not None:
+            refuse_move_into_enforcing_project(
+                routing_label_value=None, new_config=resolved.project.config
+            )
+        return resolved
+
+    return resolve
 
 
 async def move_session(
