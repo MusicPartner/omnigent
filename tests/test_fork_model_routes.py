@@ -231,3 +231,19 @@ def test_a_managed_route_outranks_the_gateway_provider_and_stored_token(
     assert executor._managed_provider.models == route.models
     assert executor._github_token == competing.get("HARNESS_COPILOT_GITHUB_TOKEN")
     assert KEY_ENV not in os.environ and PROVIDER_ENV not in os.environ
+
+
+async def test_a_turn_asks_again_for_a_route_that_was_refused_at_init(
+    sources: list[_Source],
+) -> None:
+    source = _Source("a", PreparedRoute("a", "copilot", refusal="no owner yet"))
+    sources.append(source)
+    launch_contributions.note_session_labels("s1", {})
+    await launch_contributions.prepare_session("s1", "copilot")
+
+    source.route = answered = PreparedRoute("a", "copilot")
+    await launch_contributions.session_route_ready("s1", "copilot", None)
+    await launch_contributions.session_route_ready("s1", "copilot", None)
+
+    assert launch_contributions._sessions["s1"].route is answered
+    assert len(source.requests) == 2  # a delivered route is kept

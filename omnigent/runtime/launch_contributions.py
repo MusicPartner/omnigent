@@ -227,6 +227,9 @@ async def session_route_ready(session_id: str, harness: str | None, server_clien
         state = _sessions[session_id]
     elif state.preparing is None:
         state.fetched_for_turn = True
+    elif state.preparing.done() and state.route is not None and state.route.refusal:
+        # A child's init runs before its owner is stored, and a missing key can be added later.
+        state.preparing = None
     await asyncio.shield(_preparing(state, session_id, harness))
 
 

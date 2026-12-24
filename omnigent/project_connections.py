@@ -30,11 +30,11 @@ from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeGuard
+from typing import TYPE_CHECKING, Any, Literal, LiteralString, TypeGuard, cast
 
 from fastapi import Request
 
-from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.errors import HarnessConfigurationError
 from omnigent.server.feature_flags import Feature
 
 if TYPE_CHECKING:
@@ -101,14 +101,18 @@ _WINDOWS_DEVICE_NAMES = frozenset(
 )
 
 
-class ProjectConnectionError(OmnigentError):
-    """A project connection is invalid, or cannot be applied to a session."""
+class ProjectConnectionError(HarnessConfigurationError):
+    """A project connection is invalid, or cannot be applied to a session.
+
+    As a harness configuration error, its text reaches the person when a turn cannot start.
+    """
 
     def __init__(self, message: str) -> None:
         """
         :param message: The reason, shown to the user as is.
         """
-        super().__init__(message, code=ErrorCode.INVALID_INPUT)
+        # Its texts are Omnigent's own; some name a connection, so none is a literal.
+        super().__init__(cast(LiteralString, message))
 
 
 @dataclass(frozen=True)
