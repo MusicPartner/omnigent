@@ -177,7 +177,7 @@ register(
         _BRIDGE,
         "build_hook_settings",
         _build_hook_settings,
-        "71012326cd1f9715",
+        "75612cedd90f3f40",
         "rewrite POSIX hook commands for native Windows",
     )
 )
@@ -251,7 +251,7 @@ register(
         _BRIDGE,
         "inject_slash_command",
         _slash_command_allows_trust,
-        "ba0cc67b83782911",
+        "2cdeea98036e880b",
         "a slash command may answer the workspace-trust dialog on a fresh terminal",
     )
 )
@@ -330,7 +330,7 @@ register(
 def _ensure_workspace_trusted(original: Callable[..., Any], module: Any) -> Any:
     from omnigent import windows_file_locks
 
-    return windows_file_locks.wrap_ensure_claude_workspace_trusted(module, original)
+    return windows_file_locks.wrap_ensure_claude_workspace_trusted(original)
 
 
 register(
@@ -338,8 +338,8 @@ register(
         _BRIDGE,
         "ensure_claude_workspace_trusted",
         _ensure_workspace_trusted,
-        "c176d5c808107768",
-        "serialise trust writes so concurrent starts keep every --add-dir entry",
+        "061664c94c096c6c",
+        "wait for the trust lock while its holder retries a blocked config replace",
     )
 )
 
@@ -373,7 +373,7 @@ register(
         _CALLER_SETTINGS,
         "_merge_caller_settings",
         _merge_caller_settings,
-        "61baa5cffd1f481f",
+        "90d3a1899d498d94",
         "a caller's chained statusLine takes the Windows form of the capture shim",
     )
 )

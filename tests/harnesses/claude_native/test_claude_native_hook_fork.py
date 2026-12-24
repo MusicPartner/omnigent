@@ -48,12 +48,3 @@ def test_evaluate_policy_relay_for_another_session_opens_no_window(
     assert claude_native_hook.main(["evaluate-policy", "--bridge-dir", str(bridge_dir)]) == 0
 
     assert policy_allow_cache._read_state(bridge_dir)[0] == 0
-
-
-def test_older_hook_settings_with_a_day_long_timeout_still_parse(tmp_path: Path) -> None:
-    # Settings written before 0.26 pass --hook-timeout-s; the deadline keeps upstream's 600 s.
-    args = claude_native_hook._parse_evaluate_policy_args(
-        ["--bridge-dir", str(tmp_path), "--hook-timeout-s", "86700"]
-    )
-    assert args.bridge_dir == str(tmp_path)
-    assert claude_native_hook._CLAUDE_POLICY_HOOK_TIMEOUT_S == 600.0

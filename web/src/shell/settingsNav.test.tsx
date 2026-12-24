@@ -44,6 +44,7 @@ vi.mock("@/lib/CapabilitiesContext", () => ({
           sibling_sessions: mocks.nestedAgents,
           proactive_agent_available: mocks.advisor,
           memory: mocks.memory,
+          features: mocks.features,
         },
 }));
 // Admin gating is now mode-agnostic, sourced from `/v1/me` via useIsAdmin

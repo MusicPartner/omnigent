@@ -171,7 +171,6 @@ def test_concurrent_trust_writes_keep_every_added_dir(
     config_dir.mkdir()
     (config_dir / ".claude.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(windows_file_locks, "IS_WINDOWS", True)
-    monkeypatch.setattr(bridge, "_BRIDGE_ROOT_PARENT", tmp_path / "bridge-root")
     env = {"HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(config_dir)}
     added = [tmp_path / f"skills-{index}" for index in range(12)]
     for directory in added:
@@ -190,6 +189,29 @@ def test_concurrent_trust_writes_keep_every_added_dir(
     projects = json.loads((config_dir / ".claude.json").read_text(encoding="utf-8"))["projects"]
     missing = [d.name for d in added if d.resolve().as_posix() not in projects]
     assert missing == []
+
+
+def test_trust_write_outlasts_a_lock_holder_that_is_still_retrying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from filelock import Timeout
+
+    calls: list[Path] = []
+
+    def busy_twice(workspace: Path) -> None:
+        calls.append(workspace)
+        if len(calls) < 3:
+            raise Timeout("held")
+
+    monkeypatch.setattr(windows_file_locks, "IS_WINDOWS", True)
+    trust = windows_file_locks.wrap_ensure_claude_workspace_trusted(busy_twice)
+    trust(tmp_path)
+    assert calls == [tmp_path] * 3
+
+    monkeypatch.setattr(windows_file_locks, "_TRUST_LOCK_TIMEOUT_SECONDS", 0.0)
+    calls.clear()
+    with pytest.raises(Timeout):
+        trust(tmp_path)
 
 
 def test_claude_json_write_backs_off_for_seconds_before_giving_up(

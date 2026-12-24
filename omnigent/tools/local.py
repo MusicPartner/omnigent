@@ -639,7 +639,9 @@ def _uv_project_environments_root() -> Path | None:
     except OSError as exc:
         _warn_uv_root_once(f"uv project environments root {root} is unusable: {exc}")
         return None
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if not stat.S_ISDIR(info.st_mode) or (
+        os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077)
+    ):
         _warn_uv_root_once(f"uv project environments root {root} is not an owner-only directory")
         return None
     return root

@@ -289,7 +289,8 @@ def write_opencode_policy_headers(bridge_dir: Path, headers: dict[str, str] | No
         return path
     fd, tmp_name = tempfile.mkstemp(prefix=f"{POLICY_HEADERS_FILE}.", dir=str(bridge_dir))
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(headers, handle, sort_keys=True)
         os.replace(tmp_name, path)

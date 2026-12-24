@@ -46,6 +46,12 @@ _SHELL_OPERATORS = frozenset({";", "&&", "||", "|", ")", "}"})
 # Windows the hook asks the server at every tool call, also inside the window.
 _CONTEXT_GUARD_PREFIX = "if [ ! -e "
 _CONTEXT_GUARD_END = "; exit 0; fi; "
+# An advisory hook ends its shell command with this, so a failure never blocks the event.
+_ADVISORY_SUFFIX = " || :"
+_ADVISORY_OPTION = "--advisory"
+# The config edit guard keeps the session's own PATH here, for the chained status line.
+_SESSION_PATH_SAVE = '_omnigent_session_path="$PATH"; '
+_SESSION_PATH_RESTORE = 'PATH="$_omnigent_session_path"; export PATH; '
 _ALLOW_CACHE_MARKER = "policy_allow_until"
 _ALLOW_CACHE_BODY_START = "\nfi\n{ "
 _ALLOW_CACHE_BODY_END = "; }"
@@ -99,8 +105,13 @@ def status_shell_command(command: str) -> list[str]:
     raise FileNotFoundError("Claude status-line chaining requires Git Bash")
 
 
-def command_hook(parts: list[str], *, stderr_file: Path | None = None) -> dict[str, object]:
-    """Transport a generated command through Claude's literal argument array."""
+def command_hook(
+    parts: list[str], *, stderr_file: Path | None = None, advisory: bool = False
+) -> dict[str, object]:
+    """Transport a generated command through Claude's literal argument array.
+
+    :param advisory: With *stderr_file*, report success whatever the hook does.
+    """
     if stderr_file is None:
         return {"type": "command", "command": parts[0], "args": ["-X", "utf8", *parts[1:]]}
     # The canonical caller supplies Python -I -m MODULE and its arguments.
@@ -113,6 +124,7 @@ def command_hook(parts: list[str], *, stderr_file: Path | None = None) -> dict[s
             "-I",
             "-m",
             __name__,
+            *([_ADVISORY_OPTION] if advisory else []),
             "--stderr",
             str(stderr_file),
             "--",
@@ -167,6 +179,13 @@ def _supported_prefix(command: str, prefix: list[str]) -> bool:
     return not prefix or (prefix[-1] == "|" and "curl " in command)
 
 
+def _without_launch_path(command: str) -> str:
+    """Drop the launch PATH a hook command sets: an argv hook names its program in full."""
+    from omnigent.harnesses.claude_native.bridge import _with_launch_path
+
+    return command.removeprefix(_with_launch_path(""))
+
+
 def _strip_posix_guards(command: str) -> str:
     """Remove the POSIX-only guard wrappers whose Python hook already covers them."""
     if _ALLOW_CACHE_MARKER in command:
@@ -189,7 +208,9 @@ def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) 
     command = entry.get("command")
     if not isinstance(command, str) or "args" in entry:
         return entry
-    command = _strip_posix_guards(command)
+    command = _strip_posix_guards(_without_launch_path(command))
+    advisory = command.endswith(_ADVISORY_SUFFIX)
+    command = command.removesuffix(_ADVISORY_SUFFIX)
     extras = {key: value for key, value in entry.items() if key not in ("type", "command")}
     if command.startswith(_MESSAGE_DISPLAY_PREFIX):
         parts = [python, "-I", str(_MESSAGE_DISPLAY_SCRIPT), "--bridge-dir", str(bridge_dir)]
@@ -212,7 +233,7 @@ def _rewrite_command_hook(entry: dict[str, Any], python: str, bridge_dir: Path) 
         if token == "--bridge-dir":
             parts[index + 1] = str(bridge_dir)
     stderr_file = Path(tokens[end + 1]) if end < len(tokens) else None
-    return {**command_hook(parts, stderr_file=stderr_file), **extras}
+    return {**command_hook(parts, stderr_file=stderr_file, advisory=advisory), **extras}
 
 
 # Gate events: a hook that fails to start is non-blocking, so the tool would run unchecked.
@@ -242,12 +263,17 @@ def rewrite_status_line(
     :param bridge_dir: Bridge directory the shim captures into.
     """
     command = status_line.get("command")
-    if not isinstance(command, str) or not command.startswith(_STATUS_LINE_PREFIX):
+    if not isinstance(command, str):
+        return status_line
+    command = _without_launch_path(command.removeprefix(_SESSION_PATH_SAVE))
+    if not command.startswith(_STATUS_LINE_PREFIX):
         return status_line
     chain_command: str | None = None
     chain_at = command.find(_STATUS_LINE_CHAIN)
     if chain_at >= 0 and command.endswith(_STATUS_LINE_CHAIN_END):
-        chain_command = command[chain_at + len(_STATUS_LINE_CHAIN) : -len(_STATUS_LINE_CHAIN_END)]
+        chain_command = command[
+            chain_at + len(_STATUS_LINE_CHAIN) : -len(_STATUS_LINE_CHAIN_END)
+        ].removeprefix(_SESSION_PATH_RESTORE)
     return {**status_line, "command": status_line_command(python, bridge_dir, chain_command)}
 
 
@@ -262,8 +288,9 @@ def windows_hook_settings(
     MessageDisplay appender, the managed-memory permission relay call and the
     ``statusLine`` shim are replaced by their Windows builders. The context-hook
     missing-file guard and the policy allow-cache wrapper are
-    dropped: their Python hooks (``startup-context``/``framework-context``/
-    ``evaluate-policy``) handle those cases themselves. Hook timeouts and other keys are
+    dropped, as is the launch ``PATH`` prefix: their Python hooks (``startup-context``/
+    ``framework-context``/``instructions-update``/``evaluate-policy``) handle those cases
+    themselves. Hook timeouts and other keys are
     preserved. Commands that need a POSIX
     shell and are not one of those shapes (for example other curl
     relays) are left unchanged and logged, so they do not work on Windows until a
@@ -325,6 +352,10 @@ def _log_unavailable_exit_code(error: OSError) -> int:
 def main(argv: list[str] | None = None) -> None:
     """Append stderr while retaining the target module's stdio and exit status."""
     args = sys.argv[1:] if argv is None else argv
+    if args[:1] == [_ADVISORY_OPTION]:
+        with contextlib.suppress(SystemExit):
+            main(args[1:])
+        return
     if len(args) < 4 or args[0] != "--stderr" or args[2] != "--":
         raise SystemExit("Expected --stderr FILE -- MODULE [ARGS]")
     module = args[3]

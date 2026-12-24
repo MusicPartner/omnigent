@@ -186,6 +186,29 @@ def test_stderr_transport_appends_without_changing_stdio_or_exit(
     )
 
 
+def test_an_advisory_hook_never_blocks_the_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project instructions hook: an older hook module exits 2, which blocks a prompt."""
+    settings = bridge.build_hook_settings.__wrapped__(tmp_path, python_executable="python")
+    hooks = windows_hooks.windows_hook_settings(settings, python="python", bridge_dir=tmp_path)
+    [args] = [
+        hook["args"]
+        for group in hooks["hooks"]["UserPromptSubmit"]
+        for hook in group["hooks"]
+        if "instructions-update" in hook["args"]
+    ]
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise SystemExit(2)
+
+    monkeypatch.setattr(sys, "argv", list(sys.argv))
+    monkeypatch.setattr(windows_hooks.runpy, "run_module", refuse)
+    windows_hooks.main(args[args.index("--advisory") :])
+    with pytest.raises(SystemExit):
+        windows_hooks.main(args[args.index("--stderr") :])
+
+
 @pytest.mark.parametrize("client", ["installed", "in another folder"])
 def test_direct_message_hook_keeps_utf8_stdin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str

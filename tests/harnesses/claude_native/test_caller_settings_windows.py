@@ -59,7 +59,9 @@ def test_merged_caller_status_line_takes_the_platform_form(
     status_line = merged["statusLine"]
     assert status_line["padding"] == 2
     if not windows:
-        assert status_line["command"] == bridge._status_line_command(tmp_path, "printf custom")
+        assert status_line["command"] == bridge._status_line_command(
+            tmp_path, "printf custom", bridge._claude_config_edit_guard_enabled()
+        )
         return
     tokens = shlex.split(status_line["command"])
     assert "omnigent.harnesses.claude_native.status" in tokens

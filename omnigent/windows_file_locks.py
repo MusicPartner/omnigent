@@ -131,29 +131,23 @@ def wrap_atomic_write_user_json(original: Callable[..., None]) -> Callable[..., 
     return atomic_write_user_json
 
 
-def wrap_ensure_claude_workspace_trusted(
-    module: Any, original: Callable[..., None]
-) -> Callable[..., None]:
-    """Serialise runners' trust writes so one cannot drop another's new ``--add-dir`` entry.
+def wrap_ensure_claude_workspace_trusted(original: Callable[..., None]) -> Callable[..., None]:
+    """Wait longer than upstream's 5 s for the trust lock on Windows.
 
-    A lost entry shows Claude Code's "Adding a new directory" question, which no one answers.
+    A holder there can spend seconds replacing ``~/.claude.json`` while Claude Code has it
+    open (:func:`_retry_permission_error`), and a timeout fails the other session's launch.
     """
 
     @functools.wraps(original)
-    def ensure_claude_workspace_trusted(
-        workspace: Path, env: Any = None, *, added_dirs: Any = ()
-    ) -> None:
-        if not IS_WINDOWS:
-            return original(workspace, env, added_dirs=added_dirs)
-        from filelock import FileLock, Timeout
+    def ensure_claude_workspace_trusted(*args: Any, **kwargs: Any) -> None:
+        from filelock import Timeout
 
-        lock_path = Path(module._BRIDGE_ROOT_PARENT) / "claude-config.lock"
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with FileLock(str(lock_path), timeout=_TRUST_LOCK_TIMEOUT_SECONDS):
-                return original(workspace, env, added_dirs=added_dirs)
-        except Timeout:
-            # A stuck holder must not block the launch; write unlocked as upstream does.
-            return original(workspace, env, added_dirs=added_dirs)
+        deadline = time.monotonic() + _TRUST_LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                return original(*args, **kwargs)
+            except Timeout:
+                if not IS_WINDOWS or time.monotonic() >= deadline:
+                    raise
 
     return ensure_claude_workspace_trusted

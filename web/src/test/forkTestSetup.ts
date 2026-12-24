@@ -94,6 +94,15 @@ if (expect.getState().testPath?.includes("settingsPageAudit")) {
   });
 }
 
+// jsdom names `process.platform` in the user agent: `win32` matches none of the platforms the app
+// labels, and upstream's tests expect the label CI's Linux gives.
+if (process.platform === "win32" && typeof navigator !== "undefined") {
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: navigator.userAgent.replace("win32", "linux"),
+  });
+}
+
 // A 0 ms timer takes a clock tick of about 15 ms on Windows, and some tests wait for hundreds.
 if (process.platform === "win32") vi.setConfig({ testTimeout: 20_000 });
 
