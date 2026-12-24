@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from omnigent.native.shell import split_command
 from omnigent.process_logging import data_dir
 
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -28,14 +29,13 @@ STARTUP_APPROVED_RUN_KEY_PATH = (
 RUN_VALUE_NAME = "OmnigentHost"
 ENTRY_MODULE = "omnigent.host.windows_service"
 HOST_ENTRY_MODULE = "omnigent.host.service_entry"
-_STOP_TIMEOUT_SECONDS = 5.0
 # Windowless launcher shipped beside pythonw.exe; older installs only have pythonw.exe.
 _LAUNCHER_NAMES = ("omnigent-host.exe", "pythonw.exe")
 # Approval value: an even first byte (0x02, 0x06) is on, an odd one (0x03, 0x07) is off;
 # the other 11 bytes are a FILETIME.
 _STARTUP_ENABLED = b"\x02" + bytes(11)
 
-AutostartState = Literal["on", "off", "not_set_up"]
+AutostartState = Literal["on", "off", "not_set_up", "broken"]
 
 
 @dataclass(frozen=True)
@@ -199,26 +199,20 @@ def _stop_running_hosts() -> None:
     """Stop hosts this service started (launcher or service entry), with their children.
 
     Hosts started by the desktop app or by hand run ``host --server`` and are left alone.
+    They are asked first, so that runners close their terminals: psmux is no child of theirs.
     """
     import psutil
 
+    from omnigent.inner.windows_process_shutdown import stop_processes
+
     own_pid = os.getpid()
-    victims: list[psutil.Process] = []
-    for proc in psutil.process_iter(["pid", "cmdline"]):
-        cmdline = proc.info["cmdline"] or []
-        if proc.info["pid"] != own_pid and (
-            ENTRY_MODULE in cmdline or HOST_ENTRY_MODULE in cmdline
-        ):
-            victims.append(proc)
-            with contextlib.suppress(psutil.Error):
-                victims.extend(proc.children(recursive=True))
-    for proc in victims:
-        with contextlib.suppress(psutil.Error):
-            proc.terminate()
-    _, alive = psutil.wait_procs(victims, timeout=_STOP_TIMEOUT_SECONDS)
-    for proc in alive:
-        with contextlib.suppress(psutil.Error):
-            proc.kill()
+    hosts = [
+        proc
+        for proc in psutil.process_iter(["pid", "cmdline"])
+        if proc.info["pid"] != own_pid
+        and not {ENTRY_MODULE, HOST_ENTRY_MODULE}.isdisjoint(proc.info["cmdline"] or [])
+    ]
+    stop_processes(hosts)
 
 
 def _error(message: str) -> Exception:
@@ -235,11 +229,14 @@ def validate(server_url: str | None, *, environment: Mapping[str, str]) -> None:
 
 
 def autostart_state() -> AutostartState:
-    """Return whether the logon entry exists and Startup apps leaves it on."""
-    if _RUN_KEY.get(RUN_VALUE_NAME) is None:
+    """Return whether the logon entry exists, can start and is left on by Startup apps."""
+    command = _RUN_KEY.get(RUN_VALUE_NAME)
+    if command is None:
         return "not_set_up"
     if _startup_disabled(_RUN_KEY.get_approval(RUN_VALUE_NAME)):
         return "off"
+    if not Path(split_command(command, windows=True)[0]).exists():
+        return "broken"
     return "on"
 
 
@@ -252,6 +249,11 @@ def autostart_summary() -> str:
         return (
             "Autostart: off in Windows Startup apps. Turn it on in Task Manager > "
             "Startup apps, or run omni host enable."
+        )
+    if state == "broken":
+        return (
+            "Autostart: broken; the program it starts no longer exists. "
+            "Run omni host enable to set it up again."
         )
     return "Autostart: not set up. Run omni host enable to start the host at Windows logon."
 

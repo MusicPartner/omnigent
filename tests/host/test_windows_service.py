@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +40,7 @@ class FakeRunKey:
 
 DISABLED_IN_STARTUP_APPS = b"\x03" + bytes(range(1, 12))  # 03 plus a FILETIME of the change
 ENABLED_IN_STARTUP_APPS = b"\x02" + bytes(11)
+STARTABLE_ENTRY = subprocess.list2cmdline([sys.executable, "-m", "host"])
 
 
 @pytest.fixture
@@ -153,6 +155,8 @@ def test_launcher_starts_the_service_entry_with_a_hidden_console(
     python.write_text("")
     (python.parent / "python.exe").write_text("")
     monkeypatch.setattr(windows_service.sys, "executable", str(python))
+    # The launcher refreshes the logon entry, which must not be this machine's own.
+    monkeypatch.setattr(windows_service, "_RUN_KEY", FakeRunKey())
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "state"))
     started: list[dict[str, object]] = []
 
@@ -236,11 +240,12 @@ def test_disable_removes_the_startup_approval(fake_system: dict[str, object]) ->
     ("entry", "approval", "state"),
     [
         (None, None, "not_set_up"),
-        ("entry", None, "on"),
-        ("entry", ENABLED_IN_STARTUP_APPS, "on"),
+        (STARTABLE_ENTRY, None, "on"),
+        (STARTABLE_ENTRY, ENABLED_IN_STARTUP_APPS, "on"),
         ("entry", DISABLED_IN_STARTUP_APPS, "off"),
         ("entry", b"\x07" + bytes(11), "off"),
-        ("entry", b"\x06" + bytes(11), "on"),
+        (STARTABLE_ENTRY, b"\x06" + bytes(11), "on"),
+        ('"C:/removed folder/pythonw.exe" -m host', None, "broken"),
         (None, DISABLED_IN_STARTUP_APPS, "not_set_up"),
     ],
 )
@@ -268,6 +273,27 @@ def test_autostart_summary_says_how_to_turn_autostart_on(
     assert summary.startswith("Autostart: off in Windows Startup apps.")
     assert "Task Manager > Startup apps" in summary
     assert "omni host enable" in summary
+
+
+def test_only_hosts_of_this_service_are_stopped_and_they_are_asked_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psutil
+
+    from omnigent.inner import windows_process_shutdown
+
+    def process(pid: int, *cmdline: str) -> SimpleNamespace:
+        return SimpleNamespace(info={"pid": pid, "cmdline": list(cmdline) or None})
+
+    service_host = process(1, "python.exe", "-m", windows_service.HOST_ENTRY_MODULE, "--local")
+    others = [process(2, "omni.exe", "host", "--server"), process(3)]
+    stopped: list[object] = []
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: [service_host, *others])
+    monkeypatch.setattr(windows_process_shutdown, "stop_processes", stopped.append)
+
+    windows_service._stop_running_hosts()
+
+    assert stopped == [[service_host]]
 
 
 def test_launcher_rewrites_a_stale_logon_entry(
