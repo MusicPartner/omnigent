@@ -131,6 +131,13 @@ describe("compileAzureDevOpsWiql", () => {
 });
 
 describe("azure devops trigger prompts", () => {
+  it("leaves the comment on the item unticked, for each event", () => {
+    for (const event of AZURE_DEVOPS_TRIGGER_TEMPLATE.events) {
+      expect(event.linkBackDefault, event.id).toBe(false);
+    }
+    expect(emptyTriggerFields("azure_devops").linkBack).toBe(false);
+  });
+
   it("registers the Azure DevOps source with its template and service name", () => {
     expect(ALL_TRIGGER_SOURCES).toContain("azure_devops");
     expect(TRIGGER_SOURCES).not.toContain("azure_devops");

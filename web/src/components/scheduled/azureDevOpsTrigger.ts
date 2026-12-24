@@ -89,6 +89,7 @@ const AZURE_DEVOPS_FIELDS: TriggerConditionField[] = [
 
 const WORK_ITEM_HIDDEN_FIELDS = ["reviewer", "pipeline"];
 
+// No comment by default: it needs write access, which a read-only connection does not have.
 const AZURE_DEVOPS_EVENTS: TriggerEvent[] = [
   {
     id: "pr",
@@ -96,6 +97,7 @@ const AZURE_DEVOPS_EVENTS: TriggerEvent[] = [
     authorAction: "create a pull request in this repository",
     hiddenFields: ["type", "state", "area", "assignee", "pipeline"],
     itemPlural: "pull requests",
+    linkBackDefault: false,
     ...REPOSITORY_SCOPE,
   },
   {
@@ -122,6 +124,7 @@ const AZURE_DEVOPS_EVENTS: TriggerEvent[] = [
     authorAction: "create a work item in this project",
     hiddenFields: WORK_ITEM_HIDDEN_FIELDS,
     itemPlural: "work items",
+    linkBackDefault: false,
     ...PROJECT_SCOPE,
   },
   {
@@ -132,6 +135,7 @@ const AZURE_DEVOPS_EVENTS: TriggerEvent[] = [
     itemPlural: "work items",
     description:
       "Runs your automation each time a matching work item is saved with a change after this automation starts, once per revision. Older changes are skipped.",
+    linkBackDefault: false,
     ...PROJECT_SCOPE,
   },
   {
@@ -142,6 +146,7 @@ const AZURE_DEVOPS_EVENTS: TriggerEvent[] = [
     itemPlural: "pipeline runs",
     description:
       "Runs your automation each time a matching pipeline run finishes with a failed result after this automation starts. Runs that succeed, are canceled or finished before it started are skipped.",
+    linkBackDefault: false,
     ...PROJECT_SCOPE,
   },
 ];
