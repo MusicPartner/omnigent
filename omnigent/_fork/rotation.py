@@ -31,6 +31,11 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
         if stale == conv.runner_id:
             status = module._session_status_cache.get(session_id, conv.live_status)
             if status not in RESTING_STATUSES:
+                module._logger.info(
+                    "session %s keeps its runner on a superseded connection: status %s",
+                    session_id,
+                    status,
+                )
                 return False
             # Unpin first so even a reconnecting tunnel cannot take the next turn.
             try:
