@@ -6357,7 +6357,6 @@ _FORK_WORKFLOWS = (
     "fork-docker-build.yml",
     "fork-housekeeping.yml",
     "fork-release-ci.yml",
-    "upstream-sync.yml",
 )
 
 
