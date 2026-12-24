@@ -40,9 +40,10 @@ _MEMORY_PERMISSION_MODULE = "omnigent.harnesses.claude_native.memory_permission_
 # POSIX-shell constructs that have no Windows transport.
 _POSIX_SHELL_MARKERS = ("curl ", "sh -c", "[ ", "/dev/null", "$(cat")
 _SHELL_OPERATORS = frozenset({";", "&&", "||", "|", ")", "}"})
-# Optimization-only POSIX guards: the context hook's missing-file short-circuit and the
-# policy allow-cache wrapper (omnigent.native.policy_allow_cache). The wrapped Python
-# hook handles both cases itself, so Windows runs it without the guard.
+# Optimization-only POSIX guards: the context hook's missing-file short-circuit, which the
+# wrapped Python hook handles itself, and the policy allow-cache wrapper
+# (omnigent.native.policy_allow_cache). Only that wrapper acts on the allow window, so on
+# Windows the hook asks the server at every tool call, also inside the window.
 _CONTEXT_GUARD_PREFIX = "if [ ! -e "
 _CONTEXT_GUARD_END = "; exit 0; fi; "
 _ALLOW_CACHE_MARKER = "policy_allow_until"

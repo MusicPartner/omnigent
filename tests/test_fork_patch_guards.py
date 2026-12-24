@@ -74,6 +74,112 @@ def test_every_wrapped_upstream_callable_is_pinned_or_explained() -> None:
     )
 
 
+# Upstream lists that a patch extends: patch key -> the entries the patch was reviewed against.
+_PINNED_LISTS = {
+    "omnigent._platform:WINDOWS_ENV_PASSTHROUGH": """
+        APPDATA COMSPEC HOMEDRIVE HOMEPATH LOCALAPPDATA NUMBER_OF_PROCESSORS PATHEXT
+        PROCESSOR_ARCHITECTURE PROCESSOR_IDENTIFIER PROCESSOR_LEVEL PROCESSOR_REVISION
+        SYSTEMDRIVE SYSTEMROOT USERPROFILE WINDIR
+    """,
+    "omnigent.host.connect:_RUNNER_ENV_ALLOWLIST": """
+        AGY_ADC_AUTH AP_CONTEXT_WINDOW_OVERRIDE BROWSER CLAUDE_CODE_ENABLE_TELEMETRY
+        CLAUDE_CODE_SKIP_BEDROCK_AUTH CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_GATEWAY
+        CLAUDE_CONFIG_DIR CLOUDSDK_ACTIVE_CONFIG_NAME CLOUDSDK_CONFIG CODEX_HOME
+        CURL_CA_BUNDLE DATABRICKS_AUTH_STORAGE DATABRICKS_CONFIG_FILE
+        DATABRICKS_CONFIG_PROFILE DBUS_SESSION_BUS_ADDRESS ENABLE_TOOL_SEARCH GENIE_HOME
+        GH_CONFIG_DIR GITLAB_HOST GIT_SSL_CAINFO GIT_SSL_CAPATH GLAB_CONFIG_DIR GLAB_HOST
+        GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_QUOTA_PROJECT HOME
+        IS_SANDBOX KUBECONFIG LANG LOGNAME LOG_TTY_FD_ENV_VAR NODE_EXTRA_CA_CERTS
+        OMNIGENT_ACP_ENV_UNSET OMNIGENT_AUTH_ENABLED OMNIGENT_AUTH_PROVIDER
+        OMNIGENT_BACKGROUND_TITLE_CLAUDE_MODEL OMNIGENT_CHROME_BROWSER_CDP_URL
+        OMNIGENT_CHROME_BROWSER_PROFILE_SETUP OMNIGENT_CHROME_BROWSER_STATE_FILE
+        OMNIGENT_CLAUDE_CODE_ENTRYPOINT OMNIGENT_CLAUDE_LAUNCHER OMNIGENT_CLAUDE_PATH
+        OMNIGENT_CLAUDE_SDK_NO_SANDBOX OMNIGENT_CODEX_PATH OMNIGENT_CONFIG_HOME
+        OMNIGENT_DATABRICKS_EXTRA_HEADERS OMNIGENT_DATABRICKS_ORG_PIN OMNIGENT_DATA_DIR
+        OMNIGENT_DEBUG_LOG_CLIENT_ID OMNIGENT_DEBUG_LOG_CLIENT_SECRET
+        OMNIGENT_DEBUG_LOG_CLIENT_SECRET_COMMAND OMNIGENT_DEBUG_LOG_ENDPOINT
+        OMNIGENT_DEBUG_LOG_WORKSPACE_URL OMNIGENT_DISABLE_KEYRING OMNIGENT_FEATURES
+        OMNIGENT_GENIE_PATH OMNIGENT_HARNESS_IDLE_TIMEOUT_S OMNIGENT_HARNESS_STDERR_ENABLED
+        OMNIGENT_HOST_SANDBOX_BACKEND OMNIGENT_HOST_SLICE_KEY_ENABLED OMNIGENT_LOG_LEVEL
+        OMNIGENT_LOG_TO_STDERR OMNIGENT_MCP_AUTH_STATUS_FILE
+        OMNIGENT_NATIVE_PANE_IDLE_TIMEOUT_S OMNIGENT_PI_ENV_UNSET OMNIGENT_PI_PATH
+        OMNIGENT_POLICY_UNAVAILABLE_ACTION OMNIGENT_PROXY_BEARER_FILE
+        OMNIGENT_PROXY_BEARER_SERVER_URL OMNIGENT_RUNNER_ENV_PASSTHROUGH
+        OMNIGENT_RUNNER_HUMAN_WAIT_HOLD_S OMNIGENT_TELEMETRY_ENABLED
+        OMNIGENT_TERMINAL_IDLE_POLL_BACKOFF OMNIGENT_WRAPPER_COMMAND PATH PYTHONPATH
+        PYTHONUTF8 PYTHON_KEYRING_BACKEND REQUESTS_CA_BUNDLE SHELL SSH_AUTH_SOCK
+        SSL_CERT_DIR SSL_CERT_FILE TEMP TERM TERMINFO TERMINFO_DIRS TMP TMPDIR
+        TUNNEL_AUTH_RETRY_BASE_ENV_VAR TZ USER WINDOWS_ENV_PASSTHROUGH XDG_CONFIG_DIRS
+        XDG_CONFIG_HOME XDG_RUNTIME_DIR
+    """,
+    "omnigent.host.frames:HOST_CAPABILITIES": """
+        CAP_CHROME_BROWSER_CONFIG CAP_CHROME_COPY_SIGN_INS CAP_CHROME_MANUAL_SIGN_IN
+        CAP_CHROME_PROFILE_SETUP CAP_CHROME_PROFILE_SETUP_CONFIG
+        CAP_CHROME_PROFILE_SETUP_FLOW CAP_CLONE_REPOSITORY CAP_CODEX_PLAN_AT_LAUNCH
+        CAP_CODEX_SIDE_CHAT CAP_CODEX_SIDE_CHAT_RESUME CAP_FILESYSTEM_ATTACHMENTS
+        CAP_FILESYSTEM_ATTACHMENT_DELIVERY CAP_HARNESS_ACCOUNTS CAP_HARNESS_LOGIN
+        CAP_HARNESS_REPORT CAP_HARNESS_STARTUP CAP_LONG_SESSION_MESSAGES CAP_MCP_INVENTORY
+        CAP_MCP_REGISTRY CAP_MCP_SERVER_ENABLED CAP_MCP_TOOLS CAP_MEMORY_IMPORT_SKILL
+        CAP_ORCHESTRATOR_SKILL CAP_PLUGINS CAP_REFRESH_HARNESSES CAP_SESSION_SKILLS
+        CAP_SKILL_CONTENT CAP_TCP_EGRESS CAP_WORKFLOWS CAP_WORKSPACE_API
+        CAP_WORKTREE_CREATE_BUDGET
+    """,
+}
+
+
+def _listed_entries(source: str, name: str) -> set[str]:
+    """What *source* puts in its module list *name*: string literals and constants, by name.
+
+    Read from the source, not the value: that one is patched, and differs by platform.
+    """
+    values: list[ast.AST] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(target, ast.Name) and target.id == name for target in targets):
+                values.append(node.value)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if isinstance(node.func.value, ast.Name) and node.func.value.id == name:
+                values += node.args
+    entries: set[str] = set()
+    for child in (child for value in values for child in ast.walk(value)):
+        match child:
+            case ast.Constant(value=str(entry)):
+                entries.add(entry)
+            case ast.Name(id=entry) | ast.Attribute(attr=entry) if entry.isupper():
+                entries.add(entry)
+    return entries
+
+
+def _list_drift(source: str, name: str, pinned: str) -> str:
+    """What upstream added to or removed from a pinned list; empty when nothing changed."""
+    now, before = _listed_entries(source, name), set(pinned.split())
+    drift = {"added": sorted(now - before), "removed": sorted(before - now)}
+    return "; ".join(f"{verb} {', '.join(names)}" for verb, names in drift.items() if names)
+
+
+@pytest.mark.parametrize("key", _PINNED_LISTS)
+def test_an_upstream_list_that_a_patch_extends_is_unchanged(key: str) -> None:
+    module, _, name = key.partition(":")
+    reasons = [patch.reason for patch in _ALL if patch.key == key]
+    assert reasons, f"no patch extends {key} any more: drop its pin"
+    drift = _list_drift(_module_source(module), name, _PINNED_LISTS[key])
+    assert not drift, (
+        f"upstream changed {key}: {drift}. Review what the fork adds ({'; '.join(reasons)}) "
+        "in its omnigent/_fork topic module, then update _PINNED_LISTS"
+    )
+
+
+def test_list_drift_names_what_upstream_added_and_removed() -> None:
+    source = (
+        "NAMES: list[str] = [other.KEPT, 'plain']\n"
+        "if sys.platform == 'darwin':\n    NAMES.append(ONLY_MAC)\n"
+        "NAMES += ['later']\nOTHER = ['elsewhere']\n"
+    )
+    assert _list_drift(source, "NAMES", "KEPT plain ONLY_MAC later") == ""
+    assert _list_drift(source, "NAMES", "KEPT plain gone") == "added ONLY_MAC, later; removed gone"
+
+
 def _installed(patch: patches.Patch) -> Any:
     owner: Any = importlib.import_module(patch.module)
     *parents, name = patch.attr.split(".")
