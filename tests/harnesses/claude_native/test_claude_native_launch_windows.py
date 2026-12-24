@@ -12,12 +12,6 @@ from omnigent.harnesses.claude_native import windows_launch, windows_status
 from omnigent.native import mux as native_mux
 
 
-def test_resolve_claude_command_strips_and_falls_back() -> None:
-    assert windows_launch.resolve_claude_command("  claude ", "default") == "claude"
-    assert windows_launch.resolve_claude_command("   ", "default") == "default"
-    assert windows_launch.resolve_claude_command(None, "default") == "default"
-
-
 @pytest.mark.parametrize(("windows", "program"), [(True, "psmux"), (False, "tmux")])
 def test_mux_helpers_follow_platform(
     monkeypatch: pytest.MonkeyPatch, windows: bool, program: str

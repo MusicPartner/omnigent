@@ -30,15 +30,6 @@ def _canonical(session_id: str | None) -> str:
     return (session_id or "").replace("-", "").lower()
 
 
-def is_primary_session_delete(method: str, path: str, status_code: int) -> bool:
-    """Whether a request deleted this runner's primary session."""
-    if method != "DELETE" or not 200 <= status_code < 300:
-        return False
-    match = _SESSION_PATH.match(path)
-    primary = runner_primary_session_id()
-    return bool(match and primary and _canonical(match.group(1)) == _canonical(primary))
-
-
 class _PrimaryDeleteWatcher:
     """ASGI app wrapper that drains the tunnel after the primary session's delete.
 

@@ -25,11 +25,6 @@ CAP_HOST_SETTING = "acp_policy_all_tools_setting"
 _logged_source: str | None = None
 
 
-def stamp_value(enabled: bool) -> str:
-    """The runner environment form of a value sent by the server."""
-    return "1" if enabled else "0"
-
-
 def stamped_value(environ: Mapping[str, str] | None = None) -> bool | None:
     """The value the server stamped into this runner's environment, or ``None``."""
     value = state.central_value(SETTING_NAME, environ)

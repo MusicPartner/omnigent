@@ -278,7 +278,6 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/deploy/test_docker_entrypoint_managed_connections_fork.py',
     'tests/cli/test_windows_token_lock_timeout_fork.py',
     'tests/cli/test_agent_bundle_fork.py',
-    'tests/harnesses/codex_native/test_codex_native_fork.py',
     'tests/harnesses/codex_native/test_codex_native_mcp_tool_list_changed.py',
     'tests/server/integration/test_mock_anthropic_messages_fork.py',
     'tests/test_model_catalog_store_fork.py',

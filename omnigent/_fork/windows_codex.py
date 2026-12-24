@@ -13,12 +13,6 @@ _EXECUTOR = "omnigent.inner.codex_executor"
 _NATIVE = "omnigent.harnesses.codex_native"
 
 
-def _run_codex_native(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.codex_native import windows_native_patches
-
-    return windows_native_patches.wrap_run_codex_native(module, original)
-
-
 def _mcp_overrides(original: Any, module: Any) -> Any:
     from omnigent.harnesses.codex_native import windows_native_patches
 
@@ -181,15 +175,6 @@ register(
         _evaluation_request,
         "6d81bc0744824058",
         "report Codex shell calls on Windows as PowerShell",
-    )
-)
-register(
-    Patch(
-        f"{_NATIVE}.main",
-        "run_codex_native",
-        _run_codex_native,
-        "b6c08dc69c421df2",
-        "fall back to the default codex command when none is given",
     )
 )
 register(

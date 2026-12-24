@@ -140,12 +140,6 @@ def _rejection(kind: str, exc: BaseException) -> str | None:
     return f"GitHub Copilot rejected {label} ({detail}). {COPILOT_LOGIN_HINT}"
 
 
-async def copilot_model_rows() -> list[dict[str, object]] | None:
-    """Return the account's Copilot model rows, or ``None`` on any failure."""
-    rows, _error = await copilot_model_listing()
-    return rows
-
-
 async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str | None]:
     """Return ``(rows, None)``, or ``(None, reason)`` when Copilot refused the credential.
 

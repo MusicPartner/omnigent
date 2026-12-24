@@ -67,8 +67,13 @@ def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(copilot_auth, "copilot_github_host", lambda config=None: None)
 
 
+async def _listed_rows() -> list[dict[str, object]] | None:
+    rows, _reason = await copilot_models.copilot_model_listing()
+    return rows
+
+
 async def test_rows_are_mapped_and_client_stopped() -> None:
-    rows = await copilot_models.copilot_model_rows()
+    rows = await _listed_rows()
     assert rows == [
         {"id": "gpt-5-mini", "model": "gpt-5-mini", "displayName": "GPT-5 mini"},
         {
@@ -81,19 +86,19 @@ async def test_rows_are_mapped_and_client_stopped() -> None:
 
 
 async def test_second_call_is_served_from_the_catalog() -> None:
-    await copilot_models.copilot_model_rows()
-    await copilot_models.copilot_model_rows()
+    await _listed_rows()
+    await _listed_rows()
     assert len(_FakeClient.instances) == 1
 
 
 async def test_failure_and_timeout_return_none(monkeypatch: pytest.MonkeyPatch) -> None:
     _FakeClient.fail = True
-    assert await copilot_models.copilot_model_rows() is None
+    assert await _listed_rows() is None
     copilot_models._recent_failures.clear()
     _FakeClient.fail = False
     _FakeClient.hang = True
     monkeypatch.setattr(copilot_models, "LIST_MODELS_TIMEOUT_S", 0.05)
-    assert await copilot_models.copilot_model_rows() is None
+    assert await _listed_rows() is None
     assert all(client.stopped for client in _FakeClient.instances)
 
 
@@ -103,16 +108,16 @@ async def test_missing_sdk_returns_none_without_a_warning(
     monkeypatch.delitem(sys.modules, "copilot")
     monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
 
-    assert await copilot_models.copilot_model_rows() is None
+    assert await _listed_rows() is None
     assert "unavailable" not in caplog.text
     assert _FakeClient.instances == []
 
 
 async def test_token_is_used_and_cli_login_passes_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    await copilot_models.copilot_model_rows()
+    await _listed_rows()
     assert _FakeClient.instances[-1].kwargs["github"]["token"] is None
     monkeypatch.setenv("GH_TOKEN", "gho_secret")
-    await copilot_models.copilot_model_rows()
+    await _listed_rows()
     assert _FakeClient.instances[-1].kwargs["github"]["token"] == "gho_secret"
     # Different credential source kind, different catalog key.
     assert len(_FakeClient.instances) == 2
@@ -129,10 +134,10 @@ async def test_fingerprint_follows_the_account_without_the_token(
         model_catalog_store, "fingerprint_of", lambda *parts: keys.append(real(*parts)) or keys[-1]
     )
     monkeypatch.setenv("GH_TOKEN", "gho_one")
-    await copilot_models.copilot_model_rows()
-    await copilot_models.copilot_model_rows()
+    await _listed_rows()
+    await _listed_rows()
     monkeypatch.setenv("GH_TOKEN", "gho_two")
-    await copilot_models.copilot_model_rows()
+    await _listed_rows()
     # Same account served from the catalog; another account lists its own models.
     assert len(_FakeClient.instances) == 2
     assert keys[0] == keys[1] != keys[2]
@@ -208,13 +213,13 @@ async def test_a_failed_listing_is_not_retried_until_it_expires(
 ) -> None:
     # Each probe starts the Copilot CLI, so a failing host must not pay it on every picker open.
     _FakeClient.fail = True
-    assert await copilot_models.copilot_model_rows() is None
-    assert await copilot_models.copilot_model_rows() is None
+    assert await _listed_rows() is None
+    assert await _listed_rows() is None
     assert len(_FakeClient.instances) == 1
 
     _FakeClient.fail = False
     monkeypatch.setattr(copilot_models, "FAILURE_RETRY_AFTER_S", 0.0)
-    assert await copilot_models.copilot_model_rows() is not None
+    assert await _listed_rows() is not None
     assert len(_FakeClient.instances) == 2
     assert copilot_models._recent_failures == {}
 

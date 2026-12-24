@@ -73,25 +73,6 @@ def test_write_tmux_target_secures_the_dir_before_clearing_the_marker(
     assert marker.exists()
 
 
-def test_run_claude_native_reads_the_default_command_at_call_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from omnigent.harnesses.claude_native import main
-
-    seen: list[str] = []
-    wrapped = main.run_claude_native
-    original = getattr(wrapped, patches._ORIGINAL_ATTR)
-    monkeypatch.setattr(main, "_DEFAULT_CLAUDE_COMMAND", "first-claude")
-    from omnigent.harnesses.claude_native import windows_launch
-
-    probe = windows_launch.wrap_run_claude_native(lambda **kw: seen.append(kw["command"]), main)
-    probe(command="  ")
-    monkeypatch.setattr(main, "_DEFAULT_CLAUDE_COMMAND", "second-claude")
-    probe(command="")
-    assert seen == ["first-claude", "second-claude"]
-    assert original is not wrapped
-
-
 def test_claude_json_write_retries_a_blocked_replace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

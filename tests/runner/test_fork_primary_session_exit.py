@@ -18,23 +18,6 @@ def _primary_session(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(PRIMARY_SESSION_ID_ENV_VAR, _PRIMARY)
 
 
-@pytest.mark.parametrize(
-    ("method", "path", "status", "expected"),
-    [
-        ("DELETE", f"/v1/sessions/{_PRIMARY}", 200, True),
-        ("DELETE", "/v1/sessions/01234567-89AB-CDEF-0123-456789ABCDEF/", 204, True),
-        ("DELETE", "/v1/sessions/ffffffffffffffffffffffffffffffff", 200, False),
-        ("DELETE", f"/v1/sessions/{_PRIMARY}/resources", 200, False),
-        ("DELETE", f"/v1/sessions/{_PRIMARY}", 404, False),
-        ("GET", f"/v1/sessions/{_PRIMARY}", 200, False),
-    ],
-)
-def test_only_a_successful_delete_of_the_primary_session_counts(
-    method: str, path: str, status: int, expected: bool
-) -> None:
-    assert exit_patch.is_primary_session_delete(method, path, status) is expected
-
-
 async def _app(scope: dict[str, Any], receive: Any, send: Any) -> None:
     status = 404 if scope["path"].endswith("missing") else 200
     await send({"type": "http.response.start", "status": status, "headers": []})
@@ -68,8 +51,9 @@ def _serve(paths: list[str], wait: float) -> tuple[bool, list[int]]:
     return asyncio.run(scenario()), statuses
 
 
-def test_deleting_the_primary_session_drains_the_tunnel_after_the_grace() -> None:
-    drained, statuses = _serve([f"/v1/sessions/{_PRIMARY}"], wait=2)
+@pytest.mark.parametrize("spelling", [_PRIMARY, "01234567-89AB-CDEF-0123-456789ABCDEF/"])
+def test_deleting_the_primary_session_drains_the_tunnel_after_the_grace(spelling: str) -> None:
+    drained, statuses = _serve([f"/v1/sessions/{spelling}"], wait=2)
     assert drained
     assert statuses == [200]
 

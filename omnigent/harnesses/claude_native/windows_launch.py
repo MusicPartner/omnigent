@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import functools
 import shutil
-from typing import Any
 
 import click
 
@@ -29,23 +27,3 @@ def preflight_mux() -> None:
             f"{mux} was not found on local PATH. The native Claude wrapper "
             f"launches Claude through the local runner's {mux} terminal."
         )
-
-
-def resolve_claude_command(command: str | None, default: str) -> str:
-    """Return the stripped Claude command, falling back to ``default`` when blank."""
-    stripped = command.strip() if isinstance(command, str) else ""
-    return stripped or default
-
-
-def wrap_run_claude_native(original: Any, module: Any) -> Any:
-    """Wrap ``run_claude_native`` so a blank ``command`` falls back to the module default."""
-
-    @functools.wraps(original)
-    def run_claude_native(*args: Any, **kwargs: Any) -> Any:
-        if "command" in kwargs:
-            kwargs["command"] = resolve_claude_command(
-                kwargs["command"], module._DEFAULT_CLAUDE_COMMAND
-            )
-        return original(*args, **kwargs)
-
-    return run_claude_native

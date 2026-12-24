@@ -21,7 +21,6 @@ from omnigent.inner.windows_os_launch import LaunchCommand
 _CMD_NAMES = frozenset({"cmd.exe", "cmd"})
 _PWSH_NAMES = frozenset({"pwsh.exe", "pwsh"})
 _WINDOWS_POWERSHELL_NAMES = frozenset({"powershell.exe", "powershell"})
-POWERSHELL_NAMES = _PWSH_NAMES | _WINDOWS_POWERSHELL_NAMES
 _PWSH_FLAGS = ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command")
 # PowerShell 7 colours its error records even when its output is redirected.
 _PLAIN_ERRORS = "$PSStyle.OutputRendering = 'PlainText'; "

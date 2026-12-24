@@ -95,25 +95,6 @@ async def run_host(host: Any) -> None:
             await host.run()
 
 
-def with_shutdown_listener(server: Any) -> Any:
-    """Make ``server.run`` drain its lifespan when Windows requests shutdown.
-
-    :param server: A uvicorn-style server exposing ``run`` and ``should_exit``.
-    :returns: *server*, with ``run`` wrapped on Windows.
-    """
-    if not IS_WINDOWS:
-        return server
-    run = server.run
-
-    def _run(*args: Any, **kwargs: Any) -> Any:
-        from omnigent.inner.windows_shutdown_cli import run_server
-
-        return run_server(server, lambda: run(*args, **kwargs))
-
-    server.run = _run
-    return server
-
-
 def stop_spawned_host_daemon_process(
     upstream: Callable[..., None], *, cli_module: Any
 ) -> Callable[..., None]:

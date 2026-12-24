@@ -10,12 +10,11 @@ from typing import Any
 import pytest
 
 from omnigent._fork import patches
-from omnigent.harnesses.codex_native import bridge, main, process_registry
+from omnigent.harnesses.codex_native import bridge, process_registry
 from omnigent.inner import pi_executor
 from omnigent.models import model_catalog_store
 
 _NAMES = (
-    (main, "run_codex_native"),
     (bridge, "codex_mcp_config_overrides"),
     (process_registry, "reap_codex_native_processes_for_state_dir"),
     (pi_executor, "_fetch_shell_command_token"),
@@ -25,21 +24,6 @@ _NAMES = (
 @pytest.mark.parametrize(("module", "name"), _NAMES)
 def test_wrapper_is_installed(module: Any, name: str) -> None:
     assert hasattr(getattr(module, name), patches._ORIGINAL_ATTR)
-
-
-@pytest.mark.parametrize("command", [None, "", "  "])
-def test_blank_codex_command_falls_back_to_default(command: str | None) -> None:
-    from omnigent.harnesses.codex_native import windows_native_patches
-
-    seen: list[Any] = []
-
-    def _spy(**kwargs: Any) -> None:
-        seen.append(kwargs["command"])
-
-    wrapped = windows_native_patches.wrap_run_codex_native(main, _spy)
-    wrapped(server=None, session_id=None, command=command)
-    wrapped(server=None, session_id=None, command="codex-x")
-    assert seen == [main._DEFAULT_CODEX_COMMAND, "codex-x"]
 
 
 def test_mcp_overrides_quote_windows_python_path(tmp_path: Path) -> None:

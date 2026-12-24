@@ -77,12 +77,6 @@ def _entry_wrapper(name: str) -> Any:
     return factory
 
 
-def _run_claude_native(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_launch
-
-    return windows_launch.wrap_run_claude_native(original, module)
-
-
 def _claude_terminal_request(original: Any, module: Any) -> Any:
     from omnigent.harnesses.claude_native import windows_env_unset
 
@@ -162,15 +156,6 @@ register(
         _claude_shutil,
         None,
         "look up the host multiplexer where the source says tmux",
-    )
-)
-register(
-    Patch(
-        _CLAUDE_MAIN,
-        "run_claude_native",
-        _run_claude_native,
-        "fa56998bf35a3326",
-        "fall back to the default Claude command when it is blank",
     )
 )
 register(

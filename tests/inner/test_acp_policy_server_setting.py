@@ -24,11 +24,6 @@ def clean_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     setting._logged_source = None
 
 
-def test_the_stamp_is_one_or_zero() -> None:
-    assert setting.stamp_value(True) == "1"
-    assert setting.stamp_value(False) == "0"
-
-
 def test_the_runner_environment_carries_the_server_value_only_when_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

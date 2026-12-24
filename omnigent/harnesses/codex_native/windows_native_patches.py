@@ -1,4 +1,4 @@
-"""Wrappers for codex-native entry points: command default, MCP config quoting, reaper."""
+"""Wrappers for codex-native entry points: MCP config quoting, reaper."""
 
 from __future__ import annotations
 
@@ -10,20 +10,6 @@ from typing import Any
 
 _COMMAND_PREFIX = 'mcp_servers.omnigent.command="'
 _ARGS_PREFIX = "mcp_servers.omnigent.args="
-
-
-def wrap_run_codex_native(module: Any, original: Callable[..., Any]) -> Callable[..., Any]:
-    """Fall back to the default Codex command when ``command`` is ``None`` or blank."""
-
-    @functools.wraps(original)
-    def run_codex_native(*args: Any, **kwargs: Any) -> Any:
-        if "command" in kwargs:
-            command = kwargs["command"]
-            if not isinstance(command, str) or not command.strip():
-                kwargs["command"] = module._DEFAULT_CODEX_COMMAND
-        return original(*args, **kwargs)
-
-    return run_codex_native
 
 
 def wrap_codex_mcp_config_overrides(
