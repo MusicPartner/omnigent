@@ -25,6 +25,10 @@ from omnigent.harnesses.codex_native.app_server import (
 )
 from omnigent.inference_config import HarnessInferenceBinding
 from omnigent.inner.datamodel import TerminalEnvSpec
+from omnigent.models.claude_model_vocabulary import (
+    CLAUDE_MODEL_ALIASES,
+    claude_model_command_arg,
+)
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -616,3 +620,20 @@ def test_the_runner_tells_the_person_why_a_connection_was_refused() -> None:
     refusal = ProjectConnectionError("The connection has no key for Claude.")
     detail = _client_safe_error_detail(refusal, context="turn setup")
     assert detail.startswith(refusal.message)
+
+
+async def test_a_later_model_pick_uses_the_connections_names(
+    fetched: list[str], bridge_dir: Path, tmp_path: Path
+) -> None:
+    """Without the pins an older Opus became ``/model opus``: another model than was picked."""
+    bridge_dir.mkdir(parents=True)
+    (bridge_dir / bridge._CONFIG_FILE).write_text('{"token": "t"}', encoding="utf-8")
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude+isolated", "team"))
+    await launch.launch_model(None, None)
+    launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
+
+    await launch.terminal(TerminalEnvSpec(), bridge_dir)
+
+    env = bridge.read_model_env(bridge_dir)
+    assert claude_model_command_arg("gw/claude-sonnet-team", env) is None
+    assert claude_model_command_arg("claude-sonnet-team", env) in CLAUDE_MODEL_ALIASES

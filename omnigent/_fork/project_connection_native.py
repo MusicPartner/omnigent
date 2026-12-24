@@ -219,6 +219,16 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
             await asyncio.to_thread(
                 _carry_resumed_transcript, spec.args, Path(config_dir["CLAUDE_CONFIG_DIR"])
             )
+        if self._settings_env:
+            from omnigent.harnesses.claude_native.bridge import record_model_vocabulary
+
+            # Upstream recorded the host's model names; a later pick must use the connection's.
+            await asyncio.to_thread(
+                record_model_vocabulary,
+                bridge_dir,
+                launch_env=self._settings_env,
+                launch_model=None,
+            )
         # The terminal removes ``env_unset`` last, so a name a contributor set must leave it.
         kept = {name: value for name, value in spec.env.items() if name not in spec.env_unset}
         composed = self._compose({**kept, **config_dir})
