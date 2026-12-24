@@ -67,7 +67,8 @@ class _HeldRead:
 def make_read_impl(module: ModuleType) -> Callable[..., Any]:
     """Return ``_read_impl`` that decodes UTF-8 (BOM stripped), cp1252 or cp850 text.
 
-    A sniffed prefix that reads as UTF-8 with invalid bytes later is binary.
+    A sniffed UTF-8 prefix with invalid bytes later is binary, unless it is plain
+    ASCII and the file was read to its end.
     """
 
     def _read_impl(path: Path, offset: int, limit: Any, max_bytes: int | None = None) -> Any:
@@ -101,8 +102,8 @@ def make_read_impl(module: ModuleType) -> Callable[..., Any]:
         decoded = decode_text(raw, partial=truncated, normalize_newlines=False)
         head = raw[: module._BINARY_SNIFF_BYTES]
         sniffed = decode_text(head, partial=True)
-        # On Windows an ASCII start says nothing about the encoding; the whole file decides.
-        undecided = IS_WINDOWS and head.isascii()
+        # An ASCII start says nothing about the encoding, so a whole file decides for itself.
+        undecided = head.isascii() and not truncated
         utf8_prefix = not undecided and sniffed is not None and sniffed.encoding == "utf-8"
         if decoded is None or (utf8_prefix and decoded.encoding != "utf-8"):
             # Text up front but binary further in: never return garbled text.
