@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.central_settings import registry
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 from omnigent.inner import acp_policy_server_setting
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
@@ -47,6 +47,7 @@ register(
 )
 
 
+@replaces_upstream
 def _decide_permission(original: Any, module: Any) -> Any:
     from omnigent.inner import acp_copilot_policy_hook
 

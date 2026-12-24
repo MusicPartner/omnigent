@@ -8,7 +8,7 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _MODULE = "omnigent.inner.pi_claude_plugins"
 _PI = "omnigent.inner.pi_executor"
@@ -20,6 +20,7 @@ def _is_windows(original: Any, module: Any) -> bool:
     return IS_WINDOWS
 
 
+@replaces_upstream
 def _fetch_token(original: Any, module: Any) -> Any:
     from omnigent.inner import windows_pi
 

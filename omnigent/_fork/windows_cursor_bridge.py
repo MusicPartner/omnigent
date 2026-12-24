@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _CURSOR_BRIDGE = "omnigent.harnesses.cursor_native.bridge"
 
@@ -35,6 +35,7 @@ def _cursor_hooks_config(original: Any, module: Any) -> Any:
     return build_hooks_config
 
 
+@replaces_upstream
 def _cursor_project_key(original: Any, module: Any) -> Any:
     def cursor_project_key(workspace: Any) -> str:
         return str(workspace).strip("/\\").replace("\\", "-").replace("/", "-") or "root"

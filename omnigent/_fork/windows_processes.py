@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from omnigent._fork.patches import Patch, passthrough, register
+from omnigent._fork.patches import Patch, passthrough, register, replaces_upstream
 
 _PLATFORM = "omnigent._platform"
 _CODEX_EXECUTOR = "omnigent.inner.codex_executor"
@@ -27,6 +27,7 @@ def _handle_remove_worktree(original: Any, module: Any) -> Any:
     return windows_worktree_release.wrap_handle_remove_worktree(original)
 
 
+@replaces_upstream
 def _owned_popen(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -35,6 +36,7 @@ def _owned_popen(original: Any, module: Any) -> Any:
     return windows_owned_process.OwnedPopen
 
 
+@replaces_upstream
 def _kill_group(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -51,6 +53,7 @@ def _exit_watchers(original: Any, module: Any) -> Any:
     return windows_owned_process.exit_watchers(original, module)
 
 
+@replaces_upstream
 def _runs_on_this_host(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -65,30 +68,35 @@ def _create_worktree(original: Any, module: Any) -> Any:
     return windows_worktree_create.wrap_create_worktree(original, module)
 
 
+@replaces_upstream
 def _normalize_shells(original: Any, module: Any) -> Any:
     from omnigent import windows_interactive_shells as windows_shells
 
     return windows_shells.wrap_normalize_interactive_shells(original)
 
 
+@replaces_upstream
 def _host_reported_shells(original: Any, module: Any) -> Any:
     from omnigent import windows_interactive_shells as windows_shells
 
     return windows_shells.normalize_host_reported_shells
 
 
+@replaces_upstream
 def _resolve_shell(original: Any, module: Any) -> Any:
     from omnigent import windows_interactive_shells as windows_shells
 
     return windows_shells.wrap_resolve_interactive_shell(original)
 
 
+@replaces_upstream
 def _default_shell(original: Any, module: Any) -> Any:
     from omnigent import windows_interactive_shells as windows_shells
 
     return windows_shells.wrap_default_interactive_shell(original)
 
 
+@replaces_upstream
 def _installed_shells(original: Any, module: Any) -> Any:
     from omnigent import windows_interactive_shells as windows_shells
 

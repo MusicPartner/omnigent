@@ -44,6 +44,16 @@ def passthrough(original: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+def replaces_upstream(factory: Callable[..., Any]) -> Callable[..., Any]:
+    """Mark a factory whose wrapper does the target's work itself, everywhere or on Windows.
+
+    Upstream's later changes to the target do not reach such a wrapper: whoever updates its
+    fingerprint must first carry them over by hand.
+    """
+    factory.replaces_upstream = True  # type: ignore[attr-defined]
+    return factory
+
+
 class Patch:
     """One wrapper (or injected name) for one upstream attribute.
 
@@ -53,6 +63,7 @@ class Patch:
     ``create=True`` adds a name the upstream module must not define itself.
     Two features that wrap the same attribute each register a patch with their own ``layer``;
     a higher layer wraps the lower ones, and neither feature imports the other.
+    ``replaces`` is True for a factory marked with :func:`replaces_upstream`.
     """
 
     __slots__ = ("attr", "create", "factory", "fingerprint", "layer", "module", "reason")
@@ -79,6 +90,10 @@ class Patch:
     @property
     def key(self) -> str:
         return f"{self.module}:{self.attr}"
+
+    @property
+    def replaces(self) -> bool:
+        return getattr(self.factory, "replaces_upstream", False)
 
     @property
     def layer_key(self) -> str:

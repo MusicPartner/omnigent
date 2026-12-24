@@ -17,6 +17,8 @@ def main() -> None:
             continue
         current = patches.fingerprint(patches.original_of(patch))
         status = "ok" if current == patch.fingerprint else f"CHANGED (was {patch.fingerprint})"
+        if patch.replaces and status != "ok":
+            status += "; the wrapper replaces it: carry upstream's change over by hand first"
         print(f"{patch.key}\t{current}\t{status}")
 
 

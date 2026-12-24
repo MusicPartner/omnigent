@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from omnigent._fork.patches import Patch, passthrough, register
+from omnigent._fork.patches import Patch, passthrough, register, replaces_upstream
 
 _HOST_WORKSPACE_PATH_REASON = "name host workspace paths with '/' separators on Windows"
 _HOST_WORKSPACE_LINK_REASON = "refuse junctions in host workspace paths as POSIX refuses symlinks"
@@ -48,6 +48,7 @@ def _bedrock_shell(original: Any, module: Any) -> Any:
     return _fixes().wrap_bedrock_auth_shell(original, module)
 
 
+@replaces_upstream
 def _model_listing_shell(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -72,6 +73,7 @@ def _agent_cache_root(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_resolve_cache_root(original)
 
 
+@replaces_upstream
 def _published_location(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -80,6 +82,7 @@ def _published_location(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_published_location(original, module)
 
 
+@replaces_upstream
 def _agent_cache_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -96,6 +99,7 @@ def _agent_cache_extract(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_extract_and_cache(original)
 
 
+@replaces_upstream
 def _space_resolve(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -120,6 +124,7 @@ def _list_owned_page(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_list_owned_page(original, module)
 
 
+@replaces_upstream
 def _drain_trash(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -134,6 +139,7 @@ def _workspace_relative_path(original: Any, module: Any) -> Any:
     return _fixes().wrap_workspace_relative_path(original)
 
 
+@replaces_upstream
 def _workspace_lstat_beneath(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -142,6 +148,7 @@ def _workspace_lstat_beneath(original: Any, module: Any) -> Any:
     return windows_workspace_links.wrap_lstat_beneath(original)
 
 
+@replaces_upstream
 def _listed_lstat_beneath(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)

@@ -7,7 +7,7 @@ from __future__ import annotations
 import functools
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 from omnigent._fork.server_app import ServerPart, register_server_part
 
 _RUNNER_TRANSPORT = "omnigent.server._runner_transport"
@@ -21,6 +21,7 @@ _RUNNER_TRANSPORT_EXPORTS = (
 )
 
 
+@replaces_upstream
 def _tool_observer_hook_settings(original: Any, module: Any) -> Any:
     from omnigent.native.windows_tool_observer import with_command_formatter
 

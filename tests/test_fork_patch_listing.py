@@ -41,3 +41,10 @@ def test_listing_keeps_apply_order_within_a_module() -> None:
         section = text.split(f"## `{module}`\n", 1)[1].split("\n## ", 1)[0]
         listed = [line.split("`")[1] for line in section.splitlines() if line.startswith("| `")]
         assert listed == attrs
+
+
+def test_listing_names_the_wrappers_that_replace_their_target() -> None:
+    rows = [line for line in _script().render().splitlines() if "| **Replaces**: " in line]
+    replacing = [patch for patch in patches.PATCHES if patch.replaces]
+    assert replacing
+    assert len(rows) == len(replacing)

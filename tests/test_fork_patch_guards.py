@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import gc
 import importlib
 import importlib.util
 import re
@@ -39,8 +40,9 @@ def _ids(items: list[patches.Patch]) -> list[str]:
 @pytest.mark.parametrize("patch", _GUARDED, ids=_ids(_GUARDED))
 def test_upstream_fingerprint_matches(patch: patches.Patch) -> None:
     current = patches.fingerprint(patches.original_of(patch))
+    by_hand = "the wrapper replaces it: carry the change over by hand, " * patch.replaces
     assert current == patch.fingerprint, (
-        f"upstream changed {patch.module}.{patch.attr}; review the wrapper "
+        f"upstream changed {patch.module}.{patch.attr}; {by_hand}review the wrapper "
         f"({patch.reason}) in its omnigent/_fork topic module and update the "
         f"fingerprint to {current} (dev/fork/print_patch_fingerprints.py)"
     )
@@ -72,18 +74,78 @@ def test_every_wrapped_upstream_callable_is_pinned_or_explained() -> None:
     )
 
 
-@pytest.mark.parametrize("patch", _ALL, ids=_ids(_ALL))
-def test_patch_is_installed(patch: patches.Patch) -> None:
-    module = importlib.import_module(patch.module)
-    owner = module
+def _installed(patch: patches.Patch) -> Any:
+    owner: Any = importlib.import_module(patch.module)
     *parents, name = patch.attr.split(".")
     for part in parents:
         owner = getattr(owner, part)
-    assert name in vars(owner)
+    current = vars(owner)[name]
+    current = current.fget if isinstance(current, property) else current
+    return getattr(current, "__func__", current)
+
+
+def _can_reach(wrapper: Any, original: Any) -> bool:
+    """Whether *wrapper* holds *original* where its code can call it.
+
+    ``functools.wraps`` and the registry only note the original on the wrapper's attributes,
+    so a function counts by its closure and defaults, and a class by its bases.
+    """
+    pending, seen = [wrapper], {}
+    while pending:
+        held = pending.pop()
+        if held is original:
+            return True
+        if id(held) in seen or isinstance(held, types.ModuleType):
+            continue
+        seen[id(held)] = held
+        if isinstance(held, types.FunctionType):
+            pending += [*(held.__closure__ or ()), held.__defaults__, held.__kwdefaults__]
+        elif isinstance(held, type):
+            pending += held.__bases__
+        else:
+            pending += gc.get_referents(held)
+    return False
+
+
+def test_a_wrapper_that_never_calls_its_target_is_marked() -> None:
+    """One that only bypasses it on Windows still holds it, and is marked by review alone."""
+    marked = {patch.key for patch in _GUARDED if patch.replaces}
+    unmarked = [
+        patch.key
+        for patch in _GUARDED
+        if patch.key not in marked
+        and not _can_reach(_installed(patch), patches.original_of(patch))
+    ]
+    assert not unmarked, (
+        f"{unmarked} never call upstream's code: decorate the factory with "
+        "patches.replaces_upstream, so that whoever updates the fingerprint is told"
+    )
+
+
+def test_reaching_the_original_is_not_a_mention_of_it() -> None:
+    def original() -> None: ...
+
+    class Holder:
+        def __init__(self, held: Any) -> None:
+            self.held = held
+
+        def call(self) -> None:
+            self.held()
+
+    calls = functools.wraps(original)(lambda: original())
+    replaces = functools.wraps(original)(lambda: None)
+    assert _can_reach(calls, original)
+    assert _can_reach(functools.partial(calls), original)
+    assert _can_reach(Holder(original).call, original)
+    assert _can_reach(functools.lru_cache(calls), original)
+    assert not _can_reach(replaces, original)
+    assert not _can_reach(functools.partial(replaces), original)
+
+
+@pytest.mark.parametrize("patch", _ALL, ids=_ids(_ALL))
+def test_patch_is_installed(patch: patches.Patch) -> None:
+    current = _installed(patch)
     if patch.fingerprint is not None:
-        current = vars(owner)[name]
-        current = current.fget if isinstance(current, property) else current
-        current = getattr(current, "__func__", current)
         assert hasattr(current, patches._ORIGINAL_ATTR), f"{patch.key} is not wrapped"
     assert any(key == patch.layer_key for key, _ in patches._APPLIED)
 

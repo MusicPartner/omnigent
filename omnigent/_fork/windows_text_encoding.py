@@ -7,7 +7,7 @@ from __future__ import annotations
 import functools
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _OS_ENV = "omnigent.inner.os_env"
 _PROC = "omnigent.inner._proc"
@@ -17,6 +17,7 @@ _WORKING_COPY = "omnigent.host.workspace_git.working_copy"
 _CODING = "omnigent.client_tools.coding"
 
 
+@replaces_upstream
 def _exec_git(original: Any, module: Any) -> Any:
     from omnigent import windows_text_encoding
     from omnigent.host import windows_worktree_create
@@ -30,6 +31,7 @@ def _exec_git(original: Any, module: Any) -> Any:
 
 
 def _os_text_replacement(maker_name: str) -> Any:
+    @replaces_upstream
     def factory(original: Any, module: Any) -> Any:
         from omnigent.inner import windows_os_text
 

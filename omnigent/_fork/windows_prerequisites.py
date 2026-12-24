@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _CLI = "omnigent.cli"
 
@@ -32,6 +32,7 @@ def _configure_harnesses(original: Any, module: Any) -> Any:
     return _run_configure_harnesses_interactive
 
 
+@replaces_upstream
 def _tmux_dependency_problem(original: Any, module: Any) -> Any:
     def _tmux_dependency_problem() -> str | None:
         """Report a missing or outdated psmux where it is the host's multiplexer."""

@@ -19,7 +19,8 @@ _HEADER = """\
 # Fork patches by target module
 
 Within a module, patches apply in the order listed. The topic is the `omnigent/_fork/`
-file that registers the patch.
+file that registers the patch. **Replaces**: the wrapper does the target's work itself,
+everywhere or on Windows, so upstream's changes to it must be carried over by hand.
 
 """
 
@@ -40,7 +41,7 @@ def render() -> str:
     for module in sorted(by_module):
         lines.append(f"\n## `{module}`\n\n| Name | Topic | Reason |\n| --- | --- | --- |\n")
         for patch in by_module[module]:
-            reason = patch.reason.replace("|", "\\|")
+            reason = "**Replaces**: " * patch.replaces + patch.reason.replace("|", "\\|")
             lines.append(f"| `{patch.attr}` | {_topic(patch)} | {reason} |\n")
     return "".join(lines)
 
