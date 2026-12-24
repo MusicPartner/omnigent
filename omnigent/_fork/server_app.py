@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from omnigent.db.utils import SchemaOptions
-    from omnigent.runner.routing import RunnerRouter
     from omnigent.server.auth import AuthProvider
     from omnigent.server.host_registry import HostRegistry
     from omnigent.stores.conversation_store import ConversationStore
@@ -50,7 +49,6 @@ class AppStores:
     host_registry: HostRegistry
     host_store: HostStore | None
     managed_connections: Any | None
-    runner_router: RunnerRouter
 
 
 @dataclass(frozen=True)
@@ -64,7 +62,6 @@ class ServerPart:
     :ivar add_frontend_features: Adds what the web reads to the ``/v1/info`` feature map.
     :ivar seed_host_agents: Runs when a host connects or changes, before clients refetch.
     :ivar host_connected: Runs with the host's registry connection once it is connected.
-    :ivar override_runner_ws_factory: Runs once startup set the tunnel's terminal socket.
     """
 
     id: str
@@ -77,7 +74,6 @@ class ServerPart:
     add_frontend_features: Callable[[ForkServer, dict[str, bool]], None] | None = None
     seed_host_agents: Callable[[Any | None], Awaitable[None]] | None = None
     host_connected: Callable[[ForkServer, Any], None] | None = None
-    override_runner_ws_factory: Callable[[RunnerRouter], None] | None = None
 
 
 _parts: dict[str, ServerPart] = {}
@@ -116,7 +112,6 @@ class ForkServer:
         host_registry: HostRegistry,
         host_store: HostStore | None,
         managed_connections: Any | None,
-        runner_router: RunnerRouter,
     ) -> None:
         """Set each part's app state and mount its routes, ahead of upstream's routers."""
         stores = AppStores(
@@ -126,7 +121,6 @@ class ForkServer:
             host_registry,
             host_store,
             managed_connections,
-            runner_router,
         )
         for part in _ordered_parts():
             if part.install is not None:
@@ -152,12 +146,6 @@ class ForkServer:
         for part in _ordered_parts():
             if part.seed_host_agents is not None:
                 await part.seed_host_agents(connection)
-
-    def override_runner_ws_factory(self, runner_router: RunnerRouter) -> None:
-        """Keep the local runner transport's terminal socket once startup set the tunnel's."""
-        for part in _ordered_parts():
-            if part.override_runner_ws_factory is not None:
-                part.override_runner_ws_factory(runner_router)
 
     def host_connected(self, connection: Any | None) -> None:
         """Tell each part that a host connected.

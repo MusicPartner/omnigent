@@ -13,7 +13,6 @@ _WS_COMMON = "omnigent.terminals.ws_common"
 _PROGRAM_STATUS = "omnigent.terminals.program_status"
 _ORCHESTRATION = "omnigent.runner.native.orchestration"
 _INTERRUPT = "omnigent.runner.native.interrupt"
-_ROUTING = "omnigent.runner.routing"
 _CLAUDE_MAIN = "omnigent.harnesses.claude_native.main"
 _BACKEND_NAMES = (
     "PsmuxTerminalMuxBackend",
@@ -61,18 +60,6 @@ def _stop(original: Any, module: Any) -> Any:
     from omnigent.runner.native import windows_interrupt
 
     return windows_interrupt.wrap_stop(original, module)
-
-
-def _client_for_runner(original: Any, module: Any) -> Any:
-    from omnigent.runner import transport_locator
-
-    return transport_locator.wrap_client_for_runner(original)
-
-
-def _router_aclose(original: Any, module: Any) -> Any:
-    from omnigent.runner import transport_locator
-
-    return transport_locator.wrap_aclose(original)
 
 
 def _handle_loop_exception(original: Any, module: Any) -> Any:
@@ -211,24 +198,6 @@ register(
         _stop,
         "63ad9e24bf087b87",
         "confirm Codex-native teardown before reporting a stop",
-    )
-)
-register(
-    Patch(
-        _ROUTING,
-        "RunnerRouter._client_for_runner",
-        _client_for_runner,
-        "0175e8b1db3244e1",
-        "route through a configured local runner transport locator",
-    )
-)
-register(
-    Patch(
-        _ROUTING,
-        "RunnerRouter.aclose",
-        _router_aclose,
-        "47436512ecfffb0f",
-        "close clients owned by the transport locator",
     )
 )
 register(

@@ -142,7 +142,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/native/mux.py",
             "omnigent/onboarding/fork_harness_cli.py",
             "omnigent/runner/python_probe.py",
-            "omnigent/runner/transport_locator.py",
             "omnigent/terminals/backend.py",
             "omnigent/terminals/psmux.py",
             "omnigent/workspace_runner_required.py",

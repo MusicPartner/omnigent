@@ -3062,7 +3062,6 @@ def create_app(
         set_runner_direct_attach_resolver(
             make_direct_attach_resolver(runner_router, tunnel_registry)
         )
-        fork_server.override_runner_ws_factory(runner_router)  # fork seam: local runner
 
         # MCP execution moved to the runner (designs/RUNNER_MCP.md);
         # SessionFilesystemRegistry moved to the runner. Both
@@ -3575,7 +3574,6 @@ def create_app(
         host_registry=host_registry,
         host_store=host_store,
         managed_connections=managed_connections,
-        runner_router=runner_router,
     )
     app.state.factory_owner_scope = factory_owner_scope
     app.state.host_store = host_store

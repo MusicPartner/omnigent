@@ -100,6 +100,5 @@ def test_the_server_seam_records_the_feature_state(server_state: None) -> None:
             host_registry=SimpleNamespace(),  # type: ignore[arg-type]
             host_store=None,
             managed_connections=None,
-            runner_router=SimpleNamespace(),  # type: ignore[arg-type]
         )
         assert project_connection_launch.server_enabled() is expected

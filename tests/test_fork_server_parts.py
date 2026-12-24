@@ -13,7 +13,6 @@ from omnigent._fork.server_app import ForkServer, ServerPart, register_server_pa
 
 def test_registered_parts_mount_in_the_order_the_app_relies_on() -> None:
     assert [part.id for part in server_app._ordered_parts()] == [
-        "local runner transport",
         "connection state",
         "central settings",
         "project connections",
@@ -47,7 +46,6 @@ async def test_each_step_runs_the_parts_that_take_part_in_it(
             install=lambda server, app, stores: calls.append(("early", server.central_settings)),
             add_frontend_features=lambda server, features: features.update(early=True),
             seed_host_agents=seed,
-            override_runner_ws_factory=lambda router: calls.append(("factory", router)),
         )
     )
     flags = SimpleNamespace(enabled=lambda _feature: False)
@@ -60,16 +58,13 @@ async def test_each_step_runs_the_parts_that_take_part_in_it(
         host_registry=None,  # type: ignore[arg-type]
         host_store="hosts",  # type: ignore[arg-type]
         managed_connections=None,
-        runner_router=None,  # type: ignore[arg-type]
     )
-    server.override_runner_ws_factory("router")  # type: ignore[arg-type]
     await server.seed_host_agents(None)
     server.host_connected(None)
     server.host_connected("host")
     assert calls == [
         ("early", "settings"),
         ("late", "app", "hosts"),
-        ("factory", "router"),
         ("seed", None),
         ("connected", "host"),
     ]
