@@ -3566,17 +3566,6 @@ def create_app(
         return account_authority_scope(owner_id, generation)
 
     app.state.permission_store = permission_store
-    # Fork seam: the fork's app state and routes (see omnigent/_fork/server_app.py).
-    fork_server.install(
-        app,
-        project_store=project_store,
-        conversation_store=conversation_store,
-        auth_provider=auth_provider,
-        host_registry=host_registry,
-        host_store=host_store,
-        managed_connections=managed_connections,
-        runner_router=runner_router,
-    )
     app.state.factory_owner_scope = factory_owner_scope
     app.state.host_store = host_store
     app.state.scheduled_task_store = scheduled_task_store
@@ -3584,6 +3573,8 @@ def create_app(
     app.state.mcp_registry = mcp_registry
     app.state.mcp_registry_auth = auth_provider
     app.state.runner_tunnel_tokens = runner_tunnel_tokens
+    # Fork seam: the fork's app state and routes (see omnigent/_fork/server_app.py).
+    fork_server.install(app, project_store, conversation_store, managed_connections)
 
     def _admit_host_launch(
         host_id: str,

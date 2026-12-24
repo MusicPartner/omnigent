@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import server_app
-from omnigent._fork.server_app import ForkServer, ServerPart, register_server_part
+from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
 
 
 def test_registered_parts_mount_in_the_order_the_app_relies_on() -> None:
@@ -35,7 +35,7 @@ async def test_each_step_runs_the_parts_that_take_part_in_it(
         ServerPart(
             "late",
             2,
-            install=lambda server, app, stores: calls.append(("late", app, stores.host_store)),
+            install=lambda server, app, stores: calls.append(("late", app, stores)),
             host_connected=lambda server, connection: calls.append(("connected", connection)),
         )
     )
@@ -52,23 +52,34 @@ async def test_each_step_runs_the_parts_that_take_part_in_it(
     )
     flags = SimpleNamespace(enabled=lambda _feature: False)
     server = server_app.prepare({"value": "settings"}, flags, None, {})  # type: ignore[arg-type]
-    server.install(
-        "app",  # type: ignore[arg-type]
-        project_store=None,
-        conversation_store=None,  # type: ignore[arg-type]
-        auth_provider=None,
-        host_registry=None,  # type: ignore[arg-type]
-        host_store="hosts",  # type: ignore[arg-type]
-        managed_connections=None,
-        runner_router=None,  # type: ignore[arg-type]
+    app = SimpleNamespace(
+        state=SimpleNamespace(
+            mcp_registry_auth="auth",
+            host_registry="registry",
+            host_store="hosts",
+            runner_router="runners",
+        )
     )
+    server.install(app, "projects", "sessions", "connections")  # type: ignore[arg-type]
     server.override_runner_ws_factory("router")  # type: ignore[arg-type]
     await server.seed_host_agents(None)
     server.host_connected(None)
     server.host_connected("host")
     assert calls == [
         ("early", "settings"),
-        ("late", "app", "hosts"),
+        (
+            "late",
+            app,
+            AppStores(
+                project_store="projects",  # type: ignore[arg-type]
+                conversation_store="sessions",  # type: ignore[arg-type]
+                auth_provider="auth",  # type: ignore[arg-type]
+                host_registry="registry",  # type: ignore[arg-type]
+                host_store="hosts",  # type: ignore[arg-type]
+                managed_connections="connections",
+                runner_router="runners",  # type: ignore[arg-type]
+            ),
+        ),
         ("factory", "router"),
         ("seed", None),
         ("connected", "host"),

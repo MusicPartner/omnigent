@@ -109,24 +109,22 @@ class ForkServer:
     def install(
         self,
         app: FastAPI,
-        *,
         project_store: ProjectStore | None,
         conversation_store: ConversationStore,
-        auth_provider: AuthProvider | None,
-        host_registry: HostRegistry,
-        host_store: HostStore | None,
         managed_connections: Any | None,
-        runner_router: RunnerRouter,
     ) -> None:
-        """Set each part's app state and mount its routes, ahead of upstream's routers."""
+        """Set each part's app state and mount its routes, ahead of upstream's routers.
+
+        The parameters are what upstream keeps off ``app.state``; the rest is read from it.
+        """
         stores = AppStores(
-            project_store,
-            conversation_store,
-            auth_provider,
-            host_registry,
-            host_store,
-            managed_connections,
-            runner_router,
+            project_store=project_store,
+            conversation_store=conversation_store,
+            auth_provider=app.state.mcp_registry_auth,
+            host_registry=app.state.host_registry,
+            host_store=app.state.host_store,
+            managed_connections=managed_connections,
+            runner_router=app.state.runner_router,
         )
         for part in _ordered_parts():
             if part.install is not None:

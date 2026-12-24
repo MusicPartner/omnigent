@@ -92,14 +92,8 @@ def test_the_server_seam_records_the_feature_state(server_state: None) -> None:
         fork_server = ForkServer(
             {}, flags, None, CentralSettings(store=None, feature_enabled=flags.enabled, pins={})
         )
-        fork_server.install(
-            FastAPI(),
-            project_store=None,
-            conversation_store=SimpleNamespace(),  # type: ignore[arg-type]
-            auth_provider=None,
-            host_registry=SimpleNamespace(),  # type: ignore[arg-type]
-            host_store=None,
-            managed_connections=None,
-            runner_router=SimpleNamespace(),  # type: ignore[arg-type]
-        )
+        app = FastAPI()
+        app.state.mcp_registry_auth = app.state.host_store = None
+        app.state.host_registry = app.state.runner_router = SimpleNamespace()
+        fork_server.install(app, None, SimpleNamespace(), None)  # type: ignore[arg-type]
         assert project_connection_launch.server_enabled() is expected

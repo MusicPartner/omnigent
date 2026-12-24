@@ -374,15 +374,8 @@ def test_the_server_seam_sets_the_reporting_headers_flag(
         CentralSettings(store=None, feature_enabled=flags.enabled, pins={}),
     )
     app = FastAPI()
-    fork_server.install(
-        app,
-        project_store=None,
-        conversation_store=SimpleNamespace(),  # type: ignore[arg-type]
-        auth_provider=None,
-        host_registry=SimpleNamespace(),  # type: ignore[arg-type]
-        host_store=None,
-        managed_connections=store,  # type: ignore[arg-type]
-        runner_router=SimpleNamespace(),  # type: ignore[arg-type]
-    )
+    app.state.mcp_registry_auth = app.state.host_store = None
+    app.state.host_registry = app.state.runner_router = SimpleNamespace()
+    fork_server.install(app, None, SimpleNamespace(), store)  # type: ignore[arg-type]
     assert store.attribution_headers_enabled is flag
     assert app.state.managed_connections_store is store
