@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import re
 import shlex
 import subprocess
@@ -45,6 +46,9 @@ WINDOWS_SHELL_TOOLS: frozenset[str] = frozenset(
 _MAX_NESTING = 4
 _MOST_BRACKETS = 100  # open at the same time in a substitution
 _MOST_REPEATED = 500_000  # characters of values and ``-exec`` clauses, over all their uses
+# The policies of one check read the same command, so the last readings are remembered.
+_MOST_REMEMBERED = 32
+_LONGEST_REMEMBERED = 64 * 1024  # characters
 _POWERSHELL_ESCAPE = "`"
 _CMD_ESCAPE = "^"
 _UNQUOTED_BREAKS = ";|&\n(){}"
@@ -404,25 +408,44 @@ def analyze_command(
         :func:`to_posix_path`) so a policy can tell drives apart.
     :returns: The derived POSIX statements plus anything unanalysable.
     """
+    if not isinstance(command, str):
+        parts = tuple(str(part) for part in command)
+        command = parts[0] if len(parts) == 1 else parts
+    length = len(command) if isinstance(command, str) else sum(map(len, command))
+    read = _read_command if length <= _LONGEST_REMEMBERED else _read_command.__wrapped__
+    commands, unanalysable, disk_destruction = read(
+        command, powershell, skip_path_heads, strip_prefixes, keep_drive
+    )
+    # Callers add to these lists, so each gets its own.
+    return ShellAnalysis(list(commands), list(unanalysable), list(disk_destruction))
+
+
+@functools.lru_cache(maxsize=_MOST_REMEMBERED)
+def _read_command(
+    command: str | tuple[str, ...],
+    powershell: bool,
+    skip_path_heads: bool,
+    strip_prefixes: bool,
+    keep_drive: bool,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Return the three findings of :func:`analyze_command`; they depend on nothing else."""
     analysis = ShellAnalysis(
         skip_path_heads=skip_path_heads,
         strip_prefixes=strip_prefixes,
         keep_drive=keep_drive,
     )
-    if not isinstance(command, str) and len(command) == 1:
-        command = str(command[0])
     if isinstance(command, str):
         if not powershell:
             _add_variable_arguments(command, analysis)
         _analyze_text(command, _POWERSHELL_ESCAPE, analysis, 0, powershell)
     elif command:
-        _map_statement([str(part) for part in command], analysis, 0, powershell)
+        _map_statement(list(command), analysis, 0, powershell)
     for tokens, depth, emit_all, literals in analysis.nested:  # grows while it is read
         before = _findings(analysis)
         _map_statement(tokens, analysis, depth, emit_all, literals=literals)
         if tokens.piped:
             _check_piped_shell(tokens, analysis, before)
-    return analysis
+    return tuple(analysis.commands), tuple(analysis.unanalysable), tuple(analysis.disk_destruction)
 
 
 def to_posix_path(path: str, *, keep_drive: bool = False) -> str:
