@@ -217,7 +217,7 @@ def test_v023_profile_inputs_and_gates_mirror_the_isolation_branch() -> None:
         for step in raw["jobs"]["terminal-preparation-contracts"]["steps"]
         if step.get("name") == "Verify the same contract nodes"
     )
-    # Other profiles keep the exact diff; only v0.23 may apply its pinned expansions.
+    # Other profiles keep the exact diff; only v0.23 and v0.26 have pinned changes.
     assert (
         "git diff --no-index --exit-code baseline-nodes.txt candidate-nodes.txt"
         in (node_step["run"])
@@ -319,9 +319,9 @@ def test_v026_profile_inputs_and_gates_mirror_the_v025_branch() -> None:
     node_step = next(
         step for step in steps if step.get("name") == "Verify the same contract nodes"
     )
-    # The v0.26 candidate expands no contract node, so it keeps the exact diff.
-    assert "V026" not in node_step["run"]
-    assert not _compare_nodes_fixture(V026_MARKER_BASELINE).exists()
+    # Fork tests left the upstream files; each baseline id has one pinned new id.
+    assert node_step["run"].count('--target-sha "$V026_PLATFORM_MARKER_BASELINE_SHA"') == 2
+    assert 'echo "CONTRACT_TESTS=$CONTRACT_TESTS" >> "$GITHUB_ENV"' in node_step["run"]
 
 
 _compare_nodes = _load_script("compare_contract_nodes", "compare-contract-nodes.py")
@@ -358,6 +358,40 @@ def test_v023_contract_node_fixture_accepts_only_the_upstream_expansion(tmp_path
     assert _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE) == 6
     with pytest.raises(_compare_nodes.ContractNodeError, match="Contract nodes differ"):
         _compare_nodes.compare(baseline, candidate)
+
+
+def _top_level_function(source: str, name: str) -> str | None:
+    return next(
+        (
+            ast.get_source_segment(source, node)
+            for node in ast.parse(source).body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == name
+        ),
+        None,
+    )
+
+
+def test_v026_moved_contract_tests_keep_their_baseline_text(tmp_path: Path) -> None:
+    fixture = json.loads(_compare_nodes_fixture(V026_MARKER_BASELINE).read_text(encoding="utf-8"))
+    whole_tests = {old: new for old, new in fixture["moves"].items() if "[" not in old}
+    assert len(whole_tests) == 4
+    for old, new in whole_tests.items():
+        old_file, name = old.split("::")
+        new_file, new_name = new.split("::")
+        baseline_source = subprocess.check_output(
+            ["git", "show", f"{V026_ISOLATION_SOURCE}:{old_file}"], cwd=ROOT
+        ).decode("utf-8")
+        moved = _top_level_function((ROOT / new_file).read_text(encoding="utf-8"), new_name)
+        assert moved is not None and moved == _top_level_function(baseline_source, name), old
+
+    baseline_nodes = ["tests/a.py::test_unmoved", *fixture["moves"]]
+    moved_nodes = _compare_nodes.moved_nodes(baseline_nodes, fixture["moves"])
+    baseline = _write_nodes(tmp_path / "baseline.txt", baseline_nodes)
+    candidate = _write_nodes(tmp_path / "candidate.txt", moved_nodes[::-1])
+    assert _compare_nodes.compare(baseline, candidate, V026_MARKER_BASELINE) == len(moved_nodes)
+    candidate = _write_nodes(tmp_path / "candidate.txt", moved_nodes[:-1])
+    with pytest.raises(_compare_nodes.ContractNodeError, match="Contract nodes differ"):
+        _compare_nodes.compare(baseline, candidate, V026_MARKER_BASELINE)
 
 
 @pytest.mark.parametrize(
@@ -403,6 +437,10 @@ def test_contract_node_comparison_rejects_other_changes(
                 "expansions": {"a.py::missing": ["a.py::missing[1]", "a.py::missing[2]"]},
             },
             id="not-baseline",
+        ),
+        pytest.param(
+            {"targetSha": V023_MARKER_BASELINE, "moves": {"tests/b.py::u": "tests/c.py::u"}},
+            id="move-not-baseline",
         ),
     ],
 )
