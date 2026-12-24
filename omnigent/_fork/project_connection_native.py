@@ -17,7 +17,8 @@ import asyncio
 import dataclasses
 import json
 import logging
-from collections.abc import Mapping
+import shutil
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -214,6 +215,10 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
             if isolated and not self._subscription
             else {}
         )
+        if config_dir:
+            await asyncio.to_thread(
+                _carry_resumed_transcript, spec.args, Path(config_dir["CLAUDE_CONFIG_DIR"])
+            )
         # The terminal removes ``env_unset`` last, so a name a contributor set must leave it.
         kept = {name: value for name, value in spec.env.items() if name not in spec.env_unset}
         composed = self._compose({**kept, **config_dir})
@@ -222,6 +227,25 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         return dataclasses.replace(
             spec, env=env, env_unset=[name for name in unset if name not in env]
         )
+
+
+def _carry_resumed_transcript(claude_args: Sequence[str], config_dir: Path) -> None:
+    """Copy the transcript a fork or rewind resumes into the private Claude folder.
+
+    Upstream writes it to the host's own Claude folder, which an isolated session never reads.
+    A transcript the session already has there is its own, and stays.
+    """
+    from omnigent.harnesses.claude_native.main import _find_claude_transcript
+
+    if "--resume" not in claude_args[:-1]:
+        return
+    source = _find_claude_transcript(claude_args[claude_args.index("--resume") + 1])
+    if source is None:
+        return
+    target = config_dir / "projects" / source.parent.name / source.name
+    if not target.exists():
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        shutil.copy2(source, target)
 
 
 def _keep_last_settings(claude_args: list[str]) -> list[str]:

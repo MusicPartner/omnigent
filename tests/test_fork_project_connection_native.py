@@ -585,3 +585,34 @@ def test_a_refusal_through_the_runners_logger_is_logged_once_without_its_stack()
     assert refusal.message in start_failure.getMessage()
     assert start_failure.exc_info is None
     assert unrelated.exc_info is not None
+
+
+async def test_a_forked_transcript_reaches_the_private_claude_folder(
+    fetched: list[str], bridge_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = tmp_path / "host-claude"
+    resumed = "02857840-6362-408f-b41f-309e396ed7c6"
+    transcript = host / "projects" / "D--work" / f"{resumed}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("forked", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(host))
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude+isolated", "team"))
+    await launch.launch_model(None, None)
+    launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
+    spec = TerminalEnvSpec(args=["--model", "m", "--resume", resumed])
+
+    env = (await launch.terminal(spec, bridge_dir)).env
+
+    private = Path(env["CLAUDE_CONFIG_DIR"]) / "projects" / "D--work" / f"{resumed}.jsonl"
+    assert private.read_text(encoding="utf-8") == "forked"
+    private.write_text("continued", encoding="utf-8")
+    await launch.terminal(spec, bridge_dir)
+    assert private.read_text(encoding="utf-8") == "continued"
+
+
+def test_the_runner_tells_the_person_why_a_connection_was_refused() -> None:
+    from omnigent.runner.app_support import _client_safe_error_detail
+
+    refusal = ProjectConnectionError("The connection has no key for Claude.")
+    detail = _client_safe_error_detail(refusal, context="turn setup")
+    assert detail.startswith(refusal.message)
