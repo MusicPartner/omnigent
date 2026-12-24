@@ -3425,13 +3425,6 @@ MARKER_ENTRIES = (
         "is refused instead of running its tools ungated "
         "(tests/inner/test_codex_sdk_policy_hook.py pins the refusal)",
     ),
-    MarkerEntry(
-        "tests/harnesses/claude_native/test_claude_native_fallbacks.py::"
-        "test_local_run_defaults_claude_command_when_missing",
-        "posix_only",
-        "fakes shutil.which for tmux only; on Windows the launch looks up psmux, which a CI "
-        "runner does not have",
-    ),
     *(
         MarkerEntry(f"{_CN_MAIN}{name}", "posix_only", _CN_ENV_WRAPPER_ARGS)
         for name in (

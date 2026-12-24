@@ -309,7 +309,6 @@ Invoke-Step "stable Windows unit subset" @(
     'tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity',
     'tests/cli/test_windows_encoding_cli.py',
     'tests/git_providers/test_azure_devops_server.py',
-    'tests/harnesses/claude_native/test_claude_native_fallbacks.py',
     'tests/harnesses/claude_native/test_panel_diagnostics.py',
     'tests/harnesses/claude_native/test_windows_lifecycle.py',
     'tests/harnesses/claude_native/test_router_hook_exec_form_windows.py',
