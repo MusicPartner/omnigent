@@ -1,70 +1,13 @@
 {
-  "schemaVersion": 1,
   "profiles": [
     {
-      "id": "v0.19-isolation-p1-p2",
-      "ref": "refs/heads/windows-parity/v0.19-isolation-p1-p2",
-      "previousStableSHA": "12b5f67d2529b43eab7366a7288fb89f7587e48b",
-      "targetStableSHA": "d43340fec4e7d2d767f319d715e84aa82f4d1bc8",
-      "baselineInput": "CHARACTERIZATION_SHA",
-      "verificationMode": "characterization-parent",
-      "characterizedParentInput": "VALIDATED_BASE_SHA"
+      "ref": "release",
+      "targetStableSHA": "b966114f344ebe80bc5d5315fbd42f97a2571905"
     },
     {
-      "id": "v0.20-integration",
-      "ref": "refs/heads/windows-parity/v0.20-integration",
-      "previousStableSHA": "d43340fec4e7d2d767f319d715e84aa82f4d1bc8",
-      "targetStableSHA": "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee",
-      "baselineInput": "RELEASE_SOURCE_SHA",
-      "verificationMode": "ancestor"
-    },
-    {
-      "id": "v0.20-isolation-p3-p5",
-      "ref": "refs/heads/windows-parity/v0.20-isolation-p3-p5",
-      "previousStableSHA": "d43340fec4e7d2d767f319d715e84aa82f4d1bc8",
-      "targetStableSHA": "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee",
-      "baselineInput": "ISOLATION_SOURCE_SHA",
-      "verificationMode": "ancestor"
-    },
-    {
-      "id": "v0.23-integration",
-      "ref": "refs/heads/windows-parity/v0.23-integration",
-      "previousStableSHA": "bfd8ab5624e34aa72c01fb451e11c2a0e1aae3ee",
-      "targetStableSHA": "033963227a3b54803ae00c5ef0f0f6fe97f5549d",
-      "baselineInput": "V023_ISOLATION_SOURCE_SHA",
-      "verificationMode": "ancestor"
-    },
-    {
-      "id": "v0.24-integration",
-      "ref": "refs/heads/windows-parity/v0.24-integration",
-      "previousStableSHA": "033963227a3b54803ae00c5ef0f0f6fe97f5549d",
-      "targetStableSHA": "0814a5599d516862ab6e1bfd5e5c09a31f76c559",
-      "baselineInput": "V024_ISOLATION_SOURCE_SHA",
-      "verificationMode": "ancestor"
-    },
-    {
-      "id": "v0.25-integration",
-      "ref": "refs/heads/windows-parity/v0.25-integration",
-      "previousStableSHA": "0814a5599d516862ab6e1bfd5e5c09a31f76c559",
-      "targetStableSHA": "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
-      "baselineInput": "V025_ISOLATION_SOURCE_SHA",
-      "verificationMode": "ancestor"
-    },
-    {
-      "id": "v0.26-integration",
-      "ref": "refs/heads/windows-parity/v0.26-integration",
-      "previousStableSHA": "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
-      "targetStableSHA": "b966114f344ebe80bc5d5315fbd42f97a2571905",
-      "baselineInput": "V026_ISOLATION_SOURCE_SHA",
-      "verificationMode": "ancestor"
-    },
-    {
-      "id": "rolling-upstream",
       "ref": "refs/heads/windows-parity/rolling-upstream",
-      "previousStableSHA": "19841e21189790ff0b3608f6c4d9d3366e3be7ee",
       "targetStableSHA": "517ca8d8ce48b1a2e4323ffef202d638151ff1db",
-      "baselineSHA": "c836ba600dae4f14be95314cddf3fea7ee8c2a7f",
-      "verificationMode": "ancestor"
+      "baselineSHA": "c836ba600dae4f14be95314cddf3fea7ee8c2a7f"
     }
   ]
 }

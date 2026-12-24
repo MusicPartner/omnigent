@@ -40,8 +40,8 @@
       "boundary": "Release inputs and exact-release execution profile",
       "ownership": "Versioned data staging stays separate from workflow eligibility and publishing policy",
       "shared_caller": [".github/workflows/fork-release-ci.yml"],
-      "windows_leaf": [".github/scripts/ci/release-inputs.json", ".github/scripts/ci/read-release-inputs.mjs"],
-      "test_support": [".github/scripts/ci/release-inputs.test.mjs", "tests/scripts/test_fork_release_tooling.py"],
+      "windows_leaf": null,
+      "test_support": ["tests/scripts/test_fork_release_tooling.py"],
       "status": "published",
       "disposition": "MAINTAIN"
     },
@@ -51,8 +51,8 @@
       "boundary": "AST marker ownership and focused contract reachability",
       "ownership": "AST auditing owns symbol/decorator correspondence; required test selection remains explicit",
       "shared_caller": [".github/workflows/fork-release-ci.yml"],
-      "windows_leaf": [".github/scripts/ci/audit-platform-markers.py"],
-      "test_support": [".github/scripts/ci/fixtures/platform-markers.bfd8.json", "tests/scripts/test_fork_release_tooling.py"],
+      "windows_leaf": [".github/scripts/ci/fork-test-files.py"],
+      "test_support": ["tests/scripts/test_fork_release_tooling.py"],
       "status": "published",
       "disposition": "MAINTAIN"
     },
@@ -173,7 +173,7 @@
       "ownership": "CI selection and tests own collection/execution evidence; skipped cases remain explicit",
       "shared_caller": ["scripts/windows_safe_pytest.ps1", ".github/workflows/fork-release-ci.yml"],
       "windows_leaf": null,
-      "test_support": ["tests/scripts/test_fork_release_tooling.py", "tests/scripts/test_windows_contracts.py"],
+      "test_support": ["tests/scripts/test_fork_release_tooling.py"],
       "status": "local",
       "disposition": "REVIEW"
     },
@@ -326,8 +326,8 @@
       "boundary": "Versioned exact-release execution profile",
       "ownership": "Published profile JSON/resolver and workflow staging/selection retain eligibility and publishing policy; source-matched maintenance gates passed at 836f308e",
       "shared_caller": [".github/workflows/fork-release-ci.yml"],
-      "windows_leaf": [".github/scripts/ci/read-release-inputs.mjs", ".github/scripts/ci/release-profiles.mjs", ".github/scripts/ci/release-profiles.json"],
-      "test_support": [".github/scripts/ci/release-inputs.test.mjs", ".github/scripts/ci/release-profiles.test.mjs", "tests/scripts/test_fork_release_tooling.py"],
+      "windows_leaf": [".github/scripts/ci/release-profiles.mjs", ".github/scripts/ci/release-profiles.json"],
+      "test_support": [".github/scripts/ci/follow-rolling-upstream.test.mjs", "tests/scripts/test_fork_release_tooling.py"],
       "status": "published",
       "disposition": "REVIEW"
     },
@@ -337,8 +337,8 @@
       "boundary": "Boundary, facade, and executed-test audit",
       "ownership": "Published contract auditor/manifest integrated in CI; three exact Windows startup identities executed successfully at 836f308e. Static boundary/facade checks are bounded; broader reachability remains pending",
       "shared_caller": [],
-      "windows_leaf": [".github/scripts/ci/audit-windows-contracts.py", ".github/scripts/ci/windows-contracts.json"],
-      "test_support": ["tests/scripts/test_windows_contracts.py", "tests/scripts/test_fork_release_tooling.py"],
+      "windows_leaf": null,
+      "test_support": ["tests/scripts/test_fork_release_tooling.py"],
       "status": "published",
       "disposition": "REVIEW"
     },
