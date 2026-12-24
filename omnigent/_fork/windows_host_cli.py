@@ -37,7 +37,11 @@ def _antigravity_launch(original: Any, module: Any) -> Any:
 
 
 def _psmux_supported(original: Any, module: Any) -> Any:
-    from omnigent.terminals.psmux import native_terminal_supported
+    # Imported per call: every `omni` command loads this module, few need the terminal code.
+    def native_terminal_supported() -> bool:
+        from omnigent.terminals import psmux
+
+        return psmux.native_terminal_supported()
 
     return native_terminal_supported
 

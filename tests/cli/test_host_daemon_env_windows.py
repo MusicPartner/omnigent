@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pytest
 
 from omnigent import cli
@@ -37,3 +40,11 @@ def test_posix_daemon_env_matches_upstream(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.delenv("PYTHONUTF8", raising=False)
 
     assert "PYTHONUTF8" not in _build_host_daemon_env(server_url=None)
+
+
+def test_the_command_line_starts_without_the_terminal_code() -> None:
+    script = "import sys, omnigent.cli; print('omnigent.terminals.psmux' in sys.modules)"
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert result.stdout.split() == ["False"]

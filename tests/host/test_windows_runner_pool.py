@@ -133,6 +133,12 @@ def test_take_without_an_idle_worker_returns_none(make_pool: Any, tmp_path: Path
     assert pool.take({}, tmp_path, tmp_path / "log") is None
 
 
+def test_pool_refills_after_every_worker_timed_out(make_pool: Any, tmp_path: Path) -> None:
+    pool = make_pool(1)
+    assert pool.take({}, tmp_path, tmp_path / "log") is None
+    _wait_until(lambda: pool.idle_count == 1)
+
+
 def test_pool_refills_after_a_handoff(make_pool: Any, tmp_path: Path) -> None:
     pool = make_pool(1)
     pool.start()

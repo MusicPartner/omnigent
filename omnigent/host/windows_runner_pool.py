@@ -114,6 +114,8 @@ class RunnerPool:
         while True:
             worker = self._pop_idle()
             if worker is None:
+                # Idle workers may all have timed out; fill the pool for the next session.
+                self._schedule_refill(self._refill_delay_s)
                 return None
             try:
                 assert worker.stdin is not None

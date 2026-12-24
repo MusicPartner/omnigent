@@ -11,7 +11,6 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from omnigent.terminals.psmux import MIN_PSMUX_VERSION, read_psmux_version
 from omnigent.windows_exec import resolve_on_path
 
 OK = "ok"
@@ -125,6 +124,9 @@ def _check_winget() -> PrerequisiteStatus:
 
 
 def _check_psmux() -> PrerequisiteStatus:
+    # Every `omni` command loads this module, so the terminal code loads only here.
+    from omnigent.terminals.psmux import MIN_PSMUX_VERSION, read_psmux_version
+
     minimum = _format_version(MIN_PSMUX_VERSION)
 
     def fix_for(state: str) -> tuple[tuple[str, ...] | None, str]:
