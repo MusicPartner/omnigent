@@ -28,6 +28,7 @@ from omnigent.managed_connections import (
     SECRET_FIELDS,
     ConnectionSecrets,
     ManagedConnection,
+    ManagedConnectionError,
     ManagedConnections,
     without_auth_mode,
 )
@@ -278,7 +279,10 @@ def create_managed_connections_router(
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
         body = without_auth_mode(body)
-        previous = await asyncio.to_thread(connections.secrets, connection_id, user_id=user_id)
+        try:
+            previous = await asyncio.to_thread(connections.secrets, connection_id, user_id=user_id)
+        except ManagedConnectionError:
+            previous = None  # the stored URL is no longer allowed; this edit can replace it
         before = previous.connection if previous else None
         updated = await asyncio.to_thread(
             connections.update,

@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from starlette.requests import HTTPConnection
 
 from omnigent._fork import project_connections_topic
-from omnigent.managed_connections import SHARED_OWNER, ManagedConnections
+from omnigent.managed_connections import SHARED_OWNER, STORE_PROVIDER, ManagedConnections
 from omnigent.runner.identity import token_bound_runner_id
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
@@ -118,6 +118,27 @@ async def test_keys_are_write_only_in_every_response(
         assert response.headers["cache-control"] == "no-store"
     assert created.json()["api_key"] == "****cdef"
     assert created.json()["scope"] == "personal"
+
+
+async def test_a_saved_http_url_can_be_replaced(
+    app_and_service: tuple[FastAPI, ManagedConnections],
+) -> None:
+    app, service = app_and_service
+    service._store.upsert(
+        "alice",
+        STORE_PROVIDER,
+        account_id="legacy",
+        secret={"api_key": KEY},
+        metadata={"gateway_url": "http://gateway.example.com"},
+    )
+    async with _as(app, "alice") as alice:
+        repaired = await alice.patch(
+            "/v1/managed-connections/legacy",
+            json={"gateway_url": "https://gateway.example.com", "api_key": KEY},
+        )
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["gateway_url"] == "https://gateway.example.com"
+    assert KEY not in repaired.text
 
 
 async def test_personal_is_private_and_shared_is_admin_only(
