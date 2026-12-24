@@ -305,10 +305,11 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     before = request.env or {}
     env = dict(before)
     hook_path = None
-    if getattr(executor, "only_lists_models", False):
+    copilot = is_copilot_command(executor._config.command)
+    if copilot and getattr(executor, "only_lists_models", False):
         # A session's hook file in the same home stays as it is.
         spawn_home(env, os.environ)
-    elif is_copilot_command(executor._config.command):
+    elif copilot:
         # A gated session's lease is taken before the file is written and the previous one
         # is dropped last.
         wait = getattr(executor, _HOOK_WAIT_ATTR, False)

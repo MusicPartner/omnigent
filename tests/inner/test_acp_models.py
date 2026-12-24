@@ -190,3 +190,6 @@ def test_listing_copilot_models_needs_no_policy_and_leaves_the_hook_file(
         env = acp_models._probe_executor_class()(config)._build_spawn_env()
         assert env["COPILOT_HOME"] == str(tmp_path)
         assert hook.is_file()
+
+    other = acp_models._probe_executor_class()(AcpAgentConfig(command="other-agent --acp"))
+    assert "COPILOT_HOME" not in other._build_spawn_env()
