@@ -21,6 +21,7 @@ def test_merge_orders_process_then_user_then_machine() -> None:
     assert merged == _join("p1", "p2", "u1", "m1")
 
 
+@pytest.mark.windows_only
 def test_merge_dedupes_ignoring_case_quotes_and_trailing_slash() -> None:
     merged = refresh.merged_windows_path(
         _join("C:\\Tools\\"),

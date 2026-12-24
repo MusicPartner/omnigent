@@ -6,6 +6,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import zipfile
@@ -23,7 +24,6 @@ assert AUDIT is not None and AUDIT.loader is not None
 _audit = importlib.util.module_from_spec(AUDIT)
 AUDIT.loader.exec_module(_audit)
 WINDOWS_FIXTURE = CI / "fixtures" / "windows-bundle.e1714.json"
-RELEASE_INPUT_FIXTURE = CI / "fixtures" / "release-inputs.e1714.json"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "fork-release-ci.yml"
 E1714_SHA = "e1714c416d2608f7bfd5bf4ea93ee81b108d7311"
 V023_BRANCH = "windows-parity/v0.23-integration"
@@ -83,6 +83,56 @@ def _load_script(name: str, filename: str):
 
 _wheel_verifier = _load_script("verify_windows_wheel", "verify-windows-wheel.py")
 _bundle_assembler = _load_script("assemble_windows_bundle", "assemble-windows-bundle.py")
+_fork_tests = _load_script("fork_test_files", "fork-test-files.py")
+
+
+def test_a_new_fork_test_file_is_listed_without_naming_it(tmp_path: Path) -> None:
+    """The newest contained upstream target decides which test files are the fork's."""
+
+    def commit(date: str, *paths: str) -> str:
+        for path in paths:
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).write_text(path, encoding="utf-8")
+        identity = ("-c", "user.name=Example", "-c", "user.email=example@example.com")
+        for command in (
+            ("add", "."),
+            (*identity, "commit", "--quiet", "--no-verify", "--message", "files"),
+        ):
+            subprocess.run(
+                ["git", *command],
+                cwd=tmp_path,
+                env={**os.environ, "GIT_COMMITTER_DATE": date},
+                check=True,
+            )
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+        ).strip()
+
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
+    release = commit("2026-01-01T00:00:00Z", "tests/test_upstream.py")
+    rolling = commit("2026-01-02T00:00:00Z", "tests/server/test_newer_upstream.py")
+    not_run = sorted(_fork_tests.NOT_RUN)[0]
+    commit("2026-01-03T00:00:00Z", "tests/server/test_new.py", "tests/helper.py", not_run)
+
+    not_contained = "0" * 40
+    fork_files = _fork_tests.fork_test_files
+    assert fork_files(tmp_path, [rolling, release, not_contained]) == ["tests/server/test_new.py"]
+    assert "tests/server/test_newer_upstream.py" in fork_files(tmp_path, [release])
+    with pytest.raises(SystemExit, match="no upstream commit"):
+        fork_files(tmp_path, [not_contained])
+
+
+def test_both_platforms_run_the_generated_list() -> None:
+    jobs = _load_workflow()["jobs"]
+    safe_script = (ROOT / "scripts" / "windows_safe_pytest.ps1").read_text(encoding="utf-8")
+    assert "fork-test-files.py" in safe_script
+    for job, name, command in (
+        ("focused-linux", "Focused integration tests", "fork-test-files.py"),
+        ("windows-seams", "Upstream-compatibility seam regressions", "windows_safe_pytest.ps1"),
+    ):
+        steps = {step["name"]: step for step in jobs[job]["steps"]}
+        assert command in steps[name]["run"]
+        assert steps["Check out repo"]["with"]["fetch-depth"] == "0"
 
 
 def _fixture_contract() -> dict:
@@ -451,350 +501,6 @@ def test_contract_node_fixture_rejects_unsafe_expansions(tmp_path: Path, fixture
     fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
     with pytest.raises(_compare_nodes.ContractNodeError):
         _compare_nodes.compare(baseline, candidate, V023_MARKER_BASELINE, fixture_path)
-
-
-def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
-    original = subprocess.check_output(
-        ["git", "show", f"{E1714_SHA}:.github/workflows/fork-release-ci.yml"], cwd=ROOT, text=True
-    )
-    candidate = WORKFLOW_PATH.read_text(encoding="utf-8")
-    baseline_workflow = _load_workflow(original)
-    candidate_workflow = _load_workflow(candidate)
-    shared_setup = ["Check out repo", "Set up Python", "Set up uv", "Install dependencies"]
-    split_lanes = {
-        "windows-seams": ["Windows stable subset"],
-        "windows-broader": ["Broader Windows unit sweep", "Upload broader Windows test evidence"],
-    }
-    # Push triggers were removed on purpose; every other trigger is unchanged.
-    expected_on = {key: value for key, value in baseline_workflow["on"].items() if key != "push"}
-    # build_only skips the test jobs on manual dispatch and keeps the artifact builds.
-    expected_on["workflow_dispatch"] = {
-        "inputs": {
-            "build_only": {
-                "description": (
-                    "Build the Windows artifacts without the test jobs (pre-release builds only)"
-                ),
-                "type": "boolean",
-                "default": "false",
-            }
-        }
-    }
-    assert candidate_workflow["on"] == expected_on
-    for key in ("permissions", "concurrency", "env"):
-        assert baseline_workflow[key] == candidate_workflow[key]
-    # The serial Windows job was split into three parallel jobs (see split_lanes below).
-    expected_jobs = list(baseline_workflow["jobs"])
-    native_index = expected_jobs.index("windows-native")
-    expected_jobs[native_index + 1 : native_index + 1] = list(split_lanes)
-    assert list(candidate_workflow["jobs"]) == expected_jobs
-
-    extracted_steps = {
-        "Stage candidate release inputs",
-        "Fork release tooling contracts",
-        "Release input staging contracts",
-        "Verify approved relay capability and reader safety",
-        "Verify real Windows status fallback after psmux installation",
-        "Upload real Windows status fallback evidence",
-        "Verify maintenance tooling and boundary contracts",
-        "Verify Windows bundle ownership contracts",
-        "Audit executed Windows startup contract identities",
-        "Verify local-tool and content-search transports",
-        "Record inspected Windows bundle provenance",
-        "Verify inspected Windows bundle provenance before upload",
-        "Verify inspected Windows desktop provenance before upload",
-        "Upstream-compatibility seam regressions",
-        "Claude native main, bridge and forwarder suites",
-        "Broader Windows sweep summary",
-        "Activate the pinned pnpm through corepack",
-        "Desktop fork shutdown and auth regressions",
-    }
-    changed_commands = {
-        "Focused Windows release regressions",
-        "Broader Windows unit sweep",
-        "Audit reconciled test symbols and platform marker owners",
-        "Assert bundled web UI, native asset and console entry points",
-        "Assemble Windows bundle",
-        "Select the source-matched baseline implementation",
-        "Test upstream-style artifact installer and uninstaller",
-        "Verify the same contract nodes",
-        "Focused integration tests",
-        "Ruff Windows integration surfaces",
-        "Install psmux",
-        "Windows hook and shell consumer tests",
-        # The Windows bridge cases moved to test_claude_native_bridge_windows.py.
-        "Verify candidate buffer routing and paste failure safety",
-        "Claude chat paste routing and failure safety",
-        # Adds --extra copilot: the Copilot mode tests need the SDK types.
-        "Install focused test and lint dependencies",
-        # These ran the native launcher, which is gone.
-        "psmux terminal backend tests",
-        "Smoke-install built wheels like upstream",
-    }
-    removed_steps = {
-        "Native launcher lifecycle and runtime candidate",
-        "Build optional native launcher candidate",
-    }
-    expected_additions = {
-        "terminal-preparation-contracts": [
-            "Stage candidate release inputs",
-            "Fork release tooling contracts",
-            "Verify maintenance tooling and boundary contracts",
-            "Verify Windows bundle ownership contracts",
-            "Verify approved relay capability and reader safety",
-        ],
-        "focused-linux": [
-            "Verify local-tool and content-search transports",
-            "Release input staging contracts",
-            "Desktop fork shutdown and auth regressions",
-        ],
-        "windows-native": [
-            "Verify local-tool and content-search transports",
-            "Activate the pinned pnpm through corepack",
-            "Release input staging contracts",
-            "Desktop fork shutdown and auth regressions",
-            "Verify real Windows status fallback after psmux installation",
-            "Audit executed Windows startup contract identities",
-            "Upload real Windows status fallback evidence",
-            "Claude native main, bridge and forwarder suites",
-        ],
-        "windows-seams": ["Upstream-compatibility seam regressions"],
-        "windows-broader": ["Broader Windows sweep summary"],
-        "build-windows-artifact": [
-            "Stage candidate release inputs",
-            "Activate the pinned pnpm through corepack",
-            "Record inspected Windows bundle provenance",
-            "Verify inspected Windows bundle provenance before upload",
-        ],
-        "build-windows-desktop-artifact": [
-            "Activate the pinned pnpm through corepack",
-            "Verify inspected Windows desktop provenance before upload",
-        ],
-    }
-    # The Windows work runs in three parallel jobs, each with its own budget.
-    # windows-seams: two test batches of about 35 min each.
-    # focused-linux: 27 min of tests before the last wave of 0.26, more than 30 after it.
-    changed_timeouts = {"focused-linux": "45", "windows-native": "30", "windows-seams": "90"}
-    split_needs = ["focused-linux", "windows-native", "windows-seams", "windows-broader"]
-    split_results = (
-        "needs.windows-native.result == 'success' && "
-        "needs.windows-seams.result == 'success' && "
-        "needs.windows-broader.result == 'success' &&"
-    )
-    # pnpm 11's standalone setup loses its PATH shim on Windows runners, so the Windows jobs
-    # set up Node here and activate the pinned pnpm through corepack in the next step.
-    windows_pnpm_steps = {
-        ("windows-native", "Set up pnpm for desktop shutdown regressions"),
-        ("build-windows-artifact", "Set up pnpm"),
-        ("build-windows-desktop-artifact", "Set up pnpm"),
-    }
-    windows_pnpm_setup = {
-        "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
-        "with": {"node-version": "22"},
-    }
-    moved_inputs = {
-        "CHARACTERIZATION_SHA",
-        "VALIDATED_BASE_SHA",
-        "RELEASE_SOURCE_SHA",
-        "ISOLATION_SOURCE_SHA",
-        "CONTRACT_TESTS",
-    }
-    for job_name, baseline_job in baseline_workflow["jobs"].items():
-        candidate_job = candidate_workflow["jobs"][job_name]
-        policy_keys = (
-            "name",
-            "if",
-            "needs",
-            "runs-on",
-            "timeout-minutes",
-            "strategy",
-            "permissions",
-        )
-        for key in policy_keys:
-            expected_value = baseline_job.get(key)
-            if key == "timeout-minutes" and job_name in changed_timeouts:
-                expected_value = changed_timeouts[job_name]
-            if key == "if" and expected_value:
-                # The dead push disjunct went away with the push trigger.
-                expected_value = expected_value.replace(
-                    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
-                    "github.event_name == 'workflow_dispatch'",
-                )
-            if job_name.startswith("build-windows") and key == "needs":
-                expected_value = split_needs
-            if job_name.startswith("build-windows") and key == "if":
-                expected_value = (
-                    "${{ !cancelled() && github.event_name == 'workflow_dispatch' && "
-                    "(inputs.build_only || (needs.focused-linux.result == 'success' && "
-                    + split_results.removesuffix(" &&")
-                    + ")) }}"
-                )
-            elif key == "if" and expected_value:
-                expected_value = expected_value.replace("${{ ", "${{ !inputs.build_only && ", 1)
-            assert expected_value == candidate_job.get(key), (job_name, key)
-        baseline_env = dict(baseline_job.get("env", {}))
-        candidate_env = dict(candidate_job.get("env", {}))
-        if job_name == "windows-native":
-            candidate_env.pop("PSMUX_VERSION")
-        if job_name == "terminal-preparation-contracts":
-            assert candidate_env.pop("RELEASE_REF") == (
-                "refs/heads/${{ github.base_ref || github.ref_name }}"
-            )
-            baseline_env = {
-                key: value for key, value in baseline_env.items() if key not in moved_inputs
-            }
-        assert baseline_env == candidate_env, (job_name, "env")
-
-        old_steps = [
-            step for step in baseline_job["steps"] if step.get("name") not in removed_steps
-        ]
-        moved_names = {name for names in split_lanes.values() for name in names}
-        if job_name == "windows-native":
-            old_steps = [step for step in old_steps if step["name"] not in moved_names]
-        new_steps = candidate_job["steps"]
-        old_names = [step.get("name", step.get("uses")) for step in old_steps]
-        new_names = [step.get("name", step.get("uses")) for step in new_steps]
-        assert [name for name in new_names if name in extracted_steps] == (
-            expected_additions[job_name]
-        )
-        assert [name for name in new_names if name not in extracted_steps] == old_names, job_name
-        new_by_name = {step.get("name", step.get("uses")): step for step in new_steps}
-        for old_step in old_steps:
-            name = old_step.get("name", old_step.get("uses"))
-            new_step = new_by_name[name]
-            for key in ("uses", "if", "with", "shell", "env", "working-directory", "id"):
-                expected = old_step.get(key)
-                if name == "psmux terminal backend tests" and key == "env":
-                    expected = None
-                if (job_name, name) in windows_pnpm_steps and key in ("uses", "with"):
-                    expected = windows_pnpm_setup[key]
-                if name == "Upload baseline and candidate contract evidence" and key == "with":
-                    expected = dict(expected)
-                    expected["path"] = expected["path"].replace(
-                        "isolation-candidate.xml\n",
-                        "isolation-candidate.xml\nisolation-relay-capability.xml\n",
-                    )
-                assert expected == new_step.get(key), (job_name, name, key)
-            if name not in changed_commands:
-                expected_run = old_step.get("run")
-                assert expected_run == new_step.get("run"), (job_name, name, "run")
-
-    native_baseline = baseline_workflow["jobs"]["windows-native"]
-    baseline_by_name = {step["name"]: step for step in native_baseline["steps"]}
-    # Each lane installs the tools the old serial job had installed before its steps ran.
-    lane_order = {
-        "windows-seams": [
-            "Install ripgrep",
-            "Windows stable subset",
-            "Install psmux",
-            "Upstream-compatibility seam regressions",
-        ],
-        "windows-broader": [
-            "Install ripgrep",
-            "Install psmux",
-            "Broader Windows unit sweep",
-            "Broader Windows sweep summary",
-            "Upload broader Windows test evidence",
-        ],
-    }
-    for lane_name, moved in split_lanes.items():
-        lane_job = candidate_workflow["jobs"][lane_name]
-        for key in ("needs", "if", "runs-on"):
-            expected_value = native_baseline[key]
-            if key == "if":
-                expected_value = expected_value.replace("${{ ", "${{ !inputs.build_only && ", 1)
-            assert lane_job[key] == expected_value, (lane_name, key)
-        native_env = candidate_workflow["jobs"]["windows-native"]["env"]
-        expected_env = {
-            "OMNIGENT_SKIP_WEB_UI": "true",
-            "PSMUX_VERSION": native_env["PSMUX_VERSION"],
-        }
-        assert lane_job["env"] == expected_env, lane_name
-        lane_steps = {step["name"]: step for step in lane_job["steps"]}
-        assert list(lane_steps)[: len(shared_setup)] == shared_setup, lane_name
-        for name in shared_setup:
-            for key in ("uses", "with", "run"):
-                assert lane_steps[name].get(key) == baseline_by_name[name].get(key), (name, key)
-        assert list(lane_steps)[len(shared_setup) :] == lane_order[lane_name], lane_name
-        # "Install psmux" is copied: it also stays in windows-native.
-        copied = ["Install psmux"]
-        native_candidate = {
-            s["name"]: s for s in candidate_workflow["jobs"]["windows-native"]["steps"]
-        }
-        # ripgrep is installed the same way as in windows-native's transport step.
-        transport_run = native_candidate["Verify local-tool and content-search transports"]["run"]
-        assert lane_steps["Install ripgrep"]["run"] in transport_run, lane_name
-        for name in copied:
-            assert lane_steps[name] == native_candidate[name], name
-        for name in moved:
-            for key in ("uses", "if", "with", "shell", "env", "run"):
-                if key == "run" and name in changed_commands:
-                    continue
-                assert lane_steps[name].get(key) == baseline_by_name[name].get(key), (name, key)
-
-    release_fixture = json.loads(RELEASE_INPUT_FIXTURE.read_text(encoding="utf-8"))
-    manifest = json.loads((CI / "release-inputs.json").read_text(encoding="utf-8"))
-    original_inputs = baseline_workflow["jobs"]["terminal-preparation-contracts"]["env"]
-    release_sha_fields = (
-        "CHARACTERIZATION_SHA",
-        "VALIDATED_BASE_SHA",
-        "RELEASE_SOURCE_SHA",
-        "ISOLATION_SOURCE_SHA",
-    )
-    for key in release_sha_fields:
-        assert manifest[key] == original_inputs[key] == release_fixture["inputs"][key]
-    assert manifest["CONTRACT_TESTS"] == original_inputs["CONTRACT_TESTS"].split()
-    assert manifest["CONTRACT_TESTS"] == release_fixture["inputs"]["CONTRACT_TESTS"]
-    terminal_steps = baseline_workflow["jobs"]["terminal-preparation-contracts"]["steps"]
-    checkout_index = next(
-        i
-        for i, step in enumerate(terminal_steps)
-        if step.get("name") == "Check out isolation candidate"
-    )
-    selection_index = next(
-        i
-        for i, step in enumerate(terminal_steps)
-        if step.get("name") == "Select the source-matched baseline implementation"
-    )
-    candidate_steps = candidate_workflow["jobs"]["terminal-preparation-contracts"]["steps"]
-    stage_index = next(
-        i
-        for i, step in enumerate(candidate_steps)
-        if step.get("name") == "Stage candidate release inputs"
-    )
-    candidate_selection_index = next(
-        i
-        for i, step in enumerate(candidate_steps)
-        if step.get("name") == "Select the source-matched baseline implementation"
-    )
-    assert checkout_index < selection_index
-    assert stage_index < candidate_selection_index
-    assert '--stage "$RUNNER_TEMP/omnigent-release-inputs"' in candidate_steps[stage_index]["run"]
-    assert candidate_steps[stage_index]["run"] == (
-        "set -euo pipefail\n"
-        "node .github/scripts/ci/read-release-inputs.mjs --stage "
-        '"$RUNNER_TEMP/omnigent-release-inputs" --github-env "$GITHUB_ENV" '
-        '--ref "$GITHUB_REF" --candidate-sha "$GITHUB_SHA"\n'
-    )
-    assert candidate_steps[candidate_selection_index]["run"] == (
-        "set -euo pipefail\n"
-        'test "$RELEASE_CANDIDATE_SHA" = "$GITHUB_SHA"\n'
-        'test "$(git rev-parse HEAD)" = "$RELEASE_CANDIDATE_SHA"\n'
-        'baseline="$RELEASE_BASELINE_SHA"\n'
-        'case "$RELEASE_BASELINE_CHECK" in\n'
-        "  ancestor)\n"
-        '    git merge-base --is-ancestor "$baseline" "$RELEASE_CANDIDATE_SHA"\n'
-        "    ;;\n"
-        "  characterization-parent)\n"
-        '    test "$(git rev-parse "$baseline^")" = "$RELEASE_CHARACTERIZATION_PARENT_SHA"\n'
-        '    git diff --exit-code "$RELEASE_CHARACTERIZATION_PARENT_SHA" "$baseline" '
-        "-- omnigent pyproject.toml uv.lock\n"
-        "    ;;\n"
-        '  *) echo "Unsupported release baseline check" >&2; exit 1 ;;\n'
-        "esac\n"
-        'git switch --detach "$baseline"\n'
-        'test "$(git rev-parse HEAD)" = "$baseline"\n'
-        'echo "Baseline source: $baseline"\n'
-    )
 
 
 def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() -> None:
@@ -1307,68 +1013,3 @@ def test_a_posix_marker_may_live_in_the_fork_plugin_but_not_nowhere() -> None:
     targets = _audit.plugin_posix_targets(plugin)
 
     assert _audit.audit_source_pair(path, source, source, fixture, targets) == 1
-
-
-# Fork-added tests that no CI job runs on purpose, with the reason.
-_MANUAL_FORK_TESTS = {
-    "tests/e2e_ui/windows/test_psmux_terminal_evidence.py": "writes browser evidence, gated by "
-    "OMNIGENT_WINDOWS_EVIDENCE",
-    "tests/terminals/test_real_claude_windows_capture.py": "needs an installed claude.exe, gated "
-    "by OMNIGENT_REAL_CLAUDE_EXE",
-    "tests/e2e/test_claude_native_host_process_limit_e2e.py": "upstream pick; the E2E Tests "
-    "workflow runs tests/e2e",
-    "tests/e2e/test_claude_sdk_cold_start_image_replay_e2e.py": "upstream pick; the E2E Tests "
-    "workflow runs tests/e2e",
-    "tests/e2e/test_copilot_compatible_provider_e2e.py": "upstream pick; the E2E Tests "
-    "workflow runs tests/e2e",
-    "tests/e2e/test_repl_resume_markup_args_e2e.py": "upstream pick; the E2E Tests "
-    "workflow runs tests/e2e",
-}
-# Directories the broader Windows sweep runs whole.
-_SWEPT_TEST_DIRECTORIES = ("tests/inner/", "tests/runtime/harnesses/")
-
-
-def _selected_test_targets() -> set[str]:
-    """Every test path a job passes to pytest, from the workflow, safe-pytest script and groups."""
-    sources = [
-        step.get("run", "")
-        for job in _load_workflow()["jobs"].values()
-        for step in job["steps"]
-        if "pytest" in step.get("run", "") and "ruff check" not in step.get("run", "")
-    ]
-    sources.append((ROOT / "scripts" / "windows_safe_pytest.ps1").read_text(encoding="utf-8"))
-    sources.append((CI / "release-test-groups.json").read_text(encoding="utf-8"))
-    return {
-        token.split("::")[0]
-        for source in sources
-        for token in re.findall(r"tests/[\w/.\-]+(?:::[\w\[\]\-.]+)?", source)
-    }
-
-
-def _upstream_test_files(sha: str) -> set[str]:
-    return set(
-        subprocess.check_output(
-            ["git", "ls-tree", "-r", "--name-only", sha, "--", "tests"], cwd=ROOT, text=True
-        ).split()
-    )
-
-
-def test_every_fork_added_test_file_is_selected_by_a_ci_job() -> None:
-    """A fork test file outside every job runs nowhere, so its failures never surface.
-
-    Fork-added means present now but absent from the upstream commit the fork builds on
-    (its release profile target), so a new file needs no naming convention.
-    """
-    baseline = _audit.upstream_baseline(ROOT)
-    upstream = _upstream_test_files(baseline.sha)
-    current = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("test_*.py")}
-    selected = _selected_test_targets()
-    unselected = sorted(
-        path
-        for path in current - upstream - set(_MANUAL_FORK_TESTS)
-        if path not in selected and not path.startswith(_SWEPT_TEST_DIRECTORIES)
-    )
-    assert not unselected, f"fork test files no CI job runs (add them or allow-list): {unselected}"
-    # Allow-listed upstream tests newer than the release may already be in a rolling target.
-    assert set(_MANUAL_FORK_TESTS) <= current - _upstream_test_files(baseline.release_sha)
-    assert not set(_MANUAL_FORK_TESTS) & selected

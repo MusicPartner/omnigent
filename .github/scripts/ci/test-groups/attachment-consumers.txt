@@ -1,0 +1,19 @@
+tests/inner/test_claude_native_executor.py
+tests/inner/test_codex_native_executor.py
+tests/harnesses/claude_native/test_claude_native.py::test_ensure_local_claude_resume_transcript_rematerializes_image_blocks
+tests/harnesses/claude_native/test_claude_native.py::test_resume_rebuild_delivers_a_zip_to_the_attachment_cache
+tests/harnesses/claude_native/test_claude_native.py::test_resume_restores_attachments_using_the_launch_bridge
+tests/harnesses/codex_native/test_codex_native.py::test_ensure_local_codex_resume_rollout_restores_a_zip_outside_the_workspace
+tests/inner/test_cursor_native_executor.py::TestContentExtraction::test_real_image_attachment_materialized
+tests/inner/test_kimi_native_executor.py::TestContentExtraction::test_real_image_attachment_materialized
+tests/inner/test_antigravity_native_executor.py::test_run_turn_image_attachment_materialized
+tests/inner/test_antigravity_native_executor.py::test_run_turn_attachment_only_no_longer_errors
+tests/server/routes/test_filesystem_attachment_runtime.py
+-k
+image or attachment or zip or resize or input_file or path_traversal or connected_builds or replica
+-n
+0
+-p
+no:cacheprovider
+-q
+--timeout=30

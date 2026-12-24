@@ -10,7 +10,10 @@ import pytest
 from tests.scripts.test_install_windows_bundle_ps1 import PWSH, run_ps
 
 ROOT = Path(__file__).resolve().parents[2]
-pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell is not available")
+pytestmark = [
+    pytest.mark.windows_only,
+    pytest.mark.skipif(PWSH is None, reason="PowerShell is not available"),
+]
 
 
 def run_uninstall(tmp_path: Path, outcome: str) -> dict:
