@@ -17,10 +17,13 @@ from omnigent.inner.codex_windows_env import codex_hook_command_line
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 
-_SANDBOX_OVERRIDE_ATTR = "_windows_sandbox_override"
 # Imports the hook module normally so fork patches apply (see ``hook_windows``).
 WINDOWS_POLICY_HOOK_MODULE = "omnigent.harnesses.codex_native.hook_windows"
 __all__ = ["apply_windows_sandbox_override", "native_codex_windows_sandbox"]
+
+
+class _HostSandboxOverride(str):
+    """The override a start added, told apart from an equal one the caller passed."""
 
 
 def apply_windows_sandbox_override(server: Any, windows_sandbox: str | None) -> None:
@@ -30,18 +33,12 @@ def apply_windows_sandbox_override(server: Any, windows_sandbox: str | None) -> 
     :param server: Native app-server whose ``config_overrides`` is edited.
     :param windows_sandbox: Host sandbox mode, e.g. ``"elevated"``, or ``None``.
     """
-    previous = getattr(server, _SANDBOX_OVERRIDE_ATTR, None)
-    if previous is not None:
-        for index in range(len(server.config_overrides) - 1, -1, -1):
-            if server.config_overrides[index] == previous:
-                del server.config_overrides[index]
-                break
-    setattr(server, _SANDBOX_OVERRIDE_ATTR, None)
+    overrides = server.config_overrides
+    overrides[:] = [item for item in overrides if not isinstance(item, _HostSandboxOverride)]
     if windows_sandbox is not None:
         # Both native processes receive this invocation-only host setting.
-        override = f"windows.sandbox={json.dumps(windows_sandbox)}"
-        setattr(server, _SANDBOX_OVERRIDE_ATTR, override)
-        server.config_overrides.append(override)
+        setting = f"windows.sandbox={json.dumps(windows_sandbox)}"
+        overrides.append(_HostSandboxOverride(setting))
 
 
 def _wrap_diagnostic_env(original: Callable[..., Any]) -> Callable[..., Any]:
