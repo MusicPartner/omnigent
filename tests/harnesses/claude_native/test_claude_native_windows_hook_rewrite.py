@@ -275,7 +275,7 @@ def _argv_hook_entries(settings: dict[str, Any]) -> list[dict[str, Any]]:
 def test_windows_build_has_no_posix_shell_hooks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every Windows hook (relay, context, policy-guarded, turn-end) is a python -I -m argv."""
+    """Every Windows hook (relay, context, policy-guarded, turn-end) is a python -I argv."""
     bridge_dir = tmp_path / "bridge dir"
     settings = _build(bridge_dir, monkeypatch, windows=True, chain=None)
 
@@ -288,7 +288,8 @@ def test_windows_build_has_no_posix_shell_hooks(
         assert "args" in entry, entry
         assert entry["args"][:2] == ["-X", "utf8"], entry
         assert "-I" in entry["args"], entry
-        assert "-m" in entry["args"], entry
+        by_file = entry["args"][3].endswith("message_display_hook.py")
+        assert by_file or entry["args"][3] == "-m", entry
 
 
 def test_windows_build_keeps_context_and_policy_subcommands(

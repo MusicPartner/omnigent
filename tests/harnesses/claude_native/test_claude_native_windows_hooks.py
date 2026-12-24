@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from omnigent.harnesses.claude_native import bridge as claude_native_bridge
+from omnigent.harnesses.claude_native import message_display_hook
 from omnigent.harnesses.claude_native.bridge import build_hook_settings
 from omnigent.harnesses.claude_native.windows_hooks import (
     command_hook,
@@ -63,8 +64,7 @@ def test_build_hook_settings_message_display_matches_windows_builder(
         [
             python_executable,
             "-I",
-            "-m",
-            "omnigent.harnesses.claude_native.message_display_hook",
+            message_display_hook.__file__,
             "--bridge-dir",
             str(bridge_dir),
         ]
