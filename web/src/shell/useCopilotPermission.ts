@@ -7,12 +7,14 @@ interface Option {
   label: string;
 }
 
+/** Who answers a policy's question; the other harnesses' own permission prompts are not affected. */
 const REVIEW_OPTIONS: readonly Option[] = [
-  { value: "manual", label: "Manual" },
-  { value: "assisted", label: "Assisted" },
+  { value: "manual", label: "Ask me" },
+  { value: "assisted", label: "Refuse if I’m away" },
 ];
 const COPILOT_OPTIONS: readonly Option[] = [
-  ...REVIEW_OPTIONS,
+  { value: "manual", label: "Manual" },
+  { value: "assisted", label: "Assisted" },
   { value: "allow-all", label: "Allow all" },
 ];
 const EXECUTION_OPTIONS: readonly Option[] = [
@@ -58,7 +60,7 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
     },
     picker: {
       harness,
-      label: "Permission mode",
+      label: copilot ? "Permission mode" : "Policy questions",
       value: permission.label,
       selectedValue: permission.value,
       options,
