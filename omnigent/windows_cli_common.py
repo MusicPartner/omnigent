@@ -8,7 +8,7 @@ from typing import Any
 import click
 
 # Harnesses whose CLI command attaches the local console (termios, SIGWINCH).
-_LOCAL_ATTACH_HARNESSES = frozenset({"claude", "codex", "antigravity"})
+_LOCAL_ATTACH_HARNESSES = frozenset({"claude", "codex"})
 
 
 def local_attach_unsupported_message(harness: str) -> str:
@@ -37,16 +37,3 @@ def wrap_reject_native(module: Any, original: Callable[[str], None]) -> Callable
             raise click.ClickException(local_attach_unsupported_message(harness))
 
     return reject_native_on_windows
-
-
-def wrap_antigravity_launch(_module: Any, original: Callable[..., Any]) -> Callable[..., Any]:
-    """Refuse the antigravity CLI attach on Windows before any session is created."""
-
-    def run_antigravity_native(*args: Any, **kwargs: Any) -> Any:
-        from omnigent import _platform
-
-        if _platform.IS_WINDOWS:
-            raise click.ClickException(local_attach_unsupported_message("antigravity"))
-        return original(*args, **kwargs)
-
-    return run_antigravity_native

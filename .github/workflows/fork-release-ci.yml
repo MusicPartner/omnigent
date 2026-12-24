@@ -544,7 +544,6 @@ jobs:
           tests/runner/test_environment_filesystem_windows.py
           tests/runner/test_fork_environment_filesystem_confinement.py
           tests/runner/test_fork_windows_device_names.py
-          tests/test_harness_misc_windows.py
           tests/test_host_cli_windows.py
           tests/onboarding/test_native_harness_gate_windows.py
           tests/onboarding/test_openclaw_config_windows.py
@@ -582,10 +581,8 @@ jobs:
           tests/harnesses/codex_native/app_server/test_startup_windows.py
           tests/runner/test_native_interrupt_runner_fork.py
           tests/test_hermes_native_bridge_windows.py
-          tests/test_kimi_native_credentials_windows.py
           tests/test_native_policy_hook_windows.py
           tests/test_acp_cli_harnesses_windows.py
-          tests/test_cursor_native_bridge_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_windows_jobobject_fail_closed_fork.py
@@ -1199,7 +1196,6 @@ jobs:
           tests/runner/test_environment_filesystem_windows.py
           tests/runner/test_fork_environment_filesystem_confinement.py
           tests/runner/test_fork_windows_device_names.py
-          tests/test_harness_misc_windows.py
           tests/test_host_cli_windows.py
           tests/onboarding/test_native_harness_gate_windows.py
           tests/onboarding/test_openclaw_config_windows.py
@@ -1237,10 +1233,8 @@ jobs:
           tests/harnesses/codex_native/app_server/test_startup_windows.py
           tests/runner/test_native_interrupt_runner_fork.py
           tests/test_hermes_native_bridge_windows.py
-          tests/test_kimi_native_credentials_windows.py
           tests/test_native_policy_hook_windows.py
           tests/test_acp_cli_harnesses_windows.py
-          tests/test_cursor_native_bridge_windows.py
           tests/terminals/test_registry_windows.py
           tests/inner/test_sandbox_windows.py
           tests/inner/test_windows_jobobject_fail_closed_fork.py

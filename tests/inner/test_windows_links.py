@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from omnigent.harnesses.antigravity_native import bridge
-from omnigent.harnesses.kimi_native import credentials
 from omnigent.inner import codex_executor, pi_mcp, pi_settings, windows_links
 from omnigent.runner.native import orchestration
 from omnigent.spec.skill_sources import FRAMEWORK_SKILLS_DIR, framework_skill_names
@@ -43,26 +41,6 @@ def test_codex_home_dirs_become_junctions(
 
 
 @pytest.mark.windows_only
-def test_kimi_session_home_links_dirs_and_files(
-    no_symlinks: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    user_home = tmp_path / "user-kimi"
-    (user_home / "skills").mkdir(parents=True)
-    (user_home / "credentials.json").write_text("{}", encoding="utf-8")
-    for private in credentials._PRIVATE_ENTRIES:
-        (user_home / private).write_text("private", encoding="utf-8")
-    monkeypatch.setattr(credentials, "resolve_user_kimi_home", lambda: user_home)
-    session_home = tmp_path / "session"
-
-    credentials.build_kimi_session_home(session_home, bridge_dir=tmp_path / "bridge")
-
-    assert (session_home / "skills").is_junction()
-    assert os.path.samefile(session_home / "credentials.json", user_home / "credentials.json")
-    for private in ("session_index.jsonl", "sessions"):
-        assert not windows_links.is_link(session_home / private)
-
-
-@pytest.mark.windows_only
 def test_pi_resources_link_dir_and_file_and_replace_stale_junction(
     no_symlinks: None, tmp_path: Path
 ) -> None:
@@ -92,17 +70,6 @@ def test_pi_mcp_restore_user_link_hard_links_file(no_symlinks: None, tmp_path: P
 
     assert os.path.samefile(target, source)
     assert not digest.exists()
-
-
-@pytest.mark.windows_only
-def test_gemini_dir_becomes_junction(no_symlinks: None, tmp_path: Path) -> None:
-    real, link = tmp_path / "gemini" / "skills", tmp_path / "bridge" / "skills"
-    real.mkdir(parents=True)
-
-    bridge._link_into_isolated_gemini_dir(real, link)
-
-    assert link.is_junction()
-    assert os.path.samefile(link, real)
 
 
 @pytest.mark.windows_only

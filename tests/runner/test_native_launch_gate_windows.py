@@ -1,13 +1,17 @@
-"""Runner native auto-launch refuses harnesses the Windows gate rejects."""
+"""The runner starts no terminal for a harness the Windows gate rejects."""
 
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from omnigent.native import windows_harness_gate as gate
+from omnigent.runner import native
 from omnigent.runner.native import orchestration
 
 
@@ -20,7 +24,7 @@ def test_launch_native_terminal_fails_start_with_gate_reason(
     async def adapter(ctx: Any) -> None:
         adapter_calls.append(ctx)
 
-    monkeypatch.setattr(orchestration, "resolve_hook", lambda *_a, **_k: adapter)
+    monkeypatch.setattr(native, "_launch_cursor", adapter)
     errors: list[Any] = []
     monkeypatch.setattr(
         orchestration,
@@ -44,3 +48,33 @@ def test_launch_native_terminal_fails_start_with_gate_reason(
     assert adapter_calls == []
     assert len(errors) == 1
     assert "cursor" in str(errors[0]).lower()
+
+
+def _ensure(terminal_name: str) -> Any:
+    registry = SimpleNamespace(get_terminal_resource=AsyncMock(return_value=None))
+    ctx: Any = SimpleNamespace(session_id="s1", resource_registry=registry)
+    return asyncio.run(orchestration._ensure_native_terminal(terminal_name, ctx, ensure_locks={}))
+
+
+@pytest.mark.parametrize("base", sorted(gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES))
+def test_a_reattach_answers_with_the_gate_reason(
+    monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    adapter = AsyncMock()
+    monkeypatch.setattr(native, f"_launch_{base}", adapter)
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    response = _ensure(base)
+    assert response.status_code == 412
+    assert f"Native {base} is not available" in json.loads(response.body)["error"]["message"]
+    adapter.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("terminal_name", "windows"), [("cursor", False), ("claude", True)])
+def test_a_reattach_starts_a_terminal_the_gate_allows(
+    monkeypatch: pytest.MonkeyPatch, terminal_name: str, windows: bool
+) -> None:
+    adapter = AsyncMock(side_effect=RuntimeError("started"))
+    monkeypatch.setattr(native, f"_launch_{terminal_name}", adapter)
+    monkeypatch.setattr(gate, "IS_WINDOWS", windows)
+    assert _ensure(terminal_name).status_code == 500
+    adapter.assert_awaited_once()

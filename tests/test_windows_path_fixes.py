@@ -19,10 +19,6 @@ from omnigent.windows_exec import NO_CWD_SEARCH, path_only_cmd_argv
 
 patches.install()
 
-from omnigent.harnesses.antigravity_native import bridge as antigravity_bridge  # noqa: E402
-from omnigent.harnesses.cursor_native import bridge as cursor_bridge  # noqa: E402
-from omnigent.harnesses.devin_native import bridge as devin_bridge  # noqa: E402
-from omnigent.harnesses.kiro_native import bridge as kiro_bridge  # noqa: E402
 from omnigent.harnesses.qwen_native import bridge as qwen_bridge  # noqa: E402
 from omnigent.server.routes import _workspace_validation as validation  # noqa: E402
 
@@ -142,16 +138,6 @@ def _collect_tmpdirs(value: Any) -> list[str]:
     return found
 
 
-def _bridge_configs(bridge_dir: Path) -> list[Any]:
-    return [
-        antigravity_bridge.build_mcp_config(bridge_dir),
-        cursor_bridge.build_mcp_config(bridge_dir),
-        devin_bridge.build_devin_mcp_server(bridge_dir),
-        kiro_bridge.build_kiro_mcp_config(bridge_dir),
-        qwen_bridge.build_mcp_server_entry(bridge_dir),
-    ]
-
-
 @pytest.mark.parametrize(
     ("is_windows", "env_tmpdir", "expected"),
     [
@@ -173,8 +159,8 @@ def test_bridge_relay_tmpdir(
     else:
         monkeypatch.setenv("TMPDIR", env_tmpdir)
     monkeypatch.setattr(fixes, "IS_WINDOWS", is_windows)
-    for config in _bridge_configs(tmp_path):
-        assert _collect_tmpdirs(config) == [expected]
+    config = qwen_bridge.build_mcp_server_entry(tmp_path)
+    assert _collect_tmpdirs(config) == [expected]
 
 
 _MINT_TOKEN_LINE = '"{0}" /s /c "{2}"'.format(*path_only_cmd_argv("mint-token"))

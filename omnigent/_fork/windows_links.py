@@ -14,10 +14,6 @@ def _links() -> Any:
     return windows_links
 
 
-def _kimi_home(original: Any, module: Any) -> Any:
-    return _links().before(functools.partial(_links().link_kimi_home, module))(original)
-
-
 def _pi_resources(original: Any, module: Any) -> Any:
     return _links().before(functools.partial(_links().link_pi_agent_resources, module))(original)
 
@@ -26,22 +22,11 @@ def _pi_mcp_link(original: Any, module: Any) -> Any:  # noqa: ARG001
     return _links().wrap_restore_user_link(original)
 
 
-def _gemini_tree(original: Any, module: Any) -> Any:  # noqa: ARG001
-    return _links().wrap_link_into_isolated_gemini_dir(original)
-
-
 def _orchestrator_skills(original: Any, module: Any) -> Any:  # noqa: ARG001
     return _links().wrap_orchestrator_skills(original)
 
 
 for _module, _attr, _factory, _fingerprint, _reason in (
-    (
-        "omnigent.harnesses.kimi_native.credentials",
-        "build_kimi_session_home",
-        _kimi_home,
-        "9b49db5a14dd4f1d",
-        "share the user's Kimi home without symlink rights",
-    ),
     (
         "omnigent.inner.pi_settings",
         "_symlink_agent_resources",
@@ -55,13 +40,6 @@ for _module, _attr, _factory, _fingerprint, _reason in (
         _pi_mcp_link,
         "3e6d418486abf9c2",
         "relink the user's Pi MCP file without symlink rights",
-    ),
-    (
-        "omnigent.harnesses.antigravity_native.bridge",
-        "_link_into_isolated_gemini_dir",
-        _gemini_tree,
-        "21ef65011cf1b540",
-        "junction Gemini skills and extensions without symlink rights",
     ),
     (
         "omnigent.runner.native.orchestration",

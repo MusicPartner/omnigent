@@ -11,7 +11,6 @@ from omnigent._fork.patches import Patch, passthrough, register, replaces_upstre
 
 _HOST_WORKSPACE_PATH_REASON = "name host workspace paths with '/' separators on Windows"
 _HOST_WORKSPACE_LINK_REASON = "refuse junctions in host workspace paths as POSIX refuses symlinks"
-_BRIDGE_TMPDIR_REASON = "default the MCP relay TMPDIR to the Windows temp dir, not /tmp"
 
 
 def _fixes() -> Any:
@@ -252,39 +251,11 @@ _PATCHES = [
         "keep ':' out of log file names, where it opens an NTFS data stream",
     ),
     (
-        "omnigent.harnesses.antigravity_native.bridge",
-        "build_mcp_config",
-        _bridge_tmpdir,
-        "a2f78641b3104e62",
-        _BRIDGE_TMPDIR_REASON,
-    ),
-    (
-        "omnigent.harnesses.cursor_native.bridge",
-        "build_mcp_config",
-        _bridge_tmpdir,
-        "fcc1ce016cd95bb4",
-        _BRIDGE_TMPDIR_REASON,
-    ),
-    (
-        "omnigent.harnesses.devin_native.bridge",
-        "build_devin_mcp_server",
-        _bridge_tmpdir,
-        "378451815e11c24e",
-        _BRIDGE_TMPDIR_REASON,
-    ),
-    (
-        "omnigent.harnesses.kiro_native.bridge",
-        "build_kiro_mcp_config",
-        _bridge_tmpdir,
-        "41ab4465a2dc3c28",
-        _BRIDGE_TMPDIR_REASON,
-    ),
-    (
         "omnigent.harnesses.qwen_native.bridge",
         "build_mcp_server_entry",
         _bridge_tmpdir,
         "f48b43d2160538e0",
-        _BRIDGE_TMPDIR_REASON,
+        "default the MCP relay TMPDIR to the Windows temp dir, not /tmp",
     ),
     (
         "omnigent.harnesses.claude_native.main",

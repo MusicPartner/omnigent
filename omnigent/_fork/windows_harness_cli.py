@@ -46,6 +46,18 @@ def _setup_hint(original: Any, module: Any) -> Any:  # noqa: ARG001
     return windows_harness_gate.wrap_harness_setup_hint(original)
 
 
+def _launch_arguments(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_normalize_extra_args(original)
+
+
+def _terminal_hook(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_resolve_hook(original)
+
+
 for _module, _attr, _factory, _fingerprint, _why in (
     (
         _INSTALL,
@@ -53,6 +65,20 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _setup_hint,
         "6196f7ce55ffbb31",
         "say why Windows cannot run a native harness instead of suggesting an install",
+    ),
+    (
+        "omnigent.native.native_terminal",
+        "normalize_extra_args",
+        _launch_arguments,
+        "8e9e124636ab3829",
+        "refuse a launch command Windows cannot run before it creates a session",
+    ),
+    (
+        "omnigent.native.native_dispatch",
+        "resolve_hook",
+        _terminal_hook,
+        "93d069a13b8d6ac9",
+        "refuse a native terminal Windows cannot run, on a launch and on a reattach",
     ),
     (
         _INSTALL,

@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
+from typing import Any
 
 from omnigent._platform import IS_WINDOWS
 
 # Bridges that paste with an untargeted ``load-buffer``; psmux buffers belong to
-# a session, so the load could follow another pane. Remove a name here once a
-# live check passes to enable that harness on Windows.
+# a session, so the load could follow another pane. To enable a harness, remove its name
+# here and restore its Windows patches (git log -S <name>_native -- omnigent/_fork).
 PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES: frozenset[str] = frozenset(
     {"antigravity", "cursor", "devin", "goose", "hermes", "kimi", "kiro"}
 )
@@ -85,6 +86,49 @@ def wrap_harness_setup_hint(
         return original(harness)
 
     return harness_setup_hint
+
+
+def wrap_normalize_extra_args(
+    original: Callable[..., tuple[str, ...]],
+) -> Callable[..., tuple[str, ...]]:
+    """Refuse a launch command Windows cannot run, before it creates a session.
+
+    Every ``run_<name>_native`` reads its arguments here first, so one check covers the
+    command, ``run --harness`` and a resume.
+
+    :param original: Upstream's ``normalize_extra_args``.
+    """
+
+    @functools.wraps(original)
+    def normalize_extra_args(*, legacy_param: str, **kwargs: Any) -> tuple[str, ...]:
+        reason = native_harness_unavailable_reason(f"{legacy_param.removesuffix('_args')}-native")
+        if reason:
+            import click
+
+            raise click.ClickException(reason)
+        return original(legacy_param=legacy_param, **kwargs)
+
+    return normalize_extra_args
+
+
+def wrap_resolve_hook(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Give a harness Windows cannot run a terminal hook that fails with the gate's reason.
+
+    :param original: Upstream's ``resolve_hook``.
+    """
+
+    @functools.wraps(original)
+    def resolve_hook(provider: Any, hook: str) -> Any:
+        harness = f"{provider.key}-native"
+        if hook != "auto_create_terminal" or native_harness_unavailable_reason(harness) is None:
+            return original(provider, hook)
+
+        async def refuse(_ctx: Any) -> None:
+            ensure_native_harness_available(harness)
+
+        return refuse
+
+    return resolve_hook
 
 
 def ensure_native_harness_available(harness: str) -> None:

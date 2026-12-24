@@ -94,17 +94,6 @@ def link_codex_home_dirs(module: Any, target_dir: Path, source_dir: Path, **kwar
             link_entry(Path(target_dir) / relative, source)
 
 
-def link_kimi_home(module: Any, session_home: Path, *_args: Any, **_kwargs: Any) -> None:
-    """Share the user's Kimi home entries with a session home, as upstream's symlinks do."""
-    user_home = module.resolve_user_kimi_home()
-    if not user_home.is_dir():
-        return
-    Path(session_home).mkdir(parents=True, exist_ok=True)
-    for entry in user_home.iterdir():
-        if entry.name not in module._PRIVATE_ENTRIES:
-            link_entry(Path(session_home) / entry.name, entry)
-
-
 def link_pi_agent_resources(module: Any, managed_dir: Path, global_agent_dir: Path) -> None:
     """Share Pi agent resources; a junction left from a previous root is replaced."""
     for name in module._PI_AGENT_RESOURCES:
@@ -130,18 +119,6 @@ def wrap_restore_user_link(original: Callable[..., None]) -> Callable[..., None]
                 raise
 
     return restore
-
-
-def wrap_link_into_isolated_gemini_dir(original: Callable[..., None]) -> Callable[..., None]:
-    """Junction a Gemini tree into the bridge dir when Windows refuses the symlink."""
-
-    @functools.wraps(original)
-    def link_tree(real: Path, link: Path) -> None:
-        original(real, link)
-        if IS_WINDOWS and Path(real).is_dir():
-            link_entry(Path(link), Path(real).resolve())
-
-    return link_tree
 
 
 class _PrivilegeFreeLinkPath(Path):

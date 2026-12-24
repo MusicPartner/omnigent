@@ -30,7 +30,6 @@ _TOPIC_OWNERS = {
     "windows_host_cli": "windows",
     "windows_host_service": "windows",
     "windows_runner": "windows",
-    "windows_cursor_bridge": "windows",
     "copilot_login": "copilot",
     "windows_misc": "windows",
     "windows_text_encoding": "windows",

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import shutil
+from importlib import import_module
+from typing import Any
 
 import click
 import pytest
+from click.testing import CliRunner
 
 import omnigent.cli_common as cli_common
 import omnigent.onboarding.harness_readiness as readiness
@@ -77,3 +80,45 @@ def test_cli_guard_posix_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_common, "IS_WINDOWS", False)
 
     cli_common.reject_native_on_windows("cursor")
+
+
+@pytest.fixture
+def refused_launches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Run as Windows with psmux and record every launch that gets past the refusal."""
+    started: list[str] = []
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    monkeypatch.setattr(cli_common, "IS_WINDOWS", True)
+    monkeypatch.setattr(cli_common, "native_terminal_supported", lambda: True)
+    monkeypatch.setattr("omnigent.cli._ensure_backend", lambda _server: "http://localhost:0")
+    monkeypatch.setattr("omnigent.cli._load_effective_config", dict)
+    for base in gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES:
+        main = import_module(f"omnigent.harnesses.{base}_native.main")
+        monkeypatch.setattr(main, "_preflight_local_tools", lambda *_a: None)
+        monkeypatch.setattr(
+            main, "_run_with_remote_server", lambda *_a, base=base, **_k: started.append(base)
+        )
+    return started
+
+
+@pytest.mark.parametrize("base", sorted(gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES))
+@pytest.mark.parametrize("arguments", [["{}"], ["run", "--harness", "{}-native"]], ids=" ".join)
+def test_launch_command_says_why_before_a_session(
+    refused_launches: list[str], base: str, arguments: list[str]
+) -> None:
+    from omnigent.cli import cli
+
+    result = CliRunner().invoke(cli, [argument.format(base) for argument in arguments])
+
+    assert result.exit_code == 1
+    assert f"Native {base} is not available on Windows yet" in result.output
+    assert refused_launches == []
+
+
+@pytest.mark.parametrize("base", sorted(gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES))
+def test_resume_says_why_before_a_session(refused_launches: list[str], base: str) -> None:
+    from omnigent import resume_dispatch
+
+    launch: Any = resume_dispatch._dispatch_wrapper
+    with pytest.raises(click.ClickException, match="load-buffer"):
+        launch(wrapper=f"{base}-native-ui", server="http://localhost:0", session_id="conv_1")
+    assert refused_launches == []

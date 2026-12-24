@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import shlex
 import sys
 import tomllib
 from pathlib import Path
@@ -129,11 +130,6 @@ def render_kimi_hooks_toml(*, bridge_dir: Path, python_executable: str | None = 
         :data:`sys.executable` (the runner's interpreter, which has omnigent).
     :returns: TOML text starting with a leading newline, safe to append.
     """
-    # Function-local: keeps the module import block identical to upstream.
-    import json
-
-    from omnigent.native.shell import shell_join
-
     python = python_executable or sys.executable
     # ``-I`` (isolated mode) is REQUIRED, not cosmetic: kimi runs the hook with
     # ``cwd`` set to the session workspace, and ``python -m`` puts cwd on
@@ -143,13 +139,13 @@ def render_kimi_hooks_toml(*, bridge_dir: Path, python_executable: str | None = 
     # approval card never publishes. ``-I`` drops cwd + PYTHONPATH + user-site
     # from the path, importing only the interpreter's own omnigent. Mirrors
     # claude-native's ``python -I -m omnigent.harnesses.claude_native.hook``.
-    base = shell_join([python, "-I", "-m", "omnigent.harnesses.kimi_native.hook"])
-    bridge = shell_join([str(bridge_dir)])
+    base = f"{shlex.quote(python)} -I -m omnigent.harnesses.kimi_native.hook"
+    bridge = shlex.quote(str(bridge_dir))
     pre = f"{base} evaluate-policy --bridge-dir {bridge}"
     perm = f"{base} permission-request --bridge-dir {bridge}"
-    # No ``matcher`` → matches every tool. JSON strings use the same escaping
-    # rules as TOML basic strings, so this remains valid when Windows quoting
-    # adds double quotes around a spaced native path.
+    # No ``matcher`` → matches every tool. Commands are TOML basic strings;
+    # shlex.quote yields single-quoted POSIX tokens, which contain no double
+    # quotes or backslashes, so they embed in a "..." TOML string verbatim.
     #
     # ``timeout`` is required: kimi's DEFAULT_HOOK_TIMEOUT_SECONDS is 30s, which
     # would kill the permission hook while it long-polls the web verdict (so the
@@ -161,12 +157,12 @@ def render_kimi_hooks_toml(*, bridge_dir: Path, python_executable: str | None = 
         "# --- Omnigent native hooks (auto-generated; do not edit) ---\n"
         "[[hooks]]\n"
         'event = "PreToolUse"\n'
-        f"command = {json.dumps(pre)}\n"
+        f'command = "{pre}"\n'
         "timeout = 600\n"
         "\n"
         "[[hooks]]\n"
         'event = "PermissionRequest"\n'
-        f"command = {json.dumps(perm)}\n"
+        f'command = "{perm}"\n'
         "timeout = 600\n"
     )
 

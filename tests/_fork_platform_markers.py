@@ -3830,20 +3830,6 @@ MARKER_ENTRIES = (
         "inline -c code does not survive the Windows command splitter; the Windows "
         "variant lives in tests/inner/test_acp_executor_windows.py",
     ),
-    # test_cursor_native_bridge.py: Windows variants in test_cursor_native_bridge_windows.py
-    *(
-        MarkerEntry(
-            f"tests/test_cursor_native_bridge.py::TestHooksConfig::{name}",
-            "posix_only",
-            "Windows hook commands use forward-slash paths and native shell quoting; "
-            "the variant lives in tests/test_cursor_native_bridge_windows.py",
-        )
-        for name in (
-            "test_build_hooks_config_quotes_spaced_paths",
-            "test_write_hooks_config_replaces_stale_usage_hook",
-            "test_write_hooks_config_writes_project_scoped_file",
-        )
-    ),
     # test_claude_native.py: Windows variants in test_claude_native_windows.py
     MarkerEntry(
         "tests/harnesses/claude_native/test_claude_native.py::"
@@ -5233,6 +5219,7 @@ _HM_AGY = (
     "native antigravity is refused on Windows (windows_harness_gate); drives its POSIX launch"
 )
 _HM_KIMI = "native kimi is refused on Windows (windows_harness_gate)"
+_HM_REFUSED = "starts a native harness that Windows refuses (windows_harness_gate)"
 _HM_NO_SYSTEMROOT = (
     "starts Python with an environment lacking SYSTEMROOT; asyncio then cannot load Winsock"
 )
@@ -5273,6 +5260,56 @@ MARKER_ENTRIES = (
             "test_supervisor_closes_gateway_when_real_child_exits",
             "test_antigravity_native_launch.py::TestAgyBinaryPath::test_error_mentions_fallback_path",
             "test_antigravity_native_rpc.py",
+        )
+    ),
+    *(
+        MarkerEntry(f"tests/{path}", "posix_only", _HM_REFUSED)
+        for path in (
+            "test_cursor_native_bridge.py::TestHooksConfig",
+            "inner/test_cursor_native_executor.py::TestBridge::"
+            "test_cursor_project_key_matches_cursor_workspace_state",
+            "inner/test_cursor_native_executor.py::TestBridge::"
+            "test_enable_mcp_for_workspace_removes_disabled_entry",
+            "test_kimi_native_credentials.py",
+            "test_kiro_native.py::test_run_kiro_native_materializes_spec_and_delegates",
+            "test_kiro_native.py::test_run_kiro_native_requires_server",
+            *(
+                f"test_native_wrappers_shared.py::{name}[{harness}]"
+                for name in (
+                    "test_run_native_accepts_the_deprecated_args_alias",
+                    "test_run_native_checks_tmux_before_anything_else",
+                    "test_run_native_generates_spec_and_delegates",
+                    "test_run_native_requires_a_server",
+                )
+                for harness in ("goose", "kimi")
+            ),
+            *(
+                "runner/test_app_sessions_native_terminal_routing.py::"
+                f"test_ensure_terminal_route_recreates_dead_registered_pane[antigravity-{case}]"
+                for case in ("False", "True", "fetch-failure", "fetch-recovery")
+            ),
+            *(
+                f"runner/test_app_sessions_native_workflow_init.py::test_ensure_native_terminal_{name}"
+                for name in (
+                    "creates_when_absent",
+                    "builder_error_returns_500",
+                    "missing_workspace_returns_410_without_stack",
+                    "rate_limited_returns_429_without_stack",
+                )
+            ),
+            *(
+                "runner/test_app_sessions_native_workflow_init.py::"
+                "test_launch_adapters_forward_expected_kwarg_subset"
+                f"[{name}-native-_auto_create_{name}_terminal-expected_kwargs{index}]"
+                for index, name in (
+                    (1, "cursor"),
+                    (2, "kiro"),
+                    (3, "goose"),
+                    (4, "hermes"),
+                    (6, "devin"),
+                    (7, "kimi"),
+                )
+            ),
         )
     ),
     *(
@@ -5697,11 +5734,8 @@ MARKER_ENTRIES = (
     *(
         MarkerEntry(f"{_R}{target}", "posix_only", _R_NATIVE_PASTE)
         for target in (
-            *(
-                "test_antigravity_credential_errors.py::"
-                f"test_saved_credentials_reach_runner_error_response[{case}-startup]"
-                for case in ("missing-secret", "incompatible-url", "malformed-profile")
-            ),
+            "test_antigravity_credential_errors.py::"
+            "test_saved_credentials_reach_runner_error_response",
             *(
                 "test_app_sessions_native_terminals_autocreate.py::"
                 f"test_create_session_antigravity_auto_create_guard_skips_rotation_targets[{case}]"

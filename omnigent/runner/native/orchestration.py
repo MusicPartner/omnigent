@@ -11884,9 +11884,6 @@ async def _launch_native_terminal(
             return None
         _publish_terminal_pending(ctx.publish_event, ctx.session_id, True)
         try:
-            from omnigent.native import windows_harness_gate
-
-            windows_harness_gate.ensure_native_harness_available(harness_name)
             if build_context is not None:
                 ctx = await build_context(ctx)
             elif resolve_agent_spec is not None:
