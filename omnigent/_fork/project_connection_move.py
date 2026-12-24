@@ -61,7 +61,7 @@ async def move_session(
     user_id: str | None,
     project_id: str | None,
 ) -> bool:
-    """File a session under a project and rebind its connection to the new project's.
+    """File a session's family under a project and rebind each member to its connection.
 
     :param request: The request, for the server's ``project_connections`` flag.
     :param user_id: The person moving the session.
@@ -69,22 +69,22 @@ async def move_session(
     :returns: Whether the session was found and filed.
     """
     enabled = connections_enabled(request)
-    before = (
-        await asyncio.to_thread(conversation_store.get_conversation, session_id)
+    members = (
+        await asyncio.to_thread(conversation_store.get_session_family, session_id)
         if enabled
-        else None
+        else []
     )
     filed: bool = await asyncio.to_thread(
         conversation_store.set_conversation_project, session_id, project_id or None
     )
-    if filed and enabled:
+    for member in members if filed else []:
         await asyncio.to_thread(
             rebind_session_project,
             conversation_store,
             project_store,
-            session_id=session_id,
+            session_id=member.id,
             user_id=user_id,
-            previous_project_id=before.project_id if before else None,
+            previous_project_id=member.project_id,
             new_project_id=project_id or None,
         )
     return filed

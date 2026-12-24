@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 
 from omnigent.db.utils import builtin_agent_id
+from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.feature_flags import resolve_feature_flags
@@ -94,6 +95,39 @@ async def test_project_change_rebinds_a_routed_session_only_while_on(
         labels = (await client.get(f"/v1/sessions/{session_id}")).json()["labels"]
 
     assert (NOTE_LABEL in labels) is noted
+
+
+async def test_moving_a_family_gives_every_member_the_new_projects_connection(
+    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str
+) -> None:
+    old, new = "a" * 32, "b" * 32
+    # Stored directly: the create route only accepts connections that exist.
+    targets = [
+        SqlAlchemyProjectStore(db_uri).create(
+            project_id,
+            project_id[0],
+            None,
+            {"connections": {"codex": {"source": "managed", "connection_id": connection_id}}},
+        )
+        for project_id, connection_id in (("c" * 32, old), ("d" * 32, new))
+    ]
+    conversations = SqlAlchemyConversationStore(db_uri)
+    async with make_client("project_connections", False) as client:
+        first, second = (
+            conversations.create_conversation(
+                agent_id=AGENT_ID,
+                project_id=targets[0].id,
+                labels={ROUTING_LABEL: "codex+isolated", MANAGED_CONNECTION_LABEL_KEY: old},
+            )
+            for _ in range(2)
+        )
+        conversations.add_new_sibling(first.id, second.id, user_id=None)
+        moved = await client.patch(f"/v1/sessions/{first.id}", json={"project_id": targets[1].id})
+    assert moved.status_code == 200, moved.text
+    family = conversations.get_session_family(first.id)
+    assert [
+        (member.project_id, member.labels[MANAGED_CONNECTION_LABEL_KEY]) for member in family
+    ] == [(targets[1].id, new)] * 2
 
 
 @pytest.mark.parametrize(
