@@ -29,7 +29,7 @@ async def test_content_search_transport_follows_execution_environment(
     summary = {"stdout": '{"truncated": false, "warning": null}\n'}
     environment.shell = AsyncMock(return_value=summary)
     environment.launch_command = AsyncMock(return_value=summary)
-    monkeypatch.setattr("omnigent.runner.content_search.IS_WINDOWS", windows)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", windows)
     assert await search_content(environment, "needle") == {
         "matches": [],
         "truncated": False,

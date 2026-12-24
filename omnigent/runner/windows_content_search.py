@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from omnigent import _platform
 from omnigent.runner.python_probe import ScriptCommand, windows_python_argv
 
 
@@ -172,14 +173,14 @@ except RuntimeError as exc:
     return script[:start] + batches + body + finish + script[end:]
 
 
-def wrap_search_content(original: Any, module: Any) -> Any:
+def wrap_search_content(original: Any) -> Any:
     """Run the search by argv when the environment is the local caller process on Windows."""
 
     @functools.wraps(original)
     async def search_content(environment: Any, *args: Any, **kwargs: Any) -> Any:
         from omnigent.inner.os_env import CallerProcessOSEnvironment
 
-        if module.IS_WINDOWS and isinstance(environment, CallerProcessOSEnvironment):
+        if _platform.IS_WINDOWS and isinstance(environment, CallerProcessOSEnvironment):
             environment = _LaunchEnvironment(environment)
         return await original(environment, *args, **kwargs)
 

@@ -12,34 +12,28 @@ _UPDATE = "omnigent.update_check"
 _RESUME = "omnigent.native._native_resume_hint"
 
 
-def _is_windows(original: Any, module: Any) -> bool:
-    from omnigent._platform import IS_WINDOWS
-
-    return IS_WINDOWS
-
-
 def _pip_invocation(original: Any, module: Any) -> Any:
     from omnigent import windows_update
 
-    return windows_update.wrap_pip_invocation(vars(module), original)
+    return windows_update.wrap_pip_invocation(original)
 
 
 def _run_upgrade(original: Any, module: Any) -> Any:
     from omnigent import windows_update
 
-    return windows_update.wrap_run_upgrade(vars(module), original)
+    return windows_update.wrap_run_upgrade(original)
 
 
 def _msi_latest_version(original: Any, module: Any) -> Any:
     from omnigent import windows_msi_update
 
-    return windows_msi_update.wrap_fetch_latest_version(module, original)
+    return windows_msi_update.wrap_fetch_latest_version(original)
 
 
 def _msi_installed_info(original: Any, module: Any) -> Any:
     from omnigent import windows_msi_update
 
-    return windows_msi_update.wrap_read_installed_wheel_info(module, original)
+    return windows_msi_update.wrap_read_installed_wheel_info(original)
 
 
 def _msi_upgrade(original: Any, module: Any) -> Any:
@@ -60,16 +54,6 @@ def _format_resume(original: Any, module: Any) -> Any:
     return windows_resume_hint.wrap_format_command(vars(module), original)
 
 
-register(
-    Patch(
-        _UPDATE,
-        "IS_WINDOWS",
-        _is_windows,
-        None,
-        "expose the host platform flag the Windows wrappers read",
-        create=True,
-    )
-)
 register(
     Patch(_UPDATE, "_pip_invocation", _pip_invocation, "a0b0a4a18b5f7069", "quote pip for Windows")
 )

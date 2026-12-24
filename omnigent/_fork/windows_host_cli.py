@@ -30,16 +30,6 @@ def _reject_native(original: Any, module: Any) -> Any:
     return windows_cli_common.wrap_reject_native(module, original)
 
 
-def _psmux_supported(original: Any, module: Any) -> Any:
-    # Imported per call: every `omni` command loads this module, few need the terminal code.
-    def native_terminal_supported() -> bool:
-        from omnigent.terminals import psmux
-
-        return psmux.native_terminal_supported()
-
-    return native_terminal_supported
-
-
 def _terminate_pid(original: Any, module: Any) -> Any:
     from omnigent.host import windows_local_server
 
@@ -67,34 +57,16 @@ def _server_birth(original: Any, module: Any) -> Any:
     return _windows_server_birth
 
 
-def _popup_is_windows(original: Any, module: Any) -> bool:
-    from omnigent._platform import IS_WINDOWS
-
-    return IS_WINDOWS
-
-
-def _popup_shutil(original: Any, module: Any) -> Any:
-    import shutil
-
-    return shutil
-
-
-def _popup_shell_join(original: Any, module: Any) -> Any:
-    from omnigent.native.shell import shell_join
-
-    return shell_join
-
-
 def _popup_shlex(original: Any, module: Any) -> Any:
     from omnigent.native import windows_cost_popup
 
-    return windows_cost_popup.PopupShlex(vars(module), original)
+    return windows_cost_popup.PopupShlex(original)
 
 
 def _popup_launcher(original: Any, module: Any) -> Any:
     from omnigent.native import windows_cost_popup
 
-    return windows_cost_popup.wrap_launcher(vars(module), original)
+    return windows_cost_popup.wrap_launcher(original)
 
 
 register(
@@ -113,16 +85,6 @@ register(
         _daemon_env,
         "4f2c833afbbc2b30",
         "default detached Windows daemons to UTF-8 stdio",
-    )
-)
-register(
-    Patch(
-        "omnigent.cli_common",
-        "native_terminal_supported",
-        _psmux_supported,
-        None,
-        "expose the psmux probe the native gate reads",
-        create=True,
     )
 )
 register(
@@ -162,12 +124,6 @@ register(
         create=True,
     )
 )
-for _name, _factory, _why in (
-    ("IS_WINDOWS", _popup_is_windows, "expose the platform flag the popup helpers read"),
-    ("shutil", _popup_shutil, "expose shutil for the pwsh lookup"),
-    ("shell_join", _popup_shell_join, "expose the shell serializer for popup commands"),
-):
-    register(Patch(_POPUP, _name, _factory, None, _why, create=True))
 register(
     Patch(
         _POPUP,
@@ -178,8 +134,8 @@ register(
     )
 )
 for _name, _fingerprint in (
-    ("launch_cost_popup", "ede84685243b447e"),
-    ("launch_blocked_notice", "a57dcbb71417ddd4"),
+    ("launch_cost_popup", "4a9dbadd535e8293"),
+    ("launch_blocked_notice", "ef6e16c8bd137f6f"),
 ):
     register(
         Patch(

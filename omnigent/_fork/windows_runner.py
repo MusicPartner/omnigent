@@ -8,37 +8,10 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register
 
-_TERMINALS = "omnigent.terminals"
 _WS_COMMON = "omnigent.terminals.ws_common"
-_PROGRAM_STATUS = "omnigent.terminals.program_status"
 _ORCHESTRATION = "omnigent.runner.native.orchestration"
 _INTERRUPT = "omnigent.runner.native.interrupt"
 _CLAUDE_MAIN = "omnigent.harnesses.claude_native.main"
-_BACKEND_NAMES = (
-    "PsmuxTerminalMuxBackend",
-    "TerminalMuxBackend",
-    "TmuxTerminalMuxBackend",
-    "default_terminal_mux_backend",
-)
-
-
-def _is_windows(original: Any, module: Any) -> bool:
-    from omnigent._platform import IS_WINDOWS
-
-    return IS_WINDOWS
-
-
-def _backend_name(name: str) -> Any:
-    def factory(original: Any, module: Any) -> Any:
-        from omnigent.terminals import backend
-
-        return getattr(backend, name)
-
-    return factory
-
-
-def _terminal_all(original: Any, module: Any) -> Any:
-    return sorted({*original, *_BACKEND_NAMES})
 
 
 def _ws_common_asyncio(original: Any, module: Any) -> Any:
@@ -108,28 +81,6 @@ def _delete_bridge_dirs(original: Any, module: Any) -> Any:
     return windows_bridge_cleanup.wrap_delete_native_bridge_dirs(original, module)
 
 
-for _name in _BACKEND_NAMES:
-    register(
-        Patch(
-            _TERMINALS,
-            _name,
-            _backend_name(_name),
-            None,
-            "re-export the terminal multiplexer backends",
-            create=True,
-        )
-    )
-register(Patch(_TERMINALS, "__all__", _terminal_all, None, "list the re-exported backends"))
-register(
-    Patch(
-        _WS_COMMON,
-        "IS_WINDOWS",
-        _is_windows,
-        None,
-        "expose the host platform flag the Windows wrappers read",
-        create=True,
-    )
-)
 register(
     Patch(
         _WS_COMMON,
@@ -137,16 +88,6 @@ register(
         _ws_common_asyncio,
         None,
         "spawn the host multiplexer where the source says tmux",
-    )
-)
-register(
-    Patch(
-        _PROGRAM_STATUS,
-        "IS_WINDOWS",
-        _is_windows,
-        None,
-        "expose the host platform flag the Windows wrappers read",
-        create=True,
     )
 )
 register(

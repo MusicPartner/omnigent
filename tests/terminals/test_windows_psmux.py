@@ -415,13 +415,11 @@ def test_psmux_backend_missing_binary_error_is_actionable(monkeypatch: pytest.Mo
 
 
 def test_psmux_backend_reexport_preserves_identity() -> None:
-    import omnigent.terminals as terminals_pkg
     import omnigent.terminals.backend as backend
     import omnigent.terminals.psmux as psmux
 
     assert backend.PsmuxTerminalMuxBackend is psmux.PsmuxTerminalMuxBackend
     assert backend.PsmuxTerminalInstance is psmux.PsmuxTerminalInstance
-    assert terminals_pkg.PsmuxTerminalMuxBackend is psmux.PsmuxTerminalMuxBackend
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows launcher test")

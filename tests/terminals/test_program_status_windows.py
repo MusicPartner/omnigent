@@ -21,7 +21,7 @@ from omnigent.terminals.program_status import ProgramStatus
 
 @pytest.mark.parametrize("windows", [True, False])
 def test_relay_capability_requires_posix(monkeypatch: pytest.MonkeyPatch, windows: bool) -> None:
-    monkeypatch.setattr(program_status, "IS_WINDOWS", windows)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", windows)
     assert program_status.program_status_relay_supported() is not windows
 
 
@@ -40,7 +40,7 @@ def test_windows_reader_uses_non_signalling_probe(
     def kill(*args: object) -> None:
         pytest.fail("Windows reader must never signal a process")
 
-    monkeypatch.setattr(program_status, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     monkeypatch.setattr(_proc, "process_alive", process_alive)
     monkeypatch.setattr(program_status.os, "kill", kill)
     reader = program_status.ProgramStatusReader(path)

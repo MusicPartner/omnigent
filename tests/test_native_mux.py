@@ -88,7 +88,6 @@ async def test_websocket_liveness_selects_host_mux(
 ) -> None:
     process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"0", b"")))
     spawn = AsyncMock(return_value=process)
-    monkeypatch.setattr(ws_common, "IS_WINDOWS", windows)
     monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", windows)
     # ws_common spawns through a proxy that forwards to the real ``asyncio``.
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
@@ -111,7 +110,7 @@ def test_popup_queries_and_launches_use_host_mux(
         ]
     )
     popen = Mock()
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", windows)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", windows)
     # The popup helpers import subprocess locally, so patch the real functions.
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(subprocess, "Popen", popen)

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from omnigent.harnesses.claude_native import bridge, windows_hooks
-from omnigent.native import native_cost_popup
+from omnigent.native import native_cost_popup, windows_cost_popup
 from omnigent.native.shell import shell_join
 
 
@@ -29,8 +29,8 @@ def test_posix_shell_roundtrip_preserves_shell_metacharacters() -> None:
 def test_missing_pwsh_keeps_popup_approval_fallback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", True)
-    monkeypatch.setattr(native_cost_popup.shutil, "which", lambda _: None)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
+    monkeypatch.setattr(windows_cost_popup.shutil, "which", lambda _: None)
     monkeypatch.setattr(native_cost_popup, "_list_tmux_clients", lambda *_: ["client"])
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: pytest.fail("spawned"))
     native_cost_popup.launch_cost_popup(
@@ -49,9 +49,9 @@ def test_popup_pwsh_roundtrip_literal_notice(monkeypatch: pytest.MonkeyPatch) ->
     pwsh = shutil.which("pwsh")
     if pwsh is None:
         pytest.skip("psmux popup capability pwsh unavailable")
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     message = 'literal "quotes" ; $env:PATH $(exit 41) %PATH% \u00c5 apostrophe\' end'
-    command = native_cost_popup._popup_command(
+    command = windows_cost_popup.build_popup_command(
         [
             sys.executable,
             "-I",

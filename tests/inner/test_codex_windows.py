@@ -77,7 +77,7 @@ def test_find_codex_cli_on_non_windows_returns_resolver_value_unchanged(
     """A ``.cmd`` path is never shim-resolved off Windows."""
     from omnigent.inner import codex_executor as ce
 
-    monkeypatch.setattr(ce, "IS_WINDOWS", False)
+    monkeypatch.setattr(codex_windows, "IS_WINDOWS", False)
     monkeypatch.setattr(ce, "resolve_cli_binary", lambda name, **_kwargs: r"C:\npm\codex.cmd")
     assert ce._find_codex_cli() == r"C:\npm\codex.cmd"
 
@@ -260,7 +260,7 @@ def test_find_codex_cli_uses_native_binary_behind_windows_npm_shim(
     native.parent.mkdir(parents=True)
     native.write_bytes(b"native")
 
-    monkeypatch.setattr(ce, "IS_WINDOWS", True)
+    monkeypatch.setattr(codex_windows, "IS_WINDOWS", True)
     monkeypatch.setattr(
         ce,
         "resolve_cli_binary",

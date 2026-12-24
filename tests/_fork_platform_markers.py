@@ -1991,6 +1991,8 @@ def _posix_mux_program_for_upstream_tests(
     from omnigent.native import mux as native_mux
 
     monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", False)
+    if request.node.nodeid.startswith("tests/test_native_cost_popup.py::"):
+        monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
 
 
 # Upstream tests of the exec launcher's own mechanics (env pruning, markers, hardlink and

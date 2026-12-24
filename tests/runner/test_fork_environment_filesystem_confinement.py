@@ -68,7 +68,7 @@ def test_relative_validation_keeps_plain_relative_paths_with_forward_slashes() -
 def test_only_full_drive_and_share_paths_take_the_windows_browse_route(
     monkeypatch: pytest.MonkeyPatch, path: str, absolute: bool
 ) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
 
     assert environment_filesystem.is_absolute_request(path) is absolute
 
@@ -125,7 +125,7 @@ def test_only_windows_hands_the_helper_the_resolved_relative_target(
     target: str,
 ) -> None:
     # Off Windows the helper gets the requested path, as upstream does.
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", is_windows)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", is_windows)
 
     assert filesystem._target("in") == (target, "in")
 
@@ -135,7 +135,7 @@ def test_only_windows_hands_the_helper_the_resolved_relative_target(
 async def test_only_windows_refuses_to_stat_through_a_link_out_of_the_root(
     filesystem: CallerProcessFilesystem, monkeypatch: pytest.MonkeyPatch, is_windows: bool
 ) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", is_windows)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", is_windows)
     stat_targets: list[str] = []
 
     async def helper_stat(target: str) -> dict[str, object]:

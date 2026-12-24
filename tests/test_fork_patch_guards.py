@@ -331,16 +331,23 @@ def test_create_over_a_different_value_warns_and_applies(
 
 
 def test_reload_does_not_flag_a_name_the_patch_created(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import omnigent.update_check
-
+    name = "fork_reload_probe"
+    (tmp_path / f"{name}.py").write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    patch = patches.Patch(name, "flag", lambda o, m: object(), None, "test", create=True)
+    monkeypatch.setattr(patches, "PATCHES", [patch])
+    monkeypatch.setattr(patches._finder, "_targets", frozenset({name}))
     monkeypatch.setattr(patches, "PRE_EXISTING", set())
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        importlib.reload(omnigent.update_check)
+        module = importlib.import_module(name)
+        first = module.flag
+        importlib.reload(module)
     assert set() == patches.PRE_EXISTING
-    assert hasattr(omnigent.update_check, "IS_WINDOWS")
+    assert module.flag is not first
+    del sys.modules[name]
 
 
 def test_register_rejects_a_conflicting_duplicate_key(

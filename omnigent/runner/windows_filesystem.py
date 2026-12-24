@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from omnigent import _platform
 from omnigent.runner.python_probe import ScriptCommand, windows_python_argv
 from omnigent.windows_reparse import (
     FILE_READ_ATTRIBUTES,
@@ -97,7 +98,7 @@ def run_python_probe(module: Any) -> Any:
         :param script: Python source for the filesystem operation.
         :returns: The helper's command result.
         """
-        if module.IS_WINDOWS:
+        if _platform.IS_WINDOWS:
             return await module._run_os_env_async(self._os_env.launch_command, _probe_argv(script))
         return await module._run_os_env_async(
             self._os_env.shell, module._python_script_command(script)
@@ -106,12 +107,12 @@ def run_python_probe(module: Any) -> Any:
     return _run_python_probe
 
 
-def wrap_run_os_env_async(original: Any, module: Any) -> Any:
+def wrap_run_os_env_async(original: Any) -> Any:
     """Run a marked filesystem probe by argv on Windows instead of through the shell."""
 
     @functools.wraps(original)
     async def _run_os_env_async(method: Any, *args: Any, **kwargs: Any) -> Any:
-        if module.IS_WINDOWS and args and isinstance(args[0], ScriptCommand):
+        if _platform.IS_WINDOWS and args and isinstance(args[0], ScriptCommand):
             launch = getattr(getattr(method, "__self__", None), "launch_command", None)
             if launch is not None:
                 return await original(launch, _probe_argv(args[0].script))
@@ -120,7 +121,7 @@ def wrap_run_os_env_async(original: Any, module: Any) -> Any:
     return _run_os_env_async
 
 
-def wrap_is_absolute_request(original: Any, module: Any) -> Any:
+def wrap_is_absolute_request(original: Any) -> Any:
     """Treat a full Windows drive path (``C:\\x``) or UNC share path as absolute.
 
     Only those take the browse route. ``C:x``, ``C:``, ``/x``, ``\\x`` and the
@@ -131,7 +132,7 @@ def wrap_is_absolute_request(original: Any, module: Any) -> Any:
 
     @functools.wraps(original)
     def is_absolute_request(path: str) -> bool:
-        if module.IS_WINDOWS:
+        if _platform.IS_WINDOWS:
             return is_qualified_path(path)
         result: bool = original(path)
         return result
@@ -167,7 +168,7 @@ def wrap_target(original: Any, module: Any) -> Any:
 
     @functools.wraps(original)
     def _target(self: Any, path: str) -> tuple[str, str]:
-        if module.IS_WINDOWS and not self._absolute(path):
+        if _platform.IS_WINDOWS and not self._absolute(path):
             return confined_relative_target(self, module, path)
         result: tuple[str, str] = original(self, path)
         return result
@@ -180,7 +181,7 @@ def wrap_stat(original: Any, module: Any) -> Any:
 
     @functools.wraps(original)
     async def stat(self: Any, path: str) -> Any:
-        if module.IS_WINDOWS:
+        if _platform.IS_WINDOWS:
             target, prefix = confined_relative_target(self, module, path)
             if prefix and target != prefix:
                 from dataclasses import replace
@@ -231,12 +232,12 @@ def read_regular_file_beneath(root: Path, rel: str, max_bytes: int) -> bytes | N
         os.close(fd)
 
 
-def wrap_read_regular_file_beneath(original: Any, module: Any) -> Any:
+def wrap_read_regular_file_beneath(original: Any) -> Any:
     """Route ``read_regular_file_beneath`` to the held-handle form on Windows."""
 
     @functools.wraps(original)
     def wrapper(root: Path, rel: str, max_bytes: int) -> bytes | None:
-        if module.IS_WINDOWS:
+        if _platform.IS_WINDOWS:
             return read_regular_file_beneath(root, rel, max_bytes)
         result: bytes | None = original(root, rel, max_bytes)
         return result

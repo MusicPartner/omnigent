@@ -185,8 +185,8 @@ def test_signer_check_requires_the_expected_thumbprint(tmp_path: Path) -> None:
 def test_fetch_latest_version_wrapper_reads_latest_json_only_for_msi_installs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = SimpleNamespace(IS_WINDOWS=True)
-    wrapped = msi.wrap_fetch_latest_version(module, lambda *a, **k: "upstream")
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
+    wrapped = msi.wrap_fetch_latest_version(lambda *a, **k: "upstream")
     monkeypatch.setenv(msi.UPDATE_URL_ENV, _BASE)
     monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0+win.20261202")
     monkeypatch.setattr(
@@ -195,7 +195,7 @@ def test_fetch_latest_version_wrapper_reads_latest_json_only_for_msi_installs(
         lambda base, timeout: msi.parse_manifest(json.dumps(_manifest()).encode()),
     )
     assert wrapped(timeout=3.0) == "0.24.0+win.20261203"
-    module.IS_WINDOWS = False
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
     assert wrapped(timeout=3.0) == "upstream"
 
 
@@ -211,8 +211,8 @@ def test_installed_info_reports_the_msi_release(monkeypatch: pytest.MonkeyPatch)
         package_version="0.24.0",
         detected_installer="uv",
     )
-    module = SimpleNamespace(IS_WINDOWS=True)
-    wrapped = msi.wrap_read_installed_wheel_info(module, lambda: info)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
+    wrapped = msi.wrap_read_installed_wheel_info(lambda: info)
     monkeypatch.setenv(msi.UPDATE_URL_ENV, _BASE)
     monkeypatch.setattr(msi, "installed_release", lambda: "0.24.0+win.20261202")
     assert wrapped().package_version == "0.24.0+win.20261202"

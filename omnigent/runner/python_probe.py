@@ -8,6 +8,8 @@ from __future__ import annotations
 import functools
 from typing import Any
 
+from omnigent import _platform
+
 
 def windows_python_argv(python: str, script: str) -> list[str]:
     """Build interpreter argv without sending the path or script through a shell.
@@ -33,12 +35,12 @@ class ScriptCommand(str):
         return (str(self), self.script)
 
 
-def wrap_script_command(original: Any, module: Any) -> Any:
+def wrap_script_command(original: Any) -> Any:
     """Mark the helper command with its script so a local Windows run can use argv."""
 
     @functools.wraps(original)
     def _python_script_command(script: str) -> str:
         command: str = original(script)
-        return ScriptCommand(command, script) if module.IS_WINDOWS else command
+        return ScriptCommand(command, script) if _platform.IS_WINDOWS else command
 
     return _python_script_command

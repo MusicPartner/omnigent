@@ -16,7 +16,7 @@ def test_run_upgrade_command_keeps_windows_backslash_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: list[list[str]] = []
-    monkeypatch.setattr(update_check, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
     monkeypatch.setattr(
         subprocess,
@@ -36,7 +36,7 @@ def test_run_upgrade_command_keeps_windows_backslash_paths(
 def test_run_upgrade_command_unbalanced_quotes_fail_to_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(update_check, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
 
     assert update_check._run_upgrade_command('python "oops', Console(stderr=True)) == -1
 
@@ -52,7 +52,7 @@ def test_pip_invocation_and_runner_preserve_windows_interpreter_path(
     from omnigent.native import shell as native_shell
 
     monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
-    monkeypatch.setattr(update_check, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     monkeypatch.setattr(sys, "executable", r"C:\Program Files\Python312\python.exe")
     command = update_check._pip_invocation()
     assert command == '"C:/Program Files/Python312/python.exe" -m pip'

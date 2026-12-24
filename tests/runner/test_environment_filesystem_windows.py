@@ -26,7 +26,7 @@ class _Environment:
 
 @pytest.mark.asyncio
 async def test_marked_probe_runs_by_argv_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     environment = _Environment()
     command = environment_filesystem._python_script_command("print(1)")
     assert isinstance(command, ScriptCommand)
@@ -38,7 +38,7 @@ async def test_marked_probe_runs_by_argv_on_windows(monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.asyncio
 async def test_probe_keeps_the_shell_command_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", False)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
     environment = _Environment()
     command = environment_filesystem._python_script_command("print(1)")
     assert not isinstance(command, ScriptCommand)
@@ -49,17 +49,17 @@ async def test_probe_keeps_the_shell_command_off_windows(monkeypatch: pytest.Mon
 
 @pytest.mark.asyncio
 async def test_other_environment_calls_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     environment = _Environment()
     await environment_filesystem._run_os_env_async(environment.shell, "echo plain", timeout=3)
     assert environment.calls == [("shell", "echo plain", {"timeout": 3})]
 
 
 def test_absolute_request_follows_the_platform_path_rule(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", False)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
     assert environment_filesystem.is_absolute_request("/tmp/work")
     assert not environment_filesystem.is_absolute_request("relative/path")
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     # Windows paths as literals: the rule must not depend on the test host's separator.
     assert environment_filesystem.is_absolute_request("C:\\work")
     assert not environment_filesystem.is_absolute_request("relative/path")
@@ -110,7 +110,7 @@ def test_a_probe_whose_walk_was_not_replaced_is_refused() -> None:
 async def test_marked_probe_without_a_launcher_reaches_the_environment_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     command = ScriptCommand("python3 -c x", "x")
     seen: list[object] = []
 
