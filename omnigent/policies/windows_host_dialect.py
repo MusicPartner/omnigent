@@ -13,17 +13,20 @@ PowerShell spellings.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 CAP_OS_SHELL_POWERSHELL = "fork_os_shell_powershell"
 OS_SHELL_TOOL = "sys_os_shell"
 _MAX_SESSIONS = 4096
-_sessions: dict[str, bool] = {}
+_sessions: dict[str, bool | Callable[[], bool]] = {}
 
 
-def record(conversation_id: str, runs_powershell: bool) -> None:
-    """Remember whether *conversation_id*'s built-in OS shell runs PowerShell."""
+def record(conversation_id: str, runs_powershell: bool | Callable[[], bool]) -> None:
+    """Remember whether *conversation_id*'s built-in OS shell runs PowerShell.
+
+    :param runs_powershell: The answer, or a function that finds it when a policy asks.
+    """
     if len(_sessions) >= _MAX_SESSIONS:
         _sessions.clear()
     _sessions[conversation_id] = runs_powershell
@@ -38,7 +41,15 @@ def os_shell_dialect(event: Mapping[str, Any]) -> bool | None:  # type: ignore[e
     """
     context = event.get("context")
     conversation_id = context.get("conversation_id") if isinstance(context, Mapping) else None
-    return _sessions.get(conversation_id) if isinstance(conversation_id, str) else None
+    if not isinstance(conversation_id, str):
+        return None
+    recorded = _sessions.get(conversation_id)
+    if not callable(recorded):
+        return recorded
+    answer = recorded()
+    if _sessions.get(conversation_id) is recorded:  # no newer record since
+        _sessions[conversation_id] = answer
+    return answer
 
 
 def os_shell_runs_powershell(event: Mapping[str, Any]) -> bool:  # type: ignore[explicit-any]

@@ -148,3 +148,67 @@ def test_server_records_powershell_only_for_a_local_shell_on_an_advertising_host
 
     assert engine == "engine"
     assert windows_host_dialect._sessions == {"conv_1": expected}
+
+
+class _Ancestors:
+    """A store that counts the ancestor rows read for a sub-agent's host."""
+
+    def __init__(self, host_id: str = "host_1", *, broken: bool = False) -> None:
+        self.reads = 0
+        self.host_id = host_id
+        self.broken = broken
+
+    def lookup(self, conversation: object, store: object) -> str:
+        self.reads += 1
+        if self.broken:
+            raise RuntimeError("db down")
+        return self.host_id
+
+
+def _build_for_a_sub_agent(monkeypatch: pytest.MonkeyPatch, ancestors: _Ancestors) -> None:
+    registry = _Registry([windows_host_dialect.CAP_OS_SHELL_POWERSHELL])
+    monkeypatch.setattr(windows_host_shell, "_registry", lambda: registry)
+    monkeypatch.setattr("omnigent.runner.routing.routing_host_id", ancestors.lookup)
+    windows_host_shell.wrap_build_policy_engine(lambda **kwargs: "engine")(
+        spec=types.SimpleNamespace(os_env=types.SimpleNamespace(type="caller_process")),
+        conversation_id="conv_child",
+        conversation_store=object(),
+        conversation=types.SimpleNamespace(host_id=None, workspace=None),
+    )
+
+
+_CHILD = {"context": {"conversation_id": "conv_child"}}
+
+
+@pytest.mark.usefixtures("server_side")
+def test_a_sub_agents_host_is_looked_up_once_and_only_for_a_shell_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ancestors = _Ancestors()
+    _build_for_a_sub_agent(monkeypatch, ancestors)
+    blast_radius()({"type": "tool_call", "data": {"name": "Read", "arguments": {}}, **_CHILD}, {})
+    assert ancestors.reads == 0
+
+    denied = _verdict("$x = Remove-Item -Recurse -Force C:\\Windows", "conv_child")
+
+    assert denied is not None and denied["result"] == "DENY"
+    assert windows_host_dialect.os_shell_dialect(_CHILD) is True
+    assert ancestors.reads == 1
+
+
+@pytest.mark.usefixtures("server_side")
+def test_a_sub_agent_that_moved_host_gets_the_shell_of_the_new_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ancestors = _Ancestors()
+    _build_for_a_sub_agent(monkeypatch, ancestors)
+    assert windows_host_dialect.os_shell_dialect(_CHILD) is True
+    ancestors.host_id = "host_without_powershell"
+    _build_for_a_sub_agent(monkeypatch, ancestors)
+    assert windows_host_dialect.os_shell_dialect(_CHILD) is False
+
+
+@pytest.mark.usefixtures("server_side")
+def test_a_failed_host_lookup_keeps_the_bash_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    _build_for_a_sub_agent(monkeypatch, _Ancestors(broken=True))
+    assert windows_host_dialect.os_shell_dialect(_CHILD) is False
