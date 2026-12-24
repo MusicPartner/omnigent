@@ -565,9 +565,9 @@ def test_workflow_policy_and_release_inputs_match_immutable_e1714() -> None:
         ],
     }
     # The Windows work runs in three parallel jobs, each with its own budget.
-    # windows-seams: two test batches of about 25 min each outgrew 50 min (2026-12-21).
+    # windows-seams: two test batches of about 35 min each.
     # focused-linux: 27 min of tests before the last wave of 0.26, more than 30 after it.
-    changed_timeouts = {"focused-linux": "45", "windows-native": "30", "windows-seams": "75"}
+    changed_timeouts = {"focused-linux": "45", "windows-native": "30", "windows-seams": "90"}
     split_needs = ["focused-linux", "windows-native", "windows-seams", "windows-broader"]
     split_results = (
         "needs.windows-native.result == 'success' && "

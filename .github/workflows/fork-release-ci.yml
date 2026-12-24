@@ -1002,7 +1002,7 @@ jobs:
     if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     # 39 min at 0.26 RC.1 scope; the RC.2 tests pushed it past 40.
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
       PSMUX_VERSION: "3.4.0"
