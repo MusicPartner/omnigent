@@ -27,13 +27,10 @@ _logger = logging.getLogger(__name__)
 _INFO_TIMEOUT_S = 5.0
 
 
-async def server_says_connections_off(server_client: httpx.AsyncClient | None) -> bool:
-    """Whether the server reports ``project_connections`` explicitly off.
-
-    :param server_client: The runner's server client, or ``None`` (unknown: ``False``).
-    """
+async def _server_features(server_client: httpx.AsyncClient | None) -> dict[str, Any] | None:
+    """The feature list of ``/v1/info``, empty when it names none; ``None`` without an answer."""
     if server_client is None:
-        return False
+        return None
     try:
         response = await wait_out_rate_limits(
             lambda: server_client.get("/v1/info", timeout=_INFO_TIMEOUT_S),
@@ -41,9 +38,23 @@ async def server_says_connections_off(server_client: httpx.AsyncClient | None) -
         )
         info = response.json() if response.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
-        return False
-    features = info.get("features") if isinstance(info, dict) else None
-    return isinstance(features, dict) and features.get("project_connections") is False
+        return None
+    if not isinstance(info, dict):
+        return None
+    features = info.get("features")
+    return features if isinstance(features, dict) else {}
+
+
+async def server_says_connections_off(server_client: httpx.AsyncClient | None) -> bool:
+    """Whether the server reports ``project_connections`` explicitly off; unknown is ``False``."""
+    features = await _server_features(server_client)
+    return features is not None and features.get("project_connections") is False
+
+
+async def server_may_have_connections(server_client: httpx.AsyncClient | None) -> bool:
+    """Whether a session can have a connection: not when the server answers without the feature."""
+    features = await _server_features(server_client)
+    return features is None or bool(features.get("project_connections"))
 
 
 def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 if TYPE_CHECKING:
     from omnigent.onboarding.provider_config import ProviderEntry
@@ -86,8 +86,8 @@ class RouteSource(Protocol):
     @property
     def id(self) -> str: ...
 
-    def can_route(self, harness: str | None) -> bool:
-        """Whether this source has routes for sessions of *harness*, a canonical id."""
+    async def can_route(self, harness: str | None, server_client: Any) -> bool:
+        """Whether a session of *harness*, a canonical id, may have a route on this server."""
         ...
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:

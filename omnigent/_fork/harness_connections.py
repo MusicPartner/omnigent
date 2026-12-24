@@ -30,10 +30,13 @@ class ManagedConnectionRoutes:
 
     id = "managed-connection"
 
-    def can_route(self, harness: str | None) -> bool:
+    async def can_route(self, harness: str | None, server_client: Any) -> bool:
+        from omnigent._fork.project_connection_runner import server_may_have_connections
         from omnigent.runner import harness_connection
 
-        return harness_connection.runs_managed(harness)
+        return harness_connection.runs_managed(harness) and await server_may_have_connections(
+            server_client
+        )
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:
         from omnigent.runner import harness_connection

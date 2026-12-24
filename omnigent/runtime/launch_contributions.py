@@ -218,7 +218,10 @@ async def session_route_ready(session_id: str, harness: str | None, server_clien
 
     state = _sessions.get(session_id)
     if state is None:
-        if not any(source.can_route(harness) for source in route_sources()):
+        for source in route_sources():
+            if await source.can_route(harness, server_client):
+                break
+        else:
             return
         await _note_stored_labels(session_id, server_client)
         state = _sessions[session_id]

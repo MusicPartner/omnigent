@@ -884,6 +884,8 @@ async def test_a_message_during_session_init_starts_on_the_sessions_connection(
         ("claude-sdk", "claude", 200, False, "own login"),
         ("claude-sdk", None, 200, True, "own login"),
         ("claude-sdk", "claude", 404, True, "refused"),
+        # A server without connections: an unreadable session runs as upstream's does.
+        ("claude-sdk", None, 404, False, "own login"),
         # No connection serves this harness, so its labels are never asked for.
         ("pi", None, 404, True, "own login"),
     ],
