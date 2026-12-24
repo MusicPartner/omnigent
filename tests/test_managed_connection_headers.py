@@ -382,7 +382,6 @@ def test_the_server_seam_sets_the_reporting_headers_flag(
         host_registry=SimpleNamespace(),  # type: ignore[arg-type]
         host_store=None,
         managed_connections=store,  # type: ignore[arg-type]
-        runner_router=SimpleNamespace(),  # type: ignore[arg-type]
     )
     assert store.attribution_headers_enabled is flag
     assert app.state.managed_connections_store is store
