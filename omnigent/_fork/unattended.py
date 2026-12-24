@@ -173,12 +173,13 @@ def create_labels(
         CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
         CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
     )
-    from omnigent.server.feature_flags import Feature
+    from omnigent.server.feature_flags import Feature, FeatureFlags
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
     labels: dict[str, str] = {}
+    flags = getattr(request.app.state, "feature_flags", FeatureFlags())
     if (
-        request.app.state.feature_flags.enabled(Feature.UNATTENDED_SESSIONS)
+        flags.enabled(Feature.UNATTENDED_SESSIONS)
         and not started_for_another
         and body.parent_session_id is None
         and not body.sub_agent_name
@@ -594,13 +595,14 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
     @functools.wraps(original)
     async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
         from omnigent.errors import ElicitationDeclinedError
+        from omnigent.server.feature_flags import FeatureFlags
         from omnigent.spec.types import Phase
 
         store = kwargs["conversation_store"]
         if phase == Phase.REQUEST:
             # A posted message is held without the question every other path asks before.
             session = await asyncio.to_thread(store.get_conversation, session_id)
-            flags = request.app.state.feature_flags
+            flags = getattr(request.app.state, "feature_flags", FeatureFlags())
             if refusal := ask_disposition(flags, session, "request", kwargs["result"], "request"):
                 raise ElicitationDeclinedError(refusal.feedback)
         labels = (
