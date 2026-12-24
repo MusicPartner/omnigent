@@ -419,6 +419,45 @@ def _server(reply: dict[str, Any]) -> Any:
     )
 
 
+_SANDBOX = {"OMNIGENT_HOST_ID": "h1", "OMNIGENT_HOST_TOKEN": "t"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "environ", "reason", "remedy"),
+    [
+        (httpx.Response(200), {}, "neither a launch token", "Restart Omnigent on this host"),
+        (httpx.ConnectError("x"), _SANDBOX, "unreachable (ConnectError)", "Check this host's"),
+        (httpx.Response(503), _SANDBOX, "answered 503", "ask the server's administrator"),
+        (httpx.Response(200, text="<"), _SANDBOX, "unreadable", "ask the server's administrator"),
+        (
+            httpx.Response(200, json={"connected": False}),
+            _SANDBOX,
+            "not bound",
+            "Model connections in the project's settings",
+        ),
+    ],
+)
+async def test_a_failed_fetch_says_what_to_do_and_claims_no_enforcement(
+    answer: httpx.Response | Exception, environ: dict[str, str], reason: str, remedy: str
+) -> None:
+    """The server's answer is missing, so nobody knows whether the project enforces it."""
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(ProjectConnectionError) as refused:
+            await fetch_managed_connection(
+                "c1", session_id="s1", server_url=SERVER_URL, client=client, environ=environ
+            )
+    message = refused.value.message
+    assert reason in message and remedy in message
+    assert "enforce" not in message
+    assert message.endswith("The session was not started on another credential.")
+
+
 async def test_the_fetched_reply_carries_the_copilot_proxy_and_the_auth_mode() -> None:
     reply = {
         "connected": True,

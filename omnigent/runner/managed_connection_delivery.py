@@ -119,11 +119,24 @@ class DeliveredConnection:
         return default_model_for(self.models, family)
 
 
-def _unavailable(reason: str) -> ProjectConnectionError:
+def _unavailable(
+    reason: str,
+    remedy: str = "If starting the session again does not help, ask the server's administrator.",
+) -> ProjectConnectionError:
+    """The refusal of a session whose connection cannot be used, enforced or not.
+
+    :param reason: What is wrong, without a full stop.
+    :param remedy: What the person can do about it, as a sentence.
+    """
     return ProjectConnectionError(
-        f"The project's managed connection cannot be used: {reason}. The project enforces it, "
-        "so the session was not started on another credential."
+        f"The project's managed connection cannot be used: {reason}. {remedy} "
+        "The session was not started on another credential."
     )
+
+
+_CHECK_GATEWAY = (
+    "Check its gateway under Settings > Model connections, then start the session again."
+)
 
 
 #: What a session is told when its connection stores no key of the kind its harness
@@ -226,7 +239,8 @@ async def fetch_managed_connection(
         if not binding:
             raise _unavailable(
                 "this runner has neither a launch token nor a tunnel binding token to "
-                "authenticate to the server"
+                "authenticate to the server",
+                "Restart Omnigent on this host, then start the session again.",
             )
         url = (
             f"{server_url.rstrip('/')}/v1/managed-connections/"
@@ -240,7 +254,10 @@ async def fetch_managed_connection(
     try:
         response = await http.get(url, params=params, headers=headers)
     except httpx.HTTPError as exc:
-        raise _unavailable(f"the server is unreachable ({type(exc).__name__})") from None
+        raise _unavailable(
+            f"the server is unreachable ({type(exc).__name__})",
+            "Check this host's connection to the server, then start the session again.",
+        ) from None
     finally:
         if owned:
             await http.aclose()
@@ -261,7 +278,11 @@ async def fetch_managed_connection(
         or not data["api_key"]
         or not isinstance(data.get("base_url"), str)
     ):
-        raise _unavailable("it is deleted, not visible to the session owner, or not bound")
+        raise _unavailable(
+            "it is deleted, not visible to the session owner, or not bound",
+            "Choose a connection under Model connections in the project's settings, then start "
+            "the session again.",
+        )
     models = tuple(m for m in data.get("models") or () if isinstance(m, dict))
     anthropic_url = data.get("anthropic_base_url")
     auth_mode = data.get("auth_mode")
@@ -510,7 +531,7 @@ def codex_config_overrides(
         # (requires_openai_auth) and names the person with a header read from the env.
         if not connection.openai_base_url:
             # Never send the person's own login to the model router instead.
-            raise _unavailable("the server named no OpenAI proxy for it")
+            raise _unavailable("the server named no OpenAI proxy for it", _CHECK_GATEWAY)
         access = (
             f"base_url={json.dumps(connection.openai_base_url)},"
             "requires_openai_auth=true,"
@@ -548,7 +569,7 @@ def copilot_passthrough_provider(
     if not github_token:
         raise ProjectConnectionError(COPILOT_SIGN_IN_NEEDED)
     if not connection.copilot_base_url:
-        raise _unavailable("the server named no GitHub Copilot proxy for it")
+        raise _unavailable("the server named no GitHub Copilot proxy for it", _CHECK_GATEWAY)
     models = tuple(
         {**m, "wire_api": m.get("wire_api") or wire_api_for(vendor_family(str(m["id"])))}
         for m in models_for_family(connection.models, "copilot")
