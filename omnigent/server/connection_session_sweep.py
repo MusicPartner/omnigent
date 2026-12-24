@@ -14,6 +14,7 @@ launches a new one that fetches the current key, or is refused when none is left
 * A project that swaps the connection for another managed one relabels its sessions to
   the new connection and restarts the idle ones; a swap to a connection a session cannot
   use (a harness-native one) stops it like an unbind.
+* A project that binds a managed connection again takes its waiting sessions along.
 """
 
 from __future__ import annotations
@@ -22,11 +23,17 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import batched
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
-from omnigent.db.db_models import SqlConversationLabel, current_workspace_id
+from omnigent.db.db_models import (
+    SqlConversation,
+    SqlConversationLabel,
+    SqlConversationMetadata,
+    current_workspace_id,
+)
 from omnigent.entities.conversation import Conversation
 from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY, rebind_session_project
 from omnigent.project_connections import (
@@ -166,6 +173,71 @@ def sessions_on_connection(
         after = ids[-1]
 
 
+def _managed_sessions_in_project(conversation_store: Any, project_id: str) -> list[Conversation]:
+    """Sessions of *project_id*, sub-agents included, with a managed connection's label."""
+    if not isinstance(conversation_store, SqlAlchemyConversationStore):
+        return []
+    with conversation_store._session("select_project_session_ids") as session:
+        roots = list(
+            session.scalars(
+                select(SqlConversationMetadata.id).where(
+                    SqlConversationMetadata.workspace_id == current_workspace_id(),
+                    SqlConversationMetadata.project_id == project_id,
+                )
+            )
+        )
+    found: list[Conversation] = []
+    for batch in batched(roots, _ID_PAGE):
+        with conversation_store._conv_session("select_managed_project_sessions") as session:
+            ids = list(
+                session.scalars(
+                    select(SqlConversationLabel.conversation_id)
+                    .join(
+                        SqlConversation,
+                        and_(
+                            SqlConversation.workspace_id == SqlConversationLabel.workspace_id,
+                            SqlConversation.id == SqlConversationLabel.conversation_id,
+                        ),
+                    )
+                    .where(
+                        SqlConversationLabel.workspace_id == current_workspace_id(),
+                        SqlConversationLabel.key == MANAGED_CONNECTION_LABEL_KEY,
+                        SqlConversation.root_conversation_id.in_(batch),
+                    )
+                )
+            )
+        found.extend(conversation_store.get_conversations(ids).values())
+    return found
+
+
+async def rebind_waiting_sessions(
+    conversation_store: Any, project_store: Any, project_id: str, family: str
+) -> None:
+    """Move the project's sessions of *family* to the managed connection it now binds.
+
+    They kept the label of a connection the project had dropped, and could not start.
+    """
+    for conversation in await asyncio.to_thread(
+        _managed_sessions_in_project, conversation_store, project_id
+    ):
+        routing = conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY)
+        if split_routing_label(routing)[0] != family:
+            continue
+        outcome = await asyncio.to_thread(
+            rebind_session_project,
+            conversation_store,
+            project_store,
+            session_id=conversation.id,
+            user_id=await asyncio.to_thread(
+                conversation_store.get_session_owner, conversation.id, owner_only=True
+            ),
+            previous_project_id=project_id,
+            new_project_id=project_id,
+        )
+        if outcome is not None and outcome.managed_connection_id is not None:
+            await replace_at_next_turn(conversation, conversation_store)
+
+
 def _enforced(
     conversation: Conversation, conversation_store: Any, project_store: Any, owner: str | None
 ) -> bool:
@@ -208,7 +280,7 @@ async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
     )
 
 
-async def _replace_at_next_turn(conversation: Conversation, conversation_store: Any) -> None:
+async def replace_at_next_turn(conversation: Conversation, conversation_store: Any) -> None:
     """Mark the runner behind *conversation*, so the next turn starts a new one."""
     if conversation.host_id and conversation.runner_id:
         await asyncio.to_thread(
@@ -297,7 +369,7 @@ async def apply_connection_change(
         if current is not None:
             conversation = current
         if not stop and conversation.live_status not in RESTING_STATUSES:
-            await _replace_at_next_turn(conversation, conversation_store)
+            await replace_at_next_turn(conversation, conversation_store)
             kept += 1
             continue
         try:
@@ -306,7 +378,7 @@ async def apply_connection_change(
             _logger.warning(
                 "Could not end the runner of session %s", conversation.id, exc_info=True
             )
-            await _replace_at_next_turn(conversation, conversation_store)
+            await replace_at_next_turn(conversation, conversation_store)
             kept += 1
             continue
         if stop and ended:
@@ -317,7 +389,7 @@ async def apply_connection_change(
                 {PROJECT_CONNECTION_NOTE_LABEL_KEY: _STOP_NOTES[change]},
             )
         if not ended:
-            await _replace_at_next_turn(conversation, conversation_store)
+            await replace_at_next_turn(conversation, conversation_store)
             kept += 1
         elif stop:
             stopped += 1

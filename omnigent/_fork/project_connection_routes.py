@@ -33,6 +33,7 @@ from omnigent.server.connection_session_sweep import (
     ConnectionChange,
     SweepResult,
     apply_connection_change,
+    rebind_waiting_sessions,
     sessions_on_connection,
 )
 from omnigent.server.session_orchestration import require_named_source_private
@@ -78,13 +79,19 @@ async def sweep_dropped_binding(
 ) -> SweepResult | None:
     """Restart or stop the sessions of a managed binding a change removed or replaced.
 
+    A new managed binding takes over the sessions that lost theirs earlier.
+
     :param old_config: The project's config before the change.
     :param family: The harness family whose binding changed.
     :param new: The family's binding after the change, or ``None`` when cleared.
     :returns: The sweep, or ``None`` when no managed binding was dropped.
     """
+    if conversation_store is None:
+        return None
     dropped = _dropped_managed_binding(old_config, family, new)
-    if dropped is None or conversation_store is None:
+    if dropped is None:
+        if new is not None and new.managed:
+            await rebind_waiting_sessions(conversation_store, project_store, project_id, family)
         return None
     return await apply_connection_change(
         ConnectionChange.UNBOUND if new is None else ConnectionChange.REPLACED,
@@ -125,7 +132,9 @@ async def plan_project_patch_sweep(
         except ProjectConnectionError:
             return response
         total: SweepResult | None = None
-        for family in old:
+        for family in {**old, **new}:
+            if old.get(family) == new.get(family):
+                continue
             swept = await sweep_dropped_binding(
                 request,
                 conversation_store=conversation_store,

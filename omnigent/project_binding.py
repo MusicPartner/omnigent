@@ -134,6 +134,14 @@ def rebind_connection(
         )
     old = _connections(old_config).get(family)
     new = new_connections.get(family)
+    if managed_label_value is not None and (new is None or new.connection_id is None):
+        return ConnectionRebind(
+            note=(
+                f"The session keeps its managed {family} connection, which the new "
+                "project does not bind, so it cannot start until its project binds "
+                "that connection again."
+            )
+        )
     if new is None:
         return ConnectionRebind(
             note=(
@@ -149,14 +157,6 @@ def rebind_connection(
             )
         )
     if managed_label_value is not None:
-        if new.connection_id is None:
-            return ConnectionRebind(
-                note=(
-                    f"The session keeps its managed {family} connection, which the new "
-                    "project does not bind, so it cannot start until its project binds "
-                    "that connection again."
-                )
-            )
         if new.connection_id == managed_label_value:
             return ConnectionRebind()
         return ConnectionRebind(managed_connection_id=new.connection_id)

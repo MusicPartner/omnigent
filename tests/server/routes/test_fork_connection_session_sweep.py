@@ -6,6 +6,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from omnigent.db.utils import builtin_agent_id
 from omnigent.managed_connections import ManagedConnections
 from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY
 from omnigent.project_connections import (
@@ -46,10 +47,12 @@ def _session(
     project_id: str,
     connection_id: str,
     status: str = "idle",
+    agent_id: str | None = None,
 ) -> str:
     assert service.session_store is not None
     HostStore(db_uri).upsert_on_connect(HOST, "host", owner)
     conversation = service.session_store.create_conversation(
+        agent_id=agent_id,
         host_id=HOST,
         workspace="/work",
         project_id=project_id,
@@ -603,3 +606,79 @@ async def test_unbinding_one_family_leaves_the_other_familys_session_alone(
     assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
     assert ended_runners == []
     assert cleared.status_code == 200, cleared.text
+
+
+@pytest.mark.parametrize("bind_another", [True, False])
+async def test_binding_a_connection_again_takes_the_stopped_sessions_along(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+    bind_another: bool,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    assert service.session_store is not None
+    async with _as(app, "alice") as alice:
+        old, new = [
+            (
+                await alice.post(
+                    "/v1/managed-connections", json={**BODY, "name": name, "harnesses": ["claude"]}
+                )
+            ).json()["id"]
+            for name in ("old", "new")
+        ]
+        project = await _bound_project(alice, old)
+        elsewhere = await _bound_project(alice, old, name="other")
+        stopped = _session(service, db_uri, owner="alice", project_id=project, connection_id=old)
+        other = _session(service, db_uri, owner="alice", project_id=elsewhere, connection_id=old)
+        await alice.delete(f"/v1/projects/{project}/connections/claude")
+        bound = new if bind_another else old
+
+        await alice.put(
+            f"/v1/projects/{project}/connections/claude",
+            json={"source": "managed", "connection_id": bound},
+        )
+
+    labels = service.session_store.get_conversation(stopped).labels
+    assert labels[MANAGED_CONNECTION_LABEL_KEY] == bound
+    assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
+    assert labels.get(STALE_RUNNER_LABEL) == ("runner-1" if bind_another else None)
+    assert (
+        service.session_store.get_conversation(other).labels[MANAGED_CONNECTION_LABEL_KEY] == old
+    )
+
+
+async def test_a_session_moved_to_another_project_leaves_the_runner_with_the_old_key(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    assert service.session_store is not None
+    async with _as(app, "alice") as alice:
+        one, two = [
+            (
+                await alice.post(
+                    "/v1/managed-connections", json={**BODY, "name": name, "harnesses": ["claude"]}
+                )
+            ).json()["id"]
+            for name in ("one", "two")
+        ]
+        source = await _bound_project(alice, one)
+        target = await _bound_project(alice, two, name="target")
+        session = _session(
+            service,
+            db_uri,
+            owner="alice",
+            project_id=source,
+            connection_id=one,
+            agent_id=builtin_agent_id("claude-native-ui"),
+        )
+
+        moved = await alice.patch(f"/v1/sessions/{session}", json={"project_id": target})
+
+    assert moved.status_code == 200, moved.text
+    labels = service.session_store.get_conversation(session).labels
+    assert labels[MANAGED_CONNECTION_LABEL_KEY] == two
+    assert labels[STALE_RUNNER_LABEL] == "runner-1"

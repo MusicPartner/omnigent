@@ -15,6 +15,7 @@ from typing import Any
 from omnigent._fork.project_connection_launch import server_enabled
 from omnigent.project_binding import rebind_session_project, refuse_move_into_enforcing_project
 from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY, connections_enabled
+from omnigent.server.connection_session_sweep import replace_at_next_turn
 
 
 def refuse_unrouted_move(
@@ -78,7 +79,7 @@ async def move_session(
         conversation_store.set_conversation_project, session_id, project_id or None
     )
     for member in members if filed else []:
-        await asyncio.to_thread(
+        outcome = await asyncio.to_thread(
             rebind_session_project,
             conversation_store,
             project_store,
@@ -87,4 +88,7 @@ async def move_session(
             previous_project_id=member.project_id,
             new_project_id=project_id or None,
         )
+        if outcome is not None and outcome.managed_connection_id is not None:
+            # Its harness still holds the previous connection's address and key.
+            await replace_at_next_turn(member, conversation_store)
     return filed

@@ -236,3 +236,16 @@ def test_session_move_between_managed_connections_relabels_the_session() -> None
     )
     assert store.updated is None
     assert store.set == {MANAGED_CONNECTION_LABEL_KEY: MANAGED_B}
+
+
+def test_a_managed_session_leaving_its_project_says_that_it_cannot_start_again() -> None:
+    for new_config in (None, {"workspace": "/w"}):
+        result = rebind_connection(
+            routing_label_value="claude+isolated",
+            managed_label_value=MANAGED_A,
+            launch_args=[],
+            old_config=_managed(MANAGED_A),
+            new_config=new_config,
+        )
+        assert result.managed_connection_id is None
+        assert "cannot start until its project binds" in (result.note or "")
