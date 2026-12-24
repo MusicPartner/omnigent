@@ -8,8 +8,8 @@ import pytest
 
 from omnigent.inner import native_attachments
 from omnigent.process_logging import DATA_DIR_ENV_VAR
+from tests._helpers.private_directory import private_directory
 from tests.inner.test_windows_attachments import _block, _junction
-from tests.inner.windows_private_job_launcher import private_test_directory
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows attachment filesystem APIs")
 
@@ -26,7 +26,8 @@ _PAYLOADS = {
 
 @pytest.fixture
 def tmp_path():
-    yield from private_test_directory.__wrapped__()
+    with private_directory() as path:
+        yield path
 
 
 @pytest.fixture
