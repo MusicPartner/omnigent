@@ -21,7 +21,7 @@ from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER, RUNNER_TUNNEL_TOKEN_HEADER
 from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ
 from omnigent.server.feature_flags import resolve_feature_flags
-from omnigent.server.routes._sessions import helpers, orchestration
+from omnigent.server.routes._sessions import common, helpers, orchestration
 from omnigent.server.routes.sessions import routes_hooks
 from omnigent.server.schemas import SessionCreateRequest
 from omnigent.spec.types import Phase
@@ -1116,6 +1116,27 @@ async def test_the_card_of_an_mcp_call_ends_after_the_last_person_left(
         inputResponses={elicitation_id: {"action": "accept"}},
     )
     assert retried["error"]["message"] == "Tool call denied by user"
+
+
+async def test_the_runner_is_told_when_a_registry_mcp_call_brings_no_router(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server_router = Mock()
+    resolve = AsyncMock()
+    monkeypatch.setattr(common, "_server_runner_router", server_router)
+    monkeypatch.setattr(unattended, "_until_unwatched", AsyncMock(return_value=True))
+    monkeypatch.setattr(helpers, "_apply_pending_policy_ask_writes", AsyncMock())
+    monkeypatch.setattr(orchestration, "_resolve_elicitation", resolve)
+    store = Mock()
+    shown = unattended._shown_to_watcher.set(True)
+    try:
+        unattended.end_unwatched_card(Mock(id="conv_a"), "elicit_a", store, Mock(), None)
+    finally:
+        unattended._shown_to_watcher.reset(shown)
+    await asyncio.gather(*unattended._card_watchers)
+
+    verdict = {"elicitation_id": "elicit_a", "action": "cancel"}
+    resolve.assert_awaited_once_with("conv_a", verdict, server_router, store)
 
 
 def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Mock, PolicyResult]:

@@ -577,6 +577,7 @@ def end_unwatched_card(
 
     async def end() -> None:
         from omnigent.runtime import pending_elicitations
+        from omnigent.server.routes._sessions.common import get_server_runner_router
         from omnigent.server.routes._sessions.helpers import _apply_pending_policy_ask_writes
         from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
 
@@ -591,7 +592,9 @@ def end_unwatched_card(
         await _apply_pending_policy_ask_writes(
             session.id, session, conversation_store, agent_store, verdict
         )
-        await _resolve_elicitation(session.id, verdict, runner_router, conversation_store)
+        # A registry MCP call brings no router of its own.
+        router = runner_router or get_server_runner_router()
+        await _resolve_elicitation(session.id, verdict, router, conversation_store)
 
     if _shown_to_watcher.get():
         task = asyncio.create_task(end())
