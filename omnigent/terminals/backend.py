@@ -16,8 +16,7 @@ from omnigent.inner.os_env import OSEnvironment
 from omnigent.inner.terminal import TerminalInstance, create_terminal_instance
 from omnigent.terminals.psmux import PsmuxTerminalInstance, PsmuxTerminalMuxBackend
 
-# Re-exported unconditionally: tests and omnigent.terminals import the psmux
-# backend from here on every OS, not just Windows.
+# Re-exported unconditionally: tests import the psmux backend from here on every OS.
 __all__ = [
     "PsmuxTerminalInstance",
     "PsmuxTerminalMuxBackend",

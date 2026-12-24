@@ -59,15 +59,13 @@ def native_codex_windows_sandbox(env: Mapping[str, str] | None = None) -> str | 
     return value
 
 
-def wrap_find_codex_cli(
-    module: Any, original: Callable[[], str | None]
-) -> Callable[[], str | None]:
+def wrap_find_codex_cli(original: Callable[[], str | None]) -> Callable[[], str | None]:
     """Return ``original`` preferring the native codex binary over npm shims on Windows."""
 
     @functools.wraps(original)
     def _find_codex_cli() -> str | None:
         resolved = original()
-        if not module.IS_WINDOWS or resolved is None:
+        if not IS_WINDOWS or resolved is None:
             return resolved
         return prefer_native_codex_exe(resolved)
 

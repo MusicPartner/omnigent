@@ -7,30 +7,27 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from omnigent import _platform
 from omnigent.native.shell import shell_join, split_command
 
 
-def wrap_pip_invocation(
-    module_globals: dict[str, Any], original: Callable[..., str]
-) -> Callable[..., str]:
+def wrap_pip_invocation(original: Callable[..., str]) -> Callable[..., str]:
     """Re-quote upstream's POSIX-quoted pip prefix for the Windows command splitter."""
 
     def _pip_invocation(*args: Any, **kwargs: Any) -> str:
         prefix = original(*args, **kwargs)
-        if not module_globals["IS_WINDOWS"] or not sys.executable:
+        if not _platform.IS_WINDOWS or not sys.executable:
             return prefix
         return shell_join(shlex.split(prefix))
 
     return _pip_invocation
 
 
-def wrap_run_upgrade(
-    module_globals: dict[str, Any], original: Callable[..., int]
-) -> Callable[..., int]:
+def wrap_run_upgrade(original: Callable[..., int]) -> Callable[..., int]:
     """Split upgrade commands without POSIX backslash escapes on Windows."""
 
     def _run_upgrade_command(command: str, *args: Any, **kwargs: Any) -> int:
-        if module_globals["IS_WINDOWS"]:
+        if _platform.IS_WINDOWS:
             try:
                 argv = split_command(command, windows=True)
             except ValueError:

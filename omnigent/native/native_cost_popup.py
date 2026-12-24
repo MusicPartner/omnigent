@@ -102,7 +102,7 @@ def _list_tmux_clients(socket_path: str, tmux_target: str) -> list[str]:
     try:
         proc = subprocess.run(
             [
-                *_wcp.mux_command(globals(), socket_path),
+                *_wcp.mux_command(socket_path),
                 "list-clients",
                 "-t",
                 tmux_target,
@@ -140,7 +140,7 @@ def _tmux_window_activity_at(socket_path: str, tmux_target: str) -> float | None
     try:
         proc = subprocess.run(
             [
-                *_wcp.mux_command(globals(), socket_path),
+                *_wcp.mux_command(socket_path),
                 "display-message",
                 "-p",
                 "-t",
@@ -186,7 +186,7 @@ def _tmux_last_client_input_at(socket_path: str, tmux_target: str) -> float | No
     try:
         proc = subprocess.run(
             [
-                *_wcp.mux_command(globals(), socket_path),
+                *_wcp.mux_command(socket_path),
                 "list-clients",
                 "-t",
                 tmux_target,
@@ -213,11 +213,6 @@ def _tmux_last_client_input_at(socket_path: str, tmux_target: str) -> float | No
             return None
         newest = activity_at if newest is None else max(newest, activity_at)
     return newest
-
-
-def _popup_command(argv: list[str]) -> str | None:
-    """Serialize for tmux sh or psmux's fixed pwsh popup consumer."""
-    return _wcp.build_popup_command(globals(), argv)
 
 
 def launch_cost_popup(
@@ -294,7 +289,7 @@ def launch_cost_popup(
         # percentage args are tmux >= 3.2). The inner command is one
         # shell-string run via /bin/sh.
         cmd = [
-            *_wcp.mux_command(globals(), socket_path),
+            *_wcp.mux_command(socket_path),
             "display-popup",
             "-E",
             "-c",
@@ -362,7 +357,7 @@ def launch_blocked_notice(
     inner_cmd = shlex.join(argv)
     for client in clients:
         cmd = [
-            *_wcp.mux_command(globals(), socket_path),
+            *_wcp.mux_command(socket_path),
             "display-popup",
             "-E",
             "-c",

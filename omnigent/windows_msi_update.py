@@ -22,6 +22,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from omnigent import _platform
+
 UPDATE_URL_ENV = "OMNIGENT_UPDATE_URL"
 UPDATE_SIGNER_ENV = "OMNIGENT_UPDATE_SIGNER"
 REGISTRY_KEY = r"Software\Omnigent\Installer"
@@ -248,12 +250,12 @@ def download_folder(version: str) -> Path:
     return root / "Omnigent" / "updates" / re.sub(r"[^A-Za-z0-9._+-]", "_", version)
 
 
-def wrap_fetch_latest_version(module: Any, original: Callable[..., Any]) -> Callable[..., Any]:
+def wrap_fetch_latest_version(original: Callable[..., Any]) -> Callable[..., Any]:
     """For MSI installs, the latest release is the one ``latest.json`` names."""
 
     @functools.wraps(original)
     def fetch_latest_version(*args: Any, **kwargs: Any) -> str | None:
-        if not msi_managed(bool(getattr(module, "IS_WINDOWS", False))):
+        if not msi_managed(_platform.IS_WINDOWS):
             return original(*args, **kwargs)
         base = update_base_url()
         assert base is not None
@@ -265,15 +267,13 @@ def wrap_fetch_latest_version(module: Any, original: Callable[..., Any]) -> Call
     return fetch_latest_version
 
 
-def wrap_read_installed_wheel_info(
-    module: Any, original: Callable[..., Any]
-) -> Callable[..., Any]:
+def wrap_read_installed_wheel_info(original: Callable[..., Any]) -> Callable[..., Any]:
     """For MSI installs, compare against the MSI release, not the unchanged wheel version."""
 
     @functools.wraps(original)
     def read_installed_wheel_info(*args: Any, **kwargs: Any) -> Any:
         info = original(*args, **kwargs)
-        if info is None or not msi_managed(bool(getattr(module, "IS_WINDOWS", False))):
+        if info is None or not msi_managed(_platform.IS_WINDOWS):
             return info
         release = installed_release()
         return dataclasses.replace(info, package_version=release) if release else info

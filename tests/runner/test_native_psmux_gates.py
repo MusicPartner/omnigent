@@ -36,7 +36,7 @@ def test_windows_refusal_depends_on_psmux(supported, monkeypatch):
 @pytest.mark.parametrize("supported", [False, True])
 def test_cli_guard_depends_on_psmux(harness, supported, monkeypatch):
     monkeypatch.setattr(cli_common, "IS_WINDOWS", True)
-    monkeypatch.setattr(cli_common, "native_terminal_supported", lambda: supported)
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: supported)
     if supported and harness == "cursor":
         # Cursor's load-buffer bridge is unverified on psmux, so the guard still refuses.
         with pytest.raises(click.ClickException, match="load-buffer"):

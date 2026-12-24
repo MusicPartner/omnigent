@@ -19,12 +19,19 @@ def local_attach_unsupported_message(harness: str) -> str:
     )
 
 
+def _psmux_supported() -> bool:
+    # Imported per call: every `omni` command loads this module, few need the terminal code.
+    from omnigent.terminals import psmux
+
+    return psmux.native_terminal_supported()
+
+
 def wrap_reject_native(module: Any, original: Callable[[str], None]) -> Callable[[str], None]:
     """Let native harness commands run on Windows when psmux and the harness gate allow."""
 
     def reject_native_on_windows(harness: str) -> None:
         # Upstream rejects every Windows launch; skip it only when psmux can host the terminal.
-        if not (module.IS_WINDOWS and module.native_terminal_supported()):
+        if not (module.IS_WINDOWS and _psmux_supported()):
             original(harness)
         from omnigent.native import windows_harness_gate
 

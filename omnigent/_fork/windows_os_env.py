@@ -34,12 +34,6 @@ def _powershell_argv(original: Any, module: Any) -> Any:
     return wrap_shell_argv(original)
 
 
-def _platform_flag(original: Any, module: Any) -> Any:
-    from omnigent._platform import IS_WINDOWS
-
-    return IS_WINDOWS
-
-
 def _no_posix_shell_lookup(original: Any, module: Any) -> Any:
     from omnigent.native.windows_mux_shim import _ModuleProxy
 
@@ -82,7 +76,7 @@ def _python_probe(original: Any, module: Any) -> Any:
 def _is_absolute(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_filesystem
 
-    return windows_filesystem.wrap_is_absolute_request(original, module)
+    return windows_filesystem.wrap_is_absolute_request(original)
 
 
 def _confined_target(original: Any, module: Any) -> Any:
@@ -113,19 +107,19 @@ def _search_script(original: Any, module: Any) -> Any:
 def _script_command(original: Any, module: Any) -> Any:
     from omnigent.runner import python_probe
 
-    return python_probe.wrap_script_command(original, module)
+    return python_probe.wrap_script_command(original)
 
 
 def _run_os_env(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_filesystem
 
-    return windows_filesystem.wrap_run_os_env_async(original, module)
+    return windows_filesystem.wrap_run_os_env_async(original)
 
 
 def _search_content(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_content_search
 
-    return windows_content_search.wrap_search_content(original, module)
+    return windows_content_search.wrap_search_content(original)
 
 
 def _delete_beneath(original: Any, module: Any) -> Any:
@@ -137,7 +131,7 @@ def _delete_beneath(original: Any, module: Any) -> Any:
 def _read_regular_file_beneath(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_filesystem
 
-    return windows_filesystem.wrap_read_regular_file_beneath(original, module)
+    return windows_filesystem.wrap_read_regular_file_beneath(original)
 
 
 def _safe_open(original: Any, module: Any) -> Any:
@@ -179,16 +173,6 @@ register(
         _launch_operation,
         "75203a5d1e64b185",
         "run a launch request's argv with the shell operation's limits, without the shell",
-    )
-)
-register(
-    Patch(
-        _FILESYSTEM,
-        "IS_WINDOWS",
-        _platform_flag,
-        None,
-        "expose the host platform flag the probe wrappers read",
-        create=True,
     )
 )
 register(
@@ -239,16 +223,6 @@ register(
 )
 register(
     Patch(
-        _SEARCH,
-        "IS_WINDOWS",
-        _platform_flag,
-        None,
-        "expose the host platform flag the search wrappers read",
-        create=True,
-    )
-)
-register(
-    Patch(
         _SEARCH_SOURCE,
         "_SEARCH_SCRIPT",
         _search_script,
@@ -256,7 +230,7 @@ register(
         "emit forward-slash paths and ASCII JSON on Windows",
     )
 )
-# content_search imports the helper by name; this wrapper reads content_search's own flag.
+# content_search imports the helper by name, so its copy needs the wrapper too.
 register(
     Patch(
         _SEARCH,

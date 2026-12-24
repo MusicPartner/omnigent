@@ -203,7 +203,7 @@ def test_generated_claude_subprocesses_pin_runner_tmpdir(
     """MCP and Python hooks use the temp root that created the bridge."""
     monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", False)
     monkeypatch.setattr("omnigent.native.shell.IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
     runner_tmpdir = tmp_path / "runner-tmp"
     bridge_dir = (
         runner_tmpdir
@@ -827,8 +827,7 @@ def test_display_cost_approval_popup_builds_detached_tmux_command(
     it silently wouldn't work.
     """
     monkeypatch.setattr("omnigent.native.shell.IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
     bridge_dir = tmp_path / "bridge"
     bridge_dir.mkdir()
     (bridge_dir / "tmux.json").write_text(
@@ -898,7 +897,7 @@ def test_display_cost_approval_popup_honors_config_file_override(
     401 and silently lose the approval.
     """
     monkeypatch.setattr("omnigent.native.shell.IS_WINDOWS", False)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
     bridge_dir = tmp_path / "bridge"
     bridge_dir.mkdir()
     (bridge_dir / "tmux.json").write_text(

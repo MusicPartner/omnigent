@@ -25,12 +25,6 @@ def _reap(original: Any, module: Any) -> Any:
     return windows_native_patches.wrap_reap_for_state_dir(module, original)
 
 
-def _is_windows(original: Any, module: Any) -> bool:
-    from omnigent._platform import IS_WINDOWS
-
-    return IS_WINDOWS
-
-
 def _app_server_leaf() -> Any:
     from omnigent.harnesses.codex_native import windows_app_server
 
@@ -68,7 +62,7 @@ def _terminal_env(original: Any, module: Any) -> Any:
 def _find_codex_cli(original: Any, module: Any) -> Any:
     from omnigent.inner import codex_windows
 
-    return codex_windows.wrap_find_codex_cli(module, original)
+    return codex_windows.wrap_find_codex_cli(original)
 
 
 def _clean_codex_env(original: Any, module: Any) -> Any:
@@ -92,16 +86,6 @@ def _populate_codex_home(original: Any, module: Any) -> Any:
     return windows_links.before(link_dirs)(codex_windows.wrap_populate_codex_home_config(original))
 
 
-register(
-    Patch(
-        _EXECUTOR,
-        "IS_WINDOWS",
-        _is_windows,
-        None,
-        "expose the host platform flag the Windows wrappers read",
-        create=True,
-    )
-)
 for _attr, _factory, _fp, _why in (
     (
         "codex_app_server_diagnostic_env",

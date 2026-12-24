@@ -66,7 +66,7 @@ def test_readiness_posix_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_cli_guard_refuses_gated_harness(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_common, "IS_WINDOWS", True)
-    monkeypatch.setattr(cli_common, "native_terminal_supported", lambda: True)
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
 
     with pytest.raises(click.ClickException, match="load-buffer"):
         cli_common.reject_native_on_windows("cursor")
@@ -88,7 +88,7 @@ def refused_launches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     started: list[str] = []
     monkeypatch.setattr(gate, "IS_WINDOWS", True)
     monkeypatch.setattr(cli_common, "IS_WINDOWS", True)
-    monkeypatch.setattr(cli_common, "native_terminal_supported", lambda: True)
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
     monkeypatch.setattr("omnigent.cli._ensure_backend", lambda _server: "http://localhost:0")
     monkeypatch.setattr("omnigent.cli._load_effective_config", dict)
     for base in gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES:

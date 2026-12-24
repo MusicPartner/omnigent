@@ -30,11 +30,6 @@ _ELICITATION_ID = "elicit_deadbeef"
 _MESSAGE = "Session cost $0.12 crossed the $0.10 checkpoint. Continue?"
 
 
-@pytest.fixture(autouse=True)
-def _posix_popup_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", False)
-
-
 @dataclass
 class _CapturedRequest:
     """

@@ -4,11 +4,7 @@ from __future__ import annotations
 
 import os
 
-
-def _flag() -> bool:
-    from omnigent.terminals import program_status
-
-    return bool(getattr(program_status, "IS_WINDOWS", False))
+from omnigent import _platform
 
 
 def probe_relay(pid: int) -> None:
@@ -16,7 +12,7 @@ def probe_relay(pid: int) -> None:
 
     :param pid: Relay process id, e.g. ``4242``.
     """
-    if _flag():
+    if _platform.IS_WINDOWS:
         from omnigent.inner._proc import process_alive
 
         if not process_alive(pid):
@@ -27,4 +23,4 @@ def probe_relay(pid: int) -> None:
 
 def relay_supported() -> bool:
     """Whether the observer relay can run: it requires a POSIX PTY, not a captured Windows grid."""
-    return not _flag()
+    return not _platform.IS_WINDOWS

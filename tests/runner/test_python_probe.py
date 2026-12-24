@@ -16,7 +16,7 @@ async def test_windows_probe_uses_argv_with_spaced_interpreter_path(
     script = 'print({"path": "Å & | ^ % ! > \\"quoted\\""})'
     python = r"C:\Program Files\Python\python.exe"
     monkeypatch.setattr(sys, "executable", python)
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
     os_env = AsyncMock()
     os_env.cwd = tmp_path
     os_env.sandbox = None
@@ -39,7 +39,7 @@ async def test_posix_probe_keeps_sandbox_python3_shell_command(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     script = "print('filesystem probe')"
-    monkeypatch.setattr(environment_filesystem, "IS_WINDOWS", False)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
     os_env = AsyncMock()
     os_env.cwd = tmp_path
     os_env.sandbox = None

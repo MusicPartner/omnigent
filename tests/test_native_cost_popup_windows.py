@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from omnigent.native import native_cost_popup
+from omnigent.native import native_cost_popup, windows_cost_popup
 
 
 def test_popup_command_uses_native_windows_interpreter_quoting(
@@ -18,8 +18,8 @@ def test_popup_command_uses_native_windows_interpreter_quoting(
     from omnigent.native import shell as native_shell
 
     monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", True)
-    monkeypatch.setattr(native_cost_popup.shutil, "which", lambda _: "pwsh.exe")
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
+    monkeypatch.setattr(windows_cost_popup.shutil, "which", lambda _: "pwsh.exe")
     monkeypatch.setattr(native_cost_popup, "_list_tmux_clients", lambda _s, _t: ["client"])
     spawned: list[list[str]] = []
 
@@ -62,10 +62,10 @@ def test_popup_command_encodes_literal_argv_tail_for_powershell(
         captured["consumer"] = consumer
         return "captured command"
 
-    monkeypatch.setattr(native_cost_popup, "IS_WINDOWS", True)
-    monkeypatch.setattr(native_cost_popup.shutil, "which", lambda name: "pwsh.exe")
-    monkeypatch.setattr(native_cost_popup, "shell_join", capture_shell)
-    command = native_cost_popup._popup_command(argv)
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
+    monkeypatch.setattr(windows_cost_popup.shutil, "which", lambda name: "pwsh.exe")
+    monkeypatch.setattr(windows_cost_popup, "shell_join", capture_shell)
+    command = windows_cost_popup.build_popup_command(argv)
 
     assert command == "captured command"
     assert captured["consumer"] == "powershell"
