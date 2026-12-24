@@ -303,7 +303,7 @@ async def apply_connection_change(
             )
             kept += 1
             continue
-        if stop:
+        if stop and ended:
             # A stop that failed leaves no note: the session was not stopped.
             await asyncio.to_thread(
                 conversation_store.set_labels,

@@ -282,13 +282,21 @@ async def test_a_session_whose_runner_cannot_be_ended_is_counted_as_kept_running
             await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
         ).json()["id"]
         project = await _bound_project(alice, connection)
-        _session(service, db_uri, owner="alice", project_id=project, connection_id=connection)
+        session = _session(
+            service, db_uri, owner="alice", project_id=project, connection_id=connection
+        )
 
         changed = await alice.patch(
             f"/v1/managed-connections/{connection}", json={"api_key": "sk-live-new-key-123456"}
         )
+        deleted = await alice.delete(f"/v1/managed-connections/{connection}")
 
     assert changed.json()["sessions"]["kept_running"] == 1
+    assert deleted.json()["sessions"]["kept_running"] == 1
+    # Its harness still runs, so nothing says that the session was stopped.
+    assert service.session_store is not None
+    labels = service.session_store.get_conversation(session).labels
+    assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
 
 
 async def test_a_web_style_save_that_changes_nothing_does_not_restart_sessions(
