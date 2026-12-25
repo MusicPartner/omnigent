@@ -462,7 +462,7 @@ describe("Harnesses grid", () => {
     );
     expect(within(screen.getByTestId("harness-card-grok")).getByText("Not signed in")).toBeTruthy();
   });
-  it("lists the Copilot CLI as not reported on an older host, with no version footer", () => {
+  it("lists Copilot over ACP as not reported on an older host, with no version footer", () => {
     hosts = [host({ configured_harnesses: { "claude-native": true } })];
     versions = {
       "acp:copilot-cli": versionView("acp:copilot-cli", "Copilot CLI"),
@@ -473,9 +473,15 @@ describe("Harnesses grid", () => {
     const cliCard = screen.getByTestId("harness-card-acp:copilot-cli");
     expect(within(cliCard).getByText("GitHub Copilot ACP")).toBeTruthy();
     expect(within(cliCard).getByText("Not reported by this machine")).toBeTruthy();
-    // Only Claude's footer is shown.
-    expect(screen.getAllByText("Installed 1.0.0")).toHaveLength(1);
-    expect(within(cliCard).queryByText("Installed 1.0.0")).toBeNull();
+    // A footer sits beside a card's link. Native Copilot runs the same CLI and shows its version.
+    const footers = (harness: string) =>
+      within(
+        screen.getByTestId(`harness-card-${harness}`).parentElement as HTMLElement,
+      ).queryAllByText("Installed 1.0.0");
+    expect(footers("claude-native")).toHaveLength(1);
+    expect(footers("copilot-native")).toHaveLength(1);
+    expect(footers("acp:copilot-cli")).toHaveLength(0);
+    expect(screen.getAllByText("Installed 1.0.0")).toHaveLength(2);
   });
 
   it("keeps a card's version buttons outside the card's link", () => {
