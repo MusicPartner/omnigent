@@ -585,8 +585,9 @@ def require_applicable_connection(
 ) -> None:
     """Refuse a session that cannot run under a connection its project enforces.
 
-    The agent's explicit ``executor.auth`` wins over the connection, and a
-    harness with no connection of its own family is left alone. Under
+    The agent's explicit ``executor.auth`` wins over the connection, except on native
+    Copilot, which applies neither and is refused under an enforced Copilot connection.
+    A harness with no connection of its own family is left alone. Under
     ``enforce`` the session refuses to start when the connection cannot route it,
     or when the caller's launch args select a profile or settings file.
 
@@ -599,6 +600,14 @@ def require_applicable_connection(
     harness = _resolved_harness(harness)
     family = harness_family(harness)
     connections = connections_from_config(project_config)
+    copilot = connections.get("copilot")
+    # Even with ``executor.auth``: native Copilot uses only the host's own login.
+    if harness == "copilot-native" and copilot is not None and copilot.enforce:
+        raise ProjectConnectionError(
+            "The project enforces its copilot connection, and native Copilot runs on the "
+            "host's own login, so the session cannot start. Use headless Copilot or "
+            "Copilot-ACP, or start the session in another project."
+        )
     connection = connections.get(family) if family else None
     if executor_auth is not None:
         return

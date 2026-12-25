@@ -51,9 +51,11 @@ export interface HarnessVersionView {
 
 /**
  * Report id for a settings harness slug. Terminal wrappers such as
- * `claude-native` share the install id the report uses (`claude`).
+ * `claude-native` share the install id the report uses (`claude`). Native Copilot
+ * runs the Copilot CLI; `copilot` is the SDK.
  */
 export function reportIdForHarness(harness: string): string {
+  if (harness === "copilot-native") return "acp:copilot-cli";
   return harness.replace(/-native$/, "");
 }
 

@@ -179,6 +179,7 @@ describe("reportIdForHarness", () => {
   it("maps a terminal wrapper slug to the install id the report uses", () => {
     expect(reportIdForHarness("claude-native")).toBe("claude");
     expect(reportIdForHarness("codex-native")).toBe("codex");
+    expect(reportIdForHarness("copilot-native")).toBe("acp:copilot-cli");
   });
 
   it("leaves an id without the wrapper suffix unchanged", () => {
