@@ -30,6 +30,7 @@ from omnigent.onboarding import (
     harness_readiness,
     harness_report,
 )
+from omnigent.windows_exec import NO_CWD_SEARCH
 from tests._helpers.polling import poll_until
 
 patches.install()
@@ -199,6 +200,24 @@ def test_the_report_shows_the_version_of_every_configured_agent(
     assert rows["acp:agent-0"].can_update is False
     assert rows["acp:agent-1"].status == "missing"
     assert rows["acp:copilot-cli"].installed_version == "1.2.3"
+
+
+@_windows_only
+def test_a_version_check_runs_no_program_from_the_current_folder(
+    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An npm shim starts a bare ``node``, which cmd looks for in the current folder first.
+    _install(bin_dir, "node", _PRINTS_A_VERSION)
+    (bin_dir / "example-agent.cmd").write_text("@node %*\n", encoding="utf-8")
+    current = tmp_path / "workspace"
+    current.mkdir()
+    (current / "node.cmd").write_text("@echo 9.9.9\n", encoding="utf-8")
+    _configure(tmp_path, "example-agent")
+    monkeypatch.chdir(current)
+    # Agent shells set this, which hides a check that does not set it itself.
+    monkeypatch.delenv(NO_CWD_SEARCH, raising=False)
+
+    assert _report()["acp:agent-0"].installed_version == "4.5.6"
 
 
 def test_a_program_that_ignores_the_version_flag_is_stopped(

@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 import pytest_asyncio
+import yaml
 from fastapi import FastAPI
 
 from omnigent._fork import patches
@@ -25,10 +26,14 @@ from omnigent.host.frames import (
     decode_host_frame,
 )
 from omnigent.inference_config import binding_for_harness
+from omnigent.runner import app as runner_app
+from omnigent.runner import subagent_work
+from omnigent.runner.tool_dispatch import execute_tool
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.auth import RESERVED_USER_LOCAL
 from omnigent.server.routes import sessions
+from omnigent.spec.types import AgentSpec, ExecutorSpec, ToolsConfig
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -157,6 +162,66 @@ async def test_a_new_sessions_launch_names_its_acp_agent(
 
     assert response.status_code == 201, response.text
     assert [frame.harness for frame in launches] == [sent]
+
+
+@pytest.mark.parametrize("route", ["json", "bundle"])
+async def test_an_embedded_agent_is_not_judged_by_the_hosts_agent_of_the_same_name(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    launches: list[HostLaunchRunnerFrame],
+    route: str,
+) -> None:
+    _report(db_uri, {**_READY, "acp:my-agent": "binary-missing"})
+
+    response = await _create(client, route, _EMBEDDED)
+
+    assert response.status_code == 201, response.text
+    assert [frame.harness for frame in launches] == ["acp"]
+
+
+@pytest.mark.parametrize(("config", "created"), [(_EMBEDDED, 1), ({"harness": "acp:my-agent"}, 0)])
+async def test_only_a_sub_agent_from_the_hosts_config_needs_the_hosts_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: dict[str, object], created: int
+) -> None:
+    entry = {"name": "My agent", "command": str(tmp_path / "not-installed")}
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"acp": {"agents": [entry]}}))
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(runner_app, "get_session_agent_id", lambda _session_id: "ag_parent")
+    worker = AgentSpec(
+        spec_version=1, name="worker", executor=ExecutorSpec(type="omnigent", config=config)
+    )
+    parent = AgentSpec(
+        spec_version=1, name="parent", tools=ToolsConfig(agents=["worker"]), sub_agents=[worker]
+    )
+    creates = 0
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        nonlocal creates
+        if request.url.path.endswith("/child_sessions"):
+            return httpx.Response(200, json={"data": []})
+        if request.url.path == "/v1/sessions":
+            creates += 1
+            return httpx.Response(201, json={"id": "conv_child"})
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://server"
+    ) as server_client:
+        try:
+            await execute_tool(
+                tool_name="sys_session_send",
+                arguments=json.dumps(
+                    {"agent": "worker", "title": "task", "args": {"input": "hi"}}
+                ),
+                server_client=server_client,
+                conversation_id="conv_parent_acp",
+                agent_spec=parent,
+                session_inbox=asyncio.Queue(),
+            )
+        finally:
+            subagent_work._session_inboxes_ref.pop("conv_parent_acp", None)
+
+    assert creates == created
 
 
 async def test_a_later_launch_names_the_acp_agent_and_the_snapshot_stays_short(

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent import _platform
+from omnigent.windows_exec import NO_CWD_SEARCH
 
 _logger = logging.getLogger(__name__)
 
@@ -240,6 +241,8 @@ def wrap_run_isolated(original: Callable[..., Any], module: Any):
         # A mise shim would otherwise download the tool during a background probe.
         env = dict(kwargs.get("env") or os.environ)
         env.setdefault("MISE_OFFLINE", "1")
+        # The copy of os.environ lacks this: cmd would run a ``node.cmd`` of the current folder.
+        env.setdefault(NO_CWD_SEARCH, "1")
         kwargs["env"] = env
         if kwargs.get("capture_output") and kwargs.get("text"):
             del kwargs["capture_output"], kwargs["text"]

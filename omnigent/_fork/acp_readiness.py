@@ -65,6 +65,18 @@ def _setup_hint(original: Any, _module: Any) -> Any:
     return harness_setup_hint
 
 
+def _spec_harness(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def spec_harness(spec: Any) -> str | None:
+        # An agent with its command in the spec is not the host's entry of the same name.
+        harness = original(spec)
+        if harness and harness.startswith("acp:") and "acp_agent" in spec.executor.config:
+            return "acp"
+        return harness
+
+    return spec_harness
+
+
 def _admit_launch(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     async def admit_launch(self: Any, conn: Any, session_id: str, **kwargs: Any) -> None:
@@ -153,6 +165,15 @@ register(
         "6196f7ce55ffbb31",
         "say why an ACP agent cannot start instead of suggesting omni setup",
         layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.models.model_catalog",
+        "spec_harness",
+        _spec_harness,
+        "579bc8fb00f45208",
+        "check an ACP agent embedded in the spec as acp, on an upload and a sub-agent dispatch",
     )
 )
 register(
