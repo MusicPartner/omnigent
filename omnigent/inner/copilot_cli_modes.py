@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import os
 import re
 import subprocess
 from collections.abc import AsyncGenerator, Callable
@@ -32,6 +33,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.inner.executor import ExecutorError, ExecutorEvent, TurnComplete
 from omnigent.runtime.launch_contributions import LaunchContribution, LaunchRequest
+from omnigent.windows_exec import NO_CWD_SEARCH
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +66,13 @@ def check_version(binary: str) -> None:
     message = "Copilot ACP permission modes require GitHub Copilot CLI >= 1.0.129."
     try:
         result = subprocess.run(
-            [binary, "--version"], capture_output=True, text=True, timeout=15, check=True
+            [binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+            # The worker runs in the workspace, and an npm shim starts ``node`` by its bare name.
+            env={**os.environ, NO_CWD_SEARCH: "1"},
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise HookUnavailableError(message) from exc

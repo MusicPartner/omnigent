@@ -45,6 +45,7 @@ from omnigent.runtime.launch_contributions import (
     wrap_build_spawn_env,
 )
 from omnigent.server.feature_flags import FEATURES_ENV_VAR
+from omnigent.windows_exec import NO_CWD_SEARCH, is_batch_file
 from tests._helpers.managed_route import (
     forget_sessions,
     harness_env,
@@ -131,6 +132,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
         ("copilot-cli-policy-hook", 400, {process}),
         ("review", 500, {start}),
         ("windows", 600, {process, native}),
+        ("acp-batch-file", 610, {process}),
     ]
 
 
@@ -420,6 +422,8 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
         expected["COPILOT_TELEMETRY_DISABLED"] = "true"
     if copilot and hook_on:
         expected[hook.ASK_ALL_ENV] = "1"
+    if is_batch_file(executor._argv[0]):  # This machine has the agent as an npm shim.
+        expected[NO_CWD_SEARCH] = "1"
     assert env == expected
     hook_file = tmp_path / "hooks" / hook.HOOK_FILE_NAME
     assert getattr(executor, hook._HOOK_PATH_ATTR) == (hook_file if copilot and hook_on else None)
