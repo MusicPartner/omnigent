@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,21 @@ async def test_a_launch_without_any_text_leaves_no_file_and_no_variable(
     spec = await start(agent_spec=_spec(None))
     assert DIRS not in spec.env
     assert not _folder().exists()
+
+
+async def test_a_file_held_for_a_moment_does_not_stop_the_relaunch(
+    start: Callable[..., Any],  # noqa: F811
+) -> None:
+    await start(agent_spec=_spec("Old text."))
+    (file,) = _folder().iterdir()
+    held = file.open("rb")
+    release = threading.Timer(0.5, held.close)
+    release.start()
+    try:
+        await start(agent_spec=_spec("New text."))
+    finally:
+        release.join()
+    assert "New text." in _delivered()
 
 
 async def test_the_bridge_folder_exists_before_the_launch_config_is_read(

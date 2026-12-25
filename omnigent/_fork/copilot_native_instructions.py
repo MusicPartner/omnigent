@@ -8,12 +8,12 @@ the person's Copilot home changes.
 
 from __future__ import annotations
 
-import contextlib
 import os
 from pathlib import Path
 from typing import Any
 
 from omnigent._fork.copilot_native_launch import HARNESS, prepare_launch, replace_capabilities
+from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harness_capabilities import InstructionDelivery
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
@@ -37,15 +37,20 @@ def _instructions_file(session_id: str) -> Path:
 async def _write_instructions(session_id: str, server_client: Any, agent_spec: Any) -> None:
     """Replace the session's instructions folder with the text of this launch."""
     from omnigent.harnesses.copilot_native.bridge import prepare_bridge_files
-    from omnigent.native.windows_bridge_cleanup import remove_tree
+    from omnigent.native.windows_bridge_cleanup import remove_with_retries
     from omnigent.runner.native import orchestration
 
     path = _instructions_file(session_id)
     # Reading the launch config can write to the bridge folder, so that must exist first.
     prepare_bridge_files(path.parent.parent)
     # Copilot reads every instructions file in the folder, also one another program left there.
-    with contextlib.suppress(FileNotFoundError):
-        remove_tree(path.parent)
+    # The CLI of the stopped session can still hold a file for a moment.
+    if await remove_with_retries([path.parent], timeout=5):
+        raise OmnigentError(
+            f"The instructions folder {path.parent} is in use. Close the program that uses it "
+            "and start the session again.",
+            code=ErrorCode.HARNESS_NOT_CONFIGURED,
+        )
     config = await orchestration._pi_native_launch_config(
         harness=HARNESS, session_id=session_id, server_client=server_client
     )
