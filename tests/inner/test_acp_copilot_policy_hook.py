@@ -211,6 +211,7 @@ def test_missing_evaluator_refuses_an_opted_in_copilot_launch(tmp_path: Path) ->
         hook.prepare_spawn_env(
             {},
             has_policies=False,
+            workspace=str(tmp_path),
             environ={"COPILOT_HOME": str(tmp_path), "OMNIGENT_FEATURES": "acp_policy_all_tools"},
         )
 
@@ -481,6 +482,7 @@ class _Turn:
 
     def __init__(self, hook_path: Path | None, *, running: bool = True) -> None:
         setattr(self, hook._HOOK_PATH_ATTR, hook_path)
+        self._cwd = str(hook_path.parent) if hook_path else "."
         self._proc = SimpleNamespace(returncode=None) if running else None
         self.interrupts = 0
         self.started = False

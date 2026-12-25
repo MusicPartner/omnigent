@@ -202,6 +202,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/codex_sdk_async_question.py",
             "omnigent/inner/codex_sdk_policy_hook.py",
             "omnigent/inner/codex_sdk_question.py",
+            "omnigent/inner/copilot_hook_switch.py",
             "omnigent/inner/copilot_tool_hook.py",
             "omnigent/inner/tool_event_wrappers.py",
             "omnigent/inner/tool_vocabularies.py",

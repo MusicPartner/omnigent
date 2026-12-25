@@ -26,6 +26,10 @@ CLI runs read-only tools without asking. While the setting is on, the file is ch
 at turn start, at each permission request and at each tool call; a missing or changed
 file denies the request and ends the turn with an error, which drops the process so
 the next turn respawns it with the file rewritten.
+
+A repository's settings can switch the hook off too. A session that relies on it is
+refused there, at launch and at the start of each turn
+(see :mod:`omnigent.inner.copilot_hook_switch`).
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ import psutil
 from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
 from omnigent.inner.copilot_cli_agent import is_copilot_command
+from omnigent.inner.copilot_hook_switch import hook_switch_file
 from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
@@ -236,6 +241,26 @@ def _tampering_error(reason: str) -> ExecutorError:
     )
 
 
+def _switched_off(workspace: str, wait: bool) -> str | None:
+    """Why a session in *workspace* cannot rely on the hook, or ``None`` if it can.
+
+    :param wait: Whether the permission or execution mode needs the hook, whatever the setting.
+    """
+    path = hook_switch_file(Path(workspace))
+    if path is None:
+        return None
+    way_out = (
+        "use Manual permissions outside plan and autopilot mode"
+        if wait
+        else 'turn off the server setting "Copilot ACP tool calls to policies"'
+    )
+    return (
+        f"{path} switches off Copilot's hooks or cannot be read, so Copilot's tool calls "
+        'could skip Omnigent policies. Remove "disableAllHooks" from that file, repair the '
+        f"file if it is damaged, or {way_out}."
+    )
+
+
 def spawn_home(env: dict[str, str], source: Mapping[str, str]) -> Path:
     """The Copilot home a spawn uses; the runner's ``COPILOT_HOME`` is passed into *env*."""
     if COPILOT_HOME_ENV not in env and source.get(COPILOT_HOME_ENV):
@@ -247,6 +272,7 @@ def prepare_spawn_env(
     env: dict[str, str],
     *,
     has_policies: bool,
+    workspace: str,
     environ: Mapping[str, str] | None = None,
     assisted: bool = False,
 ) -> Path | None:
@@ -258,10 +284,12 @@ def prepare_spawn_env(
 
     :param env: The spawn env, updated in place.
     :param has_policies: Whether the session has a policy evaluator.
+    :param workspace: The folder the CLI starts in.
     :param environ: The runner's environment; ``None`` reads :data:`os.environ`.
     :returns: The hook file when every tool call asks (``OMNIGENT_ACP_ASK_ALL`` set),
         else ``None``.
-    :raises HookUnavailableError: The setting is on but the evaluator or hook is unavailable.
+    :raises HookUnavailableError: The session relies on the hook, but the evaluator or hook
+        is unavailable or the repository switches hooks off.
     """
     source = os.environ if environ is None else environ
     home = spawn_home(env, source)
@@ -272,6 +300,9 @@ def prepare_spawn_env(
         raise HookUnavailableError(
             "Cannot launch Copilot CLI: acp_policy.all_tools requires a policy evaluator."
         )
+    refusal = _switched_off(workspace, assisted)
+    if refusal is not None:
+        raise HookUnavailableError(refusal)
     path = ensure_hook_file(home, assisted)
     if path is None:
         raise HookUnavailableError(
@@ -324,6 +355,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             hook_path = prepare_spawn_env(
                 env,
                 has_policies=getattr(executor, "_policy_evaluator", None) is not None,
+                workspace=executor._cwd,
                 assisted=wait,
             )
         except BaseException:
@@ -349,7 +381,7 @@ def _executor_tampering(executor: Any) -> str | None:
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncIterator[ExecutorEvent]]:
-    """End a Copilot turn with an error once its policy hook file is gone or changed."""
+    """End a Copilot turn with an error once its policy hook is gone, changed or switched off."""
 
     @functools.wraps(original)
     async def _run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncIterator[ExecutorEvent]:
@@ -361,6 +393,13 @@ def wrap_run_turn(
             logger.warning("copilot policy hook: %s; refusing the turn", reason)
             yield _tampering_error(reason)
             return
+        if running and getattr(self, _HOOK_PATH_ATTR, None) is not None:
+            refusal = _switched_off(self._cwd, getattr(self, _HOOK_WAIT_ATTR, False))
+            if refusal is not None:
+                logger.warning("copilot policy hook: %s", refusal)
+                # The error drops the process: its session may already run without hooks.
+                yield ExecutorError(message=refusal, title="Copilot's hooks are switched off")
+                return
         turn = original(self, *args, **kwargs)
         try:
             async for event in turn:
