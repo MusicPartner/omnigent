@@ -78,6 +78,9 @@ class LaunchRequest:
     executor: Any = None
     """``AGENT_PROCESS`` only: the executor that starts the process, for contributors that
     read its configured command or keep per-launch state on it."""
+    args: tuple[str, ...] = ()
+    """Native Copilot at ``NATIVE_SESSION`` only: the arguments upstream built, the person's
+    own among them."""
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,8 @@ class LaunchContribution:
     """Names removed first (every letter case on Windows)."""
     config_overrides: tuple[str, ...] = ()
     """Codex ``-c`` entries, appended in order."""
+    args: tuple[str, ...] = ()
+    """Command-line arguments, appended in order; only native Copilot's launch takes them."""
     drops_route: bool = False
     """This launch does not use the session's route; later contributors see none."""
 
@@ -104,6 +109,7 @@ class NativeLaunchPlan:
     """Every name a contributor removed; a native launch also removes them from the
     environment the child inherits."""
     config_overrides: tuple[str, ...] = ()
+    args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -199,6 +205,12 @@ async def _note_stored_labels(session_id: str, server_client: Any) -> None:
     )
     if session_id not in _sessions:
         note_session_labels(session_id, snapshot.get("labels"))
+
+
+async def session_labels_ready(session_id: str, server_client: Any) -> None:
+    """Record the session's labels from the server when no init brought them."""
+    if session_id not in _sessions:
+        await _note_stored_labels(session_id, server_client)
 
 
 async def session_route_ready(session_id: str, harness: str | None, server_client: Any) -> None:
@@ -299,6 +311,7 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
         )
     unset: set[str] = set()
     overrides: list[str] = []
+    args: list[str] = []
     for contributor in launch_contributors():
         if request.stage not in contributor.stages:
             continue
@@ -310,9 +323,10 @@ def compose_native(request: LaunchRequest) -> NativeLaunchPlan:
         apply_contribution(env, contribution)
         unset |= contribution.env_unset
         overrides += contribution.config_overrides
+        args += contribution.args
         if contribution.drops_route:
             request = dataclasses.replace(request, route=None)
-    return NativeLaunchPlan(env, frozenset(unset), tuple(overrides))
+    return NativeLaunchPlan(env, frozenset(unset), tuple(overrides), tuple(args))
 
 
 def compose_env(request: LaunchRequest) -> dict[str, str] | None:

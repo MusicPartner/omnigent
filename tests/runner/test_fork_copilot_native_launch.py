@@ -1,0 +1,219 @@
+"""What fork features add to a native Copilot launch and to its capability row.
+
+The launches run upstream's own ``_auto_create_copilot_terminal`` and the real resource
+registry; only the server's HTTP answers and the terminal behind the registry are fake.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from omnigent import harness_plugins
+from omnigent._fork import copilot_native_launch
+from omnigent.harness_capabilities import Elicitation, ForkHistory
+from omnigent.harnesses.copilot_native import bridge, main
+from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
+from omnigent.inner.datamodel import TerminalEnvSpec
+from omnigent.project_connections import ProjectConnectionError
+from omnigent.runner.native import orchestration
+from omnigent.runner.resource_registry import (
+    CLAUDE_NATIVE_TERMINAL_ROLE,
+    CODEX_NATIVE_TERMINAL_ROLE,
+    SessionResourceRegistry,
+)
+from omnigent.runtime import launch_contributions as lc
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    compose_native,
+)
+from omnigent.server.routes._sessions import common
+from omnigent.server.routes.harnesses import create_harnesses_router
+from tests._helpers.managed_route import forget_sessions, routed_labels
+from tests.test_outbound_privacy_fork import _set_flag
+
+SESSION = "conv_copilot"
+CLEARED = ["COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"]
+NATIVE_SESSION = frozenset({LaunchStage.NATIVE_SESSION})
+
+
+class _StopAtLaunchError(RuntimeError):
+    """The terminal registry was reached."""
+
+
+def _registry() -> tuple[SessionResourceRegistry, AsyncMock]:
+    launch = AsyncMock(side_effect=_StopAtLaunchError())
+    return SessionResourceRegistry(terminal_registry=Mock(launch=launch)), launch
+
+
+@pytest.fixture
+def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[..., Any]]:
+    """Start native Copilot for a stored session; returns the terminal spec it launched."""
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridge")
+    # Windows reports no owner-only mode bits; the check is upstream's and not under test.
+    monkeypatch.setattr(bridge, "_is_owner_only", lambda path: True)
+    monkeypatch.setattr(main, "resolve_copilot_executable", lambda: "copilot")
+    monkeypatch.setattr("omnigent.runner._entry._make_auth_token_factory", lambda **_: None)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example.com")
+    _set_flag(monkeypatch, enabled=False)
+
+    async def run(
+        *, labels: dict[str, str] | None = None, launch_args: list[str] | None = None
+    ) -> TerminalEnvSpec:
+        stored = {"labels": labels or {}, "terminal_launch_args": launch_args}
+        registry, launch = _registry()
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=stored))
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://server.example.com"
+        ) as client:
+            try:
+                await orchestration._auto_create_copilot_terminal(
+                    SESSION, registry, Mock(), server_client=client
+                )
+            except _StopAtLaunchError:
+                return launch.await_args.kwargs["spec"]
+            except Exception:
+                launch.assert_not_awaited()
+                raise
+        raise AssertionError("the launch did not reach the terminal registry")
+
+    yield run
+    forget_sessions()
+
+
+@pytest.fixture
+def contribute(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Add one contributor after the fork's own, for this test only."""
+
+    def add(contribution: Callable[[LaunchRequest], LaunchContribution | None]) -> None:
+        extra = LaunchContributor("test", 10_000, NATIVE_SESSION, contribution)
+        monkeypatch.setattr(lc, "_frozen", (*lc.launch_contributors(), extra))
+
+    return add
+
+
+async def test_a_contributors_env_unset_names_and_args_reach_the_terminal(
+    start: Callable[..., Any], contribute: Callable[..., None]
+) -> None:
+    seen: list[LaunchRequest] = []
+
+    def contribution(request: LaunchRequest) -> LaunchContribution:
+        seen.append(request)
+        return LaunchContribution(
+            # A name the seam clears first: what a later contributor sets must survive.
+            env={"ADDED": "1", "COPILOT_ALLOW_ALL": "false"},
+            env_unset=frozenset({"DROPPED"}),
+            args=("--first", "value"),
+        )
+
+    contribute(contribution)
+    spec = await start(launch_args=["--model", "gpt-5-mini"])
+
+    assert (seen[0].harness, seen[0].session_id) == ("copilot-native", SESSION)
+    assert seen[0].args == tuple(spec.args[: len(seen[0].args)])
+    assert spec.args[:2] == ["--model", "gpt-5-mini"]
+    assert spec.args[len(seen[0].args) :] == ["--no-auto-update", "--first", "value"]
+    assert (spec.env["ADDED"], spec.env["COPILOT_ALLOW_ALL"]) == ("1", "false")
+    assert spec.env_unset == ["COPILOT_ASSISTED_APPROVAL", "DROPPED"]
+
+
+@pytest.mark.parametrize("inited", [True, False], ids=["init-labels", "stored-labels"])
+async def test_contributors_see_the_sessions_labels_with_and_without_an_init(
+    inited: bool, start: Callable[..., Any], contribute: Callable[..., None]
+) -> None:
+    seen: list[Any] = []
+    contribute(lambda request: seen.append(request.labels))
+    if inited:
+        lc.note_session_labels(SESSION, {"team": "init"})
+    await start(labels={"team": "stored"})
+    assert seen == [{"team": "init" if inited else "stored"}]
+
+
+async def test_a_refusing_contributor_stops_the_launch_with_its_own_error(
+    start: Callable[..., Any], contribute: Callable[..., None]
+) -> None:
+    refusal = ProjectConnectionError("declined")
+    contribute(Mock(side_effect=refusal))
+    with pytest.raises(ProjectConnectionError) as raised:
+        await start()
+    assert raised.value is refusal
+
+
+async def test_a_managed_connection_refuses_the_launch(start: Callable[..., Any]) -> None:
+    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
+        await start(labels=routed_labels("copilot", "conn-1"))
+
+
+@pytest.mark.parametrize("privacy", [False, True])
+async def test_every_launch_clears_blanket_approvals_and_privacy_adds_the_telemetry_switch(
+    privacy: bool, start: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_flag(monkeypatch, enabled=privacy)
+    spec = await start()
+    assert spec.env_unset == CLEARED
+    added = {name: spec.env[name] for name in COPILOT_PRIVACY_ENV if name in spec.env}
+    assert added == (COPILOT_PRIVACY_ENV if privacy else {})
+
+
+async def test_the_persons_own_no_auto_update_is_not_repeated(start: Callable[..., Any]) -> None:
+    spec = await start(launch_args=["--no-auto-update"])
+    assert spec.args.count("--no-auto-update") == 1
+
+
+@pytest.mark.parametrize("role", [CLAUDE_NATIVE_TERMINAL_ROLE, CODEX_NATIVE_TERMINAL_ROLE, None])
+async def test_another_terminal_launches_exactly_as_it_was_built(role: str | None) -> None:
+    registry, launch = _registry()
+    spec = TerminalEnvSpec(command="agent", args=["--flag"], env={"A": "1"}, env_unset=["B"])
+    with pytest.raises(_StopAtLaunchError):
+        await registry.launch_required_terminal("s1", "agent", "main", spec, resource_role=role)
+    launched = launch.await_args.kwargs["spec"]
+    assert (launched.args, launched.env_unset) == (["--flag"], ["B"])
+    assert launched.env == {"A": "1", **registry.client_surface_env("s1")}
+
+
+@pytest.mark.parametrize("harness", ["claude-native", "codex-native"])
+def test_claude_and_codex_sessions_get_nothing_new(
+    harness: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_flag(monkeypatch, enabled=True)
+    plan = compose_native(
+        LaunchRequest(LaunchStage.NATIVE_SESSION, harness, harness, "s1", {"A": "1"}, labels={})
+    )
+    assert plan == lc.NativeLaunchPlan({"A": "1"})
+
+
+def test_a_replaced_capability_reaches_the_harness_route_and_the_carry_history_sets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared = harness_plugins.harness_capabilities()["copilot-native"]
+    assert declared.elicitation is Elicitation.HOOK
+    assert "copilot-native" not in common._FORK_HISTORY_NATIVE_HARNESSES
+
+    monkeypatch.setattr(copilot_native_launch, "_replaced_capabilities", {})
+    copilot_native_launch.replace_capabilities(
+        fork_history=ForkHistory.REBUILD, factory_role_mode="ask"
+    )
+    # Upstream gives native harnesses no picker row; with a label the row shows the change too.
+    monkeypatch.setattr(harness_plugins, "harness_labels", lambda: {"copilot-native": "Copilot"})
+    app = FastAPI()
+    app.include_router(create_harnesses_router(), prefix="/v1")
+    answer = TestClient(app).get("/v1/harnesses").json()
+
+    assert answer["factory_role_modes"]["copilot-native"] == "ask"
+    (row,) = [row for row in answer["data"] if row["id"] == "copilot-native"]
+    assert row["capabilities"]["elicitation"] == "none"
+    assert {"copilot-native", "native-copilot"} <= common._fork_history_harness_ids(
+        ForkHistory.REBUILD
+    )
