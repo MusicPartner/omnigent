@@ -228,7 +228,7 @@ register(
         "omnigent.util.reasoning_effort",
         "efforts_for_harness",
         _efforts,
-        "f252b0432b4f22ac",
+        "1c3c5677b8cfaca0",
         "validate the scoped Copilot CLI ladder",
     )
 )
