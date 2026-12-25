@@ -77,6 +77,7 @@ _TOPIC_OWNERS = {
     "pii_categories": "policy_rules",
     "windows_copilot_gateway": "windows",
     "acp_launch_settings": "host_discovery",
+    "acp_readiness": "host_discovery",
     "harness_startup_copilot": "copilot",
     "host_frames": "harness_versions",
     "copilot_inventory": "copilot",
@@ -212,9 +213,11 @@ FEATURES: tuple[ForkFeature, ...] = (
         upstream_pr=True,
         paths=(
             "omnigent/_fork/acp_launch_settings.py",
+            "omnigent/_fork/acp_readiness.py",
             "omnigent/_fork/host_inventory.py",
             "omnigent/_fork/picker_agents.py",
             "omnigent/inner/acp_models.py",
+            "omnigent/onboarding/fork_acp_readiness.py",
             "omnigent/server/fork_acp_model_options.py",
             "omnigent/server/fork_picker_agents.py",
             "web/src/lib/pickerHarnessModels*",
@@ -301,6 +304,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/pages/settings/HarnessVersionInfo*",
             "web/src/pages/settings/search/catalog/forkHarnessPages.ts",
         ),
+        depends=("host_discovery",),
     ),
     ForkFeature(
         id="unattended",

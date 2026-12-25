@@ -14,10 +14,9 @@ import pytest
 
 from omnigent import _platform
 from omnigent._fork import patches
-from omnigent.host import connect
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.native.shell import split_command
-from omnigent.onboarding import acp_auth, harness_readiness
+from omnigent.onboarding import acp_auth, fork_acp_readiness, harness_readiness
 from omnigent.onboarding import fork_copilot_install as leaf
 from omnigent.onboarding import harness_install as install
 from omnigent.onboarding.copilot_auth import copilot_install_command
@@ -220,27 +219,26 @@ def test_an_entry_in_the_config_wins(windows: None, monkeypatch: pytest.MonkeyPa
     entry = {"name": "Copilot CLI", "command": "my-copilot --acp"}
     _config(monkeypatch, {**entry, "workspace_file_mentions": False})
     _cli(monkeypatch, "C:/copilot.exe")
-    monkeypatch.setattr(leaf, "resolve_cli_binary", lambda name: None)
+    monkeypatch.setattr(fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: None)
 
     agent = acp_auth.resolve_acp_agent("copilot-cli")
 
     assert agent is not None and agent.command == "my-copilot --acp"
     assert leaf.fork_readiness({}) == {"acp:copilot-cli": "binary-missing"}
     assert harness_readiness.harness_is_configured("acp:copilot-cli") is False
-    monkeypatch.setattr(leaf, "resolve_cli_binary", lambda name: f"C:/{name}.exe")
+    monkeypatch.setattr(
+        fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: f"C:/{name}.exe"
+    )
     assert leaf.fork_readiness({}) == {"acp:copilot-cli": True}
 
 
-def test_a_missing_cli_does_not_repeat_the_full_readiness_probe(
+def test_a_host_without_the_cli_has_no_built_in_agent_to_start(
     windows: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _config(monkeypatch, {"name": "Copilot CLI", "command": "copilot --acp"})
+    # The other agent makes the bare "acp" launch check pass, so the slug lookup must refuse.
+    _config(monkeypatch, {"name": "Other", "command": "other-agent"})
     _cli(monkeypatch, None)
-    connect._invalidate_quick_probe_cache()
-
-    published = leaf.fork_readiness({"acp:copilot-cli": True})
-
-    assert connect._unavailable_harness_became_ready(published) is False
+    assert acp_auth.resolve_acp_agent("copilot-cli") is None
 
 
 def test_the_vscode_launcher_is_not_an_installed_cli(
