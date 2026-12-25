@@ -6,7 +6,6 @@ Never on the server, which has neither the folder nor its Git configuration.
 from __future__ import annotations
 
 import functools
-import json
 import os
 import re
 import subprocess
@@ -77,16 +76,10 @@ def _literal_push(data: dict[str, Any]) -> re.Match[str] | None:
     return _PUSH.fullmatch(command) if isinstance(command, str) else None
 
 
-def _sendable(request: Any) -> Any:
-    """*request* with each lone surrogate as ``?``: UTF-8 cannot carry one, and a hook that
-    ends with that error lets the call run without asking the policy."""
-    return json.loads(json.dumps(request, ensure_ascii=False).encode("utf-8", "replace"))
-
-
 def _native(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def request(hook_event: str, payload: dict[str, Any]) -> Any:
-        result = _sendable(original(hook_event, payload))
+        result = original(hook_event, payload)
         cwd = payload.get("cwd")
         if result and hook_event == "PreToolUse" and isinstance(cwd, str) and os.path.isabs(cwd):
             event = result["event"]
@@ -182,7 +175,7 @@ register(
         "hook_payload_to_evaluation_request",
         _native,
         "7be3b408b01a1707",
-        "resolve push aliases in the native hook cwd; send what UTF-8 cannot carry as ?",
+        "resolve push aliases in the native hook cwd",
     )
 )
 register(
