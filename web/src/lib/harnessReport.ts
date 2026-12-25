@@ -18,6 +18,8 @@ export interface HarnessReportRow {
   latest_checked_at?: string | null;
   status: HarnessReportStatus;
   can_update: boolean;
+  /** Why the host refuses an ACP agent's command; missing on older hosts. */
+  cannot_start?: string | null;
 }
 
 export interface HarnessReport {

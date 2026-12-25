@@ -7,7 +7,8 @@ Registered through ``omnigent/_fork/windows_harness_cli.py``. Two concerns:
   and find CLIs in the folders vendor installers and npm write to (a running
   host cannot see PATH changes an installer makes).
 - Readiness probes on every platform: a per-CLI timeout override, offline mode
-  for version-manager shims, and Windows "command not recognized" detection.
+  for version-manager shims, a limit on the output that is read, and Windows
+  "command not recognized" detection.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -193,6 +195,42 @@ def _as_text(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
+# Kept of each output stream of a probe; a version or login status is far shorter.
+_MAX_PROBE_OUTPUT_BYTES = 1024 * 1024
+
+
+def _read_and_close(pipe_fd: int, kept: bytearray) -> None:
+    """Collect up to the limit. Closing the pipe then ends most programs that keep printing."""
+    with open(pipe_fd, "rb", buffering=0) as pipe:
+        while len(kept) < _MAX_PROBE_OUTPUT_BYTES and (data := pipe.read(65536)):
+            kept += data
+
+
+def _run_with_limited_output(original: Callable[..., Any], args: Any, **kwargs: Any) -> Any:
+    """Run *original* as with ``capture_output=True, text=True``, reading a limited amount."""
+    from omnigent.inner.windows_os_text import decode_console_output
+
+    streams: list[tuple[int, bytearray, threading.Thread]] = []
+    try:
+        for _ in range(2):
+            read_fd, write_fd = os.pipe()
+            kept = bytearray()
+            reader = threading.Thread(target=_read_and_close, args=(read_fd, kept), daemon=True)
+            streams.append((write_fd, kept, reader))
+            reader.start()
+        result = original(args, stdout=streams[0][0], stderr=streams[1][0], **kwargs)
+    finally:
+        for write_fd, _kept, _reader in streams:
+            os.close(write_fd)
+    texts = []
+    for _write_fd, kept, reader in streams:
+        # A child the program left behind can hold the pipe open.
+        reader.join(timeout=1.0)
+        texts.append(decode_console_output(bytes(kept)).replace("\r\n", "\n"))
+    result.stdout, result.stderr = texts
+    return result
+
+
 def wrap_run_isolated(original: Callable[..., Any], module: Any):
     """Apply probe hygiene to the harness CLI probes that use ``run_isolated``."""
 
@@ -203,7 +241,11 @@ def wrap_run_isolated(original: Callable[..., Any], module: Any):
         env = dict(kwargs.get("env") or os.environ)
         env.setdefault("MISE_OFFLINE", "1")
         kwargs["env"] = env
-        result = original(args, timeout=timeout, **kwargs)
+        if kwargs.get("capture_output") and kwargs.get("text"):
+            del kwargs["capture_output"], kwargs["text"]
+            result = _run_with_limited_output(original, args, timeout=timeout, **kwargs)
+        else:
+            result = original(args, timeout=timeout, **kwargs)
         if _platform.IS_WINDOWS and result.returncode != 0:
             output = _as_text(result.stdout) + _as_text(result.stderr)
             if is_command_not_recognized(result.returncode, output):
