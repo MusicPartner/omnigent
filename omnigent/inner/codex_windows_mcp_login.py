@@ -31,6 +31,8 @@ _MCP_LOGIN_STORE = "mcp_oauth.age"
 # Codex's keyring service; the Rust keyring crate names Windows entries "<account>.<service>".
 _KEYRING_SERVICE = "codex"
 _CRED_TYPE_GENERIC = 1
+# Windows takes about 0.25 s per delete, and a Codex start waits for this.
+_MAX_DELETES_PER_PRUNE = 8
 _ERROR_NOT_FOUND = 1168
 
 
@@ -164,14 +166,18 @@ def _prune(shares: dict[str, str], store: CredentialStore, *, keep: str | None =
     A home whose removal stopped halfway keeps its folder but no longer its ``secrets`` link.
 
     Entries that are not a Codex-shaped account, or are the real home's own, are dropped
-    from the record without touching Credential Manager.
+    from the record without touching Credential Manager. The rest waits for the next call.
     """
+    deletes = 0
     for account, home in list(shares.items()):
         if not _ACCOUNT_SHAPE.fullmatch(account) or account == keep:
             del shares[account]
             continue
         if os.path.lexists(Path(home) / _SECRETS_DIR):
             continue
+        if deletes == _MAX_DELETES_PER_PRUNE:
+            return
+        deletes += 1
         try:
             store.CredDelete(_target(account), _CRED_TYPE_GENERIC)
         except Exception as exc:  # noqa: BLE001

@@ -39,6 +39,7 @@ from tests.harnesses.claude_native.test_claude_native_bridge import (  # noqa: F
     _TASK_DETAILS_PANE,
     _WRAPPED_BTW_PANE,
     _WRAPPED_DETAILED_TRANSCRIPT_PANE,
+    _command_without_pinned_path,
     _composer_pane,
     _fail_if_path_reads_before_offset,
     _load_invocation_settings,
@@ -1167,7 +1168,8 @@ def test_statusline_shell_command_captures_and_chains(
     settings = _load_invocation_settings(args)
     command = settings["statusLine"]["command"]
     if os.name != "nt":
-        assert "python" not in command, f"statusLine path must not spawn python: {command}"
+        body = _command_without_pinned_path(command)
+        assert "python" not in body, f"statusLine path must not spawn python: {command}"
 
     payload = json.dumps(
         {

@@ -150,6 +150,22 @@ def test_the_key_of_a_half_removed_private_home_is_removed(
     assert list(credentials.entries) == [_target(source)]
 
 
+def test_a_start_removes_only_a_few_old_keys(tmp_path: Path) -> None:
+    accounts = [f"secrets|{number:016x}" for number in range(20)]
+    credentials = FakeCredentials()
+    credentials.entries = {f"{account}.codex": {} for account in accounts}
+    record = tmp_path / "shares.json"
+    record.write_text(json.dumps(dict.fromkeys(accounts, str(tmp_path / "gone"))))
+
+    left = []
+    for _ in range(3):
+        mcp_login.prune_shared_mcp_logins(credentials=credentials, record_path=record)
+        left.append(len(credentials.entries))
+
+    assert left == [12, 4, 0]
+    assert json.loads(record.read_text()) == {}
+
+
 def test_a_missing_real_key_leaves_the_launch_alone(tmp_path: Path) -> None:
     source, private = tmp_path / "codex", tmp_path / "private"
     (source / "secrets").mkdir(parents=True)
