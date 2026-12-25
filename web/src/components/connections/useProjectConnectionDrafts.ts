@@ -18,7 +18,7 @@ type FamilyDrafts = Record<ConnectionFamily, ProjectConnectionDraft>;
 function storedDrafts(config: object | undefined): FamilyDrafts {
   const drafts = {} as FamilyDrafts;
   for (const family of CONNECTION_FAMILIES) {
-    drafts[family] = draftFromProjectConnection(readProjectConnection(config, family), family);
+    drafts[family] = draftFromProjectConnection(readProjectConnection(config, family));
   }
   return drafts;
 }
@@ -53,6 +53,7 @@ export function useProjectConnectionDrafts(
 
   const stored = storedDrafts(config);
   const edited = (family: ConnectionFamily) =>
+    drafts[family].choice !== "native" &&
     JSON.stringify(drafts[family]) !== JSON.stringify(stored[family]);
   const problems = {} as Record<ConnectionFamily, string | null>;
   for (const family of CONNECTION_FAMILIES) {
@@ -69,7 +70,7 @@ export function useProjectConnectionDrafts(
       const changed = await change.mutateAsync({
         projectId,
         family,
-        body: draft.choice === "none" ? null : buildProjectConnectionBody(draft, family),
+        body: draft.choice === "none" ? null : buildProjectConnectionBody(draft),
       });
       const notice = sessionsNotice(changed.connection_sessions);
       if (notice) toast.info(`Connection removed from the project. ${notice}`);

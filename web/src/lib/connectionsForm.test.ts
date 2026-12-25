@@ -29,7 +29,6 @@ import {
   managedDraftProblem,
   modelCountLabel,
   mergeDiscovery,
-  parseModelIds,
   passthroughOffered,
   passthroughOnly,
   passthroughUsers,
@@ -63,12 +62,6 @@ const STORED: ManagedConnection = {
   passthrough_key: null,
   budget_key: "****wxyz",
 };
-
-describe("parseModelIds", () => {
-  it("splits lines and commas, trims, and drops blanks and repeats", () => {
-    expect(parseModelIds(" a, b\n\nb\n c ")).toEqual(["a", "b", "c"]);
-  });
-});
 
 function discovered(id: string, harnesses: DiscoveredModel["harnesses"]): DiscoveredModel {
   return {
@@ -581,13 +574,7 @@ describe("Archestra routing", () => {
 describe("project connections", () => {
   const config = {
     connections: {
-      codex: {
-        source: "harness-native",
-        codex_profile: "team-a",
-        enforce: false,
-        isolate_config: true,
-        models: ["m1", "m2"],
-      },
+      codex: { source: "harness-native", codex_profile: "team-a", enforce: false, models: ["m1"] },
       claude: { source: "managed", connection_id: "c1", enforce: true },
     },
   };
@@ -595,11 +582,7 @@ describe("project connections", () => {
   it("reads a stored binding per family and returns null without one", () => {
     expect(readProjectConnection(config, "codex")).toEqual({
       source: "harness-native",
-      codexProfile: "team-a",
-      claudeSettings: null,
       enforce: false,
-      isolateConfig: true,
-      models: ["m1", "m2"],
       connectionId: null,
     });
     expect(readProjectConnection(config, "claude")?.connectionId).toBe("c1");
@@ -608,63 +591,24 @@ describe("project connections", () => {
     expect(readProjectConnection(undefined, "codex")).toBeNull();
   });
 
-  it("seeds a draft from the binding, default model first", () => {
-    const draft = draftFromProjectConnection(readProjectConnection(config, "codex"), "codex");
-    expect(draft).toMatchObject({
-      choice: "native",
-      reference: "team-a",
-      enforce: false,
-      defaultModel: "m1",
-      modelsText: "m1\nm2",
-    });
-    expect(draftFromProjectConnection(null, "claude").choice).toBe("none");
+  it.each([
+    ["claude", { choice: "managed", connectionId: "c1", enforce: true }],
+    ["codex", { choice: "native", connectionId: "", enforce: false }],
+    ["copilot", { choice: "none", connectionId: "", enforce: true }],
+  ] as const)("seeds the %s draft from its binding", (family, draft) => {
+    expect(draftFromProjectConnection(readProjectConnection(config, family))).toEqual(draft);
   });
 
-  it("needs a reference or a connection before it can be saved", () => {
-    const none = draftFromProjectConnection(null, "codex");
-    expect(projectConnectionProblem({ ...none, choice: "native" })).not.toBeNull();
-    expect(projectConnectionProblem({ ...none, choice: "native", reference: "p" })).toBeNull();
+  it("needs a connection before a managed binding can be saved", () => {
+    const none = draftFromProjectConnection(null);
+    expect(projectConnectionProblem(none)).toBeNull();
     expect(projectConnectionProblem({ ...none, choice: "managed" })).not.toBeNull();
     expect(projectConnectionProblem({ ...none, choice: "managed", connectionId: "c1" })).toBeNull();
   });
 
-  it("builds a native body with the default model first and the family's own field", () => {
-    const base = draftFromProjectConnection(null, "codex");
-    expect(
-      buildProjectConnectionBody(
-        {
-          ...base,
-          choice: "native",
-          reference: " team-a ",
-          modelsText: "m1\nm2",
-          defaultModel: "m2",
-        },
-        "codex",
-      ),
-    ).toEqual({
-      source: "harness-native",
-      enforce: true,
-      isolate_config: true,
-      codex_profile: "team-a",
-      models: ["m2", "m1"],
-    });
-    expect(
-      buildProjectConnectionBody({ ...base, choice: "native", reference: "/s.json" }, "claude"),
-    ).toEqual({
-      source: "harness-native",
-      enforce: true,
-      isolate_config: true,
-      claude_settings: "/s.json",
-    });
-  });
-
   it("builds a managed body with only the id and enforce", () => {
-    const base = draftFromProjectConnection(null, "claude");
     expect(
-      buildProjectConnectionBody(
-        { ...base, choice: "managed", connectionId: "c1", enforce: false, modelsText: "x" },
-        "claude",
-      ),
+      buildProjectConnectionBody({ choice: "managed", connectionId: "c1", enforce: false }),
     ).toEqual({ source: "managed", connection_id: "c1", enforce: false });
   });
 });

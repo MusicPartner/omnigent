@@ -128,11 +128,7 @@ export function projectPickerModels(
   connections: ManagedConnection[] | null | undefined,
 ): NativeModelOption[] | undefined {
   const binding = readProjectConnection(config, family);
-  if (!binding) return undefined;
-  if (binding.source !== "managed")
-    return binding.models.length
-      ? binding.models.map((id, index) => ({ id, model: id, isDefault: index === 0 }))
-      : undefined;
+  if (binding?.source !== "managed") return undefined;
   const connection = connections?.find((c) => c.id === binding.connectionId);
   if (family !== "copilot" && connection?.passthrough_families?.includes(family)) return undefined;
   const rows = connection?.effective_models?.[family] ?? [];

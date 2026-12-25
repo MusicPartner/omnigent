@@ -12,8 +12,6 @@ export const FAMILY_LABELS: Record<ConnectionFamily, string> = {
   codex: "Codex",
   copilot: "Copilot",
 };
-/** Families with no harness configuration a project could name: managed connections only. */
-export const MANAGED_ONLY_FAMILIES: ReadonlySet<ConnectionFamily> = new Set(["copilot"]);
 /** What a managed connection does for Copilot, shown where Copilot can be chosen. */
 export const COPILOT_CONNECTION_NOTE =
   "Copilot covers the Copilot SDK and the Copilot CLI agent: with a managed connection both " +
@@ -263,13 +261,9 @@ export async function deleteManagedConnection(
 
 /** What a project stores for one harness family (the body of the PUT route). */
 export interface ProjectConnectionBody {
-  source: "harness-native" | "managed";
-  codex_profile?: string;
-  claude_settings?: string;
-  enforce?: boolean;
-  models?: string[];
-  isolate_config?: boolean;
-  connection_id?: string;
+  source: "managed";
+  connection_id: string;
+  enforce: boolean;
 }
 
 /** A project as returned by a connection change, with the sessions a dropped connection touched. */

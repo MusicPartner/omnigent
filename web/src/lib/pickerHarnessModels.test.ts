@@ -40,7 +40,7 @@ describe("picker harness models", () => {
     };
     expect(projectPickerModels(config, "copilot", [])).toEqual([]);
     expect(projectPickerModels(config, "claude", [])).toBeUndefined();
-    expect(projectPickerModels(config, "codex", [])?.map((m) => m.id)).toEqual(["first", "second"]);
+    expect(projectPickerModels(config, "codex", [])).toBeUndefined();
   });
   it.each(["claude", "codex"] as const)("keeps the native %s catalog on passthrough", (family) => {
     const config = { connections: { [family]: { source: "managed", connection_id: "team" } } };

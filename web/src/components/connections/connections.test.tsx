@@ -602,10 +602,19 @@ function chooseSource(family: "claude" | "codex", option: string) {
   return screen.findByRole("option", { name: option }).then((item) => fireEvent.click(item));
 }
 
+/** Picks Managed connection for the family, then the named connection. */
+async function pickManaged(family: "claude" | "codex", label: string, connection: RegExp) {
+  await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
+  await chooseSource(family, "Managed connection");
+  fireEvent.click(screen.getByRole("combobox", { name: `${label} managed connection` }));
+  fireEvent.click(await screen.findByRole("option", { name: connection }));
+}
+
 describe("ProjectConnectionsSection", () => {
-  const config = {
-    connections: { codex: { source: "harness-native", codex_profile: "team-a", enforce: true } },
-  };
+  const hostConfig = (enforce: boolean) => ({
+    connections: { codex: { source: "harness-native", codex_profile: "team-a", enforce } },
+  });
+  const config = hostConfig(true);
 
   it("renders nothing while the flag is off or without a stored project", () => {
     state.features = {};
@@ -620,7 +629,7 @@ describe("ProjectConnectionsSection", () => {
   it("shows the current binding for each family and no per-harness Save", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={config} />);
     expect(screen.getByTestId("project-connection-codex-current")).toHaveTextContent(
-      "Bound: harness configuration",
+      "No longer supported",
     );
     expect(screen.getByTestId("project-connection-claude-current")).toHaveTextContent(
       "No connection",
@@ -642,21 +651,55 @@ describe("ProjectConnectionsSection", () => {
     );
   });
 
+  it.each([
+    [true, "New Codex sessions are refused, because the project enforces it."],
+    [false, "New Codex sessions run on the host's own login."],
+  ])(
+    "explains a stored harness configuration (enforce %s) and keeps it on Save",
+    (enforce, text) => {
+      renderWithClient(<SectionWithSave projectId="p1" config={hostConfig(enforce)} />);
+      const codex = screen.getByTestId("project-connection-codex");
+      expect(codex).toHaveTextContent("a Codex profile on the host");
+      expect(codex).toHaveTextContent(text);
+      expect(codex.querySelector("[role=switch]")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(api.setProjectConnection).not.toHaveBeenCalled();
+      expect(api.clearProjectConnection).not.toHaveBeenCalled();
+    },
+  );
+
+  it("replaces a stored harness configuration, unless it is chosen again", async () => {
+    api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, harnesses: ["codex"] }]);
+    api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
+    renderWithClient(<SectionWithSave projectId="p1" config={config} />);
+    await pickManaged("codex", "Codex", /Team gateway/);
+    await chooseSource("codex", "Harness configuration (no longer supported)");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(api.setProjectConnection).not.toHaveBeenCalled();
+
+    await pickManaged("codex", "Codex", /Team gateway/);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "codex", {
+        source: "managed",
+        connection_id: "c1",
+        enforce: true,
+      }),
+    );
+  });
+
   it("saves nothing until Save, then writes only the families that changed", async () => {
+    api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, harnesses: ["claude"] }]);
     api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
-    await chooseSource("claude", "The harness's own configuration");
-    fireEvent.change(screen.getByPlaceholderText("/path/to/settings.json"), {
-      target: { value: "/etc/claude/settings.json" },
-    });
+    await pickManaged("claude", "Claude", /Team gateway/);
     expect(api.setProjectConnection).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.setProjectConnection).toHaveBeenCalledTimes(1));
     expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "claude", {
-      source: "harness-native",
+      source: "managed",
+      connection_id: "c1",
       enforce: true,
-      isolate_config: true,
-      claude_settings: "/etc/claude/settings.json",
     });
     expect(api.clearProjectConnection).not.toHaveBeenCalled();
   });
@@ -671,10 +714,12 @@ describe("ProjectConnectionsSection", () => {
   });
 
   it("blocks Save while an edited binding is incomplete", async () => {
+    api.listManagedConnections.mockResolvedValue([]);
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
-    await chooseSource("claude", "The harness's own configuration");
+    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
+    await chooseSource("claude", "Managed connection");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(screen.getByText("Enter a value.")).toBeInTheDocument();
+    expect(screen.getByText("Pick a connection.")).toBeInTheDocument();
   });
 
   it("binds a managed connection that allows the family", async () => {
@@ -711,7 +756,7 @@ describe("ProjectConnectionsSection", () => {
     const copilot = screen.getByTestId("project-connection-copilot");
     fireEvent.click(copilot.querySelector("[role=combobox]") as HTMLElement);
     const managed = await screen.findByRole("option", { name: "Managed connection" });
-    expect(screen.queryByRole("option", { name: "The harness's own configuration" })).toBeNull();
+    expect(screen.queryByRole("option", { name: /Harness configuration/ })).toBeNull();
     fireEvent.click(managed);
     fireEvent.click(screen.getByRole("combobox", { name: "Copilot managed connection" }));
     fireEvent.click(await screen.findByRole("option", { name: /Team gateway/ }));
