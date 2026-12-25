@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
+import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 
@@ -77,31 +78,58 @@ async def test_project_config_is_not_validated_for_connections_while_off(
     assert resp.status_code == 200
 
 
-async def test_set_and_clear_a_connection_keeps_other_config(client: httpx.AsyncClient) -> None:
-    created = await client.post("/v1/projects", json={"name": "p", "config": {"workspace": "/w"}})
-    project_id = created.json()["id"]
+async def test_a_stored_host_binding_opens_saves_back_and_clears(
+    client: httpx.AsyncClient, db_uri: str
+) -> None:
+    """The settings page reads and sends back the whole config, this binding included."""
+    connections = {"codex": {"source": "harness-native", "codex_profile": "team-a"}}
+    config = {"workspace": "/w", "connections": connections}
+    project_id = SqlAlchemyProjectStore(db_uri).create("d" * 32, "p", None, config).id
+    path = f"/v1/projects/{project_id}"
 
-    resp = await client.put(
-        f"/v1/projects/{project_id}/connections/codex", json={"codex_profile": "team-a"}
-    )
-    assert resp.status_code == 200
-    assert resp.json()["config"] == {
-        "workspace": "/w",
-        "connections": {
-            "codex": {
-                "source": "harness-native",
-                "enforce": True,
-                "isolate_config": True,
-                "codex_profile": "team-a",
-            }
-        },
-    }
-    fetched = await client.get(f"/v1/projects/{project_id}")
-    assert fetched.json()["config"]["connections"]["codex"]["codex_profile"] == "team-a"
+    assert (await client.get(path)).json()["config"] == config
+    renamed = await client.patch(path, json={"name": "q", "config": {**config, "icon": "x"}})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["config"] == {**config, "icon": "x"}
+    kept = await client.patch(path, json={"config": {"workspace": "/w"}})
+    assert kept.json()["config"] == config
 
-    resp = await client.delete(f"/v1/projects/{project_id}/connections/codex")
-    assert resp.status_code == 200
-    assert resp.json()["config"] == {"workspace": "/w"}
+    edited = {"codex": {**connections["codex"], "enforce": False}}
+    refused = await client.patch(path, json={"config": {"connections": edited}})
+    assert refused.status_code == 400
+    assert (await client.get(path)).json()["config"] == config
+
+    cleared = await client.delete(f"{path}/connections/codex")
+    assert cleared.status_code == 200
+    assert cleared.json()["config"] == {"workspace": "/w"}
+
+
+@pytest.mark.parametrize(
+    ("family", "binding", "names"),
+    [
+        ("codex", {"codex_profile": "team-a"}, "a Codex profile"),
+        (
+            "claude",
+            {"source": "harness-native", "claude_settings": "/s.json"},
+            "a Claude settings",
+        ),
+    ],
+)
+async def test_a_new_host_binding_is_refused_on_every_write(
+    client: httpx.AsyncClient, family: str, binding: dict[str, str], names: str
+) -> None:
+    config = {"connections": {family: binding}}
+    project_id = (await client.post("/v1/projects", json={"name": "p"})).json()["id"]
+    path = f"/v1/projects/{project_id}"
+    for response in (
+        await client.post("/v1/projects", json={"name": "other", "config": config}),
+        await client.patch(path, json={"config": config}),
+        await client.put(f"{path}/connections/{family}", json=binding),
+    ):
+        assert response.status_code == 400
+        assert names in response.text
+        assert f"Bind a managed {family} connection instead" in response.text
+    assert (await client.get(path)).json()["config"] == {}
 
 
 async def test_connection_with_a_key_or_unknown_family_is_refused(
@@ -125,16 +153,3 @@ async def test_unknown_project_is_not_found(client: httpx.AsyncClient) -> None:
     resp = await client.put("/v1/projects/nope/connections/codex", json={"codex_profile": "a"})
     assert resp.status_code == 404
     assert (await client.delete("/v1/projects/nope/connections/codex")).status_code == 404
-
-
-async def test_create_and_patch_validate_a_connections_block(client: httpx.AsyncClient) -> None:
-    bad = {"connections": {"codex": {"codex_profile": "bad name"}}}
-    resp = await client.post("/v1/projects", json={"name": "p", "config": bad})
-    assert resp.status_code == 400
-
-    project_id = (await client.post("/v1/projects", json={"name": "p"})).json()["id"]
-    resp = await client.patch(f"/v1/projects/{project_id}", json={"config": bad})
-    assert resp.status_code == 400
-    good = {"connections": {"claude": {"claude_settings": "/s.json"}}}
-    resp = await client.patch(f"/v1/projects/{project_id}", json={"config": good})
-    assert resp.status_code == 200

@@ -44,22 +44,6 @@ def _session(labels: dict[str, str], args: list[str] | None) -> Conversation:
     )
 
 
-@pytest.mark.parametrize(
-    ("args", "family", "kept"),
-    [
-        (["--model", "m", "--profile", "team-a"], "codex", ["--model", "m"]),
-        (["-p", "team-a", "--", "--profile", "x"], "codex", ["--", "--profile", "x"]),
-        (["--settings=/s.json", "--resume"], "claude", ["--resume"]),
-        (["--settings", "/s.json"], "codex", ["--settings", "/s.json"]),
-        (["--profile", "team-a"], None, ["--profile", "team-a"]),
-    ],
-)
-def test_only_the_routing_familys_selector_is_removed(
-    args: list[str], family: str | None, kept: list[str]
-) -> None:
-    assert project_connection_launch.without_selector_args(args, family) == kept
-
-
 def test_runner_gets_no_routing_while_the_feature_is_off(server_state: None) -> None:
     session = _session(ROUTED, ["--profile", "team-a", "--yolo"])
 
@@ -67,7 +51,8 @@ def test_runner_gets_no_routing_while_the_feature_is_off(server_state: None) -> 
     snapshot = session_init_protocol.build_runner_session_init_payload(session, server_version="1")
     off = snapshot["session_init"]["snapshot"]  # type: ignore[index]
     assert off["labels"] == {"omnigent.ui": "terminal"}
-    assert off["terminal_launch_args"] == ["--yolo"]
+    # The person's own arguments stay.
+    assert off["terminal_launch_args"] == ["--profile", "team-a", "--yolo"]
     # The stored session keeps its routing for when the feature is back on.
     assert session.labels == ROUTED
 

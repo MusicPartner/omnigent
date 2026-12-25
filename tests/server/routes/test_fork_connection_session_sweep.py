@@ -302,7 +302,7 @@ async def test_rebinding_to_another_managed_connection_relabels_sessions_and_res
         assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
 
 
-async def test_rebinding_to_a_native_connection_stops_the_sessions(
+async def test_a_refused_binding_to_the_hosts_configuration_leaves_the_sessions_running(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
     ended_runners: list[str],
     db_uri: str,
@@ -324,15 +324,10 @@ async def test_rebinding_to_a_native_connection_stops_the_sessions(
             json={"claude_settings": "/settings.json"},
         )
 
-    assert switched.json()["connection_sessions"] == {
-        "affected": 1,
-        "restarted": 0,
-        "stopped": 1,
-        "kept_running": 0,
-    }
-    assert ended_runners == [session]
+    assert switched.status_code == 400
+    assert ended_runners == []
     labels = service.session_store.get_conversation(session).labels
-    assert "replaced in its project" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+    assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
     assert labels[MANAGED_CONNECTION_LABEL_KEY] == connection
 
 

@@ -16,7 +16,6 @@ from omnigent.project_config_isolation import (
 )
 from omnigent.project_connections import (
     ambient_credentials_to_strip,
-    parse_connection,
     routing_label,
     split_routing_label,
 )
@@ -235,14 +234,6 @@ def test_codex_credential_links_are_dropped_without_touching_the_source(tmp_path
     assert (home / "config.toml").is_file()
     assert (source / "auth.json").is_file()
     drop_codex_credential_files(home)  # a second start finds nothing to drop
-
-
-def test_isolate_config_defaults_on_and_is_validated() -> None:
-    assert parse_connection("codex", {"codex_profile": "t"}).isolate_config is True
-    off = parse_connection("codex", {"codex_profile": "t", "isolate_config": False})
-    assert off.as_config()["isolate_config"] is False
-    with pytest.raises(Exception, match="isolate_config"):
-        parse_connection("codex", {"codex_profile": "t", "isolate_config": "no"})
 
 
 def test_routing_label_round_trips_and_still_strips_credentials() -> None:

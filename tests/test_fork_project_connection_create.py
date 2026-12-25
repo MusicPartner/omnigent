@@ -12,8 +12,19 @@ from omnigent.project_connections import ProjectConnectionError, connection_for_
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.scheduled import fire, source_session
 
-CODEX_PROJECT = {"connections": {"codex": {"codex_profile": "team-a"}}}
-CLAUDE_PROJECT = {"connections": {"claude": {"claude_settings": "C:/team/settings.json"}}}
+CID = "c" * 32
+CODEX_PROJECT = {"connections": {"codex": {"source": "managed", "connection_id": CID}}}
+CLAUDE_PROJECT = {"connections": {"claude": {"source": "managed", "connection_id": CID}}}
+ROUTING = {
+    "omnigent.project_connection": "codex+isolated",
+    "omnigent.managed_connection": CID,
+}
+NOTE = "omnigent.project_connection_note"
+
+
+def _host_project(*, enforce: bool) -> dict[str, Any]:
+    """A project saved before a connection had to be managed."""
+    return {"connections": {"codex": {"codex_profile": "team-a", "enforce": enforce}}}
 
 
 class _Projects:
@@ -43,10 +54,34 @@ def _resolve(**overrides: Any) -> tuple[list[str] | None, dict[str, str]]:
 
 def test_child_without_a_project_uses_its_parents_project() -> None:
     args, labels = _resolve(is_child=True, parent_project_id="p")
-    assert args == ["--profile", "team-a"]
-    assert labels == {"omnigent.project_connection": "codex+isolated"}
+    assert (args, labels) == (None, ROUTING)
     # A top-level session never borrows a parent project.
     assert _resolve(parent_project_id="p") == (None, {})
+
+
+@pytest.mark.parametrize(
+    ("overrides", "noted"),
+    [
+        ({"harness": "codex-native"}, True),
+        ({"harness": "codex"}, True),
+        ({"is_child": True, "project_id": None, "parent_project_id": "p"}, True),
+        # Another family, the agent's own credential, and the feature off say nothing.
+        ({"harness": "claude-native"}, False),
+        ({"executor_auth": object()}, False),
+        ({"enabled": False}, False),
+    ],
+)
+def test_a_session_beside_an_optional_host_binding_says_why_it_has_no_connection(
+    overrides: dict[str, Any], noted: bool
+) -> None:
+    projects = _Projects({"p": _host_project(enforce=False)})
+    inputs = {"project_store": projects, "project_id": "p", "launch_args": ["-x"], **overrides}
+    args, labels = _resolve(**inputs)
+    assert args == ["-x"]
+    assert labels.keys() == ({NOTE} if noted else set())
+    if noted:
+        assert "runs on the host's own login" in labels[NOTE]
+        assert "bind a managed codex connection" in labels[NOTE]
 
 
 def test_required_project_refuses_only_top_level_sessions_while_on() -> None:
@@ -88,11 +123,7 @@ async def test_scheduled_run_follows_the_project_connection() -> None:
     )
 
     args, labels = await launch_options(_fire_deps("project_connections"), task, **_fire_agent())
-    assert args == ["--profile", "team-a"]
-    assert labels == {
-        "omnigent.permission": "kept",
-        "omnigent.project_connection": "codex+isolated",
-    }
+    assert (args, labels) == (None, {"omnigent.permission": "kept", **ROUTING})
     # Off: upstream's answer, untouched.
     assert await launch_options(_fire_deps(""), task, **_fire_agent()) == (
         None,
@@ -110,7 +141,8 @@ async def test_scheduled_claude_run_remembers_its_mode_beside_a_connection() -> 
     args, labels = await launch_options(
         _fire_deps("project_connections"), task, **_fire_agent("claude-native")
     )
-    assert args == ["--permission-mode", "acceptEdits", "--settings", "C:/team/settings.json"]
+    assert args == ["--permission-mode", "acceptEdits"]
+    assert labels["omnigent.managed_connection"] == CID
     assert labels["omnigent.claude_native.launch_permission_mode"] == "acceptEdits"
 
 
@@ -154,12 +186,11 @@ def test_stored_bundle_is_deleted_when_the_connection_refuses() -> None:
     persist = project_connection_create.wrap_persist_stored_bundle(never_called, module)
     token = project_connection_create._UPLOAD_CONNECTION.set(
         project_connection_create.UploadConnection(
-            app_state=SimpleNamespace(project_store=_Projects({"p": CODEX_PROJECT})),
+            app_state=SimpleNamespace(project_store=_Projects({"p": _host_project(enforce=True)})),
             user_id="owner",
             project_id="p",
             parent_project_id=None,
             is_child=False,
-            # The Codex SDK harness cannot apply an enforced profile.
             harness="codex",
             executor_auth=None,
         )

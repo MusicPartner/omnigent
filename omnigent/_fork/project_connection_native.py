@@ -181,7 +181,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         :raises ProjectConnectionError: When a routed settings file cannot be read as JSON.
         """
         self._settings_pinned = True
-        values = split_settings_args(claude_args)[1] if self._project_connection else []
+        values = split_settings_args(claude_args)[1] if self.managed else []
         if len(values) > 1:
             from omnigent.harnesses.claude_native.bridge import _write_json_file
 

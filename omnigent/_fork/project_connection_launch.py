@@ -1,31 +1,28 @@
 """Sessions routed by a project connection launch as upstream while the feature is off.
 
-A session created while ``project_connections`` was on keeps its routing labels
-and the ``--profile``/``--settings`` selector in its stored launch args. With the
-feature off the runner would still act on them (strip credentials, isolate the
-config, ask the key broker, which answers 404) and the session would refuse to
-start. The server drops them from the session-init snapshot it sends the runner
-instead; the stored session is left alone, so turning the feature back on
-restores the routing.
+A session created while ``project_connections`` was on keeps its routing labels.
+With the feature off the runner would still act on them (strip credentials,
+isolate the config, ask the key broker, which answers 404) and the session would
+refuse to start. The server drops them from the session-init snapshot it sends
+the runner instead; the stored session is left alone, so turning the feature
+back on restores the routing.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
-    split_routing_label,
 )
 
 # Set when this process builds the server app; ``None`` in other processes.
 _server_enabled: bool | None = None
 
-_SELECTORS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
 _ROUTING_KEYS = (PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY)
 
 
@@ -40,47 +37,14 @@ def server_enabled() -> bool | None:
     return _server_enabled
 
 
-def without_selector_args(args: Sequence[str], family: str | None) -> list[str]:
-    """Remove the connection's launch selector of *family* from *args*.
-
-    :param args: Stored launch args, e.g. ``["--model", "m", "--profile", "team-a"]``.
-    :param family: The routing family, ``"codex"`` (``--profile``/``-p``) or
-        ``"claude"`` (``--settings``); any other value removes nothing.
-    """
-    selectors = _SELECTORS.get(family or "", ())
-    kept: list[str] = []
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg == "--":
-            kept.extend(args[index:])
-            break
-        if arg in selectors and index + 1 < len(args):
-            index += 2
-            continue
-        if not any(arg.startswith(f"{flag}=") for flag in selectors if flag.startswith("--")):
-            kept.append(arg)
-        index += 1
-    return kept
-
-
 def is_routed(labels: Mapping[str, str] | None) -> bool:
     """Whether *labels* carry a project connection's routing."""
     return labels is not None and any(key in labels for key in _ROUTING_KEYS)
 
 
-def without_routing(
-    labels: Mapping[str, str], args: Sequence[str] | None
-) -> tuple[dict[str, str], list[str] | None]:
-    """*labels* and *args* with the connection routing removed.
-
-    :param labels: The session's labels, e.g. ``{"omnigent.project_connection": "codex"}``.
-    :param args: The session's stored launch args, or ``None``.
-    :returns: The labels without the routing keys and the args without the selector.
-    """
-    family, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
-    kept = {key: value for key, value in labels.items() if key not in _ROUTING_KEYS}
-    return kept, without_selector_args(args, family) if args is not None else None
+def without_routing(labels: Mapping[str, str]) -> dict[str, str]:
+    """*labels* without a project connection's routing."""
+    return {key: value for key, value in labels.items() if key not in _ROUTING_KEYS}
 
 
 def inert_launch(conversation: Any) -> Any:
@@ -90,8 +54,7 @@ def inert_launch(conversation: Any) -> Any:
     """
     if not is_routed(conversation.labels):
         return conversation
-    labels, args = without_routing(conversation.labels, conversation.terminal_launch_args)
-    return dataclasses.replace(conversation, labels=labels, terminal_launch_args=args)
+    return dataclasses.replace(conversation, labels=without_routing(conversation.labels))
 
 
 def wrap_session_init_payload(original: Any, _module: Any) -> Any:

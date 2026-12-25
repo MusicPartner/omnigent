@@ -1,13 +1,16 @@
-"""Project connections: a project names the harness's own model access for its sessions.
+"""Project connections: a project names the model access of its sessions.
 
 A connection is stored in the project's config under ``connections``, one per
-harness family (``claude``, ``codex`` or ``copilot``). The harness-native source
-names a Codex ``--profile`` from the host's ``config.toml`` or a Claude Code
-``--settings`` file on the host; Omnigent stores the reference, never a key.
-The managed source names a server-managed connection, whose key reaches the
-harness through the credential broker. Copilot has only the managed source:
-the Copilot SDK and the Copilot CLI agent (``acp:copilot-cli``) take it as a
-BYOK provider, and a session without one uses the user's GitHub Copilot sign-in.
+harness family (``claude``, ``codex`` or ``copilot``). It names a server-managed
+connection, whose key reaches the harness through the credential broker;
+Omnigent stores the reference, never a key. Copilot takes it as a BYOK provider
+(the Copilot SDK and the Copilot CLI agent, ``acp:copilot-cli``), and a session
+without one uses the user's GitHub Copilot sign-in.
+
+A stored binding to a Codex profile or a Claude settings file on the host
+(``source: harness-native``) still parses, but routes nothing: ``enforce``
+refuses a new session, and without it the session runs on the host's own login
+and carries a note. No such binding can be saved.
 
 Precedence at session start, highest first: the agent's explicit
 ``executor.auth``, the project's connection, the host default. On an SDK
@@ -60,14 +63,10 @@ PROJECT_REQUIRED_KEY = "project_required"
 
 HarnessFamily = Literal["claude", "codex", "copilot"]
 FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex", "copilot")
-#: Families with no harness configuration a project could name: managed connections only.
-MANAGED_ONLY_FAMILIES: frozenset[str] = frozenset({"copilot"})
 
-# Harnesses whose native CLI takes the connection's launch flag.
 _NATIVE_HARNESSES: dict[str, HarnessFamily] = {"claude-native": "claude", "codex-native": "codex"}
 # The Claude and Codex SDK harnesses take a managed connection through their
-# environment (``omnigent.inner.sdk_connection_handoff``) but have no launch flag
-# for a profile or settings file, so enforce refuses a harness-native connection.
+# environment (``omnigent.inner.sdk_connection_handoff``).
 _SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
 # Harnesses that take a managed connection as a BYOK provider: the Copilot SDK
 # through its session ``provider``, the Copilot CLI agent through its
@@ -76,8 +75,11 @@ _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
     "copilot": "copilot",
     "acp:copilot-cli": "copilot",
 }
-# Harnesses the runner hands a managed connection to without a launch flag.
-_ENV_HARNESSES: dict[str, HarnessFamily] = {**_SDK_HARNESSES, **_PROVIDER_HARNESSES}
+
+# The CLI flags that pick a model account of the harness's own.
+_SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
+# What a stored binding without a managed connection names, by family.
+_HOST_REFERENCE = {"codex": "a Codex profile", "claude": "a Claude settings file"}
 
 _CONNECTION_FIELDS = {
     "source",
@@ -88,17 +90,7 @@ _CONNECTION_FIELDS = {
     "isolate_config",
     "connection_id",
 }
-_MAX_MODELS = 64
-_MAX_MODEL_ID = 200
 _CONNECTION_ID = re.compile(r"^[0-9a-f]{32}$")
-_PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_MAX_SETTINGS_PATH = 1024
-_WINDOWS_DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
-_POSIX_DEVICE_ROOTS = ("/dev", "/proc", "/sys")
-_WINDOWS_DEVICE_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789"}
-)
 
 
 class ProjectConnectionError(HarnessConfigurationError):
@@ -119,24 +111,15 @@ class ProjectConnectionError(HarnessConfigurationError):
 class ProjectConnection:
     """One harness family's model access for a project.
 
-    :param family: ``"claude"`` or ``"codex"``.
-    :param codex_profile: Codex profile name from the host's ``config.toml``.
-    :param claude_settings: Path of a Claude Code settings file on the host.
+    :param family: ``"claude"``, ``"codex"`` or ``"copilot"``.
     :param enforce: Refuse to start rather than fall back to another credential.
-    :param models: Model ids the project offers, default first; empty to take
-        them from the profile or settings file.
-    :param isolate_config: Give each routed session its own harness config
-        directory, without the user's credential files.
     :param connection_id: Id of a server-managed connection; its key reaches the
-        harness through the credential broker, never through the project.
+        harness through the credential broker, never through the project. ``None`` for a
+        stored binding to the host's own harness configuration, which routes nothing.
     """
 
     family: HarnessFamily
-    codex_profile: str | None = None
-    claude_settings: str | None = None
     enforce: bool = True
-    models: tuple[str, ...] = ()
-    isolate_config: bool = True
     connection_id: str | None = None
 
     @property
@@ -145,29 +128,14 @@ class ProjectConnection:
         return self.connection_id is not None
 
     def as_config(self) -> dict[str, Any]:
-        """The stored form, as kept under the project's ``connections``."""
-        stored: dict[str, Any] = {
-            "source": SOURCE_MANAGED if self.managed else SOURCE_HARNESS_NATIVE,
+        """The stored form of a managed binding, as kept under the project's ``connections``."""
+        return {
+            "source": SOURCE_MANAGED,
             "enforce": self.enforce,
-            "isolate_config": self.isolate_config,
+            # A routed session always gets its own config directory.
+            "isolate_config": True,
+            "connection_id": self.connection_id,
         }
-        if self.connection_id is not None:
-            stored["connection_id"] = self.connection_id
-        if self.codex_profile is not None:
-            stored["codex_profile"] = self.codex_profile
-        if self.claude_settings is not None:
-            stored["claude_settings"] = self.claude_settings
-        if self.models:
-            stored["models"] = list(self.models)
-        return stored
-
-    def launch_args(self) -> list[str]:
-        """The harness CLI flag that selects this connection; none for a managed one."""
-        if self.managed:
-            return []
-        if self.family == "codex":
-            return ["--profile", str(self.codex_profile)]
-        return ["--settings", str(self.claude_settings)]
 
 
 def _resolved_harness(harness: str | None) -> str | None:
@@ -215,53 +183,6 @@ def namespaced_harness(harness: str | None, executor: object | None) -> str | No
     return declared if isinstance(declared, str) and declared.startswith("acp:") else harness
 
 
-def is_plain_host_path(value: str) -> bool:
-    r"""Whether *value* is a plain file path a host may open for a connection.
-
-    Accepts an absolute POSIX path, a Windows drive path or a ``~`` path. Refuses
-    relative paths, UNC shares and device namespaces (``\\server\share``,
-    ``\\.\pipe``, ``//server``), POSIX device trees (``/dev``, ``/proc``,
-    ``/sys``) and Windows device names (``C:\x\NUL``): opening one can hang the
-    reader or make a Windows host authenticate to another machine.
-
-    :param value: The path, e.g. ``"~/.claude/team.json"`` or ``"C:\cfg\team.json"``.
-    """
-    if value.startswith(("\\\\", "//", "\\/", "/\\")):
-        return False
-    if value == "~" or value.startswith(("~/", "~\\")):
-        rest = value[1:]
-    elif _WINDOWS_DRIVE_PATH.match(value):
-        rest = value[2:]
-    elif value.startswith("/"):
-        rest = value
-        if any(rest == root or rest.startswith(f"{root}/") for root in _POSIX_DEVICE_ROOTS):
-            return False
-    else:
-        return False
-    for part in re.split(r"[\\/]", rest):
-        if part.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES:
-            return False
-    return bool(rest.strip("\\/ "))
-
-
-def _parse_models(raw: object) -> tuple[str, ...]:
-    if raw is None:
-        return ()
-    if (
-        not isinstance(raw, list)
-        or len(raw) > _MAX_MODELS
-        or not all(
-            isinstance(model, str)
-            and model.strip()
-            and len(model) <= _MAX_MODEL_ID
-            and all(ord(char) >= 32 for char in model)
-            for model in raw
-        )
-    ):
-        raise ProjectConnectionError("models must be a list of model ids, the default first")
-    return tuple(dict.fromkeys(model.strip() for model in raw))
-
-
 def _is_family(family: str) -> TypeGuard[HarnessFamily]:
     return family in FAMILIES
 
@@ -277,10 +198,11 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
 
     :param family: ``"claude"``, ``"codex"`` or ``"copilot"`` (managed only).
     :param raw: The connection mapping, e.g.
-        ``{"source": "harness-native", "codex_profile": "team-a"}``.
-    :raises ProjectConnectionError: On an unknown family or field, a source
-        other than ``harness-native``, a missing or malformed reference, or a
-        reference for the other family.
+        ``{"source": "managed", "connection_id": "0123456789abcdef0123456789abcdef"}``.
+    :returns: The connection; not :attr:`~ProjectConnection.managed` for a stored binding
+        to the host's own harness configuration, whose other fields are not read.
+    :raises ProjectConnectionError: On an unknown family, field or source, or a
+        missing or malformed connection id.
     """
     if not _is_family(family):
         raise _unknown_family(family)
@@ -289,71 +211,63 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
     unknown = set(raw) - _CONNECTION_FIELDS
     if unknown:
         raise ProjectConnectionError(
-            f"Unknown {family} connection field {sorted(unknown)[0]!r}. Omnigent stores "
-            "references to the harness's own configuration, never keys."
+            f"Unknown {family} connection field {sorted(unknown)[0]!r}. A project stores the "
+            "id of a managed connection, never keys."
         )
     source = raw.get("source", SOURCE_HARNESS_NATIVE)
-    if family in MANAGED_ONLY_FAMILIES and source != SOURCE_MANAGED:
+    if family == "copilot" and source != SOURCE_MANAGED:
         raise ProjectConnectionError(
             f"A {family} connection must be a managed connection: Copilot has no "
             "configuration file a project could name, and without a connection its "
             "sessions use the user's GitHub Copilot sign-in."
         )
-    if source == SOURCE_MANAGED:
-        connection_id = raw.get("connection_id")
-        enforce = raw.get("enforce", True)
-        if not isinstance(connection_id, str) or not _CONNECTION_ID.match(connection_id):
-            raise ProjectConnectionError("connection_id must be the id of a managed connection")
-        if raw.get("codex_profile") is not None or raw.get("claude_settings") is not None:
-            raise ProjectConnectionError(
-                f"A managed {family} connection cannot also name a profile or settings file"
-            )
-        if not isinstance(enforce, bool):
-            raise ProjectConnectionError("enforce must be true or false")
-        return ProjectConnection(family, enforce=enforce, connection_id=connection_id)
-    if source != SOURCE_HARNESS_NATIVE or raw.get("connection_id") is not None:
-        raise ProjectConnectionError(
-            f"Unsupported {family} connection source {source!r}; use harness-native or managed"
-        )
-    profile = raw.get("codex_profile")
-    settings = raw.get("claude_settings")
-    other = settings if family == "codex" else profile
-    if other is not None:
-        wrong = "claude_settings" if family == "codex" else "codex_profile"
-        raise ProjectConnectionError(f"The {family} connection cannot set {wrong}")
     enforce = raw.get("enforce", True)
     if not isinstance(enforce, bool):
         raise ProjectConnectionError("enforce must be true or false")
-    isolate = raw.get("isolate_config", True)
-    if not isinstance(isolate, bool):
-        raise ProjectConnectionError("isolate_config must be true or false")
-    models = _parse_models(raw.get("models"))
-    if family == "codex":
-        if not isinstance(profile, str) or not _PROFILE_NAME.match(profile):
-            raise ProjectConnectionError(
-                "codex_profile must name a profile from the host's Codex config.toml "
-                "(letters, digits, '.', '_' and '-')"
-            )
-        return ProjectConnection(
-            "codex", codex_profile=profile, enforce=enforce, models=models, isolate_config=isolate
-        )
-    if (
-        not isinstance(settings, str)
-        or len(settings) > _MAX_SETTINGS_PATH
-        or any(ord(char) < 32 for char in settings)
-        # An inline JSON document would put credentials into the project config.
-        or not is_plain_host_path(settings.strip())
-    ):
+    connection_id = raw.get("connection_id")
+    if source == SOURCE_HARNESS_NATIVE and connection_id is None:
+        return ProjectConnection(family, enforce=enforce)
+    if source != SOURCE_MANAGED:
         raise ProjectConnectionError(
-            "claude_settings must be the absolute path of a Claude Code settings file on "
-            "the host (or start with ~), not a network share or device"
+            f"Unsupported {family} connection source {source!r}; use {SOURCE_MANAGED}"
         )
-    return ProjectConnection(
-        "claude",
-        claude_settings=settings.strip(),
-        enforce=enforce,
-        models=models,
-        isolate_config=isolate,
+    if not isinstance(connection_id, str) or not _CONNECTION_ID.match(connection_id):
+        raise ProjectConnectionError("connection_id must be the id of a managed connection")
+    if raw.get("codex_profile") is not None or raw.get("claude_settings") is not None:
+        raise ProjectConnectionError(
+            f"A managed {family} connection cannot also name a profile or settings file"
+        )
+    return ProjectConnection(family, enforce=enforce, connection_id=connection_id)
+
+
+def host_configuration_refused(family: str) -> ProjectConnectionError:
+    """The refusal to save a binding to the host's own harness configuration.
+
+    :param family: ``"claude"`` or ``"codex"``.
+    """
+    return ProjectConnectionError(
+        f"A project cannot use {_HOST_REFERENCE[family]} on the host. Bind a managed {family} "
+        "connection instead; create one under Settings > Model connections."
+    )
+
+
+def host_configuration_ended(family: str) -> str:
+    """Why a session that started on the host's own harness configuration cannot start again.
+
+    :param family: ``"claude"`` or ``"codex"``.
+    """
+    return (
+        f"This session started on {_HOST_REFERENCE[family]} on the host that its project named. "
+        "Projects no longer support that, so the session cannot start again. Bind a managed "
+        f"{family} connection in the project's settings, or remove the stored one, and start a "
+        "new session."
+    )
+
+
+def _host_configuration_unused(family: str) -> str:
+    return (
+        f"The project's {family} connection names {_HOST_REFERENCE[family]} on the host, which "
+        "projects no longer support"
     )
 
 
@@ -375,10 +289,13 @@ def with_connection(config: Mapping[str, Any] | None, family: str, raw: object) 
     """A copy of *config* with the *family* connection set (validated).
 
     :param config: The project's current config.
-    :param family: ``"claude"`` or ``"codex"``.
+    :param family: ``"claude"``, ``"codex"`` or ``"copilot"``.
     :param raw: The connection mapping to store.
+    :raises ProjectConnectionError: When *raw* is malformed or binds no managed connection.
     """
     connection = parse_connection(family, raw)
+    if not connection.managed:
+        raise host_configuration_refused(family)
     updated = dict(config or {})
     updated[CONNECTIONS_KEY] = {
         **dict(updated.get(CONNECTIONS_KEY) or {}),
@@ -549,6 +466,8 @@ def _has_flag(args: Sequence[str], flags: Sequence[str]) -> bool:
 
 #: Session label naming the harness family whose project connection routes the session.
 PROJECT_CONNECTION_LABEL_KEY = "omnigent.project_connection"
+#: Session label holding why the session does not run on its project's connection.
+PROJECT_CONNECTION_NOTE_LABEL_KEY = "omnigent.project_connection_note"
 
 #: Claude Code endpoint and provider switches: any of them sends a session's
 #: requests, and its connection's key, somewhere other than the connection says.
@@ -578,43 +497,18 @@ def routed_family(
     project_config: Mapping[str, Any] | None,
     harness: str | None,
     executor_auth: object | None,
-    launch_args: Sequence[str] | None,
 ) -> HarnessFamily | None:
-    """The family of the connection that routes this native session, or ``None``.
-
-    Call with the launch args returned by :func:`apply_connection_to_launch_args`:
-    a session is routed when its native harness has a connection and the
-    connection's selector reached the launch args.
+    """The family of the managed connection that routes this session, or ``None``.
 
     :param project_config: The project's ``config`` object.
     :param harness: The session's harness, e.g. ``"claude-native"``.
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
-    :param launch_args: The session's final launch args.
     """
-    harness = _resolved_harness(harness)
-    family = _NATIVE_HARNESSES.get(harness or "") or _ENV_HARNESSES.get(harness or "")
+    family = harness_family(harness)
     if family is None or executor_auth is not None:
         return None
     connection = connections_from_config(project_config).get(family)
-    if connection is None:
-        return None
-    if connection.managed:
-        # Delivered through the environment; no launch flag to look for.
-        return family
-    if family in MANAGED_ONLY_FAMILIES or harness in _SDK_HARNESSES:
-        return None
-    selector = "--profile" if family == "codex" else "--settings"
-    flags = ("--profile", "-p") if family == "codex" else ("--settings",)
-    chosen = connection.launch_args()[1]
-    args = list(launch_args or [])
-    for index, arg in enumerate(args):
-        if arg == "--":
-            break
-        if arg in flags and index + 1 < len(args) and args[index + 1] == chosen:
-            return family
-        if arg == f"{selector}={chosen}":
-            return family
-    return None
+    return family if connection is not None and connection.managed else None
 
 
 #: Session label naming the managed connection whose key the runner fetches at start.
@@ -675,19 +569,18 @@ def apply_connection_to_launch_args(
     executor_auth: object | None,
     launch_args: Sequence[str] | None,
 ) -> list[str] | None:
-    """Resolve the project's connection into the session's native launch args.
+    """Check that the session can run under its project's connection.
 
     The agent's explicit ``executor.auth`` wins over the connection, and a
     harness with no connection of its own family is left alone. Under
-    ``enforce`` the session refuses to start when the harness cannot apply the
-    connection, or when the caller's launch args already select another
-    profile or settings file.
+    ``enforce`` the session refuses to start when the connection cannot route it,
+    or when the caller's launch args select a profile or settings file.
 
     :param project_config: The project's ``config`` object.
     :param harness: The session's harness, e.g. ``"codex-native"``.
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
     :param launch_args: The session's launch args so far.
-    :returns: The launch args to persist (a new list when changed).
+    :returns: The launch args to persist: a managed connection adds none.
     :raises ProjectConnectionError: When enforce cannot be satisfied.
     """
     harness = _resolved_harness(harness)
@@ -700,27 +593,22 @@ def apply_connection_to_launch_args(
     if connection is None:
         _refuse_unroutable_harness(harness, connections)
         return args
-    if harness in _ENV_HARNESSES and connection.managed:
-        # The runner hands the harness the connection in its environment; no launch flag.
+    if not connection.enforce:
         return args
-    if harness not in _NATIVE_HARNESSES:
-        if connection.enforce:
+    if not connection.managed:
+        raise ProjectConnectionError(
+            f"{_host_configuration_unused(connection.family)}, and the project enforces it, so "
+            f"the session cannot start. Bind a managed {connection.family} connection in the "
+            "project's settings, or remove the stored one."
+        )
+    if harness in _NATIVE_HARNESSES:
+        flags = _SELECTOR_FLAGS[connection.family]
+        if _has_flag(args or [], flags):
             raise ProjectConnectionError(
-                f"The project's {family} connection cannot be applied to the {harness} "
-                "harness yet, and the project enforces it. Use the native harness or "
-                "turn enforcement off for this connection."
+                f"The session's launch arguments select their own {flags[0]}, which "
+                f"conflicts with the project's enforced {connection.family} connection."
             )
-        return args
-    selector = ("--profile", "-p") if family == "codex" else ("--settings",)
-    current = args or []
-    if _has_flag(current, selector):
-        if connection.enforce:
-            raise ProjectConnectionError(
-                f"The session's launch arguments select their own {selector[0]}, which "
-                f"conflicts with the project's enforced {family} connection."
-            )
-        return args
-    return [*current, *connection.launch_args()] if not connection.managed else args
+    return args
 
 
 def _refuse_unroutable_harness(
@@ -824,8 +712,9 @@ def connection_for_new_session(
 
     A child session without its own project uses its parent's. The agent's own
     ``executor.auth`` wins, then the project's connection; enforce refuses a
-    harness that cannot apply it. While the feature is off the launch args come
-    back unchanged with no labels. Blocking (reads the project store).
+    harness that cannot apply it. A session whose project still names the host's own
+    harness configuration gets a note instead of a route. While the feature is off the
+    launch args come back unchanged with no labels. Blocking (reads the project store).
 
     :param enabled: Whether the ``project_connections`` feature is on.
     :param required: Whether the server requires a project for top-level sessions.
@@ -836,7 +725,7 @@ def connection_for_new_session(
     :param harness: The session's harness, e.g. ``"codex-native"``.
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
     :param launch_args: The session's launch args so far.
-    :returns: The launch args to persist and the routing labels to stamp on the session.
+    :returns: The launch args to persist and the connection labels to stamp on the session.
     :raises ProjectConnectionError: When a project is required and none was named, or
         enforce cannot be satisfied.
     """
@@ -862,15 +751,20 @@ def connection_for_new_session(
         project_config=project.config,
         harness=harness,
         executor_auth=executor_auth,
-        launch_args=routed_args,
     )
     if routed is not None:
-        labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(
-            routed, isolate_config=connections_from_config(project.config)[routed].isolate_config
-        )
+        labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(routed, isolate_config=True)
         managed_id = managed_connection_id(project.config, routed)
         if managed_id is not None:
             labels[MANAGED_CONNECTION_LABEL_KEY] = managed_id
+        return routed_args, labels
+    family = harness_family(harness) if executor_auth is None else None
+    if family is not None and family in connections_from_config(project.config):
+        labels[PROJECT_CONNECTION_NOTE_LABEL_KEY] = (
+            f"{_host_configuration_unused(family)}, so this session runs on the host's own "
+            f"login. To use a connection, bind a managed {family} connection in the project's "
+            "settings and start a new session."
+        )
     return routed_args, labels
 
 

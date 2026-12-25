@@ -21,7 +21,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
         FeatureDefinition(
             feature=Feature.PROJECT_CONNECTIONS,
             description=(
-                "Project connections: a project names its harness's own model access for its "
+                "Project connections: a project binds managed model connections for its "
                 "sessions, with the connection routes, launch routing, model narrowing, "
                 "config isolation and project rebinding"
             ),

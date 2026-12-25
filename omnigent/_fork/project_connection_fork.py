@@ -1,7 +1,6 @@
 """Project connection of a forked session.
 
-A same-agent fork keeps native selectors in its copied launch arguments.
-Managed routes are resolved afresh because the project binding can change.
+A fork takes the connection its project binds now, not the one its source started with.
 """
 
 from __future__ import annotations
@@ -13,8 +12,6 @@ from typing import Any
 
 from omnigent._fork.project_connection_create import ROUTING_LABEL_KEYS
 from omnigent.project_connections import (
-    MANAGED_CONNECTION_LABEL_KEY,
-    PROJECT_CONNECTION_LABEL_KEY,
     apply_project_connection_at_create,
     connections_enabled,
     load_agent_spec,
@@ -58,8 +55,8 @@ async def fork_connection(
     project_store: Any,
     project_id: str | None,
     user_id: str | None,
-    source_labels: Mapping[str, str],
-    switching_agent: bool,
+    source_labels: Mapping[str, str],  # noqa: ARG001 - the unattended patch reads it
+    switching_agent: bool,  # noqa: ARG001 - the unattended patch reads it
     base_agent: Any,
     agent_cache: Any,
     harness: str | None,
@@ -81,12 +78,6 @@ async def fork_connection(
     :raises ProjectConnectionError: When enforce cannot be satisfied for the fork.
     """
     if not connections_enabled(request):
-        return ForkConnection()
-    if (
-        not switching_agent
-        and PROJECT_CONNECTION_LABEL_KEY in source_labels
-        and MANAGED_CONNECTION_LABEL_KEY not in source_labels
-    ):
         return ForkConnection()
     if agent_cache is None:
         from omnigent.runtime import get_agent_cache

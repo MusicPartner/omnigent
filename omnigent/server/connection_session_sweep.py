@@ -12,8 +12,7 @@ launches a new one that fetches the current key, or is refused when none is left
 * A deleted or unbound connection stops every affected session whose project
   enforces it, with a note on the session; others restart without it.
 * A project that swaps the connection for another managed one relabels its sessions to
-  the new connection and restarts the idle ones; a swap to a connection a session cannot
-  use (a harness-native one) stops it like an unbind.
+  the new connection and restarts the idle ones.
 * A project that binds a managed connection again takes its waiting sessions along.
 """
 
@@ -35,10 +34,11 @@ from omnigent.db.db_models import (
     current_workspace_id,
 )
 from omnigent.entities.conversation import Conversation
-from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY, rebind_session_project
+from omnigent.project_binding import rebind_session_project
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_NOTE_LABEL_KEY,
     ProjectConnectionError,
     connection_owner,
     connections_from_config,
@@ -241,7 +241,6 @@ async def rebind_waiting_sessions(
             project_store,
             session_id=conversation.id,
             user_id=await asyncio.to_thread(connection_owner, conversation_store, conversation),
-            previous_project_id=project_id,
             new_project_id=project_id,
         )
         if outcome is not None and outcome.managed_connection_id is not None:
@@ -390,7 +389,6 @@ async def apply_connection_change(
                     project_store,
                     session_id=conversation.id,
                     user_id=owner,
-                    previous_project_id=project_id,
                     new_project_id=project_id,
                 )
                 if (

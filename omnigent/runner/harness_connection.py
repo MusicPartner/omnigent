@@ -45,6 +45,7 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     ambient_credentials_to_strip,
+    host_configuration_ended,
     split_routing_label,
 )
 from omnigent.runner.managed_connection_delivery import (
@@ -377,22 +378,24 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
 def native_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """The environment of a routed native launch; ``None`` when unrouted.
 
-    The family's ambient credentials go, and a managed connection's gateway and key take
+    The family's ambient credentials go, and the managed connection's gateway and key take
     their place. A connection on the person's own login keeps the login's token variable.
 
-    :raises ProjectConnectionError: When a managed connection has no key.
+    :raises ProjectConnectionError: When the managed connection has no key, or the session
+        started on the host's own harness configuration, which routes nothing anymore.
     """
     labels = request.labels or {}
     project = labels.get(PROJECT_CONNECTION_LABEL_KEY)
     connection_id = labels.get(MANAGED_CONNECTION_LABEL_KEY)
     if not project and not connection_id:
         return None
-    env: dict[str, str] = {}
+    family = request.harness.removesuffix("-native")
+    if not connection_id:
+        # Not on the host's login instead: only the server knows whether the project enforces.
+        raise ProjectConnectionError(host_configuration_ended(family))
+    delivered = delivered_connection(request.route, family, connection_id)
+    env = claude_env(delivered) if family == "claude" else codex_env(delivered)
     unset = set(ambient_credentials_to_strip(project))
-    if connection_id:
-        family = request.harness.removesuffix("-native")
-        delivered = delivered_connection(request.route, family, connection_id)
-        env = claude_env(delivered) if family == "claude" else codex_env(delivered)
-        if delivered.subscription:
-            unset.discard("CLAUDE_CODE_OAUTH_TOKEN")
+    if delivered.subscription:
+        unset.discard("CLAUDE_CODE_OAUTH_TOKEN")
     return LaunchContribution(env=env, env_unset=frozenset(unset))
