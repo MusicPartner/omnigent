@@ -11,6 +11,7 @@ import {
   useWorkspaceEnvironment,
 } from "@/hooks/useWorkspaceChangedFiles";
 import { isEditorLevel } from "@/lib/permissionsApi";
+import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 
 const NO_CHANGED_FILES: readonly WorkspaceChangedFile[] = [];
 
@@ -52,7 +53,9 @@ export function useWorkspaceResources({
     environmentQuery,
     // Until the environment answers (an asleep host), the server reports the bound workspace as root.
     pendingWorkspaceRoot:
-      canBrowseWorkspace && !environmentQuery.data && workspace?.startsWith("/") ? workspace : null,
+      canBrowseWorkspace && !environmentQuery.data && workspace && isAbsoluteHostLocation(workspace)
+        ? workspace
+        : null,
     showFilesPanel: canBrowseWorkspace && environmentQuery.data?.available !== false,
     changedCount: changedFiles.data?.data.length ?? 0,
     changedFiles: changedFiles.data?.data ?? NO_CHANGED_FILES,

@@ -6946,7 +6946,10 @@ function NewChatLandingContent({
   }
 
   /** The routing, model and effort a launch on *agent* pins. */
-  const launchModelSettings = (agent: (typeof agentList)[number] | undefined) => {
+  const launchModelSettings = (
+    agent: (typeof agentList)[number] | undefined,
+    unpickedModel: string | null = null,
+  ) => {
     const nativeHarness = nativeCodingAgentForAvailableAgent(agent)?.harness;
     // The fully-auto harness always routes; elsewhere routing rides along only
     // where it's eligible, so a stale "on" can't stick with no control to clear it.
@@ -6962,7 +6965,7 @@ function NewChatLandingContent({
     const submittedModel =
       fusionSelected && pickerFusion !== undefined
         ? currentFusionCombo(pickerFusion, fusionModelUid).modelUid
-        : pickedModel || nativeCatalogDefaultModel(nativeHarness, pickerModelOptions);
+        : pickedModel || unpickedModel;
     const normalizedModelOverride =
       !smartRoutingHarnessSelected &&
       !routingOwnsModel &&
@@ -7126,7 +7129,10 @@ function NewChatLandingContent({
         routingOwnsModel,
         model: normalizedModelOverride,
         effort: normalizedReasoningEffort,
-      } = launchModelSettings(agent);
+      } = launchModelSettings(
+        agent,
+        nativeCatalogDefaultModel(nativeAgent?.harness, pickerModelOptions),
+      );
       // A pinned native pane routes its MODEL at create too: the terminal
       // launches with the session row and its turns start in the TUI, so
       // routing after the fact means blocking the first prompt and replaying

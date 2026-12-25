@@ -278,6 +278,7 @@ export function ProjectSettingsDialog({
     if (
       !open ||
       placementChanged ||
+      connections.edited ||
       modeEdited ||
       (repositoryVisible && repositoryChanged) ||
       useWorktree !== (seeded.use_worktree ?? readAlwaysUseWorktree()) ||

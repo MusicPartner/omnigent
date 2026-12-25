@@ -30,6 +30,8 @@ export interface ProjectConnectionDrafts {
   problems: Record<ConnectionFamily, string | null>;
   /** The first problem across the families, or `null`. */
   problem: string | null;
+  /** Whether a draft differs from its stored binding. */
+  edited: boolean;
   /** Writes every family whose draft differs from its stored binding. */
   saveAll: () => Promise<void>;
 }
@@ -81,6 +83,7 @@ export function useProjectConnectionDrafts(
     drafts,
     setDraft: (family, patch) =>
       setDrafts((prev) => ({ ...prev, [family]: { ...prev[family], ...patch } })),
+    edited: CONNECTION_FAMILIES.some(edited),
     problems,
     problem: CONNECTION_FAMILIES.map((family) => problems[family]).find(Boolean) ?? null,
     saveAll,

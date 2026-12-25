@@ -19,6 +19,20 @@ vi.mock("@/hooks/useTerminals", async (importOriginal) => ({
 afterEach(cleanup);
 
 it.each([
+  ["/home/me/repo", "/home/me/repo"],
+  ["D:\\work\\repo", "D:\\work\\repo"],
+  ["repo", null],
+])("falls back to the bound workspace %s until the environment answers", (workspace, root) => {
+  vi.mocked(useWorkspaceEnvironment).mockReturnValueOnce({ data: undefined } as ReturnType<
+    typeof useWorkspaceEnvironment
+  >);
+  const { result } = renderHook(() =>
+    useWorkspaceResources({ sessionId: "s", permissionLevel: null, workspace }),
+  );
+  expect(result.current.pendingWorkspaceRoot).toBe(root);
+});
+
+it.each([
   { permissionLevel: null, shareWorkspaceFiles: false, browse: true },
   { permissionLevel: 2, shareWorkspaceFiles: false, browse: true },
   { permissionLevel: 1, shareWorkspaceFiles: false, browse: false },
