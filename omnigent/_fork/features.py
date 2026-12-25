@@ -136,7 +136,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/codex_windows.py",
             "omnigent/inner/codex_windows_mcp_login.py",
             "omnigent/inner/copilot_gateway_windows.py",
-            "omnigent/inner/pi_plugin_commands_windows.py",
             "omnigent/inner/pi_windows.py",
             "omnigent/inner/pi_windows_auth.py",
             "omnigent/inner/sandbox_capabilities.py",
