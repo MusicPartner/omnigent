@@ -21,3 +21,14 @@ it("uses only the selected Copilot ACP model's advertised efforts", () => {
   expect(effortLevelsForConv(session, switched, nextRow.id, family)).toEqual(["low"]);
   expect(effortLevelsForConv(session, switched, defaultRow.id, family)).toEqual([]);
 });
+
+it("keeps the effort control of a headless Copilot session", () => {
+  const session = { harness: "copilot" };
+  expect(supportsEffortControl(session, "copilot")).toBe(true);
+  expect(effortLevelsForConv(session, [], null, "copilot")).toEqual([
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+  ]);
+});

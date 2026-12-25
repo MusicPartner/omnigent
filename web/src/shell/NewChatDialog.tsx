@@ -496,7 +496,6 @@ import {
   newSessionLocation,
   peekNewSessionHandoff,
 } from "@/lib/newSessionHandoff";
-import { isPickerSdkHarnessAgent } from "@/lib/pickerSdkHarnesses";
 import { nativeCatalogDefaultModel, usePickerHarnessModels } from "@/lib/pickerHarnessModels";
 import { pathBasename, windowsDriveWorkspaceKey } from "@/lib/windowsPathLinks";
 
@@ -1295,7 +1294,6 @@ function agentHasAdvancedSettings(
   return (
     agent?.harness != null &&
     agent.harness in brainHarnessLabels &&
-    !isPickerSdkHarnessAgent(agent) &&
     !nativeAgentHasCapability(agent, "permissionMode") &&
     !nativeAgentHasCapability(agent, "approvalMode") &&
     !nativeAgentHasCapability(agent, "cursorMode") &&

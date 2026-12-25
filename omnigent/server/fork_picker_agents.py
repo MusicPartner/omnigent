@@ -1,10 +1,10 @@
-"""Fork feature (upstream candidate): extra built-in picker agents.
+"""Fork feature (upstream candidate): picker agents for the ACP agents hosts advertise.
 
-Adds a Copilot picker agent and one picker agent per ``acp:<slug>`` readiness key
-a connected host advertises. Both are ordinary built-in rows seeded through
-``omnigent.server.app._ensure_builtin_agent``; the web picker hides or badges them
-per host from that host's ``configured_harnesses`` (agent harness == readiness key:
-``copilot`` and ``acp:<slug>``).
+Adds one picker agent per ``acp:<slug>`` readiness key a connected host advertises.
+Each is an ordinary built-in row seeded through
+``omnigent.server.app._ensure_builtin_agent``; the web picker hides or badges it per
+host from that host's ``configured_harnesses`` (agent harness == readiness key). Also
+hides the headless Copilot row that earlier versions seeded.
 """
 
 from __future__ import annotations
@@ -19,17 +19,10 @@ from typing import Any
 _logger = logging.getLogger(__name__)
 
 COPILOT_AGENT_NAME = "copilot"
-COPILOT_HARNESS = "copilot"
 _ACP_PREFIX = "acp:"
 # What ``slugify`` can produce, bounded so a host cannot mint absurd names.
 _SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MAX_SLUG_LENGTH = 48
-_COPILOT_PROMPT = (
-    "You are a coding agent running inside Omnigent on the GitHub Copilot harness. "
-    "Help the user with software engineering tasks in their workspace: read and edit "
-    "files, run commands, investigate, and implement changes. Explain what you are "
-    "doing, and when you finish a task tell the user how to verify it."
-)
 
 
 @dataclass
@@ -64,53 +57,34 @@ def advertised_acp_slugs(configured_harnesses: Mapping[str, object] | None) -> l
     return sorted(slugs)
 
 
-def _build_copilot_bundle(app_module: Any) -> bytes:
-    import tempfile
-    from pathlib import Path
-
-    import yaml
-
-    from omnigent.spec import materialize_bundle
-
-    raw = {
-        "spec_version": 1,
-        "name": COPILOT_AGENT_NAME,
-        "prompt": _COPILOT_PROMPT,
-        "executor": {"type": "omnigent", "config": {"harness": COPILOT_HARNESS}},
-        "os_env": {"type": "caller_process", "cwd": ".", "sandbox": {"type": "none"}},
-    }
-    with tempfile.TemporaryDirectory() as tmpdir:
-        source = Path(tmpdir) / "src"
-        source.mkdir()
-        (source / "config.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
-        bundle_dir = materialize_bundle(source, Path(tmpdir) / "bundle")
-        return app_module._tar_gz_dir(bundle_dir)
+def _operator_owned_names(app_module: Any) -> frozenset[str]:
+    """Names of the operator's own ACP agents and extras, which share the built-in ids."""
+    configured = {agent.slug for agent in app_module._configured_acp_agents()[0]}
+    return frozenset(configured | app_module._listed_extra_builtin_agent_names())
 
 
-def wrap_ensure_default_acp_agents(original: Any, module: Any) -> Any:
-    """Seed the Copilot agent next to the ACP rows and remember the stores."""
-    from omnigent.server.seeded_agents import seeded_agent_allowed
+def wrap_ensure_default_agents(original: Any, module: Any) -> Any:
+    """Remember the stores, and hide the headless Copilot row an earlier version seeded.
 
-    def _ensure_default_acp_agents(
-        agent_store: Any,
-        artifact_store: Any,
-        agent_cache: Any,
-        allowlist: frozenset[str] | None = None,
+    New Chat offers the native Copilot entry instead. The row stays, so sessions bound
+    to it keep their agent.
+    """
+    from omnigent.db.utils import builtin_agent_id
+
+    def _ensure_default_agents(
+        agent_store: Any, artifact_store: Any, agent_cache: Any
     ) -> frozenset[str]:
         global _context
-        owned = original(agent_store, artifact_store, agent_cache, allowlist)
-        _context = _SeedContext(agent_store, artifact_store, agent_cache, allowlist)
-        if seeded_agent_allowed(COPILOT_AGENT_NAME, allowlist):
-            module._ensure_builtin_agent(
-                agent_store,
-                artifact_store,
-                agent_cache,
-                name=COPILOT_AGENT_NAME,
-                bundle_bytes=_build_copilot_bundle(module),
-            )
-        return owned | {COPILOT_AGENT_NAME}
+        suppressed = original(agent_store, artifact_store, agent_cache)
+        _context = _SeedContext(
+            agent_store, artifact_store, agent_cache, module.seeded_agent_allowlist()
+        )
+        seeded = agent_store.get(builtin_agent_id(COPILOT_AGENT_NAME)) is not None
+        if seeded and COPILOT_AGENT_NAME not in _operator_owned_names(module):
+            suppressed |= {COPILOT_AGENT_NAME}
+        return suppressed
 
-    return _ensure_default_acp_agents
+    return _ensure_default_agents
 
 
 def _reserved_names(app_module: Any) -> frozenset[str]:
@@ -128,8 +102,7 @@ def _reserved_names(app_module: Any) -> frozenset[str]:
         app_module._DEBBY_AGENT_NAME,
         app_module._POLLY_AGENT_NAME,
     }
-    names |= {agent.slug for agent in app_module._configured_acp_agents()[0]}
-    return frozenset(names | app_module._listed_extra_builtin_agent_names())
+    return frozenset(names | _operator_owned_names(app_module))
 
 
 def seed_advertised_acp_agents(configured_harnesses: Mapping[str, object] | None) -> list[str]:

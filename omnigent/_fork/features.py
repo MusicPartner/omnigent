@@ -231,7 +231,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/server/fork_acp_model_options.py",
             "omnigent/server/fork_picker_agents.py",
             "web/src/lib/pickerHarnessModels*",
-            "web/src/lib/pickerSdkHarnesses*",
         ),
     ),
     ForkFeature(

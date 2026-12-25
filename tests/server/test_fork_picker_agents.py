@@ -1,4 +1,4 @@
-"""Tests for the Copilot and host-advertised ACP picker agents."""
+"""Tests for the host-advertised ACP picker agents and the hidden headless Copilot row."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from omnigent._fork.server_app import ForkServer
 from omnigent.db.utils import builtin_agent_id
@@ -15,6 +17,7 @@ from omnigent.onboarding.acp_auth import AcpAgentEntry
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server import app as server_app
 from omnigent.server import fork_picker_agents
+from omnigent.server.seeded_agents import SEEDED_AGENTS_ENV
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -33,34 +36,100 @@ def stores(tmp_path: Path, db_uri: str) -> SimpleNamespace:
     )
 
 
-def _seed(stores: SimpleNamespace, allowlist: frozenset[str] | None = None) -> frozenset[str]:
-    return server_app._ensure_default_acp_agents(
-        stores.agent_store, stores.artifact_store, stores.agent_cache, allowlist
+def _seed(stores: SimpleNamespace) -> frozenset[str]:
+    """Run the startup seeding and return the names it hides from New Chat."""
+    return server_app._ensure_default_agents(
+        stores.agent_store, stores.artifact_store, stores.agent_cache
     )
 
 
+def _seed_old_copilot_row(stores: SimpleNamespace) -> str:
+    """Add the headless Copilot built-in as an earlier version seeded it; return its id."""
+    server_app._ensure_builtin_agent(
+        stores.agent_store,
+        stores.artifact_store,
+        stores.agent_cache,
+        name="copilot",
+        bundle_bytes=server_app._build_acp_bundle(harness="copilot", name="copilot"),
+    )
+    return builtin_agent_id("copilot")
+
+
 @pytest.fixture(autouse=True)
-def no_configured_acp(monkeypatch: pytest.MonkeyPatch) -> None:
+def only_harness_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No configured ACP agent, and none of the bundled agents, which are slow to seed."""
     monkeypatch.setattr("omnigent.onboarding.acp_auth.acp_agents", lambda *a, **k: [])
+    for name in ("polly", "debby", "genie", "proactive"):
+        monkeypatch.setattr(
+            server_app, f"_ensure_default_{name}_agent", lambda *a, **k: frozenset()
+        )
 
 
-def test_copilot_agent_seeded_once_with_copilot_harness(stores: SimpleNamespace) -> None:
-    owned = _seed(stores)
-    first = stores.agent_store.get_by_name("copilot")
-    _seed(stores)
-    second = stores.agent_store.get_by_name("copilot")
+def test_a_new_database_gets_only_the_native_copilot_entry(stores: SimpleNamespace) -> None:
+    assert "copilot" not in _seed(stores)
 
-    assert first is not None and second is not None
-    assert first.id == second.id == builtin_agent_id("copilot")
-    assert "copilot" in owned
-    assert stores.artifact_store.get(first.bundle_location) is not None
-
-
-def test_copilot_agent_is_owned_but_not_seeded_outside_allowlist(stores: SimpleNamespace) -> None:
-    owned = _seed(stores, frozenset())
-
-    assert "copilot" in owned
     assert stores.agent_store.get_by_name("copilot") is None
+    assert stores.agent_store.get_by_name("copilot-native-ui") is not None
+
+
+@pytest.mark.parametrize("allowlist", [None, "copilot"])
+def test_the_old_copilot_row_is_hidden_but_kept(
+    stores: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, allowlist: str | None
+) -> None:
+    if allowlist is not None:
+        monkeypatch.setenv(SEEDED_AGENTS_ENV, allowlist)
+    row_id = _seed_old_copilot_row(stores)
+
+    assert "copilot" in _seed(stores)
+    assert stores.agent_store.get(row_id) is not None
+
+
+def test_an_operators_own_copilot_agent_stays_listed(stores: SimpleNamespace) -> None:
+    # Registered with `server --agent`: a server agent under its own id.
+    stores.agent_store.create(uuid.uuid4().hex, "copilot", "bundle/x")
+    assert "copilot" not in _seed(stores)
+
+
+@pytest.mark.parametrize("source", ["acp-config", "extra-dir"])
+def test_an_operator_agent_that_took_over_the_old_row_stays_listed(
+    stores: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    _seed_old_copilot_row(stores)
+    if source == "acp-config":
+        entry = AcpAgentEntry(slug="copilot", name="Copilot", command="copilot --acp")
+        monkeypatch.setattr("omnigent.onboarding.acp_auth.acp_agents", lambda *a, **k: [entry])
+    else:
+        spec = tmp_path / "copilot.yaml"
+        spec.write_text("name: copilot\nexecutor:\n  harness: claude-sdk\nprompt: hi\n")
+        monkeypatch.setenv(server_app._EXTRA_BUILTIN_AGENTS_ENV, str(spec))
+
+    assert "copilot" not in _seed(stores)
+
+
+async def test_agent_list_hides_the_old_row_but_not_a_persons_own_copilot(
+    stores: SimpleNamespace, app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    row_id = _seed_old_copilot_row(stores)
+    app.state.suppressed_agent_names = _seed(stores)
+    own_id = uuid.uuid4().hex
+    stores.agent_store.create_user_agent(own_id, "copilot", f"{own_id}/bundle", None)
+    fork_picker_agents.seed_advertised_acp_agents({"acp:copilot-cli": True})
+
+    server_agents = (await client.get("/v1/agents?limit=100")).json()
+    names = {agent["name"] for agent in server_agents["data"]}
+    assert "copilot" not in names
+    assert {"copilot-native-ui", "copilot-cli"} <= names
+    own_agents = (await client.get("/v1/agents?scope=user")).json()
+    assert [agent["id"] for agent in own_agents["data"]] == [own_id]
+
+    # A session on the hidden row still opens on the headless harness.
+    created = await client.post("/v1/sessions", json={"agent_id": row_id})
+    assert created.status_code == 201, created.text
+    session_id = created.json()["id"]
+    session = (await client.get(f"/v1/sessions/{session_id}")).json()
+    assert (session["agent_id"], session["harness"]) == (row_id, "copilot")
+    agent = (await client.get(f"/v1/sessions/{session_id}/agent")).json()
+    assert agent["harness"] == "copilot"
 
 
 def test_advertised_slugs_ignore_invalid_keys() -> None:
@@ -121,7 +190,8 @@ def test_advertised_agents_wait_for_startup_seeding_and_obey_the_allowlist(
     monkeypatch.setattr(fork_picker_agents, "_context", None)
     assert fork_picker_agents.seed_advertised_acp_agents({"acp:copilot-cli": True}) == []
 
-    _seed(stores, frozenset({"copilot"}))
+    monkeypatch.setenv(SEEDED_AGENTS_ENV, "copilot")
+    _seed(stores)
     assert fork_picker_agents.seed_advertised_acp_agents({"acp:copilot-cli": True}) == []
     assert stores.agent_store.get_by_name("copilot-cli") is None
 
