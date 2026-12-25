@@ -114,6 +114,8 @@ register(
         _launch_required_terminal,
         "8f38a76b8d4fc452",
         "add each feature's contribution to the native Copilot terminal, in order",
+        # Above the check of the finished launch (copilot_native_policy).
+        layer=1,
     )
 )
 register(
