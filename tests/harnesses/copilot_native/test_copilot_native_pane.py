@@ -105,6 +105,7 @@ class _Cli:
         self.frozen = False
         self.on_paste: Callable[[], None] = lambda: None
         self.on_key: Callable[[str], None] = lambda key: None
+        self.on_capture: Callable[[], None] = lambda: None
         self.file_list = False
         self.captures_until_open = -1
         self._frame = 0
@@ -114,6 +115,7 @@ class _Cli:
             self.captures_until_open -= 1
             if self.captures_until_open < 0:
                 self.pane = _BUSY
+        self.on_capture()
         if self.pane == _BUSY and not self.frozen:
             self._frame += 1
             return self.pane.replace("111 B", f"{self._frame} B")
@@ -342,8 +344,14 @@ def test_a_question_that_opens_after_the_paste_gets_no_enter(
     def ask() -> None:
         composer = cli.pane if kept else _IDLE
         cli.pane = _COMMAND_QUESTION
-        if kept is not None:
+
+        def answer_soon() -> None:
+            cli.on_capture = lambda: None
             threading.Timer(0.2, setattr, (cli, "pane", composer)).start()
+
+        # Not before someone has looked, however slow the machine is.
+        if kept is not None:
+            cli.on_capture = answer_soon
 
     cli.on_paste = ask
     if error is None:
