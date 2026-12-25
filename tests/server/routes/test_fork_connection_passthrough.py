@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from omnigent._fork import project_connection_refusal
 from omnigent.gateway_discovery import GatewayPolicy
 from omnigent.gateway_models import (
     AUTH_SUBSCRIPTION,
@@ -617,8 +619,33 @@ async def _turn_ends(service: ManagedConnections, session: str, error: tuple[str
             "Claude SDK provider authentication failed (unknown, status=403).",
             False,
         ),
+        ("claude_sdk_auth_failed", "Not logged in. Check your gateway auth.", True),
+        (
+            "native_turn_error",
+            "Claude Code ended the turn with an API error (authentication_failed).",
+            True,
+        ),
+        # A failed turn's message can be the assistant's reply or a tool's failure.
+        ("native_turn_error", "The endpoint returns HTTP 401 for valid users.", False),
+        ("native_turn_error", "The weather MCP server returned HTTP 401", False),
+        ("native_turn_error", "git push: authentication failed", False),
+        ("codex_reauth_required", "403 Forbidden", False),
     ],
-    ids=["codex", "claude-sdk", "claude-native", "codex-sdk", "copilot", "500", "403"],
+    ids=[
+        "codex",
+        "claude-sdk",
+        "claude-native",
+        "codex-sdk",
+        "copilot",
+        "500",
+        "403",
+        "claude-sdk-no-status",
+        "claude-category",
+        "reply",
+        "mcp",
+        "git",
+        "codex-403",
+    ],
 )
 async def test_a_refused_key_is_named_on_the_session_until_the_next_turn(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
@@ -673,6 +700,32 @@ async def test_the_refused_key_note_says_who_can_act_and_fits_the_label(
 
     note = labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
     assert said in note and note.endswith(".") and len(note) <= 256
+
+
+async def test_the_refused_key_note_does_not_replace_another_note(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    db_uri: str,
+) -> None:
+    _, service = app_and_service
+    connection = _create(service, passthrough_families=None, passthrough_key=None, models=[])
+    session = _session(
+        service, db_uri, project_id=None, connection_id=connection.id, family="claude"
+    )
+    assert service.session_store is not None
+    service.session_store.set_labels(session, {PROJECT_CONNECTION_NOTE_LABEL_KEY: "kept"})
+
+    for error in (("native_turn_error", "API Error: 401"), None):
+        labels = await _turn_ends(service, session, error)
+        assert labels[PROJECT_CONNECTION_NOTE_LABEL_KEY] == "kept"
+
+
+def test_a_turn_start_reads_only_the_note() -> None:
+    asked: list[tuple[str, ...]] = []
+    store = SimpleNamespace(get_labels=lambda _, keys: asked.append(keys) or {})
+
+    project_connection_refusal._note_refused_key(MagicMock(), store, "conv_1", None)
+
+    assert asked == [(PROJECT_CONNECTION_NOTE_LABEL_KEY,)]
 
 
 async def test_a_session_without_a_connection_gets_no_refused_key_note(

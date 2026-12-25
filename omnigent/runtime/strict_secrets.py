@@ -182,6 +182,12 @@ def require_harness_key(spec: Any, harness: str) -> str | None:
     stored_ref = _stored_key_refs().get(harness)
     if auth is not None or stored_ref is None:
         return None
+    if harness == "copilot":
+        from omnigent.runner.harness_connection import copilot_connection_applies
+
+        # The session's connection replaces the host's token, readable or not.
+        if copilot_connection_applies(spec):
+            return None
     ref = stored_ref()
     if ref is None or (not ref.startswith("keychain:") and not stored_keys_fail_closed()):
         return None

@@ -333,26 +333,32 @@ def _conflict(explicit: str, *, enforced: bool) -> ProjectConnectionError:
     )
 
 
+def copilot_connection_applies(spec: AgentSpec) -> bool:
+    """Whether the Copilot spawn being built runs on its session's connection.
+
+    The host's own Copilot setup (provider and stored token) is then not used. An
+    unenforced connection gives way to named model access.
+    """
+    route = building_route.get()
+    managed = route.detail if route is not None and route.family == "copilot" else None
+    if not isinstance(managed, _Managed):
+        return False
+    request = LaunchRequest(LaunchStage.WORKER_SPAWN, "copilot", "copilot", None, None, spec=spec)
+    return managed.enforced or _explicit_choice(request) is None
+
+
 def wrap_copilot_provider(
     original: Callable[[AgentSpec], ProviderEntry | None],
 ) -> Callable[[AgentSpec], ProviderEntry | None]:
     """Let a session's Copilot connection stand in for the provider the host is set to use.
 
     The host's provider would otherwise be read, and could refuse the spawn, before the
-    handoff replaces it. An unenforced connection still gives way to named model access.
+    handoff replaces it.
     """
 
     @functools.wraps(original)
     def provider(spec: AgentSpec) -> ProviderEntry | None:
-        route = building_route.get()
-        managed = route.detail if route is not None and route.family == "copilot" else None
-        if isinstance(managed, _Managed):
-            request = LaunchRequest(
-                LaunchStage.WORKER_SPAWN, "copilot", "copilot", None, None, spec=spec
-            )
-            if managed.enforced or _explicit_choice(request) is None:
-                return None
-        return original(spec)
+        return None if copilot_connection_applies(spec) else original(spec)
 
     return provider
 
