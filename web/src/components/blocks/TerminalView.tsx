@@ -745,6 +745,7 @@ export function TerminalView({
           terminalId === "terminal_codex_main",
           notifyFileLink,
           terminalColorsRef.current,
+          { terminalId, readOnly },
         );
         sessionRef.current = terminalSession;
         // Relay-connected with a direct URL on offer: negotiate the

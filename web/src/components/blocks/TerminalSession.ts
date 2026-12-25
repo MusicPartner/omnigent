@@ -26,6 +26,7 @@ import { splitWorkspaceFileCitation } from "@/components/ai-elements/streamdown-
 import { resolveChatFilePath } from "@/hooks/useWorkspaceChangedFiles";
 import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 import { CodexTerminalPalette, codexTerminalTheme } from "./CodexTerminalPalette";
+import { type CopilotColorScheme, copilotColorScheme } from "./CopilotColorScheme";
 import { TerminalLinkProvider } from "./TerminalLinkProvider";
 import { TERMINAL_FIND_LIMIT, type TerminalFindResults } from "./terminalFind";
 import { parseTmuxRepliesMessage, suppressRepliesTmuxSends } from "./TerminalQueryReplies";
@@ -700,6 +701,7 @@ export class TerminalSession implements DraftTerminal {
   /** Drops xterm's replies to the queries tmux answers, once the runner lists them. */
   private queryReplies: { dispose: () => void } | null = null;
   private readonly codexPalette: CodexTerminalPalette | null;
+  private readonly colorScheme: CopilotColorScheme | null;
   private readonly onClipboardRequest?: TerminalClipboardListener;
   /** Whether this visible, interactive attach may write the local clipboard. */
   private clipboardEnabled: boolean;
@@ -767,6 +769,7 @@ export class TerminalSession implements DraftTerminal {
     adaptCodexPalette = false,
     onFileLink?: TerminalFileLinkListener,
     surfaceColors?: TerminalSurfaceColors,
+    attach?: { terminalId: string; readOnly: boolean },
   ) {
     this.container = container;
     this.codexPalette = adaptCodexPalette ? new CodexTerminalPalette() : null;
@@ -797,6 +800,7 @@ export class TerminalSession implements DraftTerminal {
     // Control mode forwards raw pane output. Consume pane OSC 52 so clipboard
     // writes can only arrive through validated tmux `clipboard-write` frames.
     this.osc52Dispose = this.term.parser.registerOscHandler(52, () => true);
+    this.colorScheme = copilotColorScheme(this.term, attach, isDark, (s) => this.sendInput(s));
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
     this.search = new SearchAddon({ highlightLimit: TERMINAL_FIND_LIMIT });
@@ -848,6 +852,7 @@ export class TerminalSession implements DraftTerminal {
         // dimensions before the user sees the default 80×24 followed
         // by a reflow.
         this.sendResize();
+        this.colorScheme?.report();
         if (this.focusOnConnect) this.term.focus();
         onState({ kind: "connected" });
       },
@@ -1036,6 +1041,7 @@ export class TerminalSession implements DraftTerminal {
    */
   setTheme(isDark: boolean, surfaceColors?: TerminalSurfaceColors): void {
     this.term.options.theme = this.theme(isDark, surfaceColors);
+    this.colorScheme?.setDark(isDark);
   }
 
   private theme(isDark: boolean, surfaceColors?: TerminalSurfaceColors): ITheme {
