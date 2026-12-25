@@ -94,9 +94,17 @@ async def test_a_stored_host_binding_opens_saves_back_and_clears(
     kept = await client.patch(path, json={"config": {"workspace": "/w"}})
     assert kept.json()["config"] == config
 
-    edited = {"codex": {**connections["codex"], "enforce": False}}
-    refused = await client.patch(path, json={"config": {"connections": edited}})
-    assert refused.status_code == 400
+    put = f"{path}/connections/codex"
+    same = await client.put(put, json=connections["codex"])
+    assert same.status_code == 200, same.text
+    assert same.json()["config"] == config
+
+    edited = {**connections["codex"], "enforce": False}
+    for refused in (
+        await client.patch(path, json={"config": {"connections": {"codex": edited}}}),
+        await client.put(put, json=edited),
+    ):
+        assert refused.status_code == 400
     assert (await client.get(path)).json()["config"] == config
 
     cleared = await client.delete(f"{path}/connections/codex")

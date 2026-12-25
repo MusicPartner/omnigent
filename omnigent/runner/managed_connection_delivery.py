@@ -58,7 +58,7 @@ from omnigent.gateway_models import (
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.models.claude_model_vocabulary import ALIAS_MODEL_ENV_VARS
-from omnigent.project_connections import ProjectConnectionError, split_settings_args
+from omnigent.project_connections import ProjectConnectionError, split_selector_args
 from omnigent.runner.identity import (
     RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR,
     RUNNER_TUNNEL_TOKEN_HEADER,
@@ -455,7 +455,7 @@ def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) 
     """
     if not env:
         return
-    _, values = split_settings_args(claude_args)
+    _, values = split_selector_args(claude_args, "claude")
     if not values:
         raise ProjectConnectionError(
             "The managed connection's endpoint cannot be pinned: the launch has no settings file."

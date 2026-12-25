@@ -16,9 +16,9 @@ from omnigent.managed_connections import (
 )
 from omnigent.project_connections import (
     ProjectConnectionError,
-    apply_connection_to_launch_args,
     managed_connection_id,
     parse_connection,
+    require_applicable_connection,
     routed_family,
     with_connection,
 )
@@ -336,12 +336,11 @@ def test_bad_managed_bindings_are_refused(raw: dict[str, object]) -> None:
         parse_connection("codex", raw)
 
 
-def test_managed_binding_adds_no_launch_flag_and_routes_native_sessions() -> None:
+def test_managed_binding_routes_native_and_sdk_sessions() -> None:
     config = with_connection({}, "codex", {"source": "managed", "connection_id": CID})
-    args = apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=config, harness="codex-native", executor_auth=None, launch_args=["--x"]
     )
-    assert args == ["--x"]
     assert (
         routed_family(project_config=config, harness="codex-native", executor_auth=None) == "codex"
     )
@@ -349,9 +348,9 @@ def test_managed_binding_adds_no_launch_flag_and_routes_native_sessions() -> Non
         routed_family(project_config=config, harness="claude-native", executor_auth=None) is None
     )
     # The Codex SDK harness takes the managed connection through its environment.
-    assert apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=config, harness="codex", executor_auth=None, launch_args=["--x"]
-    ) == ["--x"]
+    )
     assert routed_family(project_config=config, harness="codex", executor_auth=None) == "codex"
 
 

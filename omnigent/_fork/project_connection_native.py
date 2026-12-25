@@ -34,7 +34,7 @@ from omnigent.project_connections import (
     ambient_credentials_to_strip,
     merge_claude_settings,
     split_routing_label,
-    split_settings_args,
+    split_selector_args,
 )
 from omnigent.runner.harness_connection import delivered_connection, prepare_connection
 from omnigent.runner.managed_connection_delivery import (
@@ -181,7 +181,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         :raises ProjectConnectionError: When a routed settings file cannot be read as JSON.
         """
         self._settings_pinned = True
-        values = split_settings_args(claude_args)[1] if self.managed else []
+        values = split_selector_args(claude_args, "claude")[1] if self.managed else []
         if len(values) > 1:
             from omnigent.harnesses.claude_native.bridge import _write_json_file
 

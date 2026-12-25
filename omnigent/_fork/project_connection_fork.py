@@ -1,6 +1,8 @@
 """Project connection of a forked session.
 
 A fork takes the connection its project binds now, not the one its source started with.
+A source that started on the host's own harness configuration also stored the flag that
+picked it, which the fork does not copy.
 """
 
 from __future__ import annotations
@@ -12,8 +14,12 @@ from typing import Any
 
 from omnigent._fork.project_connection_create import ROUTING_LABEL_KEYS
 from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
     apply_project_connection_at_create,
     connections_enabled,
+    split_routing_label,
+    split_selector_args,
 )
 
 
@@ -23,12 +29,10 @@ class ForkConnection:
 
     :param dropped_label_keys: Source labels the fork must not copy.
     :param labels: Routing labels to stamp on the fork.
-    :param launch_args: The fork's launch args when the connection changed them, else ``None``.
     """
 
     dropped_label_keys: frozenset[str] = frozenset()
     labels: Mapping[str, str] | None = None
-    launch_args: list[str] | None = None
 
 
 def fork_harness(
@@ -90,7 +94,7 @@ async def fork_connection(
         from omnigent.server.routes._sessions.orchestration import _create_resolved_harness
 
         harness = _create_resolved_harness(base_agent, None, agent_cache)
-    routed_args, labels = await apply_project_connection_at_create(
+    labels = await apply_project_connection_at_create(
         request=request,
         project_id=project_id,
         project_store=project_store,
@@ -104,11 +108,24 @@ async def fork_connection(
         validated_launch_args=launch_args,
         logger=logger or logging.getLogger(__name__),
     )
-    return ForkConnection(
-        dropped_label_keys=ROUTING_LABEL_KEYS,
-        labels=labels,
-        launch_args=routed_args if routed_args != launch_args else None,
-    )
+    return ForkConnection(dropped_label_keys=ROUTING_LABEL_KEYS, labels=labels)
+
+
+def without_host_selector(source: Any, args: list[str] | None) -> list[str] | None:
+    """*args* without the flag that put *source* on the host's own harness configuration.
+
+    The fork route also hands over arguments it derived from the source's, so the flag
+    is known by its stored value; one that picks something else stays.
+
+    :param source: The session being forked.
+    :param args: The launch args the fork would start with.
+    """
+    family, _ = split_routing_label(source.labels.get(PROJECT_CONNECTION_LABEL_KEY))
+    if family is None or MANAGED_CONNECTION_LABEL_KEY in source.labels:
+        return args
+    kept, picked = split_selector_args(args or [], family)
+    _, stored = split_selector_args(source.terminal_launch_args or [], family)
+    return kept if picked and set(picked) <= set(stored) else args
 
 
 async def connect_fork(
@@ -143,6 +160,10 @@ async def connect_fork(
         started_with = override
     else:
         started_with = None if switching_agent else source.terminal_launch_args
+    kept = without_host_selector(source, started_with)
+    if not switching_agent and kept != started_with and connections_enabled(request):
+        started_with = override = kept
+        override_set = True
     connection = await fork_connection(
         request=request,
         project_store=project_store,
@@ -156,6 +177,4 @@ async def connect_fork(
         launch_args=started_with,
     )
     extra_labels.update(connection.labels or {})
-    if connection.launch_args is not None:
-        override, override_set = connection.launch_args, True
     return dropped_label_keys | connection.dropped_label_keys, override, override_set

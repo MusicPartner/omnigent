@@ -79,7 +79,11 @@ _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
 # The CLI flags that pick a model account of the harness's own.
 _SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
 # What a stored binding without a managed connection names, by family.
-_HOST_REFERENCE = {"codex": "a Codex profile", "claude": "a Claude settings file"}
+_HOST_REFERENCE = {
+    "codex": "a Codex profile",
+    "claude": "a Claude settings file",
+    "copilot": "a harness configuration",
+}
 
 _CONNECTION_FIELDS = {
     "source",
@@ -240,12 +244,20 @@ def parse_connection(family: str, raw: object) -> ProjectConnection:
     return ProjectConnection(family, enforce=enforce, connection_id=connection_id)
 
 
-def host_configuration_refused(family: str) -> ProjectConnectionError:
-    """The refusal to save a binding to the host's own harness configuration.
+def refuse_new_host_binding(config: Mapping[str, Any] | None, family: str, raw: object) -> None:
+    """Refuse to save a binding to the host's own harness configuration.
 
+    The one *config* already stores may be sent back unchanged.
+
+    :param config: The project's stored config.
     :param family: ``"claude"`` or ``"codex"``.
+    :param raw: The binding to save, not a managed one.
+    :raises ProjectConnectionError: When *config* does not store *raw*.
     """
-    return ProjectConnectionError(
+    stored = (config or {}).get(CONNECTIONS_KEY)
+    if isinstance(stored, Mapping) and stored.get(family) == raw:
+        return
+    raise ProjectConnectionError(
         f"A project cannot use {_HOST_REFERENCE[family]} on the host. Bind a managed {family} "
         "connection instead; create one under Settings > Model connections."
     )
@@ -291,12 +303,14 @@ def with_connection(config: Mapping[str, Any] | None, family: str, raw: object) 
     :param config: The project's current config.
     :param family: ``"claude"``, ``"codex"`` or ``"copilot"``.
     :param raw: The connection mapping to store.
-    :raises ProjectConnectionError: When *raw* is malformed or binds no managed connection.
+    :raises ProjectConnectionError: When *raw* is malformed, or binds no managed connection
+        and is not what *config* stores.
     """
     connection = parse_connection(family, raw)
-    if not connection.managed:
-        raise host_configuration_refused(family)
     updated = dict(config or {})
+    if not connection.managed:
+        refuse_new_host_binding(config, family, raw)
+        return updated
     updated[CONNECTIONS_KEY] = {
         **dict(updated.get(CONNECTIONS_KEY) or {}),
         family: connection.as_config(),
@@ -378,15 +392,18 @@ def require_project_if_configured(
         )
 
 
-def split_settings_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
-    """Separate the ``--settings`` values from the other Claude args.
+def split_selector_args(args: Sequence[str], family: str) -> tuple[list[str], list[str]]:
+    """Take the flags that pick a model account of the harness's own out of CLI args.
 
-    Claude Code keeps only the last ``--settings``, so the caller merges these
+    Claude Code honours only the last ``--settings``, so a launch merges these
     values into the settings Omnigent generates instead of passing both.
 
-    :param args: Claude CLI args, e.g. ``["--model", "opus", "--settings", "/p/s.json"]``.
-    :returns: ``(remaining_args, settings_values)``, values in the order given.
+    :param args: Harness CLI args, e.g. ``["--model", "opus", "--settings", "/p/s.json"]``.
+    :param family: ``"claude"`` (``--settings``) or ``"codex"`` (``--profile``/``-p``);
+        ``"copilot"`` has no such flag.
+    :returns: ``(remaining_args, selector_values)``, values in the order given.
     """
+    flags = _SELECTOR_FLAGS.get(family, ())
     remaining: list[str] = []
     values: list[str] = []
     index = 0
@@ -395,12 +412,13 @@ def split_settings_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
         if arg == "--":
             remaining.extend(args[index:])
             break
-        if arg == "--settings" and index + 1 < len(args):
+        if arg in flags and index + 1 < len(args):
             values.append(args[index + 1])
             index += 2
             continue
-        if arg.startswith("--settings="):
-            values.append(arg.partition("=")[2])
+        flag, equals, value = arg.partition("=")
+        if equals and flag.startswith("--") and flag in flags:
+            values.append(value)
         else:
             remaining.append(arg)
         index += 1
@@ -540,13 +558,9 @@ def ambient_credentials_to_strip(label_value: str | None) -> tuple[str, ...]:
 _ISOLATED_SUFFIX = "+isolated"
 
 
-def routing_label(family: HarnessFamily, *, isolate_config: bool) -> str:
-    """The :data:`PROJECT_CONNECTION_LABEL_KEY` value of a routed session.
-
-    :param family: The routing connection's family.
-    :param isolate_config: Whether the session gets its own config directory.
-    """
-    return f"{family}{_ISOLATED_SUFFIX}" if isolate_config else family
+def routing_label(family: HarnessFamily) -> str:
+    """The :data:`PROJECT_CONNECTION_LABEL_KEY` value of a session routed by *family*."""
+    return f"{family}{_ISOLATED_SUFFIX}"
 
 
 def split_routing_label(label_value: str | None) -> tuple[str | None, bool]:
@@ -562,14 +576,14 @@ def split_routing_label(label_value: str | None) -> tuple[str | None, bool]:
     return family, suffix == _ISOLATED_SUFFIX.lstrip("+")
 
 
-def apply_connection_to_launch_args(
+def require_applicable_connection(
     *,
     project_config: Mapping[str, Any] | None,
     harness: str | None,
     executor_auth: object | None,
     launch_args: Sequence[str] | None,
-) -> list[str] | None:
-    """Check that the session can run under its project's connection.
+) -> None:
+    """Refuse a session that cannot run under a connection its project enforces.
 
     The agent's explicit ``executor.auth`` wins over the connection, and a
     harness with no connection of its own family is left alone. Under
@@ -579,22 +593,20 @@ def apply_connection_to_launch_args(
     :param project_config: The project's ``config`` object.
     :param harness: The session's harness, e.g. ``"codex-native"``.
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
-    :param launch_args: The session's launch args so far.
-    :returns: The launch args to persist: a managed connection adds none.
+    :param launch_args: The session's launch args.
     :raises ProjectConnectionError: When enforce cannot be satisfied.
     """
     harness = _resolved_harness(harness)
     family = harness_family(harness)
     connections = connections_from_config(project_config)
     connection = connections.get(family) if family else None
-    args = list(launch_args) if launch_args is not None else None
     if executor_auth is not None:
-        return args
+        return
     if connection is None:
         _refuse_unroutable_harness(harness, connections)
-        return args
+        return
     if not connection.enforce:
-        return args
+        return
     if not connection.managed:
         raise ProjectConnectionError(
             f"{_host_configuration_unused(connection.family)}, and the project enforces it, so "
@@ -603,12 +615,11 @@ def apply_connection_to_launch_args(
         )
     if harness in _NATIVE_HARNESSES:
         flags = _SELECTOR_FLAGS[connection.family]
-        if _has_flag(args or [], flags):
+        if _has_flag(launch_args or [], flags):
             raise ProjectConnectionError(
                 f"The session's launch arguments select their own {flags[0]}, which "
                 f"conflicts with the project's enforced {connection.family} connection."
             )
-    return args
 
 
 def _refuse_unroutable_harness(
@@ -707,14 +718,14 @@ def connection_for_new_session(
     harness: str | None,
     executor_auth: object | None,
     launch_args: list[str] | None,
-) -> tuple[list[str] | None, dict[str, str]]:
-    """Apply the project's connection to a new session, on any creation path.
+) -> dict[str, str]:
+    """The labels that put a new session on its project's connection, on any creation path.
 
     A child session without its own project uses its parent's. The agent's own
     ``executor.auth`` wins, then the project's connection; enforce refuses a
     harness that cannot apply it. A session whose project still names the host's own
-    harness configuration gets a note instead of a route. While the feature is off the
-    launch args come back unchanged with no labels. Blocking (reads the project store).
+    harness configuration gets a note instead of a route. While the feature is off there
+    are no labels. Blocking (reads the project store).
 
     :param enabled: Whether the ``project_connections`` feature is on.
     :param required: Whether the server requires a project for top-level sessions.
@@ -724,23 +735,23 @@ def connection_for_new_session(
     :param user_id: The project's owner, e.g. the creating user.
     :param harness: The session's harness, e.g. ``"codex-native"``.
     :param executor_auth: The agent's ``executor.auth``, or ``None``.
-    :param launch_args: The session's launch args so far.
-    :returns: The launch args to persist and the connection labels to stamp on the session.
+    :param launch_args: The session's launch args.
+    :returns: The connection labels to stamp on the session.
     :raises ProjectConnectionError: When a project is required and none was named, or
         enforce cannot be satisfied.
     """
     labels: dict[str, str] = {}
     if not enabled:
-        return launch_args, labels
+        return labels
     require_project_if_configured(project_id, is_child=is_child, required=required)
     if project_id is None and is_child:
         project_id = parent_project_id
     if project_id is None or project_store is None:
-        return launch_args, labels
+        return labels
     project = project_store.get(project_id, user_id=user_id)
     if project is None or not project.config.get(CONNECTIONS_KEY):
-        return launch_args, labels
-    routed_args = apply_connection_to_launch_args(
+        return labels
+    require_applicable_connection(
         project_config=project.config,
         harness=harness,
         executor_auth=executor_auth,
@@ -753,11 +764,11 @@ def connection_for_new_session(
         executor_auth=executor_auth,
     )
     if routed is not None:
-        labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(routed, isolate_config=True)
+        labels[PROJECT_CONNECTION_LABEL_KEY] = routing_label(routed)
         managed_id = managed_connection_id(project.config, routed)
         if managed_id is not None:
             labels[MANAGED_CONNECTION_LABEL_KEY] = managed_id
-        return routed_args, labels
+        return labels
     family = harness_family(harness) if executor_auth is None else None
     if family is not None and family in connections_from_config(project.config):
         labels[PROJECT_CONNECTION_NOTE_LABEL_KEY] = (
@@ -765,7 +776,7 @@ def connection_for_new_session(
             f"login. To use a connection, bind a managed {family} connection in the project's "
             "settings and start a new session."
         )
-    return routed_args, labels
+    return labels
 
 
 async def apply_project_connection_at_create(
@@ -782,7 +793,7 @@ async def apply_project_connection_at_create(
     selected_harness: str | None,
     validated_launch_args: list[str] | None,
     logger: logging.Logger,
-) -> tuple[list[str] | None, dict[str, str]]:
+) -> dict[str, str]:
     """Apply the project's connection to a new session created through the JSON route.
 
     See :func:`connection_for_new_session`; this resolves the agent's spec first.
@@ -791,13 +802,13 @@ async def apply_project_connection_at_create(
     :param sub_spec: The sub-agent's spec, or ``None``.
     :param own_spec: The agent's own spec, or ``None``.
     :param selected_harness: The session's harness, e.g. ``"codex-native"``.
-    :param validated_launch_args: The launch args so far.
-    :returns: The launch args to persist and the routing labels to stamp on the session.
+    :param validated_launch_args: The session's launch args.
+    :returns: The connection labels to stamp on the session.
     :raises ProjectConnectionError: When the project is required and none was named, or enforce
         cannot be satisfied.
     """
     if not connections_enabled(request):
-        return validated_launch_args, {}
+        return {}
     spec = sub_spec if sub_spec is not None else own_spec
     if spec is None and agent_cache is not None and agent.bundle_location:
         try:

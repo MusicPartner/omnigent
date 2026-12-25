@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from omnigent.project_connections import (
-    apply_connection_to_launch_args,
+    require_applicable_connection,
     routed_family,
     with_connection,
 )
@@ -17,10 +17,9 @@ SDK_HARNESSES = [("claude-sdk", "claude"), ("codex", "codex")]
 @pytest.mark.parametrize(("harness", "family"), SDK_HARNESSES)
 def test_an_enforced_managed_connection_routes_the_sdk_harness(harness: str, family: str) -> None:
     config = with_connection({}, family, {"source": "managed", "connection_id": CID})
-    args = apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=config, harness=harness, executor_auth=None, launch_args=["--x"]
     )
-    assert args == ["--x"]
     assert routed_family(project_config=config, harness=harness, executor_auth=None) == family
 
 

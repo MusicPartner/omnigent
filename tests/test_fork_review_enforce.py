@@ -8,8 +8,8 @@ import pytest
 
 from omnigent.project_connections import (
     ProjectConnectionError,
-    apply_connection_to_launch_args,
     harness_family,
+    require_applicable_connection,
     routed_family,
 )
 
@@ -43,7 +43,7 @@ def test_harness_aliases_resolve_to_their_connection_family(harness: str, family
 )
 def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str) -> None:
     config = _config(family)
-    apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=config, harness=harness, executor_auth=None, launch_args=None
     )
     assert routed_family(project_config=config, harness=harness, executor_auth=None) == family
@@ -51,7 +51,7 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
 
 def test_an_auto_harness_is_refused_when_the_project_enforces() -> None:
     with pytest.raises(ProjectConnectionError, match="enforces"):
-        apply_connection_to_launch_args(
+        require_applicable_connection(
             project_config=_config("claude"),
             harness="auto",
             executor_auth=None,
@@ -60,20 +60,17 @@ def test_an_auto_harness_is_refused_when_the_project_enforces() -> None:
 
 
 def test_an_unresolved_harness_is_allowed_when_no_connection_enforces() -> None:
-    assert (
-        apply_connection_to_launch_args(
-            project_config=_config("claude", enforce=False),
-            harness="auto",
-            executor_auth=None,
-            launch_args=None,
-        )
-        is None
+    require_applicable_connection(
+        project_config=_config("claude", enforce=False),
+        harness="auto",
+        executor_auth=None,
+        launch_args=None,
     )
 
 
 def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> None:
     with pytest.raises(ProjectConnectionError, match="copilot"):
-        apply_connection_to_launch_args(
+        require_applicable_connection(
             project_config=_config("copilot"),
             harness="acp",
             executor_auth=None,
@@ -87,7 +84,7 @@ def test_an_acp_agent_without_a_connection_family_is_refused_when_any_connection
     family: str, harness: str
 ) -> None:
     with pytest.raises(ProjectConnectionError, match="ACP agent"):
-        apply_connection_to_launch_args(
+        require_applicable_connection(
             project_config=_config(family),
             harness=harness,
             executor_auth=None,
@@ -100,11 +97,8 @@ def test_an_acp_agent_is_allowed_when_no_connection_enforces_or_it_is_routed() -
         (_config("claude", enforce=False), "acp:claude-code"),
         (_config("claude"), "acp:copilot-cli"),
     ]:
-        assert (
-            apply_connection_to_launch_args(
-                project_config=config, harness=harness, executor_auth=None, launch_args=None
-            )
-            is None
+        require_applicable_connection(
+            project_config=config, harness=harness, executor_auth=None, launch_args=None
         )
 
 
@@ -114,7 +108,7 @@ def test_the_claude_sdk_executor_type_is_routed_and_enforced_like_the_harness(
 ) -> None:
     assert harness_family(harness) == "claude"
     config = _config("claude")
-    apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=config, harness=harness, executor_auth=None, launch_args=None
     )
     assert routed_family(project_config=config, harness=harness, executor_auth=None) == "claude"

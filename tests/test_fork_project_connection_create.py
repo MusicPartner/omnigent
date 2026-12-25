@@ -35,7 +35,7 @@ class _Projects:
         return SimpleNamespace(config=config) if config and user_id == "owner" else None
 
 
-def _resolve(**overrides: Any) -> tuple[list[str] | None, dict[str, str]]:
+def _resolve(**overrides: Any) -> dict[str, str]:
     inputs: dict[str, Any] = {
         "enabled": True,
         "required": False,
@@ -52,10 +52,9 @@ def _resolve(**overrides: Any) -> tuple[list[str] | None, dict[str, str]]:
 
 
 def test_child_without_a_project_uses_its_parents_project() -> None:
-    args, labels = _resolve(is_child=True, parent_project_id="p")
-    assert (args, labels) == (None, ROUTING)
+    assert _resolve(is_child=True, parent_project_id="p") == ROUTING
     # A top-level session never borrows a parent project.
-    assert _resolve(parent_project_id="p") == (None, {})
+    assert _resolve(parent_project_id="p") == {}
 
 
 @pytest.mark.parametrize(
@@ -75,8 +74,7 @@ def test_a_session_beside_an_optional_host_binding_says_why_it_has_no_connection
 ) -> None:
     projects = _Projects({"p": _host_project(enforce=False)})
     inputs = {"project_store": projects, "project_id": "p", "launch_args": ["-x"], **overrides}
-    args, labels = _resolve(**inputs)
-    assert args == ["-x"]
+    labels = _resolve(**inputs)
     assert labels.keys() == ({NOTE} if noted else set())
     if noted:
         assert "runs on the host's own login" in labels[NOTE]
@@ -86,8 +84,8 @@ def test_a_session_beside_an_optional_host_binding_says_why_it_has_no_connection
 def test_required_project_refuses_only_top_level_sessions_while_on() -> None:
     with pytest.raises(ProjectConnectionError, match="requires a project"):
         _resolve(required=True)
-    assert _resolve(required=True, is_child=True) == (None, {})
-    assert _resolve(enabled=False, required=True, launch_args=["-x"]) == (["-x"], {})
+    assert _resolve(required=True, is_child=True) == {}
+    assert _resolve(enabled=False, required=True) == {}
 
 
 def _fire_deps(features: str, *, project_required: bool = False) -> SimpleNamespace:
