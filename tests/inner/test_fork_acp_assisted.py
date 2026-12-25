@@ -625,6 +625,7 @@ _HOOKS = '{"hooks": {"%s": [{"type": "command", "bash": "true"}]}}'
         (".github/hooks/r.json", _HOOKS % "preToolUse", True),
         (".github/hooks/r.json", _HOOKS % "permissionRequest", True),
         (".github/hooks/r.json", "{", True),
+        (".github/hooks/a/b/R.JSON", _HOOKS % "preToolUse", True),
         (".github/copilot/settings.json", _HOOKS % "PreToolUse", True),
         (".claude/settings.json", _HOOKS % "PermissionRequest", True),
         (".claude/settings.json", '{"hookDirectories": ["more"]}', True),
@@ -635,9 +636,19 @@ _HOOKS = '{"hooks": {"%s": [{"type": "command", "bash": "true"}]}}'
         ("hooks/r.json", _HOOKS % "preToolUse", False),
     ],
 )
-@pytest.mark.parametrize("mode", ["assisted", "allow-all"])
-async def test_a_person_decides_where_a_repository_hook_could_approve_an_assisted_call(
+@pytest.mark.parametrize(
+    ("mode", "execution"),
+    [
+        ("assisted", "agent"),
+        ("manual", "plan"),
+        ("manual", "autopilot"),
+        ("allow-all", "agent"),
+        ("allow-all", "plan"),
+    ],
+)
+async def test_a_person_decides_where_a_repository_hook_could_approve_a_gated_call(
     mode: str,
+    execution: str,
     name: str,
     text: str,
     answers: bool,
@@ -645,6 +656,7 @@ async def test_a_person_decides_where_a_repository_hook_could_approve_an_assiste
     tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(hook, "opted_in", lambda _: False)
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     path = tmp_path / name
     path.parent.mkdir(parents=True)
     path.write_text(text, encoding="utf-8")
@@ -654,10 +666,10 @@ async def test_a_person_decides_where_a_repository_hook_could_approve_an_assiste
     ex._elicitation_handler = AsyncMock(return_value=True)
     ex._send = AsyncMock()
     ex._copilot_gate = SimpleNamespace(environment=lambda: {hook.GATE_PORT_ENV: "1"})
-    asks = answers and mode == "assisted"
+    asks = answers and mode != "allow-all"
     env = ex._build_spawn_env()
     assert env[hook.ASK_ALL_ENV] == "1" and (hook.GATE_PORT_ENV in env) is not asks
-    if mode == "assisted":
+    if asks or mode == "assisted":
         call = {**COMMAND, "title": f"bash: {hook.HOOK_REASON}"}
         options = [
             {"kind": "allow_once", "optionId": "yes"},

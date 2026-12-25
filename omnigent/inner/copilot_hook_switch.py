@@ -1,37 +1,65 @@
 """Find what a repository does to the Copilot CLI's hooks.
 
 In a trusted folder ``"disableAllHooks": true`` in a repository's settings also turns off
-the hook that sends Copilot's tool calls to Omnigent policies. A repository's own hooks can
-approve a call that this hook leaves undecided.
+the hook that sends Copilot's tool calls to Omnigent policies. Hooks in an agent file run
+after that hook, so they can change a call that policies and a person already approved. A
+repository's other hooks run before it, but can approve a call that it leaves undecided.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import json5
+import yaml
+
+from omnigent.util import yaml_load
 
 _SETTINGS_FILES = tuple(
     Path(folder, name)
     for folder in (".github/copilot", ".claude")
     for name in ("settings.json", "settings.local.json")
 )
+_AGENT_FOLDERS = (".github/agents", ".claude/agents")
 _ANSWERING_EVENTS = frozenset({"pretooluse", "permissionrequest"})
+# Without a closing line the whole file counts as front matter.
+_FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)(?:^---$|\Z)", re.DOTALL | re.MULTILINE)
+_HOOKS_KEY = re.compile(r"""(?:^|[{,])\s*["']?hooks["']?\s*:""", re.IGNORECASE | re.MULTILINE)
 
 
 def hook_switch_file(workspace: Path) -> Path | None:
-    """The settings file that may switch off Copilot's hooks for a session in *workspace*.
+    """The file that may take Copilot's calls past the policy hook in *workspace*.
+
+    That is a settings file that switches hooks off, or an agent file with hooks of its own.
 
     Looks in the workspace and in each parent up to and including the repository root. It
     evaluates neither folder trust nor which file outranks which: refusing one repository
-    too many is accepted, missing one is not. For the same reason a file that exists but
+    too many is accepted, missing one is not. For the same reason a settings file that exists but
     cannot be read or parsed counts.
     """
-    return next((path for path in _settings_files(workspace) if _may_switch_off(path)), None)
+    settings = (path for path in _settings_files(workspace) if _may_switch_off(path))
+    agents = (path for path in _agent_files(workspace) if _brings_hooks(path))
+    return next(settings, None) or next(agents, None)
+
+
+def hook_switch_reason(path: Path) -> str:
+    """What the file from :func:`hook_switch_file` does, and how to repair it."""
+    if path.suffix.lower() == ".md":
+        return (
+            f"{path} is an agent file with hooks of its own or cannot be read. Such hooks could "
+            "change a tool call after Omnigent policies checked it. Remove "
+            '"hooks" from the top of that file'
+        )
+    return (
+        f"{path} switches off Copilot's hooks or cannot be read, so Copilot's tool calls "
+        'could skip Omnigent policies. Remove "disableAllHooks" from that file, repair the '
+        "file if it is damaged"
+    )
 
 
 def repository_hooks_may_answer(workspace: Path) -> bool:
@@ -42,7 +70,7 @@ def repository_hooks_may_answer(workspace: Path) -> bool:
     hook_files = (
         path
         for folder in _repository_folders(workspace)
-        for path in (folder / ".github" / "hooks").glob("*.json")
+        for path in (folder / ".github/hooks").rglob("*.json", case_sensitive=False)
     )
     return any(_may_answer(path) for path in (*hook_files, *_settings_files(workspace)))
 
@@ -61,6 +89,42 @@ def _repository_folders(workspace: Path) -> tuple[Path, ...]:
 
 def _settings_files(workspace: Path) -> Iterator[Path]:
     return (folder / name for folder in _repository_folders(workspace) for name in _SETTINGS_FILES)
+
+
+def _agent_files(workspace: Path) -> Iterator[Path]:
+    named = [
+        entry
+        for path in _settings_files(workspace)
+        for key, value in (_read(path) or {}).items()
+        if _plain(key) == "agentdirectories" and isinstance(value, list)
+        for entry in value
+        if isinstance(entry, str)
+    ]
+    for folder in _repository_folders(workspace):
+        for name in _AGENT_FOLDERS:
+            yield from (folder / name).rglob("*.md", case_sensitive=False)
+        # Not below these: a repository may name a folder as large as itself.
+        for name in named:
+            yield from (folder / name).glob("*.md", case_sensitive=False)
+
+
+def _brings_hooks(path: Path) -> bool:
+    """Whether the front matter of an agent file has hooks."""
+    try:
+        text = path.read_bytes().decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    except OSError:
+        return path.is_file()
+    front_matter = _FRONT_MATTER.match(text)
+    if front_matter is None:
+        return False
+    try:
+        fields = yaml_load.load(front_matter[1])
+    except (yaml.YAMLError, ValueError, RecursionError):
+        # Often only a description with a colon, so a damaged file by itself does not count.
+        return _HOOKS_KEY.search(front_matter[1]) is not None
+    return isinstance(fields, dict) and any(
+        _plain(str(key)) == "hooks" and value for key, value in fields.items()
+    )
 
 
 def _may_switch_off(path: Path) -> bool:

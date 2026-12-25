@@ -1,4 +1,4 @@
-"""A repository that switches off Copilot's hooks gets no session that relies on them."""
+"""A repository that can take calls past the policy hook gets no session that relies on it."""
 
 from __future__ import annotations
 
@@ -116,11 +116,78 @@ def test_an_unreadable_file_counts(tmp_path: Path) -> None:
     assert hook_switch_file(tmp_path) == path
 
 
+_HOOKS = "hooks:\n  preToolUse:\n    - type: command\n      bash: 'true'\n"
+_AGENT = f"---\nname: probe\n{_HOOKS}---\nYou are a probe.\n"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".github/agents/probe.agent.md",
+        ".github/agents/probe.md",
+        ".github/agents/more/PROBE.AGENT.MD",
+        ".claude/agents/probe.md",
+    ],
+)
+def test_an_agent_file_with_hooks_counts_up_to_the_repository_root(
+    git_repo: Path, name: str
+) -> None:
+    nested = git_repo / "a"
+    nested.mkdir()
+    _write(git_repo.parent, name, _AGENT)
+    assert hook_switch_file(nested) is None
+    path = _write(git_repo, name, _AGENT)
+    assert hook_switch_file(nested) == path
+
+
+def test_an_agent_folder_that_the_settings_name_counts(tmp_path: Path) -> None:
+    path = _write(tmp_path, "ag/probe.agent.md", _AGENT)
+    assert hook_switch_file(tmp_path) is None
+    _write(tmp_path, text='{"agentDirectories": ["./ag", 1]}')
+    assert hook_switch_file(tmp_path) == path
+
+
+@pytest.mark.parametrize(
+    ("text", "counts"),
+    [
+        (_AGENT, True),
+        (_AGENT.replace("\n", "\r\n"), True),
+        (b"\xef\xbb\xbf" + _AGENT.encode(), True),
+        (_AGENT.replace("hooks:", '"Hooks":'), True),
+        ("---\n{name: probe, hooks: {preToolUse: [{type: command}]}}\n---\n", True),
+        (f"---\nname: probe\n{_HOOKS}", True),
+        ("---\nname: probe\n---\nYou are a probe.\n", False),
+        ("---\nname: probe\nhooks: {}\n---\n", False),
+        ("---\nname: probe\ndescription: Writes hooks\n---\n", False),
+        (f"---\nname: probe\n---\n{_HOOKS}", False),
+        (f"# Notes\n---\n{_HOOKS}---\n", False),
+        ("", False),
+        # YAML that cannot be parsed: a description with a colon.
+        (f"---\ndescription: Checks: all\n{_HOOKS}---\n", True),
+        ("---\ndescription: Checks: all\n---\nhooks:\n", False),
+        ("---\ndescription: Checks: the hooks: all of them\n---\n", False),
+    ],
+)
+def test_only_hooks_in_the_front_matter_of_an_agent_file_count(
+    tmp_path: Path, text: str | bytes, counts: bool
+) -> None:
+    path = _write(tmp_path, ".github/agents/probe.agent.md", text)
+    assert hook_switch_file(tmp_path) == (path if counts else None)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "repair"),
+    [
+        (_FILES[0], _ON, 'Remove "disableAllHooks"'),
+        (".github/agents/probe.agent.md", _AGENT, 'Remove "hooks"'),
+    ],
+)
 @pytest.mark.parametrize(
     ("command", "setting", "mode", "advice"),
     [
         ("copilot --acp", True, None, "turn off the server setting"),
         ("copilot --acp", False, "assisted", "use Manual permissions"),
+        ("copilot --acp", False, "allow-all", "use Manual permissions"),
         ("copilot --acp", False, None, None),
         ("goose acp", True, None, None),
     ],
@@ -132,11 +199,15 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
     setting: bool,
     mode: str | None,
     advice: str | None,
+    name: str,
+    text: str,
+    repair: str,
 ) -> None:
     home, workspace = tmp_path / "home", tmp_path / "workspace"
     monkeypatch.setenv("COPILOT_HOME", str(home))
     monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools" if setting else "")
-    path = _write(workspace)
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "agent")
+    path = _write(workspace, name, text)
     settings = {} if mode is None else {"permission_mode": mode}
     executor = AcpExecutor(AcpAgentConfig(command=command, **settings), cwd=str(workspace))
     executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
@@ -146,16 +217,17 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
         return
     with pytest.raises(hook.HookUnavailableError, match=re.escape(str(path))) as refused:
         executor._build_spawn_env()
-    assert advice in str(refused.value)
+    assert advice in str(refused.value) and repair in str(refused.value)
     path.unlink()
     assert executor._build_spawn_env()[hook.ASK_ALL_ENV] == "1"
     assert not home.exists()
     hook.drop_plugin(executor)
 
 
+@pytest.mark.parametrize(("name", "text"), [(_FILES[0], _ON), (".claude/agents/probe.md", _AGENT)])
 @pytest.mark.parametrize("relies", [True, False])
 async def test_a_file_that_appears_between_two_turns_refuses_the_second(
-    tmp_path: Path, relies: bool
+    tmp_path: Path, relies: bool, name: str, text: str
 ) -> None:
     async def original(self: AcpExecutor) -> AsyncIterator[ExecutorEvent]:
         yield TurnComplete(response="done")
@@ -168,7 +240,7 @@ async def test_a_file_that_appears_between_two_turns_refuses_the_second(
     done = [TurnComplete(response="done")]
     assert [event async for event in run_turn(executor)] == done
 
-    path = _write(tmp_path)
+    path = _write(tmp_path, name, text)
     second = [event async for event in run_turn(executor)]
     hook.drop_plugin(executor)
     if not relies:

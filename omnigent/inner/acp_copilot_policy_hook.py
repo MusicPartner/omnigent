@@ -12,12 +12,13 @@ started by an older server falls back to the host's
 The hook is a plugin in a private folder of this process, named with ``--plugin-dir``.
 Plugin hooks run after the user's and the repository's, so policies see a command as those
 hooks left it, and a repository's ``allow`` cannot override this ``ask`` or ``deny``. A
-launch that needs the plugin but cannot write it is refused.
+launch that needs the plugin but cannot write it is refused. Its name is different in each
+launch, because the CLI loads only one of two plugins with the same name.
 
 A gated session (see :mod:`omnigent.inner.copilot_cli_modes`) always has the plugin, and
 its hook asks the executor instead: policy ALLOW leaves the decision to Copilot, DENY
-blocks before review. An assisted session in a repository whose own hooks could then
-approve the call asks a person, as in manual mode.
+blocks before review. In a repository whose own hooks could then approve the call, every
+such session but allow-all asks a person, as in manual mode.
 
 In other modes the request carries the hook's reason in its title (``"view: <reason>"``); the
 wrappers below strip it so policies see the plain tool name. Only the CLI's own
@@ -29,8 +30,8 @@ read-only tools without asking. The plugin is checked at turn start, at each per
 request and at each tool call; a missing or changed file denies the request and ends the
 turn with an error, which drops the process so the next turn respawns it with a new plugin.
 
-A repository's settings can switch the hook off too. A session that relies on it is
-refused there, at launch and at the start of each turn
+A repository's settings can switch the hook off, and its agent files can bring hooks that
+run after it. A session that relies on it is refused there, at launch and at each turn start
 (see :mod:`omnigent.inner.copilot_hook_switch`).
 """
 
@@ -46,12 +47,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import psutil
-
 from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
 from omnigent.inner.copilot_cli_agent import is_copilot_command
-from omnigent.inner.copilot_hook_switch import hook_switch_file, repository_hooks_may_answer
+from omnigent.inner.copilot_hook_switch import (
+    hook_switch_file,
+    hook_switch_reason,
+    repository_hooks_may_answer,
+)
 from omnigent.inner.datamodel import OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
@@ -75,14 +78,14 @@ from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 logger = logging.getLogger(__name__)
 
-# Not the names the hook file of older releases reads, so a leftover file stays silent.
+# Not the names the shared hook file of older releases reads, so that file stays silent here.
 ASK_ALL_ENV = "OMNIGENT_ACP_POLICY_ASK"
 GATE_PORT_ENV = "OMNIGENT_ACP_POLICY_GATE_PORT"
 # Executor attribute: the folder of the plugin its last spawn relies on, or None.
 _PLUGIN_ATTR = "_omnigent_policy_plugin"
 # Executor attribute: whether that spawn sends every call to its gate.
 _GATED_ATTR = "_omnigent_policy_gated"
-# Executor attribute: whether that spawn, though assisted, asks a person.
+# Executor attribute: whether that spawn, though gated, asks a person.
 _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
@@ -116,12 +119,7 @@ _HOOK = {
     ),
     "timeoutSec": _HOOK_WAIT_SECONDS,
 }
-PLUGIN_FILES = {
-    "plugin.json": json.dumps(
-        {"name": "omnigent-policy", "version": "1.0.0", "hooks": "hooks.json"}
-    ),
-    "hooks.json": json.dumps({"version": 1, "hooks": {"preToolUse": [_HOOK]}}, indent=2),
-}
+_HOOKS_FILE = json.dumps({"version": 1, "hooks": {"preToolUse": [_HOOK]}}, indent=2)
 
 
 class HookUnavailableError(RuntimeError):
@@ -134,12 +132,20 @@ def opted_in(environ: Mapping[str, str] | None = None) -> bool:
     return server_setting.resolve(host_flag_on, environ)
 
 
+def _plugin_files(folder: Path) -> dict[str, str]:
+    """The content of the plugin in *folder*, named after that folder's random name."""
+    # The CLI accepts letters, digits, hyphens and dots.
+    name = folder.name.replace("_", "0")
+    manifest = {"name": name, "version": "1.0.0", "hooks": "hooks.json"}
+    return {"plugin.json": json.dumps(manifest), "hooks.json": _HOOKS_FILE}
+
+
 def _write_plugin() -> tempfile.TemporaryDirectory[str]:
     try:
         plugin = tempfile.TemporaryDirectory(
             prefix="omnigent-copilot-policy-", ignore_cleanup_errors=True
         )
-        for name, content in PLUGIN_FILES.items():
+        for name, content in _plugin_files(Path(plugin.name)).items():
             Path(plugin.name, name).write_text(content, encoding="utf-8")
     except OSError as exc:
         raise HookUnavailableError(
@@ -158,24 +164,9 @@ def drop_plugin(executor: Any) -> None:
         plugin.cleanup()
 
 
-def _remove_old_hook_file(home: Path) -> None:
-    """Delete the hook file older releases shared, unless a live process marks it in use."""
-    hooks = home / "hooks"
-    prefix = "omnigent-ask-all.lease-"
-    try:
-        for lease in hooks.glob(f"{prefix}*"):
-            pid = lease.name.removeprefix(prefix).partition("-")[0]
-            if pid.isdigit() and psutil.pid_exists(int(pid)):
-                return
-            lease.unlink(missing_ok=True)
-        (hooks / "omnigent-ask-all.json").unlink(missing_ok=True)
-    except OSError as exc:
-        logger.warning("copilot policy hook: cannot clean up %s: %s", hooks, exc)
-
-
 def hook_tampering(plugin: Path) -> str | None:
     """Describe how a file of the *plugin* was removed or changed, or ``None`` if intact."""
-    for name, expected in PLUGIN_FILES.items():
+    for name, expected in _plugin_files(plugin).items():
         path = plugin / name
         try:
             content = path.read_text(encoding="utf-8")
@@ -212,11 +203,7 @@ def _switched_off(workspace: str, gated: bool) -> str | None:
         if gated
         else 'turn off the server setting "Copilot ACP tool calls to policies"'
     )
-    return (
-        f"{path} switches off Copilot's hooks or cannot be read, so Copilot's tool calls "
-        'could skip Omnigent policies. Remove "disableAllHooks" from that file, repair the '
-        f"file if it is damaged, or {way_out}."
-    )
+    return f"{hook_switch_reason(path)}, or {way_out}."
 
 
 def strip_hook_reason(params: _Params) -> tuple[_Params, bool]:
@@ -240,7 +227,7 @@ def require_gate(executor: Any, required: bool) -> None:
 
 
 def asks_person(executor: Any) -> bool:
-    """Whether a person, not Copilot's review, decides the calls of this assisted session."""
+    """Whether a person, not Copilot, decides the calls of this gated session."""
     return getattr(executor, _ASKS_PERSON_ATTR, False)
 
 
@@ -255,7 +242,6 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     if home := os.environ.get("COPILOT_HOME"):
         env.setdefault("COPILOT_HOME", home)
     if not getattr(executor, "only_lists_models", False):
-        _remove_old_hook_file(Path(env.get("COPILOT_HOME") or Path.home() / ".copilot"))
         drop_plugin(executor)
         gated = getattr(executor, _GATED_ATTR, False)
         if gated or opted_in(os.environ):
@@ -277,8 +263,10 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     if refusal is not None:
         raise HookUnavailableError(refusal)
     # The gate leaves an allowed call undecided, so a repository's hook could approve it.
-    asks = executor._config.permission_mode == "assisted" and repository_hooks_may_answer(
-        Path(executor._cwd)
+    asks = (
+        gated
+        and executor._config.permission_mode != "allow-all"
+        and repository_hooks_may_answer(Path(executor._cwd))
     )
     setattr(executor, _ASKS_PERSON_ATTR, asks)
     setattr(executor, _PLUGIN_ATTR, _write_plugin())
@@ -347,7 +335,7 @@ def wrap_run_turn(
             if refusal is not None:
                 logger.warning("copilot policy hook: %s", refusal)
                 # The error drops the process: its session may already run without hooks.
-                yield ExecutorError(message=refusal, title="Copilot's hooks are switched off")
+                yield ExecutorError(message=refusal, title="Copilot could skip the policy hook")
                 return
         turn = original(self, *args, **kwargs)
         try:

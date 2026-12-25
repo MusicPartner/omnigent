@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
@@ -210,13 +211,18 @@ async def test_each_launch_loads_its_own_plugin_after_the_persons_until_the_clos
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, own: list[str]
 ) -> None:
     ex = _opted_in_executor(monkeypatch, tmp_path, " ".join(["copilot --acp", *own]))
-    folders = []
+    folders, names = [], set()
     for _ in range(2):
         argv = ex._sandbox_launch(tuple(ex._build_spawn_env()))[1]
         assert argv[:-1] == ["--acp", *own, "--plugin-dir"]
         folders.append(Path(argv[-1]))
         assert hook.hook_tampering(folders[-1]) is None
         assert not folders[-1].is_relative_to(tmp_path)
+        name = json.loads((folders[-1] / "plugin.json").read_text(encoding="utf-8"))["name"]
+        # The CLI refuses other names, and of two plugins with one name it loads one.
+        assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name)
+        names.add(name)
+    assert len(names) == 2
     assert folders[0] != folders[1] and not folders[0].exists()
 
     monkeypatch.setenv("OMNIGENT_FEATURES", "")
@@ -273,24 +279,20 @@ def test_a_launch_that_cannot_have_the_hook_is_refused(
 
 
 @pytest.mark.parametrize("opt_in", ["acp_policy_all_tools", ""])
-@pytest.mark.parametrize(("lease_pid", "kept"), [(None, False), (999999999, False), (0, True)])
-def test_an_older_releases_hook_file_goes_unless_a_live_process_holds_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, opt_in: str, lease_pid: int | None, kept: bool
+def test_an_older_releases_hook_file_stays_for_its_sessions_and_silent_in_ours(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, opt_in: str
 ) -> None:
     home = tmp_path / "home"
     (home / "hooks").mkdir(parents=True)
-    old = home / "hooks" / "omnigent-ask-all.json"
-    other = home / "hooks" / "mine.json"
-    old.write_text("{}", encoding="utf-8")
-    other.write_text("{}", encoding="utf-8")
-    if lease_pid is not None:
-        lease = home / "hooks" / f"omnigent-ask-all.lease-{lease_pid or os.getpid()}-1"
-        lease.write_text("", encoding="utf-8")
+    # That release stops the turn of a session whose file is gone, and not each one has a lease.
+    files = [home / "hooks" / f"omnigent-ask-all.{end}" for end in ("json", "lease-999999999-1")]
+    for file in files:
+        file.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("COPILOT_HOME", str(home))
     ex = _opted_in_executor(monkeypatch, tmp_path)
     monkeypatch.setenv("OMNIGENT_FEATURES", opt_in)
     env = ex._build_spawn_env()
-    assert old.exists() is kept and other.exists()
+    assert sorted((home / "hooks").iterdir()) == files
     # What the old file answers to; set, each call would be asked or checked twice.
     assert not {"OMNIGENT_ACP_ASK_ALL", "OMNIGENT_ACP_GATE_PORT"} & set(env)
     hook.drop_plugin(ex)
@@ -518,7 +520,8 @@ def _tamper(plugin: Plugin, how: str) -> None:
 def test_hook_tampering_reports_a_deleted_or_changed_file(plugin: Plugin, name: str) -> None:
     folder = Path(plugin.name)
     assert hook.hook_tampering(folder) is None
-    (folder / name).write_text(hook.PLUGIN_FILES[name] + " ", encoding="utf-8")
+    with (folder / name).open("a", encoding="utf-8") as file:
+        file.write(" ")
     assert "was changed" in (hook.hook_tampering(folder) or "")
     (folder / name).unlink()
     assert "was deleted" in (hook.hook_tampering(folder) or "")
