@@ -454,6 +454,21 @@ describe("Harnesses grid", () => {
     expect(within(cliCard).queryByText("Installed 1.0.0")).toBeNull();
   });
 
+  it("says on the card why an ACP agent's command is refused", () => {
+    hosts = [host({ configured_harnesses: { "acp:my-agent": false } })];
+    versions = {
+      "acp:my-agent": versionView("acp:my-agent", "My agent", {
+        installed_version: null,
+        status: "missing",
+        cannot_start: "its program is a relative path",
+      }),
+    };
+    renderAt("/settings/harnesses");
+
+    const agent = within(screen.getByTestId("harness-card-acp:my-agent"));
+    expect(agent.getByText("Can’t start: its program is a relative path")).toBeTruthy();
+  });
+
   it("keeps a card's version buttons outside the card's link", () => {
     hosts = [host({ configured_harnesses: { "claude-native": true } })];
     versions = { claude: versionView("claude", "Claude", { can_update: true }) };

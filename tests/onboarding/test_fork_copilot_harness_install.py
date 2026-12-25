@@ -160,37 +160,39 @@ def _cli(monkeypatch: pytest.MonkeyPatch, path: str | None) -> None:
     monkeypatch.setattr(leaf, "copilot_cli_path", lambda: path)
 
 
-@pytest.mark.parametrize(
-    ("path", "readiness"),
-    [(None, "binary-missing"), ("C:/Program Files/copilot.exe", True)],
-    ids=["missing", "installed"],
-)
+def _installed_cli(folder: Path) -> str:
+    program = folder / "copilot.exe"
+    program.touch(mode=0o755)
+    return str(program)
+
+
+@pytest.mark.parametrize("installed", [False, True], ids=["missing", "installed"])
 def test_a_windows_host_reports_the_cli_without_a_config_block(
-    windows: None, monkeypatch: pytest.MonkeyPatch, path: str | None, readiness: object
+    windows: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, installed: bool
 ) -> None:
     _config(monkeypatch)
-    _cli(monkeypatch, path)
+    _cli(monkeypatch, _installed_cli(tmp_path) if installed else None)
 
     harnesses = leaf.fork_readiness({"acp": False, "claude": True})
 
     assert harnesses == {
-        "acp": path is not None,
-        "acp:copilot-cli": readiness,
+        "acp": installed,
+        "acp:copilot-cli": installed or "binary-missing",
         "claude": True,
     }
-    # The launch check gets only "acp"; the periodic check asks with the full id.
+    # An older server sends only "acp" for the launch check.
     for harness in ("acp", "acp:copilot-cli"):
-        assert harness_readiness.harness_is_configured(harness) is (path is not None)
+        assert harness_readiness.harness_is_configured(harness) is installed
 
 
 def test_another_host_reports_the_cli_only_when_it_has_it(
-    not_windows: None, monkeypatch: pytest.MonkeyPatch
+    not_windows: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _config(monkeypatch)
     _cli(monkeypatch, None)
     assert leaf.fork_readiness({"claude": True}) == {"claude": True}
     assert acp_auth.acp_file_mentions_map({}) == {}
-    _cli(monkeypatch, "/usr/bin/copilot")
+    _cli(monkeypatch, _installed_cli(tmp_path))
     assert leaf.fork_readiness({"claude": True}) == {"claude": True, "acp:copilot-cli": True}
 
 

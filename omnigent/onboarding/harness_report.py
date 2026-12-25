@@ -26,8 +26,12 @@ from omnigent.harness_versions import (
     latest_versions_by_source,
 )
 from omnigent.onboarding import harness_install
-from omnigent.onboarding.acp_auth import AcpAgentEntry
-from omnigent.onboarding.fork_acp_readiness import acp_program, read_acp_agents
+from omnigent.onboarding.fork_acp_readiness import (
+    ACP_PREFIX,
+    acp_start,
+    read_acp_agents,
+    starts_another_program,
+)
 from omnigent.onboarding.harness_install import (
     _UI_INSTALLABLE_HARNESS_TO_KEY,
     _all_harness_install,
@@ -55,6 +59,7 @@ class HarnessReportRow:
         lookup ran or is cached.
     :param status: One of the statuses in :mod:`omnigent.harness_versions`.
     :param can_update: Whether the update action is offered for this row.
+    :param cannot_start: Why an ACP agent's command is refused, in words for the card.
     """
 
     harness: str
@@ -67,6 +72,7 @@ class HarnessReportRow:
     latest_checked_at: str | None
     status: str
     can_update: bool
+    cannot_start: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON-serializable row for the host reply and the REST route."""
@@ -84,6 +90,7 @@ class _ProbedHarness:
     minimum_version: str | None
     latest_source: LatestVersionSource | None
     updatable: bool
+    cannot_start: str | None = None
 
 
 def harness_install_key_for(harness: str) -> str | None:
@@ -144,18 +151,18 @@ def _report_id_for_install_key(install_key: str) -> str:
     return install_key
 
 
-def _probe_harness(
-    key: str, spec: HarnessInstallSpec, agent: AcpAgentEntry | None
-) -> _ProbedHarness:
-    """Read one harness's installed version; a configured ACP *agent* names its own program."""
-    if agent is None:
+def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
+    """Read one harness's installed version; an ACP agent's command names its program."""
+    cannot_start = None
+    if not key.startswith(ACP_PREFIX):
         binary_present, installed = harness_cli_version_probe(key)
     else:
-        try:
-            program = acp_program(agent.command)
-        except ValueError:  # The readiness check logs why this command cannot start.
-            program = None
-        binary_present, installed = _program_version(spec, program)
+        start = acp_start(key)
+        cannot_start = start.reason if start.state is False else None
+        if start.program is not None and starts_another_program(start.program):
+            binary_present, installed = True, None
+        else:
+            binary_present, installed = _program_version(spec, start.program)
     return _ProbedHarness(
         harness=_report_id_for_install_key(key),
         display=spec.display,
@@ -164,6 +171,7 @@ def _probe_harness(
         minimum_version=spec.min_version,
         latest_source=spec.latest_source(),
         updatable=spec.ui_updatable,
+        cannot_start=cannot_start,
     )
 
 
@@ -178,9 +186,7 @@ def _probe_all() -> list[_ProbedHarness]:
     with ThreadPoolExecutor(
         max_workers=LATEST_VERSION_MAX_WORKERS, thread_name_prefix="harness-report-probe"
     ) as executor:
-        return list(
-            executor.map(_probe_harness, keys, map(specs.__getitem__, keys), map(agents.get, keys))
-        )
+        return list(executor.map(_probe_harness, keys, map(specs.__getitem__, keys)))
 
 
 def _utc_iso(epoch_seconds: float) -> str:
@@ -243,6 +249,7 @@ def build_harness_report(
                 status=status,
                 can_update=harness.updatable
                 and status in (STATUS_TOO_OLD, STATUS_UPDATE_AVAILABLE),
+                cannot_start=harness.cannot_start,
             )
         )
     return sorted(report, key=lambda row: row.display.casefold())
