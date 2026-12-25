@@ -194,6 +194,25 @@ def test_reap_removes_only_copilot_bridge_dirs_without_a_read_position(
     assert all(directory.exists() for directory in kept)
 
 
+def test_a_dir_taken_back_while_the_process_table_is_read_is_kept(tmp_path: Path) -> None:
+    touched = _make_dir(tmp_path, "a1", mtime=_OLD)
+    claimed = _make_dir(tmp_path, "b2", mtime=_OLD)
+    leftover = _make_dir(tmp_path, "c3", mtime=_OLD)
+    taken: list[Path] = []
+
+    def table() -> list[sweep.LiveProcess]:
+        os.utime(touched / "file.txt", (_RECENT, _RECENT))
+        taken.append(claimed)
+        return []
+
+    removed = sweep.sweep_stale_temp_dirs(
+        tmp_path, now=_NOW, processes=table, is_candidate=lambda entry: entry not in taken
+    )
+
+    assert removed == 1
+    assert touched.exists() and claimed.exists() and not leftover.exists()
+
+
 def test_reap_sweeps_the_temp_folder_and_the_codex_bridge_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

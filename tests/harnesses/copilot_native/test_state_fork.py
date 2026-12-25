@@ -1,7 +1,7 @@
 """The native Copilot mirror over recordings of the real CLI: relaunch, withdrawal, turn ends.
 
 The recordings in ``tests/fixtures/copilot_native`` come from Copilot CLI 1.0.129 against a mock
-model, cut down to the fields the mirror reads.
+model, cut down to the fields the mirror reads. ``_turn`` builds the shapes no recording has.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,31 @@ _KILLED_TURN = "copilot:a5efd384-4e11-43d8-9180-13f933044a2a"
 
 def _recording(name: str) -> list[bytes]:
     return (_FIXTURES / f"{name}.jsonl").read_bytes().splitlines(keepends=True)
+
+
+def _turn(name: str, *records: tuple[str, dict[str, Any]]) -> list[bytes]:
+    """Return one turn's recording: a user message, the first turn start, then *records*."""
+    shapes = [("user.message", {"content": name}), ("assistant.turn_start", {}), *records]
+    return [
+        json.dumps({"type": kind, "data": data, "id": f"{name}-{at}"}).encode() + b"\n"
+        for at, (kind, data) in enumerate(shapes)
+    ]
+
+
+def _says(text: str, *tools: str) -> tuple[str, dict[str, Any]]:
+    requests = [{"toolCallId": tool, "name": tool} for tool in tools]
+    return "assistant.message", {"content": text, "toolRequests": requests}
+
+
+def _runs(tool: str) -> list[tuple[str, dict[str, Any]]]:
+    return [
+        ("tool.execution_start", {"toolCallId": tool, "toolName": tool}),
+        ("tool.execution_complete", {"toolCallId": tool, "result": {"content": "done"}}),
+    ]
+
+
+_TURN_START: tuple[str, dict[str, Any]] = ("assistant.turn_start", {})
+_TURN_END: tuple[str, dict[str, Any]] = ("assistant.turn_end", {})
 
 
 def _summary(event: dict[str, Any]) -> tuple[str, ...]:
@@ -83,14 +109,21 @@ class _Mirror:
             ),
         )
 
+    def lose_folder(self) -> None:
+        """Do what the runner does on archive, or when a side chat is stopped."""
+        shutil.rmtree(self.bridge_dir)
+
     def launch(self, *contents: list[bytes]) -> list[tuple[str, ...]]:
         """Launch the terminal's mirror; return what it posts as the file takes each content."""
         forwarder.clear_copilot_bridge_state(self.bridge_dir)
+        return self.follow(*contents)
+
+    def follow(self, *contents: list[bytes]) -> list[tuple[str, ...]]:
+        """Run the mirror as :meth:`launch` does, or start it again within a launch."""
         return asyncio.run(self._follow(contents))
 
     async def _follow(self, contents: tuple[list[bytes], ...]) -> list[tuple[str, ...]]:
         self.posted.clear()
-        self._write(b"".join(contents[0]))
         task = asyncio.create_task(
             forwarder.forward_copilot_events_to_session(
                 base_url="http://server",
@@ -102,6 +135,8 @@ class _Mirror:
                 poll_interval_s=0.001,
             )
         )
+        # Copilot takes seconds to its first message, so the mirror has started by then.
+        await poll_until_async((self.bridge_dir / forwarder._STATE_FILE).exists, interval_s=0.002)
         for content in contents:
             self._write(b"".join(content))
             await poll_until_async(self._has_read_all, interval_s=0.002)
@@ -233,6 +268,66 @@ def test_a_relaunch_posts_only_what_is_new(mirror: _Mirror, runner_restarted: bo
     assert mirror.launch(old, old + _recording("failed_turn")) == _POSTS["failed_turn"]
 
 
+@pytest.mark.parametrize("runner_restarted", [False, True])
+def test_a_relaunch_after_the_folder_was_lost_posts_only_what_is_new(
+    mirror: _Mirror, runner_restarted: bool
+) -> None:
+    old = _recording("three_tool_rounds")
+    mirror.launch(old)
+    mirror.lose_folder()
+    if runner_restarted:
+        mirror.restart_runner()
+    withdrawn = _recording("killed_in_tool_call")[:2]
+    answered = old + _recording("resume")[7:]
+
+    # Esc Esc takes out all the records this launch has posted.
+    assert mirror.launch(old, old + withdrawn, old, answered) == [
+        ("user", "KIL-01 los"),
+        ("running", _KILLED_TURN),
+        ("idle", _KILLED_TURN),
+        ("user", "WID-02 los"),
+        ("running", "copilot:f44ff857-8f16-400c-9c4b-8c86e3f03c01"),
+        # The totals go on from the 1230 of the old recording.
+        ("usage", "1240"),
+        ("assistant", "zweite"),
+        ("idle", "copilot:f44ff857-8f16-400c-9c4b-8c86e3f03c01"),
+    ]
+    assert mirror.launch(answered) == []
+
+
+@pytest.mark.parametrize("restarted", ["mirror", "runner"])
+def test_a_chat_nothing_was_posted_of_is_read_from_the_start(
+    mirror: _Mirror, restarted: str
+) -> None:
+    assert mirror.launch() == []
+    if restarted == "runner":
+        # No message was written yet, so there still is no recording.
+        mirror.restart_runner()
+        posts = mirror.launch(_recording("failed_turn"))
+    else:
+        # The mirror crashed, and the first message was written before it was back.
+        mirror.events_file.write_bytes(b"".join(_recording("failed_turn")))
+        posts = mirror.follow(_recording("failed_turn"))
+
+    assert posts == _POSTS["failed_turn"]
+
+
+def test_a_relaunch_that_cannot_write_the_position_keeps_it(
+    mirror: _Mirror, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = _recording("three_tool_rounds")
+    mirror.launch(old)
+
+    def refuse(*_: object) -> None:
+        raise PermissionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(forwarder.os, "replace", refuse)
+        forwarder.clear_copilot_bridge_state(mirror.bridge_dir)
+
+    assert mirror.follow(old) == []
+
+
 def test_a_relaunch_of_a_long_chat_posts_nothing(mirror: _Mirror) -> None:
     """More records were posted than the state file keeps ids for."""
     count = forwarder._DEDUP_WINDOW + 100
@@ -308,3 +403,75 @@ def test_a_refused_post_is_sent_again_without_loss_or_repeat(mirror: _Mirror) ->
     mirror.refuse = lambda: next(attempts) % 2 == 0
 
     assert mirror.launch(_recording("interrupts")) == _POSTS["interrupts"]
+
+
+_SHAPES = {
+    "autopilot": (
+        [
+            _says("", "task_complete"),
+            *_runs("task_complete"),
+            ("session.task_complete", {"summary": "done", "success": True}),
+            _TURN_END,
+        ],
+        [("call", "task_complete"), ("output", "task_complete", "done"), "idle"],
+    ),
+    "one answer in several messages": (
+        [
+            _says("I look", "view"),
+            _says("and think"),
+            *_runs("view"),
+            _TURN_END,
+            _TURN_START,
+            _says("first"),
+            _says("second"),
+            _TURN_END,
+        ],
+        [
+            ("assistant", "I look"),
+            ("assistant", "and think"),
+            ("call", "view"),
+            ("output", "view", "done"),
+            ("assistant", "first"),
+            ("assistant", "second"),
+            "idle",
+        ],
+    ),
+    "empty answer that failed": (
+        [_says(""), _TURN_END, ("session.error", {"message": "no answer"})],
+        ["failed"],
+    ),
+    "empty answer after a tool": (
+        [_says("", "view"), *_runs("view"), _TURN_END, _TURN_START, _says(""), _TURN_END],
+        [("call", "view"), ("output", "view", "done"), "idle"],
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_SHAPES))
+def test_a_turn_ends_with_its_last_answer(mirror: _Mirror, shape: str) -> None:
+    records, expected = _SHAPES[shape]
+
+    posts = mirror.launch(_turn("go", *records))
+
+    assert posts[:2] == [("user", "go"), ("running", "copilot:go-1")]
+    assert posts[2:] == [
+        (post, "copilot:go-1") if isinstance(post, str) else post for post in expected
+    ]
+
+
+def test_an_equally_long_new_message_survives_a_refused_post(tmp_path: Path) -> None:
+    """The reader is asked again from the same offset until its posts are accepted."""
+    read = forwarder._read_new_forward_events
+    events_file = tmp_path / "events.jsonl"
+    old = _turn("aa")
+    events_file.write_bytes(b"".join(old))
+    posted, offset, text = read(events_file, 0, set(), "copilot", "")
+    seen = {action.uuid for action in posted}
+    events_file.write_bytes(b"".join(_turn("bb")))
+
+    refused = read(events_file, offset, seen, "copilot", text)
+    again = read(events_file, offset, seen, "copilot", text)
+
+    assert refused[1] == offset
+    assert [action.uuid for action in again[0]] == ["copilot:aa-1:withdrawn", "bb-0", "bb-1"]
+    assert again == refused

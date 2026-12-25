@@ -152,6 +152,11 @@ def sweep_stale_temp_dirs(
 
     current = time.time() if now is None else now
     candidates: list[Path] = []
+
+    def is_stale(directory: Path) -> bool:
+        age = _age_s(directory, current)
+        return is_candidate(directory) and age is not None and age >= stale_after_s
+
     try:
         entries = list(temp_root.iterdir())
     except OSError:
@@ -162,8 +167,7 @@ def sweep_stale_temp_dirs(
         if entry.name.startswith(_TERMINAL_PREFIX) and terminal_owner_is_live is not None:
             if terminal_owner_is_live(entry):
                 continue
-        age = _age_s(entry, current)
-        if age is not None and age >= stale_after_s:
+        if is_stale(entry):
             candidates.append(entry)
     if not candidates:
         return 0
@@ -173,7 +177,8 @@ def sweep_stale_temp_dirs(
         return 0
     removed = 0
     for entry in candidates:
-        if _owner_is_alive(entry, table, RUNNER_ID_ENV_VAR):
+        # Reading the process table takes seconds, in which a session can take its dir back.
+        if _owner_is_alive(entry, table, RUNNER_ID_ENV_VAR) or not is_stale(entry):
             continue
         shutil.rmtree(entry, ignore_errors=True)
         if entry.exists():

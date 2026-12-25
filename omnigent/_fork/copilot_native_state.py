@@ -3,21 +3,24 @@
 Copilot takes a withdrawn turn out of the file again, and a relaunch goes on in the same
 file, so a byte offset alone does not name a position. The last record that was posted does:
 reading goes on behind it, and starts at the top of a recording that holds none of them.
+The position is lost with the bridge folder, which an archive or a stopped side chat also
+removes: a launch without one takes the records already in the file as posted.
 """
 
 from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from omnigent.harnesses.copilot_native.forwarder import _ForwardAction
+    from omnigent.harnesses.copilot_native.forwarder import _ForwardAction, _ForwardState
 
 _FORWARDER = "omnigent.harnesses.copilot_native.forwarder"
 # A record ends with its id, timestamp and parent id, so this much tells two records apart.
@@ -29,13 +32,14 @@ class _Turn:
     """The main agent's turn after the records read so far.
 
     :param response_id: Names the open turn on all its status edges; ``""`` between turns.
-    :param answered: The last message asked for no tool, so the next ``turn_end`` is final.
+    :param answered: Whether this model call answered, so its ``turn_end`` is final; ``None``
+        before its first message.
     :param open_calls: Tool calls without a result record.
     :param tail: The last bytes read, to notice that the file was cut.
     """
 
     response_id: str = ""
-    answered: bool = False
+    answered: bool | None = None
     open_calls: tuple[str, ...] = ()
     tail: bytes = b""
 
@@ -46,28 +50,58 @@ def _read_bytes(path: Path, start: int, size: int = -1) -> bytes:
         return log.read(size)
 
 
-def _records(data: bytes, start: int = 0) -> Iterator[tuple[int, dict[str, Any]]]:
-    """Yield each complete record that has an id, with the file offset behind it."""
+def _records(data: bytes, start: int = 0) -> list[tuple[int, dict[str, Any]]]:
+    """Return the main agent's complete records, each with the file offset behind it.
+
+    A sub-agent writes to the same file; its records say nothing about this session's turn.
+    """
+    records = []
     for line in data[: data.rfind(b"\n") + 1].splitlines(keepends=True):
         start += len(line)
         try:
             record = json.loads(line)
         except ValueError:
             continue
-        if isinstance(record, dict) and isinstance(record.get("id"), str):
-            yield start, record
+        if (
+            isinstance(record, dict)
+            and isinstance(record.get("id"), str)
+            and not record.get("agentId")
+        ):
+            records.append((start, record))
+    return records
+
+
+def _follow_all(
+    module: Any,
+    turn: _Turn,
+    records: list[dict[str, Any]],
+    mirrored: Mapping[str, _ForwardAction],
+    agent: str,
+) -> list[_ForwardAction]:
+    """Move *turn* past *records* and return what to post for them.
+
+    :param mirrored: What upstream maps a record to, by record id.
+    """
+    post: list[_ForwardAction] = []
+    for record, following in zip_longest(records, records[1:]):
+        failed = following is not None and following.get("type") == "session.error"
+        post += _follow(module, turn, record, failed, mirrored.get(record["id"]), agent)
+    return post
 
 
 def _follow(
-    module: Any, turn: _Turn, record: dict[str, Any], mirrored: _ForwardAction | None, agent: str
+    module: Any,
+    turn: _Turn,
+    record: dict[str, Any],
+    failed: bool,
+    mirrored: _ForwardAction | None,
+    agent: str,
 ) -> list[_ForwardAction]:
     """Move *turn* past *record* and return what to post for it.
 
+    :param failed: The next record is the error that ends the turn.
     :param mirrored: What upstream maps the record to, if anything.
     """
-    # A sub-agent writes to the same file; its records say nothing about this turn.
-    if record.get("agentId"):
-        return []
     kind, uuid = record.get("type"), record["id"]
     data = record.get("data")
     data = data if isinstance(data, dict) else {}
@@ -76,17 +110,21 @@ def _follow(
 
     if kind == "assistant.turn_start":
         # One turn has a start and an end record per model call.
-        turn.answered = False
+        turn.answered = None
         if not turn.response_id:
             turn.response_id = f"copilot:{uuid}"
             post = [module._TerminalStatus(uuid, "running", None, turn.response_id)]
     elif kind == "assistant.message":
-        turn.answered = not data.get("toolRequests")
+        # One answer can come as several messages, and any of them can ask for a tool.
+        turn.answered = turn.answered is not False and not data.get("toolRequests")
+    elif kind == "session.task_complete":
+        # Autopilot answers with a tool call and writes no message after it.
+        turn.answered = True
     elif kind == "tool.execution_start" and isinstance(call_id, str):
         turn.open_calls += (call_id,)
     elif kind == "tool.execution_complete":
         turn.open_calls = tuple(call for call in turn.open_calls if call != call_id)
-    elif kind == "assistant.turn_end" and not turn.answered:
+    elif kind == "assistant.turn_end" and (failed or not turn.answered):
         # More model calls follow, or the record that says how the turn ended.
         return []
     elif kind in ("assistant.turn_end", "session.error"):
@@ -115,7 +153,7 @@ def _end(turn: _Turn, post: list[Any]) -> list[Any]:
     """Close *turn*; its last status carries the id its ``running`` had."""
     if turn.response_id:
         post = [replace(status, response_id=turn.response_id) for status in post]
-    turn.response_id, turn.answered = "", False
+    turn.response_id, turn.answered = "", None
     return post
 
 
@@ -142,12 +180,11 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
                 start, turn = offset, replace(before)
             else:
                 data = _read_bytes(events_file, 0)
-                records = list(_records(data))
+                records = _records(data)
                 start = max((end for end, record in records if record["id"] in seen), default=0)
                 turn = _Turn(tail=data[max(0, start - _TAIL_BYTES) : start])
-                for end, record in records:
-                    if end <= start:
-                        _follow(module, turn, record, None, agent_name)
+                old = [record for end, record in records if end <= start]
+                _follow_all(module, turn, old, {}, agent_name)
                 if before is not None and before.response_id not in ("", turn.response_id):
                     # The open turn was withdrawn and leaves no record of its end.
                     uuid = f"{before.response_id}:withdrawn"
@@ -159,11 +196,13 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
         except OSError:
             return [], offset, last_assistant_text
         mirrored = {action.uuid: action for action in actions}
-        for _, record in _records(fresh, start):
-            post += _follow(module, turn, record, mirrored.pop(record["id"], None), agent_name)
+        new = [record for _, record in _records(fresh, start)]
+        post += _follow_all(module, turn, new, mirrored, agent_name)
+        post = [action for action in post if action.uuid not in seen]
         turn.tail = (turn.tail + fresh)[-_TAIL_BYTES:]
-        known[events_file] = {offset: before, end: turn}
-        return [action for action in post if action.uuid not in seen], end, text
+        # A replaced turn can have the old one's size. Posting it can fail, so *before* wins.
+        known[events_file] = {end: turn, offset: before} if post else {offset: before, end: turn}
+        return post, end, text
 
     return read
 
@@ -176,11 +215,51 @@ def wrap_clear_copilot_bridge_state(
     @functools.wraps(original)
     def clear(bridge_dir: Path) -> None:
         state = module._read_state(bridge_dir)
-        original(bridge_dir)
         if state.seen_uuids:
             module._write_state(bridge_dir, replace(state, offset=0, last_assistant_text=""))
+        else:
+            original(bridge_dir)
 
     return clear
+
+
+def _posted_before(module: Any, events_file: Path) -> _ForwardState:
+    """Return the position behind what *events_file* holds; the top while there is no file."""
+    state = module._ForwardState(seen_uuids=[])
+    try:
+        records = _records(_read_bytes(events_file, 0))
+    except FileNotFoundError:
+        return state
+    for _, record in records:
+        state.seen_uuids.append(record["id"])
+        # The server takes the session's totals, so they go on from the old ones.
+        usage = module._event_to_usage(record)
+        if usage is not None:
+            state.input_tokens += usage.input_tokens
+            state.output_tokens += usage.output_tokens
+            state.cache_read_tokens += usage.cache_read_tokens
+    return state
+
+
+def wrap_forward_copilot_events_to_session(
+    original: Callable[..., Awaitable[None]], module: Any
+) -> Callable[..., Awaitable[None]]:
+    """Give a launch without a position one, before Copilot gets its first message.
+
+    Copilot creates the recording with the first message, so one that is there belongs to an
+    earlier launch. The state file stays for a restart of the mirror within this launch.
+    """
+
+    @functools.wraps(original)
+    async def forward(*, bridge_dir: Path, events_file: Path, **rest: Any) -> None:
+        import asyncio
+
+        if not (bridge_dir / module._STATE_FILE).exists():
+            state = await asyncio.to_thread(_posted_before, module, events_file)
+            module._write_state(bridge_dir, state)
+        await original(bridge_dir=bridge_dir, events_file=events_file, **rest)
+
+    return forward
 
 
 register(
@@ -199,5 +278,14 @@ register(
         wrap_clear_copilot_bridge_state,
         "fff4858dbe673f9f",
         "keep the ids of posted records, so a relaunch does not post the chat again",
+    )
+)
+register(
+    Patch(
+        _FORWARDER,
+        "forward_copilot_events_to_session",
+        wrap_forward_copilot_events_to_session,
+        "2ed2741cef957e20",
+        "start behind an existing recording when the position was lost with the bridge folder",
     )
 )
