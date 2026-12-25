@@ -137,13 +137,9 @@ def test_the_host_reports_the_agent_as_ready(stack: Stack) -> None:
     poll_until(lambda: configured().get(HARNESS) is True)
 
 
-@pytest.mark.xfail(
-    raises=httpx.HTTPStatusError,
-    strict=True,
-    reason="the route shortens acp:<slug> to acp, so the host does not know which agent to ask",
-)
 def test_the_host_lists_the_models_before_a_session(stack: Stack) -> None:
-    path = f"/v1/hosts/{stack.host_id}/harnesses/{HARNESS}/model-options"
+    slug = HARNESS.removeprefix("acp:")
+    path = f"/v1/hosts/{stack.host_id}/acp-model-options/{slug}"
     response = stack.client.get(path).raise_for_status()
     assert _names(response.json()["models"]) == fork_acp_agent.MODELS
 
